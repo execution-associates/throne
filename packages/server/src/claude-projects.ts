@@ -4,7 +4,7 @@
 // a Duet channel can have the same name but for its capitals, and has the same
 // form of id. `caller_own_project` tells the two apart.
 import { ActionError } from "./actions.ts"
-import { type ClaudeSessions, DuetAway, envelope } from "./claude-sessions.ts"
+import { type ClaudeSessions, DuetAway, envelope, type Posting } from "./claude-sessions.ts"
 
 export interface ClaudeProject {
   readonly id: string
@@ -19,7 +19,7 @@ export interface ClaudeProjects {
   /** The one with that id or exactly that name. */
   readonly resolve: (given: string) => Promise<ClaudeProject>
   /** Writes to the project's coordinator, and answers its session. */
-  readonly send: (id: string, body: string, name: string) => Promise<string>
+  readonly send: (id: string, body: string, name: string, posting?: Posting) => Promise<string>
 }
 
 type Row = Readonly<Record<string, unknown>>
@@ -84,15 +84,15 @@ export function claudeProjects({ call, apiError, post, inactive }: ClaudeSession
         )
       return found[0]!
     },
-    async send(id, body, name) {
+    async send(id, body, name, posting) {
       const from = "throne"
       const content = envelope(from, name, body)
       let target = await coordinator(id)
-      let answer = await post(target, content, from, name, body)
+      let answer = await post(target, content, from, name, body, posting)
       // It has just rotated out: the project names its next one, or will in a while.
       if (await inactive(answer)) {
         target = await coordinator(id, target)
-        answer = await post(target, content, from, name, body)
+        answer = await post(target, content, from, name, body, posting)
       }
       if (!answer.ok)
         throw await apiError(`sending to the Claude project ${id} (${target}) failed`, answer)

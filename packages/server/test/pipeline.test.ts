@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import type { Db } from "@throne/chat-server/pg"
 import { botAccess } from "../src/bot-tools.ts"
+import { decideItem } from "../src/decisions/rules.ts"
 import { badGraph } from "../src/jobs/graph.ts"
 import { itemOf, lineId, Pipelines } from "../src/jobs/pipeline.ts"
 import { type Graph, pipeline, type PipelineParts } from "../src/jobs/sdk/jobs.ts"
@@ -129,6 +130,8 @@ describe("a pipeline", () => {
         project: async () => {},
         job: async () => {},
         duet: async (_channel, text) => sent.push(text),
+        decide: (item, decision) =>
+          decideItem(item, decision, () => Promise.reject(new Error("no model"))),
       },
       () => true,
       clock,
@@ -482,6 +485,29 @@ describe("a pipeline", () => {
     await expect(
       make(({ every, script }) => void every("1h", script("ops.check"))),
     ).rejects.toThrow("a bot's job")
+  })
+
+  test("a script after a decision is told what was decided", async () => {
+    await make(
+      ({ service, script }) =>
+        void service("collect")
+          .decide({
+            rules: [
+              { name: "vip", item: [{ field: "facts.vip", op: "exists" }], outcome: "deliver" },
+            ],
+            otherwise: "log",
+          })
+          .to(script("keep")),
+    )
+    const id = await collect()
+    await pipelines.emit(id, { text: "one", facts: { vip: true } }, "1")
+    await pipelines.emit(id, { text: "two" }, "2")
+    await delivery.tick()
+    await pipelines.tick()
+    expect(starts.map((one) => (one.input as { decided: unknown }).decided)).toEqual([
+      { outcome: "deliver", rule: "vip" },
+      { outcome: "log", rule: null },
+    ])
   })
 
   test("a service no pipeline takes from is told so, so it keeps its place", async () => {

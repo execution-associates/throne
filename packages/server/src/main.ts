@@ -1377,8 +1377,11 @@ const pushDelivery = new PushDelivery(
   pushStore,
   {
     bot: (id, event) => chat.store.pushExternal(id, { source: "push", meta: {}, ...event }),
-    duet: (channel, text) => toDuet.send(channel, text, "Pushes (throne)").catch(awaited),
-    project: (id, text) => toProjects.send(id, text, "Pushes (throne)").catch(awaited),
+    duet: (channel, text, posting) =>
+      toDuet.send(channel, text, "Pushes (throne)", posting).catch(awaited),
+    project: (id, text, posting) =>
+      toProjects.send(id, text, "Pushes (throne)", posting).catch(awaited),
+    received: ({ session, event }) => sessions.received(session, event).catch(awaited),
     job: (id, run, input) =>
       jobRunner
         .startRun(id, { trigger_kind: "push", id: run, input })
@@ -1919,6 +1922,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
     unwatch: (source) => unwatch(eventRuntime, source),
     watching: (source) => watching(eventRuntime, source),
     hook: pushHook,
+    received: ({ session, event }) => sessions.received(session, event),
     bound: boundJobs,
     rest: {
       log: eventLog,

@@ -699,7 +699,7 @@ export class PushStore {
 
   async deliveries(route: string, limit = 20): Promise<Array<Omit<Delivery, "payload">>> {
     return this.db.all(
-      `SELECT id,route,entry,state,outcome,due,lease_until,attempts,error,batch,created,settled,verdict
+      `SELECT id,route,entry,state,outcome,due,lease_until,attempts,error,batch,created,settled,verdict,receipt
          FROM push_deliveries WHERE route=? ORDER BY id DESC LIMIT ?`,
       route,
       Math.min(Math.max(1, limit), 100),

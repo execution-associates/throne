@@ -606,7 +606,9 @@ export default job({
 
 export async function claudeStandIn(s: System) {
   const got: Array<{ session: string; text: string }> = []
-  const state = { got, refused: 0, untrusted: false, stop: () => server.stop(true) }
+  /** Each session's events by id, which it keeps once, as Claude's do. */
+  const events = new Map<string, Set<string>>()
+  const state = { got, refused: 0, lost: 0, untrusted: false, stop: () => server.stop(true) }
   const project = {
     id: "chan_ticket",
     name: "Ticket 500",
@@ -665,10 +667,26 @@ export async function claudeStandIn(s: System) {
           },
           { status: 403 },
         )
-      const { events } = (await request.json()) as {
-        events: Array<{ message: { content: string } }>
+      const had = events.get(to) ?? new Set<string>()
+      events.set(to, had)
+      if (request.method === "GET") {
+        const after = new URL(request.url).searchParams.get("after_id") ?? ""
+        return had.has(after)
+          ? Response.json({ data: [] })
+          : Response.json({ error: { message: `Invalid after_id: ${after}` } }, { status: 400 })
       }
-      got.push({ session: to, text: events[0]!.message.content })
+      const [event] = (
+        (await request.json()) as {
+          events: Array<{ uuid: string; message: { content: string } }>
+        }
+      ).events
+      if (!had.has(event!.uuid)) got.push({ session: to, text: event!.message.content })
+      had.add(event!.uuid)
+      // It has the message, and its answer goes astray.
+      if (state.lost > 0) {
+        state.lost--
+        return new Response("gateway timeout", { status: 504 })
+      }
       return Response.json({})
     },
   })

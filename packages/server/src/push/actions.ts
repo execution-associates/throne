@@ -15,6 +15,7 @@ import {
   type Gather,
   type PushItem,
   type PushTarget,
+  type Receipt,
   type Route,
   type Source,
 } from "./model.ts"
@@ -34,6 +35,8 @@ export interface PushDeps {
   /** Brings an event source's subscription up, or tells why it cannot be. */
   readonly watch: (source: Source, caller: Caller) => Promise<void>
   readonly unwatch: (source: Source) => Promise<void>
+  /** Whether a coordinator's own session has what was sent to it. */
+  readonly received?: (receipt: Receipt) => Promise<boolean>
   /** Whether the caller may take that source's event itself. */
   readonly mayTake: (source: Source, caller: Caller) => Promise<boolean>
   /** An event source's subscription as it stands: `active`, or what is wrong with it. */
@@ -637,26 +640,38 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "list_push_deliveries",
       description:
-        "How a route's last items went: waiting, digest, delivered, logged, shadow or failed, with why, and each one's log entry.",
+        "How a route's last items went: waiting, digest, delivered, logged, shadow or failed, with why, and each one's log entry. received: true looks in Duet's or the project's own session for each delivered one, and answers received true or false with that session.",
       method: "GET",
       path: "pushes/routes/:id/deliveries",
       strict: true,
-      input: S.Struct({ id: S.String, limit: optional(S.Union([S.Number, S.String])) }),
-      run: ({ id, limit }) =>
+      input: S.Struct({
+        id: S.String,
+        limit: optional(S.Union([S.Number, S.String])),
+        received: optional(S.Union([S.Boolean, S.String])),
+      }),
+      run: ({ id, limit, received }) =>
         said(async () => {
           const { route } = await routeFor(id)
           const n = Number(limit ?? 20)
+          const deliveries = await store.deliveries(route.id, Number.isInteger(n) ? n : 20)
+          // Several items go as one message: each is looked for once.
+          const there = new Map<string, boolean>()
+          if (String(received) === "true" && deps.received)
+            for (const { receipt, state } of deliveries)
+              if (receipt && state === "delivered" && !there.has(receipt.event))
+                there.set(receipt.event, await deps.received(receipt))
           return {
-            deliveries: (await store.deliveries(route.id, Number.isInteger(n) ? n : 20)).map(
-              (one) => ({
-                id: one.id,
-                entry: one.entry,
-                state: one.state,
-                at: new Date(one.created).toISOString(),
-                ...(one.verdict === null ? {} : { verdict: one.verdict, outcome: one.outcome }),
-                ...(one.error === null ? {} : { error: one.error, attempts: one.attempts }),
-              }),
-            ),
+            deliveries: deliveries.map((one) => ({
+              ...(one.receipt && there.has(one.receipt.event)
+                ? { received: there.get(one.receipt.event), session: one.receipt.session }
+                : {}),
+              id: one.id,
+              entry: one.entry,
+              state: one.state,
+              at: new Date(one.created).toISOString(),
+              ...(one.verdict === null ? {} : { verdict: one.verdict, outcome: one.outcome }),
+              ...(one.error === null ? {} : { error: one.error, attempts: one.attempts }),
+            })),
           }
         }),
     }),

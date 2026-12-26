@@ -15,6 +15,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash, randomBytes } from "node:crypto"
 import type { Db } from "@throne/chat-server/pg"
 import { oneLine, passes, plain, readable } from "../push/match.ts"
+import type { Verdict } from "../decisions/rules.ts"
 import type { Payload, PushItem, PushTarget, Route } from "../push/model.ts"
 import { type PushStore, reopen } from "../push/store.ts"
 import type { Telling } from "../push/trouble.ts"
@@ -63,6 +64,7 @@ interface Moving {
   pipeline: string
   target: Extract<PushTarget, { kind: "script" | "pipeline" | "pipe" | "webhook" }>
   gathers: boolean
+  verdict: Verdict | null
 }
 
 export interface PipelineDeps {
@@ -141,6 +143,19 @@ export const valueOf = (payload: Payload): unknown => {
   const { source: _, headers: _headers, excluded: _excluded, why: _why, at, ...item } = payload
   return { ...item, at: new Date(at).toISOString() }
 }
+/** A script after a decision is given what was decided with the item, under `decided`. */
+const withDecision = (value: unknown, { outcome, verdict }: Moving): unknown =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? {
+        ...value,
+        decided: {
+          outcome,
+          rule: verdict?.rule ?? null,
+          ...(verdict?.unclassified === undefined ? {} : { unclassified: verdict.unclassified }),
+          ...(verdict?.decided === undefined ? {} : { answers: verdict.decided.answers }),
+        },
+      }
+    : value
 const again = (payload: Payload): PushItem => {
   const { source: _, headers: _headers, excluded: _excluded, why: _why, ...item } = payload
   return { ...item, value: valueOf(payload) }
@@ -838,7 +853,7 @@ export class Pipelines {
 
   private moving(which: string, ...params: Array<string | number>): Promise<Moving[]> {
     return this.db.all<Moving>(
-      `SELECT d.id,d.route,d.entry,d.payload,d.outcome,d.attempts,d.gather_key,d.journey,d.run,r.pipeline,r.target,
+      `SELECT d.id,d.route,d.entry,d.payload,d.outcome,d.attempts,d.gather_key,d.journey,d.run,d.verdict,r.pipeline,r.target,
            r.gather IS NOT NULL AS gathers
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
          WHERE r.pipeline IS NOT NULL AND ${which} ORDER BY d.id LIMIT 5000`,
@@ -888,11 +903,12 @@ export class Pipelines {
       )
       return
     }
+    const decides = target.node.startsWith("decide:")
     await this.onward(
       row,
       target.node,
-      target.node.startsWith("decide:") ? row.outcome : null,
-      item,
+      decides ? row.outcome : null,
+      decides ? { ...item, value: withDecision(item.value, row) } : item,
     )
   }
 

@@ -167,6 +167,12 @@ export type DeliveryState =
   | "shadow"
   | "failed"
 
+/** Where a coordinator has what was sent: its session then, and the event's id in it. */
+export interface Receipt {
+  readonly session: string
+  readonly event: string
+}
+
 export interface Delivery {
   readonly id: number
   readonly route: string
@@ -182,4 +188,5 @@ export interface Delivery {
   readonly created: number
   readonly settled: number | null
   readonly verdict: Verdict | null
+  readonly receipt: Receipt | null
 }

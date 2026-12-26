@@ -281,6 +281,24 @@ export async function run(s: System) {
     await s.until(async () => times("whimbrel urgent") === 1, "what came after it", 45_000)
     assert.ok(!heard().join().includes("lapwing"))
 
+    // Duet has it, though its answer went astray: it is looked for there, and not sent again.
+    claude.lost = 1
+    await add({ id: "h1", text: "redshank urgent" })
+    const toDuet = (await line("decide:decide", "duet:ticket-500")).id
+    const { deliveries } = await s.until(
+      async () => {
+        const got = await s.tool<{
+          deliveries: Array<{ state: string; received?: boolean; error?: string }>
+        }>("list_push_deliveries", { id: toDuet, received: true })
+        return claude.lost === 0 && got.deliveries[0]!.state === "delivered" ? got : undefined
+      },
+      "what Duet had already to be known delivered",
+      60_000,
+    )
+    assert.equal(times("redshank"), 1)
+    const sentOnes = deliveries.filter((one) => one.state === "delivered")
+    assert.ok(sentOnes.length > 3 && sentOnes.every((one) => one.received === true))
+
     // The map has names and counts: no words of an item, no secret, nothing the model is told.
     const map = JSON.stringify(await shown())
     for (const word of [secretWord, "Odile", "heron", "Ada", "gannet"])

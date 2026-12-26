@@ -605,7 +605,7 @@ export const steps: readonly string[] = [
   // graph; its lines are push routes (`pipeline`, from the part `from_node`,
   // only what came to `port`), and what waits on them deliveries: `journey` is
   // the pipeline's run each belongs to, `run` the script's that has it now. A
-  // held line has `paused_at`. pipeline_clocks is what starts its scripts;
+  // held line has `paused_at`. `receipt` is where Duet or a project has a delivery. pipeline_clocks is what starts its scripts;
   // job_touches, what each job was seen to use.
   `CREATE TABLE pipelines(job_id TEXT PRIMARY KEY REFERENCES jobs ON DELETE CASCADE, revision INTEGER NOT NULL,
      graph JSONB NOT NULL, watch BOOLEAN NOT NULL DEFAULT false, held_at BIGINT,
@@ -619,6 +619,7 @@ export const steps: readonly string[] = [
    CREATE INDEX push_routes_pipeline ON push_routes(pipeline) WHERE pipeline IS NOT NULL;
    ALTER TABLE push_deliveries ADD COLUMN journey TEXT;
    ALTER TABLE push_deliveries ADD COLUMN run TEXT;
+   ALTER TABLE push_deliveries ADD COLUMN receipt JSONB;
    CREATE INDEX push_deliveries_journey ON push_deliveries(journey) WHERE journey IS NOT NULL;
    CREATE INDEX push_deliveries_run ON push_deliveries(run) WHERE run IS NOT NULL;
    CREATE INDEX push_deliveries_moving ON push_deliveries(route) WHERE state IN ('waiting','running');

@@ -27,6 +27,9 @@ let runs: Array<{ run: string; items: JobInput["items"] }>
 /** What starting a job's run does beside being noted. */
 let starting: () => Promise<unknown>
 let delivery: PushDelivery
+/** What a coordinator has, by the event's id; `losing` keeps its answer. */
+let has: Map<string, string>
+let losing: boolean
 let bound: Record<string, Array<{ id: string; name: string }>>
 let jobHooks: JobHook[]
 const agent = {
@@ -61,6 +64,8 @@ beforeEach(async () => {
   fail = undefined
   runs = []
   starting = () => Promise.resolve()
+  has = new Map()
+  losing = false
   bound = {}
   jobHooks = []
   const deliver = (to: string, text: string, id?: string) => {
@@ -72,7 +77,13 @@ beforeEach(async () => {
     store,
     {
       bot: (id, event) => deliver(id, event.content, event.id),
-      duet: (channel, text) => deliver(channel, text),
+      duet: async (channel, text, { event, to }) => {
+        if (fail === undefined) await to("session_1")
+        await deliver(channel, text)
+        has.set(event, text)
+        if (losing) throw new Error("no answer: it may have the message")
+      },
+      received: async ({ session, event }) => session === "session_1" && has.has(event),
       project: (id, text) => deliver(id, text),
       job: (_id, run, { items }) => {
         runs.push({ run, items })
@@ -1663,4 +1674,32 @@ test("a route to a job takes nothing that decides for it, and never what the job
   await change({ to: { bot: "ops" } })
   expect((await store.route(route.id))!.gather).toBeNull()
   await expect(change({ gather: { by: "text", quiet_seconds: 5 } })).rejects.toThrow(/only a route/)
+})
+
+test("a message whose answer never came is looked for, and not sent again; one that is not there is", async () => {
+  await make({ to: { duet: "Claude" }, name: "Once" })
+  const source = (await store.source("Once"))!
+  await store.accept(source, { text: "heron" })
+  now += burstMs
+  losing = true
+  await delivery.tick()
+  expect(sent).toHaveLength(1)
+  // What comes meanwhile is not mixed in with it.
+  await store.accept(source, { text: "osprey" })
+  losing = false
+  now += 60_000
+  await delivery.tick()
+  await delivery.tick()
+  expect(sent.map((one) => /heron|osprey/.exec(one.text)![0])).toEqual(["heron", "osprey"])
+  await store.accept(source, { text: "plover" })
+  now += burstMs
+  losing = true
+  await delivery.tick()
+  // Lost on the way there: it is sent again, as the same event.
+  has.clear()
+  losing = false
+  now += 60_000
+  await delivery.tick()
+  expect(sent.filter((one) => one.text.includes("plover"))).toHaveLength(2)
+  expect(has.size).toBe(1)
 })
