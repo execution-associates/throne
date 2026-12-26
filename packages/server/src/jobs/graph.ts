@@ -87,6 +87,9 @@ export function badGraph(graph: Graph): string | undefined {
     if (node.kind === "script" && node.at_once !== undefined)
       if (!(Number.isInteger(node.at_once) && node.at_once >= 1 && node.at_once <= 32))
         return `${node.name}: at_once is 1 to 32`
+    if ("title" in node && node.title !== undefined)
+      if (typeof node.title !== "string" || node.title.trim() === "" || node.title.length > 64)
+        return `${node.name}: a title is 1 to 64 characters`
     if (node.kind === "decide") {
       const bad = badDecision(decisionOf(node))
       if (bad) return `${node.name}: ${bad}`

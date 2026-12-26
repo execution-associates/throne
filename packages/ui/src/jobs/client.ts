@@ -170,6 +170,8 @@ export const PipelinePart = Schema.Struct({
   id: Schema.String,
   kind: Schema.String,
   name: Schema.String,
+  /** What its pipeline calls it, where that is not its name. */
+  title: Schema.optionalKey(Schema.String),
   /** A script's, a service's or a pipeline's: its job as it is called now, whether it is on, how it is. */
   job: Schema.optionalKey(Schema.String),
   on: Schema.optionalKey(Schema.Boolean),

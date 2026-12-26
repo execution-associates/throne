@@ -24,7 +24,7 @@ import {
   watchPipeline,
 } from "./client.ts"
 import { Problem } from "./parts.ts"
-import { clockWords, drawn, isEnd, kindOfPart, standing } from "./pipeline-map.ts"
+import { clockWords, drawn, isEnd, kindOfPart, standing, titleOf } from "./pipeline-map.ts"
 
 const picked = "pipeline-pick"
 /** The element the map is drawn in; `on("pipeline-pick")` hears each press on a box. */
@@ -48,7 +48,16 @@ const PipelineMap = Mount.make(
           detail: Schema.String,
           tone: Tone,
           dim: Schema.Boolean,
-          members: Schema.Array(Schema.String),
+          rows: Schema.Array(
+            Schema.Struct({
+              id: Schema.String,
+              title: Schema.String,
+              detail: Schema.String,
+              tone: Tone,
+              dim: Schema.Boolean,
+              change: Change,
+            }),
+          ),
           change: Change,
           column: Schema.Number,
         }),
@@ -94,7 +103,6 @@ export const PipelineMessage = UiSchema.TaggedEnum({
   LoadedRevisions: { revisions: Schema.Array(Schema.Number) },
   Failed: { reason: Schema.String },
   Pressed: { id: Schema.String },
-  Folded: {},
   PickedEnd: { end: Schema.NullOr(Schema.String) },
   PickedRevision: { revision: Schema.String },
   ClickedHold: { on: Schema.Boolean, line: Schema.NullOr(Schema.String) },
@@ -166,7 +174,6 @@ export const PipelineView = Html.component({
     error: Schema.NullOr(Schema.String),
     part: Schema.NullOr(Schema.String),
     end: Schema.NullOr(Schema.String),
-    open: Schema.Array(Schema.String),
     busy: Schema.Boolean,
   }),
   message: PipelineMessage,
@@ -180,7 +187,6 @@ export const PipelineView = Html.component({
       error: null,
       part: null,
       end: null,
-      open: [],
       busy: false,
     }).run(Load.make({ name: $.props.name, revision: $.props.revision }))
     return $.props.path === null ? start.run(LoadRevisions.make({ name: $.props.name })) : start
@@ -195,11 +201,7 @@ export const PipelineView = Html.component({
     LoadedOther: ($, { shown }) => $.evolve({ other: shown }),
     LoadedRevisions: ($, { revisions }) => $.evolve({ revisions }),
     Failed: ($, { reason }) => $.evolve({ error: reason, busy: false }),
-    Pressed: ($, { id }) =>
-      id.startsWith("fold:")
-        ? $.evolve({ open: [...$.model.open, id] })
-        : $.evolve({ part: $.model.part === id ? null : id }),
-    Folded: ($) => $.evolve({ open: [] }),
+    Pressed: ($, { id }) => $.evolve({ part: $.model.part === id ? null : id }),
     PickedEnd: ($, { end }) => $.evolve({ end }),
     PickedRevision: ($, { revision }) =>
       revision === ""
@@ -229,14 +231,13 @@ export const PipelineView = Html.component({
     const { pipeline, parts, lines } = shown
     const { boxes, wires } = drawn(shown, {
       now,
-      open: model.open,
       only: model.end,
       path,
       against: other,
     })
     const named = (id: string) => {
       const part = parts.find((one) => one.id === id)
-      return part?.job ?? part?.name ?? id
+      return part ? titleOf(part) : id
     }
     const map = MapHost(h)
       .class("job-shape pipeline-map block min-w-0 text-13 text-muted")
@@ -317,8 +318,11 @@ export const PipelineView = Html.component({
       return Panel(
         h,
         {
-          title: part.job ?? part.name,
-          description: kindOfPart(part.kind),
+          title: titleOf(part),
+          description:
+            part.title !== undefined && part.job !== undefined
+              ? `${kindOfPart(part.kind)} ${part.job}`
+              : kindOfPart(part.kind),
           hook: "pipeline-part",
           key: part.id,
           actions: [
@@ -464,8 +468,6 @@ export const PipelineView = Html.component({
                 })),
               ],
             }),
-          model.open.length > 0 &&
-            Button(h, { label: "Fold collectors", hook: "pipeline-fold" }).on("click", M.Folded()),
           model.revisions.length > 0 &&
             h.select
               .class(fieldClass("pipeline-compare ml-auto max-w-trunc flex-none"))

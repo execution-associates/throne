@@ -16,7 +16,14 @@ interface Line {
 }
 interface Shown {
   pipeline: { revision: number; on: boolean; watch: boolean; held_at: number | null }
-  parts: Array<{ id: string; kind: string; state?: string; reaches?: Array<{ name: string }> }>
+  parts: Array<{
+    id: string
+    kind: string
+    state?: string
+    reaches?: Array<{ name: string }>
+    next_fire?: number
+    last_fired?: number
+  }>
   lines: Line[]
 }
 interface Run {
@@ -258,6 +265,36 @@ export async function run(s: System) {
     assert.equal(times("buzzard 1"), 1)
     await s.tool("update_job", { job: "harbor", code: wiring() })
 
+    // Many places items come from are listed, each by what the pipeline calls it, and each pressed for itself.
+    await script("tide", "return null")
+    await script("gull", "return null")
+    await s.tool("update_job", {
+      job: "harbor",
+      code: wiring(`  judged.on("digest").digest(["06:00"]).to(duet("ticket-500"))\n`)
+        .replace('service("collect")', 'service("collect", { title: "Harbor log" })')
+        .replace("merge(", 'merge(script("tide"), script("gull"), ')
+        .replace('script("tide")', 'started(script("tide"))')
+        .replace('script("gull")', 'started(script("gull"))'),
+    })
+    await page.goto(`${s.base}/jobs/harbor`)
+    await page.waitForSelector("pipeline-map[data-ready]")
+    assert.deepEqual(
+      (
+        await page.$$eval(".pipe-row", (all) => all.map((one) => (one as HTMLElement).title))
+      ).toSorted(),
+      ["Harbor log", "gull", "poll", "tide"],
+    )
+    assert.ok(
+      (await page.$$eval(".pipe-label", (all) => all.map((one) => one.textContent))).includes(
+        "deliver, digest",
+      ),
+    )
+    await page.click('[data-part="service:collect"]')
+    await page.waitForFunction(() =>
+      document.querySelector(".pipeline-part")?.textContent?.includes("Service collect"),
+    )
+    await s.tool("update_job", { job: "harbor", code: wiring() })
+
     // A webhook there before feeds it too, and stays while it does.
     await s.tool("test_push", { id: "Letters", body: "avocet urgent" })
     await s.until(async () => times("avocet urgent") === 1, "the webhook's", 45_000)
@@ -398,8 +435,19 @@ export async function controls(s: System) {
     await s.tool("update_job", { job: "harbor", enabled: false })
     assert.deepEqual([await on("collect"), await on("spare")], [false, false])
     await add({ id: "g1", text: "pochard urgent" })
+    const clock = async () => {
+      const { next_fire, last_fired } = (await shown()).parts.find((one) =>
+        one.id.startsWith("schedule:"),
+      )!
+      return { next: next_fire!, last: last_fired! }
+    }
+    await s.until(async () => (await clock()).next < Date.now(), "a time it misses", 20_000)
+    const missed = await clock()
     await s.tool("update_job", { job: "harbor", enabled: true })
     assert.deepEqual([await on("collect"), await on("spare")], [true, false])
+    // What it missed is not made up for: its next time is from now.
+    await Bun.sleep(2500)
+    assert.equal((await clock()).last, missed.last)
     await s.until(async () => times("pochard urgent") === 1, "what came while it was off", 45_000)
 
     await claude.stop()
