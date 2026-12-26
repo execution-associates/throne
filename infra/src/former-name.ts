@@ -2,6 +2,7 @@
 // lasso: its settings, and the machine's old files and units, which are let go
 // of and turned off but not removed. Agents started before load the mod from
 // there, and starting those units again is how a deploy is undone.
+import { dirname } from "node:path"
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
@@ -82,13 +83,15 @@ export const inPlaceOfFormer = (name: string, content: string, home: string, thr
 }
 
 /**
- * The former install's binary, set aside and a link to throne's in its place. A
+ * The former install's binary, set aside and a link to throne's in its place,
+ * and its mod the same: a session started before the rename, or restarted with
+ * the arguments it had then, loads the mod from here. A
  * checkout from before the rename asks that path which version is installed,
  * and must hear throne's: else it would deploy over it, and remove it. One
  * line, with nothing in it systemd or a single-quoted shell word would read.
  */
 export const setFormerAside = (home: string, throne: string): string =>
-  `cd ${home}/.local/share/lasso 2>/dev/null || exit 0; if [ -f lasso ] && [ ! -L lasso ]; then mv lasso lasso.before-throne; ln -s ${throne} lasso; fi`
+  `cd ${home}/.local/share/lasso 2>/dev/null || exit 0; if [ -f lasso ] && [ ! -L lasso ]; then mv lasso lasso.before-throne; ln -s ${throne} lasso; fi; if [ -d mod ] && [ ! -L mod ]; then rm -rf mod.before-throne && mv mod mod.before-throne && ln -s ${dirname(throne)}/mod mod; fi`
 
 /** Commands someone already has by the former names run throne. */
 export const formerLinks = (bin: string, throne: string): string =>

@@ -593,6 +593,10 @@ export const steps: readonly string[] = [
   // gather_key is what they have in common.
   `ALTER TABLE push_routes ADD COLUMN gather JSONB;
    ALTER TABLE push_deliveries ADD COLUMN gather_key TEXT;`,
+  // Who a service filed an ask for (agent-asks.ts, `for`), and why throne took one back.
+  `ALTER TABLE agent_asks ADD COLUMN for_terminal TEXT;
+   ALTER TABLE agent_asks ADD COLUMN for_session TEXT;
+   ALTER TABLE agent_asks ADD COLUMN withdrawn_reason TEXT;`,
 ]
 
 /** Brings throne's tables up to date. Safe on every start. */

@@ -17,7 +17,7 @@ export interface AgentAsks {
 
 /** Whether an ask is this terminal's: asked from its address since it started. */
 const askedBy = (ask: Ask, terminal: Pick<Terminal, "address" | "createdMs">) =>
-  ask.agent?.address === terminal.address &&
+  (ask.agent?.address === terminal.address || ask.agent?.for === terminal.address) &&
   (Date.parse(ask.created_at) || 0) >= terminal.createdMs - slackMs
 
 /** Both harnesses mirror native plan reviews as document-width hook asks. */

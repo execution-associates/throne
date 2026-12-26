@@ -58,6 +58,11 @@ test("a checkout from before asks the former binary its version and hears throne
   for (let i = 0; i < 2; i++) expect(Bun.spawnSync(["sh", "-c", script]).exitCode).toBe(0)
   expect(readlinkSync(join(was, "lasso"))).toBe("/opt/throne")
   expect(readFileSync(join(was, "lasso.before-throne"), "utf8")).toBe("old")
+  // A session started before the rename still loads its mod from here.
+  mkdirSync(join(was, "mod"))
+  for (let i = 0; i < 2; i++) expect(Bun.spawnSync(["sh", "-c", script]).exitCode).toBe(0)
+  expect(readlinkSync(join(was, "mod"))).toBe("/opt/mod")
+  expect(existsSync(join(was, "mod.before-throne"))).toBe(true)
   // Nothing to set aside on a machine that never had it.
   const fresh = mkdtempSync(join(tmpdir(), "fresh-"))
   expect(Bun.spawnSync(["sh", "-c", setFormerAside(fresh, "/opt/throne")]).exitCode).toBe(0)
