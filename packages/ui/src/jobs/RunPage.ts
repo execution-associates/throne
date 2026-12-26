@@ -507,7 +507,9 @@ export const RunPage = Html.component({
               pending: model.busy,
               hook: "run-drop-retry",
             }).on("click", RunPageMessage.ClickedCancel()),
+          // One item's way: what failed is run again at its own script, and goes on from there.
           ended &&
+            detail.path === undefined &&
             Button(h, {
               kind: "primary",
               label: "Retry all",
@@ -542,22 +544,23 @@ export const RunPage = Html.component({
           timeline(),
         ),
         stepPane(),
-        Panel(
-          h,
-          {
-            title: "Log",
-            description: ended ? "Everything its script printed" : "Live",
-            hook: "run-log",
-          },
-          model.log.trim() === ""
-            ? h.p
-                .class("text-12 text-muted")
-                .children(ended ? "It printed nothing." : "Nothing yet.")
-            : RunLog(h, { key: "run-log", props: { log: model.log } }),
-          h.p
-            .class("text-12 text-muted")
-            .children("Secret values never show here: each is cut out as ••••."),
-        ),
+        detail.path === undefined &&
+          Panel(
+            h,
+            {
+              title: "Log",
+              description: ended ? "Everything its script printed" : "Live",
+              hook: "run-log",
+            },
+            model.log.trim() === ""
+              ? h.p
+                  .class("text-12 text-muted")
+                  .children(ended ? "It printed nothing." : "Nothing yet.")
+              : RunLog(h, { key: "run-log", props: { log: model.log } }),
+            h.p
+              .class("text-12 text-muted")
+              .children("Secret values never show here: each is cut out as ••••."),
+          ),
         Panel(
           h,
           {
@@ -567,7 +570,7 @@ export const RunPage = Html.component({
                 [
                   ["output", "Output"],
                   ["input", "Input"],
-                  ["script", "Script"],
+                  ["script", detail.path === undefined ? "Script" : "Wiring"],
                 ] as const
               ).map(([pane, label]) => ({
                 label,

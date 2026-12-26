@@ -185,11 +185,9 @@ export async function pathOf(db: Db, journey: string) {
   }>(
     `SELECT d.id,d.route,r.from_node,r.target,d.state,d.outcome,d.run,d.error,d.verdict->>'rule' AS rule,d.created,d.settled,d.journey
        FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-       WHERE d.journey=? OR (d.run IS NOT NULL AND d.run IN (SELECT run FROM push_deliveries WHERE journey=? AND run IS NOT NULL))
-         OR (d.journey IN (SELECT b.journey FROM push_deliveries a JOIN push_deliveries b ON a.run=b.run WHERE a.journey=? AND a.run IS NOT NULL)
+       WHERE d.journey=? OR (d.journey IN (SELECT b.journey FROM push_deliveries a JOIN push_deliveries b ON a.run=b.run WHERE a.journey=? AND a.run IS NOT NULL)
              AND d.created>=(SELECT min(settled) FROM push_deliveries WHERE journey=? AND run IS NOT NULL))
        ORDER BY d.id`,
-    journey,
     journey,
     journey,
     journey,

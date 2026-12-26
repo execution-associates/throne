@@ -93,6 +93,7 @@ export const PipelineMessage = UiSchema.TaggedEnum({
   LoadedRevisions: { revisions: Schema.Array(Schema.Number) },
   Failed: { reason: Schema.String },
   Pressed: { id: Schema.String },
+  Folded: {},
   PickedEnd: { end: Schema.NullOr(Schema.String) },
   PickedRevision: { revision: Schema.String },
   ClickedHold: { on: Schema.Boolean, line: Schema.NullOr(Schema.String) },
@@ -197,6 +198,7 @@ export const PipelineView = Html.component({
       id.startsWith("fold:")
         ? $.evolve({ open: [...$.model.open, id] })
         : $.evolve({ part: $.model.part === id ? null : id }),
+    Folded: ($) => $.evolve({ open: [] }),
     PickedEnd: ($, { end }) => $.evolve({ end }),
     PickedRevision: ($, { revision }) =>
       revision === ""
@@ -247,7 +249,7 @@ export const PipelineView = Html.component({
         .key(label)
         .class("flex min-w-0 items-baseline gap-2 text-12")
         .children(
-          h.span.class("w-24 flex-none text-muted").children(label),
+          h.span.class("w-meta flex-none text-muted").children(label),
           h.span.class("min-w-0 flex-1 wrap-anywhere text-ink").children(value),
         )
 
@@ -382,7 +384,7 @@ export const PipelineView = Html.component({
               .class("flex min-h-row min-w-0 items-center gap-3 border-t border-line text-12")
               .children(
                 h.span
-                  .class("w-16 flex-none font-mono tabular text-muted")
+                  .class("w-meta flex-none font-mono tabular text-muted")
                   .children(`+${elapsed(Math.max(0, step.at - path[0]!.at))}`),
                 h.span
                   .class("min-w-0 flex-1 truncate-1 text-13 text-ink")
@@ -459,6 +461,8 @@ export const PipelineView = Html.component({
                 })),
               ],
             }),
+          model.open.length > 0 &&
+            Button(h, { label: "Fold collectors", hook: "pipeline-fold" }).on("click", M.Folded()),
           model.revisions.length > 0 &&
             h.select
               .class(fieldClass("pipeline-compare ml-auto max-w-trunc flex-none"))

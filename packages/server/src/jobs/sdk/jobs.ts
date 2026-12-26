@@ -373,8 +373,8 @@ export interface PipelineParts {
   script(name: string, options?: { readonly at_once?: number }): Stream
   /** Another pipeline: each item is its input, and what reaches its output goes on. */
   pipeline(name: string): Stream
-  /** Several as one. */
-  merge(...streams: ReadonlyArray<Stream>): Stream
+  /** Several as one, under a name of its own if the first is one: merge("messages", a, b). */
+  merge(...streams: ReadonlyArray<Stream | string>): Stream
   /** Runs a script over and over, and goes on with what it returns: each item with an `id` once. */
   every(interval: Duration, script: Stream): Stream
   /** The same at a cron expression's times. */
@@ -501,8 +501,9 @@ function graphOf(wire: (parts: PipelineParts) => void): Graph {
         true,
       ),
     pipeline: (name) => stream({ id: `pipeline:${name}`, kind: "pipeline", name }, {}, true),
-    merge: (...streams) => {
-      const name = nth("merge")
+    merge: (...given) => {
+      const name = typeof given[0] === "string" ? given[0] : nth("merge")
+      const streams = given.filter((one) => typeof one !== "string")
       const node = stream({ id: `merge:${name}`, kind: "merge", name }, {}, true)
       for (const one of streams) one.to(node)
       return node

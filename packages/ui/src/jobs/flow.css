@@ -44,6 +44,8 @@
 
 /* A pipeline's map (pipeline-flow.ts): how a part is shows on its left edge. */
 .pipe-box {
+  /* React Flow takes presses away from what it neither drags nor selects. */
+  pointer-events: all;
   border-left-width: 3px;
 }
 .pipe-box:hover {

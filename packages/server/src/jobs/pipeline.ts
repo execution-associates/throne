@@ -88,6 +88,9 @@ export interface PipelineDeps {
 }
 
 const open = "('deciding','waiting','digest','running')"
+/** The journeys that `r` was gathered into. */
+const together = `FROM push_deliveries a JOIN push_deliveries b ON b.run=a.run AND b.id<a.id AND b.journey<>a.journey
+  JOIN job_runs o ON o.id=b.journey WHERE a.journey=r.id AND a.run IS NOT NULL`
 const tries = 12
 const leaseMs = 60_000
 /** Items of one kind a script is given at once. */
@@ -173,10 +176,12 @@ export class Pipelines {
   // ---- what is live ---------------------------------------------------------------
 
   private async rows(which = "true", ...params: Array<string | number>): Promise<Row[]> {
-    return this.db.all<Row>(
+    const rows = await this.db.all<Row>(
       `SELECT p.*, j.enabled, j.name FROM pipelines p JOIN jobs j ON j.id=p.job_id WHERE ${which} ORDER BY j.name`,
       ...params,
     )
+    // The database answers a yes as 1.
+    return rows.map((row) => ({ ...row, watch: Boolean(row.watch), enabled: Boolean(row.enabled) }))
   }
   async row(ref: string): Promise<Row> {
     const [row] = await this.rows("(j.id=? OR j.name=?)", ref, ref)
@@ -1038,20 +1043,19 @@ export class Pipelines {
     return moved
   }
 
-  /** Ends the journeys nothing is left of. */
+  /**
+   * Ends the journeys nothing is left of. One gathered with others went on as
+   * the first of them: it ends when that does, and as that does.
+   */
   private async settle(): Promise<void> {
-    const over = await this.db.all<{
-      id: string
-      output: unknown
-      error: string | null
-      takes: boolean
-    }>(
-      `SELECT r.id,r.output,
-           (SELECT d.error FROM push_deliveries d WHERE d.journey=r.id AND d.state='failed' ORDER BY d.id LIMIT 1) AS error,
-           p.graph @> '{"nodes":[{"id":"output"}]}'::jsonb AS takes
+    const over = await this.db.all<{ id: string; output: unknown; error: string | null }>(
+      `SELECT r.id,r.output,COALESCE(
+           (SELECT d.error FROM push_deliveries d WHERE d.journey=r.id AND d.state='failed' ORDER BY d.id LIMIT 1),
+           (SELECT min(o.error) ${together})) AS error
          FROM job_runs r JOIN pipelines p ON p.job_id=r.job_id
          WHERE r.ended_at IS NULL
-           AND NOT EXISTS (SELECT 1 FROM push_deliveries d WHERE d.journey=r.id AND d.state IN ${open}) LIMIT 500`,
+           AND NOT EXISTS (SELECT 1 FROM push_deliveries d WHERE d.journey=r.id AND d.state IN ${open})
+           AND NOT EXISTS (SELECT 1 ${together} AND o.ended_at IS NULL) LIMIT 500`,
     )
     for (const { id, output, error } of over) {
       const given = Array.isArray(output) ? output : []

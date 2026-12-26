@@ -194,6 +194,31 @@ export async function run(s: System) {
       "the database keep opens, on its part",
     )
 
+    // The page draws just what it is wired of, what starts a script said on the script.
+    const { page } = s
+    const drawing = async () => {
+      await page.goto(`${s.base}/jobs/harbor`)
+      await page.waitForSelector("pipeline-map[data-ready]")
+      return page.$$eval("[data-part]", (all) =>
+        all.map((one) => (one as HTMLElement).dataset.part!).toSorted(),
+      )
+    }
+    assert.deepEqual(
+      await drawing(),
+      (await shown()).parts
+        .map((one) => one.id)
+        .filter((id) => !id.startsWith("schedule:"))
+        .toSorted(),
+    )
+    await page.click('[data-part="script:keep"]')
+    await page.waitForFunction(() =>
+      document.querySelector(".pipeline-part")?.textContent?.includes("database kept.db"),
+    )
+    // And an item's run, its way through.
+    await page.goto(`${s.base}/runs/${runs.at(-1)!.id}`)
+    await page.waitForSelector("pipeline-map[data-ready]")
+    await page.waitForFunction(() => document.querySelectorAll(".pipeline-path li").length >= 4)
+
     // The wiring changed: items and the drawing change with it, and back.
     await script("shout", `return { text: input.text.toUpperCase(), facts: { vip: "true" } }`)
     await s.tool("update_job", {
@@ -201,10 +226,12 @@ export async function run(s: System) {
       code: wiring(`  messages.to(script("shout")).to(duet("ticket-500"))\n`),
     })
     assert.ok((await shown()).parts.some((one) => one.id === "script:shout"))
+    assert.ok((await drawing()).includes("script:shout"), "the page draws the new part")
     await add({ id: "d1", text: "fulmar" })
     await s.until(async () => times("FULMAR") === 1, "the new way", 45_000)
     await s.tool("restore_job_revision", { job: "harbor", revision: 1 })
     assert.ok(!(await shown()).parts.some((one) => one.id === "script:shout"))
+    assert.ok(!(await drawing()).includes("script:shout"), "and no more once it is gone")
     await add({ id: "d2", text: "gannet urgent" })
     await s.until(async () => times("gannet urgent") === 1, "the old way", 45_000)
     assert.equal(times("GANNET"), 0)
@@ -246,8 +273,11 @@ export async function controls(s: System) {
   await seen(one, async () => {
     const { claude, kept, add, heard, times, shown, line } = one
     await s.tool("create_job", { name: "harbor", code: wiring(), pipeline: true })
-    // Held, through a crash: collecting goes on, nothing leaves, and all of it goes once after.
-    await s.tool("hold_pipeline", { pipeline: "harbor" })
+    // Held from its page, through a crash: collecting goes on, nothing leaves, and all of it goes once after.
+    await s.page.goto(`${s.base}/jobs/harbor`)
+    await s.page.waitForSelector(".pipeline-hold")
+    await s.page.click(".pipeline-hold")
+    await s.page.waitForFunction(() => document.body.textContent!.includes("Held, 0 waiting"))
     await add({ id: "c1", text: "curlew urgent" }, { id: "c2", text: "dunlin urgent" })
     await s.until(
       async () => (await line("service:collect", "merge:merge")).waiting === 2,
@@ -271,7 +301,9 @@ export async function controls(s: System) {
       /3 items are still on a line from collect/,
     )
     assert.deepEqual((await shown()).pipeline, before.pipeline)
-    await s.tool("release_pipeline", { pipeline: "harbor" })
+    await s.page.reload()
+    await s.page.waitForFunction(() => document.body.textContent!.includes("Held, 3 waiting"))
+    await s.page.click(".pipeline-hold")
     await s.until(
       async () => ["curlew", "dunlin", "egret"].every((one) => times(`${one} urgent`) >= 1),
       "what was held",

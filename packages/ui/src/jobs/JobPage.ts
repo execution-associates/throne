@@ -2325,7 +2325,11 @@ export const JobPage = Html.component({
         title: job.name,
         back,
         meta: [
-          service ? cardState(job, now, () => "").line : job.enabled ? lastWords : "off",
+          service || job.spec.pipeline
+            ? cardState(job, now, () => "").line
+            : job.enabled
+              ? lastWords
+              : "off",
           `rev ${job.revision}`,
         ],
         controls: [

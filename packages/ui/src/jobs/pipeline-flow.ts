@@ -1,12 +1,10 @@
 // A pipeline's map, drawn with React Flow. Loaded only when a map opens
 // (PipelineView.ts). A press on a box is an event of the element it is in.
 import {
-  Controls,
   type Edge,
   EdgeLabelRenderer,
   BaseEdge,
   type EdgeProps,
-  getBezierPath,
   Handle,
   MarkerType,
   type Node,
@@ -18,10 +16,8 @@ import {
 import "@xyflow/react/base.css"
 import { createElement as el, Fragment, useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { type Box, boxSize, type Drawn, placed, type Wire } from "./pipeline-map.ts"
+import { type Box, type Drawn, placed, type Track, type Wire } from "./pipeline-map.ts"
 import "./flow.css"
-
-const fit = { maxZoom: 1, padding: 0.04 }
 
 type BoxNode = Node<{ box: Box; across: boolean; chosen: boolean; pick: () => void }>
 function BoxView({ data: { box, across, chosen, pick } }: NodeProps<BoxNode>) {
@@ -55,10 +51,13 @@ function BoxView({ data: { box, across, chosen, pick } }: NodeProps<BoxNode>) {
   )
 }
 
-type WireEdge = Edge<{ wire: Wire }>
-function WireView({ data, markerEnd, ...at }: EdgeProps<WireEdge>) {
-  const { wire } = data!
-  const [path, x, y] = getBezierPath(at)
+type WireEdge = Edge<{ wire: Wire; track: Track; across: boolean }>
+function WireView({ data, markerEnd }: EdgeProps<WireEdge>) {
+  const {
+    wire,
+    across,
+    track: { path, label },
+  } = data!
   return el(
     Fragment,
     null,
@@ -78,6 +77,7 @@ function WireView({ data, markerEnd, ...at }: EdgeProps<WireEdge>) {
       },
     }),
     wire.label !== "" &&
+      label !== null &&
       !wire.dim &&
       el(EdgeLabelRenderer, {
         children: el(
@@ -85,7 +85,9 @@ function WireView({ data, markerEnd, ...at }: EdgeProps<WireEdge>) {
           {
             className:
               "pipe-label absolute whitespace-nowrap rounded-chip bg-plate px-1 text-11 text-muted",
-            style: { transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` },
+            style: {
+              transform: `translate(${across ? "-50%" : "0"}, -50%) translate(${label.x}px, ${label.y}px)`,
+            },
           },
           wire.label,
         ),
@@ -116,8 +118,8 @@ function Map_({
     id: box.id,
     type: "box",
     position: spot.at.get(box.id)!,
-    ...boxSize,
-    measured: boxSize,
+    ...spot.box,
+    measured: spot.box,
     focusable: false,
     data: { box, across: spot.across, chosen: args.chosen === box.id, pick: () => pick(box.id) },
   }))
@@ -129,48 +131,40 @@ function Map_({
     animated: wire.busy,
     focusable: false,
     markerEnd: { type: MarkerType.ArrowClosed, color: "var(--muted)" },
-    data: { wire },
+    data: { wire, track: spot.tracks[at]!, across: spot.across },
   }))
-  // Refitted when its boxes or its room change, never by a poll: a person's zoom stays.
+  const scale = Math.min(1, room / (spot.width + 8))
+  // Laid out by its own numbers, so it need not be measured to fit. Again when
+  // its boxes or its room change, never by a poll: a person's zoom stays.
   const layout = `${room}:${args.boxes.map((one) => one.id).join()}`
   useEffect(() => {
     if (!flow) return
-    const frame = requestAnimationFrame(() => void flow.fitView(fit).then(ready))
-    return () => cancelAnimationFrame(frame)
+    void flow
+      .setViewport({ x: Math.max(4, (room - spot.width * scale) / 2), y: 12, zoom: scale })
+      .then(ready)
   }, [flow, layout])
-  const scale = Math.min(1, room / (spot.width * 1.08))
   return el(
     "div",
-    { style: { height: Math.min(1400, Math.max(180, spot.height * scale * 1.08 + 24)) } },
-    el(
-      ReactFlow<BoxNode, WireEdge>,
-      {
-        nodes,
-        edges,
-        nodeTypes,
-        edgeTypes,
-        onInit: setFlow,
-        proOptions: { hideAttribution: true },
-        nodesDraggable: false,
-        nodesConnectable: false,
-        elementsSelectable: false,
-        edgesFocusable: false,
-        deleteKeyCode: null,
-        zoomOnScroll: false,
-        preventScrolling: false,
-        panOnDrag: room >= 700,
-        minZoom: 0.2,
-        maxZoom: 2,
-      },
-      room >= 700 &&
-        el(Controls, {
-          className:
-            "overflow-hidden rounded-control border border-faint bg-plate text-muted max-md:hidden",
-          orientation: "horizontal",
-          showInteractive: false,
-          fitViewOptions: fit,
-        }),
-    ),
+    { style: { height: Math.ceil(spot.height * scale) + 28 } },
+    el(ReactFlow<BoxNode, WireEdge>, {
+      nodes,
+      edges,
+      nodeTypes,
+      edgeTypes,
+      onInit: setFlow,
+      proOptions: { hideAttribution: true },
+      nodesDraggable: false,
+      nodesConnectable: false,
+      elementsSelectable: false,
+      edgesFocusable: false,
+      deleteKeyCode: null,
+      zoomOnScroll: false,
+      zoomOnDoubleClick: false,
+      preventScrolling: false,
+      panOnDrag: spot.across,
+      minZoom: 0.2,
+      maxZoom: 2,
+    }),
   )
 }
 
