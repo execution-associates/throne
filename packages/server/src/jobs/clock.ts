@@ -19,12 +19,21 @@ export class JobClock {
   private ticking = false
   private lastPrune = 0
   private lastExpire = 0
+  /** How often each event was not taken by pipelines. */
+  private readonly stumbled = new Map<number, number>()
 
   constructor(
     private readonly store: JobStore,
     private readonly runner: JobRunner,
     private readonly log: (line: string) => void = console.log,
     private readonly now: () => number = Date.now,
+    /** Pipelines that wait for an event. */
+    private readonly happened?: (event: {
+      seq: number
+      event: string
+      fields: Record<string, string>
+      at: number
+    }) => Promise<void>,
   ) {}
 
   /** One look: due schedules, then events. Never rejects; a second call while one runs is skipped. */
@@ -79,6 +88,16 @@ export class JobClock {
           )
         }
       }
+      try {
+        await this.happened?.(event as never)
+      } catch (error) {
+        // Tried again with the next look; one that never works must not hold up the rest.
+        const tried = (this.stumbled.get(event.seq) ?? 0) + 1
+        this.stumbled.set(event.seq, tried)
+        if (tried < 10) throw error
+        this.log(`jobs: pipelines did not take event ${event.seq}: ${error}`)
+      }
+      this.stumbled.delete(event.seq)
       await this.store.takeEvent(event.seq)
     }
   }

@@ -27,6 +27,12 @@ let runs: Array<{ run: string; items: JobInput["items"] }>
 /** What starting a job's run does beside being noted. */
 let starting: () => Promise<unknown>
 let delivery: PushDelivery
+/** What a coordinator has, by the event's id; `losing` keeps its answer. */
+let has: Map<string, string>
+let losing: boolean
+/** The session will not have it; or cannot be looked in. */
+let refusing: boolean
+let looking: Error | undefined
 let bound: Record<string, Array<{ id: string; name: string }>>
 let jobHooks: JobHook[]
 const agent = {
@@ -61,6 +67,10 @@ beforeEach(async () => {
   fail = undefined
   runs = []
   starting = () => Promise.resolve()
+  has = new Map()
+  losing = false
+  refusing = false
+  looking = undefined
   bound = {}
   jobHooks = []
   const deliver = (to: string, text: string, id?: string) => {
@@ -72,7 +82,20 @@ beforeEach(async () => {
     store,
     {
       bot: (id, event) => deliver(id, event.content, event.id),
-      duet: (channel, text) => deliver(channel, text),
+      duet: async (channel, text, { event, to, refused }) => {
+        if (fail === undefined || refusing) await to("session_1")
+        if (refusing) {
+          refused()
+          throw new Error("HTTP 404")
+        }
+        await deliver(channel, text)
+        has.set(event, text)
+        if (losing) throw new Error("no answer: it may have the message")
+      },
+      received: async ({ session, event }) => {
+        if (looking) throw looking
+        return session === "session_1" && has.has(event)
+      },
       project: (id, text) => deliver(id, text),
       job: (_id, run, { items }) => {
         runs.push({ run, items })
@@ -1663,4 +1686,73 @@ test("a route to a job takes nothing that decides for it, and never what the job
   await change({ to: { bot: "ops" } })
   expect((await store.route(route.id))!.gather).toBeNull()
   await expect(change({ gather: { by: "text", quiet_seconds: 5 } })).rejects.toThrow(/only a route/)
+})
+
+test("a message whose answer never came is looked for, and not sent again; one that is not there is", async () => {
+  await make({ to: { duet: "Claude" }, name: "Once" })
+  const source = (await store.source("Once"))!
+  await store.accept(source, { text: "heron" })
+  now += burstMs
+  losing = true
+  await delivery.tick()
+  expect(sent).toHaveLength(1)
+  // What comes meanwhile is not mixed in with it.
+  await store.accept(source, { text: "osprey" })
+  losing = false
+  now += 60_000
+  await delivery.tick()
+  await delivery.tick()
+  expect(sent.map((one) => /heron|osprey/.exec(one.text)![0])).toEqual(["heron", "osprey"])
+  await store.accept(source, { text: "plover" })
+  now += burstMs
+  losing = true
+  await delivery.tick()
+  // Lost on the way there: it is sent again, as the same event.
+  has.clear()
+  losing = false
+  now += 60_000
+  await delivery.tick()
+  expect(sent.filter((one) => one.text.includes("plover"))).toHaveLength(2)
+  expect(has.size).toBe(1)
+})
+
+test("sent again by hand, what had arrived after all is not; a session that will not have it, or cannot be looked in, holds nothing up", async () => {
+  const made = await make({ to: { duet: "Claude" }, name: "Again" })
+  const source = (await store.source("Again"))!
+  await store.accept(source, { text: "heron" })
+  await store.accept(source, { text: "osprey" })
+  now += burstMs
+  losing = true
+  await delivery.tick()
+  expect(sent).toHaveLength(1)
+  // It cannot be looked for, and that is counted: given up in the end, not waited on for ever.
+  looking = new Error("HTTP 418")
+  for (let n = 0; n < 14; n++) {
+    now += 700_000
+    await delivery.tick()
+  }
+  const all = await store.deliveries(made.source.routes[0]!.id)
+  expect(all.map((one) => one.state)).toEqual(["failed", "failed"])
+  looking = undefined
+  losing = false
+  for (const one of all) await store.retry(made.source.routes[0]!.id, one.id)
+  await store.accept(source, { text: "plover" })
+  now += burstMs
+  await delivery.tick()
+  await delivery.tick()
+  expect(sent.map((one) => [...one.text.matchAll(/heron|osprey|plover/g)].join())).toEqual([
+    "heron,osprey",
+    "plover",
+  ])
+  // Refused, it is not there: with the next try it goes wherever that finds, with what came since.
+  refusing = true
+  await store.accept(source, { text: "curlew" })
+  now += burstMs
+  await delivery.tick()
+  refusing = false
+  await store.accept(source, { text: "dunlin" })
+  now += 60_000
+  await delivery.tick()
+  expect(sent.at(-1)!.text).toContain("curlew")
+  expect(sent.at(-1)!.text).toContain("dunlin")
 })

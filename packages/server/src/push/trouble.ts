@@ -109,7 +109,7 @@ export class PushTrouble {
          (array_agg(d.error ORDER BY d.id DESC) FILTER (WHERE d.error IS NOT NULL))[1] AS error,
          array_agg(DISTINCT s.name) AS names
        FROM push_deliveries d JOIN push_routes r ON r.id=d.route JOIN push_sources s ON s.id=r.source
-       WHERE r.enabled=1 AND r.mode='live' AND r.target->>'kind' IN ('bot','duet','project','job') AND ${which}
+       WHERE r.enabled=1 AND r.mode='live' AND r.paused_at IS NULL AND r.target->>'kind' IN ('bot','duet','project','job') AND ${which}
        GROUP BY r.target`,
       since,
     )

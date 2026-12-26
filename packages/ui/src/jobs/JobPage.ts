@@ -62,6 +62,7 @@ import {
 import { CodeEditor, type CodeEvent, CodeHost } from "./editor.ts"
 import { bodyClass, pageClass, pretty, Problem, RunLine } from "./parts.ts"
 import { JobUi } from "./JobUi.ts"
+import { PipelineView } from "./PipelineView.ts"
 import { RunsList } from "./RunsList.ts"
 import {
   cardState,
@@ -71,6 +72,7 @@ import {
   filePaths,
   inputOf,
   mainFile,
+  tabOf,
   triggerLine,
   uiFile,
   uiFrom,
@@ -1056,7 +1058,10 @@ export const JobPage = Html.component({
   view: (h, model) => {
     const { name, now, tab } = h.props
     const job = model.job
-    const back = { href: href(jobsRoute()), label: "Jobs" }
+    const back = {
+      href: href(jobsRoute(job === null ? "jobs" : tabOf(job.spec))),
+      label: "Jobs",
+    }
     if (model.gone)
       return h.div
         .class(pageClass)
@@ -1102,6 +1107,8 @@ export const JobPage = Html.component({
         ] as const
       )
         .filter(([one]) => one !== "ui" || job.spec.ui !== undefined)
+        // What starts a pipeline is wired in it.
+        .filter(([one]) => one !== "triggers" || !job.spec.pipeline)
         .map(([one, label]) => ({
           label: one === "code" && dirty ? `${label} •` : label,
           on: tab === one,
@@ -1324,164 +1331,171 @@ export const JobPage = Html.component({
     }
 
     const overview = () =>
-      h.div.class("flex min-w-0 gap-4 max-lg:flex-col").children(
-        h.div.class("flex min-w-0 flex-1 flex-col gap-4").children(
-          Panel(
-            h,
-            {
-              title: "Last run",
-              hook: "job-last",
-              actions: [
-                last !== undefined &&
-                  ButtonLink(h, href(runRoute(last.id)), { kind: "link", label: "Open" }),
-                last?.status === "failed" &&
-                  Button(h, { kind: "link", label: "Retry" }).on(
-                    "click",
-                    JobPageMessage.ClickedRetry({ run: last.id }),
-                  ),
-              ],
-            },
-            logTail(),
-          ),
-          Panel(
-            h,
-            {
-              title: "Recent",
-              hook: "job-recent",
-              flush: true,
-              actions: [
-                ButtonLink(h, href(jobRoute(job.name, "runs")), {
-                  kind: "link",
-                  label: "All runs",
-                }),
-              ],
-            },
-            job.recent.length === 0
-              ? h.p.class("p-panel text-13 text-muted").children("Never run.")
-              : h.div
-                  .class("flex flex-col")
-                  .children(job.recent.map((run) => RunLine(h, run, now, { showJob: false }))),
-          ),
-          Panel(
-            h,
-            {
-              title: "Shape",
-              description:
-                job.shape?.[0]?.kind === "stage"
-                  ? job.shape.some((stage) => stage.step)
-                    ? "Possible paths · only checkpoints show run results"
-                    : "Possible paths · no recorded checkpoints"
-                  : last === undefined
-                    ? "From its script"
-                    : "From its script; colours and times from its last run",
-              hook: "job-shape-panel",
-              flush: Boolean(job.shape?.length || model.last?.detail.steps.length),
-            },
-            shape(),
-          ),
-        ),
-        h.div
-          .class("job-side flex w-field max-w-full flex-none flex-col gap-4 max-lg:w-full")
-          .children(
-            Panel(
-              h,
-              {
-                title: "Description",
-                hook: "job-description",
-                actions: [
-                  ButtonLink(h, href(jobRoute(job.name, "settings")), {
-                    kind: "link",
-                    label: job.description === "" ? "Add" : "Edit",
-                  }),
-                ],
-              },
-              job.description === ""
-                ? h.p.class("text-13 text-muted").children("No description yet.")
-                : h.p
-                    .class(
-                      "max-w-prose whitespace-pre-wrap wrap-anywhere text-13 leading-relaxed text-ink",
-                    )
-                    .children(job.description),
+      job.spec.pipeline
+        ? PipelineView(h, {
+            key: `pipeline:${job.name}`,
+            props: { name: job.name, now, path: null, revision: null },
+          })
+        : h.div.class("flex min-w-0 gap-4 max-lg:flex-col").children(
+            h.div.class("flex min-w-0 flex-1 flex-col gap-4").children(
+              Panel(
+                h,
+                {
+                  title: "Last run",
+                  hook: "job-last",
+                  actions: [
+                    last !== undefined &&
+                      ButtonLink(h, href(runRoute(last.id)), { kind: "link", label: "Open" }),
+                    last?.status === "failed" &&
+                      Button(h, { kind: "link", label: "Retry" }).on(
+                        "click",
+                        JobPageMessage.ClickedRetry({ run: last.id }),
+                      ),
+                  ],
+                },
+                logTail(),
+              ),
+              Panel(
+                h,
+                {
+                  title: "Recent",
+                  hook: "job-recent",
+                  flush: true,
+                  actions: [
+                    ButtonLink(h, href(jobRoute(job.name, "runs")), {
+                      kind: "link",
+                      label: "All runs",
+                    }),
+                  ],
+                },
+                job.recent.length === 0
+                  ? h.p.class("p-panel text-13 text-muted").children("Never run.")
+                  : h.div
+                      .class("flex flex-col")
+                      .children(job.recent.map((run) => RunLine(h, run, now, { showJob: false }))),
+              ),
+              Panel(
+                h,
+                {
+                  title: "Shape",
+                  description:
+                    job.shape?.[0]?.kind === "stage"
+                      ? job.shape.some((stage) => stage.step)
+                        ? "Possible paths · only checkpoints show run results"
+                        : "Possible paths · no recorded checkpoints"
+                      : last === undefined
+                        ? "From its script"
+                        : "From its script; colours and times from its last run",
+                  hook: "job-shape-panel",
+                  flush: Boolean(job.shape?.length || model.last?.detail.steps.length),
+                },
+                shape(),
+              ),
             ),
-            Panel(
-              h,
-              {
-                title: "Triggers",
-                hook: "job-triggers-summary",
-                actions: [
-                  ButtonLink(h, href(jobRoute(job.name, "triggers")), {
-                    kind: "link",
-                    label: "Change",
-                  }),
-                ],
-              },
-              triggerSummary(),
-            ),
-            Panel(
-              h,
-              { title: "Secrets", hook: "job-secrets" },
-              (settings.secrets ?? []).length === 0
-                ? h.p.class("text-13 text-muted").children("None.")
-                : h.div.class("flex flex-wrap gap-2").children(
-                    (settings.secrets ?? []).map((one) =>
-                      h.code
-                        .key(one)
+            h.div
+              .class("job-side flex w-field max-w-full flex-none flex-col gap-4 max-lg:w-full")
+              .children(
+                Panel(
+                  h,
+                  {
+                    title: "Description",
+                    hook: "job-description",
+                    actions: [
+                      ButtonLink(h, href(jobRoute(job.name, "settings")), {
+                        kind: "link",
+                        label: job.description === "" ? "Add" : "Edit",
+                      }),
+                    ],
+                  },
+                  job.description === ""
+                    ? h.p.class("text-13 text-muted").children("No description yet.")
+                    : h.p
                         .class(
-                          "font-mono text-12",
-                          model.secretNames.length > 0 && !model.secretNames.includes(one)
-                            ? "text-bad"
-                            : "text-strong",
+                          "max-w-prose whitespace-pre-wrap wrap-anywhere text-13 leading-relaxed text-ink",
                         )
-                        .attr(
-                          "title",
-                          model.secretNames.length > 0 && !model.secretNames.includes(one)
-                            ? "Not in Settings › Connections › Secrets: a run fails until it is"
-                            : undefined,
-                        )
-                        .children(one),
+                        .children(job.description),
+                ),
+                Panel(
+                  h,
+                  {
+                    title: "Triggers",
+                    hook: "job-triggers-summary",
+                    actions: [
+                      ButtonLink(h, href(jobRoute(job.name, "triggers")), {
+                        kind: "link",
+                        label: "Change",
+                      }),
+                    ],
+                  },
+                  triggerSummary(),
+                ),
+                Panel(
+                  h,
+                  { title: "Secrets", hook: "job-secrets" },
+                  (settings.secrets ?? []).length === 0
+                    ? h.p.class("text-13 text-muted").children("None.")
+                    : h.div.class("flex flex-wrap gap-2").children(
+                        (settings.secrets ?? []).map((one) =>
+                          h.code
+                            .key(one)
+                            .class(
+                              "font-mono text-12",
+                              model.secretNames.length > 0 && !model.secretNames.includes(one)
+                                ? "text-bad"
+                                : "text-strong",
+                            )
+                            .attr(
+                              "title",
+                              model.secretNames.length > 0 && !model.secretNames.includes(one)
+                                ? "Not in Settings › Connections › Secrets: a run fails until it is"
+                                : undefined,
+                            )
+                            .children(one),
+                        ),
+                      ),
+                ),
+                Panel(
+                  h,
+                  {
+                    title: "Packages",
+                    hook: "job-deps",
+                    actions: [
+                      ButtonLink(h, href(jobRoute(job.name, "code")), {
+                        kind: "link",
+                        label: "Change",
+                      }),
+                    ],
+                  },
+                  job.build?.ok === false &&
+                    h.p
+                      .class("text-12 text-bad")
+                      .children("Its last save did not build: see Code."),
+                  depsSummary(),
+                ),
+                alertsPanel(),
+                Panel(
+                  h,
+                  { title: "Limits", hook: "job-limits" },
+                  h.p
+                    .class("text-13 text-ink")
+                    .children(
+                      [
+                        settings.one_at_a_time ? "One run at a time" : "Runs side by side",
+                        settings.timeout_seconds === undefined
+                          ? "no timeout"
+                          : `timeout ${elapsed(settings.timeout_seconds * 1000)}`,
+                        retriesSummary(settings),
+                        `revision ${job.revision}`,
+                      ].join(" · "),
                     ),
-                  ),
-            ),
-            Panel(
-              h,
-              {
-                title: "Packages",
-                hook: "job-deps",
-                actions: [
-                  ButtonLink(h, href(jobRoute(job.name, "code")), {
-                    kind: "link",
-                    label: "Change",
-                  }),
-                ],
-              },
-              job.build?.ok === false &&
-                h.p.class("text-12 text-bad").children("Its last save did not build: see Code."),
-              depsSummary(),
-            ),
-            alertsPanel(),
-            Panel(
-              h,
-              { title: "Limits", hook: "job-limits" },
-              h.p
-                .class("text-13 text-ink")
-                .children(
-                  [
-                    settings.one_at_a_time ? "One run at a time" : "Runs side by side",
-                    settings.timeout_seconds === undefined
-                      ? "no timeout"
-                      : `timeout ${elapsed(settings.timeout_seconds * 1000)}`,
-                    retriesSummary(settings),
-                    `revision ${job.revision}`,
-                  ].join(" · "),
+                  h.p
+                    .class("text-12 text-muted")
+                    .children(
+                      `Runs on this machine as throne's user · made by ${job.owner_kind === "person" ? "you" : `${job.owner_kind} ${job.owner}`}.`,
+                    ),
                 ),
-              h.p
-                .class("text-12 text-muted")
-                .children(
-                  `Runs on this machine as throne's user · made by ${job.owner_kind === "person" ? "you" : `${job.owner_kind} ${job.owner}`}.`,
-                ),
-            ),
-          ),
-      )
+              ),
+          )
 
     // ---- Code ------------------------------------------------------------------------
 
@@ -2314,19 +2328,27 @@ export const JobPage = Html.component({
         title: job.name,
         back,
         meta: [
-          service ? cardState(job, now, () => "").line : job.enabled ? lastWords : "off",
+          service || job.spec.pipeline
+            ? cardState(job, now, () => "").line
+            : job.enabled
+              ? lastWords
+              : "off",
           `rev ${job.revision}`,
         ],
         controls: [
           SwitchBare(h, {
             on: job.enabled,
-            label: service
+            label: job.spec.pipeline
               ? job.enabled
-                ? "On: kept running"
-                : "Off: stopped"
-              : job.enabled
-                ? "On: its triggers fire"
-                : "Off: only by hand",
+                ? "On: what comes in goes through"
+                : "Stopped: what comes in waits"
+              : service
+                ? job.enabled
+                  ? "On: kept running"
+                  : "Off: stopped"
+                : job.enabled
+                  ? "On: its triggers fire"
+                  : "Off: only by hand",
             message: JobPageMessage.ToggledJob({ enabled: !job.enabled }),
           }),
           service
@@ -2337,7 +2359,8 @@ export const JobPage = Html.component({
                 pending: model.running,
                 hook: "job-restart",
               }).on("click", JobPageMessage.ClickedRestart())
-            : Button(h, {
+            : (!job.spec.pipeline || job.build?.graph?.nodes.some((one) => one.id === "input")) &&
+              Button(h, {
                 kind: "primary",
                 label: model.running ? "Starting…" : "Run now",
                 icon: "start",

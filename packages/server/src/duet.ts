@@ -17,6 +17,7 @@ import type { ClaudeProjects } from "./claude-projects.ts"
 import {
   type ClaudeSessions,
   DuetAway,
+  type Posting,
   envelope,
   said,
   senderAliases,
@@ -77,7 +78,7 @@ export function pickCoordinator(
 
 export interface Duet {
   readonly find: (channel: string, exclude?: string) => Promise<DuetSession>
-  readonly send: (channel: string, body: string, name: string) => Promise<string>
+  readonly send: (channel: string, body: string, name: string, posting?: Posting) => Promise<string>
   /** Every channel with a live coordinator. */
   readonly channels: () => Promise<ReadonlyArray<{ channel: string; session: DuetSession }>>
 }
@@ -130,17 +131,17 @@ export function duet({ call, apiError, post, inactive }: ClaudeSessions): Duet {
             a.channel.localeCompare(b.channel),
         )
     },
-    async send(channel, body, name) {
+    async send(channel, body, name, posting) {
       // One sender for every agent, so the coordinator can let throne through once.
       const from = "throne"
       const content = envelope(from, name, body)
       let target = await find(channel)
-      let answer = await post(target.id, content, from, name, body)
+      let answer = await post(target.id, content, from, name, body, posting)
       // A coordinator that just rotated out can still be listed as live for a
       // few minutes and refuses the send: send to the next one, once.
       if (await inactive(answer)) {
         target = await find(channel, target.id)
-        answer = await post(target.id, content, from, name, body)
+        answer = await post(target.id, content, from, name, body, posting)
       }
       if (!answer.ok) throw await apiError(`sending to Duet (${target.id}) failed`, answer)
       return target.id

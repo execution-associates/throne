@@ -112,12 +112,15 @@ export class JobAlerts {
       const rules = await this.rules()
       if (rules.length === 0) return
       const live = await this.store.live()
+      const flows = await this.store.pipelineIds()
       for (const one of rules) {
         if (one.rule.when === "longer_than") {
           const limit = one.rule.minutes * 60_000
           for (const run of live) {
             if (one.job_id !== null && one.job_id !== run.job_id) continue
             if (run.trigger_kind === "service" || now - run.started_at < limit) continue
+            // One item's way through a pipeline waits as long as a digest does: only a rule of its own counts it.
+            if (one.job_id === null && flows.has(run.job_id)) continue
             await this.fire(one, run.id, {
               type: "job_slow",
               job: run.job,

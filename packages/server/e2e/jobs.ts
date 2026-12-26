@@ -309,7 +309,7 @@ export default { fetch: () => Response.json({ pid: process.pid, starts: readFile
       starts: string
     }
   const before = await greeted()
-  await page.goto(`${base}/jobs`)
+  await page.goto(`${base}/services`)
   await page.waitForFunction(() => document.querySelector('a[aria-label^="greet: up "]') !== null)
   await page.goto(`${base}/jobs/greet`)
   await page.waitForSelector(".job-restart")

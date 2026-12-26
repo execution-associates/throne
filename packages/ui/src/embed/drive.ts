@@ -12,7 +12,7 @@ import { differs, picture } from "./picture.ts"
 import { elementOf, glow, inView, outline, scroller, stage, withText } from "./outline.ts"
 
 const paths =
-  "/now, /agents, /agent/ID (a machine's: /agent/laptop~t7), /agent/ID/changes, /bots, /bot/NAME, /bot/NAME/(chat|jobs|setup), /plan, /plan/(areas|blocked|tasks|review), /plan/project/ID, /plan/task/ID, /jobs, /jobs/NAME, /jobs/NAME/(ui|code|runs|triggers|settings), /jobs/webhooks, /runs, /library, /library/ID (a doc), /library/page/OWNER/ID (a page an agent opened), /log, /settings, /settings/(appearance|agents|models|notifications|connections|server)"
+  "/now, /agents, /agent/ID (a machine's: /agent/laptop~t7), /agent/ID/changes, /bots, /bot/NAME, /bot/NAME/(chat|jobs|setup), /plan, /plan/(areas|blocked|tasks|review), /plan/project/ID, /plan/task/ID, /jobs, /jobs/NAME, /jobs/NAME/(ui|code|runs|triggers|settings), /jobs/webhooks, /pipelines, /services, /runs, /library, /library/ID (a doc), /library/page/OWNER/ID (a page an agent opened), /log, /settings, /settings/(appearance|agents|models|notifications|connections|server)"
 
 const reads = { readOnlyHint: true, openWorldHint: false } as const
 const tool = (
@@ -83,6 +83,8 @@ const pages: ReadonlyArray<Named> = (
     ["Plan tasks", "/plan/tasks"],
     ["Weekly review", "/plan/review"],
     ["Jobs", "/jobs"],
+    ["Pipelines", "/pipelines"],
+    ["Services", "/services"],
     ["Runs", "/runs"],
     ["Webhooks", "/jobs/webhooks"],
     ["Library", "/library"],

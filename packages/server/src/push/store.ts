@@ -8,18 +8,19 @@ import type { HookAuth } from "../jobs/store.ts"
 import type { EventLog } from "../log/log.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
 import { fieldOf, jsonText, oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
-import type {
-  Condition,
-  Delivery,
-  Digest,
-  Gather,
-  Outcome,
-  Payload,
-  PushItem,
-  PushTarget,
-  Route,
-  Source,
-  SourceKind,
+import {
+  type Condition,
+  type Delivery,
+  type Digest,
+  type Gather,
+  type Outcome,
+  type Payload,
+  type PushItem,
+  type PushTarget,
+  type Route,
+  type Source,
+  type SourceKind,
+  takesWhole,
 } from "./model.ts"
 
 export interface Sealing {
@@ -91,6 +92,15 @@ export interface RouteFields {
   readonly enabled: boolean
 }
 
+/** How an item comes into a pipeline, at one of its parts. */
+export interface Entering {
+  readonly node: string
+  /** The log's entry when it has one already: a webhook's. */
+  readonly entry?: number | null
+  /** Makes the pipeline's run it begins; answers its id. */
+  readonly begin: () => Promise<string>
+}
+
 export class PushStore {
   constructor(
     readonly db: Db,
@@ -117,7 +127,7 @@ export class PushStore {
 
   async sources(owner?: string): Promise<Source[]> {
     const rows = await this.db.all<Parameters<typeof sourceOf>[0]>(
-      "SELECT * FROM push_sources WHERE (?::text IS NULL OR owner=?) ORDER BY created, id",
+      "SELECT * FROM push_sources WHERE pipeline IS NULL AND (?::text IS NULL OR owner=?) ORDER BY created, id",
       owner,
       owner,
     )
@@ -127,12 +137,22 @@ export class PushStore {
   /** By id, or by name. */
   async source(ref: string): Promise<Source | undefined> {
     const row = await this.db.get<Parameters<typeof sourceOf>[0]>(
-      "SELECT * FROM push_sources WHERE id=? OR name=? ORDER BY id=? DESC LIMIT 1",
+      "SELECT * FROM push_sources WHERE pipeline IS NULL AND (id=? OR name=?) ORDER BY id=? DESC LIMIT 1",
       ref,
       ref,
       ref,
     )
     return row && sourceOf(row)
+  }
+
+  /** Where a pipeline's items come in: its own, which nothing else lists or pushes to. */
+  async pipelineSource(pipeline: string): Promise<Source> {
+    const row = await this.db.get<Parameters<typeof sourceOf>[0]>(
+      "SELECT * FROM push_sources WHERE pipeline=?",
+      pipeline,
+    )
+    if (!row) throw new PushError("that pipeline is not live", 409)
+    return sourceOf(row)
   }
 
   /** A new source, and for a webhook open to the outside its key or signing secret, given this once. */
@@ -345,7 +365,7 @@ export class PushStore {
       await this.db.run(
         `UPDATE push_routes SET mode='shadow',problem=?,
              held_to=(SELECT COALESCE(max(id),0) FROM push_deliveries)
-           WHERE mode='live' AND decision IS NOT NULL
+           WHERE mode='live' AND decision IS NOT NULL AND pipeline IS NULL
            AND jsonb_path_exists(decision, '$.rules[*].answers[*]')
            AND (decision->>'model' IN (SELECT jsonb_array_elements_text(?::jsonb))
              OR (?=1 AND decision->>'model' IS NULL))`,
@@ -379,7 +399,11 @@ export class PushStore {
    * Takes an item: into the log, and onto every route of its source whose
    * conditions it meets. The same id again changes nothing.
    */
-  accept(source: Source, given: PushItem): Promise<{ entry: number | null; duplicate: boolean }> {
+  accept(
+    source: Source,
+    given: PushItem,
+    into?: Entering,
+  ): Promise<{ entry: number | null; duplicate: boolean }> {
     const now = this.now()
     // A sender's names and times are its own: made ones here before anything reads them.
     const item: PushItem = {
@@ -404,6 +428,14 @@ export class PushStore {
         now,
       )
       if (changes === 0) {
+        // Still found where it came from: remembered from now, or it would be new again in a while.
+        await this.db.run(
+          "UPDATE push_seen SET at=? WHERE source=? AND id=? AND at<?",
+          now,
+          source.id,
+          id,
+          now - 86_400_000,
+        )
         const had = await this.db.get<{ entry: number | null }>(
           "SELECT entry FROM push_seen WHERE source=? AND id=?",
           source.id,
@@ -412,13 +444,18 @@ export class PushStore {
         return { entry: had?.entry ?? null, duplicate: true }
       }
       const routes = (await this.routes(source.id)).filter(
-        (one) => one.enabled && passes(item, one.filter) && !this.wakesItself(source, one, item),
+        (one) =>
+          one.enabled &&
+          one.from_node === (into?.node ?? null) &&
+          passes(item, one.filter) &&
+          !this.wakesItself(source, one, item),
       )
       const to = new Set(
         routes.map((one) => whoOfTarget(one.target)).filter((one) => one !== undefined),
       )
       const headers = item.headers && keptHeaders(item.headers)
       const entry =
+        into?.entry ??
         (await this.log.record({
           at: item.at ?? now,
           kind: "push",
@@ -426,7 +463,7 @@ export class PushStore {
           via: `push:${source.name}`,
           externalId: `${source.id}:${id}`,
           from: item.from ?? source.name,
-          to: [...to].join(" ") || source.owner,
+          to: into ? source.name : [...to].join(" ") || source.owner,
           title: item.title,
           text: item.text,
           data: {
@@ -435,11 +472,8 @@ export class PushStore {
             ...(headers === undefined ? {} : { headers }),
             ...(item.note === undefined ? {} : { note: item.note }),
           },
-        })) ?? null
-      const excluded =
-        entry !== null &&
-        (await this.db.get("SELECT 1 FROM log_entries WHERE id=? AND state='excluded'", entry)) !==
-          undefined
+        })) ??
+        null
       await this.db.run(
         "UPDATE push_seen SET entry=? WHERE source=? AND id=?",
         entry,
@@ -453,36 +487,59 @@ export class PushStore {
         source.id,
         now - 5000,
       )
-      const payload: Payload = {
-        at: item.at ?? now,
-        source: source.name,
-        ...(item.from === undefined ? {} : { from: item.from }),
-        ...(item.title === undefined ? {} : { title: item.title }),
-        text: plain(item.text.slice(0, payloadCap)),
-        ...(item.note === undefined ? {} : { note: plain(item.note.slice(0, payloadCap)) }),
-      }
-      for (const route of routes)
-        await this.enqueue(
-          route,
-          entry,
-          route.decision === null && route.target?.kind !== "job"
-            ? payload
-            : {
-                ...payload,
-                ...(route.target?.kind === "job" && item.id !== undefined ? { id: item.id } : {}),
-                ...(item.data === undefined ? {} : { data: item.data }),
-                ...(item.facts === undefined ? {} : { facts: item.facts }),
-                text: plain(item.text.slice(0, judgedCap)),
-                ...(route.decision === null
-                  ? {}
-                  : { headers: ruledHeaders(route.decision, item.headers) }),
-                ...(excluded ? { excluded: true as const } : {}),
-              },
-          now,
-          route.gather === null ? null : gatherKey(item, route.gather.by),
-        )
+      await this.hand(source.name, routes, item, entry, (await into?.begin()) ?? null)
       return { entry, duplicate: false }
     })
+  }
+
+  /** Puts an item that is in the log already on these routes. */
+  async hand(
+    source: string,
+    routes: ReadonlyArray<Route>,
+    item: PushItem,
+    entry: number | null,
+    journey: string | null = null,
+    /** The rule a decision before came to. */
+    why?: string,
+  ): Promise<void> {
+    const now = this.now()
+    const excluded =
+      entry !== null &&
+      (await this.db.get("SELECT 1 FROM log_entries WHERE id=? AND state='excluded'", entry)) !==
+        undefined
+    const payload: Payload = {
+      at: item.at ?? now,
+      source,
+      ...(item.from === undefined ? {} : { from: item.from }),
+      ...(item.title === undefined ? {} : { title: item.title }),
+      text: plain(item.text.slice(0, payloadCap)),
+      ...(item.note === undefined ? {} : { note: plain(item.note.slice(0, payloadCap)) }),
+      ...(why === undefined ? {} : { why }),
+    }
+    for (const route of routes) {
+      const whole = takesWhole(route.target)
+      await this.enqueue(
+        route,
+        entry,
+        route.decision === null && !whole
+          ? payload
+          : {
+              ...payload,
+              ...(whole && item.id !== undefined ? { id: item.id } : {}),
+              ...(whole && item.value !== undefined ? { value: item.value } : {}),
+              ...(item.data === undefined ? {} : { data: item.data }),
+              ...(item.facts === undefined ? {} : { facts: item.facts }),
+              text: plain(item.text.slice(0, judgedCap)),
+              ...(route.decision === null
+                ? {}
+                : { headers: ruledHeaders(route.decision, item.headers) }),
+              ...(excluded ? { excluded: true as const } : {}),
+            },
+        now,
+        route.gather === null ? null : gatherKey(item, route.gather.by),
+        journey,
+      )
+    }
   }
 
   /** An agent's status sent to that agent would wake it, which is a status again. */
@@ -502,19 +559,21 @@ export class PushStore {
     payload: Payload,
     now: number,
     key: string | null,
+    journey: string | null,
   ): Promise<void> {
     const outcome = route.target === null ? "log" : route.outcome
     if (route.decision !== null) {
       // The model is asked outside this transaction (deliver.ts): a sender never waits for it.
       await this.db.run(
-        `INSERT INTO push_deliveries(route,entry,payload,state,outcome,due,created)
-           VALUES (?,?,?::jsonb,'deciding',?,?,?)`,
+        `INSERT INTO push_deliveries(route,entry,payload,state,outcome,due,created,journey)
+           VALUES (?,?,?::jsonb,'deciding',?,?,?,?)`,
         route.id,
         entry,
         jsonText(payload),
         outcome,
         now,
         now,
+        journey,
       )
       return
     }
@@ -529,14 +588,14 @@ export class PushStore {
     const open = state === "waiting" || state === "digest"
     // The burst's window opened with its first item: a stream of them does not put it off.
     const first =
-      state === "waiting" && route.target?.kind !== "job"
+      state === "waiting" && !takesWhole(route.target)
         ? await this.db.get<{ due: number }>(
             "SELECT min(due) AS due FROM push_deliveries WHERE route=? AND state='waiting' AND attempts=0 AND due>?",
             route.id,
             now,
           )
         : undefined
-    let due = first?.due ?? now + (route.target?.kind === "job" ? 0 : burstMs)
+    let due = first?.due ?? now + (takesWhole(route.target) ? 0 : burstMs)
     let since = now
     if (state === "waiting" && route.gather !== null && key !== null) {
       // Those of its kind not sent yet wait with it, but none past the first one's most.
@@ -560,8 +619,8 @@ export class PushStore {
       )
     }
     await this.db.run(
-      `INSERT INTO push_deliveries(route,entry,payload,state,outcome,due,created,settled,waiting_since,gather_key)
-         VALUES (?,?,?::jsonb,?,?,?,?,?,?,?)`,
+      `INSERT INTO push_deliveries(route,entry,payload,state,outcome,due,created,settled,waiting_since,gather_key,journey)
+         VALUES (?,?,?::jsonb,?,?,?,?,?,?,?,?)`,
       route.id,
       entry,
       open ? jsonText(payload) : null,
@@ -572,6 +631,7 @@ export class PushStore {
       open ? null : now,
       state === "waiting" ? since : null,
       key,
+      journey,
     )
   }
 
@@ -590,14 +650,18 @@ export class PushStore {
         return
       }
       const now = this.now()
-      const outcome =
-        route.target === null
+      // A pipeline's decision is a part of its own: what it came to says which lines take the item on.
+      const goesOn = route.target?.kind === "pipe"
+      const outcome = goesOn
+        ? verdict.outcome
+        : route.target === null
           ? "log"
           : verdict.outcome === "digest" && route.digest === null
             ? "deliver"
             : verdict.outcome
-      const state =
-        route.mode === "shadow"
+      const state = goesOn
+        ? "waiting"
+        : route.mode === "shadow"
           ? "shadow"
           : outcome === "log"
             ? "logged"
@@ -607,7 +671,7 @@ export class PushStore {
       const open = state === "waiting" || state === "digest"
       const { data, facts, headers: _headers, excluded: _excluded, ...rest } = row.payload
       // A route pointed at a job since it was asked about: a job is given it whole.
-      const whole = route.target?.kind === "job"
+      const whole = takesWhole(route.target)
       const why = verdict.unclassified === undefined ? verdict.rule : "could not be judged"
       const payload: Payload = {
         ...rest,
@@ -623,7 +687,7 @@ export class PushStore {
         outcome,
         jsonText(verdict),
         open ? jsonText(payload) : null,
-        now + burstMs,
+        now + (goesOn ? 0 : burstMs),
         open ? null : now,
         state === "waiting" ? now : null,
         id,
@@ -635,7 +699,7 @@ export class PushStore {
 
   async deliveries(route: string, limit = 20): Promise<Array<Omit<Delivery, "payload">>> {
     return this.db.all(
-      `SELECT id,route,entry,state,outcome,due,lease_until,attempts,error,batch,created,settled,verdict
+      `SELECT id,route,entry,state,outcome,due,lease_until,attempts,error,batch,created,settled,verdict,receipt
          FROM push_deliveries WHERE route=? ORDER BY id DESC LIMIT ?`,
       route,
       Math.min(Math.max(1, limit), 100),
@@ -643,19 +707,21 @@ export class PushStore {
   }
 
   /** Sends a failed delivery again. */
-  async retry(route: string, id: number): Promise<boolean> {
-    return (
-      (
-        await this.db.run(
-          `UPDATE push_deliveries SET state='waiting',attempts=0,due=?,waiting_since=?,error=NULL,settled=NULL,batch=NULL
-             WHERE id=? AND route=? AND state='failed' AND payload IS NOT NULL`,
-          this.now(),
-          this.now(),
-          id,
-          route,
-        )
-      ).changes > 0
-    )
+  retry(route: string, id: number): Promise<boolean> {
+    return this.db.tx(async () => {
+      const row = await this.db.get<{ journey: string | null }>(
+        `UPDATE push_deliveries SET state='waiting',attempts=0,due=?,waiting_since=?,error=NULL,settled=NULL,run=NULL,
+             -- What a coordinator may have after all is looked for there first.
+             batch=CASE WHEN receipt IS NULL THEN NULL ELSE batch END
+           WHERE id=? AND route=? AND state='failed' AND payload IS NOT NULL RETURNING journey`,
+        this.now(),
+        this.now(),
+        id,
+        route,
+      )
+      if (row?.journey) await reopen(this.db, [row.journey])
+      return row !== undefined
+    })
   }
 
   async prune(): Promise<void> {
@@ -664,19 +730,43 @@ export class PushStore {
       this.now() - 600_000,
     )
     await this.db.run(
-      "UPDATE push_deliveries SET state='failed',error='it could not be delivered in seven days',settled=? WHERE state IN ('deciding','waiting') AND created<?",
+      "UPDATE push_deliveries SET state='failed',error='it could not be delivered in seven days',settled=? WHERE state IN ('deciding','waiting') AND created<? AND EXISTS (SELECT 1 FROM push_routes r WHERE r.id=route AND r.paused_at IS NULL AND COALESCE(r.resumed_at,0)<?)",
       this.now(),
+      this.now() - waitMs,
       this.now() - waitMs,
     )
     await this.db.run(
       `UPDATE push_deliveries SET state='failed',payload=NULL,settled=?,error='too many were waiting'
          WHERE id IN (SELECT id FROM (SELECT id,row_number() OVER (PARTITION BY route ORDER BY id DESC) AS n
-           FROM push_deliveries WHERE state IN ('waiting','digest')) w WHERE n>?)`,
+           FROM push_deliveries WHERE state IN ('waiting','digest')
+             AND route IN (SELECT id FROM push_routes WHERE paused_at IS NULL AND COALESCE(resumed_at,0)<?)) w WHERE n>?)`,
       this.now(),
+      this.now() - waitMs,
       waitMost,
     )
     await this.db.run("DELETE FROM push_seen WHERE at<?", this.now() - seenMs)
     await this.db.run("DELETE FROM push_deliveries WHERE settled<?", this.now() - settledMs)
+  }
+}
+
+/**
+ * A pipeline's runs that ended go on: something of theirs is tried again. One
+ * that was a part of another pipeline has its item there go on as well.
+ */
+export async function reopen(db: Db, journeys: ReadonlyArray<string>): Promise<void> {
+  for (let ids = journeys; ids.length > 0;) {
+    const given = JSON.stringify(ids)
+    await db.run(
+      `UPDATE job_runs SET status='running',ended_at=NULL,error=NULL,output=NULLIF(output,'null'::jsonb)
+         WHERE ended_at IS NOT NULL AND id IN (SELECT jsonb_array_elements_text(?::jsonb))`,
+      given,
+    )
+    const outer = await db.all<{ journey: string | null }>(
+      `UPDATE push_deliveries SET state='running',settled=NULL,error=NULL
+         WHERE state='failed' AND run IN (SELECT jsonb_array_elements_text(?::jsonb)) RETURNING journey`,
+      given,
+    )
+    ids = outer.flatMap((one) => (one.journey === null ? [] : [one.journey]))
   }
 }
 
@@ -712,7 +802,9 @@ export const whoOfTarget = (target: PushTarget | null): string | undefined =>
         ? `agent:${target.address}`
         : target.kind === "duet"
           ? `duet:${target.channel}`
-          : `${target.kind}:${target.name}`
+          : target.kind === "pipe"
+            ? `pipeline:${target.name}`
+            : `${target.kind}:${target.name}`
 
 /** The headers that say what a webhook is about; never one that could carry a credential. */
 const keptHeaders = (headers: Headers): Record<string, string> =>

@@ -41,3 +41,41 @@
 .job-shape .react-flow__controls-button:disabled {
   opacity: 0.5;
 }
+
+/* A pipeline's map (pipeline-flow.ts): how a part is shows on its left edge. */
+.pipe-box {
+  /* React Flow takes presses away from what it neither drags nor selects. */
+  pointer-events: all;
+  border-left-width: 3px;
+}
+.pipe-box:hover {
+  background: var(--hover);
+}
+.pipe-box:focus-visible {
+  outline: 2px solid var(--peach);
+}
+.pipe-box[aria-pressed="true"] {
+  border-color: var(--peach);
+}
+.pipe-box[data-tone="good"] {
+  border-left-color: var(--good);
+}
+.pipe-box[data-tone="warn"] {
+  border-left-color: var(--warn);
+}
+.pipe-box[data-tone="bad"] {
+  border-left-color: var(--coral);
+}
+.pipe-box[data-tone="bad"] .pipe-detail {
+  color: var(--coral);
+}
+.pipe-box[data-dim] {
+  opacity: 0.35;
+}
+.pipe-box[data-change="added"] {
+  border-color: var(--good);
+}
+.pipe-box[data-change="removed"] {
+  border-color: var(--coral);
+  border-style: dashed;
+}

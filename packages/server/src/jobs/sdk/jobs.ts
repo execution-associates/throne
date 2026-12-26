@@ -22,6 +22,7 @@
 //
 // This file is copied into each job's folder by throne (build.ts); it needs
 // nothing but Bun.
+import { Database } from "bun:sqlite"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
 
@@ -115,7 +116,21 @@ export interface Context<I = unknown> {
       readonly title?: string
     },
   ): Promise<Agent>
-  /** Runs another job and waits for it to end. */
+  /**
+   * Runs a script or a pipeline and waits for its answer: what the script
+   * returns, or what reaches the pipeline's `output`. Throws when it fails.
+   */
+  call<T = unknown>(job: string, input?: unknown, options?: NodeOptions): Promise<T>
+  /** Starts a script or a pipeline without waiting for it: once, whatever restarts. */
+  start(job: string, input?: unknown, options?: NodeOptions): Promise<{ readonly run: string }>
+  /**
+   * A service's alone: hands an item to every pipeline that has this service
+   * in it. It is kept once this returns, so move your place in the source
+   * after it. An item with an `id` handed over before is not taken again. It
+   * throws when no pipeline takes it.
+   */
+  emit(item: unknown): Promise<void>
+  /** Runs another job and waits for it to end, however it ends (`call` throws when it fails). */
   run<T = unknown>(job: string, input?: unknown, options?: NodeOptions): Promise<RunResult<T>>
   /**
    * Runs fn once per item, `concurrency` at a time (4), and waits for all:
@@ -219,7 +234,8 @@ export interface JobDefinition<I = unknown, O = unknown> {
  * What a service's main.ts may export as its default: `fetch`, served on its
  * port (a Hono app is one), `run`, or both. In a service `run` keeps going, and
  * nothing is replayed: step only runs its fn, sleep only waits, and waitFor,
- * run, botJob and a map over a job are not there.
+ * run, botJob and a map over a job are not there. It hands what it finds to
+ * its pipelines with emit.
  */
 export interface ServiceDefinition {
   readonly fetch?: (request: Request) => Response | Promise<Response>
@@ -231,6 +247,326 @@ export function job<I = unknown, O = unknown>(
   definition: JobDefinition<I, O>,
 ): JobDefinition<I, O> {
   return definition
+}
+
+// ---- pipelines ---------------------------------------------------------------------
+
+/** What a condition looks at: `text`, `title`, `from`, `facts.<path>`, or a path in the item. */
+export interface Condition {
+  readonly field: string
+  readonly op: "is" | "is_not" | "contains" | "matches" | "exists"
+  readonly value?: string | ReadonlyArray<string>
+}
+export type Outcome = "deliver" | "digest" | "log"
+/** What decides each item: its rules in order, the first that holds; the model is asked only when one needs it. */
+export interface Rules {
+  readonly rules: ReadonlyArray<{
+    readonly name?: string
+    readonly item?: ReadonlyArray<Condition>
+    readonly answers?: ReadonlyArray<{
+      readonly question: string
+      readonly at_least?: number
+      readonly at_most?: number
+      readonly is?: ReadonlyArray<string>
+      readonly confidence_at_most?: number
+    }>
+    readonly outcome: Outcome
+  }>
+  readonly otherwise: Outcome
+  readonly questions?: Readonly<Record<string, Question>>
+  /** A decision model by name; the default one otherwise. */
+  readonly model?: string
+  /** What the model should know beside the item: text, or a script whose last answer is that text. */
+  readonly context?: string | { readonly script: string }
+}
+
+/** A part of a pipeline, as its graph has it. */
+export type GraphNode =
+  | {
+      readonly id: string
+      readonly kind: "service" | "script" | "pipeline"
+      readonly name: string
+      readonly at_once?: number
+    }
+  | {
+      readonly id: string
+      readonly kind: "schedule"
+      readonly name: string
+      readonly config:
+        | { readonly every_seconds: number }
+        | { readonly cron: string; readonly time_zone: string }
+    }
+  | {
+      readonly id: string
+      readonly kind: "event"
+      readonly name: string
+      readonly match: Readonly<Record<string, string>>
+    }
+  | { readonly id: string; readonly kind: "decide"; readonly name: string; readonly rules: Rules }
+  | {
+      readonly id: string
+      readonly kind:
+        | "started"
+        | "webhook"
+        | "merge"
+        | "duet"
+        | "bot"
+        | "project"
+        | "input"
+        | "output"
+      readonly name: string
+    }
+/** A line between two parts. */
+export interface GraphEdge {
+  readonly from: string
+  readonly to: string
+  /** Only what a decision came to. */
+  readonly on?: Outcome
+  readonly where?: ReadonlyArray<Condition>
+  readonly gather?: {
+    readonly by: string
+    readonly quiet_seconds: number
+    readonly most_seconds: number
+  }
+  readonly digest?: { readonly times: ReadonlyArray<string>; readonly zone: string }
+  readonly instructions?: string
+  readonly expect?: { readonly within_seconds?: number; readonly every_seconds?: number }
+}
+/** What a pipeline is: what throne moves items along, and what it draws. */
+export interface Graph {
+  readonly nodes: ReadonlyArray<GraphNode>
+  readonly edges: ReadonlyArray<GraphEdge>
+}
+
+type Shaping = Omit<GraphEdge, "from" | "to">
+
+/** Items on their way: from the parts that gave them, to where `to` says. */
+export interface Stream {
+  /** Hands each item to a part, and goes on with what that part answers. */
+  to(part: Stream): Stream
+  /** Only the items that meet every condition. */
+  where(...conditions: ReadonlyArray<Condition>): Stream
+  /**
+   * Items whose `by` field is the same wait for each other and go to the next
+   * script together, as an array: once none has come for `quiet`, or `most`
+   * after the first.
+   */
+  gather(options: {
+    readonly by: string
+    readonly quiet: Duration
+    readonly most: Duration
+  }): Stream
+  /** Decides what becomes of each item; `on` takes those of one outcome. */
+  decide(rules: Rules, options?: { readonly name?: string }): Stream
+  /** Of a decision's items, those that came to this. */
+  on(outcome: Outcome): Stream
+  /** Kept for these times of day (HH:MM), then sent together. */
+  digest(times: ReadonlyArray<string>, options?: { readonly zone?: string }): Stream
+  /** What Duet, a bot or a project should do with what arrives, in your own words. */
+  instructions(text: string): Stream
+  /**
+   * An alert in the Inbox when this line is stuck: something came in and has
+   * not passed it `within` that time, or nothing has passed it for `every`.
+   */
+  expect(options: { readonly within?: Duration; readonly every?: Duration }): Stream
+}
+interface Origin extends Stream {
+  readonly node: GraphNode
+}
+
+export interface PipelineParts {
+  /** A service: what it emits. */
+  service(name: string): Stream
+  /** A script: it runs for each item, `at_once` at a time (4), and what it returns goes on; an array, one by one; nothing, nothing. */
+  script(name: string, options?: { readonly at_once?: number }): Stream
+  /** Another pipeline: each item is its input, and what reaches its output goes on. */
+  pipeline(name: string): Stream
+  /** Several as one, under a name of its own if the first is one: merge("messages", a, b). */
+  merge(...streams: ReadonlyArray<Stream | string>): Stream
+  /** Runs a script over and over, and goes on with what it returns: each item with an `id` once. */
+  every(interval: Duration, script: Stream): Stream
+  /** The same at a cron expression's times. */
+  cron(expression: string, zone: string, script: Stream): Stream
+  /** The same when something happens in throne; the script is given the event. */
+  event(
+    name: "agent_idle" | "run_ended" | "ask_changed",
+    match: Readonly<Record<string, string>>,
+    script: Stream,
+  ): Stream
+  /**
+   * A script that something of its own starts: its webhook, its schedule, a
+   * person, or for a bot's job the bot. What it returns comes in, as an
+   * every's does; a run another job made of it answers that job alone.
+   */
+  started(script: Stream): Stream
+  /** A webhook, by its name: what comes to it, or somewhere to send. */
+  webhook(name: string): Stream
+  /** A Duet channel, a bot, or a Claude project (by its name or id): somewhere to send. */
+  duet(channel: string): Stream
+  bot(name: string): Stream
+  project(name: string): Stream
+  /** What the pipeline is called with, and what it answers. */
+  readonly input: Stream
+  readonly output: Stream
+}
+export interface PipelineDefinition {
+  readonly graph: () => Graph
+}
+
+const seconds = (duration: Duration, least: number, what: string): number => {
+  const n = ms(duration) / 1000
+  if (!(n >= least)) throw new Error(`${what} is at least ${least} seconds`)
+  return Math.round(n)
+}
+
+/**
+ * A pipeline: what main.ts exports as its default. The function says how the
+ * parts are wired and nothing else: throne runs it once as it is saved, moves
+ * items along the graph that comes of it, and draws that same graph.
+ */
+export function pipeline(wire: (parts: PipelineParts) => void): PipelineDefinition {
+  return { graph: () => graphOf(wire) }
+}
+
+function graphOf(wire: (parts: PipelineParts) => void): Graph {
+  const nodes = new Map<string, GraphNode>()
+  const edges: GraphEdge[] = []
+  const counted = new Map<string, number>()
+  const nth = (word: string) => {
+    const n = (counted.get(word) ?? 0) + 1
+    counted.set(word, n)
+    return n === 1 ? word : `${word} ${n}`
+  }
+  const nodeOf = (part: Stream): GraphNode => {
+    const node = (part as Partial<Origin>).node
+    if (!node) throw new Error("to() takes a part, such as script(name) or duet(channel)")
+    return node
+  }
+  const connect = (from: GraphNode, to: GraphNode, shaping: Shaping) => {
+    for (const one of [from, to]) {
+      const had = nodes.get(one.id)
+      if (had && JSON.stringify(had) !== JSON.stringify(one))
+        throw new Error(`${one.name} is given two ways: keep it in a const and use that`)
+      nodes.set(one.id, one)
+    }
+    edges.push({ from: from.id, to: to.id, ...shaping })
+  }
+  const stream = (from: GraphNode, shaping: Shaping = {}, part = false): Stream => {
+    const shaped = (more: Shaping) => stream(from, { ...shaping, ...more })
+    const made: Stream = {
+      to: (next) => {
+        const node = nodeOf(next)
+        connect(from, node, shaping)
+        return stream(node, {}, true)
+      },
+      where: (...conditions) => shaped({ where: [...(shaping.where ?? []), ...conditions] }),
+      gather: ({ by, quiet, most }) =>
+        shaped({
+          gather: {
+            by,
+            quiet_seconds: seconds(quiet, 1, "gather's quiet"),
+            most_seconds: seconds(most, 1, "gather's most"),
+          },
+        }),
+      decide: (rules, options) => {
+        const name = options?.name ?? nth("decide")
+        const node: GraphNode = { id: `decide:${name}`, kind: "decide", name, rules }
+        connect(from, node, shaping)
+        return stream(node)
+      },
+      on: (outcome) => {
+        if (from.kind !== "decide") throw new Error("on() comes after decide()")
+        return shaped({ on: outcome })
+      },
+      digest: (times, options) =>
+        shaped({ digest: { times, zone: options?.zone ?? "America/Los_Angeles" } }),
+      instructions: (text) => shaped({ instructions: text }),
+      expect: ({ within, every }) =>
+        shaped({
+          expect: {
+            ...(within === undefined
+              ? {}
+              : { within_seconds: seconds(within, 10, "expect's within") }),
+            ...(every === undefined ? {} : { every_seconds: seconds(every, 60, "expect's every") }),
+          },
+        }),
+    }
+    return part ? Object.assign(made, { node: from }) : made
+  }
+  const plain = (kind: "webhook" | "duet" | "bot" | "project" | "input" | "output", name: string) =>
+    stream({ id: kind === name ? kind : `${kind}:${name}`, kind, name }, {}, true)
+  const fires = (node: (script: string) => GraphNode, script: Stream): Stream => {
+    const target = nodeOf(script)
+    if (target.kind !== "script") throw new Error("a schedule or an event starts a script")
+    connect(node(target.name), target, {})
+    return stream(target, {}, true)
+  }
+  wire({
+    service: (name) => stream({ id: `service:${name}`, kind: "service", name }, {}, true),
+    script: (name, options) =>
+      stream(
+        {
+          id: `script:${name}`,
+          kind: "script",
+          name,
+          ...(options?.at_once === undefined ? {} : { at_once: options.at_once }),
+        },
+        {},
+        true,
+      ),
+    pipeline: (name) => stream({ id: `pipeline:${name}`, kind: "pipeline", name }, {}, true),
+    merge: (...given) => {
+      const name = typeof given[0] === "string" ? given[0] : nth("merge")
+      const streams = given.filter((one) => typeof one !== "string")
+      const node = stream({ id: `merge:${name}`, kind: "merge", name }, {}, true)
+      for (const one of streams) one.to(node)
+      return node
+    },
+    every: (interval, script) =>
+      fires(
+        (name) => ({
+          id: `schedule:${name}`,
+          kind: "schedule",
+          name: typeof interval === "number" ? `every ${interval}ms` : `every ${interval}`,
+          config: { every_seconds: seconds(interval, 10, "every") },
+        }),
+        script,
+      ),
+    cron: (expression, zone, script) =>
+      fires(
+        (name) => ({
+          id: `schedule:${name}`,
+          kind: "schedule",
+          name: expression,
+          config: { cron: expression, time_zone: zone },
+        }),
+        script,
+      ),
+    event: (event, match, script) =>
+      fires(
+        (name) => ({ id: `event:${event}:${name}`, kind: "event", name: event, match }),
+        script,
+      ),
+    started: (script) =>
+      fires((name) => ({ id: `started:${name}`, kind: "started", name }), script),
+    webhook: (name) => plain("webhook", name),
+    duet: (channel) => plain("duet", channel),
+    bot: (name) => plain("bot", name),
+    project: (name) => plain("project", name),
+    input: plain("input", "input"),
+    output: plain("output", "output"),
+  })
+  return { nodes: [...nodes.values()], edges }
+}
+
+/** What throne runs as a pipeline is saved: its graph, twice, written to the file named. */
+export async function __graph(definition: PipelineDefinition | undefined): Promise<void> {
+  if (typeof definition?.graph !== "function")
+    throw new Error("a pipeline's main.ts has `export default pipeline(...)`")
+  const graph = JSON.stringify(definition.graph())
+  if (JSON.stringify(definition.graph()) !== graph)
+    throw new Error("the pipeline is wired another way each time it is read")
+  await Bun.write(env("THRONE_GRAPH_FILE"), graph)
 }
 
 // ---- the runtime: throne starts each part of a run with the revision's starter file --
@@ -254,6 +590,73 @@ const ms = (duration: Duration): number => {
 }
 
 class Suspended extends Error {}
+
+/** What the script was seen to use: a host, a database's file, a program. Never an address's path, nor arguments. */
+interface Touch {
+  readonly kind: "host" | "database" | "program"
+  readonly name: string
+}
+const touches = new Map<string, Touch>()
+let touching: ((one: Touch) => void) | undefined
+function touch(kind: Touch["kind"], name: string | undefined): void {
+  if (!name) return
+  const one = { kind, name: name.slice(0, 200) }
+  const key = `${kind} ${one.name}`
+  if (touches.has(key) || touches.size >= 200) return
+  touches.set(key, one)
+  touching?.(one)
+}
+/** The machine an ssh goes to: its first word that is no option or an option's value. */
+const sshHost = (words: ReadonlyArray<string>): string | undefined => {
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!
+    if (/^-[BbcDEeFIiJLlmOoPpQRSWw]$/.test(word)) i++
+    else if (!word.startsWith("-")) return word.split("@").at(-1)
+  }
+  return undefined
+}
+/**
+ * Notes what a script uses as it uses it, for the page that shows what each
+ * part reaches. It only looks: whatever goes wrong here, the call goes on. A
+ * shell line run with `$` is not seen.
+ */
+function watchUse(): void {
+  const noted = <A extends unknown[], R>(
+    fn: (this: unknown, ...args: A) => R,
+    look: (self: unknown, args: A) => void,
+  ) =>
+    function (this: unknown, ...args: A): R {
+      try {
+        look(this, args)
+      } catch {}
+      return fn.apply(this, args)
+    }
+  try {
+    const own = new URL(env("THRONE_URL")).host
+    globalThis.fetch = Object.assign(
+      noted(globalThis.fetch as unknown as (...args: unknown[]) => unknown, (_, [to]) => {
+        const { host } = new URL(to instanceof Request ? to.url : String(to))
+        if (host !== own) touch("host", host)
+      }),
+      globalThis.fetch,
+    ) as typeof fetch
+    const proto = Database.prototype as unknown as Record<string, (...args: unknown[]) => unknown>
+    for (const name of ["query", "prepare", "run", "exec"])
+      proto[name] = noted(proto[name]!, (self) => {
+        const { filename } = self as Database
+        if (filename !== ":memory:") touch("database", filename)
+      })
+    const programs = Bun as unknown as Record<string, (...args: unknown[]) => unknown>
+    for (const name of ["spawn", "spawnSync"])
+      programs[name] = noted(programs[name]!, (_, [given]) => {
+        const words = (Array.isArray(given) ? given : (given as { cmd: string[] }).cmd) as string[]
+        const program = words[0]!.split("/").at(-1)!
+        const host = program === "ssh" ? sshHost(words.slice(1)) : undefined
+        touch("program", host ? `ssh ${host}` : program)
+      })
+  } catch {}
+}
+if (process.env.THRONE_JOB_TOKEN !== undefined) watchUse()
 
 /** Where the script is: after which call, or in which item of a map or step's fn. */
 interface Place {
@@ -610,11 +1013,46 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
       settle()
     }
   }
+  // Told a little after it is seen, several at once; a service's again now and
+  // then, so what it no longer uses can be told from what it does.
+  let telling: ReturnType<typeof setTimeout> | undefined
+  const tellUse = async () => {
+    clearTimeout(telling)
+    telling = undefined
+    const used = [...touches.values()]
+    if (used.length > 0) await call("touch", { used }).catch(() => undefined)
+  }
+  touching = () => {
+    telling ??= setTimeout(() => void tellUse(), 1000)
+    telling.unref()
+  }
+  if (service) {
+    setInterval(() => {
+      const had = [...touches.values()]
+      touches.clear()
+      void call("touch", { used: had }).catch(() => undefined)
+    }, 600_000).unref()
+  }
   const input = JSON.parse(process.env.THRONE_JOB_INPUT ?? "null") as unknown
   const names = (process.env.THRONE_JOB_SECRETS ?? "").split(",").filter(Boolean)
   const secrets = Object.freeze(
     Object.fromEntries(names.map((name) => [name, process.env[name] ?? ""])),
   )
+  /** Another job's run, waited for: a script stops meanwhile, a service looks now and then. */
+  const child = async (jobName: string, childInput: unknown): Promise<RunResult> => {
+    const made = claim(`run ${jobName}`)
+    if (!service) return waiting("child", made, { job: jobName, input: childInput ?? null })
+    const { run } = await call<{ run: string }>("start", {
+      job: jobName,
+      input: childInput ?? null,
+      key: made.key,
+    })
+    for (let wait = 100; ; wait = Math.min(wait * 1.5, 2000)) {
+      const ended = await call<RunResult | { status: "going" }>("ended", { of: run })
+      if (ended.status !== "going") return ended
+      await Bun.sleep(wait)
+    }
+  }
   const context: Context = {
     input,
     self: {
@@ -636,6 +1074,23 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
         ms: ms(options.timeout),
       })
       return got.value as never
+    },
+    call: (async (jobName: string, childInput?: unknown) => {
+      const { status, output, error } = await child(jobName, childInput)
+      if (status !== "succeeded") throw new Error(`${jobName} ${status}: ${error ?? "no reason"}`)
+      return output
+    }) as Context["call"],
+    start: async (jobName, childInput) => {
+      const made = claim(`start ${jobName}`)
+      return keyed(made, {}, () =>
+        call<{ run: string }>("start", { job: jobName, input: childInput ?? null, key: made.key }),
+      )
+    },
+    emit: async (item) => {
+      if (!service)
+        throw new Error("throne/jobs: a script returns what goes on; emit is a service's")
+      const made = claim("emit")
+      await call("emit", { item: item ?? null, key: made.key })
     },
     bot: async (name, text) => {
       // Chat keeps one message per key: a step tried again after a crash sends once.
@@ -728,10 +1183,7 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
         },
       }
     },
-    run: async (jobName, childInput) => {
-      const made = claim(`run ${jobName}`)
-      return waiting<RunResult<never>>("child", made, { job: jobName, input: childInput ?? null })
-    },
+    run: async (jobName, childInput) => (await child(jobName, childInput)) as RunResult<never>,
     map: (async (
       first: string | ReadonlyArray<unknown>,
       second: ReadonlyArray<unknown> | ((item: unknown, index: number) => unknown),
@@ -752,6 +1204,7 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
   }
   try {
     const output = await definition.run(context)
+    await tellUse()
     await call("done", { output: output ?? null })
     process.exit(0)
   } catch (error) {

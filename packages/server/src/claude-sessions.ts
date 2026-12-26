@@ -105,6 +105,16 @@ export function envelope(from: string, name: string, body: string): string {
   return `<cross-session-message from="${attr(from)}" from-name="${attr(name)}" from-mode="prompting">\n${safe}\n</cross-session-message>`
 }
 
+/** One message to a session, so it can be sent again without arriving twice, and looked for there. */
+export interface Posting {
+  /** The event's id: a session keeps one of each. */
+  readonly event: string
+  /** Told the session just before it is posted to. */
+  readonly to: (session: string) => Promise<void>
+  /** Told that the session would not have it: it is not there. */
+  readonly refused: () => void
+}
+
 /** No live coordinator, or the sessions API is away: worth trying again later. */
 export class DuetAway extends ActionError {}
 
@@ -161,14 +171,22 @@ export function claudeSessions(deps: SessionsDeps) {
     return new ActionError(`${what}: HTTP ${answer.status}${detail ? ` ${detail}` : ""}`, 502)
   }
 
-  const post = (session: string, content: string, from: string, name: string, body: string) =>
-    call(`/v1/sessions/${encodeURIComponent(session)}/events`, {
+  const post = async (
+    session: string,
+    content: string,
+    from: string,
+    name: string,
+    body: string,
+    posting?: Posting,
+  ) => {
+    await posting?.to(session)
+    const answer = await call(`/v1/sessions/${encodeURIComponent(session)}/events`, {
       method: "POST",
       body: JSON.stringify({
         events: [
           {
             type: "user",
-            uuid: randomUUID(),
+            uuid: posting?.event ?? randomUUID(),
             session_id: session,
             parent_tool_use_id: null,
             message: { role: "user", content },
@@ -177,6 +195,25 @@ export function claudeSessions(deps: SessionsDeps) {
         ],
       }),
     })
+    if (answer.status >= 400 && answer.status < 500 && answer.status !== 408) posting?.refused()
+    return answer
+  }
+
+  /** Whether a session has an event: it answers for what comes after one only when it has that one. */
+  const received = async (session: string, event: string): Promise<boolean> => {
+    const answer = await call(
+      `/v1/sessions/${encodeURIComponent(session)}/events?limit=1&after_id=${encodeURIComponent(event)}`,
+    )
+    if (answer.ok) return true
+    const text = await answer.text().catch(() => "")
+    // Not in it, or it is no more: a session that has only been archived still answers.
+    if (answer.status === 400 && /invalid after_id/i.test(text)) return false
+    if (answer.status === 404 || answer.status === 410) return false
+    const why = `looking in ${session} for what was sent failed: HTTP ${answer.status}`
+    // Its trouble passes; what it does not understand does not, and is counted.
+    if (answer.status === 429 || answer.status >= 500) throw new DuetAway(why, 502)
+    throw new ActionError(why, 502)
+  }
 
   /** The sessions API refusing a session that is no longer active (409, or 400 session_inactive). */
   const inactive = async (answer: Response): Promise<boolean> => {
@@ -190,7 +227,7 @@ export function claudeSessions(deps: SessionsDeps) {
     return reason === "session_inactive"
   }
 
-  return { call, apiError, post, inactive }
+  return { call, apiError, post, inactive, received }
 }
 
 // ---- who is sending ------------------------------------------------------------

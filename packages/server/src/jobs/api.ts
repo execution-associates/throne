@@ -9,6 +9,8 @@ import { action, ActionError, type ThroneAction } from "../actions.ts"
 import { AlertRule, type JobAlerts } from "./alerts.ts"
 import { type JobRunner, runLog } from "./runner.ts"
 import type { Services } from "./services.ts"
+import { pipelineActions, pathOf } from "./pipeline-view.ts"
+import type { Pipelines } from "./pipeline.ts"
 import { shapeOf, type ShapeStep } from "./shape.ts"
 import { answers, shortJob } from "../short-lists.ts"
 import {
@@ -21,11 +23,13 @@ import {
   importsOf,
   JobSettings,
   type JobSpec,
+  kindOf,
   mainFile,
   ScheduleConfig,
   secretsOf,
   ServiceSpec,
   SpecError,
+  starterPipeline,
   starterScript,
 } from "./spec.ts"
 import { type HookDeps, serveJobHook, signedHeaders } from "./hook.ts"
@@ -67,7 +71,10 @@ const guarded =
 const scriptHelp =
   'For Shape, import type { Workflow } from "throne/jobs" and export const workflow = [{id:"read", description:"Read notes"}, {id:"save", description:"Record totals", step:"window"}] satisfies Workflow. This literal array is display only. Link step to a real replay key for timing. Omit next to continue, set next:{} to stop, or next:{"More":"read","Done":"save"} to branch or loop. ' +
   'Use a short, literal description on each SDK call, e.g. step("window", {description: "Record delivery totals"}, fn). Shape shows this instead of the replay key. For sleep and waitFor use the second argument, bot, run and map the third, and agent its options. ' +
-  'A job is a Bun script, main.ts: `import { job } from "throne/jobs"; export default job({ async run({ input, step, sleep, waitFor, bot, agent, run, map, hooks, secrets, log, self }) { ... } })`. step(name, [{retries, backoff_seconds, timeout_seconds}], fn) runs fn once per run and keeps its answer (JSON, up to 1 MB): a replay (after a sleep, a wait, a restart) answers it without running it again, so keep what touches the world in steps, and code outside them the same on every replay. Steps may run side by side (Promise.all) and share names; when branches begin with other work than a step, or take from one queue, use map, and make a step branches share before them. map(items, async (item, index) => ..., {concurrency, max}) runs a function over an array however long it turns out to be, concurrency (4) at a time, its steps kept each on its own: read the items in a step first; past max items it fails before any starts. sleep("2h") and waitFor(topic, {timeout: "1d"}) wait with the script stopped (send_run_event wakes a waitFor); bot(name, text) messages a bot once; agent({repo, prompt}) starts an agent, .done() waits until it stops working; run(job, input) and map(job, items, {concurrency}) run other jobs and wait for them. hooks.NAME.push(text or {id, title, from, text, note, data, facts}) pushes to a webhook its settings bind as NAME, which takes it to a bot, an agent, Duet, a Claude project or the log: no key or address, sent once, and the same id is taken once (note: what the target reads in place of a long text). secrets.NAME has each secret its settings name; their values are cut out of everything throne keeps. Bun\'s own `$` runs shell commands. It takes no npm packages, only its own files and the modules Bun and Node come with. It runs on this machine as throne\'s user. A restart of throne never fails a run: the part it cut off runs again when throne starts. step\'s retries try one step again; settings.retries runs a whole failed run again.'
+  'A job is a Bun script, main.ts: `import { job } from "throne/jobs"; export default job({ async run({ input, step, sleep, waitFor, bot, agent, run, map, hooks, secrets, log, self }) { ... } })`. step(name, [{retries, backoff_seconds, timeout_seconds}], fn) runs fn once per run and keeps its answer (JSON, up to 1 MB): a replay (after a sleep, a wait, a restart) answers it without running it again, so keep what touches the world in steps, and code outside them the same on every replay. Steps may run side by side (Promise.all) and share names; when branches begin with other work than a step, or take from one queue, use map, and make a step branches share before them. map(items, async (item, index) => ..., {concurrency, max}) runs a function over an array however long it turns out to be, concurrency (4) at a time, its steps kept each on its own: read the items in a step first; past max items it fails before any starts. sleep("2h") and waitFor(topic, {timeout: "1d"}) wait with the script stopped (send_run_event wakes a waitFor); bot(name, text) messages a bot once; agent({repo, prompt}) starts an agent, .done() waits until it stops working; call(job, input) runs a script or a pipeline and answers what it answered, throwing when it fails; start(job, input) does not wait; run(job, input) and map(job, items, {concurrency}) wait too, and answer {status, output, error}. In a pipeline a script is given what the part before gave, and what it returns goes on. hooks.NAME.push(text or {id, title, from, text, note, data, facts}) pushes to a webhook its settings bind as NAME, which takes it to a bot, an agent, Duet, a Claude project or the log: no key or address, sent once, and the same id is taken once (note: what the target reads in place of a long text). secrets.NAME has each secret its settings name; their values are cut out of everything throne keeps. Bun\'s own `$` runs shell commands. It takes no npm packages, only its own files and the modules Bun and Node come with. It runs on this machine as throne\'s user. A restart of throne never fails a run: the part it cut off runs again when throne starts. step\'s retries try one step again; settings.retries runs a whole failed run again.'
+
+const pipelineHelp =
+  'Makes it a pipeline, which wires scripts and services together: throne moves items along that wiring and draws it. main.ts: `import { pipeline } from "throne/jobs"; export default pipeline(({ service, script, pipeline, merge, every, cron, event, webhook, duet, bot, project, input, output }) => { ... })`. It only wires, and is read once at each save. service(name): what it emits. script(name, {at_once}): it runs for each item, given what the part before gave; what it returns goes on, an array one by one, nothing not at all. every("5m", script(x)), cron(expr, zone, script(x)) and event("ask_changed" | "run_ended" | "agent_idle", match, script(x)) start one; what it returns comes in, each with an id once. started(script(x)) takes what a script returns whenever something of its own starts it (its webhook, its schedule, a person), or puts a bot\'s job in the pipeline with its bot still in charge of it. webhook(name), an existing one, on either end; duet(channel), bot(name), project(name) take items, reading an item\'s text (or note), title and from. merge("name", a, b) makes several one. On the way: .to(part) goes on with that part\'s answers; .where({field, op, value}); .gather({by: "facts.thread", quiet: "30s", most: "5m"}) before a script, which is given an array; .decide({rules, otherwise, questions, model, context: text or {script}}) then .on("deliver" | "digest" | "log"); .digest(["06:00"], {zone}); .instructions(text); .expect({within: "10m", every: "1d"}) alerts when that line is stuck. input and output make it one to call: call(name, input) in a script or a service, run_job, or pipeline(name) in another. The scripts, services and webhooks it names must be there first. A save that takes away a line items still wait on is refused.'
 
 const triggerHelp =
   'schedule: {cron: "30 7 * * 1-5", time_zone: "America/Los_Angeles"} | {once_at: ISO time} | {every_seconds}; webhook: {} (answers its key or secret once; auth says how callers prove themselves); event: {event: "agent_idle" | "run_ended" | "ask_changed", match?: {repo, title, job, status, kind, source, state, asker, ask_id}}; an ask_changed run\'s input carries the change\'s ask_id, kind (raised, revised, answered, dismissed, reopened, expired, withdrawn), source (agent or bot), state, asker and the whole ask (alert: true on throne\'s own notices, which take no answer)'
@@ -78,6 +85,7 @@ export function jobActions(deps: {
   /** What keeps the service jobs running. */
   readonly services?: Services
   readonly alerts?: JobAlerts
+  readonly pipelines?: Pipelines
   /** Who is making a job: an agent's terminal, else the person. */
   readonly owner?: () => { kind: OwnerKind; name: string }
   /** What the webhooks are served with (hook.ts): test_webhook sends through it. */
@@ -93,7 +101,7 @@ export function jobActions(deps: {
   /** What the webhooks with these ids are called now; one that is gone is left out. */
   readonly hookNames?: (ids: ReadonlyArray<string>) => Promise<ReadonlyMap<string, string>>
 }): ReadonlyArray<ThroneAction> {
-  const { store, runner, services } = deps
+  const { store, runner, services, pipelines } = deps
   const Auth = S.Literals(["bearer", "standard", "github"]).annotate({
     description:
       "A webhook's auth kind. bearer (the default): POST with authorization: Bearer <key>. standard: Standard Webhooks, signed with its whsec_ secret (webhook-id, webhook-timestamp within 5 minutes, webhook-signature v1,<base64 HMAC-SHA256 of id.timestamp.body>); a webhook-id seen before is refused (409). github: GitHub's X-Hub-Signature-256 (sha256=<hex HMAC-SHA256 of the body>) with its secret, set as the GitHub webhook's secret; an X-GitHub-Delivery seen before is refused (409).",
@@ -171,7 +179,18 @@ export function jobActions(deps: {
   /** Saved and built: a revision whose packages did not install says why, and runs fail until fixed. */
   const saved = async (id: string) => {
     const job = await store.must(id)
-    await runner.build(job.id, job.revision)
+    const build = await runner.build(job.id, job.revision)
+    if (job.spec.pipeline)
+      try {
+        // One whose wiring fails was never there: there is nothing of it to run or draw.
+        if (!pipelines) throw new JobError("pipelines are not running yet", 503)
+        if (!build.ok || !build.graph) throw new JobError(build.error ?? "it wires nothing", 422)
+        await pipelines.install(job, job.revision, await pipelines.place(job, build.graph))
+        if (!job.enabled) await pipelines.turned(job.id, false)
+      } catch (error) {
+        await store.remove(job.id)
+        throw error
+      }
     const up = await cameUp(job.id)
     return { ...(await jobView(job.id)), ...up }
   }
@@ -184,7 +203,14 @@ export function jobActions(deps: {
         await store.discard(current.id, revision)
         return { error: build.error ?? "it did not build" }
       }
-      await store.promote(current.id, revision, current.revision)
+      const graph = spec.pipeline && build.graph ? build.graph : undefined
+      if (graph && pipelines) {
+        const placed = await pipelines.place(current, graph)
+        await store.promote(current.id, revision, current.revision, () =>
+          pipelines.install(current, revision, placed),
+        )
+        pipelines.poke()
+      } else await store.promote(current.id, revision, current.revision)
       return undefined
     } catch (error) {
       await store.discard(current.id, revision).catch(() => undefined)
@@ -193,6 +219,19 @@ export function jobActions(deps: {
   }
   /** Refuses what a job cannot become: a service with triggers, or on another's port. */
   const fits = async (current: Job, spec: JobSpec) => {
+    if (kindOf(spec) !== kindOf(current.spec)) {
+      if (current.spec.pipeline || spec.pipeline)
+        throw new JobError(
+          "a pipeline stays one, and nothing else becomes one: make another job",
+          409,
+        )
+      const using = (await pipelines?.using(current.id)) ?? []
+      if (using.length > 0)
+        throw new JobError(
+          `${using.map((one) => one.name).join(", ")} has it as a ${kindOf(current.spec)}`,
+          409,
+        )
+    }
     if (spec.service && !current.spec.service) {
       const { triggers } = (await store.list()).find((one) => one.id === current.id)!
       if (triggers.length > 0) {
@@ -247,7 +286,10 @@ export function jobActions(deps: {
   })
   const Service = ServiceSpec.annotate({
     description:
-      'Makes it a service: a program kept running, not one that runs and ends. The default export of main.ts has fetch (as a Hono app has, served on 127.0.0.1 at port), run({ secrets, input, hooks, decide, bot, log, ... }) that keeps going, or both; or there is none and the script just keeps running. port: "auto" (kept once chosen) or a number, needed for fetch; health: {http: "/healthz"} by default when it has a port, asked every 10 seconds; env: plain values; restart: "always" (default), "on_failure" or "never". It gets PORT and STATE_DIR, a folder of its own that outlives revisions. In it step only runs its fn, sleep waits, and waitFor, run and triggers are not there. enabled starts and stops it, restart_service starts it again. Saving waits until it is healthy: when an update is not, the revision before is put back and rolled_back says why, with its log.',
+      'Makes it a service: a program kept running, not one that runs and ends. The default export of main.ts has fetch (as a Hono app has, served on 127.0.0.1 at port), run({ secrets, input, hooks, decide, bot, log, ... }) that keeps going, or both; or there is none and the script just keeps running. port: "auto" (kept once chosen) or a number, needed for fetch; health: {http: "/healthz"} by default when it has a port, asked every 10 seconds; env: plain values; restart: "always" (default), "on_failure" or "never". It gets PORT and STATE_DIR, a folder of its own that outlives revisions. In it step only runs its fn, sleep waits, and waitFor and triggers are not there. emit(item) hands an item to the pipelines it is a part of: kept once it returns, and one with an id taken once. enabled starts and stops it, restart_service starts it again. Saving waits until it is healthy: when an update is not, the revision before is put back and rolled_back says why, with its log.',
+  })
+  const Pipeline = S.Literal(true).annotate({
+    description: pipelineHelp,
   })
   const Ui = S.NullOr(S.Unknown).annotate({
     description:
@@ -306,30 +348,38 @@ export function jobActions(deps: {
         dependencies: optional(Dependencies),
         settings: optional(Settings),
         service: optional(Service),
+        pipeline: optional(Pipeline),
         ui: optional(Ui),
         enabled: optional(S.Boolean),
         check: optional(Check),
       }),
-      run: guarded(async ({ code, files, dependencies, settings, service, ui, check, ...rest }) => {
-        const who = owner()
-        const text = written({ [mainFile]: starterScript }, code, files)
-        const spec: JobSpec = {
-          ...text,
-          ...(dependencies === undefined ? {} : { dependencies }),
-          ...(settings === undefined ? {} : { settings }),
-          ...(service === undefined ? {} : { service }),
-          ...(ui === undefined || ui === null ? {} : { ui: ui as JobUi }),
-        }
-        if (check === true) return checked(spec)
-        await services?.checkPort(service?.port)
-        const job = await store.create({
-          ...rest,
-          spec: settings === undefined ? spec : { ...spec, settings: await bound(settings) },
-          owner_kind: who.kind,
-          owner: who.name,
-        })
-        return saved(job.id)
-      }),
+      run: guarded(
+        async ({ code, files, dependencies, settings, service, pipeline, ui, check, ...rest }) => {
+          const who = owner()
+          const text = written(
+            { [mainFile]: pipeline ? starterPipeline : starterScript },
+            code,
+            files,
+          )
+          const spec: JobSpec = {
+            ...text,
+            ...(dependencies === undefined ? {} : { dependencies }),
+            ...(settings === undefined ? {} : { settings }),
+            ...(service === undefined ? {} : { service }),
+            ...(pipeline ? { pipeline: true } : {}),
+            ...(ui === undefined || ui === null ? {} : { ui: ui as JobUi }),
+          }
+          if (check === true) return checked(spec)
+          await services?.checkPort(service?.port)
+          const job = await store.create({
+            ...rest,
+            spec: settings === undefined ? spec : { ...spec, settings: await bound(settings) },
+            owner_kind: who.kind,
+            owner: who.name,
+          })
+          return saved(job.id)
+        },
+      ),
     }),
     action({
       name: "update_job",
@@ -415,7 +465,14 @@ export function jobActions(deps: {
             )
             if (rejected) return { ...(await jobView(current.id)), rejected }
           }
-          if (Object.keys(patch).length > 0) await store.update(current.id, patch)
+          if (Object.keys(patch).length > 0) {
+            await store.update(current.id, patch)
+            if (current.spec.pipeline && pipelines) {
+              if (patch.name !== undefined) await pipelines.renamed(current.id, patch.name.trim())
+              if (patch.enabled !== undefined && patch.enabled !== current.enabled)
+                await pipelines.turned(current.id, patch.enabled)
+            }
+          }
           const up =
             changes || (patch.enabled === true && !current.enabled)
               ? await cameUp(current.id, good ? current.revision : undefined)
@@ -478,6 +535,15 @@ export function jobActions(deps: {
         if (found.spec.service && found.enabled) {
           throw new JobError(`${found.name} is a service that is on: turn it off first`, 409)
         }
+        const using = (await pipelines?.using(found.id)) ?? []
+        if (using.length > 0)
+          throw new JobError(
+            `${using.map((one) => one.name).join(", ")} ${using.length === 1 ? "has" : "have"} it as a part: take it out there first`,
+            409,
+          )
+        if (found.spec.pipeline)
+          for (const run of await store.live())
+            if (run.job_id === found.id) await runner.cancel(run.id, "its pipeline was deleted")
         await store.remove(job)
         await services?.forget(found.id)
         return { deleted: job }
@@ -524,7 +590,11 @@ export function jobActions(deps: {
         live: optional(Flag.annotate({ description: "Only runs going or waiting, oldest first." })),
       }),
       run: async ({ live, job, status, since, limit }) => {
-        if (flag(live)) return { runs: await store.live() }
+        // An item on its way through a pipeline may wait hours for a digest: its scripts are what runs.
+        if (flag(live)) {
+          const flowing = await store.pipelineIds()
+          return { runs: (await store.live()).filter((one) => !flowing.has(one.job_id)) }
+        }
         const filter: Parameters<JobStore["runs"]>[0] = {
           ...(job === undefined ? {} : { job }),
           ...(status === undefined ? {} : { status: status as RunStatus }),
@@ -554,6 +624,7 @@ export function jobActions(deps: {
           output: (await store.runOutput(run)) ?? null,
           steps: await store.steps(run),
           children: await store.children(run),
+          ...(job?.spec.pipeline ? { path: await pathOf(store.db, run) } : {}),
           code: spec.code,
           shape: shape(found.job_id, found.revision, spec.code),
         }
@@ -675,6 +746,7 @@ export function jobActions(deps: {
         return answered(trigger, key, auth)
       }),
     }),
+    ...(pipelines === undefined ? [] : pipelineActions(store, pipelines, guarded)),
     ...(deps.hooks === undefined ? [] : [testWebhook(store, deps.hooks)]),
     ...(deps.alerts === undefined ? [] : alertRuleActions(deps.alerts)),
   ]

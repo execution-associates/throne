@@ -36,6 +36,7 @@ import { botJobActions } from "./jobs/bot-api.ts"
 import { BotTargets, migrateBotJobs } from "./jobs/bot-target.ts"
 import { JobRunner, notStarted } from "./jobs/runner.ts"
 import { Services } from "./jobs/services.ts"
+import { Pipelines } from "./jobs/pipeline.ts"
 import type { JobSettings } from "./jobs/spec.ts"
 import { JobError, JobStore } from "./jobs/store.ts"
 import { serveJobUi } from "./jobs/ui.ts"
@@ -941,6 +942,7 @@ const jobRunner = new JobRunner({
     return { bot, sent: true }
   },
   push: pushTo,
+  pipelines: () => pipelines,
   decide: (input) => decisions.decide(input),
   createAgent: async ({ repo, prompt, title }) => {
     if (!createAgentAction) throw new Error("agents cannot be started yet")
@@ -976,7 +978,45 @@ const jobRunner = new JobRunner({
   unretried: (run) => jobAlerts.ended(run),
   log: (line) => console.log(line),
 })
-const jobClock = new JobClock(jobStore, jobRunner)
+const pipelines: Pipelines = new Pipelines({
+  db: store,
+  jobs: jobStore,
+  push: pushStore,
+  start: (job, how) => jobRunner.startRun(job, how),
+  cancel: (run, why) => jobRunner.cancel(run, why),
+  wake: async (run) => jobRunner.control?.wake(run),
+  // A script that failed has its own alert; a run of the pipeline is one item's way through it.
+  ended: (run) =>
+    jobStore.emit("run_ended", {
+      job: run.job,
+      job_id: run.job_id,
+      status: run.status,
+      run: run.id,
+    }),
+  bot: async (name) => (await chat.store.botByName(name)).id,
+  project: (given) => toProjects.resolve(given),
+  held: () => runsLoops && !shuttingDown && runner.held(),
+  tell: {
+    raise: async (ask) => {
+      const made = await agentAsks.create(throneAsker, { ...ask, alert: true })
+      if (made.created) agentAskDeps.filed?.(made.ask.id)
+    },
+    open: (prefix) => openAlerts(prefix),
+    withdraw: (id) => agentAsks.withdraw(throneAsker, id, "it goes on").catch(() => undefined),
+  },
+  log: (line) => console.log(line),
+})
+const throneAsker = { address: "", title: "Throne" }
+/** Throne's own alerts that are open, by how their keys begin. */
+const openAlerts = (prefix: string): Promise<ReadonlyArray<{ id: string; key: string }>> =>
+  store.all(
+    "SELECT id,dedupe_key AS key FROM agent_asks WHERE terminal='' AND state='open' AND substr(dedupe_key,1,?)=?",
+    prefix.length,
+    prefix,
+  )
+const jobClock = new JobClock(jobStore, jobRunner, console.log, Date.now, (event) =>
+  pipelines.happened(event),
+)
 const services = new Services({
   store: jobStore,
   runner: jobRunner,
@@ -1061,6 +1101,13 @@ if (runsLoops) {
   // then (the worker drains), and a refused start ends its run as never started.
   setInterval(() => !shuttingDown && void jobClock.tick(), 1000).unref()
   setInterval(() => !shuttingDown && void services.tick(), 1000).unref()
+  setInterval(() => !shuttingDown && void pipelines.tick(), 1000).unref()
+  setInterval(() => {
+    if (!shuttingDown)
+      void pipelines
+        .check()
+        .catch((error: unknown) => console.log(`pipelines: not checked: ${error}`))
+  }, 30_000).unref()
   setInterval(() => void jobAlerts.tick(), 60_000).unref()
   // An agent going from working to anything else is an event jobs may start on.
   const working = new Set<string>()
@@ -1316,12 +1363,25 @@ const toProjects = claudeProjects(sessions)
 const awaited = (error: unknown): never => {
   throw error instanceof DuetAway ? new Away(error.message) : error
 }
+/** What a script last answered, as a decision's context. */
+const contextFrom = async (job: string): Promise<string> => {
+  const last = await store.get<{ output: unknown }>(
+    "SELECT output FROM job_runs WHERE job_id=? AND status='succeeded' ORDER BY ended_at DESC LIMIT 1",
+    job,
+  )
+  if (typeof last?.output !== "string")
+    throw new Error("the script that gives its context has answered no text yet")
+  return last.output.slice(0, 60_000)
+}
 const pushDelivery = new PushDelivery(
   pushStore,
   {
     bot: (id, event) => chat.store.pushExternal(id, { source: "push", meta: {}, ...event }),
-    duet: (channel, text) => toDuet.send(channel, text, "Pushes (throne)").catch(awaited),
-    project: (id, text) => toProjects.send(id, text, "Pushes (throne)").catch(awaited),
+    duet: (channel, text, posting) =>
+      toDuet.send(channel, text, "Pushes (throne)", posting).catch(awaited),
+    project: (id, text, posting) =>
+      toProjects.send(id, text, "Pushes (throne)", posting).catch(awaited),
+    received: ({ session, event }) => sessions.received(session, event).catch(awaited),
     job: (id, run, input) =>
       jobRunner
         .startRun(id, { trigger_kind: "push", id: run, input })
@@ -1362,7 +1422,11 @@ const pushDelivery = new PushDelivery(
           state: stateOf(
             { ...item, title, from, text: safe.text, facts: safe.facts as Record<string, unknown> },
             // The person's own words, but a secret in them stays here all the same.
-            await eventLog.masked(decision.context),
+            await eventLog.masked(
+              decision.context_from === undefined
+                ? decision.context
+                : await contextFrom(decision.context_from),
+            ),
           ),
           questions: Object.fromEntries(
             await Promise.all(
@@ -1756,19 +1820,13 @@ eventRuntime.push = async (id, item) => {
 gateway.log = eventLog
 if (runsLoops) {
   startEventDelivery(eventRuntime)
-  const throneAsks = { address: "", title: "Throne" }
   const trouble = new PushTrouble(pushStore, {
     raise: async (ask) => {
-      const made = await agentAsks.create(throneAsks, { ...ask, alert: true })
+      const made = await agentAsks.create(throneAsker, { ...ask, alert: true })
       if (made.created) agentAskDeps.filed?.(made.ask.id)
     },
-    open: (prefix) =>
-      store.all(
-        "SELECT id,dedupe_key AS key FROM agent_asks WHERE terminal='' AND state='open' AND substr(dedupe_key,1,?)=?",
-        prefix.length,
-        prefix,
-      ),
-    withdraw: (id) => agentAsks.withdraw(throneAsks, id, "it went through").catch(() => undefined),
+    open: openAlerts,
+    withdraw: (id) => agentAsks.withdraw(throneAsker, id, "it went through").catch(() => undefined),
   })
   setInterval(() => {
     if (eventRuntime.held())
@@ -1816,7 +1874,10 @@ if (runsLoops) {
     if (held && Date.now() >= pruneAt) {
       pruneAt = Date.now() + 3600000
       void pruneNative(store).catch(() => console.warn("MCP event history cleanup failed"))
-      void pushStore.prune().catch((error) => console.log(`push: not tidied: ${error}`))
+      void pushStore
+        .prune()
+        .then(() => pipelines.prune())
+        .catch((error) => console.log(`push: not tidied: ${error}`))
       void eventLog.prune().catch((error) => console.log(`log: old entries not deleted: ${error}`))
     }
   }, 1000).unref()
@@ -1825,7 +1886,8 @@ const everyAction: ReadonlyArray<ThroneAction> = [
   ...logActions(eventLog),
   ...decisionActions({
     decisions,
-    moved: (names) => pushStore.holdDecided(names, modelChanged),
+    moved: async (names) =>
+      (await pushStore.holdDecided(names, modelChanged)) + (await pipelines.holdDecided(names)),
     // The person's own are not counted; a bot's or an agent's cost money.
     wait: () => {
       const { principal } = gatewayContext.getStore() ?? {}
@@ -1860,6 +1922,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
     unwatch: (source) => unwatch(eventRuntime, source),
     watching: (source) => watching(eventRuntime, source),
     hook: pushHook,
+    received: ({ session, event }) => sessions.received(session, event),
     bound: boundJobs,
     rest: {
       log: eventLog,
@@ -1905,6 +1968,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
     store: jobStore,
     runner: jobRunner,
     services,
+    pipelines,
     alerts: jobAlerts,
     hooks: hookDeps,
     bind: bindHooks,

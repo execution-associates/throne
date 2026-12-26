@@ -79,6 +79,8 @@ export const JobSpec = Schema.Struct({
   settings: Schema.optionalKey(JobSettings),
   /** A program kept running, not one that runs and ends. */
   service: Schema.optionalKey(Schema.Unknown),
+  /** Its main.ts wires scripts and services together. */
+  pipeline: Schema.optionalKey(Schema.Boolean),
   /** Its own UI tab: {spec} (json-render) or {html} (@throne/protocol's jobui.ts). */
   ui: Schema.optionalKey(Schema.Unknown),
 })
@@ -91,6 +93,10 @@ export const Build = Schema.Struct({
   error: Schema.optionalKey(Schema.String),
   lock: Schema.optionalKey(Schema.String),
   resolved: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /** A pipeline's graph, which says whether it can be called. */
+  graph: Schema.optionalKey(
+    Schema.Struct({ nodes: Schema.Array(Schema.Struct({ id: Schema.String })) }),
+  ),
 })
 export type Build = typeof Build.Type
 
@@ -159,6 +165,104 @@ export const StepRow = Schema.Struct({
 })
 export type StepRow = typeof StepRow.Type
 
+/** A part of a pipeline, and how it stands (packages/server/src/jobs/pipeline-view.ts). */
+export const PipelinePart = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.String,
+  name: Schema.String,
+  /** A script's, a service's or a pipeline's: its job as it is called now, whether it is on, how it is. */
+  job: Schema.optionalKey(Schema.String),
+  on: Schema.optionalKey(Schema.Boolean),
+  state: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** What it was seen to use: hosts, databases, programs. */
+  reaches: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ kind: Schema.String, name: Schema.String, last: Schema.Number })),
+  ),
+  /** Items that came into the pipeline here, in the last day. */
+  came: Schema.optionalKey(Schema.Number),
+  last_came: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  next_fire: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  last_fired: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  /** What of its own starts a script. */
+  starts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        kind: TriggerKind,
+        config: Schema.Unknown,
+        auth: Schema.optionalKey(HookAuth),
+      }),
+    ),
+  ),
+  /** When a script or a service last ended. */
+  last_run: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  /** A decision's. */
+  rules: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ name: Schema.String, outcome: Schema.String })),
+  ),
+  otherwise: Schema.optionalKey(Schema.String),
+  questions: Schema.optionalKey(Schema.Array(Schema.String)),
+  model: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  context: Schema.optionalKey(Schema.NullOr(Schema.String)),
+})
+export type PipelinePart = typeof PipelinePart.Type
+export const PipelineLine = Schema.Struct({
+  id: Schema.String,
+  from: Schema.String,
+  to: Schema.String,
+  on: Schema.optionalKey(Schema.String),
+  where: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  gather: Schema.optionalKey(
+    Schema.Struct({
+      by: Schema.String,
+      quiet_seconds: Schema.Number,
+      most_seconds: Schema.Number,
+    }),
+  ),
+  digest: Schema.optionalKey(
+    Schema.Struct({ times: Schema.Array(Schema.String), zone: Schema.String }),
+  ),
+  expect: Schema.optionalKey(
+    Schema.Struct({
+      within_seconds: Schema.optionalKey(Schema.Number),
+      every_seconds: Schema.optionalKey(Schema.Number),
+    }),
+  ),
+  held: Schema.optionalKey(Schema.Boolean),
+  waiting: Schema.optionalKey(Schema.Number),
+  running: Schema.optionalKey(Schema.Number),
+  digest_waiting: Schema.optionalKey(Schema.Number),
+  failed: Schema.optionalKey(Schema.Number),
+  day: Schema.optionalKey(Schema.Number),
+  last: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  oldest: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+})
+export type PipelineLine = typeof PipelineLine.Type
+export const PipelineShown = Schema.Struct({
+  pipeline: Schema.Struct({
+    name: Schema.String,
+    revision: Schema.Number,
+    live: Schema.Boolean,
+    on: Schema.optionalKey(Schema.Boolean),
+    watch: Schema.optionalKey(Schema.Boolean),
+    held_at: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  }),
+  parts: Schema.Array(PipelinePart),
+  lines: Schema.Array(PipelineLine),
+})
+export type PipelineShown = typeof PipelineShown.Type
+/** A line one item took, and how that stands. */
+export const PathStep = Schema.Struct({
+  line: Schema.String,
+  state: Schema.String,
+  rule: Schema.optionalKey(Schema.String),
+  outcome: Schema.optionalKey(Schema.String),
+  run: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+  at: Schema.Number,
+  settled: Schema.NullOr(Schema.Number),
+})
+export type PathStep = typeof PathStep.Type
+
 export const RunDetail = Schema.Struct({
   run: RunSummary,
   input: Schema.Unknown,
@@ -169,6 +273,8 @@ export const RunDetail = Schema.Struct({
   shape: Schema.Array(ShapeStep),
   /** Its job's settings.retries now: how many times a failed run runs again. */
   retries: Schema.optionalKey(Schema.Number),
+  /** A pipeline's run, one item's way through it: the lines it took. */
+  path: Schema.optionalKey(Schema.Array(PathStep)),
 })
 export type RunDetail = typeof RunDetail.Type
 
@@ -315,6 +421,30 @@ export const removeTrigger = (id: string) =>
   read(Anything)("DELETE", `/api/triggers/${encodeURIComponent(id)}`)
 export const rotateWebhook = (id: string) =>
   read(Rotated)("POST", `/api/triggers/${encodeURIComponent(id)}/rotate`, {})
+
+const pipelineAt = (name: string) => `/api/pipelines/${encodeURIComponent(name)}`
+export const getPipeline = (name: string, revision?: number) =>
+  read(PipelineShown)(
+    "GET",
+    `${pipelineAt(name)}${revision === undefined ? "" : `?revision=${revision}`}`,
+  )
+/** Holds all of it or one line, or lets it go on. */
+export const holdPipeline = (name: string, on: boolean, line?: string) =>
+  read(PipelineShown)(
+    "POST",
+    `${pipelineAt(name)}/${on ? "hold" : "release"}`,
+    line === undefined ? {} : { line },
+  )
+export const watchPipeline = (name: string, on: boolean) =>
+  read(PipelineShown)("POST", `${pipelineAt(name)}/watch`, { on })
+export const listRevisions = (name: string) =>
+  read(
+    Schema.Struct({
+      revisions: Schema.Array(
+        Schema.Struct({ revision: Schema.Number, at: Schema.Number, live: Schema.Boolean }),
+      ),
+    }),
+  )("GET", `${at(name)}/revisions`)
 
 export const listAlertRules = () => read(Rules)("GET", "/api/job-alerts")
 export const addAlertRule = (body: {

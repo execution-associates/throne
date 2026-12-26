@@ -4,12 +4,13 @@
 // and is tried again, later each time; past the last try it is `failed`, kept
 // for the person to send again, and the line moves on. An agent's line is
 // event-delivery.ts's, which types into its terminal only while it is idle.
-import { createHmac, randomBytes, randomUUID } from "node:crypto"
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto"
+import type { Posting } from "../claude-sessions.ts"
 import { hash } from "../gateway/events/model.ts"
 import type { EventItem, EventProvider } from "../event-delivery.ts"
 import { line, message, type Sent } from "./match.ts"
 import type { Decision, Verdict } from "../decisions/rules.ts"
-import type { Payload, PushItem, PushTarget, Route } from "./model.ts"
+import type { Payload, PushItem, PushTarget, Receipt, Route } from "./model.ts"
 import { type PushStore, whoOfTarget } from "./store.ts"
 
 /** The target is not there now, but may be again: tried on, never counted as a failure. */
@@ -25,8 +26,10 @@ export class Away extends Error {
 
 export interface PushSenders {
   readonly bot: (id: string, event: { id: string; content: string }) => Promise<unknown>
-  readonly duet: (channel: string, text: string) => Promise<unknown>
-  readonly project: (id: string, text: string) => Promise<unknown>
+  readonly duet: (channel: string, text: string, posting: Posting) => Promise<unknown>
+  readonly project: (id: string, text: string, posting: Posting) => Promise<unknown>
+  /** Whether a coordinator's session has what was sent. */
+  readonly received?: (receipt: Receipt) => Promise<boolean>
   /** Starts a run of the job with the items as its input; the same `run` again is that run. */
   readonly job: (id: string, run: string, input: JobInput) => Promise<unknown>
   /** What becomes of an item by its route's decision. Never rejects: what cannot be judged is delivered. */
@@ -79,6 +82,19 @@ interface Row {
   instructions: string | null
   outcome: Route["outcome"]
   digest: Route["digest"]
+  receipt: Receipt | null
+  created: number
+}
+
+/** The event these are: the same items are the same event, which a session keeps once. */
+const eventOf = (
+  rows: ReadonlyArray<{ readonly id: number; readonly created: number }>,
+): string => {
+  // With when each came: another database counts from one again.
+  const hex = createHash("sha256")
+    .update(`push ${rows.map((row) => `${row.id} ${row.created}`).join()}`)
+    .digest("hex")
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 }
 
 const tries = 12
@@ -197,7 +213,7 @@ export class PushDelivery {
       `SELECT * FROM (SELECT d.id,d.route,d.payload,r.decision,r.outcome,r.name,r.target,
            row_number() OVER (PARTITION BY d.route ORDER BY d.id) AS place
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-         WHERE d.state='deciding' AND r.enabled=1 AND d.lease_until<=?
+         WHERE d.state='deciding' AND r.enabled=1 AND r.paused_at IS NULL AND d.lease_until<=?
            AND (r.held_to IS NULL OR d.id>r.held_to)) w
        ORDER BY place,id LIMIT ?`,
       this.now(),
@@ -257,13 +273,14 @@ export class PushDelivery {
   private waiting(which: string): Promise<Row[]> {
     return this.store.db.all<Row>(
       `SELECT * FROM (
-         SELECT d.id,d.route,d.entry,d.payload,d.attempts,d.due,d.lease_until,d.batch,d.gather_key,d.outcome,r.name,r.target,r.content,
+         SELECT d.id,d.route,d.entry,d.payload,d.attempts,d.due,d.lease_until,d.batch,d.gather_key,d.outcome,d.receipt,d.created,r.name,r.target,r.content,
            r.instructions,r.digest,
            row_number() OVER (PARTITION BY r.target,
              CASE WHEN r.target->>'kind'='job' THEN d.route || coalesce(':' || d.gather_key, '') END
              ORDER BY d.batch IS NULL, d.id) AS place
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
          WHERE d.state='waiting' AND d.payload IS NOT NULL AND r.enabled=1 AND r.mode='live' AND r.target IS NOT NULL
+           AND r.paused_at IS NULL
            -- What a job is given can be large, and may gather for long: only what is due is read.
            AND (r.target->>'kind'<>'job' OR d.due<=?)) w
        WHERE place<=200 AND ${which} ORDER BY place`,
@@ -276,23 +293,37 @@ export class PushDelivery {
     const first = rows[0]!
     if (first.due > now || rows.some((row) => row.lease_until > now) || !this.held()) return
     const target = first.target
-    if (target.kind === "agent") return
+    // An agent's line and a pipeline's own are not sent from here.
+    if (target.kind !== "job" && !Object.hasOwn(limits, target.kind)) return
+    const to = target as Extract<PushTarget, { kind: "job" | keyof typeof limits }>
     // A batch that was sent and not marked goes again as it was, under the same id.
     const group = first.batch === null ? rows : rows.filter((row) => row.batch === first.batch)
+    const coordinator = to.kind === "duet" || to.kind === "project"
+    // Sent, and its answer never came: when the session has it, it is not sent again.
+    if (coordinator && first.batch !== null && first.receipt && this.send.received) {
+      const ids = group.map((row) => row.id)
+      try {
+        if (await this.send.received(first.receipt)) return await this.settle(ids)
+      } catch (error) {
+        await this.notSent(JSON.stringify(ids), first, error, first.batch)
+        return
+      }
+    }
     const mark = createHmac("sha256", this.salt)
       .update(String(group[0]!.id))
       .digest("hex")
       .slice(0, 12)
     const { text, count } =
-      target.kind === "job"
+      to.kind === "job"
         ? { text: "", count: fitting(group) }
-        : message(group.map(sentOf), limits[target.kind], mark)
+        : message(group.map(sentOf), limits[to.kind], mark)
     const batch = group.slice(0, count)
     const ids = JSON.stringify(batch.map((row) => row.id))
     // A job's run is known by it: kept before the run starts, so a crash finds that
     // run again, and new for each other try, whose run would else be taken for this one.
     const id =
-      first.batch ?? (target.kind === "job" ? randomUUID() : hash(batch.map((row) => row.id)))
+      (coordinator ? null : first.batch) ??
+      (target.kind === "job" ? randomUUID() : hash(batch.map((row) => row.id)))
     const { db } = this.store
     const claimed = await db.run(
       `UPDATE push_deliveries SET lease_until=?,batch=? WHERE ${selected} AND state='waiting' AND lease_until<=?`,
@@ -302,12 +333,27 @@ export class PushDelivery {
       now,
     )
     if (claimed.changes !== batch.length) return
+    let posted = false
+    const posting: Posting = {
+      event: eventOf(batch),
+      to: async (session) => {
+        posted = true
+        await db.run(
+          `UPDATE push_deliveries SET receipt=?::jsonb WHERE ${selected}`,
+          JSON.stringify({ session, event: posting.event }),
+          ids,
+        )
+      },
+      refused: () => {
+        posted = false
+      },
+    }
     try {
-      if (target.kind === "bot") await this.send.bot(target.id, { id, content: text })
-      else if (target.kind === "duet") await this.send.duet(target.channel, text)
-      else if (target.kind === "project") await this.send.project(target.id, text)
+      if (to.kind === "bot") await this.send.bot(to.id, { id, content: text })
+      else if (to.kind === "duet") await this.send.duet(to.channel, text, posting)
+      else if (to.kind === "project") await this.send.project(to.id, text, posting)
       else
-        await this.send.job(target.id, `run_push_${id}`, {
+        await this.send.job(to.id, `run_push_${id}`, {
           source: first.payload.source,
           items: batch.map(({ entry, payload: { source: _source, at, ...item } }) => ({
             ...item,
@@ -316,31 +362,40 @@ export class PushDelivery {
           })),
         })
     } catch (error) {
-      const why = error instanceof Error ? error.message : String(error)
-      const counted = error instanceof Away ? 0 : 1
-      const now = this.now()
-      // Each by its own tries: one that joined late is not given up with the first.
-      await db.run(
-        `UPDATE push_deliveries SET lease_until=0,batch=?,attempts=attempts+?,error=?,due=?,
-           state=CASE WHEN attempts+?>=? THEN 'failed' ELSE 'waiting' END,
-           settled=CASE WHEN attempts+?>=? THEN ?::bigint END
-           WHERE ${selected} AND state='waiting'`,
-        // Its run may have begun before a crash: while throne cannot look, it stays that run's.
-        counted === 0 && target.kind === "job" ? first.batch : null,
-        counted,
-        why.slice(0, 500),
-        now + (error instanceof Away ? error.again : backoff(first.attempts + 1)),
-        counted,
-        tries,
-        counted,
-        tries,
-        now,
-        ids,
-      )
+      // Its run may have begun before a crash: while throne cannot look, it stays that run's.
+      // And what a coordinator may have is looked for there, and sent again only as it was.
+      const keeps =
+        target.kind === "job" ? (error instanceof Away ? first.batch : null) : posted ? id : null
+      await this.notSent(ids, first, error, keeps)
       return
     }
     // Not marked, it stays claimed as this batch and goes again under the same id, which a bot takes once.
     await this.settle(batch.map((row) => row.id))
+  }
+
+  /** Not sent: tried again later, each time longer, unless it is only away; given up in the end. */
+  private async notSent(ids: string, first: Row, error: unknown, batch: string | null) {
+    const why = error instanceof Error ? error.message : String(error)
+    const counted = error instanceof Away ? 0 : 1
+    const now = this.now()
+    // Each by its own tries: one that joined late is not given up with the first.
+    await this.store.db.run(
+      `UPDATE push_deliveries SET lease_until=0,batch=?,receipt=CASE WHEN ?=1 THEN receipt END,attempts=attempts+?,error=?,due=?,
+         state=CASE WHEN attempts+?>=? THEN 'failed' ELSE 'waiting' END,
+         settled=CASE WHEN attempts+?>=? THEN ?::bigint END
+         WHERE ${selected} AND state='waiting'`,
+      batch,
+      batch === null ? 0 : 1,
+      counted,
+      why.slice(0, 500),
+      now + (error instanceof Away ? error.again : backoff(first.attempts + 1)),
+      counted,
+      tries,
+      counted,
+      tries,
+      now,
+      ids,
+    )
   }
 
   /** What was delivered: its content goes, as the log has it, but a terminal can still give it back. */
@@ -436,7 +491,7 @@ export class PushDelivery {
         if (!mine(seqs)) return (await rest.valid?.(seqs)) ?? true
         const row = await db.get<{ n: number }>(
           `SELECT count(*) AS n FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-             WHERE d.${selected} AND r.enabled=1 AND r.mode='live'`,
+             WHERE d.${selected} AND r.enabled=1 AND r.mode='live' AND r.paused_at IS NULL`,
           ids(seqs),
         )
         return row?.n === seqs.length

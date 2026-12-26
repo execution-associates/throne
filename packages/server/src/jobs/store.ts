@@ -230,9 +230,10 @@ export class JobStore {
    * it, and a change of status moves the one row that numbers MCP events
    * (schema.ts, mcp_emit): a burst of webhooks, or of a map's steps, writing
    * side by side would use up its transactions' retries and refuse or fail runs.
+   * Never from inside a transaction, nor from another turn: it would wait for itself.
    */
   private writing: Promise<unknown> = Promise.resolve()
-  private inTurn<T>(write: () => Promise<T>): Promise<T> {
+  inTurn<T>(write: () => Promise<T>): Promise<T> {
     const turn = this.writing.then(write, write)
     this.writing = turn.catch(() => undefined)
     return turn
@@ -409,7 +410,13 @@ export class JobStore {
   }
 
   /** Makes a revision that built the live one, unless the job changed since `base`. */
-  async promote(ref: string, revision: number, base: number): Promise<Job> {
+  async promote(
+    ref: string,
+    revision: number,
+    base: number,
+    /** What goes live with it, or it does not: a pipeline's lines. */
+    along?: () => Promise<void>,
+  ): Promise<Job> {
     return this.db.tx(async () => {
       const job = await this.must(ref)
       this.unchanged(job, base)
@@ -421,6 +428,7 @@ export class JobStore {
         this.now(),
         job.id,
       )
+      await along?.()
       return (await this.get(job.id))!
     })
   }
@@ -533,6 +541,11 @@ export class JobStore {
   ): Promise<{ trigger: Trigger; key?: string }> {
     const job = await this.must(ref)
     if (job.spec.service) throw new JobError(`${job.name} is a service: nothing fires it`, 409)
+    if (job.spec.pipeline)
+      throw new JobError(
+        `${job.name} is a pipeline: wire what starts it in its main.ts (every, cron, event, webhook)`,
+        409,
+      )
     const id = `trg_${randomUUID().replace(/-/g, "").slice(0, 16)}`
     const at = this.now()
     const next = kind === "schedule" ? nextOf(config as ScheduleConfig, at) : null
@@ -840,6 +853,18 @@ export class JobStore {
     return row ? runOf(row) : undefined
   }
 
+  /** A run, or the last of those its job made of it when it failed. */
+  async lastRetry(id: string): Promise<RunSummary | undefined> {
+    for (let at = id; ;) {
+      const next = await this.db.get<{ id: string }>(
+        "SELECT id FROM job_runs WHERE forked_from=? AND trigger_kind='retry' ORDER BY n DESC LIMIT 1",
+        at,
+      )
+      if (!next) return this.run(at)
+      at = next.id
+    }
+  }
+
   async runInput(id: string): Promise<unknown> {
     return (await this.db.get<{ input: unknown }>("SELECT input FROM job_runs WHERE id = ?", id))
       ?.input
@@ -915,6 +940,12 @@ export class JobStore {
       id,
     )
     return done.changes > 0
+  }
+
+  /** The jobs that are pipelines. */
+  async pipelineIds(): Promise<ReadonlySet<string>> {
+    const rows = await this.db.all<{ job_id: string }>("SELECT job_id FROM pipelines")
+    return new Set(rows.map((one) => one.job_id))
   }
 
   /** Runs going, or stopped waiting on someone: the rail's RUNNING. */

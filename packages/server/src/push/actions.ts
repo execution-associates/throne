@@ -15,6 +15,7 @@ import {
   type Gather,
   type PushItem,
   type PushTarget,
+  type Receipt,
   type Route,
   type Source,
 } from "./model.ts"
@@ -34,6 +35,8 @@ export interface PushDeps {
   /** Brings an event source's subscription up, or tells why it cannot be. */
   readonly watch: (source: Source, caller: Caller) => Promise<void>
   readonly unwatch: (source: Source) => Promise<void>
+  /** Whether a coordinator's own session has what was sent to it. */
+  readonly received?: (receipt: Receipt) => Promise<boolean>
   /** Whether the caller may take that source's event itself. */
   readonly mayTake: (source: Source, caller: Caller) => Promise<boolean>
   /** An event source's subscription as it stands: `active`, or what is wrong with it. */
@@ -171,7 +174,15 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
   const routeFor = async (id: string): Promise<{ route: Route; source: Source }> => {
     const route = await store.route(id)
     if (!route) throw new ActionError(`no push route ${id}`, 404)
+    // A line inside a pipeline has the pipeline's own source, which only the person and agents reach.
+    if (route.pipeline !== null && route.from_node !== null && asking() === null)
+      return { route, source: await store.pipelineSource(route.pipeline) }
     return { route, source: await sourceFor(route.source) }
+  }
+  /** Refuses to change by hand what a pipeline's file says. */
+  const byHand = (route: Route) => {
+    if (route.pipeline !== null)
+      throw new ActionError("a pipeline has this line: change it in the pipeline's main.ts", 409)
   }
 
   /** Whether the caller may say where a source's items go. */
@@ -332,6 +343,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
 
   const routeView = (route: Route) => ({
     id: route.id,
+    ...(route.pipeline === null ? {} : { pipeline: route.pipeline }),
     name: route.name,
     to: whoOfTarget(route.target) ?? null,
     // `to` has the name it had then; this is the project it is.
@@ -362,7 +374,10 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
         }
       : {}),
     ...(source.event === null ? {} : { event: source.event, state: await deps.watching(source) }),
-    routes: (await store.routes(source.id)).map(routeView),
+    // A line a pipeline no longer has is only kept for what was on it.
+    routes: (await store.routes(source.id))
+      .filter((one) => one.enabled || one.pipeline === null)
+      .map(routeView),
   })
   const how = (source: Source) =>
     source.auth === "bearer"
@@ -472,6 +487,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
       run: ({ id, name, ...change }) =>
         said(async () => {
           const { route, source } = await routeFor(id)
+          byHand(route)
           if (change.to !== undefined) await mayAim(source)
           const next = name?.trim() ?? route.name
           if (!nameRule.test(next)) throw new ActionError("not a push's name")
@@ -498,6 +514,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
       run: ({ id }) =>
         said(async () => {
           const { route, source } = await routeFor(id)
+          byHand(route)
           await store.removeRoute(route.id)
           return { source: await sourceView(source) }
         }),
@@ -513,6 +530,11 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
       run: ({ id, anyway }) =>
         said(async () => {
           const source = await sourceFor(id)
+          if ((await store.routes(source.id)).some((one) => one.pipeline !== null && one.enabled))
+            throw new ActionError(
+              `a pipeline starts from ${source.name}: take it out there first`,
+              409,
+            )
           const jobs = (await deps.bound()).get(source.id) ?? []
           if (jobs.length > 0 && String(anyway) !== "true")
             throw new ActionError(
@@ -618,26 +640,38 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "list_push_deliveries",
       description:
-        "How a route's last items went: waiting, digest, delivered, logged, shadow or failed, with why, and each one's log entry.",
+        "How a route's last items went: waiting, digest, delivered, logged, shadow or failed, with why, and each one's log entry. received: true looks in Duet's or the project's own session for each delivered one, and answers received true or false (null when it could not look) with that session.",
       method: "GET",
       path: "pushes/routes/:id/deliveries",
       strict: true,
-      input: S.Struct({ id: S.String, limit: optional(S.Union([S.Number, S.String])) }),
-      run: ({ id, limit }) =>
+      input: S.Struct({
+        id: S.String,
+        limit: optional(S.Union([S.Number, S.String])),
+        received: optional(S.Union([S.Boolean, S.String])),
+      }),
+      run: ({ id, limit, received }) =>
         said(async () => {
           const { route } = await routeFor(id)
           const n = Number(limit ?? 20)
+          const deliveries = await store.deliveries(route.id, Number.isInteger(n) ? n : 20)
+          // Several items go as one message: each is looked for once.
+          const there = new Map<string, boolean | null>()
+          if (String(received) === "true" && deps.received)
+            for (const { receipt, state } of deliveries)
+              if (receipt && state === "delivered" && !there.has(receipt.event))
+                there.set(receipt.event, await deps.received(receipt).catch(() => null))
           return {
-            deliveries: (await store.deliveries(route.id, Number.isInteger(n) ? n : 20)).map(
-              (one) => ({
-                id: one.id,
-                entry: one.entry,
-                state: one.state,
-                at: new Date(one.created).toISOString(),
-                ...(one.verdict === null ? {} : { verdict: one.verdict, outcome: one.outcome }),
-                ...(one.error === null ? {} : { error: one.error, attempts: one.attempts }),
-              }),
-            ),
+            deliveries: deliveries.map((one) => ({
+              ...(one.receipt && there.has(one.receipt.event)
+                ? { received: there.get(one.receipt.event), session: one.receipt.session }
+                : {}),
+              id: one.id,
+              entry: one.entry,
+              state: one.state,
+              at: new Date(one.created).toISOString(),
+              ...(one.verdict === null ? {} : { verdict: one.verdict, outcome: one.outcome }),
+              ...(one.error === null ? {} : { error: one.error, attempts: one.attempts }),
+            })),
           }
         }),
     }),

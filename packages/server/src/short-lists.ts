@@ -6,7 +6,10 @@ import type { JobView } from "./jobs/store.ts"
 type Listed = Pick<
   JobView,
   "name" | "description" | "enabled" | "owner_kind" | "owner" | "triggers" | "next_fire" | "recent"
-> & { readonly service?: { readonly state: string } | null }
+> & {
+  readonly service?: { readonly state: string } | null
+  readonly spec: Pick<JobView["spec"], "pipeline">
+}
 
 const when = (ms: number | null | undefined) =>
   ms == null ? undefined : new Date(ms).toISOString().slice(0, 16) + "Z"
@@ -34,6 +37,7 @@ export const shortJob = (job: Listed) => {
     next: when(job.next_fire),
     last: last ? `${last.status} ${when(last.started_at) ?? ""}`.trim() : undefined,
     service: job.service?.state,
+    ...(job.spec.pipeline ? { pipeline: true } : {}),
   }
 }
 

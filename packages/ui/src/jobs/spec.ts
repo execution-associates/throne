@@ -3,7 +3,7 @@
 // a card's state, the Runs tab's numbers, and the scripts a new job starts
 // from. Nothing here draws; each is tested (spec.test.ts).
 import { checkJobUi } from "@throne/protocol"
-import { describeCron, elapsed } from "../domain/time.ts"
+import { agoLong, describeCron, elapsed } from "../domain/time.ts"
 import type { JobStarter } from "../routes.ts"
 import type {
   JobSpec,
@@ -48,6 +48,8 @@ export const triggerWord = (kind: string): string =>
     retry: "Retry",
     job: "Another job",
     push: "Pushed",
+    pipeline: "Pipeline",
+    emit: "Collected",
   })[kind] ?? kind
 
 const eventWords: Record<string, string> = {
@@ -123,6 +125,10 @@ export const changedFiles = (
   base: Readonly<Record<string, string>>,
 ): Record<string, string> =>
   Object.fromEntries(Object.entries(files).filter(([path, text]) => base[path] !== text))
+
+/** The tab of Jobs a job is on. */
+export const tabOf = (spec: Pick<JobSpec, "service" | "pipeline">) =>
+  spec.pipeline ? "pipelines" : spec.service !== undefined ? "services" : "jobs"
 
 /** The tab a job's card opens: its own UI when it has one. */
 export const cardTab = (job: Pick<JobView, "spec">): "ui" | "overview" =>
@@ -358,8 +364,33 @@ const serviceState = (job: JobView, now: number): CardState => {
   }
 }
 
+/** A pipeline's: each of its runs is one item's way through, so only the last to come says much. */
+const pipelineState = (job: JobView, now: number): CardState => {
+  const last = job.recent[0]
+  const failed = job.recent.find((one) => one.status === "failed")
+  const came = last ? `last item ${agoLong(now, last.started_at)}` : "nothing has come in yet"
+  if (!job.enabled)
+    return {
+      edge: null,
+      mark: "quiet",
+      line: "stopped: what comes in waits",
+      tone: "muted",
+      rank: 5,
+    }
+  if (failed)
+    return {
+      edge: "bad",
+      mark: "error",
+      line: `an item did not get through: ${(failed.error ?? "failed").split("\n")[0]}`,
+      tone: "bad",
+      rank: 1,
+    }
+  return { edge: null, mark: last ? "done" : "quiet", line: came, tone: "muted", rank: 3 }
+}
+
 export const cardState = (job: JobView, now: number, when: (at: number) => string): CardState => {
   if (job.spec.service !== undefined) return serviceState(job, now)
+  if (job.spec.pipeline) return pipelineState(job, now)
   const last = job.recent[0]
   if (last?.status === "waiting")
     return {
