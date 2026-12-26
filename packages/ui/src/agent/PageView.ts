@@ -288,8 +288,13 @@ export const AddressFrame = Mount.makeStream(
     ),
 )
 
+/** What a page in its frame says: whoever draws one hears it. */
+export type PageSaid = ReturnType<
+  typeof AppMessage.EmittedPageEvent | typeof AppMessage.RequestedPageState
+>
+
 /** An opened page's frame, filling its tab: its file's, or its address's under a strip naming it. */
-export const PageView = (h: Html.H<AppMessage>, page: string, id: string, opened: PanePage) =>
+export const PageView = (h: Html.H<PageSaid>, page: string, id: string, opened: PanePage) =>
   // Claude's panel frames nothing: a still picture, and the way to the page itself.
   inClaude()
     ? PageStill(h, { owner: page, id, title: opened.title, url: opened.url })

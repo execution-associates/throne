@@ -26,7 +26,7 @@ import { AskCard } from "../now/Cards.ts"
 import { Badge } from "../ui/Badge.ts"
 import { cx } from "../ui/cx.ts"
 import { ShareDialog, ShareHost } from "../share/ShareDialog.ts"
-import { PageView } from "./PageView.ts"
+import { PageView, type PageSaid } from "./PageView.ts"
 import { Screen } from "./Screen.ts"
 import { Segmented } from "../ui/Segmented.ts"
 
@@ -397,7 +397,9 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                               selected !== tab && "hidden",
                             )
                             .attr("aria-label", pages[id]!.title)
-                            .children(PageView(h, page, id, pages[id]!)),
+                            .children(
+                              PageView(h as unknown as Html.H<PageSaid>, page, id, pages[id]!),
+                            ),
                         ]
                   }),
                   // Its Asks, answerable here as in the Inbox; the tab goes once none are open.

@@ -1,16 +1,32 @@
-// One of the Library's pages at an address of its own, as its still picture:
-// where throne inside Claude goes for a page, whether or not its agent is still there.
+// One of the Library's pages at an address of its own, whether or not its agent is
+// still there: where a link to a page leads from outside throne. Inside Claude it
+// is the page's still picture (PageView.ts).
 import { Command, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema } from "effect"
+import { PageView, type PageSaid } from "../agent/PageView.ts"
+import { AccessPageState, PostPageEvent } from "../commands.ts"
 import { docsRoute, href } from "../routes.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
 import { listLibraryPages, StoredPage } from "./client.ts"
-import { PageStill } from "./PagePicture.ts"
 
 const Message = UiSchema.TaggedEnum({
   Found: { page: Schema.NullOr(StoredPage) },
   Failed: { reason: Schema.String },
+  // What the page in its frame says, as App.ts hears it from an agent's tab.
+  EmittedPageEvent: {
+    eventId: Schema.optionalKey(Schema.String),
+    page: Schema.String,
+    id: Schema.String,
+    body: Schema.String,
+  },
+  RequestedPageState: {
+    page: Schema.String,
+    id: Schema.String,
+    frame: Schema.String,
+    requestId: Schema.Union([Schema.Number, Schema.String]),
+    body: Schema.String,
+  },
 })
 
 const FindPage = Command.make(
@@ -41,6 +57,8 @@ export const LibraryPage = Html.component({
   update: {
     Found: ($, { page }) => $.set({ page, error: null }),
     Failed: ($, { reason }) => $.set({ error: reason }),
+    EmittedPageEvent: ($, said) => $.run(PostPageEvent.make(said)),
+    RequestedPageState: ($, asked) => $.run(AccessPageState.make(asked)),
   },
   view: (h, { page, error }) =>
     h.div.class("view flex h-full min-h-0 flex-col").children(
@@ -52,6 +70,10 @@ export const LibraryPage = Html.component({
       error !== null && h.p.class("p-4 text-13 text-bad").attr("role", "alert").children(error),
       page === null &&
         h.p.class("p-4 text-13 text-muted").children("The Library no longer keeps this page."),
-      page && PageStill(h, { owner: page.page, id: page.id, title: page.title, url: page.url }),
+      page &&
+        PageView(h as unknown as Html.H<PageSaid>, page.page, page.id, {
+          title: page.title,
+          ...(page.url === undefined ? {} : { url: page.url }),
+        }),
     ),
 })

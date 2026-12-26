@@ -69,7 +69,7 @@ export const AppRoute = Route.union({
   PlanTask: Route.make("/plan/task/:id", { params: { id: Schema.String } }),
   Docs: Route.make("/library"),
   Doc: Route.make("/library/:id", { params: { id: Schema.String } }),
-  /** A page an agent or bot opened, as its still picture: where it cannot be framed (throne inside Claude). */
+  /** A page an agent or bot opened, on its own: where a link to it leads from outside throne. */
   LibraryPage: Route.make("/library/page/:owner/:id", {
     params: { owner: Schema.String, id: Schema.String },
   }),

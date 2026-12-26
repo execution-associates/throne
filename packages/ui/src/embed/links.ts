@@ -4,12 +4,17 @@
 // address, where they are signed in.
 import { openLink } from "./host.ts"
 
-/** An address of the page's as throne's own page has it: `#/now` is `/now`. */
+/**
+ * An address of the page's as throne's own page has it: `#/now` is `/now`. A page an
+ * agent opened goes by its address in the Library, which shows it: its bytes
+ * themselves are refused to a link from another site (the server's guard.ts).
+ */
 export const outside = (href: string, origin: string, here = window.location.href) => {
   const url = new URL(href, here)
   if (url.host !== new URL(here).host) return url.protocol.startsWith("http") ? url.href : ""
   if (origin === "") return ""
-  return origin + (url.hash.startsWith("#/") ? url.hash.slice(1) : url.pathname + url.search)
+  const path = url.hash.startsWith("#/") ? url.hash.slice(1) : url.pathname + url.search
+  return origin + path.replace(/^\/api\/pages\/([^/?]+\/[a-z0-9]+)$/, "/library/page/$1")
 }
 
 export const followLinks = (origin: string): void => {

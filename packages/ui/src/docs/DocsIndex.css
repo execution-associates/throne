@@ -139,6 +139,14 @@
 .library-preview-on .library-preview-mark {
   display: none;
 }
+.library-preview-note {
+  position: absolute;
+  inset: auto 0 34%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
 .library-preview-picture {
   position: absolute;
   inset: 0;
