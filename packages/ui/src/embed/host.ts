@@ -17,7 +17,7 @@ interface Rpc {
   readonly method?: string
   readonly params?: Record<string, unknown>
   readonly result?: unknown
-  readonly error?: { readonly message?: string }
+  readonly error?: { readonly code?: number; readonly message?: string }
 }
 
 export interface ToolAnswer {
@@ -51,8 +51,14 @@ export const openLink = (url: string): void =>
 /** How tall the page asks to be while it sits in the conversation instead of the side panel. */
 const inlineHeight = 640
 
+/** The tools the page itself offers Claude (drive.ts). */
+export interface Offered {
+  readonly tools: ReadonlyArray<object>
+  readonly run: (name: unknown, args: Record<string, unknown>) => Promise<ToolAnswer>
+}
+
 /** Greets Claude, and answers with what `open_throne` said. */
-export const greet = async (): Promise<Opened | undefined> => {
+export const greet = async (offered: Offered): Promise<Opened | undefined> => {
   const told = Promise.withResolvers<Opened | undefined>()
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return
@@ -69,13 +75,24 @@ export const greet = async (): Promise<Opened | undefined> => {
       const meta = (message.params as ToolAnswer | undefined)?._meta
       told.resolve(meta?.[viewKey] as Opened | undefined)
     }
+    const { id } = message
+    if (message.method === "tools/list" && id !== undefined)
+      return post({ id, result: { tools: offered.tools } })
+    if (message.method === "tools/call" && id !== undefined) {
+      const { name, arguments: args } = message.params ?? {}
+      void offered.run(name, (args ?? {}) as Record<string, unknown>).then(
+        (result) => post({ id, result }),
+        (error: unknown) => post({ id, error: { code: -32603, message: String(error) } }),
+      )
+      return
+    }
     // A ping, or word that the page is about to go: nothing here has to be put away.
-    if (message.id !== undefined) post({ id: message.id, result: {} })
+    if (id !== undefined) post({ id, result: {} })
   })
   await ask("ui/initialize", {
     protocolVersion: "2026-01-26",
     appInfo: { name: "throne", version: "1" },
-    appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
+    appCapabilities: { tools: {}, availableDisplayModes: ["inline", "fullscreen"] },
   })
   post({ method: "ui/notifications/initialized", params: {} })
   post({ method: "ui/notifications/size-changed", params: { height: inlineHeight } })
