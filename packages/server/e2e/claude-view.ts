@@ -373,7 +373,7 @@ new Image().src = "http://127.0.0.1:${outside.port}/pixel"</script>`,
     await live.waitForFunction(() => scrollY > 1000 && document.body.innerText.includes("Ebb tide"))
     await live.evaluate(() => scrollTo(0, 0))
     await live.click("button")
-    await live.waitForFunction(() => /^kept /.test(document.title))
+    await live.waitForFunction(() => document.title.startsWith("kept "))
     assert.equal(await live.$eval("b", (one) => one.textContent), "1")
     assert.equal(await live.$eval("body", (one) => one.dataset.read), "refused")
     const opened1 = () => page.evaluate(() => (window as unknown as { links: string[] }).links)
