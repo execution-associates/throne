@@ -42,6 +42,8 @@ export interface ThroneAction {
   /** Names the UI sends for an argument over HTTP, mapped to the input's own. */
   readonly aliases?: Readonly<Record<string, string>>
   readonly status?: number
+  /** Arguments a tool's call has unless it gives them: where a model wants less than the UI. */
+  readonly toolArgs?: Readonly<Record<string, unknown>>
   /** Its result is already an MCP tool answer (an upstream's), passed on whole over MCP. */
   readonly answer?: boolean
   readonly run: (args: never) => unknown
@@ -56,6 +58,7 @@ export function action<S extends Schema.Top>(spec: {
   input: S
   strict?: boolean
   aliases?: Record<string, string>
+  toolArgs?: Record<string, unknown>
   status?: number
   answer?: boolean
   run: (args: S["Type"]) => unknown
@@ -304,7 +307,7 @@ export function actionTools(actions: ReadonlyArray<ThroneAction>): ReadonlyArray
     description: one.description,
     inputSchema: inputSchema(one.input, one.aliases),
     run: async (args) => {
-      const raw = { ...args }
+      const raw = { ...one.toolArgs, ...args }
       applyAliases(one, raw)
       try {
         return textOf(await runAction(one, raw))
@@ -321,7 +324,7 @@ export function actionTools(actions: ReadonlyArray<ThroneAction>): ReadonlyArray
     ...(one.answer
       ? {
           answer: async (args: Record<string, unknown>) => {
-            const raw = { ...args }
+            const raw = { ...one.toolArgs, ...args }
             applyAliases(one, raw)
             return (await runAction(one, raw)) as ToolAnswer
           },
