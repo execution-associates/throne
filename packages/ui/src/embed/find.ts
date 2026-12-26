@@ -27,6 +27,7 @@ const kinds: Readonly<Record<string, string>> = {
   archived: "archived",
   page: "page",
   tab: "here",
+  view: "here",
   link: "here",
   section: "here",
 }

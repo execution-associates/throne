@@ -53,6 +53,15 @@ const lists: ReadonlyArray<readonly [path: string, names: (body: Row) => Readonl
         .map((one) => ["doc", String(one.title), at("library", one.id)]),
   ],
   [
+    "/api/library/pages",
+    (body) =>
+      rowsOf(body, "pages").map((one) => [
+        "page",
+        String(one.title),
+        at("library", "page", one.page, one.id),
+      ]),
+  ],
+  [
     "/api/parked",
     (body) =>
       rowsOf(body, "parked").map((one) => ["archived", String(one.title), at("parked", one.id)]),

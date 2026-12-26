@@ -225,7 +225,7 @@ export async function run(s: System) {
     const offered = await page.evaluate(() => (globalThis as any).askView("tools/list", {}))
     assert.deepEqual(
       offered.tools.map((one: { name: string }) => one.name),
-      ["go_to", "scroll", "look", "where_am_i"],
+      ["go_to", "scroll", "look", "screenshot", "where_am_i"],
     )
     const moved = await drive("go_to", { path: "/jobs/new" })
     assert.equal(JSON.parse(moved.content[0]!.text).path, "/jobs/new")
@@ -286,6 +286,95 @@ export async function run(s: System) {
       "throne's frame, narrow again",
     )
     await view.waitForSelector("textarea[data-chat-draft]")
+
+    // A page the agent opened, which no frame here can show: its still picture, drawn where it
+    // can do nothing, at an address of its own.
+    let reached = 0
+    const outside = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => (reached++, new Response("")),
+    })
+    const tides = join(s.home, "tides.html")
+    await writeFile(
+      tides,
+      `<!doctype html><title>Tides</title><body style="background:#0a7d4f;color:#fff;font:80px sans-serif">High tide
+<script>fetch("http://127.0.0.1:${outside.port}/act", { method: "POST" }).catch(() => {})
+new Image().src = "http://127.0.0.1:${outside.port}/pixel"</script>`,
+    )
+    await s.tool("open_page", { path: tides, title: "Tide map", terminal: made.address })
+    await s.api(
+      "server-settings",
+      {
+        settings: { THRONE_PICTURE_BROWSER: `http://${new URL(s.browser.wsEndpoint()).host}` },
+      },
+      "PUT",
+    )
+    await s.until(
+      async () => (await s.api<{ pages: unknown[] }>("library/pages")).pages.length > 0,
+      "the page in the Library",
+    )
+    const page1 = JSON.parse((await drive("go_to", { to: "the tide map" })).content[0]!.text)
+    assert.equal(page1.page.kind, "page")
+    assert.equal(page1.title, "Tide map")
+    const drawn = (selector: string) =>
+      view.waitForFunction(
+        (at) => {
+          const one = document.querySelector<HTMLImageElement>(at)
+          return one !== null && one.complete && one.naturalWidth > 0
+        },
+        {},
+        selector,
+      )
+    await drawn(".page-still img")
+    await drive("go_to", { to: "library" })
+    await drawn(".library-preview-picture")
+    assert.equal(await view.$("iframe"), null)
+    assert.equal(reached, 0)
+    await outside.stop(true)
+
+    // The agent's own views, by name; throne's own page keeps the tab it had.
+    const panes = async () =>
+      (await s.api<{ panes: Record<string, { selected?: string }> }>("ui-state")).panes
+    const before = await panes()
+    await drive("go_to", { to: `/agent/${made.address}` })
+    const files = JSON.parse((await drive("go_to", { to: "files" })).content[0]!.text)
+    assert.equal(files.showing, "Files")
+    await view.waitForSelector(".pane-files:not(.hidden)", { visible: true })
+    const chat = JSON.parse((await drive("go_to", { to: "back to the chat" })).content[0]!.text)
+    assert.equal(chat.showing, "Agent")
+    await view.waitForSelector("textarea[data-chat-draft]", { visible: true })
+    assert.deepEqual(await panes(), before)
+
+    // What the person sees, as a picture: painted, and a secret covered.
+    await view.evaluate(() => {
+      const secret = document.createElement("div")
+      secret.dataset.secret = ""
+      secret.textContent = "hunter2"
+      secret.style.cssText = "position:fixed;left:0;top:0;width:100px;height:100px;z-index:99"
+      document.querySelector(".app")!.append(secret)
+    })
+    const shot = (await drive("screenshot")).content as unknown as Array<{
+      data: string
+      mimeType: string
+    }>
+    await writeFile("/tmp/shot.jpg", Buffer.from(shot[1]!.data, "base64"))
+    const colours = await page.evaluate(async (data) => {
+      const image = new Image()
+      image.src = `data:image/jpeg;base64,${data}`
+      await image.decode()
+      const canvas = document.createElement("canvas")
+      canvas.width = image.width
+      canvas.height = image.height
+      const ctx = canvas.getContext("2d")!
+      ctx.drawImage(image, 0, 0)
+      const seen = new Set<number>()
+      for (const value of ctx.getImageData(0, 0, image.width, image.height).data) seen.add(value)
+      return { secret: [...ctx.getImageData(50, 50, 1, 1).data], tones: seen.size }
+    }, shot[1]!.data)
+    assert.ok(colours.secret.slice(0, 3).every((one) => Math.abs(one - 128) < 6))
+    assert.ok(colours.tones > 50)
+    await view.evaluate(() => document.querySelector(".app > [data-secret]")!.remove())
 
     // An ask answered here reaches the terminal of the agent that asked.
     await view.type("textarea[data-chat-draft]", "ASK: Which harbor?")
