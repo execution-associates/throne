@@ -268,12 +268,13 @@ export function drawn(
         const held = flows.some((line) => line.from === one.id && line.held)
         const words = detail.split(" · ")
         // There is room for one word: what is wrong, else when it last had something.
+        // That it only ran is left to its own panel: the name matters more.
         const word =
           one.on === false || tone === "bad" || tone === "warn"
             ? words[0]!
             : held
               ? "held"
-              : detail === "nothing yet"
+              : detail === "nothing yet" || words.at(-1)!.startsWith("ran ")
                 ? ""
                 : words.at(-1)!
         return {

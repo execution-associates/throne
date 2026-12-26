@@ -59,7 +59,9 @@ describe("a pipeline's map", () => {
             ? { ...p, title: "iMessage", last_came: now - 300_000 }
             : p.name === "b"
               ? { ...p, state: "failing" }
-              : p,
+              : p.name === "c"
+                ? { ...p, came: 0, last_run: now - 120_000 }
+                : p,
         ),
       },
       { now },
@@ -74,6 +76,8 @@ describe("a pipeline's map", () => {
     ])
     expect(box.rows[0]!.detail).toBe("5m")
     expect(box.rows[1]!.detail).toBe("failing")
+    // That it ran and found nothing takes no room from its name.
+    expect(box.rows[2]!.detail).toBe("")
     // One run's way: only where it came from stands out.
     const path = [
       {
