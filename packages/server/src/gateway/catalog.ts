@@ -143,6 +143,26 @@ async function sync(client: Upstream, signal: AbortSignal): Promise<Catalog> {
   return { info, tools, prompts, resources, resourceTemplates }
 }
 
+/**
+ * What names a tool call's agent to the server it reaches: the caller's
+ * terminal, which a service that asks the person on that agent's behalf hands
+ * back to throne (`X-Throne-For-Terminal`, agent-asks-http.ts). Only throne
+ * sets it, so whatever a caller sent under the name goes.
+ */
+export const REQUESTER_META = "throne/requester-terminal"
+
+export function withRequester(caller: Caller, params: Fields, info?: Fields): Fields {
+  const meta = { ...(params._meta as Fields | undefined) }
+  delete meta[REQUESTER_META]
+  // Only a server that says it wants it: no other needs to know this fleet's addresses.
+  const wants = REQUESTER_META in object(object(info?.capabilities).extensions)
+  const terminal = wants && caller.principal?.startsWith("agent:") ? caller.principal.slice(6) : ""
+  if (terminal) meta[REQUESTER_META] = terminal
+  if (Object.keys(meta).length > 0) return { ...params, _meta: meta }
+  const { _meta, ...rest } = params
+  return rest
+}
+
 export class Gateway {
   eventRuntime?: Runtime
   /** Where calls to upstream servers are kept (log/tools.ts). */
@@ -513,9 +533,10 @@ export class Gateway {
     const signals = [AbortSignal.timeout(120000)]
     if (signal) signals.push(signal)
     if (caller.signal) signals.push(caller.signal)
+    const sent = method === "tools/call" ? withRequester(caller, params, e.data?.info) : params
     try {
       return await logged(this.log, caller, id, method, params, () =>
-        e.client.call(method, params, AbortSignal.any(signals), extra, progress, limit),
+        e.client.call(method, sent, AbortSignal.any(signals), extra, progress, limit),
       )
     } catch (error) {
       if (error instanceof TransientAuthError || (error instanceof NeedsAuth && s.auth !== "none"))

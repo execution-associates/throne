@@ -65,6 +65,15 @@ test("an ask whose terminal is gone leaves the Inbox after the grace", async () 
   expect(await s.state(id)).toBe(false)
 })
 
+test("a service's ask, filed outside herdr-core's terminals, is never an orphan", async () => {
+  const s = await setup()
+  const id = await s.file("session:mailcal-service", "mailcal-service")
+  await s.orphans.pass()
+  s.now.ms += 3_600_000
+  expect(await s.orphans.pass()).toEqual([])
+  expect(await s.state(id)).toBe(true)
+})
+
 test("a resumed agent keeps its ask: its session runs in a new terminal", async () => {
   const s = await setup()
   const id = await s.file("t190", "sess-a")

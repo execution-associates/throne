@@ -79,6 +79,12 @@ export interface NewAsk {
   readonly terminal_only?: boolean | undefined
   /** One question of a dialog of several: the Inbox shows them as one card, answered at once. */
   readonly group?: AskGroup | undefined
+  /**
+   * The agent a service filed this for (mailcal's approval): it sees the ask
+   * among its own and hears the answer, but cannot withdraw it. Never read from
+   * a caller's fields (agent-asks-http.ts takes it from a header).
+   */
+  readonly for?: { readonly terminal: string; readonly session?: string | undefined } | undefined
 }
 
 /**
@@ -125,6 +131,9 @@ interface Row {
   group_index: number | null
   group_size: number | null
   alert: number
+  for_terminal: string | null
+  for_session: string | null
+  withdrawn_reason: string | null
 }
 
 /** How a settlement reached its agent. `self`: the agent's own withdrawal. `before`: settled before throne kept this. */
@@ -162,6 +171,10 @@ export interface AgentAskStatus {
   readonly url?: string
   readonly answered_at: string | null
   readonly created_at: string
+  /** Set on an ask a service filed for this agent: who did, and alone can withdraw it. */
+  readonly filed_by?: string
+  /** Why throne took the ask back, when it did and the asker did not. */
+  readonly withdrawn_reason?: string
 }
 
 /** An ask as the UI reads it: the shape of a bot's ask, with who asked. */
@@ -182,10 +195,14 @@ export interface AgentAskView {
   readonly updated_at: string
   /** When it was settled: answered, dismissed, withdrawn or expired. */
   readonly closed_at?: string
+  /** Why throne took the ask back, when it did and the asker did not. */
+  readonly withdrawn_reason?: string
   readonly agent: {
     readonly address: string
     readonly title: string
     readonly page?: string
+    /** The terminal a service filed it for: the ask is in that agent's Asks tab too. */
+    readonly for?: string
     readonly source: "tool" | "hook"
     readonly terminal_only?: boolean
   }
@@ -354,10 +371,12 @@ export class AgentAsks {
       created_at: iso(row.created_ms) as string,
       updated_at: iso(row.updated_ms) as string,
       ...(row.closed_ms !== null ? { closed_at: iso(row.closed_ms) as string } : {}),
+      ...(row.withdrawn_reason ? { withdrawn_reason: row.withdrawn_reason } : {}),
       agent: {
         address: row.terminal,
         title: row.title,
         ...(page ? { page } : {}),
+        ...(row.for_terminal ? { for: row.for_terminal } : {}),
         source: row.source === "hook" ? "hook" : "tool",
         ...(row.terminal_only === 1 ? { terminal_only: true } : {}),
       },
@@ -404,6 +423,7 @@ export class AgentAsks {
       ...(state === "answered" && answer?.url ? { url: answer.url } : {}),
       answered_at: state === "answered" ? iso(answer?.at) : null,
       created_at: iso(row.created_ms) as string,
+      ...(row.withdrawn_reason ? { withdrawn_reason: row.withdrawn_reason } : {}),
     }
   }
 
@@ -502,9 +522,30 @@ export class AgentAsks {
     )
   }
 
+  /** Whether a service filed the ask for this asker. */
+  private awaits(asker: Asker, row: Row): boolean {
+    if (row.for_terminal === null) return false
+    // Addresses are reused: a known session decides.
+    return asker.session && row.for_session
+      ? row.for_session === asker.session
+      : row.for_terminal === asker.address
+  }
+
+  /** Whether a settled ask reaching this asker is its delivery: the agent it was filed for, else its own. */
+  private hears(asker: Asker, row: Row): boolean {
+    return row.for_terminal === null ? this.owns(asker, row) : this.awaits(asker, row)
+  }
+
+  private statusFor(asker: Asker, row: Row): AgentAskStatus {
+    const status = this.status(row)
+    return this.awaits(asker, row) && !this.owns(asker, row)
+      ? { ...status, filed_by: row.title }
+      : status
+  }
+
   private async mine(asker: Asker, id: string): Promise<Row> {
     const row = await this.row(id)
-    if (!row || (asker.address !== "" && !this.owns(asker, row))) {
+    if (!row || (asker.address !== "" && !this.owns(asker, row) && !this.awaits(asker, row))) {
       throw new AskError("you have no ask with that id", 404)
     }
     return row
@@ -578,7 +619,8 @@ export class AgentAsks {
       await this.db.all<Row>(
         `SELECT * FROM agent_asks
          WHERE settle_seq IS NOT NULL AND delivered_ms IS NULL AND state <> 'withdrawn'
-           AND source = 'tool' AND terminal_only = 0 AND session IS NOT NULL AND session <> ''
+           AND source = 'tool' AND terminal_only = 0
+           AND COALESCE(CASE WHEN for_terminal IS NULL THEN session ELSE for_session END, '') <> ''
            AND (held_until_ms IS NULL OR held_until_ms <= ?) AND updated_ms >= ?
          ORDER BY settle_seq`,
         now,
@@ -588,8 +630,8 @@ export class AgentAsks {
       .filter((row) => this.settled(row))
       .map((row) => ({
         ask_id: row.id,
-        terminal: row.terminal,
-        session: row.session as string,
+        terminal: row.for_terminal ?? row.terminal,
+        session: (row.for_terminal === null ? row.session : row.for_session) as string,
         status: this.status(row),
       }))
   }
@@ -645,13 +687,24 @@ export class AgentAsks {
           asker.address,
           dedupe,
         )
-        if (already) return already
+        if (already) {
+          // The latest to ask for it is the one waiting.
+          if (input.for) {
+            await this.db.run(
+              "UPDATE agent_asks SET for_terminal = ?, for_session = ? WHERE id = ?",
+              input.for.terminal,
+              input.for.session ?? null,
+              already.id,
+            )
+          }
+          return already
+        }
       }
       await this.db.run(
         `INSERT INTO agent_asks (id, terminal, session, title, page, question, why, options, allow_other,
           dedupe_key, blocking, quiet, source, terminal_only, state, created_ms, updated_ms, deadline_ms, task_id,
-          group_key, group_index, group_size, alert)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?)`,
+          group_key, group_index, group_size, alert, for_terminal, for_session)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         asker.address,
         asker.session ?? null,
@@ -674,6 +727,8 @@ export class AgentAsks {
         group?.index ?? null,
         group?.size ?? null,
         alert ? 1 : 0,
+        input.for?.terminal ?? null,
+        input.for?.session ?? null,
       )
       return undefined
     })
@@ -692,8 +747,8 @@ export class AgentAsks {
   async statusOf(asker: Asker, id: string): Promise<AgentAskStatus> {
     await this.sweep()
     const row = await this.mine(asker, id)
-    if (this.owns(asker, row) && this.settled(row)) await this.delivered(row.id, "read")
-    return this.status(row)
+    if (this.hears(asker, row) && this.settled(row)) await this.delivered(row.id, "read")
+    return this.statusFor(asker, row)
   }
 
   /** The agent's own asks, newest first; `state` keeps those in it. */
@@ -707,16 +762,22 @@ export class AgentAsks {
     await this.sweep()
     const shown = (
       await this.db.all<Row>(
-        "SELECT * FROM agent_asks WHERE terminal = ? OR (session IS NOT NULL AND session = ?) ORDER BY created_ms DESC, id LIMIT ?",
+        `SELECT * FROM agent_asks WHERE terminal = ? OR (session IS NOT NULL AND session = ?)
+           OR for_terminal = ? OR (for_session IS NOT NULL AND for_session = ?) ORDER BY created_ms DESC, id LIMIT ?`,
+        asker.address,
+        asker.session ?? "",
         asker.address,
         asker.session ?? "",
         Math.min(Math.max(filter.limit ?? 50, 1), 200),
       )
     )
-      .map((row) => ({ row, status: this.status(row) }))
+      .filter((row) => this.owns(asker, row) || this.awaits(asker, row))
+      .map((row) => ({ row, status: this.statusFor(asker, row) }))
       .filter((one) => filter.state === undefined || one.status.state === filter.state)
     // What the agent is shown settled has reached it.
-    for (const one of shown) if (this.settled(one.row)) await this.delivered(one.row.id, "read")
+    for (const one of shown)
+      if (this.hears(asker, one.row) && this.settled(one.row))
+        await this.delivered(one.row.id, "read")
     return shown.map((one) => one.status)
   }
 
@@ -729,11 +790,17 @@ export class AgentAsks {
     await this.sweep()
     return (
       await this.db.all<Row>(
-        "SELECT * FROM agent_asks WHERE (terminal = ? OR (session IS NOT NULL AND session = ?)) AND state = 'open' AND source = 'tool' ORDER BY created_ms, id",
+        `SELECT * FROM agent_asks WHERE (terminal = ? OR (session IS NOT NULL AND session = ?)
+           OR for_terminal = ? OR (for_session IS NOT NULL AND for_session = ?))
+           AND state = 'open' AND source = 'tool' ORDER BY created_ms, id`,
+        asker.address,
+        asker.session ?? "",
         asker.address,
         asker.session ?? "",
       )
-    ).map((row) => this.view(row))
+    )
+      .filter((row) => this.owns(asker, row) || this.awaits(asker, row))
+      .map((row) => this.view(row))
   }
 
   /**
@@ -745,14 +812,18 @@ export class AgentAsks {
     const now = this.now()
     const changed = await this.db.tx(async () => {
       const row = await this.mine(asker, id)
+      if (asker.address !== "" && !this.owns(asker, row)) {
+        throw new AskError(`${row.title} filed that ask for you: only it can withdraw it`, 403)
+      }
       if (!(row.state === "open" || (row.state === "dropped" && row.tell_ms !== null))) return false
       if (reason) await askedBy(this.db, reason)
       await this.db.run(
         `UPDATE agent_asks SET state = 'withdrawn', tell_ms = NULL, closed_ms = ?, updated_ms = ?, revision = revision + 1,
-           settle_seq = ${NEXT_SEQ}, delivered_ms = ?, delivered_via = 'self' WHERE id = ?`,
+           settle_seq = ${NEXT_SEQ}, delivered_ms = ?, delivered_via = 'self', withdrawn_reason = ? WHERE id = ?`,
         now,
         now,
         now,
+        reason ?? null,
         id,
       )
       return true
@@ -1150,7 +1221,7 @@ export class AgentAsks {
     for (;;) {
       await this.sweep()
       const rows = await this.db.all<Row>(
-        "SELECT * FROM agent_asks WHERE terminal = ? AND settle_seq > ? ORDER BY settle_seq",
+        "SELECT * FROM agent_asks WHERE COALESCE(for_terminal, terminal) = ? AND settle_seq > ? ORDER BY settle_seq",
         terminal,
         filter.after,
       )
@@ -1199,7 +1270,9 @@ export class AgentAsks {
       const settled = (
         await this.db.all<Row>(
           `SELECT * FROM agent_asks
-           WHERE ((terminal = ? AND (session IS NULL OR session = '' OR ?::text = '')) OR session = NULLIF(?::text, ''))
+           WHERE ((COALESCE(for_terminal, terminal) = ?
+               AND (COALESCE(CASE WHEN for_terminal IS NULL THEN session ELSE for_session END, '') = '' OR ?::text = ''))
+             OR CASE WHEN for_terminal IS NULL THEN session ELSE for_session END = NULLIF(?::text, ''))
              AND settle_seq IS NOT NULL AND delivered_ms IS NULL AND state <> 'withdrawn'
              AND source = 'tool' AND (held_until_ms IS NULL OR held_until_ms <= ?)
            ORDER BY settle_seq`,
