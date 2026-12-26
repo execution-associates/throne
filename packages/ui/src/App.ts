@@ -234,6 +234,7 @@ import {
   viewOf,
   botViewKey,
   botViewOf,
+  chatOnly,
   chatPrograms,
 } from "./model.ts"
 import {
@@ -1798,7 +1799,7 @@ export const App = Html.component({
         : saved
     }
     const keepView = (id: string, view: "chat" | "terminal") => {
-      if (model.narrow || model.draftTransfers[id] === "pending") return $.set(model)
+      if (chatOnly(model) || model.draftTransfers[id] === "pending") return $.set(model)
       if (model.chatSending[id]) return saveView(model, id, view)
       const terminal = agentById(world, id)
       const original = draftOf(model, `chat:${id}`)
@@ -2322,7 +2323,7 @@ export const App = Html.component({
         if (
           route._tag === "BotTab" &&
           (route.params.tab === "chat" || route.params.tab === "terminal") &&
-          !model.narrow
+          !chatOnly(model)
         ) {
           const id = botViewKey(route.params.name)
           const view = route.params.tab === "terminal" ? "terminal" : "chat"
@@ -3179,7 +3180,7 @@ export const App = Html.component({
           chatPrograms.has(before.program ?? "") &&
           !chatPrograms.has(onScreen.program ?? "") &&
           viewOf(settled, onScreen) === "chat" &&
-          !settled.narrow
+          !chatOnly(settled)
         const viewed = left
           ? {
               ...settled,
@@ -6098,7 +6099,7 @@ export const App = Html.component({
     const inside = place.kind === "agent" || place.kind === "bot"
     const prefs = prefsOf(model, theme)
     const wallpaper =
-      prefs.backdrop === "none" || inClaude()
+      prefs.backdrop === "none"
         ? undefined
         : theme.wallpapers.find((one) => one.id === prefs.backdrop)
     // The backdrop across the whole window: plates see-through, the scrim raised as text needs.
@@ -6136,6 +6137,8 @@ export const App = Html.component({
       .children(
         wallpaper?.video !== undefined &&
           model.appearance.motion !== false &&
+          // Beside a conversation in Claude the picture stays still.
+          !inClaude() &&
           MovingBackdrop(h, wallpaper.video, scrim),
         // The page root and the browser's bar in this theme (the iOS status bar's strip).
         h.span

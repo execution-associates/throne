@@ -11,12 +11,12 @@ const keptLimit = 200
 const own = (src: string | null): string | undefined => {
   if (!src) return undefined
   const url = new URL(src, window.location.href)
-  return url.host === window.location.host && url.pathname.startsWith("/api/")
+  return url.host === window.location.host && /^\/(?:api|wallpapers)\//.test(url.pathname)
     ? url.pathname + url.search
     : undefined
 }
 
-/** A background's own address, as BotPicture sets one. */
+/** A background's own address: a bot's picture, or the backdrop under its scrim. */
 const backgroundOf = (style: string) => {
   const src = /url\(["']?([^"')]+)["']?\)/.exec(style)?.[1]
   return own(src ?? null)
@@ -66,7 +66,10 @@ export const followMedia = (link: (path?: string) => string): void => {
     if (!path) return
     void bytesOf(path).then((url) => {
       if (url && backgroundOf(node.style.backgroundImage) === path)
-        node.style.backgroundImage = `url("${url}")`
+        node.style.backgroundImage = node.style.backgroundImage.replace(
+          /url\([^)]*\)/,
+          `url("${url}")`,
+        )
     })
   }
 

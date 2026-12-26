@@ -2,6 +2,7 @@ import { Command, Router, Subscription, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Bot, BotSpec, Terminal } from "@throne/protocol"
 import { Effect, Schema, Stream } from "effect"
+import { inClaude } from "../embed/marker.ts"
 import { BotInfo } from "../domain/chat.ts"
 import { forkable } from "../domain/fleet.ts"
 import { chatEvents } from "../chat/stream.ts"
@@ -346,7 +347,7 @@ export const BotPage = Html.component({
   view: (h, model) => {
     const { state, where, narrow, now, folded } = h.props
     // A phone shows a bot as its chat only: a terminal does not work well there.
-    const tab = narrow && h.props.tab === "terminal" ? "chat" : h.props.tab
+    const tab = (narrow || inClaude()) && h.props.tab === "terminal" ? "chat" : h.props.tab
     const reach = h.props.reach ?? null
     const bot: Bot = model.saving === null ? h.props.bot : { ...h.props.bot, ...model.saving }
     const name = bot.name
@@ -471,6 +472,7 @@ export const BotPage = Html.component({
           // One group: the views (Chat or Terminal, and the gear for Settings) never fold;
           // the actions fold into the ⋯ at its end, least used first, when they do not fit.
           !narrow &&
+            !inClaude() &&
             Segmented(h, {
               label: name,
               hook: "mode-toggle",
