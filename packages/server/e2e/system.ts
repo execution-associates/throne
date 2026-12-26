@@ -19,7 +19,7 @@ export interface System {
   readonly page: Page
   restart(mode?: "crash"): Promise<void>
   api<T>(path: string, body?: unknown, method?: string): Promise<T>
-  tool<T>(name: string, args: Record<string, unknown>): Promise<T>
+  tool<T>(name: string, args: Record<string, unknown>, headers?: Record<string, string>): Promise<T>
   until: typeof until
 }
 
@@ -306,11 +306,15 @@ const live = Layer.effect(
         } else await stop()
         await start()
       },
-      async tool<T>(name: string, args: Record<string, unknown>) {
+      async tool<T>(
+        name: string,
+        args: Record<string, unknown>,
+        headers: Record<string, string> = {},
+      ) {
         const params = modernParams({ name, arguments: args }, { name: "throne-e2e", version: "1" })
         const response = await fetch(`${base}/mcp`, {
           method: "POST",
-          headers: mcpHeaders("tools/call", params),
+          headers: [...new Headers(mcpHeaders("tools/call", params)), ...Object.entries(headers)],
           body: JSON.stringify({
             jsonrpc: "2.0",
             id: 1,

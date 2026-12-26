@@ -2485,11 +2485,10 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           status: sent.status ?? null,
         }
         if (wait_seconds > 0 && opened && deps.replies) {
-          const replies = await deps.replies.wait({
-            messageId: opened.id,
-            includeRead: true,
-            seconds: wait_seconds,
-          })
+          const replies = await deps.replies.wait(
+            { messageId: opened.id },
+            { includeRead: true, seconds: wait_seconds },
+          )
           return {
             ...result,
             message_id: opened.id,

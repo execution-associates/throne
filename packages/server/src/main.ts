@@ -53,7 +53,7 @@ import {
   serveAgentAsks,
 } from "./agent-asks-http.ts"
 import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
-import { ReplyInbox } from "./replies.ts"
+import { ReplyInbox, replyOwner } from "./replies.ts"
 import { duetActions } from "./duet.ts"
 import { voiceActions } from "./voice.ts"
 import { throneActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
@@ -2001,6 +2001,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
   }),
   // What claude.ai's voice workflow uses, by today's throne's names (voice.ts).
   ...voiceActions({
+    replyOwner: () => replyOwner(eventLog.who(gatewayContext.getStore())),
     fleet: () => fleet.snapshot(),
     call,
     replies,

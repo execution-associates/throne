@@ -57,6 +57,29 @@ interface ReplyRow {
   readonly title: string
 }
 
+/**
+ * Who a caller is to the inbox, from the name the log gives them: an agent's
+ * terminal or a bot, each one session's own. None of the rest is: every
+ * claude.ai and Claude Code cloud session, and Duet, share the person's Access
+ * login; every local shell is "you". Those collect by message id only.
+ */
+export const replyOwner = (who: string | undefined): string | undefined =>
+  who !== undefined && /^(agent|bot):./.test(who) ? who : undefined
+
+/** Whose replies: one message's, or those to everything one owner sent. */
+export type ReplyScope = { readonly messageId: string } | { readonly owner: string }
+
+/** A message whose replies can still be collected by its id. No text: listing reads nothing. */
+export interface Uncollected {
+  readonly message_id: string
+  readonly to: string
+  readonly sent_at: string
+  readonly replies: number
+}
+
+const addressed = (row: { terminal: string; title: string }): string =>
+  row.title ? `${row.title} (${row.terminal})` : row.terminal
+
 /** The file a token's replies go in, below the agent's home. */
 export const replyFile = (token: string): string => `.throne-replies/${token}`
 /** Where a message sent before throne had its name told its agent to put them. */
@@ -161,14 +184,20 @@ export class ReplyInbox {
   }
 
   /** Reads what each recent message's file gained since it was last read. */
-  async poll(messageId?: string): Promise<void> {
+  async poll(scope?: ReplyScope): Promise<void> {
     const since = this.now() - 7 * 24 * 3600_000
-    const rows = messageId
-      ? await this.db.all<MessageRow>("SELECT * FROM agent_messages WHERE id = ?", messageId)
-      : await this.db.all<MessageRow>(
-          "SELECT * FROM agent_messages WHERE created_ms > ? ORDER BY created_ms DESC LIMIT 20",
-          since,
-        )
+    const rows =
+      scope && "messageId" in scope
+        ? await this.db.all<MessageRow>(
+            "SELECT * FROM agent_messages WHERE id = ?",
+            scope.messageId,
+          )
+        : await this.db.all<MessageRow>(
+            `SELECT * FROM agent_messages WHERE created_ms > ?${scope ? " AND asker = ?" : ""}
+             ORDER BY created_ms DESC LIMIT 100`,
+            since,
+            ...(scope ? [scope.owner] : []),
+          )
     await Promise.all(
       rows.map(async (row) => {
         if (row.read_bytes >= replyCap) return
@@ -201,23 +230,21 @@ export class ReplyInbox {
     )
   }
 
-  /** Replies, oldest first: unread ones (then marked read) unless all are asked for. */
-  async take(options: {
-    messageId?: string
-    includeRead?: boolean
-  }): Promise<ReadonlyArray<Reply>> {
-    const where = [
-      ...(options.messageId ? ["r.message_id = ?"] : []),
-      ...(options.includeRead ? [] : ["r.read = 0"]),
-    ]
+  /**
+   * One message's or one owner's replies, oldest first: unread ones (then
+   * marked read) unless all are asked for. There is no taking everyone's.
+   */
+  async take(scope: ReplyScope, includeRead = false): Promise<ReadonlyArray<Reply>> {
+    const [match, value] =
+      "messageId" in scope ? ["r.message_id = ?", scope.messageId] : ["m.asker = ?", scope.owner]
     // Read and marked read together, so two takers never both get a reply as unread.
     const rows = await this.db.tx(async () => {
       const unread = await this.db.all<ReplyRow>(
         `SELECT r.id, r.message_id, r.text, r.via, r.created_ms, m.terminal, m.title
          FROM agent_replies r JOIN agent_messages m ON m.id = r.message_id
-         ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
+         WHERE ${match}${includeRead ? "" : " AND r.read = 0"}
          ORDER BY r.id LIMIT 50`,
-        ...(options.messageId ? [options.messageId] : []),
+        value,
       )
       for (const row of unread)
         await this.db.run("UPDATE agent_replies SET read = 1 WHERE id = ?", row.id)
@@ -226,10 +253,37 @@ export class ReplyInbox {
     return rows.map((row) => ({
       id: row.id,
       message_id: row.message_id,
-      to: row.title ? `${row.title} (${row.terminal})` : row.terminal,
+      to: addressed(row),
       text: row.text,
       via: row.via === "tool" ? "tool" : "file",
       at: new Date(row.created_ms).toISOString(),
+    }))
+  }
+
+  /**
+   * Which messages have unread replies (any replies with `includeRead`), newest
+   * first: how a caller that cannot be told apart, or has lost an id, finds its
+   * own. It marks nothing read.
+   */
+  async uncollected(includeRead = false): Promise<ReadonlyArray<Uncollected>> {
+    await this.poll()
+    const rows = await this.db.all<{
+      id: string
+      terminal: string
+      title: string
+      created_ms: number
+      replies: number
+    }>(
+      `SELECT m.id, m.terminal, m.title, m.created_ms, COUNT(*) AS replies
+       FROM agent_replies r JOIN agent_messages m ON m.id = r.message_id
+       ${includeRead ? "" : "WHERE r.read = 0"}
+       GROUP BY m.id ORDER BY m.created_ms DESC LIMIT 50`,
+    )
+    return rows.map((row) => ({
+      message_id: row.id,
+      to: addressed(row),
+      sent_at: new Date(row.created_ms).toISOString(),
+      replies: Number(row.replies),
     }))
   }
 
@@ -238,16 +292,15 @@ export class ReplyInbox {
   }
 
   /** Waits up to `seconds` for a reply, reading the files every second and a half. */
-  async wait(options: {
-    messageId?: string
-    includeRead?: boolean
-    seconds: number
-  }): Promise<ReadonlyArray<Reply>> {
+  async wait(
+    scope: ReplyScope,
+    options: { readonly includeRead?: boolean; readonly seconds: number },
+  ): Promise<ReadonlyArray<Reply>> {
     const deadline = this.now() + options.seconds * 1000
     for (;;) {
       // A remote file read can outlast the wait. It may still deposit a late
       // reply, but only the caller here can consume it.
-      const poll = this.poll(options.messageId)
+      const poll = this.poll(scope)
       if (options.seconds > 0) {
         const timeout = Promise.withResolvers<void>()
         const timer = setTimeout(timeout.resolve, Math.max(0, deadline - this.now()))
@@ -257,7 +310,7 @@ export class ReplyInbox {
           clearTimeout(timer)
         }
       } else await poll
-      const got = await this.take(options)
+      const got = await this.take(scope, options.includeRead)
       const left = deadline - this.now()
       if (got.length > 0 || left <= 0) return got
       await Bun.sleep(Math.min(1500, left))

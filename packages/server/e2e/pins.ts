@@ -163,4 +163,40 @@ export async function run(s: System) {
     const { text } = await s.tool<{ text: string }>("read_agent", { agent: restarted.address })
     return text.includes("Remembered Chart the reef.")
   }, "its conversation resumed")
+  await replyOwnership(s, restarted.address)
+}
+
+/**
+ * Two agents and a caller with no name of its own send to one agent: each
+ * agent's get_replies collects its own answer, and the unnamed one's nothing.
+ */
+async function replyOwnership(s: System, to: string) {
+  const as = (terminal: string) => ({ "x-throne-terminal": terminal })
+  const callers: ReadonlyArray<Record<string, string>> = [as("t90"), as("t91"), {}]
+  const sql = new Bun.SQL(s.database)
+  const sent: string[] = []
+  for (const [index, headers] of callers.entries()) {
+    const { message_id } = await s.tool<{ message_id: string }>(
+      "send_agent",
+      { agent: to, message: `Question ${index}` },
+      headers,
+    )
+    // The token its footer typed into the agent's terminal.
+    const [row] = await sql`SELECT token FROM agent_messages WHERE id = ${message_id}`
+    await s.tool("reply_message", { token: row.token, text: `Answer ${index}` })
+    sent.push(message_id)
+  }
+  await sql.close()
+  type Got = { replies: Array<{ text: string }>; uncollected?: Array<{ message_id: string }> }
+  const take = async (headers: Record<string, string>, args = {}) =>
+    s.tool<Got>("get_replies", args, headers)
+
+  const unnamed = await take({})
+  expect(unnamed.replies).toEqual([])
+  expect(unnamed.uncollected?.map((one) => one.message_id).sort()).toEqual([...sent].sort())
+  expect((await take(as("t90"))).replies.map((one) => one.text)).toEqual(["Answer 0"])
+  expect((await take(as("t91"))).replies.map((one) => one.text)).toEqual(["Answer 1"])
+  expect((await take({}, { message_id: sent[2] })).replies.map((one) => one.text)).toEqual([
+    "Answer 2",
+  ])
 }
