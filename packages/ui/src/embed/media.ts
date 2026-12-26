@@ -99,6 +99,21 @@ export const followMedia = (link: (path?: string) => string): void => {
     if (node instanceof HTMLElement && node.style.backgroundImage) background(node)
   }
 
+  // Safari tells of the sandbox refusing throne's own address even once that address is
+  // gone, and whoever drew the picture would give up on it while its bytes are coming.
+  // The failure that counts is the one sent above, which no browser made.
+  window.addEventListener(
+    "error",
+    (event) => {
+      const node = event.target
+      if (!event.isTrusted) return
+      if (!(node instanceof HTMLImageElement || node instanceof HTMLMediaElement)) return
+      if (node.dataset.wanted !== undefined || own(node.getAttribute("src")))
+        event.stopImmediatePropagation()
+    },
+    true,
+  )
+
   new MutationObserver((changes) => {
     for (const change of changes) {
       if (change.type === "attributes") look(change.target as Element)

@@ -77,6 +77,18 @@ interface Answer {
   readonly _meta?: Record<string, { readonly ticket: string; readonly path: string }>
 }
 
+/** What Claude lets the page load (the MCP Apps rules, with what throne's view declares). */
+const rules = [
+  "default-src 'none'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src data: blob: https://fonts.gstatic.com",
+  "img-src data: blob:",
+  "media-src data: blob:",
+  "connect-src 'none'",
+  "frame-src 'none'",
+].join("; ")
+
 /** Claude's page: a frame on another origin, sandboxed, whose calls it passes to the connector. */
 const claude = (frame: string, opened: Answer) => `<!doctype html><title>Claude</title>
 <style>body{margin:0}iframe{border:0;width:100vw;height:100vh;display:block}</style>
@@ -168,7 +180,10 @@ export async function run(s: System) {
   const frame = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch: () => new Response(html, { headers: { "content-type": "text/html" } }),
+    fetch: () =>
+      new Response(html, {
+        headers: { "content-type": "text/html", "content-security-policy": rules },
+      }),
   })
   const host = Bun.serve({
     hostname: "127.0.0.1",
@@ -327,10 +342,39 @@ new Image().src = "http://127.0.0.1:${outside.port}/pixel"</script>`,
         selector,
       )
     await drawn(".page-still img")
+    assert.equal(reached, 0)
+
+    // Its link, followed from a site that is not throne's, shows the page itself; its
+    // bytes stay refused to such a link.
+    await view.click(".page-still a")
+    const link = await s.until(
+      () => page.evaluate(() => (window as unknown as { links: string[] }).links.at(-1)),
+      "the link handed to Claude",
+    )
+    const elsewhere = await s.browser.newPage()
+    try {
+      const follow = async (path: string) => {
+        await elsewhere.goto("data:text/html,elsewhere")
+        const [answer] = await Promise.all([
+          elsewhere.waitForNavigation({ waitUntil: "domcontentloaded" }),
+          elsewhere.evaluate((to) => void (location.href = to), s.base + path),
+        ])
+        return answer!.status()
+      }
+      const raw = new URL(link).pathname.replace("/library/page/", "/api/pages/")
+      assert.equal(await follow(raw), 403)
+      assert.equal(await follow(new URL(link).pathname), 200)
+      const inside = await s.until(
+        async () => elsewhere.frames().find((one) => one.url().includes("/api/pages/")),
+        "the page in throne",
+      )
+      await inside.waitForFunction(() => document.body?.innerText.includes("High tide"))
+    } finally {
+      await elsewhere.close()
+    }
     await drive("go_to", { to: "library" })
     await drawn(".library-preview-picture")
     assert.equal(await view.$("iframe"), null)
-    assert.equal(reached, 0)
     await outside.stop(true)
 
     // The agent's own views, by name; throne's own page keeps the tab it had.

@@ -23,6 +23,9 @@ describe("throne's page inside Claude", () => {
     const origin = "https://throne.example.test"
     expect(outside("#/agent/t7", origin, here)).toBe(`${origin}/agent/t7`)
     expect(outside("/api/file/raw?path=a", origin, here)).toBe(`${origin}/api/file/raw?path=a`)
+    expect(outside("/api/pages/bot%3Aclem/ab1", origin, here)).toBe(
+      `${origin}/library/page/bot%3Aclem/ab1`,
+    )
     expect(outside("https://example.com/x", origin, here)).toBe("https://example.com/x")
     expect(outside("javascript:alert(1)", origin, here)).toBe("")
   })
