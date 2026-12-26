@@ -97,6 +97,26 @@ const claude = (frame: string, opened: Answer) => `<!doctype html><title>Claude<
 <script>
 const view = document.querySelector("iframe")
 window.links = []
+// As claude.ai said it on 2026-12-26, cut to what throne reads.
+window.look = {
+  theme: "light",
+  styles: {
+    variables: {
+      "--color-background-primary": "light-dark(rgba(255, 255, 255, 1), rgba(48, 48, 48, 1))",
+      "--color-background-secondary": "light-dark(rgba(243, 243, 243, 1), rgba(38, 38, 38, 1))",
+      "--color-background-tertiary": "light-dark(rgba(249, 249, 249, 1), rgba(21, 21, 21, 1))",
+      "--color-text-primary": "light-dark(rgba(21, 21, 21, 1), rgba(249, 249, 249, 1))",
+      "--color-text-tertiary": "light-dark(rgba(107, 107, 107, 1), rgba(164, 164, 164, 1))",
+      "--color-text-info": "light-dark(rgba(50, 102, 173, 1), rgba(128, 170, 221, 1))",
+      "--color-text-danger": "light-dark(rgba(127, 44, 40, 1), rgba(238, 136, 132, 1))",
+      "--font-sans": "anthropic-sans, ui-sans-serif, system-ui, sans-serif",
+    },
+  },
+}
+window.turn = (theme) => {
+  window.look = { ...window.look, theme }
+  say({ method: "ui/notifications/host-context-changed", params: { theme } })
+}
 window.place = undefined
 const asked = new Map()
 window.askView = (method, params) => new Promise((resolve) => {
@@ -111,7 +131,7 @@ addEventListener("message", async ({ source, data }) => {
   if (method === undefined) return asked.get(id)?.(data.result)
   if (method === "ui/update-model-context") window.place = params.structuredContent
   if (method === "ui/initialize")
-    return say({ id, result: { protocolVersion: "2026-01-26", hostInfo: { name: "Claude", version: "1" }, hostCapabilities: { serverTools: {} }, hostContext: {} } })
+    return say({ id, result: { protocolVersion: "2026-01-26", hostInfo: { name: "Claude", version: "1" }, hostCapabilities: { serverTools: {} }, hostContext: window.look } })
   if (method === "ui/notifications/initialized")
     return say({ method: "ui/notifications/tool-result", params: ${JSON.stringify(opened).replaceAll("<", "\\u003c")} })
   if (method === "ui/open-link") { window.links.push(params.url); return say({ id, result: {} }) }
@@ -230,6 +250,32 @@ export async function run(s: System) {
     await view.click(".compose-send:not([disabled])")
     await shown("Echo Report the weather")
 
+    // It wears the theme made for Claude and turns light or dark with it, whatever is
+    // chosen for throne's own page, which stays as it was.
+    const worn = () =>
+      view.evaluate(() => {
+        const app = document.querySelector<HTMLElement>(".app")!
+        const { backgroundImage } = getComputedStyle(app)
+        return [app.dataset.theme, app.dataset.scheme, backgroundImage]
+      })
+    const chosen = await s.api("appearance")
+    assert.deepEqual(await worn(), ["anthropocentric", "light", "none"])
+    for (const [theme, id] of [
+      ["dark", "anthropocentric-dark"],
+      ["light", "anthropocentric"],
+    ]) {
+      await page.evaluate(
+        (to) => (window as unknown as { turn(to: string): void }).turn(to!),
+        theme,
+      )
+      await view.waitForFunction(
+        (to) => document.querySelector<HTMLElement>(".app")!.dataset.theme === to,
+        {},
+        id,
+      )
+    }
+    assert.deepEqual(await s.api("appearance"), chosen)
+
     // Claude moves the open page and reads where it is, and hears where the person goes.
     const drive = (name: string, args: object = {}) =>
       page.evaluate(
@@ -291,12 +337,6 @@ export async function run(s: System) {
     const state = await s.api<typeof picked>("ui-state")
     assert.equal(state.agentView[made.address], "terminal")
 
-    // The backdrop is there as a still: its bytes came through Claude, under its scrim.
-    await wide.waitForFunction(() => {
-      const drawn = getComputedStyle(document.querySelector(".app")!).backgroundImage
-      return drawn.startsWith("linear-gradient(") && drawn.includes('url("blob:')
-    })
-    assert.equal(await wide.$(".moving-backdrop"), null)
     await page.screenshot({ path: "/tmp/panel.png" })
     await page.setViewport({ width: 560, height: 800 })
     await page.reload()

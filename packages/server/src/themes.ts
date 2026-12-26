@@ -31,7 +31,12 @@ import {
 } from "@throne/protocol"
 
 /** The themes that ship in the UI; a file may not take their ids. */
-export const builtInThemeIds = ["execution-associates", "ocai"] as const
+export const builtInThemeIds = [
+  "execution-associates",
+  "ocai",
+  "anthropocentric",
+  "anthropocentric-dark",
+] as const
 
 const idPattern = /^[a-z0-9][a-z0-9-]{1,40}$/
 const fileLimit = 256 * 1024

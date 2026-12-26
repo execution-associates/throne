@@ -1,6 +1,7 @@
 // Throne's page inside Claude: an MCP App, in a sandboxed frame beside the
 // conversation, that `open_throne` shows (packages/server/src/app-bridge.ts). This
 // is its side of the MCP Apps protocol: JSON-RPC over postMessage with Claude.
+import type { HostContext } from "./look.ts"
 import { viewKey } from "./marker.ts"
 
 /** What `open_throne` answers the page and not the model. */
@@ -65,7 +66,11 @@ export interface Offered {
 }
 
 /** Greets Claude, and answers with what `open_throne` said. */
-export const greet = async (offered: Offered): Promise<Opened | undefined> => {
+export const greet = async (
+  offered: Offered,
+  /** Told what Claude says of its look, first and at each change. */
+  look: (context: HostContext | undefined) => void,
+): Promise<Opened | undefined> => {
   const told = Promise.withResolvers<Opened | undefined>()
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return
@@ -82,6 +87,8 @@ export const greet = async (offered: Offered): Promise<Opened | undefined> => {
       const meta = (message.params as ToolAnswer | undefined)?._meta
       told.resolve(meta?.[viewKey] as Opened | undefined)
     }
+    if (message.method === "ui/notifications/host-context-changed")
+      look(message.params as HostContext | undefined)
     const { id } = message
     if (message.method === "tools/list" && id !== undefined)
       return post({ id, result: { tools: offered.tools } })
@@ -96,11 +103,12 @@ export const greet = async (offered: Offered): Promise<Opened | undefined> => {
     // A ping, or word that the page is about to go: nothing here has to be put away.
     if (id !== undefined) post({ id, result: {} })
   })
-  await ask("ui/initialize", {
+  const hello = await ask<{ hostContext?: HostContext }>("ui/initialize", {
     protocolVersion: "2026-01-26",
     appInfo: { name: "throne", version: "1" },
     appCapabilities: { tools: {}, availableDisplayModes: ["inline", "fullscreen"] },
   })
+  look(hello?.hostContext)
   post({ method: "ui/notifications/initialized", params: {} })
   post({ method: "ui/notifications/size-changed", params: { height: inlineHeight } })
   setTimeout(() => told.resolve(undefined), 20_000)

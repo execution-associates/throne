@@ -15,6 +15,43 @@
   --shade: color-mix(in srgb, var(--fx-ink) 14%, transparent);
 }
 
+/* Anthropocentric is flat, as claude.ai is: no light along an edge, what is picked in a
+   plain grey, and clay only where something needs the person. */
+.app[data-theme^="anthropocentric"] {
+  --glint: transparent;
+  --shade: transparent;
+  --bevel: 0 0 transparent;
+  --satin: none;
+  --selection: var(--here);
+  --doc-paper: var(--ink);
+}
+.app[data-theme^="anthropocentric"] :is(.card-focused, .control-raised) {
+  background-image: none;
+  box-shadow: none;
+}
+.app[data-theme^="anthropocentric"] .rail .row-link[aria-current="page"] {
+  box-shadow: none;
+}
+.app[data-theme^="anthropocentric"] .tabbar-tabs::before {
+  background-color: var(--selection);
+  box-shadow: none;
+}
+.app[data-theme^="anthropocentric"] .tabbar-tab-on .glyph {
+  color: var(--white);
+}
+@media (width < 860px) {
+  .app[data-theme^="anthropocentric"] .bar {
+    box-shadow: none;
+  }
+}
+/* On a plain ground what is barely there elsewhere would not be there at all. */
+.app[data-theme^="anthropocentric"] :is(.plan-glance-add, .plan-star).text-faint {
+  color: var(--muted);
+}
+.app[data-theme^="anthropocentric"] .control:disabled {
+  opacity: 0.75;
+}
+
 /* A single image behind a pair of long lists can compete with the answers.
    Diffuse the wallpaper inside each card, leaving the gutters sharp. */
 .app[data-glass][data-backdrop="whole"] .cards-slide > .card {
