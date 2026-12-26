@@ -861,6 +861,7 @@ export const BotEnv = Html.component({
                           ? "env-shown min-w-0 text-strong break-all"
                           : "whitespace-nowrap text-muted",
                       )
+                      .attr("data-secret", visible ? "" : undefined)
                       .children(plain ? one.value : visible ? shown.value : "••••••"),
                     // The tag and the actions wrap as one, at the right.
                     h.span.class("ml-auto flex flex-none items-center gap-3").children(

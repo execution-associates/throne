@@ -256,6 +256,7 @@ import { Creator, SaveDraft } from "./now/Creator.ts"
 import { inClaude } from "./embed/marker.ts"
 import { createDoc, docsChanged } from "./docs/client.ts"
 import { DocPage } from "./docs/DocPage.ts"
+import { LibraryPage } from "./docs/LibraryPage.ts"
 import { DocsIndex, type LibraryOwner } from "./docs/DocsIndex.ts"
 import { JobNew } from "./jobs/JobNew.ts"
 import { JobPage } from "./jobs/JobPage.ts"
@@ -5897,6 +5898,11 @@ export const App = Html.component({
             props: { id: place.id, now: model.now, narrow: model.narrow },
             onEmit: { Noticed: ({ text }) => AppMessage.Noticed({ text }) },
           })
+        case "page":
+          return LibraryPage(h, {
+            key: `${place.owner}/${place.id}`,
+            props: { owner: place.owner, id: place.id },
+          })
         case "log":
           return LogPage(h, { key: "log", props: { now: model.now } })
         case "webhooks":
@@ -6543,7 +6549,7 @@ const pushTargets = (world: AppModel["world"]) => [
 
 /** The Library's index or one of its documents. */
 const isLibrary = (place: { readonly kind: string }) =>
-  place.kind === "docs" || place.kind === "doc"
+  place.kind === "docs" || place.kind === "doc" || place.kind === "page"
 
 /** Where a pane's page is: its agent's or its bot's route, while it is there. */
 const libraryPageRoute = (model: AppModel, page: string): AppRoute | null => {

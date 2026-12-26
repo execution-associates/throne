@@ -69,6 +69,10 @@ export const AppRoute = Route.union({
   PlanTask: Route.make("/plan/task/:id", { params: { id: Schema.String } }),
   Docs: Route.make("/library"),
   Doc: Route.make("/library/:id", { params: { id: Schema.String } }),
+  /** A page an agent or bot opened, as its still picture: where it cannot be framed (throne inside Claude). */
+  LibraryPage: Route.make("/library/page/:owner/:id", {
+    params: { owner: Schema.String, id: Schema.String },
+  }),
   /** The Library's old addresses, kept so their links still parse; App.ts redirects them. */
   OldDocs: Route.make("/docs"),
   OldDoc: Route.make("/docs/:id", { params: { id: Schema.String } }),
@@ -140,6 +144,8 @@ export const areaRoute = (id: string): AppRoute => AppRoute.PlanArea({ params: {
 export const projectRoute = (id: string): AppRoute => AppRoute.PlanProject({ params: { id } })
 export const taskRoute = (id: string): AppRoute => AppRoute.PlanTask({ params: { id } })
 export const docRoute = (id: string): AppRoute => AppRoute.Doc({ params: { id } })
+export const libraryPageRoute = (owner: string, id: string): AppRoute =>
+  AppRoute.LibraryPage({ params: { owner, id } })
 export const agentsRoute: AppRoute = AppRoute.Agents()
 
 /** Jobs' tabs: every job as a card, every run, and what comes in from outside or from jobs. */
@@ -253,6 +259,8 @@ export type Place =
   | { readonly kind: "task"; readonly id: string }
   | { readonly kind: "docs" }
   | { readonly kind: "doc"; readonly id: string }
+  /** A Library page: who opened it (an agent's id or `bot:<name>`), and its id there. */
+  | { readonly kind: "page"; readonly owner: string; readonly id: string }
   | { readonly kind: "jobs"; readonly tab: "jobs" | "runs" }
   /** `at`: the webhook open, or none. */
   | { readonly kind: "webhooks"; readonly at: string | null }
@@ -302,6 +310,8 @@ export const placeOf = (route: AppRoute): Place => {
     case "Doc":
     case "OldDoc":
       return { kind: "doc", id: route.params.id }
+    case "LibraryPage":
+      return { kind: "page", owner: route.params.owner, id: route.params.id }
     case "Jobs":
       return { kind: "jobs", tab: "jobs" }
     case "JobsRuns":

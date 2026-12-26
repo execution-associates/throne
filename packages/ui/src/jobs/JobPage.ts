@@ -2103,7 +2103,10 @@ export const JobPage = Html.component({
                 ? "The webhook's key, shown this once"
                 : "The webhook's signing secret, shown this once",
             ),
-          h.code.class("wrap-anywhere font-mono text-12 text-strong").children(model.key.key),
+          h.code
+            .class("wrap-anywhere font-mono text-12 text-strong")
+            .attr("data-secret", "")
+            .children(model.key.key),
           h.span
             .class("text-12 text-muted")
             .children(authHow(model.key.auth ?? "bearer", hookUrl(model.key.path))),

@@ -25,8 +25,8 @@ const backgroundOf = (style: string) => {
 export const followMedia = (link: (path?: string) => string): void => {
   const kept = new Map<string, Promise<string | undefined>>()
   const bytesOf = (path: string) => {
-    // A file's address does not say when the file changed, so it is asked for each time.
-    const keeps = !path.startsWith("/api/file/raw")
+    // A file's address, and a page's picture's, does not say when it changed, so it is asked for each time.
+    const keeps = !/^\/api\/(?:file\/raw|page-pictures\/)/.test(path)
     const known = kept.get(path)
     if (known) return known
     const found = fetch(path)
