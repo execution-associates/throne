@@ -487,6 +487,23 @@ describe("a pipeline", () => {
     ).rejects.toThrow("a bot's job")
   })
 
+  test("turned on again, its clocks count from then: what they missed while off is not run", async () => {
+    const job = await make(({ every, script }) => void every("1h", script("keep")))
+    await jobs.update(job.id, { enabled: false })
+    await pipelines.turned(job.id, false)
+    now += 5 * 3600_000
+    await pipelines.tick()
+    await jobs.update(job.id, { enabled: true })
+    await pipelines.turned(job.id, true)
+    await pipelines.tick()
+    await delivery.tick()
+    expect(starts).toHaveLength(0)
+    now += 3600_000
+    await pipelines.tick()
+    await delivery.tick()
+    expect(starts).toHaveLength(1)
+  })
+
   test("a script after a decision is told what was decided", async () => {
     await make(
       ({ service, script }) =>

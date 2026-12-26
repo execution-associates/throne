@@ -537,6 +537,19 @@ export class Pipelines {
         for (const id of row.stopped)
           if (await this.deps.jobs.get(id)) await this.deps.jobs.update(id, { enabled: true })
         await this.db.run("UPDATE pipelines SET stopped='[]' WHERE job_id=?", jobId)
+        // Its next times are from now: what it missed while off is not made up for.
+        const now = this.now()
+        for (const one of await this.db.all<{ node: string; config: ScheduleConfig }>(
+          "SELECT node,config FROM pipeline_clocks WHERE pipeline=? AND next_fire<=?",
+          jobId,
+          now,
+        ))
+          await this.db.run(
+            "UPDATE pipeline_clocks SET next_fire=? WHERE pipeline=? AND node=?",
+            nextOf(one.config, now),
+            jobId,
+            one.node,
+          )
       } else {
         const stopped: string[] = []
         for (const node of row.graph.nodes) {
