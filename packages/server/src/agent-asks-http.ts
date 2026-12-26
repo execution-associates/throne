@@ -108,6 +108,23 @@ export function askerOf(request: Request, terminals: ReadonlyArray<Terminal>): A
 }
 
 /**
+ * The agent a service files an ask for, from `X-Throne-For-Terminal`: the
+ * terminal the gateway named to it as the caller. Only a filer outside
+ * herdr-core's terminals files for another, and only for a terminal there is.
+ */
+export async function askedFor(
+  request: Request,
+  asker: Asker,
+  deps: AgentAskDeps,
+): Promise<NewAsk["for"]> {
+  const terminal = (headerOf(request.headers, "x-throne-for-terminal") ?? "").trim()
+  if (!asker.address.startsWith("session:") || !terminalRule.test(terminal)) return undefined
+  if (!deps.terminals().some((one) => one.address === terminal)) return undefined
+  const session = await deps.session?.(terminal).catch(() => undefined)
+  return { terminal, ...(session ? { session } : {}) }
+}
+
+/**
  * The asker with the session its terminal runs, when it named a terminal and
  * no session: throne reads it (transcript.ts), so the answer can follow it.
  */
@@ -360,8 +377,10 @@ export async function serveAgentAsks(
       const fields = newAskOf(b)
       const hook = b.source === "hook"
       const filer = hook ? asker : await withSession(asker, deps)
+      const requester = hook ? undefined : await askedFor(request, filer, deps)
       const made = await asks.create(filer, {
         ...fields,
+        ...(requester ? { for: requester } : {}),
         ...(hook ? { source: "hook" as const, terminal_only: b.terminal_only === true } : {}),
       })
       if (made.created) deps.filed?.(made.ask.id)

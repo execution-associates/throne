@@ -12,7 +12,9 @@
 //   asks, and delivery finds it by session (ask-delivery.ts).
 // - Another machine's ask is judged only while that machine has terminals in
 //   the fleet: an unreachable machine's terminals are not gone.
-// - An ask with no terminal (claude.ai and other MCP callers) is never one.
+// - An ask with no terminal (claude.ai and other MCP callers) is never one, nor
+//   is one filed by a session outside herdr-core's terminals (`session:…`, as a
+//   service like mailcal files): there is no terminal to miss.
 import type { Terminal } from "@throne/protocol"
 import type { AgentAsks } from "./agent-asks.ts"
 import { type AskSession, inherited } from "./ask-delivery.ts"
@@ -63,7 +65,8 @@ export class AskOrphans {
     const open = await this.deps.asks.openFiled()
 
     const due = open.filter((ask) => {
-      if (ask.terminal === "" || present.has(ask.terminal)) return false
+      if (ask.terminal === "" || ask.terminal.startsWith("session:")) return false
+      if (present.has(ask.terminal)) return false
       const machine = machineOf(ask.terminal)
       if (machine !== null && !machines.has(machine)) return false
       const since = this.missing.get(ask.terminal) ?? now

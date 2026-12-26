@@ -12,7 +12,7 @@ import { type GatewayInput, mcpHeaders } from "@throne/protocol"
 import { actionTools, serveAction } from "../src/actions.ts"
 import { BotToolTokens } from "../src/bot-tools.ts"
 import { gatewayActions, gatewayInstructions } from "../src/gateway/actions.ts"
-import { Gateway } from "../src/gateway/catalog.ts"
+import { Gateway, REQUESTER_META, withRequester } from "../src/gateway/catalog.ts"
 import { gatewayCaller, gatewayContext, gatewayRoute } from "../src/gateway/http.ts"
 import { type Fields, modern, modernParams, prefix } from "../src/gateway/protocol.ts"
 import { keyOf, owner, type Caller } from "../src/gateway/registry.ts"
@@ -253,6 +253,20 @@ test("self routes and insecure URLs are refused, credentials never migrate to an
   })
   expect(gateway.view(changed, owner.user).secretSet).toBe(false)
 })
+test("a tool call names its agent to the server, and only throne can", () => {
+  const forged = { name: "send", _meta: { [REQUESTER_META]: "t9", progressToken: 1 } }
+  const wants = { capabilities: { extensions: { [REQUESTER_META]: {} } } }
+  expect(withRequester({ ...owner, principal: "agent:t7" }, forged)._meta).toEqual({
+    progressToken: 1,
+  })
+  expect(withRequester({ ...owner, principal: "agent:t7" }, forged, wants)._meta).toEqual({
+    [REQUESTER_META]: "t7",
+    progressToken: 1,
+  })
+  expect(withRequester(owner, forged, wants)._meta).toEqual({ progressToken: 1 })
+  expect(withRequester(owner, { name: "send" })).toEqual({ name: "send" })
+})
+
 test("listener roles and bot token precedence", async () => {
   const { db } = await world()
   const tokens = new BotToolTokens(db)

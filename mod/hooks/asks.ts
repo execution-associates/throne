@@ -59,6 +59,7 @@ export const ASKS_NOTE = [
   'Before you end a turn that leaves a decision or a go-ahead with the person, file it as an ask. An offer at the end of a report ("say the word and I will…", "want me to…?") counts: it waits on them, so it is an ask, not a line in the terminal.',
   "When the person answers an open ask of yours somewhere else (in this terminal, in a chat, by doing the thing themselves), act on that answer and take the ask back with `withdraw_ask` at once, so it leaves their Inbox. They should never have to answer the same thing twice.",
   "When auto mode blocks one of your calls, throne files an ask for it by itself (`Auto mode blocked …`): do not file your own, go on with other work. Its answer comes as the usual `[throne inbox]` line with a note naming the call: `allow` means the person approved that exact call, so run it again; anything else, do without it.",
+  "A service you called may have filed the ask for you (mailcal's `request_approval` does): `list_my_asks` shows it with `filed_by`. It is already waiting, so file none of your own; its answer is typed to you the same way, and only the service can withdraw it.",
   "`withdraw_ask` takes back an ask you no longer need; `list_my_asks` (state) shows yours. Never put secrets in an ask.",
 ].join("\n")
 

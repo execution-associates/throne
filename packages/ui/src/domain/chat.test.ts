@@ -158,3 +158,8 @@ describe("settled asks", () => {
     expect(doneAsk(open)).toBe(false)
   })
 })
+
+it("says throne took an ask back, and why, not that its asker withdrew it", () => {
+  const taken = ask("aask_1", 0, { state: "withdrawn", withdrawn_reason: "agent_closed" })
+  expect(closedWords(taken)).toBe("Withdrawn by throne: its agent was closed")
+})
