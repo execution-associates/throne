@@ -197,7 +197,7 @@ export class PushDelivery {
       `SELECT * FROM (SELECT d.id,d.route,d.payload,r.decision,r.outcome,r.name,r.target,
            row_number() OVER (PARTITION BY d.route ORDER BY d.id) AS place
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-         WHERE d.state='deciding' AND r.enabled=1 AND d.lease_until<=?
+         WHERE d.state='deciding' AND r.enabled=1 AND r.paused_at IS NULL AND d.lease_until<=?
            AND (r.held_to IS NULL OR d.id>r.held_to)) w
        ORDER BY place,id LIMIT ?`,
       this.now(),
@@ -264,6 +264,7 @@ export class PushDelivery {
              ORDER BY d.batch IS NULL, d.id) AS place
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
          WHERE d.state='waiting' AND d.payload IS NOT NULL AND r.enabled=1 AND r.mode='live' AND r.target IS NOT NULL
+           AND r.paused_at IS NULL
            -- What a job is given can be large, and may gather for long: only what is due is read.
            AND (r.target->>'kind'<>'job' OR d.due<=?)) w
        WHERE place<=200 AND ${which} ORDER BY place`,
@@ -276,7 +277,9 @@ export class PushDelivery {
     const first = rows[0]!
     if (first.due > now || rows.some((row) => row.lease_until > now) || !this.held()) return
     const target = first.target
-    if (target.kind === "agent") return
+    // An agent's line and a pipeline's own are not sent from here.
+    if (target.kind !== "job" && !Object.hasOwn(limits, target.kind)) return
+    const to = target as Extract<PushTarget, { kind: "job" | keyof typeof limits }>
     // A batch that was sent and not marked goes again as it was, under the same id.
     const group = first.batch === null ? rows : rows.filter((row) => row.batch === first.batch)
     const mark = createHmac("sha256", this.salt)
@@ -284,9 +287,9 @@ export class PushDelivery {
       .digest("hex")
       .slice(0, 12)
     const { text, count } =
-      target.kind === "job"
+      to.kind === "job"
         ? { text: "", count: fitting(group) }
-        : message(group.map(sentOf), limits[target.kind], mark)
+        : message(group.map(sentOf), limits[to.kind], mark)
     const batch = group.slice(0, count)
     const ids = JSON.stringify(batch.map((row) => row.id))
     // A job's run is known by it: kept before the run starts, so a crash finds that
@@ -303,11 +306,11 @@ export class PushDelivery {
     )
     if (claimed.changes !== batch.length) return
     try {
-      if (target.kind === "bot") await this.send.bot(target.id, { id, content: text })
-      else if (target.kind === "duet") await this.send.duet(target.channel, text)
-      else if (target.kind === "project") await this.send.project(target.id, text)
+      if (to.kind === "bot") await this.send.bot(to.id, { id, content: text })
+      else if (to.kind === "duet") await this.send.duet(to.channel, text)
+      else if (to.kind === "project") await this.send.project(to.id, text)
       else
-        await this.send.job(target.id, `run_push_${id}`, {
+        await this.send.job(to.id, `run_push_${id}`, {
           source: first.payload.source,
           items: batch.map(({ entry, payload: { source: _source, at, ...item } }) => ({
             ...item,
@@ -436,7 +439,7 @@ export class PushDelivery {
         if (!mine(seqs)) return (await rest.valid?.(seqs)) ?? true
         const row = await db.get<{ n: number }>(
           `SELECT count(*) AS n FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-             WHERE d.${selected} AND r.enabled=1 AND r.mode='live'`,
+             WHERE d.${selected} AND r.enabled=1 AND r.mode='live' AND r.paused_at IS NULL`,
           ids(seqs),
         )
         return row?.n === seqs.length

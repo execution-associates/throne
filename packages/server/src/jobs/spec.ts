@@ -109,6 +109,8 @@ export const JobSpec = S.Struct({
   settings: optional(JobSettings),
   /** Kept running, instead of run and ended. */
   service: optional(ServiceSpec),
+  /** Its main.ts exports a pipeline: how scripts and services are wired (pipeline.ts). */
+  pipeline: optional(S.Boolean),
   /** Its own UI tab: a json-render spec or an HTML document (@throne/protocol's jobui.ts). */
   ui: optional(S.Unknown),
 })
@@ -212,6 +214,23 @@ function checkBotTarget(target: BotTarget): void {
   }
 }
 
+export type JobKind = "script" | "service" | "pipeline"
+export const kindOf = (spec: Pick<JobSpec, "service" | "pipeline">): JobKind =>
+  spec.pipeline ? "pipeline" : spec.service ? "service" : "script"
+
+function checkPipeline(spec: JobSpec): void {
+  if (!spec.pipeline) return
+  if (spec.service !== undefined) throw new SpecError("a job is a service or a pipeline, not both")
+  if (spec.bot !== undefined) throw new SpecError("a bot's job is no pipeline")
+  const { timeout_seconds: _, ...others } = spec.settings ?? {}
+  const given = Object.keys(others)
+  if (given.length > 0)
+    throw new SpecError(`a pipeline only wires its parts: it takes no ${given.join(", ")}`)
+  // The drawing is the wiring: another beside it could say something else.
+  if (/export\s+const\s+workflow\b/.test(spec.code))
+    throw new SpecError("a pipeline is drawn from its wiring: it takes no workflow")
+}
+
 /** What throne sets itself, under either of its names. */
 const taken = new RegExp(`^(THRONE|${FORMER_NAME})_|^(PORT|HOST|STATE_DIR|PATH|HOME)$`, "i")
 
@@ -244,6 +263,7 @@ function checkService(spec: JobSpec): void {
 
 export function checkSpec(spec: JobSpec): JobSpec {
   checkService(spec)
+  checkPipeline(spec)
   if (spec.bot !== undefined) {
     checkBotTarget(spec.bot)
     spec = { ...spec, code: botTargetCode }
@@ -355,6 +375,14 @@ export function importNames(code: string): ReadonlyArray<string> {
   }
   return [...names]
 }
+
+/** A new pipeline's main.ts, when it is given none. */
+export const starterPipeline = `import { pipeline } from "throne/jobs"
+
+export default pipeline(({ input, output }) => {
+  input.to(output)
+})
+`
 
 /** A new job's script, when create_job is given none. */
 export const starterScript = `import { job } from "throne/jobs"

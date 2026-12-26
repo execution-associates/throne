@@ -10,7 +10,15 @@ import { Segmented } from "../ui/Segmented.ts"
 import { JobView, listJobs } from "./client.ts"
 import { bodyClass, Health, pageClass, Problem } from "./parts.ts"
 import { RunsList } from "./RunsList.ts"
-import { type CardFilter, cardMatches, cardState, cardTab, sortCards, triggerLine } from "./spec.ts"
+import {
+  type CardFilter,
+  cardMatches,
+  cardState,
+  cardTab,
+  sortCards,
+  tabOf,
+  triggerLine,
+} from "./spec.ts"
 
 const StateFilter = Schema.Literals(["any", "attention", "running", "off"])
 const TriggerFilter = Schema.Literals(["any", "schedule", "webhook", "event", "hand"])
@@ -34,15 +42,22 @@ const LoadJobs = Command.make("jobs/LoadJobs", {}, () =>
   }),
 )
 
-const Tab = Schema.Literals(["jobs", "runs"])
+const Tab = Schema.Literals(["pipelines", "jobs", "services", "runs"])
 
-const tabWords = { jobs: "Jobs", runs: "Runs", webhooks: "Webhooks", logs: "Logs" } as const
-/** Jobs' four faces: the jobs, their runs, the webhooks, and the log. */
+const tabWords = {
+  pipelines: "Pipelines",
+  jobs: "Scripts",
+  services: "Services",
+  runs: "Runs",
+  webhooks: "Webhooks",
+  logs: "Logs",
+} as const
+/** Jobs' faces: its three kinds, their runs, the webhooks, and the log. */
 export const JobsTabs = <N>(h: Html.H<N>, tab: JobsTab | "logs") =>
   Segmented(h, {
     label: "Jobs",
     hook: "jobs-tabs",
-    items: (["jobs", "runs", "webhooks", "logs"] as const).map((one) => ({
+    items: (["pipelines", "jobs", "services", "runs", "webhooks", "logs"] as const).map((one) => ({
       label: tabWords[one],
       on: tab === one,
       href: href(one === "logs" ? logRoute : jobsRoute(one)),
@@ -86,7 +101,16 @@ export const JobsIndex = Html.component({
   ],
   view: (h, model) => {
     const { tab, now } = h.props
-    const jobs = model.jobs
+    const all = model.jobs
+    const jobs = all === null || tab === "runs" ? all : all.filter((one) => tabOf(one.spec) === tab)
+    const words =
+      tab === "pipelines"
+        ? (["pipeline", "pipelines"] as const)
+        : tab === "services"
+          ? (["service", "services"] as const)
+          : tab === "jobs"
+            ? (["script", "scripts"] as const)
+            : (["job", "jobs"] as const)
     const at = (time: number) =>
       when(now, time).replace(/^(Today|Tomorrow|Yesterday)/, (word) => word.toLowerCase())
     const tabs = JobsTabs(h, tab)
@@ -131,7 +155,15 @@ export const JobsIndex = Html.component({
             ),
           h.div.class("flex min-w-0 flex-col gap-1 text-12 text-ink").children(
             job.triggers.length === 0
-              ? h.span.class("text-muted").children("By hand")
+              ? h.span
+                  .class("text-muted")
+                  .children(
+                    tab === "pipelines"
+                      ? "Started by what it is wired to"
+                      : tab === "services"
+                        ? "Keeps running"
+                        : "By hand",
+                  )
               : job.triggers.slice(0, 2).map((one) =>
                   h.span
                     .key(one.id)
@@ -183,24 +215,25 @@ export const JobsIndex = Html.component({
             message: JobsIndexMessage.PickedState({ state }),
           })),
         }),
-        h.select
-          .class(fieldClass("max-w-trunc flex-none"))
-          .attr("aria-label", "Trigger")
-          .value(model.trigger)
-          .on("change", ({ value }) =>
-            JobsIndexMessage.PickedTrigger({ trigger: value as typeof TriggerFilter.Type }),
-          )
-          .children(
-            ...(
-              [
-                ["any", "Any trigger"],
-                ["schedule", "Schedule"],
-                ["webhook", "Webhook"],
-                ["event", "Event"],
-                ["hand", "By hand only"],
-              ] as const
-            ).map(([value, label]) => h.option.key(value).attr("value", value).children(label)),
-          ),
+        tab === "jobs" &&
+          h.select
+            .class(fieldClass("max-w-trunc flex-none"))
+            .attr("aria-label", "Trigger")
+            .value(model.trigger)
+            .on("change", ({ value }) =>
+              JobsIndexMessage.PickedTrigger({ trigger: value as typeof TriggerFilter.Type }),
+            )
+            .children(
+              ...(
+                [
+                  ["any", "Any trigger"],
+                  ["schedule", "Schedule"],
+                  ["webhook", "Webhook"],
+                  ["event", "Event"],
+                  ["hand", "By hand only"],
+                ] as const
+              ).map(([value, label]) => h.option.key(value).attr("value", value).children(label)),
+            ),
       )
 
     const cards = () => {
@@ -221,11 +254,15 @@ export const JobsIndex = Html.component({
             h.p
               .class("max-w-prose text-13 text-muted")
               .children(
-                "No jobs yet. A job is a Bun script throne runs by hand, on a schedule, from a webhook or when something happens: its steps are kept, so a run picks up where it left off.",
+                tab === "pipelines"
+                  ? "No pipelines yet. A pipeline is a file that wires scripts and services together: throne moves items along it, and draws it. An agent makes one with create_job."
+                  : tab === "services"
+                    ? "No services yet. A service is a program throne keeps running, such as one that listens for messages and hands them to a pipeline."
+                    : "No scripts yet. A script is what throne runs by hand, on a schedule, from a webhook, in a pipeline or when something happens: its steps are kept, so a run picks up where it left off.",
               ),
           filtered &&
             shown.length === 0 &&
-            h.p.class("text-13 text-muted").children("No jobs like that."),
+            h.p.class("text-13 text-muted").children(`No ${words[1]} like that.`),
           h.div.class("job-cards grid grid-cols-cards gap-3").children(...shown.map(card)),
         )
     }
@@ -238,14 +275,14 @@ export const JobsIndex = Html.component({
           jobs === null
             ? []
             : [
-                jobs.length === 1 ? "1 job" : `${jobs.length} jobs`,
+                jobs.length === 1 ? `1 ${words[0]}` : `${jobs.length} ${words[1]}`,
                 ...(off > 0 ? [`${off} off`] : []),
               ],
         controls: [tabs],
       }),
       h.div.class(bodyClass).children(
         Problem(h, model.error),
-        tab === "jobs"
+        tab !== "runs"
           ? cards()
           : RunsList(h, {
               key: "all-runs",

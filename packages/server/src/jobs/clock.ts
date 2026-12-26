@@ -25,6 +25,13 @@ export class JobClock {
     private readonly runner: JobRunner,
     private readonly log: (line: string) => void = console.log,
     private readonly now: () => number = Date.now,
+    /** Pipelines that wait for an event. */
+    private readonly happened?: (event: {
+      seq: number
+      event: string
+      fields: Record<string, string>
+      at: number
+    }) => Promise<void>,
   ) {}
 
   /** One look: due schedules, then events. Never rejects; a second call while one runs is skipped. */
@@ -79,6 +86,7 @@ export class JobClock {
           )
         }
       }
+      await this.happened?.(event as never)
       await this.store.takeEvent(event.seq)
     }
   }

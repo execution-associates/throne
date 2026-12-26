@@ -48,6 +48,8 @@ export const triggerWord = (kind: string): string =>
     retry: "Retry",
     job: "Another job",
     push: "Pushed",
+    pipeline: "Pipeline",
+    emit: "Collected",
   })[kind] ?? kind
 
 const eventWords: Record<string, string> = {
@@ -123,6 +125,10 @@ export const changedFiles = (
   base: Readonly<Record<string, string>>,
 ): Record<string, string> =>
   Object.fromEntries(Object.entries(files).filter(([path, text]) => base[path] !== text))
+
+/** The tab of Jobs a job is on. */
+export const tabOf = (spec: Pick<JobSpec, "service" | "pipeline">) =>
+  spec.pipeline ? "pipelines" : spec.service !== undefined ? "services" : "jobs"
 
 /** The tab a job's card opens: its own UI when it has one. */
 export const cardTab = (job: Pick<JobView, "spec">): "ui" | "overview" =>

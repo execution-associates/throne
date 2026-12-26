@@ -409,7 +409,13 @@ export class JobStore {
   }
 
   /** Makes a revision that built the live one, unless the job changed since `base`. */
-  async promote(ref: string, revision: number, base: number): Promise<Job> {
+  async promote(
+    ref: string,
+    revision: number,
+    base: number,
+    /** What goes live with it, or it does not: a pipeline's lines. */
+    along?: () => Promise<void>,
+  ): Promise<Job> {
     return this.db.tx(async () => {
       const job = await this.must(ref)
       this.unchanged(job, base)
@@ -421,6 +427,7 @@ export class JobStore {
         this.now(),
         job.id,
       )
+      await along?.()
       return (await this.get(job.id))!
     })
   }
@@ -533,6 +540,11 @@ export class JobStore {
   ): Promise<{ trigger: Trigger; key?: string }> {
     const job = await this.must(ref)
     if (job.spec.service) throw new JobError(`${job.name} is a service: nothing fires it`, 409)
+    if (job.spec.pipeline)
+      throw new JobError(
+        `${job.name} is a pipeline: wire what starts it in its main.ts (every, cron, event, webhook)`,
+        409,
+      )
     const id = `trg_${randomUUID().replace(/-/g, "").slice(0, 16)}`
     const at = this.now()
     const next = kind === "schedule" ? nextOf(config as ScheduleConfig, at) : null

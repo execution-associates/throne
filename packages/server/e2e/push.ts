@@ -604,7 +604,7 @@ export default job({
   assert.ok((await deliveries()).every((one) => one.state === "delivered"))
 }
 
-async function claudeStandIn(s: System) {
+export async function claudeStandIn(s: System) {
   const got: Array<{ session: string; text: string }> = []
   const state = { got, refused: 0, untrusted: false, stop: () => server.stop(true) }
   const project = {

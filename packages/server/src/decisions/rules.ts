@@ -27,6 +27,8 @@ export interface Decision {
   readonly questions: Questions
   /** What the model should know beside the item: who people are, what matters. */
   readonly context: string
+  /** A pipeline's: the job whose last answer is the context, in place of the text. */
+  readonly context_from?: string
   readonly rules: ReadonlyArray<Rule>
   readonly otherwise: Outcome
 }

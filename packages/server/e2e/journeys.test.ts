@@ -12,11 +12,14 @@ import { run as jobs } from "./jobs.ts"
 import { run as log } from "./log.ts"
 import { run as mcpEvents } from "./mcp-events.ts"
 import { run as plan } from "./plan.ts"
+import { calls, controls as pipelineControls, run as pipelines } from "./pipelines.ts"
 import { run as push } from "./push.ts"
 import { run as formerName } from "./former-name.ts"
 
 describe("Throne through Chrome and its public listeners", () => {
   beforeAll(async () => {
+    // Journeys run side by side while one is being worked on share a build made before.
+    if (process.env.THRONE_E2E_BUILT === "1") return
     // Build once, outside the individual journey deadlines. Never serve a
     // developer's existing dist or depend on a running dev server.
     await buildThrone()
@@ -80,6 +83,21 @@ describe("Throne through Chrome and its public listeners", () => {
   test(
     "a job's run shows its log coloured, and a restart neither fails a run nor loses its retry",
     () => journey("jobs", jobs),
+    120_000,
+  )
+  test(
+    "a pipeline moves what its services and scripts find along its own wiring, each once, and its map is that wiring",
+    () => journey("pipelines", pipelines),
+    240_000,
+  )
+  test(
+    "a pipeline held, crashed, stuck or stopped loses nothing and sends nothing twice",
+    () => journey("pipeline-controls", pipelineControls),
+    300_000,
+  )
+  test(
+    "a script and a service call scripts and pipelines, across a restart",
+    () => journey("calls", calls),
     120_000,
   )
   test(

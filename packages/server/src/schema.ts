@@ -593,6 +593,32 @@ export const steps: readonly string[] = [
   // gather_key is what they have in common.
   `ALTER TABLE push_routes ADD COLUMN gather JSONB;
    ALTER TABLE push_deliveries ADD COLUMN gather_key TEXT;`,
+  // Pipelines (jobs/pipeline.ts). A pipeline's revision that is live, with its
+  // graph; its lines are push routes (`pipeline`, from the part `from_node`,
+  // only what came to `port`), and what waits on them deliveries: `journey` is
+  // the pipeline's run each belongs to, `run` the script's that has it now. A
+  // held line has `paused_at`. pipeline_clocks is what starts its scripts;
+  // job_touches, what each job was seen to use.
+  `CREATE TABLE pipelines(job_id TEXT PRIMARY KEY REFERENCES jobs ON DELETE CASCADE, revision INTEGER NOT NULL,
+     graph JSONB NOT NULL, watch BOOLEAN NOT NULL DEFAULT false, held_at BIGINT,
+     held_lines JSONB NOT NULL DEFAULT '[]', stopped JSONB NOT NULL DEFAULT '[]', since BIGINT NOT NULL);
+   ALTER TABLE push_sources ADD COLUMN pipeline TEXT REFERENCES jobs ON DELETE CASCADE;
+   ALTER TABLE push_routes ADD COLUMN pipeline TEXT REFERENCES jobs ON DELETE CASCADE;
+   ALTER TABLE push_routes ADD COLUMN from_node TEXT;
+   ALTER TABLE push_routes ADD COLUMN port TEXT;
+   ALTER TABLE push_routes ADD COLUMN paused_at BIGINT;
+   ALTER TABLE push_routes ADD COLUMN resumed_at BIGINT;
+   CREATE INDEX push_routes_pipeline ON push_routes(pipeline) WHERE pipeline IS NOT NULL;
+   ALTER TABLE push_deliveries ADD COLUMN journey TEXT;
+   ALTER TABLE push_deliveries ADD COLUMN run TEXT;
+   CREATE INDEX push_deliveries_journey ON push_deliveries(journey) WHERE journey IS NOT NULL;
+   CREATE INDEX push_deliveries_run ON push_deliveries(run) WHERE run IS NOT NULL;
+   CREATE INDEX push_deliveries_moving ON push_deliveries(route) WHERE state IN ('waiting','running');
+   CREATE INDEX job_runs_forked ON job_runs(forked_from) WHERE forked_from IS NOT NULL;
+   CREATE TABLE pipeline_clocks(pipeline TEXT NOT NULL REFERENCES jobs ON DELETE CASCADE, node TEXT NOT NULL,
+     config JSONB NOT NULL, next_fire BIGINT, last_fired BIGINT, PRIMARY KEY(pipeline,node));
+   CREATE TABLE job_touches(job_id TEXT NOT NULL REFERENCES jobs ON DELETE CASCADE, kind TEXT NOT NULL,
+     name TEXT NOT NULL, first BIGINT NOT NULL, last BIGINT NOT NULL, PRIMARY KEY(job_id,kind,name));`,
 ]
 
 /** Brings throne's tables up to date. Safe on every start. */

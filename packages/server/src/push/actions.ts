@@ -171,7 +171,15 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
   const routeFor = async (id: string): Promise<{ route: Route; source: Source }> => {
     const route = await store.route(id)
     if (!route) throw new ActionError(`no push route ${id}`, 404)
+    // A line inside a pipeline has the pipeline's own source, which only the person and agents reach.
+    if (route.pipeline !== null && route.from_node !== null && asking() === null)
+      return { route, source: await store.pipelineSource(route.pipeline) }
     return { route, source: await sourceFor(route.source) }
+  }
+  /** Refuses to change by hand what a pipeline's file says. */
+  const byHand = (route: Route) => {
+    if (route.pipeline !== null)
+      throw new ActionError("a pipeline has this line: change it in the pipeline's main.ts", 409)
   }
 
   /** Whether the caller may say where a source's items go. */
@@ -332,6 +340,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
 
   const routeView = (route: Route) => ({
     id: route.id,
+    ...(route.pipeline === null ? {} : { pipeline: route.pipeline }),
     name: route.name,
     to: whoOfTarget(route.target) ?? null,
     // `to` has the name it had then; this is the project it is.
@@ -362,7 +371,10 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
         }
       : {}),
     ...(source.event === null ? {} : { event: source.event, state: await deps.watching(source) }),
-    routes: (await store.routes(source.id)).map(routeView),
+    // A line a pipeline no longer has is only kept for what was on it.
+    routes: (await store.routes(source.id))
+      .filter((one) => one.enabled || one.pipeline === null)
+      .map(routeView),
   })
   const how = (source: Source) =>
     source.auth === "bearer"
@@ -472,6 +484,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
       run: ({ id, name, ...change }) =>
         said(async () => {
           const { route, source } = await routeFor(id)
+          byHand(route)
           if (change.to !== undefined) await mayAim(source)
           const next = name?.trim() ?? route.name
           if (!nameRule.test(next)) throw new ActionError("not a push's name")
@@ -498,6 +511,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
       run: ({ id }) =>
         said(async () => {
           const { route, source } = await routeFor(id)
+          byHand(route)
           await store.removeRoute(route.id)
           return { source: await sourceView(source) }
         }),
@@ -513,6 +527,11 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
       run: ({ id, anyway }) =>
         said(async () => {
           const source = await sourceFor(id)
+          if ((await store.routes(source.id)).some((one) => one.pipeline !== null && one.enabled))
+            throw new ActionError(
+              `a pipeline starts from ${source.name}: take it out there first`,
+              409,
+            )
           const jobs = (await deps.bound()).get(source.id) ?? []
           if (jobs.length > 0 && String(anyway) !== "true")
             throw new ActionError(

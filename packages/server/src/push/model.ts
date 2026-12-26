@@ -36,6 +36,22 @@ export type PushTarget =
   | { readonly kind: "project"; readonly id: string; readonly name: string }
   /** A job, by its id: each message is a run of it, with the items whole as its input. */
   | { readonly kind: "job"; readonly id: string; readonly name: string }
+  // A pipeline's lines alone (jobs/pipeline.ts):
+  /** A part that is a job: a run of it for each item, whose answer goes on from `node`. */
+  | {
+      readonly kind: "script" | "pipeline"
+      readonly id: string
+      readonly name: string
+      readonly node: string
+      readonly at_once: number
+    }
+  /** A part that only passes things on: a merge, a decision, a webhook they came by, the output. */
+  | { readonly kind: "pipe"; readonly id: string; readonly name: string; readonly node: string }
+  | { readonly kind: "webhook"; readonly id: string; readonly name: string }
+
+/** Whether it takes an item whole, with its data: it is throne's own, and nobody reads it there. */
+export const takesWhole = (target: PushTarget | null): boolean =>
+  target !== null && ["job", "script", "pipeline", "pipe", "webhook"].includes(target.kind)
 
 /** All of a route's conditions must hold. */
 export interface Condition {
@@ -92,6 +108,12 @@ export interface Route {
   readonly held_to: number | null
   /** Why throne turned it off or holds it, such as an agent that is gone. */
   readonly problem: string | null
+  /** A pipeline's line: the pipeline's job, the part it comes from (null for a webhook outside it), what it takes of a decision. */
+  readonly pipeline: string | null
+  readonly from_node: string | null
+  readonly port: string | null
+  /** Held since then: what comes waits. */
+  readonly paused_at: number | null
 }
 
 /** One thing that came in. */
@@ -108,6 +130,8 @@ export interface PushItem {
   /** What the source knows of it, for conditions and decisions: `{"vip": true}`. */
   readonly facts?: Record<string, unknown> | undefined
   readonly headers?: Headers | undefined
+  /** In a pipeline, what the part before gave, just as it gave it: the next script's input. */
+  readonly value?: unknown
 }
 
 /** What of an item a delivery keeps until it is delivered. */
@@ -129,11 +153,14 @@ export interface Payload {
   readonly excluded?: true
   /** Those its route's rules look at. */
   readonly headers?: Readonly<Record<string, string>>
+  readonly value?: unknown
 }
 
 export type DeliveryState =
   | "deciding"
   | "waiting"
+  /** A pipeline's: its script has it now. */
+  | "running"
   | "digest"
   | "delivered"
   | "logged"

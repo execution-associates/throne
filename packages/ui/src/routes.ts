@@ -76,6 +76,8 @@ export const AppRoute = Route.union({
   OldPlanClients: Route.make("/plan/clients"),
   Jobs: Route.make("/jobs"),
   JobsRuns: Route.make("/runs"),
+  JobsPipelines: Route.make("/pipelines"),
+  JobsServices: Route.make("/services"),
   /** The old Triggers tab, kept so its links still parse: it opens Jobs. */
   JobsTriggers: Route.make("/triggers"),
   /** Everything that comes in, where it goes, and its log. */
@@ -142,10 +144,16 @@ export const taskRoute = (id: string): AppRoute => AppRoute.PlanTask({ params: {
 export const docRoute = (id: string): AppRoute => AppRoute.Doc({ params: { id } })
 export const agentsRoute: AppRoute = AppRoute.Agents()
 
-/** Jobs' tabs: every job as a card, every run, and what comes in from outside or from jobs. */
-export type JobsTab = "jobs" | "runs" | "webhooks"
+/** Jobs' tabs: pipelines, scripts ("jobs") and services as cards, every run, and what comes in from outside or from jobs. */
+export type JobsTab = "pipelines" | "jobs" | "services" | "runs" | "webhooks"
 export const jobsRoute = (tab: JobsTab = "jobs"): AppRoute =>
-  tab === "runs" ? AppRoute.JobsRuns() : tab === "webhooks" ? AppRoute.Webhooks() : AppRoute.Jobs()
+  ({
+    pipelines: AppRoute.JobsPipelines,
+    jobs: AppRoute.Jobs,
+    services: AppRoute.JobsServices,
+    runs: AppRoute.JobsRuns,
+    webhooks: AppRoute.Webhooks,
+  })[tab]()
 /** One webhook, with its log. */
 export const webhookRoute = (id: string): AppRoute => AppRoute.Webhook({ params: { id } })
 /** A job's page, at one of its tabs (Overview by default). */
@@ -253,7 +261,7 @@ export type Place =
   | { readonly kind: "task"; readonly id: string }
   | { readonly kind: "docs" }
   | { readonly kind: "doc"; readonly id: string }
-  | { readonly kind: "jobs"; readonly tab: "jobs" | "runs" }
+  | { readonly kind: "jobs"; readonly tab: Exclude<JobsTab, "webhooks"> }
   /** `at`: the webhook open, or none. */
   | { readonly kind: "webhooks"; readonly at: string | null }
   | { readonly kind: "job"; readonly name: string; readonly tab: JobTab }
@@ -306,6 +314,10 @@ export const placeOf = (route: AppRoute): Place => {
       return { kind: "jobs", tab: "jobs" }
     case "JobsRuns":
       return { kind: "jobs", tab: "runs" }
+    case "JobsPipelines":
+      return { kind: "jobs", tab: "pipelines" }
+    case "JobsServices":
+      return { kind: "jobs", tab: "services" }
     case "JobsTriggers":
       return { kind: "jobs", tab: "jobs" }
     case "JobNew":

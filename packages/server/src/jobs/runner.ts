@@ -13,6 +13,7 @@
 // (firePart), as the same workflow and the same recorded steps as
 // `ctx.botJob()`, so either picks up a run the other began.
 import type { Questions } from "../decisions/model.ts"
+import type { Pipelines } from "./pipeline.ts"
 import type { PushItem } from "../push/model.ts"
 import { createHash, randomBytes } from "node:crypto"
 import { rmSync } from "node:fs"
@@ -59,6 +60,8 @@ export interface RunnerDeps {
   readonly sendToBot: (bot: string, text: string, clientId: string) => Promise<unknown>
   /** Takes an item for a webhook, by its id (or, from a script built before bindings, its name). */
   readonly push?: (source: string, item: PushItem) => Promise<unknown>
+  /** What pipelines take of a script or a service (pipeline.ts). */
+  readonly pipelines?: () => Pick<Pipelines, "begin" | "cancel" | "emit" | "touched" | "poke">
   /** Asks a decision model (decisions/). */
   readonly decide?: (input: {
     state: unknown
@@ -289,6 +292,10 @@ export class JobRunner implements JobWorkService {
     if (job.spec.service) {
       throw new JobError(`${job.name} is a service: restart_service starts it again`, 409)
     }
+    if (job.spec.pipeline) {
+      if (!this.deps.pipelines) throw new JobError("pipelines are not running yet", 503)
+      return this.deps.pipelines().begin(job, { ...how, input: how.input ?? null })
+    }
     const settings = job.spec.settings ?? {}
     // A start with its own id (a schedule's firing, an event's, a child) is
     // the same run however often it is asked for.
@@ -358,6 +365,12 @@ export class JobRunner implements JobWorkService {
     const job = await this.deps.store.must(run.job_id)
     if (run.trigger_kind === "service" || job.spec.service) {
       throw new JobError(`${job.name} is a service: restart_service starts it again`, 409)
+    }
+    if (job.spec.pipeline) {
+      throw new JobError(
+        `${job.name} is a pipeline: run again the script that failed, and what it answers goes on from there`,
+        409,
+      )
     }
     const input = await this.deps.store.runInput(runId)
     const id = `run_${randomBytes(10).toString("hex")}`
@@ -433,6 +446,13 @@ export class JobRunner implements JobWorkService {
     }
     if (run.trigger_kind === "service") {
       throw new JobError(`${run.job} is a service: turn it off to stop it`, 409)
+    }
+    if ((await this.deps.store.get(run.job_id))?.spec.pipeline) {
+      await this.deps.pipelines?.().cancel(runId, why)
+      const ended = (await this.deps.store.run(runId))!
+      await this.deps.ended?.(ended).catch(() => undefined)
+      if (ended.parent_id !== null) await this.control?.wake(ended.parent_id).catch(() => undefined)
+      return ended
     }
     // Marked before the kill: a part about to spawn looks again after it
     // records its group (runPart), so one of the two always sees the other.
@@ -534,6 +554,8 @@ export class JobRunner implements JobWorkService {
       const ended = await this.deps.store.run(run)
       if (!ended) return { parent: null }
       await this.deps.ended?.(ended)
+      if (ended.trigger_kind === "pipeline" || ended.trigger_kind === "retry")
+        this.deps.pipelines?.().poke()
       return { parent: ended.parent_id, ...(retryIn === undefined ? {} : { retryIn }) }
     } catch (failure) {
       this.deps.log?.(`jobs: run ${run} did not end cleanly: ${failure}`)
@@ -1089,6 +1111,44 @@ export class JobRunner implements JobWorkService {
         // Not only for one just started: throne may have stopped right after it was.
         if (kept?.status !== "waiting") await started(1, "child", "waiting")
         return { suspend: true }
+      }
+      case "start": {
+        // One start a call, however often a script that was cut off asks for it.
+        const made = await this.startRun(String(body.job), {
+          trigger_kind: "job",
+          input: body.input ?? null,
+          id: `${run}.s${sha(key).slice(0, 20)}`,
+        })
+        return { run: made.id }
+      }
+      case "ended": {
+        const of = String(body.of)
+        const found = await store.run(of)
+        // Only what this run started.
+        if (!found || !of.startsWith(`${run}.s`)) throw new JobError(`no run ${of}`, 404)
+        if (found.ended_at === null || found.retry_at !== null) return { status: "going" }
+        return {
+          run: of,
+          status: found.status,
+          output: await store.runOutput(of),
+          ...(found.error === null ? {} : { error: found.error }),
+        }
+      }
+      case "emit": {
+        const going = await store.run(run)
+        if (!going || !this.deps.pipelines) throw new JobError("pipelines are not running yet", 503)
+        await this.deps
+          .pipelines()
+          .emit(going.job_id, redactJson(body.item, part.values), `${run} ${key}`)
+        return {}
+      }
+      case "touch": {
+        const going = await store.run(run)
+        if (going && Array.isArray(body.used))
+          await this.deps
+            .pipelines?.()
+            .touched(going.job_id, redactJson(body.used, part.values) as never)
+        return {}
       }
       case "bot": {
         const bot = String(body.bot)

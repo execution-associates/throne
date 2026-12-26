@@ -25,6 +25,7 @@ import {
   type StepRow,
 } from "./client.ts"
 import { highlightLog } from "./logHighlight.ts"
+import { PipelineView } from "./PipelineView.ts"
 import { bodyClass, pageClass, pretty, Problem, RunLine, RunState } from "./parts.ts"
 import {
   inputOf,
@@ -280,86 +281,91 @@ export const RunPage = Html.component({
     const span = Math.max(1, (run.ended_at ?? now) - start)
 
     const timeline = () =>
-      steps.length === 0
-        ? h.p
-            .class("text-13 text-muted")
-            .children(ended ? "It ran no steps." : "Its script is starting…")
-        : h.div.class("run-timeline flex flex-col").children(
-            steps.map((one) => {
-              const last = one.last
-              // A retry from a step keeps the steps before it as they ran before.
-              const kept = one.tries[0]!.started_at < start
-              return h.button
-                .key(one.key)
-                .class(
-                  cx(
-                    "run-step grid min-h-row grid-cols-2 items-center gap-3 rounded-control px-2 text-left max-md:grid-cols-1",
-                    one.key === model.step ? "bg-here" : "hover:bg-hover",
-                  ),
-                )
-                .attr("type", "button")
-                .attr("aria-pressed", one.key === model.step ? "true" : "false")
-                .attr("data-status", last.status)
-                .on("click", RunPageMessage.Picked({ step: one.key }))
-                .children(
-                  h.span
-                    .class("flex min-w-0 items-center gap-2")
-                    .children(
-                      Mark(h, markOfStatus(last.status), false),
-                      h.span
-                        .class("truncate-1 text-13 text-strong")
-                        .attr("title", one.key)
-                        .children(label(one.key)),
-                      kindWord(last.kind) !== "" && Tag(h, kindWord(last.kind)),
-                      one.tries.length > 1 &&
-                        h.span
-                          .class("flex-none text-11 text-muted")
-                          .children(`${one.tries.length} tries`),
-                      kept && h.span.class("flex-none text-11 text-muted").children("kept"),
-                      h.span
-                        .class("ml-auto flex-none font-mono text-11 tabular text-muted")
-                        .children(
-                          last.status === "waiting" && last.wake_at !== null
-                            ? `until ${when(now, last.wake_at)}`
-                            : tookOf(one.tries[0]!.started_at, last.ended_at, now),
-                        ),
+      detail.path !== undefined
+        ? PipelineView(h, {
+            key: `path:${id}`,
+            props: { name: run.job, now, path: detail.path, revision: run.revision },
+          })
+        : steps.length === 0
+          ? h.p
+              .class("text-13 text-muted")
+              .children(ended ? "It ran no steps." : "Its script is starting…")
+          : h.div.class("run-timeline flex flex-col").children(
+              steps.map((one) => {
+                const last = one.last
+                // A retry from a step keeps the steps before it as they ran before.
+                const kept = one.tries[0]!.started_at < start
+                return h.button
+                  .key(one.key)
+                  .class(
+                    cx(
+                      "run-step grid min-h-row grid-cols-2 items-center gap-3 rounded-control px-2 text-left max-md:grid-cols-1",
+                      one.key === model.step ? "bg-here" : "hover:bg-hover",
                     ),
-                  kept
-                    ? h.span
-                        .class("truncate-1 text-11 text-muted max-md:hidden")
-                        .children("from the run this one retried")
-                    : h.span
-                        .class(
-                          "relative block h-2 min-w-0 overflow-hidden rounded-none bg-line max-md:hidden",
-                        )
-                        .attr("aria-hidden", "true")
-                        .children(
-                          one.tries.map((attempt) => {
-                            const left = Math.min(
-                              99.4,
-                              Math.max(0, ((attempt.started_at - start) / span) * 100),
-                            )
-                            const width = Math.min(
-                              100 - left,
-                              Math.max(
-                                0.6,
-                                (((attempt.ended_at ?? now) - attempt.started_at) / span) * 100,
-                              ),
-                            )
-                            return h.span
-                              .key(String(attempt.attempt))
-                              .class(
-                                cx(
-                                  "absolute inset-y-0 block rounded-none",
-                                  barTone(attempt.status),
+                  )
+                  .attr("type", "button")
+                  .attr("aria-pressed", one.key === model.step ? "true" : "false")
+                  .attr("data-status", last.status)
+                  .on("click", RunPageMessage.Picked({ step: one.key }))
+                  .children(
+                    h.span
+                      .class("flex min-w-0 items-center gap-2")
+                      .children(
+                        Mark(h, markOfStatus(last.status), false),
+                        h.span
+                          .class("truncate-1 text-13 text-strong")
+                          .attr("title", one.key)
+                          .children(label(one.key)),
+                        kindWord(last.kind) !== "" && Tag(h, kindWord(last.kind)),
+                        one.tries.length > 1 &&
+                          h.span
+                            .class("flex-none text-11 text-muted")
+                            .children(`${one.tries.length} tries`),
+                        kept && h.span.class("flex-none text-11 text-muted").children("kept"),
+                        h.span
+                          .class("ml-auto flex-none font-mono text-11 tabular text-muted")
+                          .children(
+                            last.status === "waiting" && last.wake_at !== null
+                              ? `until ${when(now, last.wake_at)}`
+                              : tookOf(one.tries[0]!.started_at, last.ended_at, now),
+                          ),
+                      ),
+                    kept
+                      ? h.span
+                          .class("truncate-1 text-11 text-muted max-md:hidden")
+                          .children("from the run this one retried")
+                      : h.span
+                          .class(
+                            "relative block h-2 min-w-0 overflow-hidden rounded-none bg-line max-md:hidden",
+                          )
+                          .attr("aria-hidden", "true")
+                          .children(
+                            one.tries.map((attempt) => {
+                              const left = Math.min(
+                                99.4,
+                                Math.max(0, ((attempt.started_at - start) / span) * 100),
+                              )
+                              const width = Math.min(
+                                100 - left,
+                                Math.max(
+                                  0.6,
+                                  (((attempt.ended_at ?? now) - attempt.started_at) / span) * 100,
                                 ),
                               )
-                              .style({ left: `${left}%`, width: `${width}%` })
-                          }),
-                        ),
-                )
-            }),
-          )
+                              return h.span
+                                .key(String(attempt.attempt))
+                                .class(
+                                  cx(
+                                    "absolute inset-y-0 block rounded-none",
+                                    barTone(attempt.status),
+                                  ),
+                                )
+                                .style({ left: `${left}%`, width: `${width}%` })
+                            }),
+                          ),
+                  )
+              }),
+            )
 
     const stepPane = () => {
       if (chosen === null) return false
@@ -526,8 +532,11 @@ export const RunPage = Html.component({
         Panel(
           h,
           {
-            title: "Timeline",
-            description: `${took(span)} · ${steps.length} step${steps.length === 1 ? "" : "s"}`,
+            title: detail.path === undefined ? "Timeline" : "Its way through",
+            description:
+              detail.path === undefined
+                ? `${took(span)} · ${steps.length} step${steps.length === 1 ? "" : "s"}`
+                : took(span),
             hook: "run-timeline-panel",
           },
           timeline(),

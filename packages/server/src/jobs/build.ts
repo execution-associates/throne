@@ -19,6 +19,8 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import sdkModule from "./sdk/jobs.ts" with { type: "text" }
 import { filesOf, importNames, type JobSpec } from "./spec.ts"
+import { badGraph } from "./graph.ts"
+import type { Graph } from "./sdk/jobs.ts"
 import { builtMark, sdkFolder, sdkNames, sdkPackage, starterFile } from "./former-name.ts"
 
 /** Bun imports the SDK's source as its text (with { type: "text" }). */
@@ -32,6 +34,8 @@ export interface Build {
   readonly lock?: string
   /** Each package as installed. */
   readonly resolved?: Readonly<Record<string, string>>
+  /** A pipeline's: what its main.ts wires (graph.ts). */
+  readonly graph?: Graph
 }
 
 /** Bun, to run a script or install its packages: throne's own binary as bun when compiled. */
@@ -88,6 +92,32 @@ export function refreshSdk(dir: string): void {
   }
 }
 
+/**
+ * A pipeline's graph: its main.ts run once, which only wires. It gets no
+ * secret and no token, and nothing of throne's to call.
+ */
+async function graphOf(dir: string): Promise<{ graph: Graph } | { error: string }> {
+  const runner = bun()
+  const file = join(dir, ".graph.json")
+  const proc = Bun.spawn([...runner.command, starterFile], {
+    cwd: dir,
+    stdout: "ignore",
+    stderr: "pipe",
+    timeout: 20_000,
+    env: {
+      HOME: homedir(),
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      THRONE_GRAPH_FILE: file,
+      ...runner.env,
+    },
+  })
+  const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
+  if (code !== 0) return { error: `its wiring: ${err.trim().slice(-4000) || `exited ${code}`}` }
+  const graph = JSON.parse(readFileSync(file, "utf8")) as Graph
+  const bad = badGraph(graph)
+  return bad === undefined ? { graph } : { error: `its wiring: ${bad}` }
+}
+
 /** What its files import that is not there, by bundling them without running anything. */
 async function unresolved(dir: string, timeoutMs: number): Promise<string | undefined> {
   const runner = bun()
@@ -136,9 +166,11 @@ export async function buildRevision(
   )
   writeFileSync(
     join(dir, starterFile),
-    spec.service
-      ? `import * as main from "./main.ts"\nimport { __serve } from "${sdkPackage}/jobs"\nawait __serve(main.default)\n`
-      : `import definition from "./main.ts"\nimport { __start } from "${sdkPackage}/jobs"\nawait __start(definition)\n`,
+    spec.pipeline
+      ? `import definition from "./main.ts"\nimport { __graph } from "${sdkPackage}/jobs"\nawait __graph(definition)\n`
+      : spec.service
+        ? `import * as main from "./main.ts"\nimport { __serve } from "${sdkPackage}/jobs"\nawait __serve(main.default)\n`
+        : `import definition from "./main.ts"\nimport { __start } from "${sdkPackage}/jobs"\nawait __start(definition)\n`,
   )
   const dependencies = dependenciesOf(spec, lock)
   writeFileSync(
@@ -221,6 +253,8 @@ export async function buildRevision(
       resolved[name] = String(meta.version)
     } catch {}
   }
+  const wired = spec.pipeline ? await graphOf(dir) : undefined
+  if (wired && "error" in wired) return { ok: false, at, error: wired.error }
   writeFileSync(join(dir, builtMark), written)
-  return { ok: true, at, lock: written, resolved }
+  return { ok: true, at, lock: written, resolved, ...wired }
 }
