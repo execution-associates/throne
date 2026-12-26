@@ -710,7 +710,9 @@ export class PushStore {
   retry(route: string, id: number): Promise<boolean> {
     return this.db.tx(async () => {
       const row = await this.db.get<{ journey: string | null }>(
-        `UPDATE push_deliveries SET state='waiting',attempts=0,due=?,waiting_since=?,error=NULL,settled=NULL,batch=NULL,run=NULL
+        `UPDATE push_deliveries SET state='waiting',attempts=0,due=?,waiting_since=?,error=NULL,settled=NULL,run=NULL,
+             -- What a coordinator may have after all is looked for there first.
+             batch=CASE WHEN receipt IS NULL THEN NULL ELSE batch END
            WHERE id=? AND route=? AND state='failed' AND payload IS NOT NULL RETURNING journey`,
         this.now(),
         this.now(),

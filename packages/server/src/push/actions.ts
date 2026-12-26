@@ -640,7 +640,7 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "list_push_deliveries",
       description:
-        "How a route's last items went: waiting, digest, delivered, logged, shadow or failed, with why, and each one's log entry. received: true looks in Duet's or the project's own session for each delivered one, and answers received true or false with that session.",
+        "How a route's last items went: waiting, digest, delivered, logged, shadow or failed, with why, and each one's log entry. received: true looks in Duet's or the project's own session for each delivered one, and answers received true or false (null when it could not look) with that session.",
       method: "GET",
       path: "pushes/routes/:id/deliveries",
       strict: true,
@@ -655,11 +655,11 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
           const n = Number(limit ?? 20)
           const deliveries = await store.deliveries(route.id, Number.isInteger(n) ? n : 20)
           // Several items go as one message: each is looked for once.
-          const there = new Map<string, boolean>()
+          const there = new Map<string, boolean | null>()
           if (String(received) === "true" && deps.received)
             for (const { receipt, state } of deliveries)
               if (receipt && state === "delivered" && !there.has(receipt.event))
-                there.set(receipt.event, await deps.received(receipt))
+                there.set(receipt.event, await deps.received(receipt).catch(() => null))
           return {
             deliveries: deliveries.map((one) => ({
               ...(one.receipt && there.has(one.receipt.event)

@@ -218,15 +218,6 @@ export class Pipelines {
     return this.rows("p.graph @> ?::jsonb", JSON.stringify({ nodes: [{ ref: jobId }] }))
   }
 
-  /** Every pipeline's job. */
-  async ids(): Promise<ReadonlySet<string>> {
-    return new Set(
-      (await this.db.all<{ job_id: string }>("SELECT job_id FROM pipelines")).map(
-        (one) => one.job_id,
-      ),
-    )
-  }
-
   /** Finds each part of a graph; throws, saying which is not there. */
   async place(job: Pick<Job, "id" | "name">, graph: Graph): Promise<Wiring> {
     const nodes: Placed[] = []

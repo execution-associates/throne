@@ -942,6 +942,12 @@ export class JobStore {
     return done.changes > 0
   }
 
+  /** The jobs that are pipelines. */
+  async pipelineIds(): Promise<ReadonlySet<string>> {
+    const rows = await this.db.all<{ job_id: string }>("SELECT job_id FROM pipelines")
+    return new Set(rows.map((one) => one.job_id))
+  }
+
   /** Runs going, or stopped waiting on someone: the rail's RUNNING. */
   live(): Promise<ReadonlyArray<RunSummary>> {
     return this.db

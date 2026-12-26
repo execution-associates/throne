@@ -592,8 +592,8 @@ export function jobActions(deps: {
       run: async ({ live, job, status, since, limit }) => {
         // An item on its way through a pipeline may wait hours for a digest: its scripts are what runs.
         if (flag(live)) {
-          const flowing = await pipelines?.ids()
-          return { runs: (await store.live()).filter((one) => !flowing?.has(one.job_id)) }
+          const flowing = await store.pipelineIds()
+          return { runs: (await store.live()).filter((one) => !flowing.has(one.job_id)) }
         }
         const filter: Parameters<JobStore["runs"]>[0] = {
           ...(job === undefined ? {} : { job }),

@@ -111,6 +111,8 @@ export interface Posting {
   readonly event: string
   /** Told the session just before it is posted to. */
   readonly to: (session: string) => Promise<void>
+  /** Told that the session would not have it: it is not there. */
+  readonly refused: () => void
 }
 
 /** No live coordinator, or the sessions API is away: worth trying again later. */
@@ -178,7 +180,7 @@ export function claudeSessions(deps: SessionsDeps) {
     posting?: Posting,
   ) => {
     await posting?.to(session)
-    return call(`/v1/sessions/${encodeURIComponent(session)}/events`, {
+    const answer = await call(`/v1/sessions/${encodeURIComponent(session)}/events`, {
       method: "POST",
       body: JSON.stringify({
         events: [
@@ -193,6 +195,8 @@ export function claudeSessions(deps: SessionsDeps) {
         ],
       }),
     })
+    if (answer.status >= 400 && answer.status < 500 && answer.status !== 408) posting?.refused()
+    return answer
   }
 
   /** Whether a session has an event: it answers for what comes after one only when it has that one. */
@@ -202,8 +206,13 @@ export function claudeSessions(deps: SessionsDeps) {
     )
     if (answer.ok) return true
     const text = await answer.text().catch(() => "")
+    // Not in it, or it is no more: a session that has only been archived still answers.
     if (answer.status === 400 && /invalid after_id/i.test(text)) return false
-    throw new DuetAway(`looking in ${session} for what was sent failed: HTTP ${answer.status}`, 502)
+    if (answer.status === 404 || answer.status === 410) return false
+    const why = `looking in ${session} for what was sent failed: HTTP ${answer.status}`
+    // Its trouble passes; what it does not understand does not, and is counted.
+    if (answer.status === 429 || answer.status >= 500) throw new DuetAway(why, 502)
+    throw new ActionError(why, 502)
   }
 
   /** The sessions API refusing a session that is no longer active (409, or 400 session_inactive). */

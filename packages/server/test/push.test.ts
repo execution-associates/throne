@@ -30,6 +30,9 @@ let delivery: PushDelivery
 /** What a coordinator has, by the event's id; `losing` keeps its answer. */
 let has: Map<string, string>
 let losing: boolean
+/** The session will not have it; or cannot be looked in. */
+let refusing: boolean
+let looking: Error | undefined
 let bound: Record<string, Array<{ id: string; name: string }>>
 let jobHooks: JobHook[]
 const agent = {
@@ -66,6 +69,8 @@ beforeEach(async () => {
   starting = () => Promise.resolve()
   has = new Map()
   losing = false
+  refusing = false
+  looking = undefined
   bound = {}
   jobHooks = []
   const deliver = (to: string, text: string, id?: string) => {
@@ -77,13 +82,20 @@ beforeEach(async () => {
     store,
     {
       bot: (id, event) => deliver(id, event.content, event.id),
-      duet: async (channel, text, { event, to }) => {
-        if (fail === undefined) await to("session_1")
+      duet: async (channel, text, { event, to, refused }) => {
+        if (fail === undefined || refusing) await to("session_1")
+        if (refusing) {
+          refused()
+          throw new Error("HTTP 404")
+        }
         await deliver(channel, text)
         has.set(event, text)
         if (losing) throw new Error("no answer: it may have the message")
       },
-      received: async ({ session, event }) => session === "session_1" && has.has(event),
+      received: async ({ session, event }) => {
+        if (looking) throw looking
+        return session === "session_1" && has.has(event)
+      },
       project: (id, text) => deliver(id, text),
       job: (_id, run, { items }) => {
         runs.push({ run, items })
@@ -1702,4 +1714,45 @@ test("a message whose answer never came is looked for, and not sent again; one t
   await delivery.tick()
   expect(sent.filter((one) => one.text.includes("plover"))).toHaveLength(2)
   expect(has.size).toBe(1)
+})
+
+test("sent again by hand, what had arrived after all is not; a session that will not have it, or cannot be looked in, holds nothing up", async () => {
+  const made = await make({ to: { duet: "Claude" }, name: "Again" })
+  const source = (await store.source("Again"))!
+  await store.accept(source, { text: "heron" })
+  await store.accept(source, { text: "osprey" })
+  now += burstMs
+  losing = true
+  await delivery.tick()
+  expect(sent).toHaveLength(1)
+  // It cannot be looked for, and that is counted: given up in the end, not waited on for ever.
+  looking = new Error("HTTP 418")
+  for (let n = 0; n < 14; n++) {
+    now += 700_000
+    await delivery.tick()
+  }
+  const all = await store.deliveries(made.source.routes[0]!.id)
+  expect(all.map((one) => one.state)).toEqual(["failed", "failed"])
+  looking = undefined
+  losing = false
+  for (const one of all) await store.retry(made.source.routes[0]!.id, one.id)
+  await store.accept(source, { text: "plover" })
+  now += burstMs
+  await delivery.tick()
+  await delivery.tick()
+  expect(sent.map((one) => [...one.text.matchAll(/heron|osprey|plover/g)].join())).toEqual([
+    "heron,osprey",
+    "plover",
+  ])
+  // Refused, it is not there: with the next try it goes wherever that finds, with what came since.
+  refusing = true
+  await store.accept(source, { text: "curlew" })
+  now += burstMs
+  await delivery.tick()
+  refusing = false
+  await store.accept(source, { text: "dunlin" })
+  now += 60_000
+  await delivery.tick()
+  expect(sent.at(-1)!.text).toContain("curlew")
+  expect(sent.at(-1)!.text).toContain("dunlin")
 })

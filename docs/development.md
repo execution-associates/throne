@@ -840,7 +840,7 @@ export default pipeline(({ service, script, merge, every, duet }) => {
 - **Stuck.** `.expect({ within, every })` on a line files one alert in the Inbox when an item has not got through that line in time, or nothing has for so long, and takes it back once one does. Put `within` where every item passes, before a decision rather than after it.
 - **What a part reaches.** The SDK notes the host of each `fetch`, the file of each SQLite database and each program started with `Bun.spawn` (with the machine, for `ssh`), in `job_touches`, for 30 days since it was last seen. It never notes a path, an argument or what was sent. A shell line run with `$` and `node:child_process` are not seen.
 - **What is shown.** `get_pipeline` (`pipeline-view.ts`) answers the graph with counts and times, never an item's words, nor a decision's context. `get_run` on a pipeline's run has its `path`. The page (`packages/ui/src/jobs/PipelineView.ts`) lays it out in `pipeline-map.ts`, which adds nothing, and draws it in `pipeline-flow.ts`.
-- Going back to a throne from before pipelines: turn them off first. That throne sends what waits for Duet, a bot or a project, and leaves the rest where it is.
+- Going back to a throne from before pipelines: hold them, let what is being decided finish, then turn them off. That throne sends what waits for Duet, a bot or a project, and leaves the rest where it is.
 
 ## Scheduled commands
 
