@@ -230,9 +230,10 @@ export class JobStore {
    * it, and a change of status moves the one row that numbers MCP events
    * (schema.ts, mcp_emit): a burst of webhooks, or of a map's steps, writing
    * side by side would use up its transactions' retries and refuse or fail runs.
+   * Never from inside a transaction, nor from another turn: it would wait for itself.
    */
   private writing: Promise<unknown> = Promise.resolve()
-  private inTurn<T>(write: () => Promise<T>): Promise<T> {
+  inTurn<T>(write: () => Promise<T>): Promise<T> {
     const turn = this.writing.then(write, write)
     this.writing = turn.catch(() => undefined)
     return turn
@@ -850,6 +851,18 @@ export class JobStore {
       id,
     )
     return row ? runOf(row) : undefined
+  }
+
+  /** A run, or the last of those its job made of it when it failed. */
+  async lastRetry(id: string): Promise<RunSummary | undefined> {
+    for (let at = id; ;) {
+      const next = await this.db.get<{ id: string }>(
+        "SELECT id FROM job_runs WHERE forked_from=? AND trigger_kind='retry' ORDER BY n DESC LIMIT 1",
+        at,
+      )
+      if (!next) return this.run(at)
+      at = next.id
+    }
   }
 
   async runInput(id: string): Promise<unknown> {

@@ -88,9 +88,9 @@ export interface PipelineDeps {
 }
 
 const open = "('deciding','waiting','digest','running')"
-/** The journeys that `r` was gathered into. */
+/** The journeys that `r` was gathered into; not one that was cancelled, which the rest went on without. */
 const together = `FROM push_deliveries a JOIN push_deliveries b ON b.run=a.run AND b.id<a.id AND b.journey<>a.journey
-  JOIN job_runs o ON o.id=b.journey WHERE a.journey=r.id AND a.run IS NOT NULL`
+  JOIN job_runs o ON o.id=b.journey AND o.status<>'cancelled' WHERE a.journey=r.id AND a.run IS NOT NULL`
 const tries = 12
 const leaseMs = 60_000
 /** Items of one kind a script is given at once. */
@@ -171,6 +171,10 @@ export class Pipelines {
   }
   private now() {
     return this.deps.now?.() ?? Date.now()
+  }
+  /** A transaction that makes or changes runs, in turn with the runner's (store.ts, `inTurn`). */
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    return this.deps.jobs.inTurn(() => this.db.tx(work))
   }
 
   // ---- what is live ---------------------------------------------------------------
@@ -567,7 +571,7 @@ export class Pipelines {
         409,
       )
     const item = itemOf(value)
-    await this.db.tx(async () => {
+    await this.inTurn(async () => {
       for (const row of live)
         for (const node of row.graph.nodes)
           if (node.ref === jobId && node.kind === "service")
@@ -625,7 +629,7 @@ export class Pipelines {
     },
   ): Promise<RunSummary> {
     const id = how.id ?? `run_${randomBytes(10).toString("hex")}`
-    await this.db.tx(async () => {
+    await this.inTurn(async () => {
       if (await this.deps.jobs.run(id)) return
       const row = await this.row(job.id)
       if (!row.enabled) throw new JobError(`${job.name} is turned off`, 409)
@@ -651,8 +655,12 @@ export class Pipelines {
       journey,
     )
     await this.deps.jobs.markRun(journey, "cancelled", { error: why })
-    for (const run of new Set(rows.flatMap((one) => (one.run === null ? [] : [one.run]))))
+    for (const run of new Set(rows.flatMap((one) => (one.run === null ? [] : [one.run])))) {
+      // Others gathered with it are still at it.
+      if (await this.db.get("SELECT 1 FROM push_deliveries WHERE run=? AND state='running'", run))
+        continue
       await this.deps.cancel(run, why).catch(() => undefined)
+    }
   }
 
   /** Something happened in throne (clock.ts): the scripts that wait for it get it, once. */
@@ -663,7 +671,7 @@ export class Pipelines {
     readonly at: number
   }): Promise<void> {
     const clocks = await this.db.all<{ pipeline: string; node: string; config: EventConfig }>(
-      "SELECT c.pipeline,c.node,c.config FROM pipeline_clocks c JOIN jobs j ON j.id=c.pipeline WHERE c.config->>'event'=?",
+      "SELECT c.pipeline,c.node,c.config FROM pipeline_clocks c JOIN jobs j ON j.id=c.pipeline WHERE j.enabled AND c.config->>'event'=?",
       event.event,
     )
     for (const { pipeline, node, config } of clocks) {
@@ -792,7 +800,7 @@ export class Pipelines {
       `SELECT d.id,d.route,d.entry,d.payload,d.outcome,d.attempts,d.gather_key,d.journey,d.run,r.pipeline,r.target,
            r.gather IS NOT NULL AS gathers
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
-         WHERE r.pipeline IS NOT NULL AND ${which} ORDER BY d.id LIMIT 500`,
+         WHERE r.pipeline IS NOT NULL AND ${which} ORDER BY d.id LIMIT 5000`,
       ...params,
     )
   }
@@ -806,7 +814,7 @@ export class Pipelines {
     )
     for (const row of rows)
       try {
-        await this.db.tx(async () => {
+        await this.inTurn(async () => {
           if (!(await this.done([row]))) return
           await this.through(row)
         })
@@ -893,9 +901,13 @@ export class Pipelines {
   /** Gives waiting items to their scripts, as many at once as each line allows. */
   private async starts(): Promise<boolean> {
     const now = this.now()
+    // Of each line only the oldest: a long queue on one holds up no other.
     const rows = await this.moving(
-      `d.state='waiting' AND d.due<=? AND d.payload IS NOT NULL AND r.enabled=1 AND r.paused_at IS NULL
-         AND r.target->>'kind' IN ('script','pipeline')`,
+      `r.target->>'kind' IN ('script','pipeline') AND d.id IN (SELECT id FROM (
+         SELECT w.id,row_number() OVER (PARTITION BY w.route ORDER BY w.id) AS place
+           FROM push_deliveries w JOIN push_routes o ON o.id=w.route
+           WHERE o.pipeline IS NOT NULL AND o.enabled=1 AND o.paused_at IS NULL AND w.state='waiting' AND w.due<=? AND w.payload IS NOT NULL
+         ) oldest WHERE place<=${gatheredMost})`,
       now,
     )
     const busy = new Map(
@@ -907,7 +919,9 @@ export class Pipelines {
     )
     const groups = new Map<string, Moving[]>()
     for (const row of rows) {
-      const key = row.gather_key === null ? String(row.id) : `${row.route} ${row.gather_key}`
+      // A line that gathers no more gives them one by one.
+      const key =
+        !row.gathers || row.gather_key === null ? String(row.id) : `${row.route} ${row.gather_key}`
       const group = groups.get(key)
       if (group && group.length < gatheredMost) group.push(row)
       else if (!group) groups.set(key, [row])
@@ -977,7 +991,7 @@ export class Pipelines {
            AND d.state IN ('running','failed') RETURNING d.journey`,
     )
     const journeys = rows.flatMap((one) => (one.journey === null ? [] : [one.journey]))
-    if (journeys.length > 0) await reopen(this.db, journeys)
+    if (journeys.length > 0) await this.inTurn(() => reopen(this.db, journeys))
   }
 
   /** What scripts that ended answered goes on. */
@@ -995,7 +1009,8 @@ export class Pipelines {
       `SELECT DISTINCT ON (j.id) j.id AS run,j.status,j.error,j.output,j.ended_at,j.attempt,o.enabled,
            COALESCE((o.spec->'settings'->>'retries')::int,0) AS retries
          FROM push_deliveries d JOIN job_runs j ON j.id=d.run JOIN jobs o ON o.id=j.job_id
-         WHERE d.state='running' AND j.ended_at IS NOT NULL AND j.retry_at IS NULL LIMIT 100`,
+         WHERE d.state='running' AND j.ended_at IS NOT NULL AND j.retry_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM job_runs again WHERE again.forked_from=j.id AND again.trigger_kind='retry') LIMIT 100`,
     )
     let moved = false
     for (const one of ended) {
@@ -1003,9 +1018,9 @@ export class Pipelines {
       const mayRetry = one.status === "failed" && one.enabled && one.attempt <= one.retries
       if (mayRetry && Number(one.ended_at) > this.now() - 5000) continue
       moved = true
-      const rows = await this.moving("d.run=? AND d.state='running'", one.run)
+      const its = () => this.moving("d.run=? AND d.state='running'", one.run)
       if (one.status !== "succeeded") {
-        if (one.error?.startsWith(notStarted)) await this.failed(rows, one.error)
+        if (one.error?.startsWith(notStarted)) await this.failed(await its(), one.error)
         else
           await this.db.run(
             `UPDATE push_deliveries SET state='failed',error=?,settled=? WHERE run=? AND state='running'`,
@@ -1016,16 +1031,21 @@ export class Pipelines {
         continue
       }
       try {
-        await this.db.tx(async () => {
-          if (rows.length === 0 || !(await this.done(rows, "running"))) return
-          const first = rows[0]!
+        await this.inTurn(async () => {
+          const rows = await its()
+          if (rows.length === 0) return
+          await this.done(rows, "running")
+          // One kept from the models outside keeps all it was gathered with from them.
+          const kept = rows.find((row) => row.payload.excluded)
+          const first = kept ? { ...rows[0]!, entry: kept.entry } : rows[0]!
           const { node } = first.target as { node: string }
           const [live] = await this.rows("j.id=?", first.pipeline)
           for (const [at, value] of answersOf(one.output).entries()) {
             const item = itemOf(value)
             // What a clock's script found comes in here, each with an id of its own once.
             if (first.journey === null) {
-              if (live)
+              // What nothing takes on, as a decision's context, is only its run's answer.
+              if (live?.graph.edges.some((edge) => edge.from === node))
                 await this.enter(
                   live,
                   node,
@@ -1053,7 +1073,7 @@ export class Pipelines {
            (SELECT d.error FROM push_deliveries d WHERE d.journey=r.id AND d.state='failed' ORDER BY d.id LIMIT 1),
            (SELECT min(o.error) ${together})) AS error
          FROM job_runs r JOIN pipelines p ON p.job_id=r.job_id
-         WHERE r.ended_at IS NULL
+         WHERE r.status='running' AND r.ended_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM push_deliveries d WHERE d.journey=r.id AND d.state IN ${open})
            AND NOT EXISTS (SELECT 1 ${together} AND o.ended_at IS NULL) LIMIT 500`,
     )

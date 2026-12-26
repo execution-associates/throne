@@ -428,6 +428,14 @@ export class PushStore {
         now,
       )
       if (changes === 0) {
+        // Still found where it came from: remembered from now, or it would be new again in a while.
+        await this.db.run(
+          "UPDATE push_seen SET at=? WHERE source=? AND id=? AND at<?",
+          now,
+          source.id,
+          id,
+          now - 86_400_000,
+        )
         const had = await this.db.get<{ entry: number | null }>(
           "SELECT entry FROM push_seen WHERE source=? AND id=?",
           source.id,
@@ -729,8 +737,9 @@ export class PushStore {
       `UPDATE push_deliveries SET state='failed',payload=NULL,settled=?,error='too many were waiting'
          WHERE id IN (SELECT id FROM (SELECT id,row_number() OVER (PARTITION BY route ORDER BY id DESC) AS n
            FROM push_deliveries WHERE state IN ('waiting','digest')
-             AND route IN (SELECT id FROM push_routes WHERE paused_at IS NULL)) w WHERE n>?)`,
+             AND route IN (SELECT id FROM push_routes WHERE paused_at IS NULL AND COALESCE(resumed_at,0)<?)) w WHERE n>?)`,
       this.now(),
+      this.now() - waitMs,
       waitMost,
     )
     await this.db.run("DELETE FROM push_seen WHERE at<?", this.now() - seenMs)
@@ -738,13 +747,26 @@ export class PushStore {
   }
 }
 
-/** A pipeline's runs that ended go on: something of theirs is tried again. */
-export const reopen = (db: Db, journeys: ReadonlyArray<string>) =>
-  db.run(
-    `UPDATE job_runs SET status='running',ended_at=NULL,error=NULL
-       WHERE ended_at IS NOT NULL AND id IN (SELECT jsonb_array_elements_text(?::jsonb))`,
-    JSON.stringify(journeys),
-  )
+/**
+ * A pipeline's runs that ended go on: something of theirs is tried again. One
+ * that was a part of another pipeline has its item there go on as well.
+ */
+export async function reopen(db: Db, journeys: ReadonlyArray<string>): Promise<void> {
+  for (let ids = journeys; ids.length > 0;) {
+    const given = JSON.stringify(ids)
+    await db.run(
+      `UPDATE job_runs SET status='running',ended_at=NULL,error=NULL,output=NULLIF(output,'null'::jsonb)
+         WHERE ended_at IS NOT NULL AND id IN (SELECT jsonb_array_elements_text(?::jsonb))`,
+      given,
+    )
+    const outer = await db.all<{ journey: string | null }>(
+      `UPDATE push_deliveries SET state='running',settled=NULL,error=NULL
+         WHERE state='failed' AND run IN (SELECT jsonb_array_elements_text(?::jsonb)) RETURNING journey`,
+      given,
+    )
+    ids = outer.flatMap((one) => (one.journey === null ? [] : [one.journey]))
+  }
+}
 
 /** What an item is gathered by: its field's value, or null for one that has none. */
 function gatherKey(item: PushItem, by: string): string | null {

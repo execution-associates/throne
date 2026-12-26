@@ -71,9 +71,11 @@ function WireView({ data, markerEnd }: EdgeProps<WireEdge>) {
           ? { stroke: "var(--good)" }
           : wire.change === "removed"
             ? { stroke: "var(--coral)", strokeDasharray: "4 4" }
-            : wire.held
-              ? { stroke: "var(--warn)", strokeDasharray: "6 4" }
-              : {}),
+            : wire.tells
+              ? { strokeDasharray: "2 4" }
+              : wire.held
+                ? { stroke: "var(--warn)", strokeDasharray: "6 4" }
+                : {}),
       },
     }),
     wire.label !== "" &&

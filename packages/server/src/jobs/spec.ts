@@ -222,8 +222,7 @@ function checkPipeline(spec: JobSpec): void {
   if (!spec.pipeline) return
   if (spec.service !== undefined) throw new SpecError("a job is a service or a pipeline, not both")
   if (spec.bot !== undefined) throw new SpecError("a bot's job is no pipeline")
-  const { timeout_seconds: _, ...others } = spec.settings ?? {}
-  const given = Object.keys(others)
+  const given = Object.keys(spec.settings ?? {})
   if (given.length > 0)
     throw new SpecError(`a pipeline only wires its parts: it takes no ${given.join(", ")}`)
   // The drawing is the wiring: another beside it could say something else.

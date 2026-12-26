@@ -416,9 +416,15 @@ export class JobRunner implements JobWorkService {
   /** Stops each run gone past its job's timeout, as timed out. Never rejects. */
   async expire(now = Date.now()): Promise<void> {
     try {
+      // Many runs of one pipeline may be waiting: each revision is read once.
+      const limits = new Map<string, number | undefined>()
       for (const run of await this.deps.store.live()) {
-        const spec = await this.deps.store.specAt(run.job_id, run.revision)
-        const limit = spec.settings?.timeout_seconds
+        const key = `${run.job_id} ${run.revision}`
+        if (!limits.has(key)) {
+          const spec = await this.deps.store.specAt(run.job_id, run.revision)
+          limits.set(key, spec.settings?.timeout_seconds)
+        }
+        const limit = limits.get(key)
         if (limit !== undefined && now - run.started_at > limit * 1000) {
           await this.cancel(run.id, `timed out after ${limit} seconds`)
         }
@@ -1123,14 +1129,20 @@ export class JobRunner implements JobWorkService {
       }
       case "ended": {
         const of = String(body.of)
-        const found = await store.run(of)
         // Only what this run started.
-        if (!found || !of.startsWith(`${run}.s`)) throw new JobError(`no run ${of}`, 404)
+        if (!of.startsWith(`${run}.s`)) throw new JobError(`no run ${of}`, 404)
+        // As its last try went, when its job tries again.
+        const found = await store.lastRetry(of)
+        if (!found) throw new JobError(`no run ${of}`, 404)
         if (found.ended_at === null || found.retry_at !== null) return { status: "going" }
+        const retries = (await store.get(found.job_id))?.spec.settings?.retries ?? 0
+        // Its retry is planned just after it ends.
+        if (found.status === "failed" && found.attempt <= retries && now - found.ended_at < 5000)
+          return { status: "going" }
         return {
-          run: of,
+          run: found.id,
           status: found.status,
-          output: await store.runOutput(of),
+          output: await store.runOutput(found.id),
           ...(found.error === null ? {} : { error: found.error }),
         }
       }

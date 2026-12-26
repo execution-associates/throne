@@ -29,6 +29,8 @@ export interface Wire {
   readonly dim: boolean
   readonly held: boolean
   readonly busy: boolean
+  /** Not items: what a script knows, which a decision reads. */
+  readonly tells: boolean
   readonly change: "added" | "removed" | null
 }
 export interface Drawn {
@@ -282,10 +284,24 @@ export function drawn(
         : (before?.label ?? (took ? "" : lineLabel(line))),
       dim: (before?.dim ?? true) && picks && !lineLit(line),
       held: (before?.held ?? false) || (line.held ?? false),
+      tells: false,
       busy: (before?.busy ?? false) || (line.running ?? 0) > 0,
       change: changeOf(line.id, hasLine, had),
     })
   }
+  // What a decision's model is told comes from a script's last answer: no item passes there.
+  for (const part of places)
+    if (part.context && boxOf.has(`script:${part.context}`))
+      wires.set(`tells ${part.id}`, {
+        from: `script:${part.context}`,
+        to: part.id,
+        label: "",
+        tells: true,
+        dim: picks,
+        held: false,
+        busy: false,
+        change: null,
+      })
   return { boxes, wires: [...wires.values()] }
 }
 

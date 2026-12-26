@@ -342,6 +342,86 @@ describe("a pipeline", () => {
     ])
   })
 
+  test("a line that gathers no more gives on what it had gathered, each by itself", async () => {
+    const wired = (gathers: boolean) => (parts: PipelineParts) => {
+      const from = parts.service("collect")
+      const kept = gathers ? from.gather({ by: "facts.chat", quiet: "1s", most: "5s" }) : from
+      kept.to(parts.script("facts"))
+    }
+    await make(wired(true))
+    const id = await collect()
+    for (const text of ["one", "two", "three"])
+      await pipelines.emit(id, { text, facts: { chat: "a" } }, text)
+    await make(wired(false))
+    now += 1500
+    await pipelines.tick()
+    expect(starts.map((one) => (one.input as { text: string }).text).toSorted()).toEqual([
+      "one",
+      "three",
+      "two",
+    ])
+  })
+
+  test("a long queue on one line holds up no other", async () => {
+    await make(({ service, script }) => {
+      const from = service("collect")
+      from.where({ field: "facts.to", op: "is", value: "facts" }).to(script("facts"))
+      from.where({ field: "facts.to", op: "is", value: "keep" }).to(script("keep"))
+    })
+    const id = await collect()
+    for (let n = 0; n < 130; n++)
+      await pipelines.emit(id, { text: "x", facts: { to: "facts" } }, `x${n}`)
+    await pipelines.emit(id, { text: "last", facts: { to: "keep" } }, "last")
+    await pipelines.tick()
+    expect(starts.some((one) => (one.input as { text: string }).text === "last")).toBe(true)
+    expect(starts).toHaveLength(5)
+  }, 60_000)
+
+  test("one of a gathered burst cancelled, the others go on", async () => {
+    const job = await make(
+      ({ service, script }) =>
+        void service("collect")
+          .gather({ by: "facts.chat", quiet: "1s", most: "5s" })
+          .to(script("facts")),
+    )
+    const id = await collect()
+    await pipelines.emit(id, { text: "one", facts: { chat: "a" } }, "1")
+    await pipelines.emit(id, { text: "two", facts: { chat: "a" } }, "2")
+    now += 1500
+    await pipelines.tick()
+    const [second, first] = await jobs.runs({ job: job.id })
+    await pipelines.cancel(first!.id, "cancelled")
+    expect((await jobs.run(starts[0]!.id))!.ended_at).toBe(null)
+    await end(starts[0]!.id, null)
+    await pipelines.tick()
+    expect((await jobs.run(second!.id))!.status).toBe("succeeded")
+  })
+
+  test("off, it takes no events; found again after a month, an item is still not new", async () => {
+    const job = await make(
+      ({ event, script, duet }) =>
+        void event("ask_changed", {}, script("facts")).to(duet("Claude")),
+    )
+    const happen = (seq: number) =>
+      pipelines.happened({ seq, event: "ask_changed", fields: { kind: "raised" }, at: now })
+    await jobs.update(job.id, { enabled: false })
+    await pipelines.turned(job.id, false)
+    await happen(1)
+    await jobs.update(job.id, { enabled: true })
+    await pipelines.turned(job.id, true)
+    await pipelines.tick()
+    expect(starts).toHaveLength(0)
+    for (let day_ = 0; day_ < 40; day_ += 2) {
+      await happen(10 + day_)
+      await pipelines.tick()
+      await end(starts.at(-1)!.id, [{ id: "same", text: "again" }])
+      await pipelines.tick()
+      await push.prune()
+      now += 2 * day
+    }
+    expect(await jobs.runs({ job: job.id })).toHaveLength(1)
+  })
+
   test("a service no pipeline takes from is told so, so it keeps its place", async () => {
     await expect(pipelines.emit(await collect(), "one", "x")).rejects.toThrow(
       "no pipeline has this service",

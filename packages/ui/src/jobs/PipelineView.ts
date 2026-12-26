@@ -61,6 +61,7 @@ const PipelineMap = Mount.make(
           dim: Schema.Boolean,
           held: Schema.Boolean,
           busy: Schema.Boolean,
+          tells: Schema.Boolean,
           change: Change,
         }),
       ),
