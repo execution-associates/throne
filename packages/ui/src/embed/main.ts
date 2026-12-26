@@ -14,6 +14,7 @@ import { focusUnderOutsidePress } from "../ui/pressThrough.ts"
 import { Bridge, Expired } from "./bridge.ts"
 import { driver, reportPlace, viewTools } from "./drive.ts"
 import { greet } from "./host.ts"
+import { followLook, wear } from "./look.ts"
 import { followLinks, outside } from "./links.ts"
 import { followMedia } from "./media.ts"
 import { bridgedEventSource, bridgedFetch, bridgedWebSocket } from "./shims.ts"
@@ -32,19 +33,6 @@ const faces = [
   ["Italic", "italic", "400"],
   ["BoldItalic", "italic", "700"],
 ] as const
-
-/**
- * The interface's faces, asked for once the page is running: a stylesheet in its head
- * keeps the whole panel white until Google answers, however long that takes.
- */
-const webFonts =
-  "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,100..700;1,100..700&family=JetBrains+Mono:wght@100..800&family=Space+Grotesk:wght@300..700&family=Space+Mono:wght@400;700&display=swap"
-const askForFonts = () => {
-  const sheet = document.createElement("link")
-  sheet.rel = "stylesheet"
-  sheet.href = webFonts
-  document.head.append(sheet)
-}
 
 /** The terminal's face, each cut fetched when a terminal first asks for it (fonts.css's, elsewhere). */
 const followFonts = () => {
@@ -82,11 +70,11 @@ const start = async () => {
   const drive = driver(() =>
     bridge ? bridge.names() : Promise.reject(new Error("throne's page is not open yet")),
   )
-  askForFonts()
-  const opened = await greet({
-    tools: viewTools,
-    run: (name, args) => drive.run(name, args, idle),
-  })
+  followLook()
+  const opened = await greet(
+    { tools: viewTools, run: (name, args) => drive.run(name, args, idle) },
+    wear,
+  )
   if (!opened) {
     idle = "This page never got its ticket. Call open_throne again."
     return say("Ask Claude to open throne.")

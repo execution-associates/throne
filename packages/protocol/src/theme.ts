@@ -505,7 +505,119 @@ export const ocaiTheme: ThemeFile = {
 }
 
 /** Throne's two built-in themes as files, by id. */
-export const builtInThemeFiles: ReadonlyArray<ThemeFile> = [exampleTheme, ocaiTheme]
+/**
+ * Anthropocentric: throne as it looks inside Claude, plain and flat in claude.ai's own
+ * neutrals (measured there on 2026-12-26), with clay as its one accent. The panel in Claude
+ * always wears it (the UI's embed/look.ts); anywhere else it is a theme like another.
+ */
+const plainShape = {
+  controls: 8,
+  surfaces: 12,
+  chips: "rounded",
+  lines: 0.8,
+  shadow: "soft",
+  focusRing: 2,
+  density: "regular",
+} as const
+export const anthropocentricLight: ThemeFile = {
+  id: "anthropocentric",
+  name: "Anthropocentric",
+  scheme: "light",
+  ui: {
+    accent: "#b04a27",
+    panelBg: "#ffffff",
+    surface0: "#f9f9f9",
+    surface1: "#f3f3f3",
+    surfaceDim: "#f9f9f7",
+    overlay0: "#8a8a87",
+    overlay1: "#73736f",
+    text: "#151515",
+    subtext0: "#595956",
+    mauve: "#6b54a6",
+    green: "#437426",
+    yellow: "#805c1f",
+    red: "#a73d39",
+    blue: "#3266ad",
+    teal: "#437426",
+    peach: "#9a5433",
+    diffAdded: "#437426",
+    diffRemoved: "#a73d39",
+  },
+  ansi: {
+    black: "#151515",
+    red: "#a73d39",
+    green: "#437426",
+    yellow: "#805c1f",
+    blue: "#3266ad",
+    magenta: "#8a4a86",
+    cyan: "#1f6f78",
+    white: "#ececea",
+    brightBlack: "#6b6b68",
+    brightRed: "#c25450",
+    brightGreen: "#5a8f38",
+    brightYellow: "#9c742c",
+    brightBlue: "#4682d5",
+    brightMagenta: "#a5639f",
+    brightCyan: "#2f8a94",
+    brightWhite: "#f3f3f3",
+  },
+  terminal: { lineHeight: 1.3, cursorStyle: "bar", selection: "#dce7f5" },
+  shape: plainShape,
+  texture: "off",
+}
+export const anthropocentricDark: ThemeFile = {
+  id: "anthropocentric-dark",
+  name: "Anthropocentric",
+  scheme: "dark",
+  ui: {
+    accent: "#e08a68",
+    panelBg: "#191919",
+    surface0: "#262626",
+    surface1: "#303030",
+    surfaceDim: "#1f1f1f",
+    overlay0: "#7d7d7a",
+    overlay1: "#94948f",
+    text: "#f9f9f9",
+    subtext0: "#b4b4b0",
+    mauve: "#b5a4e3",
+    green: "#7ab948",
+    yellow: "#d1a041",
+    red: "#ee8884",
+    blue: "#80aadd",
+    teal: "#7ab948",
+    peach: "#e0a184",
+    diffAdded: "#7ab948",
+    diffRemoved: "#ee8884",
+  },
+  ansi: {
+    black: "#303030",
+    red: "#ee8884",
+    green: "#7ab948",
+    yellow: "#d1a041",
+    blue: "#80aadd",
+    magenta: "#cf94c9",
+    cyan: "#6fbcc4",
+    white: "#c2c2c2",
+    brightBlack: "#8a8a86",
+    brightRed: "#f5a5a1",
+    brightGreen: "#9bd06d",
+    brightYellow: "#e3ba66",
+    brightBlue: "#a3c3ea",
+    brightMagenta: "#e0b0db",
+    brightCyan: "#94d2d9",
+    brightWhite: "#f9f9f9",
+  },
+  terminal: { lineHeight: 1.3, cursorStyle: "bar", selection: "#253e5f" },
+  shape: plainShape,
+  texture: "off",
+}
+
+export const builtInThemeFiles: ReadonlyArray<ThemeFile> = [
+  exampleTheme,
+  ocaiTheme,
+  anthropocentricLight,
+  anthropocentricDark,
+]
 
 /** `a` moved toward `b` by `t` (0 to 1); `a` unchanged when either is not a #rrggbb hex. */
 export const mixHex = (a: string, b: string, t: number): string => {

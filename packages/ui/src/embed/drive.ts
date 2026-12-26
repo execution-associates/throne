@@ -163,6 +163,7 @@ export interface Names {
   readonly missing: ReadonlyArray<string>
 }
 const namesMs = 60_000
+const pictureMs = 15_000
 
 /** The tools, over a way to ask throne for every name it has. */
 export const driver = (askNames: () => Promise<Names>) => {
@@ -333,7 +334,14 @@ export const driver = (askNames: () => Promise<Names>) => {
       if (idle !== "") return refused(idle)
       if (name === "where_am_i") return told(summary())
       if (name === "screenshot") {
-        const taken = await picture()
+        // A browser all but stops a tab nobody looks at, and Claude's own wait would run out.
+        if (document.hidden)
+          return refused(
+            "The person's Claude tab is in the background, so its page is not being drawn. Ask them to bring it to the front, then try again.",
+          )
+        const taken = await Promise.race([picture(), pause(pictureMs).then(() => "late" as const)])
+        if (taken === "late")
+          return refused("The picture took too long to draw. look says what is on the page.")
         return taken === undefined
           ? refused("The panel is out of sight, so there is nothing to picture.")
           : {

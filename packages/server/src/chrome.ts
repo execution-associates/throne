@@ -9,6 +9,8 @@ import type { Db } from "@throne/chat-server/pg"
 const builtIn: Readonly<Record<string, string>> = {
   "execution-associates": "#15101d",
   ocai: "#edd0a1",
+  anthropocentric: "#ffffff",
+  "anthropocentric-dark": "#191919",
 }
 
 const hex = (value: unknown): string | undefined =>

@@ -1,3 +1,4 @@
+import { inClaude } from "../embed/marker.ts"
 import type { Html } from "@effect/ui/html"
 import { keyLabel } from "../domain/shortcuts.ts"
 import { ShortcutsRow } from "./ShortcutsRow.ts"
@@ -166,7 +167,7 @@ export const Themes = (h: Html.H<AppMessage>, model: AppModel) => {
         ],
         description:
           model.appearanceStored === "present"
-            ? `Click a theme to use it; right-click it to edit, duplicate or delete it. Throne's two are built in; your own are files in ${model.themesDir}, one JSON file each. A file added there shows up here.`
+            ? `Click a theme to use it; right-click it to edit, duplicate or delete it. Throne's own are built in; your own are files in ${model.themesDir}, one JSON file each. A file added there shows up here.`
             : "Not saved yet: the server cannot store the appearance, so it lasts until this page reloads.",
       },
       Form(h, pick("light"), pick("dark")),
@@ -364,8 +365,9 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel, open: string 
         section,
         row: "mode",
         open,
-        hint:
-          keyLabel("mode") === ""
+        hint: inClaude()
+          ? "Here throne wears Anthropocentric and follows Claude's light or dark. What you choose on this page is for throne everywhere else."
+          : keyLabel("mode") === ""
             ? "System follows this device's light or dark setting."
             : `System follows this device's light or dark setting. ${keyLabel("mode")} cycles.`,
       },
