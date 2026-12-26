@@ -110,7 +110,11 @@ const start = async () => {
     } catch (error) {
       // The bridge has already said that the page has ended.
       if (error instanceof Expired) return
-      say("Throne is not answering. Trying again…")
+      // A page that embeds this one may not let it call `throne_app`, which only Claude's words tell.
+      const why = error instanceof Error && error.message !== "" ? ` (${error.message})` : ""
+      say(
+        `Throne is not answering${why}. Trying again… If this is an artifact, it must declare both open_throne and throne_app.`,
+      )
       await new Promise((resolve) => setTimeout(resolve, 3000))
     }
   }
