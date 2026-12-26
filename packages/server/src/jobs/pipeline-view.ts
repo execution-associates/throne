@@ -7,7 +7,7 @@ import { action, type ThroneAction } from "../actions.ts"
 import type { Graph } from "./graph.ts"
 import { isJob } from "./graph.ts"
 import { lineId, type Pipelines, type Placed, type Wiring } from "./pipeline.ts"
-import type { JobStore } from "./store.ts"
+import type { JobStore, Trigger } from "./store.ts"
 import { JobError } from "./store.ts"
 
 const S = Schema
@@ -111,6 +111,14 @@ async function view(store: JobStore, pipelines: Pipelines, ref: string, revision
           ? { next_fire: number(clock.next_fire), last_fired: number(clock.last_fired) }
           : {}),
       }
+      if (node.kind === "started") {
+        const its = graph.nodes.find((one) => one.kind === "script" && one.name === node.name)
+        const triggers = await db.all<Pick<Trigger, "kind" | "config" | "auth">>(
+          "SELECT kind,config,auth FROM job_triggers WHERE job_id=? AND enabled ORDER BY created_at",
+          its?.ref ?? "",
+        )
+        return { ...base, starts: triggers }
+      }
       if (!isJob(node)) return { ...base, ...entered }
       const own = await store.get(node.ref!)
       const failed = await db.get<{ status: string; ended_at: number | null }>(
@@ -123,6 +131,7 @@ async function view(store: JobStore, pipelines: Pipelines, ref: string, revision
         // Renamed since: by the name it has now.
         job: own?.name ?? node.name,
         on: own?.enabled ?? false,
+        last_run: number(failed?.ended_at),
         state:
           node.kind === "service"
             ? own?.enabled

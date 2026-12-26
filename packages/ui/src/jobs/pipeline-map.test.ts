@@ -113,6 +113,31 @@ describe("a pipeline's map", () => {
     expect(gone.wires.find((one) => one.to === "script:shout")!.change).toBe("removed")
   })
 
+  test("a script that starts by itself says by what, and one wired to nothing is laid beside the rest", () => {
+    const view = drawn(
+      shown(
+        [
+          part("started:alert", { starts: [{ kind: "webhook", config: {} }] }),
+          part("script:alert", { on: true, came: 3, last_run: now }),
+          part("schedule:sweep", { name: "every 1h" }),
+          part("script:sweep", { on: true }),
+        ],
+        [
+          line("started:alert", "script:alert"),
+          line("script:alert", "duet:Claude"),
+          line("schedule:sweep", "script:sweep"),
+        ],
+      ),
+      { now, open: [] },
+    )
+    expect(at(view, "script:alert")).toMatchObject({ word: "Webhook", detail: "3 today" })
+    const spot = placed(view.boxes, view.wires, 1300)
+    const paths = view.boxes
+      .filter((one) => one.id !== "script:sweep")
+      .map((one) => spot.at.get(one.id)!.y)
+    expect(spot.at.get("script:sweep")!.y).toBeGreaterThan(Math.max(...paths))
+  })
+
   test("no wire runs through a box, across or down", () => {
     const extra = shown(
       [part("script:asks"), part("script:keep")],

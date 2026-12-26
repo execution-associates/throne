@@ -2,7 +2,8 @@
 // follow (packages/server/src/jobs/pipeline-view.ts); here it is only put in
 // columns, folded and worded. Nothing is added to it, so nothing here can say
 // something the pipeline does not do. All pure, and tested.
-import { ago, describeCron, elapsed } from "../domain/time.ts"
+import { ago, agoLong, describeCron, elapsed } from "../domain/time.ts"
+import { triggerLine } from "./spec.ts"
 import type { PathStep, PipelineLine, PipelinePart, PipelineShown } from "./client.ts"
 
 export type Tone = "good" | "warn" | "bad" | "quiet"
@@ -60,7 +61,7 @@ export const kindOfPart = (kind: string): string => kindWords[kind] ?? kind
 export const isEnd = (part: Pick<PipelinePart, "kind">): boolean =>
   ["duet", "bot", "project", "output"].includes(part.kind)
 const isClock = (part: Pick<PipelinePart, "kind">) =>
-  part.kind === "schedule" || part.kind === "event"
+  part.kind === "schedule" || part.kind === "event" || part.kind === "started"
 
 const eventWords: Record<string, string> = {
   agent_idle: "when an agent finishes",
@@ -68,12 +69,14 @@ const eventWords: Record<string, string> = {
   ask_changed: "when a question changes",
 }
 /** What starts a script, in words. */
-const clockWords = (part: PipelinePart): string =>
-  part.kind === "event"
-    ? (eventWords[part.name] ?? part.name)
-    : part.name.startsWith("every ")
-      ? part.name
-      : describeCron(part.name)
+export const clockWords = (part: PipelinePart): string =>
+  part.kind === "started"
+    ? (part.starts ?? []).map(triggerLine).join("; ") || "By hand"
+    : part.kind === "event"
+      ? (eventWords[part.name] ?? part.name)
+      : part.name.startsWith("every ")
+        ? part.name
+        : describeCron(part.name)
 const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1)
 
 const stateTone: Record<string, Tone> = {
@@ -91,7 +94,8 @@ export function standing(
   lines: ReadonlyArray<PipelineLine>,
   now: number,
 ): { readonly tone: Tone; readonly detail: string } {
-  const into = lines.filter((one) => one.to === part.id)
+  // One that something of its own starts has no items on the line to it.
+  const into = lines.filter((one) => one.to === part.id && !one.from.startsWith("started:"))
   const sum = (of: (line: PipelineLine) => number | undefined) =>
     into.reduce((n, line) => n + (of(line) ?? 0), 0)
   const waiting = sum((one) => one.waiting)
@@ -114,7 +118,11 @@ export function standing(
     waiting > 0 ? `${waiting} waiting` : null,
     digest > 0 ? `${digest} for the digest` : null,
     day > 0 ? `${day} today` : null,
-    last > 0 && waiting + running === 0 ? ago(now, last) : null,
+    last > 0 && waiting + running === 0
+      ? ago(now, last)
+      : day === 0 && part.last_run
+        ? `ran ${agoLong(now, part.last_run)}`
+        : null,
   ].filter((one) => one !== null)
   return { tone, detail: words.slice(0, 3).join(" · ") || "nothing yet" }
 }
@@ -337,11 +345,49 @@ export function placed(
   wires: ReadonlyArray<Wire>,
   room: number,
 ): Placed {
+  // What is wired to nothing is no path: laid in rows, under the paths there are.
+  const wired = new Set(wires.flatMap((one) => [one.from, one.to]))
+  const alone = boxes.filter((one) => !wired.has(one.id))
+  if (alone.length > 0 && room >= 700)
+    return rows(
+      boxes.filter((one) => wired.has(one.id)),
+      alone,
+      wires,
+      room,
+    )
   const count = Math.max(0, ...boxes.map((one) => one.column)) + 1
   const wide = count * boxWidth + (count - 1) * gap
   return room >= 700 && wide * 0.75 <= room
     ? across(boxes, wires, count, wide)
     : down(boxes, wires, room)
+}
+
+function rows(
+  paths: ReadonlyArray<Box>,
+  alone: ReadonlyArray<Box>,
+  wires: ReadonlyArray<Wire>,
+  room: number,
+): Placed {
+  const over = paths.length > 0 ? placed(paths, wires, room) : null
+  const box = over?.box ?? { width: boxWidth, height: boxHeight }
+  const space = 20
+  const per = Math.max(1, Math.floor((room + space) / (box.width + space)))
+  const top = over ? over.height + 32 : 0
+  const at = new Map(over?.at)
+  alone.forEach((one, n) =>
+    at.set(one.id, {
+      x: (n % per) * (box.width + space),
+      y: top + Math.floor(n / per) * (box.height + space),
+    }),
+  )
+  return {
+    across: over?.across ?? true,
+    width: Math.max(over?.width ?? 0, Math.min(alone.length, per) * (box.width + space) - space),
+    height: top + Math.ceil(alone.length / per) * (box.height + space) - space,
+    box,
+    at,
+    tracks: over?.tracks ?? [],
+  }
 }
 
 function across(

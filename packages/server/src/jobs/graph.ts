@@ -14,7 +14,7 @@ export const isOutside = (node: GraphNode): boolean =>
   node.kind === "webhook" || (isEnd(node) && node.kind !== "output")
 /** What starts scripts, with nothing coming to it. */
 export const isClock = (node: GraphNode): boolean =>
-  node.kind === "schedule" || node.kind === "event"
+  node.kind === "schedule" || node.kind === "event" || node.kind === "started"
 /** Whether it is another job: a script, a service or a pipeline. */
 export const isJob = (
   node: GraphNode,

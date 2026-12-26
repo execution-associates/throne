@@ -422,6 +422,68 @@ describe("a pipeline", () => {
     expect(await jobs.runs({ job: job.id })).toHaveLength(1)
   })
 
+  test("a script its own trigger started comes in once; one another job called does not", async () => {
+    const job = await make(
+      ({ started, script, duet }) => void started(script("facts")).to(duet("Claude")),
+    )
+    const facts = await jobs.must("facts")
+    let seq = 0
+    const ran = async (id: string, trigger_kind: string, output: unknown, forked_from?: string) => {
+      await jobs.beginRun({
+        id,
+        job: facts,
+        revision: 1,
+        trigger_kind,
+        input: null,
+        ...(forked_from ? { forked_from } : {}),
+      })
+      await end(id, output)
+      const event = {
+        seq: ++seq,
+        event: "run_ended",
+        at: now,
+        fields: { job_id: facts.id, status: "succeeded", run: id },
+      }
+      // Told twice, as after a crash.
+      await pipelines.happened(event)
+      await pipelines.happened(event)
+    }
+    await ran("run_a", "webhook", "by webhook")
+    await ran("run_b", "job", "for another job")
+    await ran("run_c", "retry", "again", "run_a")
+    await ran("run_d", "retry", "not this", "run_b")
+    await ran("run_e", "manual", null)
+    await jobs.update(job.id, { enabled: false })
+    await pipelines.turned(job.id, false)
+    await ran("run_f", "schedule", "while off")
+    now += 11_000
+    await pipelines.tick()
+    await delivery.tick()
+    // Off, all of it waits.
+    expect(sent).toEqual([])
+    await jobs.update(job.id, { enabled: true })
+    await pipelines.turned(job.id, true)
+    now += 11_000
+    await delivery.tick()
+    for (const one of ["by webhook", "again", "while off"]) expect(sent.join()).toContain(one)
+    expect(sent.join()).not.toMatch(/another job|not this/)
+    expect(await jobs.runs({ job: job.id })).toHaveLength(3)
+  })
+
+  test("a bot's job can be in a pipeline only as its bot starts it", async () => {
+    const bot = { bot: "ops", name: "check", message: "Look", time_zone: "UTC" }
+    await jobs.create({
+      name: "ops.check",
+      spec: { code: "x", bot },
+      owner_kind: "bot",
+      owner: "ops",
+    })
+    await make(({ started, script }) => void started(script("ops.check")))
+    await expect(
+      make(({ every, script }) => void every("1h", script("ops.check"))),
+    ).rejects.toThrow("a bot's job")
+  })
+
   test("a service no pipeline takes from is told so, so it keeps its place", async () => {
     await expect(pipelines.emit(await collect(), "one", "x")).rejects.toThrow(
       "no pipeline has this service",

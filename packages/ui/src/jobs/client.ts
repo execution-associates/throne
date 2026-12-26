@@ -183,6 +183,18 @@ export const PipelinePart = Schema.Struct({
   last_came: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   next_fire: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   last_fired: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  /** What of its own starts a script. */
+  starts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        kind: TriggerKind,
+        config: Schema.Unknown,
+        auth: Schema.optionalKey(HookAuth),
+      }),
+    ),
+  ),
+  /** When a script or a service last ended. */
+  last_run: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   /** A decision's. */
   rules: Schema.optionalKey(
     Schema.Array(Schema.Struct({ name: Schema.String, outcome: Schema.String })),

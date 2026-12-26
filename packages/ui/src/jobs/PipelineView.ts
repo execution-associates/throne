@@ -24,7 +24,7 @@ import {
   watchPipeline,
 } from "./client.ts"
 import { Problem } from "./parts.ts"
-import { drawn, isEnd, kindOfPart, standing } from "./pipeline-map.ts"
+import { clockWords, drawn, isEnd, kindOfPart, standing } from "./pipeline-map.ts"
 
 const picked = "pipeline-pick"
 /** The element the map is drawn in; `on("pipeline-pick")` hears each press on a box. */
@@ -336,7 +336,9 @@ export const PipelineView = Html.component({
             by
               ? fact(
                   "Starts",
-                  by.next_fire ? `${by.name}, next ${when(now, by.next_fire)}` : by.name,
+                  by.next_fire
+                    ? `${clockWords(by)}, next ${when(now, by.next_fire)}`
+                    : clockWords(by),
                 )
               : false,
             part.reaches && part.reaches.length > 0
@@ -370,7 +372,7 @@ export const PipelineView = Html.component({
         into.length > 0 && h.div.class("flex flex-col gap-2").children(into.map(lineRow)),
       )
     }
-    const clock = (id: string) => /^(schedule|event):/.test(id)
+    const clock = (id: string) => /^(schedule|event|started):/.test(id)
     const part = parts.find((one) => one.id === model.part)
 
     if (path !== null)

@@ -305,7 +305,15 @@ export type GraphNode =
   | { readonly id: string; readonly kind: "decide"; readonly name: string; readonly rules: Rules }
   | {
       readonly id: string
-      readonly kind: "webhook" | "merge" | "duet" | "bot" | "project" | "input" | "output"
+      readonly kind:
+        | "started"
+        | "webhook"
+        | "merge"
+        | "duet"
+        | "bot"
+        | "project"
+        | "input"
+        | "output"
       readonly name: string
     }
 /** A line between two parts. */
@@ -385,6 +393,12 @@ export interface PipelineParts {
     match: Readonly<Record<string, string>>,
     script: Stream,
   ): Stream
+  /**
+   * A script that something of its own starts: its webhook, its schedule, a
+   * person, or for a bot's job the bot. What it returns comes in, as an
+   * every's does; a run another job made of it answers that job alone.
+   */
+  started(script: Stream): Stream
   /** A webhook, by its name: what comes to it, or somewhere to send. */
   webhook(name: string): Stream
   /** A Duet channel, a bot, or a Claude project (by its name or id): somewhere to send. */
@@ -533,6 +547,8 @@ function graphOf(wire: (parts: PipelineParts) => void): Graph {
         (name) => ({ id: `event:${event}:${name}`, kind: "event", name: event, match }),
         script,
       ),
+    started: (script) =>
+      fires((name) => ({ id: `started:${name}`, kind: "started", name }), script),
     webhook: (name) => plain("webhook", name),
     duet: (channel) => plain("duet", channel),
     bot: (name) => plain("bot", name),

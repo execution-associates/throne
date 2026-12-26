@@ -45,7 +45,7 @@ const secretWord = "marmalade-9241-token"
 const privateNote = "NOTES: the person's cousin Odile is ill"
 
 const wiring = (extra = "") => `import { pipeline } from "throne/jobs"
-export default pipeline(({ service, script, merge, every, webhook, duet }) => {
+export default pipeline(({ service, script, merge, every, webhook, started, duet }) => {
   const messages = merge(service("collect"), every("10s", script("poll")), webhook("Letters"))
   messages.expect({ within: "10s" }).to(script("keep"))
   const judged = messages
@@ -235,6 +235,28 @@ export async function run(s: System) {
     await add({ id: "d2", text: "gannet urgent" })
     await s.until(async () => times("gannet urgent") === 1, "the old way", 45_000)
     assert.equal(times("GANNET"), 0)
+
+    // A script others start at its own address keeps it, and what it answers comes in.
+    await script("alarm", `return { id: "alarm " + input.n, text: "buzzard " + input.n }`)
+    const { webhook } = await s.tool<{ webhook: { path: string; key: string } }>("add_trigger", {
+      job: "alarm",
+      kind: "webhook",
+    })
+    await s.tool("update_job", {
+      job: "harbor",
+      code: wiring(`  started(script("alarm")).to(duet("ticket-500"))\n`),
+    })
+    for (const n of [1, 1, 2]) {
+      const answer = await fetch(`${s.base}${webhook.path}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${webhook.key}`, "content-type": "application/json" },
+        body: JSON.stringify({ n }),
+      })
+      assert.equal(answer.status, 202)
+    }
+    await s.until(async () => times("buzzard 2") === 1, "what the alarm answered", 45_000)
+    assert.equal(times("buzzard 1"), 1)
+    await s.tool("update_job", { job: "harbor", code: wiring() })
 
     // A webhook there before feeds it too, and stays while it does.
     await s.tool("test_push", { id: "Letters", body: "avocet urgent" })

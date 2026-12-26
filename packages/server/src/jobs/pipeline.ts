@@ -219,7 +219,10 @@ export class Pipelines {
       if (isJob(node)) {
         const found = await this.deps.jobs.get(node.name)
         if (!found) throw new JobError(`there is no ${node.kind} named ${node.name}`, 422)
-        if (found.spec.bot || kindOf(found.spec) !== node.kind)
+        // A bot's job is the bot's to start: it can be here, but nothing here starts it.
+        const its = graph.edges.filter((edge) => edge.to === node.id)
+        const own = its.length > 0 && its.every((edge) => edge.from.startsWith("started:"))
+        if ((found.spec.bot && !own) || kindOf(found.spec) !== node.kind)
           throw new JobError(
             `${node.name} is ${found.spec.bot ? "a bot's job" : `a ${kindOf(found.spec)}`}, not a ${node.kind}`,
             422,
@@ -391,7 +394,7 @@ export class Pipelines {
           )
         await this.db.run("UPDATE push_routes SET enabled=0 WHERE id=?", gone.id)
       }
-      const clocks = graph.nodes.filter(isClock)
+      const clocks = graph.nodes.filter((one) => isClock(one) && one.kind !== "started")
       await this.db.run(
         "DELETE FROM pipeline_clocks WHERE pipeline=? AND node NOT IN (SELECT jsonb_array_elements_text(?::jsonb))",
         job.id,
@@ -670,6 +673,8 @@ export class Pipelines {
     readonly fields: Record<string, string>
     readonly at: number
   }): Promise<void> {
+    if (event.event === "run_ended" && event.fields.status === "succeeded")
+      await this.ranItself(event.fields.job_id!, event.fields.run!)
     const clocks = await this.db.all<{ pipeline: string; node: string; config: EventConfig }>(
       "SELECT c.pipeline,c.node,c.config FROM pipeline_clocks c JOIN jobs j ON j.id=c.pipeline WHERE j.enabled AND c.config->>'event'=?",
       event.event,
@@ -699,6 +704,42 @@ export class Pipelines {
       })
     }
     if (clocks.length > 0) this.poke()
+  }
+
+  /**
+   * A script that something of its own started has ended: what it answered
+   * comes in where it is `started`. On a pipeline that is off it waits there.
+   */
+  private async ranItself(jobId: string, run: string): Promise<void> {
+    const using = (await this.using(jobId)).flatMap((row) => {
+      const node = row.graph.nodes.find((one) => one.kind === "script" && one.ref === jobId)
+      const here =
+        node &&
+        row.graph.edges.some((one) => one.from === `started:${node.name}` && one.to === node.id)
+      return here && row.graph.edges.some((one) => one.from === node.id)
+        ? [{ row, node: node.id }]
+        : []
+    })
+    if (using.length === 0) return
+    // Started by what its first try was: a pipeline's own, or another job's, is that one's.
+    const first = await this.db.get<{ trigger_kind: string }>(
+      `WITH RECURSIVE tries AS (SELECT id,trigger_kind,forked_from FROM job_runs WHERE id=?
+         UNION ALL SELECT r.id,r.trigger_kind,r.forked_from FROM job_runs r JOIN tries t ON r.id=t.forked_from AND t.trigger_kind='retry')
+       SELECT trigger_kind FROM tries WHERE trigger_kind<>'retry' LIMIT 1`,
+      run,
+    )
+    if (first === undefined || first.trigger_kind === "pipeline" || first.trigger_kind === "job")
+      return
+    const answers = answersOf(await this.deps.jobs.runOutput(run))
+    if (answers.length === 0) return
+    await this.inTurn(async () => {
+      for (const { row, node } of using)
+        for (const [at, value] of answers.entries()) {
+          const item = itemOf(value)
+          await this.enter(row, node, { ...item, id: item.id ?? `${run} ${at}` }, "emit")
+        }
+    })
+    this.poke()
   }
 
   private async linesFrom(source: string, node: string, port: string | null, item: PushItem) {
