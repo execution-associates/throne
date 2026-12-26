@@ -243,6 +243,19 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: true,
   },
   {
+    name: "THRONE_PICTURE_BROWSER",
+    section: "machines",
+    label: "Picture browser",
+    hint: "A sandboxed Chrome's DevTools address, e.g. http://127.0.0.1:9222, which draws the Library's pages as still pictures where they cannot be framed (throne inside Claude). It runs agents' pages: give it no login and no way to your network. Empty: no pictures.",
+    kind: "text",
+    localOnly: false,
+    live: true,
+    check: (value) => {
+      const url = URL.canParse(value.trim()) ? new URL(value.trim()) : undefined
+      return url?.protocol === "http:" || url?.protocol === "https:" ? null : "an http address"
+    },
+  },
+  {
     name: "THRONE_MOD_DIR",
     section: "machines",
     label: "Mod folder",

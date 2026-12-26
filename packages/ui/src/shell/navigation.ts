@@ -13,6 +13,7 @@ const position = {
   parked: 4,
   docs: 5,
   doc: 6,
+  page: 6,
   plan: 7,
   review: 8,
   area: 8,

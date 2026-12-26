@@ -192,7 +192,8 @@ import { HumanInput } from "./human-input.ts"
 import { PageEvents, pageEventProvider } from "./page-events.ts"
 import { pageTokens } from "./page-assets.ts"
 import { pageAddress, pageOwnerAt, botOfTerminal } from "./page-owner.ts"
-import { pageActions, pageEventsConfig, pageRoute } from "./pages.ts"
+import { pageActions, pageEventsConfig, pageRoute, servePage } from "./pages.ts"
+import { PagePictures } from "./page-pictures.ts"
 import { serveFileRaw } from "./file-media.ts"
 import { machineOf } from "./changes.ts"
 import { embedded } from "./ui.generated.ts"
@@ -224,6 +225,8 @@ interface Viewer {
 
 const port = Number(process.env.THRONE_PORT ?? 8290)
 const uiDir = process.env.THRONE_UI_DIR ?? join(import.meta.dir, "../../ui/dist")
+/** The UI a release binary carries inside it, unless a folder is named (a dev server, the journeys). */
+const carried: typeof embedded = process.env.THRONE_UI_DIR ? {} : embedded
 const fleet = new FleetWatch()
 void fleet.start()
 /** Placeholder pictures each terminal drew, for its next viewer (kittykeep.ts). */
@@ -315,10 +318,10 @@ async function staticFile(pathname: string): Promise<Response> {
   // Claude's alone, read as a view (appViews): it trusts whoever frames it, so never here.
   if (normalize(pathname) === "/claude.html") return new Response("not found", { status: 404 })
   // A release binary carries the UI inside it.
-  if (Object.keys(embedded).length > 0) {
-    const known = embedded[pathname === "/" ? "/index.html" : pathname]
+  if (Object.keys(carried).length > 0) {
+    const known = carried[pathname === "/" ? "/index.html" : pathname]
     if (known && pathname !== "/" && pathname !== "/index.html") return uiFile(Bun.file(known))
-    const index = embedded["/index.html"]
+    const index = carried["/index.html"]
     return index ? appPage(Bun.file(index)) : new Response("not found", { status: 404 })
   }
   const clean = normalize(pathname).replace(/^(\.\.[/\\])+/, "")
@@ -2520,6 +2523,7 @@ function routesFor(role: Role) {
     route("/api/jobs/:name/ui", ({ request }, { name }) =>
       serveJobUi(request, jobStore, name ?? ""),
     ),
+    route("/api/page-pictures/*", ({ request }) => pagePictures.route(request)),
     route("/api/pages", api),
     route("/api/pages/*", ({ request, caller }) =>
       pageRoute(
@@ -2631,6 +2635,11 @@ function routesFor(role: Role) {
 const modFeeds = modFeed(modPanes, (address) => transcripts.session(address))
 
 const handlers = { local: routesFor("local"), access: routesFor("access"), bots: routesFor("bots") }
+const pagePictures = new PagePictures({
+  browser: () => (process.env.THRONE_PICTURE_BROWSER ?? "").trim(),
+  folder: join(stateDir(), "page-pictures"),
+  serve: (request, page, id) => servePage(request, store, call, page, id),
+})
 const appBridge = new AppBridge({
   tickets: new AppTickets(store),
   serve: (entry) => Promise.resolve(handlers.access(entry)),
@@ -2642,7 +2651,7 @@ const appBridge = new AppBridge({
 })
 const appViews = [
   appView(async () => {
-    const page = Bun.file(embedded["/claude.html"] ?? join(uiDir, "claude.html"))
+    const page = Bun.file(carried["/claude.html"] ?? join(uiDir, "claude.html"))
     if (!(await page.exists())) throw new Error("throne's page for Claude is not built")
     return page.text()
   }),
