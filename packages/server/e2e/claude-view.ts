@@ -194,7 +194,7 @@ export async function run(s: System) {
     const { page } = s
     await page.setViewport({ width: 560, height: 800 })
     await page.goto(`http://127.0.0.1:${host.port}/`)
-    const view = await s.until(
+    let view = await s.until(
       async () => page.frames().find((one) => one.url().includes("/mcp_apps")),
       "throne's frame",
     )
@@ -225,16 +225,66 @@ export async function run(s: System) {
     const offered = await page.evaluate(() => (globalThis as any).askView("tools/list", {}))
     assert.deepEqual(
       offered.tools.map((one: { name: string }) => one.name),
-      ["go_to", "where_am_i"],
+      ["go_to", "scroll", "look", "where_am_i"],
     )
     const moved = await drive("go_to", { path: "/jobs/new" })
     assert.equal(JSON.parse(moved.content[0]!.text).path, "/jobs/new")
     await shown("New job")
-    assert.equal((await drive("go_to", { path: "/nowhere" })).isError, true)
+    assert.equal((await drive("go_to", { to: "/nowhere" })).isError, true)
+    assert.equal((await drive("go_to", { to: "payroll zeppelin" })).isError, true)
+    // By what the person calls it, wherever they are: one call.
+    const settings = JSON.parse(
+      (await drive("go_to", { to: "the appearance settings" })).content[0]!.text,
+    )
+    assert.equal(settings.path, "/settings/appearance")
+    const down = JSON.parse((await drive("scroll", { to: "bottom" })).content[0]!.text)
+    assert.equal(down.scrolled, true)
+    assert.notDeepEqual(down.in_view, settings.in_view)
+    const looked = (await drive("look")).content[0]!.text
+    assert.match(looked, /^at \/settings\/appearance\ne\d+ /)
+    assert.match(looked, /\(out of view\)/)
+    const ref = /^(e\d+) .*\(out of view\)$/m.exec(looked)![1]!
+    const back = JSON.parse((await drive("scroll", { to: ref })).content[0]!.text)
+    assert.ok(back.target.startsWith(`${ref} `))
+    assert.match(
+      (await drive("look")).content[0]!.text,
+      new RegExp(`^${ref} (?!.*out of view)`, "m"),
+    )
     await go(`/agent/${made.address}`)
     await page.waitForFunction((id) => (globalThis as any).place?.page.id === id, {}, made.address)
     const at = JSON.parse((await drive("where_am_i")).content[0]!.text)
-    assert.deepEqual(at.page, { kind: "agent", id: made.address, tab: "terminal" })
+    assert.deepEqual(at.page, { kind: "agent", id: made.address, tab: "chat" })
+    await view.waitForSelector("textarea[data-chat-draft]")
+
+    // As wide as a desktop, and with Terminal picked on throne's own page: still its Chat,
+    // with no switch, and what throne keeps for that page is left as it was.
+    const picked = { agentView: { [made.address]: "terminal" } }
+    await s.api("ui-state", picked, "PATCH")
+    await page.setViewport({ width: 1200, height: 800 })
+    await page.reload()
+    const wide = await s.until(
+      async () => page.frames().find((one) => one.url().includes("/mcp_apps")),
+      "throne's frame, wide",
+    )
+    await wide.waitForSelector("textarea[data-chat-draft]")
+    assert.equal(await wide.$(".mode-toggle"), null)
+    assert.equal(await wide.$(".xterm"), null)
+    const state = await s.api<typeof picked>("ui-state")
+    assert.equal(state.agentView[made.address], "terminal")
+
+    // The backdrop is there as a still: its bytes came through Claude, under its scrim.
+    await wide.waitForFunction(() => {
+      const drawn = getComputedStyle(document.querySelector(".app")!).backgroundImage
+      return drawn.startsWith("linear-gradient(") && drawn.includes('url("blob:')
+    })
+    assert.equal(await wide.$(".moving-backdrop"), null)
+    await page.screenshot({ path: "/tmp/panel.png" })
+    await page.setViewport({ width: 560, height: 800 })
+    await page.reload()
+    view = await s.until(
+      async () => page.frames().find((one) => one.url().includes("/mcp_apps")),
+      "throne's frame, narrow again",
+    )
     await view.waitForSelector("textarea[data-chat-draft]")
 
     // An ask answered here reaches the terminal of the agent that asked.

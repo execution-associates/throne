@@ -3,7 +3,7 @@ import type { Changes as FolderChanges, Terminal } from "@throne/protocol"
 import { type DiffFile, parseDiff } from "../domain/diff.ts"
 import { endLabel, idOf, machineOf, parkable, projectOf, titleOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, hasClaudeSession, viewOf } from "../model.ts"
+import { type AppModel, hasClaudeSession, chatOnly, viewOf } from "../model.ts"
 import { agentsRoute, type AgentTab, href } from "../routes.ts"
 import { Bar } from "../ui.ts"
 import { Icon } from "../icons.ts"
@@ -249,8 +249,8 @@ export const AgentView = (
             : null,
       },
       controls: [
-        // A phone has the Chat only, so nothing to choose.
-        !model.narrow &&
+        // A phone, and the panel in Claude, have the Chat only, so nothing to choose.
+        !chatOnly(model) &&
           hasClaudeSession(terminal) &&
           Segmented(h, {
             label: "Show",

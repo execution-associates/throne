@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest"
 import { Bridge } from "./bridge.ts"
 import { pageAt } from "./drive.ts"
+import { find, type Named } from "./find.ts"
 import type { ToolAnswer } from "./host.ts"
 import { outside } from "./links.ts"
+import { outline } from "./outline.ts"
 import { bridgedFetch, bridgedWebSocket, readEvents } from "./shims.ts"
 
 const told = (value: unknown): ToolAnswer => ({
@@ -30,6 +32,48 @@ describe("throne's page inside Claude", () => {
     expect(pageAt("/jobs/nightly/runs")?._tag).toBe("JobAt")
     for (const path of ["/nowhere", "//evil.test/now", "https://evil.test/", "jobs", "", 7])
       expect(pageAt(path)).toBeUndefined()
+  })
+
+  it("finds what a few spoken words mean, and does not guess between two", () => {
+    const names: Named[] = [
+      { kind: "page", name: "Jobs", path: "/jobs" },
+      { kind: "job", name: "intake-feed", path: "/jobs/intake-feed" },
+      { kind: "job", name: "intake-people", path: "/jobs/intake-people" },
+      { kind: "bot", name: "clem", path: "/bot/clem" },
+      { kind: "job", name: "clem-digest", path: "/jobs/clem-digest" },
+      { kind: "task", name: "Fix the intake feed job", path: "/plan/task/1" },
+      { kind: "archived", name: "Voice notes", path: "/parked/1" },
+      { kind: "agent", name: "Voice notes", path: "/agent/t9" },
+      { kind: "link", name: "Code", path: "/jobs/intake-feed/code", here: true },
+    ]
+    const one = (asked: string) => {
+      const found = find(asked, names)
+      return "one" in found ? found.one.path : Object.keys(found)[0]
+    }
+    expect(one("the intake feed job")).toBe("/jobs/intake-feed")
+    expect(one("in take feed")).toBe("/jobs/intake-feed")
+    expect(one("intake fead")).toBe("/jobs/intake-feed")
+    expect(one("open the jobs page")).toBe("/jobs")
+    expect(one("code tab")).toBe("/jobs/intake-feed/code")
+    expect(one("clem")).toBe("/bot/clem")
+    expect(one("voice notes")).toBe("/agent/t9")
+    expect(one("intake")).toBe("many")
+    expect(one("intake feed bot")).toBe("nearest")
+    expect(one("payroll export")).toBe("nearest")
+  })
+
+  it("outlines names and never what a field holds or plain text shows", () => {
+    document.body.innerHTML = `<main><h1>Setup</h1><a href="#/jobs/x">Nightly</a>
+      <label for="v">Value</label><input id="v" type="text" value="hunter2">
+      <textarea aria-label="Note">hunter3</textarea><span>hunter4</span></main>`
+    const read = outline().map(({ role, name, path }) => [role, name, path])
+    expect(read).toEqual([
+      ["heading", "Setup", undefined],
+      ["link", "Nightly", "/jobs/x"],
+      ["field", "Value", undefined],
+      ["field", "Note", undefined],
+    ])
+    document.body.innerHTML = ""
   })
 
   it("asks once for what changes something, and again for what only reads", async () => {
