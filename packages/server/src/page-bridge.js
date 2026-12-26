@@ -32,7 +32,9 @@
   const changes = new Set()
   const pending = new Map()
   const latest = new Map()
-  const nested = window.top && window.parent !== window.top
+  // Inside Claude throne's own page is itself framed, and says so (the UI's embed/whole.ts).
+  const nested = !window.__throneShell && window.top && window.parent !== window.top
+  delete window.__throneShell
   const documentId = crypto.getRandomValues(new Uint32Array(4)).join("-")
   let nextId = 0
   // The shell owns the queue: a write is posted at once, without waiting for an

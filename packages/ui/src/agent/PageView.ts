@@ -26,8 +26,9 @@
 import { Mount } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream, Queue } from "effect"
-import { PageStill } from "../docs/PagePicture.ts"
+import { PageStill, pictureOf } from "../docs/PagePicture.ts"
 import { inClaude } from "../embed/marker.ts"
+import { needsInternet, whole } from "../embed/whole.ts"
 import type { PanePage } from "../domain/pane.ts"
 import { Icon } from "../icons.ts"
 import { listenToPage, ownerViewer, pageDocument, pageUrl } from "./page-bridge.ts"
@@ -35,6 +36,8 @@ export { pageUrl } from "./page-bridge.ts"
 import { AppMessage } from "../messages.ts"
 
 const POLL_MS = 1000
+/** Over Claude's connector each look is a call of its own. */
+const CLAUDE_POLL_MS = 5000
 
 const sandbox =
   "allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"
@@ -66,6 +69,8 @@ const PageFrame = Mount.makeStream(
         frame.className = "page-frame min-h-0 w-full flex-1 border-0"
         frame.setAttribute("sandbox", sandbox)
         frame.setAttribute("referrerpolicy", "no-referrer")
+        // Written in place below: the panel's watch over frames lets it be (embed/media.ts).
+        if (inClaude()) frame.dataset.elsewhere = ""
         const missing = document.createElement("p")
         missing.className = "page-missing p-4 text-13 text-muted"
         missing.hidden = true
@@ -73,6 +78,36 @@ const PageFrame = Mount.makeStream(
         let url = "",
           activeSecret = ""
         let attach: (secret: string) => void
+        let still: HTMLElement | undefined
+        /** Inside Claude: the page itself, or its picture where it needs the internet. */
+        const place = async (src: string, at: string) => {
+          const answer = await fetch(src)
+          const html = answer.ok ? await answer.text() : ""
+          const outside = needsInternet(html)
+          const page = answer.ok && !outside ? await whole(html, src) : ""
+          if (shown !== src || !frame.isConnected) return
+          still?.remove()
+          still = undefined
+          if (page !== "") {
+            frame.srcdoc = page
+            return
+          }
+          frame.hidden = true
+          missing.hidden = false
+          if (!answer.ok) {
+            shown = null
+            missing.textContent = "The page can't be shown."
+            return
+          }
+          missing.textContent =
+            "This page loads parts of itself from the internet, which Claude does not allow here. This is its picture."
+          const picture = document.createElement("img")
+          picture.className = "h-auto w-full"
+          picture.alt = ""
+          picture.src = pictureOf(at, "whole")
+          still = picture
+          node.append(picture)
+        }
         // The version on show; null until the frame has loaded once.
         let shown: string | null = null
         const check = () => {
@@ -90,8 +125,10 @@ const PageFrame = Mount.makeStream(
                 return
               }
               const version = pageVersion(answer.headers)
-              frame.hidden = false
-              missing.hidden = true
+              if (!still) {
+                frame.hidden = false
+                missing.hidden = true
+              }
               const src = pageSrc(pageDocument(url, answer.headers), version)
               const secret = answer.headers.get("throne-page-bridge")
               if (!secret) {
@@ -105,12 +142,16 @@ const PageFrame = Mount.makeStream(
               activeSecret = secret
               mount(secret)
               shown = src
-              frame.src = src
+              if (inClaude())
+                void place(src, url).catch(() => {
+                  if (shown === src) shown = null
+                })
+              else frame.src = src
             })
             .catch(() => undefined)
         }
         yield* Effect.acquireRelease(
-          Effect.sync(() => setInterval(check, POLL_MS)),
+          Effect.sync(() => setInterval(check, inClaude() ? CLAUDE_POLL_MS : POLL_MS)),
           (timer) => Effect.sync(() => clearInterval(timer)),
         )
         let stop: (() => void) | undefined
@@ -295,13 +336,24 @@ export type PageSaid = ReturnType<
 
 /** An opened page's frame, filling its tab: its file's, or its address's under a strip naming it. */
 export const PageView = (h: Html.H<PageSaid>, page: string, id: string, opened: PanePage) =>
-  // Claude's panel frames nothing: a still picture, and the way to the page itself.
-  inClaude()
+  // Claude's panel loads no address: only the way to it.
+  inClaude() && opened.url !== undefined
     ? PageStill(h, { owner: page, id, title: opened.title, url: opened.url })
     : opened.url === undefined
       ? h.div
           .class("page flex min-h-0 min-w-0 flex-1 flex-col bg-stage")
           .children(
+            inClaude() &&
+              h.div
+                .class("flex-none border-b border-line px-4 py-2 text-13")
+                .children(
+                  h.a
+                    .class("page-outside text-accent underline")
+                    .attr("href", pageUrl(page, id))
+                    .attr("target", "_blank")
+                    .attr("rel", "noopener noreferrer")
+                    .children("Open in your browser"),
+                ),
             h.div
               .class("flex min-h-0 flex-1 flex-col")
               .onMount(PageFrame({ page, id, title: opened.title, url: pageUrl(page, id) })),

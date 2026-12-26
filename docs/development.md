@@ -2084,13 +2084,22 @@ only (`appTools`, `appViews`; `serveMcp`'s `views`).
 - `screenshot` answers the panel as a picture (`picture.ts`): the page painted again on a
   canvas, since no script can photograph its own page. What fields hold is not painted, and
   whatever carries `data-secret` is covered: mark a secret a view shows with it.
-- Frames (a job's UI, a PDF) cannot load there and give way to a link to throne, as links
-  that leave the page do. A page an agent opened is its still picture instead, on its Library
-  card, in its tab and at `/library/page/<owner>/<id>`, where `go_to` lands. The server draws
-  it (`page-pictures.ts`) in the Chrome that Settings' Picture browser names, one without
-  logins: every request the page makes is answered from its own files or refused, but for a few
-  font and library hosts, so drawing it does nothing. An address is never drawn. Which tab
-  an agent's side area shows is not kept from there. Push notifications are off.
+- A page an agent opened runs there too, in its tab and at `/library/page/<owner>/<id>`, where
+  `go_to` lands: written into a frame in place (`whole.ts`) with the files beside it inside
+  it, since the sandbox loads nothing of throne's. The frame has no origin, so its script
+  reaches neither the panel nor its ticket; its only way out is the page's own bridge
+  (state, events), as in any tab. Claude's sandbox page and its host each take messages from
+  the panel's own window alone, so a page cannot call tools as throne: check that again
+  before giving the frame more. It inherits the sandbox's rules, so it fetches nothing from
+  the internet and its links lead nowhere. A page whose scripts come from there shows its
+  picture, and an address only its link.
+- A Library card is the page's still picture. The server draws it (`page-pictures.ts`) in the
+  Chrome that Settings' Picture browser names, one without logins: every request the page
+  makes is answered from its own files or refused, but for a few font and library hosts, so
+  drawing it does nothing. Other frames (a job's UI, a PDF) give way to a link to throne.
+  A link out to a page goes to its Library address: its bytes at `/api/pages` are refused
+  to a link from another site (`guard.ts`). Which tab an agent's side area shows is not
+  kept from there. Push notifications are off.
 - An agent or bot there is its Chat, with no switch to its Terminal, and nothing of that
   is kept (`viewOf`, `chatOnly`); a plain terminal, and an agent without a Chat, is its
   terminal. The backdrop is its still picture, brought over the bridge (`media.ts`),

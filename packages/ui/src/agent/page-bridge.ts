@@ -288,7 +288,7 @@ export function sendToPage(page: string, id: string, data: unknown) {
       args.id !== id ||
       !frame.contentWindow ||
       frame.hidden ||
-      !frame.hasAttribute("src")
+      !(frame.hasAttribute("src") || frame.hasAttribute("srcdoc"))
     )
       continue
     if (postToPage(frame, { throne: 1, type: "message", data })) count++
