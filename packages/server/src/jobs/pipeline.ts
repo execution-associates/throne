@@ -561,6 +561,27 @@ export class Pipelines {
     this.poke()
   }
 
+  /**
+   * Before a pipeline is turned on: its next times are from now, and what it
+   * missed while off is not made up for. Before, so no look finds it on and late.
+   */
+  async rewind(jobId: string): Promise<void> {
+    const now = this.now()
+    await this.db.tx(async () => {
+      for (const one of await this.db.all<{ node: string; config: ScheduleConfig }>(
+        "SELECT node,config FROM pipeline_clocks WHERE pipeline=? AND next_fire<=?",
+        jobId,
+        now,
+      ))
+        await this.db.run(
+          "UPDATE pipeline_clocks SET next_fire=? WHERE pipeline=? AND node=?",
+          nextOf(one.config, now),
+          jobId,
+          one.node,
+        )
+    })
+  }
+
   /** Its source is called by its name, in the log. */
   async renamed(jobId: string, name: string): Promise<void> {
     await this.db.run("UPDATE push_sources SET name=? WHERE pipeline=?", `pipeline:${name}`, jobId)

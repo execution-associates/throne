@@ -287,6 +287,8 @@ export type GraphNode =
       readonly kind: "service" | "script" | "pipeline"
       readonly name: string
       readonly at_once?: number
+      /** What it is called on the map; its own name otherwise. */
+      readonly title?: string
     }
   | {
       readonly id: string
@@ -375,10 +377,10 @@ interface Origin extends Stream {
 }
 
 export interface PipelineParts {
-  /** A service: what it emits. */
-  service(name: string): Stream
+  /** A service: what it emits. `title` is what the map calls it, "iMessage" say. */
+  service(name: string, options?: { readonly title?: string }): Stream
   /** A script: it runs for each item, `at_once` at a time (4), and what it returns goes on; an array, one by one; nothing, nothing. */
-  script(name: string, options?: { readonly at_once?: number }): Stream
+  script(name: string, options?: { readonly at_once?: number; readonly title?: string }): Stream
   /** Another pipeline: each item is its input, and what reaches its output goes on. */
   pipeline(name: string): Stream
   /** Several as one, under a name of its own if the first is one: merge("messages", a, b). */
@@ -502,7 +504,17 @@ function graphOf(wire: (parts: PipelineParts) => void): Graph {
     return stream(target, {}, true)
   }
   wire({
-    service: (name) => stream({ id: `service:${name}`, kind: "service", name }, {}, true),
+    service: (name, options) =>
+      stream(
+        {
+          id: `service:${name}`,
+          kind: "service",
+          name,
+          ...(options?.title === undefined ? {} : { title: options.title }),
+        },
+        {},
+        true,
+      ),
     script: (name, options) =>
       stream(
         {
@@ -510,6 +522,7 @@ function graphOf(wire: (parts: PipelineParts) => void): Graph {
           kind: "script",
           name,
           ...(options?.at_once === undefined ? {} : { at_once: options.at_once }),
+          ...(options?.title === undefined ? {} : { title: options.title }),
         },
         {},
         true,

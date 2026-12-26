@@ -373,7 +373,7 @@ export class AppBridge {
       content: [
         {
           type: "text",
-          text: "Throne's page is opening in this conversation, in the side panel where Claude puts it there. While it is open, its own tools move it by name (go_to), scroll it (scroll) and read it (look, where_am_i): use those rather than opening it again.",
+          text: `Asked Claude to show throne's page beside this conversation. Whether it did is not known here: some places, a claude.ai project's chat among them, show no panel. If the person does not see it, ${embedding} While it is open, its own tools move it by name (go_to), scroll it (scroll) and read it (look, where_am_i): use those rather than opening it again.`,
         },
       ],
       _meta: {
@@ -499,6 +499,10 @@ export class AppBridge {
 
 const viewUri = "ui://throne/app.html"
 
+/** How an agent shows the panel where Claude draws none: every word of it is needed. */
+const embedding =
+  'make a private artifact that embeds it and nothing else: publish it with the current runtime contract version, declare {mcp: {servers: [{server: "Throne", tools: ["open_throne", "throne_app"]}]}} with this connector\'s own name as the server, and in the page call (await claude.use("embed")).render(element, {server: "Throne", tool: "open_throne", input: {path: "/now"}}), the element about 90vh tall. Declare both tools: without throne_app the page loads and stays empty.'
+
 /** The page itself, which any reader may have: without a ticket it does nothing. */
 export const appView = (html: () => Promise<string>): View => ({
   uri: viewUri,
@@ -527,8 +531,7 @@ export const pagePath = (path: unknown): string | undefined => {
 export const appTools = (bridge: AppBridge, email: string): ReadonlyArray<Tool> => [
   {
     name: "open_throne",
-    description:
-      "Show the person throne itself, its Inbox, agents, bots, Plan and jobs, in a panel beside this conversation. Use it when they ask to open or see throne, or something in it. It shows them the page and answers nothing about what is on it: read that with the other tools. When it is already open, move it with the page's own go_to tool, if this conversation can call it.",
+    description: `Show the person throne itself, its Inbox, agents, bots, Plan and jobs, in a panel beside this conversation. Use it when they ask to open or see throne, or something in it. It shows them the page and answers nothing about what is on it: read that with the other tools. When it is already open, move it with the page's own go_to tool, if this conversation can call it. If no panel appears, or they want throne in a page of its own, ${embedding}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -551,7 +554,7 @@ export const appTools = (bridge: AppBridge, email: string): ReadonlyArray<Tool> 
   {
     name: "throne_app",
     description:
-      "Carries what throne's own page asks of throne, for the page open_throne shows. It refuses every other caller: use throne's other tools.",
+      "Carries what throne's own page asks of throne, for the page open_throne shows. It refuses every other caller: use throne's other tools. An artifact that embeds open_throne must declare this tool too, though nothing in it calls this by hand.",
     inputSchema: {
       type: "object",
       properties: { ticket: { type: "string" }, op: { type: "string" } },

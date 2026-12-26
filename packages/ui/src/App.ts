@@ -264,6 +264,7 @@ import { Creator, SaveDraft } from "./now/Creator.ts"
 import { inClaude } from "./embed/marker.ts"
 import { createDoc, docsChanged } from "./docs/client.ts"
 import { DocPage } from "./docs/DocPage.ts"
+import { FilePage } from "./files/FilePage.ts"
 import { LibraryPage } from "./docs/LibraryPage.ts"
 import { DocsIndex, type LibraryOwner } from "./docs/DocsIndex.ts"
 import { JobNew } from "./jobs/JobNew.ts"
@@ -5911,6 +5912,8 @@ export const App = Html.component({
             key: `${place.owner}/${place.id}`,
             props: { owner: place.owner, id: place.id },
           })
+        case "file":
+          return FilePage(h)
         case "log":
           return LogPage(h, { key: "log", props: { now: model.now } })
         case "webhooks":

@@ -3,7 +3,7 @@
 // stands in is what is not throne's: Cloudflare Access's signing keys and
 // Claude's side of an MCP App (its frame, and the calls it passes on).
 import assert from "node:assert/strict"
-import { writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { installCli, installThrone, type System } from "./system.ts"
 
@@ -77,16 +77,17 @@ interface Answer {
   readonly _meta?: Record<string, { readonly ticket: string; readonly path: string }>
 }
 
-/** What Claude lets the page load (the MCP Apps rules, with what throne's view declares). */
+/** What Claude lets the page load, as its sandbox answered on 2026-12-26, with what throne's view declares. */
 const rules = [
   "default-src 'none'",
-  "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "script-src 'unsafe-inline' 'unsafe-eval' blob: data:",
+  "style-src 'unsafe-inline' https://fonts.googleapis.com",
   "font-src data: blob: https://fonts.gstatic.com",
   "img-src data: blob:",
   "media-src data: blob:",
-  "connect-src 'none'",
-  "frame-src 'none'",
+  "connect-src blob: data:",
+  "frame-src blob: data:",
+  "form-action 'none'",
 ].join("; ")
 
 /** Claude's page: a frame on another origin, sandboxed, whose calls it passes to the connector. */
@@ -165,6 +166,9 @@ export async function run(s: System) {
   const opened = await call("open_throne", { path: `/agent/${made.address}` })
   const { ticket } = opened._meta!["throne/view"]!
   assert.ok(!JSON.stringify(opened.content).includes(ticket))
+  // Where Claude draws no panel, the agent is told how to show it all the same.
+  for (const words of [open.description as string, opened.content[0]!.text])
+    assert.ok(words.includes('tools: ["open_throne", "throne_app"]'))
   // Nor does a ticket reach what is not the page's to ask for.
   for (const path of ["/mcp", "/gw/x", "/api/../mcp", "/api/secrets/values"]) {
     const answer = await call("throne_app", {
@@ -310,12 +314,30 @@ export async function run(s: System) {
       port: 0,
       fetch: () => (reached++, new Response("")),
     })
-    const tides = join(s.home, "tides.html")
+    const tides = join(s.home, "tides/tides.html")
+    await mkdir(join(s.home, "tides"))
     await writeFile(
       tides,
       `<!doctype html><title>Tides</title><body style="background:#0a7d4f;color:#fff;font:80px sans-serif">High tide
-<script>fetch("http://127.0.0.1:${outside.port}/act", { method: "POST" }).catch(() => {})
+<img src="buoy.svg" alt=""><button onclick="press()">Pressed <b>0</b></button>
+<a href="#ebb">Ebb</a><p style="margin-top:3000px" id="ebb">Ebb tide</p>
+<script>
+const count = document.querySelector("b")
+async function press() {
+  count.textContent = Number(count.textContent) + 1
+  await throne.state.set("presses", Number(count.textContent))
+  document.title = "kept " + (await throne.state.get("presses"))
+}
+// What a page must not manage: to speak to Claude as throne, or to read the panel.
+for (const window of [parent, top])
+  window.postMessage({ jsonrpc: "2.0", id: "posing", method: "ui/open-link", params: { url: "https://posing.test/" } }, "*")
+try { document.body.dataset.read = parent.document.title } catch { document.body.dataset.read = "refused" }
+fetch("http://127.0.0.1:${outside.port}/act", { method: "POST" }).catch(() => {})
 new Image().src = "http://127.0.0.1:${outside.port}/pixel"</script>`,
+    )
+    await writeFile(
+      join(s.home, "tides/buoy.svg"),
+      `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="20"/></svg>`,
     )
     await s.tool("open_page", { path: tides, title: "Tide map", terminal: made.address })
     await s.api(
@@ -341,12 +363,29 @@ new Image().src = "http://127.0.0.1:${outside.port}/pixel"</script>`,
         {},
         selector,
       )
-    await drawn(".page-still img")
+    // The page itself runs there and keeps its state, sealed off from throne and Claude.
+    const live = await s.until(
+      async () => view.childFrames().find((one) => one.url() === "about:srcdoc"),
+      "the page running in the panel",
+    )
+    await live.waitForFunction(() => {
+      const buoy = document.querySelector("img")
+      return buoy?.complete && buoy.naturalWidth > 0
+    })
+    await live.click('a[href="#ebb"]')
+    await live.waitForFunction(() => scrollY > 1000 && document.body.innerText.includes("Ebb tide"))
+    await live.evaluate(() => scrollTo(0, 0))
+    await live.click("button")
+    await live.waitForFunction(() => document.title.startsWith("kept "))
+    assert.equal(await live.$eval("b", (one) => one.textContent), "1")
+    assert.equal(await live.$eval("body", (one) => one.dataset.read), "refused")
+    const opened1 = () => page.evaluate(() => (window as unknown as { links: string[] }).links)
+    assert.ok(!(await opened1()).some((url) => url.includes("posing")))
     assert.equal(reached, 0)
 
     // Its link, followed from a site that is not throne's, shows the page itself; its
     // bytes stay refused to such a link.
-    await view.click(".page-still a")
+    await view.click(".page-outside")
     const link = await s.until(
       () => page.evaluate(() => (window as unknown as { links: string[] }).links.at(-1)),
       "the link handed to Claude",
@@ -369,6 +408,30 @@ new Image().src = "http://127.0.0.1:${outside.port}/pixel"</script>`,
         "the page in throne",
       )
       await inside.waitForFunction(() => document.body?.innerText.includes("High tide"))
+      // A file's download leads to throne's own page for it, whose button saves it.
+      const buoy = `path=${encodeURIComponent(join(s.home, "tides/buoy.svg"))}`
+      const links = () => page.evaluate(() => (window as unknown as { links: string[] }).links)
+      const had = (await links()).length
+      await view.evaluate((href) => {
+        const link = document.createElement("a")
+        link.href = href
+        link.download = ""
+        document.body.append(link)
+        link.click()
+        link.remove()
+      }, `/api/file/raw?${buoy}&download=1`)
+      const file = await s.until(async () => (await links())[had], "the file's link")
+      const { pathname, search } = new URL(file)
+      assert.equal(await follow(`/api/file/raw?${buoy}&download=1`), 403)
+      assert.equal(await follow(pathname + search), 200)
+      await elsewhere.waitForSelector(".file-download")
+      const saved = await elsewhere.evaluate(async () => {
+        const link = document.querySelector<HTMLAnchorElement>(".file-download")!
+        const answer = await fetch(link.href)
+        return [answer.headers.get("content-disposition"), await answer.text()]
+      })
+      assert.match(saved[0]!, /^attachment; filename="buoy.svg"/)
+      assert.match(saved[1]!, /<circle/)
     } finally {
       await elsewhere.close()
     }
