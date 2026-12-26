@@ -2097,8 +2097,9 @@ only (`appTools`, `appViews`; `serveMcp`'s `views`).
   Chrome that Settings' Picture browser names, one without logins: every request the page
   makes is answered from its own files or refused, but for a few font and library hosts, so
   drawing it does nothing. Other frames (a job's UI, a PDF) give way to a link to throne.
-  A link out to a page goes to its Library address: its bytes at `/api/pages` are refused
-  to a link from another site (`guard.ts`). Which tab an agent's side area shows is not
+  A link out to a page goes to its Library address, and one to a file to `/file?path=…`,
+  which has the button that saves it: the bytes themselves, under `/api`, are refused to a
+  link from another site (`guard.ts`). Which tab an agent's side area shows is not
   kept from there. Push notifications are off.
 - An agent or bot there is its Chat, with no switch to its Terminal, and nothing of that
   is kept (`viewOf`, `chatOnly`); a plain terminal, and an agent without a Chat, is its
