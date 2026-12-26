@@ -84,10 +84,19 @@ const claude = (frame: string, opened: Answer) => `<!doctype html><title>Claude<
 <script>
 const view = document.querySelector("iframe")
 window.links = []
+window.place = undefined
+const asked = new Map()
+window.askView = (method, params) => new Promise((resolve) => {
+  const id = "claude-" + asked.size
+  asked.set(id, resolve)
+  say({ id, method, params })
+})
 const say = (message) => view.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*")
 addEventListener("message", async ({ source, data }) => {
   if (source !== view.contentWindow) return
   const { id, method, params } = data
+  if (method === undefined) return asked.get(id)?.(data.result)
+  if (method === "ui/update-model-context") window.place = params.structuredContent
   if (method === "ui/initialize")
     return say({ id, result: { protocolVersion: "2026-01-26", hostInfo: { name: "Claude", version: "1" }, hostCapabilities: { serverTools: {} }, hostContext: {} } })
   if (method === "ui/notifications/initialized")
@@ -201,6 +210,32 @@ export async function run(s: System) {
     await view.type("textarea[data-chat-draft]", "Report the weather")
     await view.click(".compose-send:not([disabled])")
     await shown("Echo Report the weather")
+
+    // Claude moves the open page and reads where it is, and hears where the person goes.
+    const drive = (name: string, args: object = {}) =>
+      page.evaluate(
+        (tool, given) =>
+          (globalThis as any).askView("tools/call", { name: tool, arguments: given }) as Promise<{
+            isError?: boolean
+            content: Array<{ text: string }>
+          }>,
+        name,
+        args,
+      )
+    const offered = await page.evaluate(() => (globalThis as any).askView("tools/list", {}))
+    assert.deepEqual(
+      offered.tools.map((one: { name: string }) => one.name),
+      ["go_to", "where_am_i"],
+    )
+    const moved = await drive("go_to", { path: "/jobs/new" })
+    assert.equal(JSON.parse(moved.content[0]!.text).path, "/jobs/new")
+    await shown("New job")
+    assert.equal((await drive("go_to", { path: "/nowhere" })).isError, true)
+    await go(`/agent/${made.address}`)
+    await page.waitForFunction((id) => (globalThis as any).place?.page.id === id, {}, made.address)
+    const at = JSON.parse((await drive("where_am_i")).content[0]!.text)
+    assert.deepEqual(at.page, { kind: "agent", id: made.address, tab: "terminal" })
+    await view.waitForSelector("textarea[data-chat-draft]")
 
     // An ask answered here reaches the terminal of the agent that asked.
     await view.type("textarea[data-chat-draft]", "ASK: Which harbor?")

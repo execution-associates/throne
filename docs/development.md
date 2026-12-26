@@ -2014,6 +2014,11 @@ only (`appTools`, `appViews`; `serveMcp`'s `views`).
   model could reach what `notActions` keeps from tools. Claude Code does write
   `_meta` into a session's transcript, so there the hint is what holds. A ticket is one person's, and ends 30 minutes
   after its page last asked.
+- The page offers Claude two tools of its own (`drive.ts`), as an MCP App may: `go_to`
+  moves it to another page and answers where it landed, `where_am_i` reads that. It also
+  reports its place with `ui/update-model-context` whenever it changes. They navigate
+  and press nothing, and they answer with an error while the page opens or once it has
+  ended.
 - Frames (a page an agent opened, a job's UI, a PDF) cannot load there and give way
   to a link to throne, as links that leave the page do. Backdrops and push
   notifications are off.

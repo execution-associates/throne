@@ -369,7 +369,12 @@ export class AppBridge {
   /** open_throne's answer: words for the model, and for the page its ticket. */
   async opened(email: string, path: string): Promise<ToolAnswer> {
     return {
-      content: [{ type: "text", text: "Throne is open beside the conversation." }],
+      content: [
+        {
+          type: "text",
+          text: "Throne's page is opening in this conversation, in the side panel where Claude puts it there. While it is open, its own tools move it (go_to) and say where the person is (where_am_i): use those rather than opening it again.",
+        },
+      ],
       _meta: {
         "throne/view": {
           ticket: await this.deps.tickets.mint(email),
@@ -516,7 +521,7 @@ export const appTools = (bridge: AppBridge, email: string): ReadonlyArray<Tool> 
   {
     name: "open_throne",
     description:
-      "Show the person throne itself, its Inbox, agents, bots, Plan and jobs, in a panel beside this conversation. Use it when they ask to open or see throne, or something in it. It shows them the page and answers nothing about what is on it: read that with the other tools.",
+      "Show the person throne itself, its Inbox, agents, bots, Plan and jobs, in a panel beside this conversation. Use it when they ask to open or see throne, or something in it. It shows them the page and answers nothing about what is on it: read that with the other tools. When it is already open, move it with the page's own go_to tool, if this conversation can call it.",
     inputSchema: {
       type: "object",
       properties: {

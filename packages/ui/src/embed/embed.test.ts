@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Bridge } from "./bridge.ts"
+import { pageAt } from "./drive.ts"
 import type { ToolAnswer } from "./host.ts"
 import { outside } from "./links.ts"
 import { bridgedFetch, bridgedWebSocket, readEvents } from "./shims.ts"
@@ -22,6 +23,13 @@ describe("throne's page inside Claude", () => {
     expect(outside("/api/file/raw?path=a", origin, here)).toBe(`${origin}/api/file/raw?path=a`)
     expect(outside("https://example.com/x", origin, here)).toBe("https://example.com/x")
     expect(outside("javascript:alert(1)", origin, here)).toBe("")
+  })
+
+  it("goes only to pages of throne's own", () => {
+    expect(pageAt("/agent/laptop~t7")?._tag).toBe("Agent")
+    expect(pageAt("/jobs/nightly/runs")?._tag).toBe("JobAt")
+    for (const path of ["/nowhere", "//evil.test/now", "https://evil.test/", "jobs", "", 7])
+      expect(pageAt(path)).toBeUndefined()
   })
 
   it("asks once for what changes something, and again for what only reads", async () => {
