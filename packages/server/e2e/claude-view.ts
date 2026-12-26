@@ -408,6 +408,30 @@ new Image().src = "http://127.0.0.1:${outside.port}/pixel"</script>`,
         "the page in throne",
       )
       await inside.waitForFunction(() => document.body?.innerText.includes("High tide"))
+      // A file's download leads to throne's own page for it, whose button saves it.
+      const buoy = `path=${encodeURIComponent(join(s.home, "tides/buoy.svg"))}`
+      const links = () => page.evaluate(() => (window as unknown as { links: string[] }).links)
+      const had = (await links()).length
+      await view.evaluate((href) => {
+        const link = document.createElement("a")
+        link.href = href
+        link.download = ""
+        document.body.append(link)
+        link.click()
+        link.remove()
+      }, `/api/file/raw?${buoy}&download=1`)
+      const file = await s.until(async () => (await links())[had], "the file's link")
+      const { pathname, search } = new URL(file)
+      assert.equal(await follow(`/api/file/raw?${buoy}&download=1`), 403)
+      assert.equal(await follow(pathname + search), 200)
+      await elsewhere.waitForSelector(".file-download")
+      const saved = await elsewhere.evaluate(async () => {
+        const link = document.querySelector<HTMLAnchorElement>(".file-download")!
+        const answer = await fetch(link.href)
+        return [answer.headers.get("content-disposition"), await answer.text()]
+      })
+      assert.match(saved[0]!, /^attachment; filename="buoy.svg"/)
+      assert.match(saved[1]!, /<circle/)
     } finally {
       await elsewhere.close()
     }

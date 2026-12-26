@@ -73,6 +73,8 @@ export const AppRoute = Route.union({
   LibraryPage: Route.make("/library/page/:owner/:id", {
     params: { owner: Schema.String, id: Schema.String },
   }),
+  /** One file, named in the query: where a link to it leads from throne inside Claude. */
+  File: Route.make("/file"),
   /** The Library's old addresses, kept so their links still parse; App.ts redirects them. */
   OldDocs: Route.make("/docs"),
   OldDoc: Route.make("/docs/:id", { params: { id: Schema.String } }),
@@ -269,6 +271,7 @@ export type Place =
   | { readonly kind: "doc"; readonly id: string }
   /** A Library page: who opened it (an agent's id or `bot:<name>`), and its id there. */
   | { readonly kind: "page"; readonly owner: string; readonly id: string }
+  | { readonly kind: "file" }
   | { readonly kind: "jobs"; readonly tab: Exclude<JobsTab, "webhooks"> }
   /** `at`: the webhook open, or none. */
   | { readonly kind: "webhooks"; readonly at: string | null }
@@ -320,6 +323,8 @@ export const placeOf = (route: AppRoute): Place => {
       return { kind: "doc", id: route.params.id }
     case "LibraryPage":
       return { kind: "page", owner: route.params.owner, id: route.params.id }
+    case "File":
+      return { kind: "file" }
     case "Jobs":
       return { kind: "jobs", tab: "jobs" }
     case "JobsRuns":

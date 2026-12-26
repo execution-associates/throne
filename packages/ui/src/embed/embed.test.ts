@@ -22,7 +22,9 @@ describe("throne's page inside Claude", () => {
     const here = "https://x.claudemcpcontent.com/mcp_apps?a=1#/now"
     const origin = "https://throne.example.test"
     expect(outside("#/agent/t7", origin, here)).toBe(`${origin}/agent/t7`)
-    expect(outside("/api/file/raw?path=a", origin, here)).toBe(`${origin}/api/file/raw?path=a`)
+    expect(outside("/api/file/raw?path=%2Fa%20b.txt&host=mac&download=1", origin, here)).toBe(
+      `${origin}/file?path=%2Fa+b.txt&host=mac`,
+    )
     expect(outside("/api/pages/bot%3Aclem/ab1", origin, here)).toBe(
       `${origin}/library/page/bot%3Aclem/ab1`,
     )
