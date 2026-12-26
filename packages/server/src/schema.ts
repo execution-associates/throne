@@ -597,6 +597,10 @@ export const steps: readonly string[] = [
   `ALTER TABLE agent_asks ADD COLUMN for_terminal TEXT;
    ALTER TABLE agent_asks ADD COLUMN for_session TEXT;
    ALTER TABLE agent_asks ADD COLUMN withdrawn_reason TEXT;`,
+  // Which agent or bot a message to an agent is from, when throne can tell
+  // (replies.ts, replyOwner): whose its replies are to collect. `asker` is the
+  // log's name for it, which callers share.
+  `ALTER TABLE agent_messages ADD COLUMN owner TEXT;`,
 ]
 
 /** Brings throne's tables up to date. Safe on every start. */

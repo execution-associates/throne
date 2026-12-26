@@ -219,7 +219,10 @@ test("send_agent can wait for its own reply and resume a timeout without sending
     reply_status: "answered",
     replies: [{ text: "second" }],
   })
-  expect((await replies.take({})).map((r) => r.message_id)).toEqual([first.message_id])
+  // Waiting on the second took nothing of the first's.
+  expect((await replies.take({ messageId: first.message_id })).map((r) => r.text)).toEqual([
+    "first",
+  ])
   const pending = (await send({ wait_seconds: 0.05 })).json()
   expect(pending).toMatchObject({ reply_status: "pending", replies: [] })
   await replies.answer(tokens[2]!, "late")
