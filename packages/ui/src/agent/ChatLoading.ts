@@ -37,7 +37,7 @@ export const ChatLoading = <M>(h: Html.H<M>, options: ChatLoadingOptions) =>
         .class("compose chat-compose chat-column relative w-full flex-none pt-2 pb-3")
         .children(
           h.div
-            .class("compose-box flex items-end gap-2 rounded-input border border-input bg-fill p-1")
+            .class("compose-box flex items-end gap-2 rounded-box p-2")
             .children(
               h.textarea
                 .class(

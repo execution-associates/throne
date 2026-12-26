@@ -19,7 +19,7 @@ export const buttonClass = (kind: ButtonKind = "secondary", pressed = false, wra
   cx(
     "control inline-flex items-center justify-center gap-2 font-sans font-medium cursor-pointer",
     kind === "primary" && "control-primary",
-    (kind === "secondary" || kind === "icon") && "control-raised",
+    kind === "secondary" && "control-raised",
     wrap
       ? "min-w-0 max-w-full whitespace-normal wrap-anywhere text-left"
       : "flex-none whitespace-nowrap",
@@ -32,7 +32,9 @@ export const buttonClass = (kind: ButtonKind = "secondary", pressed = false, wra
       "border-faint px-3 text-ink enabled:hover:border-outline enabled:hover:text-strong",
     kind === "danger" && "border-bad px-3 text-bad enabled:hover:bg-bad enabled:hover:text-surface",
     kind === "quiet" && "border-transparent px-2 text-muted enabled:hover:text-strong",
-    kind === "icon" && "size-control border-faint p-0 text-ink enabled:hover:text-accent",
+    // Its glyph alone, a fill under the pointer: the space around it is what sets it apart.
+    kind === "icon" &&
+      "size-control border-transparent p-0 text-ink enabled:hover:bg-hover enabled:hover:text-strong",
     kind === "link" &&
       "p-0 text-12 text-muted underline decoration-faint underline-offset-4 hover:text-accent hover:decoration-current",
     pressed && "bg-here text-strong",
