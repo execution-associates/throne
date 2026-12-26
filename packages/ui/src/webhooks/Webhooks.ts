@@ -940,6 +940,7 @@ export const Webhooks = Html.component({
             .children(
               h.code
                 .class("min-w-0 flex-1 font-mono text-12 wrap-anywhere text-strong")
+                .attr("data-secret", "")
                 .children(value.value),
               Button(h, { label: "Copy" }).on("click", M.Copied({ text: value.value })),
               Button(h, { kind: "quiet", label: "Done" }).on(

@@ -8,10 +8,11 @@ import { Option } from "effect"
 import { AppRoute, placeOf } from "../routes.ts"
 import { find, score, type Named } from "./find.ts"
 import { ask, type ToolAnswer } from "./host.ts"
+import { differs, picture } from "./picture.ts"
 import { elementOf, glow, inView, outline, scroller, stage, withText } from "./outline.ts"
 
 const paths =
-  "/now, /agents, /agent/ID (a machine's: /agent/laptop~t7), /agent/ID/changes, /bots, /bot/NAME, /bot/NAME/(chat|jobs|setup), /plan, /plan/(areas|blocked|tasks|review), /plan/project/ID, /plan/task/ID, /jobs, /jobs/NAME, /jobs/NAME/(ui|code|runs|triggers|settings), /jobs/webhooks, /runs, /library, /library/ID, /log, /settings, /settings/(appearance|agents|models|notifications|connections|server)"
+  "/now, /agents, /agent/ID (a machine's: /agent/laptop~t7), /agent/ID/changes, /bots, /bot/NAME, /bot/NAME/(chat|jobs|setup), /plan, /plan/(areas|blocked|tasks|review), /plan/project/ID, /plan/task/ID, /jobs, /jobs/NAME, /jobs/NAME/(ui|code|runs|triggers|settings), /jobs/webhooks, /runs, /library, /library/ID (a doc), /library/page/OWNER/ID (a page an agent opened), /log, /settings, /settings/(appearance|agents|models|notifications|connections|server)"
 
 const reads = { readOnlyHint: true, openWorldHint: false } as const
 const tool = (
@@ -33,7 +34,7 @@ export const viewTools = [
     {
       to: {
         type: "string",
-        description: `A name as the person said it, matched against the links on the page and throne's agents, bots, jobs, projects, tasks and docs; or a ref such as e12; or a path: ${paths}`,
+        description: `A name as the person said it, matched against the links on the page and throne's agents, bots, jobs, projects, tasks, docs and Library pages, or a view of the agent on screen (Agent, Files, an open tab); or a ref such as e12; or a path: ${paths}`,
       },
     },
     ["to"],
@@ -48,6 +49,11 @@ export const viewTools = [
     "look",
     "Outlines the open throne page: its headings, links, tabs and controls, in order, each with a ref, its role and name, and whether it is in view. It has no plain text and nothing typed into a field.",
     { filter: { type: "string", description: "Only what has these words in its name or role" } },
+  ),
+  tool(
+    "screenshot",
+    "A picture of the open throne page as the person sees it now, for a problem with how it looks. To know what is on it, look is quicker.",
+    {},
   ),
   tool(
     "where_am_i",
@@ -147,6 +153,9 @@ const settled = async (): Promise<Summary> => {
   }
 }
 
+const chatView = /^(?:(?:go )?back to )?(?:the |its )?(?:chat|agent|conversation)$/i
+const sideView = /^(?:the |its )?(?:files|asks)(?: tab| view)?$/i
+
 export interface Names {
   readonly names: ReadonlyArray<readonly [kind: string, name: string, path: string]>
   readonly missing: ReadonlyArray<string>
@@ -156,8 +165,9 @@ const namesMs = 60_000
 /** The tools, over a way to ask throne for every name it has. */
 export const driver = (askNames: () => Promise<Names>) => {
   let kept: { readonly at: number; readonly names: Promise<Names> } | undefined
-  const names = (freshMs: number) => {
-    if (kept && Date.now() - kept.at < freshMs) return kept.names
+  /** The names, asked for no earlier than `since`. */
+  const names = (since: number) => {
+    if (kept && kept.at >= since) return kept.names
     const asked = askNames()
     kept = { at: Date.now(), names: asked }
     asked.catch(() => (kept = undefined))
@@ -173,6 +183,37 @@ export const driver = (askNames: () => Promise<Names>) => {
       : told(at)
   }
 
+  /** An agent's own views, switched where they stand: they have no address. */
+  const views = () =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        "main .pane-switch-item > button:first-child, main .pane-tablist [role=tab]",
+      ),
+    ].map((element) => ({
+      element,
+      name: (element.getAttribute("aria-label") ?? element.innerText).replace(/\s+/g, " ").trim(),
+    }))
+  const view = async (to: string): Promise<ToolAnswer | undefined> => {
+    const path = here()
+    if (!/^\/(?:agent|bot)\//.test(path)) return undefined
+    const main = chatView.test(to)
+    if (sideView.test(to))
+      // The side area may be put away, its tabs with it.
+      document.querySelector<HTMLElement>("main .pane-toggle[aria-pressed=false]")?.click()
+    await pause(50)
+    const all = views()
+    const agent = all.find(({ element }) => element.closest(".pane-switch-item") !== null)
+    // Wide enough for both, the chat is beside its tabs all along.
+    if (main && !agent) return path.startsWith("/agent/") ? told(summary()) : undefined
+    const named = all.map(({ name }, at) => ({ kind: "tab", name, path: String(at), here: true }))
+    const found = main ? undefined : find(to, named)
+    const target = main ? agent : found && "one" in found ? all[Number(found.one.path)] : undefined
+    if (!target) return undefined
+    target.element.click()
+    await pause(150)
+    return told({ showing: target.name, ...(await settled()) })
+  }
+
   const goTo = async (to: string): Promise<ToolAnswer> => {
     if (to.startsWith("/"))
       return pageAt(to) === undefined
@@ -186,18 +227,29 @@ export const driver = (askNames: () => Promise<Names>) => {
         ? refused(`${to} is not a link to a page. scroll can show it; pressing it is the person's.`)
         : go(path)
     }
+    // What every agent has is likelier meant than a thing elsewhere of that name.
+    if (chatView.test(to) || sideView.test(to)) {
+      const shown = await view(to)
+      if (shown) return shown
+    }
     const main = stage()
     const links = outline(document.body).flatMap(({ name, path, element }): Named[] =>
       path === undefined ? [] : [{ kind: "link", name, path, here: main.contains(element) }],
     )
-    const among = async (freshMs: number) => {
-      const all = await names(freshMs)
+    const began = Date.now()
+    const among = async (since: number) => {
+      const all = await names(since)
       const listed = all.names.map(([kind, name, path]) => ({ kind, name, path }))
       return { missing: all.missing, found: find(to, [...links, ...pages, ...listed]) }
     }
-    let { found, missing } = await among(namesMs)
+    let { found, missing } = await among(began - namesMs)
     // Something made a moment ago is not in the names kept from before.
-    if ("nearest" in found) ({ found, missing } = await among(3000))
+    if ("nearest" in found) ({ found, missing } = await among(began))
+    // An open tab last: a page has an address of its own, better than its tab.
+    if ("nearest" in found) {
+      const shown = await view(to)
+      if (shown) return shown
+    }
     if ("one" in found) return go(found.one.path)
     const list = (some: ReadonlyArray<Named>) =>
       some.map(({ kind, name, path }) => ({ kind, name, path }))
@@ -267,7 +319,7 @@ export const driver = (askNames: () => Promise<Names>) => {
 
   return {
     /** Asks for the names ahead of the first use. */
-    warm: () => void names(namesMs).catch(() => undefined),
+    warm: () => void names(Date.now() - namesMs).catch(() => undefined),
     /** Runs one tool. `idle` says why the page cannot, while it cannot. */
     run: async (
       name: unknown,
@@ -278,6 +330,20 @@ export const driver = (askNames: () => Promise<Names>) => {
         return refused(`no such tool: ${String(name)}`)
       if (idle !== "") return refused(idle)
       if (name === "where_am_i") return told(summary())
+      if (name === "screenshot") {
+        const taken = await picture()
+        return taken === undefined
+          ? refused("The panel is out of sight, so there is nothing to picture.")
+          : {
+              content: [
+                {
+                  type: "text",
+                  text: `throne at ${here()}, ${taken.width}x${taken.height}. ${differs}`,
+                },
+                { type: "image", data: taken.data, mimeType: "image/jpeg" },
+              ],
+            }
+      }
       if (name === "look") return look(typeof args.filter === "string" ? args.filter.trim() : "")
       // `path` is what go_to first took, and a conversation may still know it so.
       const to = args.to ?? args.path

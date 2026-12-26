@@ -895,7 +895,7 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         "rail-docs",
         "Library",
         href(docsRoute),
-        place.kind === "docs" || place.kind === "doc",
+        place.kind === "docs" || place.kind === "doc" || place.kind === "page",
         "Library · g l",
       ),
       model.planState !== "absent" &&
@@ -1253,7 +1253,7 @@ const StripWork = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
 const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const risky = planCount(model.plan)
   const jobs = jobsMark(model)
-  const library = place.kind === "docs" || place.kind === "doc"
+  const library = place.kind === "docs" || place.kind === "doc" || place.kind === "page"
   const places = [
     // In the Library it returns to the page it was opened from, as the gear does.
     {
@@ -1405,7 +1405,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
             href(docsRoute),
             "Library",
             "library",
-            place.kind === "doc" || place.kind === "docs",
+            place.kind === "doc" || place.kind === "docs" || place.kind === "page",
             0,
           ),
           model.planState === "absent"

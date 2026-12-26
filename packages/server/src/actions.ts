@@ -127,6 +127,7 @@ export const notActions: ReadonlyArray<{ readonly path: string; readonly why: st
     path: "pages",
     why: "sandboxed pages, assets and the bridge between a frame and its viewer (pages.ts)",
   },
+  { path: "page-pictures", why: "a Library page's still picture, as bytes (page-pictures.ts)" },
   {
     path: "terminals/:address/transcript/image",
     why: "one image of a chat, as bytes",

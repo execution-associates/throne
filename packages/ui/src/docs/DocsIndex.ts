@@ -3,7 +3,7 @@ import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { ago } from "../domain/time.ts"
 import { Icon } from "../icons.ts"
-import { AppRoute, docRoute, href } from "../routes.ts"
+import { AppRoute, docRoute, libraryPageRoute, href } from "../routes.ts"
 import { RowMenu, type MenuItem } from "../shell/Menu.ts"
 import { remember, remembered } from "../storage.ts"
 import { buttonClass } from "../ui/Button.ts"
@@ -29,6 +29,7 @@ import {
   unarchiveDoc,
 } from "./client.ts"
 import { pageUrl } from "../agent/page-bridge.ts"
+import { inClaude } from "../embed/marker.ts"
 
 const Tab = Schema.Literals(["all", "docs", "pages", "archived"])
 type Tab = typeof Tab.Type
@@ -714,16 +715,19 @@ export const DocsIndex = Html.component({
 
     /** Its owner's page, where its tab shows; with its owner gone, the page itself in a new tab. */
     const pageAnchor = (page: LibraryPage) =>
-      page.live
-        ? h.a
-            .attr("href", page.href)
-            .on("click", DocsIndexMessage.ClickedPage({ page: page.page, id: page.id }), {
-              preventDefault: true,
-            })
-        : // Its agent ended: the link opens the page itself, natively, since iOS
-          // blocks a window opened later, from a message (a folder's GET sends it
-          // on to its token).
-          h.a.attr("href", page.href).attr("target", "_blank").attr("rel", "noopener")
+      // Inside Claude a page is its still picture, whoever opened it.
+      inClaude()
+        ? h.a.attr("href", href(libraryPageRoute(page.page, page.id)))
+        : page.live
+          ? h.a
+              .attr("href", page.href)
+              .on("click", DocsIndexMessage.ClickedPage({ page: page.page, id: page.id }), {
+                preventDefault: true,
+              })
+          : // Its agent ended: the link opens the page itself, natively, since iOS
+            // blocks a window opened later, from a message (a folder's GET sends it
+            // on to its token).
+            h.a.attr("href", page.href).attr("target", "_blank").attr("rel", "noopener")
 
     const pageActions = (page: LibraryPage) =>
       MoreButton(

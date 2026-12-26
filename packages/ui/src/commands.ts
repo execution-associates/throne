@@ -4,6 +4,7 @@
 import { Command, Component } from "@effect/ui"
 import { Fleet } from "@throne/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { inClaude } from "./embed/marker.ts"
 import {
   pageUrl,
   sendToPage,
@@ -1048,7 +1049,11 @@ export const SavePane = Command.make(
   },
   ({ page, change }) =>
     Effect.promise(async () => {
-      const answer = await request("PATCH", "/api/ui-state", { panes: { [page]: change } })
+      // Which tab shows inside Claude is that panel's own: throne's page keeps the one it had.
+      const { selected: _tab, hidden: _hidden, ...rest } = change
+      const kept = inClaude() ? rest : change
+      if (Object.keys(kept).length === 0) return Component.noop
+      const answer = await request("PATCH", "/api/ui-state", { panes: { [page]: kept } })
       return answer.ok
         ? Component.noop
         : AppMessage.Noticed({ text: `This page's layout was not kept: ${answer.reason}` })

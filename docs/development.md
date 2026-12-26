@@ -2023,8 +2023,16 @@ only (`appTools`, `appViews`; `serveMcp`'s `views`).
   the person moves or scrolls. None presses a button or fills a field, and the outline
   leaves out plain text and what fields hold, so a secret on the page is not in it. They
   answer with an error while the page opens or once it has ended.
-- Frames (a page an agent opened, a job's UI, a PDF) cannot load there and give way
-  to a link to throne, as links that leave the page do. Push notifications are off.
+- `screenshot` answers the panel as a picture (`picture.ts`): the page painted again on a
+  canvas, since no script can photograph its own page. What fields hold is not painted, and
+  whatever carries `data-secret` is covered: mark a secret a view shows with it.
+- Frames (a job's UI, a PDF) cannot load there and give way to a link to throne, as links
+  that leave the page do. A page an agent opened is its still picture instead, on its Library
+  card, in its tab and at `/library/page/<owner>/<id>`, where `go_to` lands. The server draws
+  it (`page-pictures.ts`) in the Chrome that Settings' Picture browser names, one without
+  logins: every request the page makes is answered from its own files or refused, but for a few
+  font and library hosts, so drawing it does nothing. An address is never drawn. Which tab
+  an agent's side area shows is not kept from there. Push notifications are off.
 - An agent or bot there is its Chat, with no switch to its Terminal, and nothing of that
   is kept (`viewOf`, `chatOnly`); a plain terminal, and an agent without a Chat, is its
   terminal. The backdrop is its still picture, brought over the bridge (`media.ts`),
