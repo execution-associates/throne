@@ -937,8 +937,8 @@ select.field {
   /* An inline SVG glyph (icons.ts). */
   .glyph {
     flex: none;
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
   }
 
   /* The switch's track and knob. */
@@ -1877,7 +1877,7 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
 
 /* The Inbox's icon while anything waits: heavier than the other icons (InboxButton). */
 .inbox-full .glyph {
-  stroke-width: 2.75;
+  stroke-width: 1.9;
 }
 
 /* The file viewer's line numbers: as wide as the last line's number

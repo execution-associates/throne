@@ -193,7 +193,7 @@
 
 .tabbar-tab-on .glyph {
   color: var(--peach);
-  stroke-width: 2.4;
+  stroke-width: 1.8;
 }
 
 .tabbar-count {
@@ -285,12 +285,6 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :is(.rail-settings, .tabbar-tab) .glyph-gear {
-    transition: rotate 280ms var(--settle);
-  }
-  :is(.rail-settings, .tabbar-tab)[aria-current="page"] .glyph-gear {
-    rotate: 60deg;
-  }
   .creator-advanced {
     transition:
       opacity 160ms ease-out,
