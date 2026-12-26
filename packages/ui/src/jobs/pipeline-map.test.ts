@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest"
 import type { PipelineLine, PipelinePart, PipelineShown } from "./client.ts"
-import { drawn, placed } from "./pipeline-map.ts"
+import { drawn, heightOf, placed } from "./pipeline-map.ts"
 
 const now = Date.parse("2026-12-26T12:00:00Z")
 const part = (id: string, more: Partial<PipelinePart> = {}): PipelinePart => ({
@@ -49,34 +49,60 @@ const shown = (
 const at = (view: ReturnType<typeof drawn>, id: string) => view.boxes.find((one) => one.id === id)!
 
 describe("a pipeline's map", () => {
-  test("many that start alike are one box, with the worst of them, until it is opened", () => {
-    const fold = at(drawn(shown(), { now, open: [] }), "fold:merge:messages")
-    expect(fold).toMatchObject({
-      title: "4 collectors",
-      tone: "good",
-      detail: "all well · 8 today",
-    })
-    const ill = shown()
-    const one = drawn(
-      { ...ill, parts: ill.parts.map((p) => (p.name === "b" ? { ...p, state: "failing" } : p)) },
-      { now, open: [] },
+  test("the places items come from are in one box, each by name with how it is", () => {
+    const named = shown()
+    const view = drawn(
+      {
+        ...named,
+        parts: named.parts.map((p) =>
+          p.name === "a"
+            ? { ...p, title: "iMessage", last_came: now - 300_000 }
+            : p.name === "b"
+              ? { ...p, state: "failing" }
+              : p,
+        ),
+      },
+      { now },
     )
-    expect(at(one, "fold:merge:messages")).toMatchObject({
-      tone: "bad",
-      detail: "1 need a look · 8 today",
-    })
-    const open = drawn(shown(), { now, open: ["fold:merge:messages"] })
-    expect(open.boxes.filter((box) => box.kind === "service")).toHaveLength(4)
+    const box = at(view, "from:merge:messages")
+    expect(box.title).toBe("4 sources")
+    expect(box.rows.map((row) => [row.title, row.tone])).toEqual([
+      ["iMessage", "good"],
+      ["b", "bad"],
+      ["c", "good"],
+      ["d", "good"],
+    ])
+    expect(box.rows[0]!.detail).toBe("5m")
+    expect(box.rows[1]!.detail).toBe("failing")
+    // One run's way: only where it came from stands out.
+    const path = [
+      {
+        line: "service:a>>merge:messages",
+        state: "delivered",
+        run: null,
+        error: null,
+        at: now,
+        settled: now,
+      },
+    ]
+    expect(
+      at(drawn(named, { now, path }), "from:merge:messages").rows.map((row) => row.dim),
+    ).toEqual([false, true, true, true])
+  })
+
+  test("two outcomes to one place are one wire that names both", () => {
+    const wires = drawn(shown(), { now }).wires.filter((one) => one.to === "duet:Claude")
+    expect(wires.map((one) => one.label)).toEqual(["deliver, digest"])
   })
 
   test("what starts a script is said on it, and is no box", () => {
-    const view = drawn(shown(), { now, open: [] })
+    const view = drawn(shown(), { now })
     expect(view.boxes.some((one) => one.kind === "schedule")).toBe(false)
     expect(at(view, "script:news").word).toBe("Every 5m")
   })
 
   test("picking an end dims what does not lead to it; a run, what it did not pass", () => {
-    const only = drawn(shown(), { now, open: [], only: "duet:open-source" })
+    const only = drawn(shown(), { now, only: "duet:open-source" })
     expect(only.boxes.filter((one) => !one.dim).map((one) => one.id)).toEqual([
       "script:news",
       "duet:open-source",
@@ -91,7 +117,6 @@ describe("a pipeline's map", () => {
     })
     const path = drawn(shown(), {
       now,
-      open: [],
       path: [
         step("service:a>>merge:messages", 0),
         step("merge:messages>>script:facts", 0),
@@ -105,10 +130,10 @@ describe("a pipeline's map", () => {
 
   test("beside another revision, what is new and what is gone", () => {
     const next = shown([part("script:shout")], [line("merge:messages", "script:shout")], 2)
-    const added = drawn(next, { now, open: [], against: shown() })
+    const added = drawn(next, { now, against: shown() })
     expect(at(added, "script:shout").change).toBe("added")
     expect(at(added, "script:facts").change).toBe(null)
-    const gone = drawn(shown(), { now, open: [], against: next })
+    const gone = drawn(shown(), { now, against: next })
     expect(at(gone, "script:shout").change).toBe("removed")
     expect(gone.wires.find((one) => one.to === "script:shout")!.change).toBe("removed")
   })
@@ -128,7 +153,7 @@ describe("a pipeline's map", () => {
           line("schedule:sweep", "script:sweep"),
         ],
       ),
-      { now, open: [] },
+      { now },
     )
     expect(at(view, "script:alert")).toMatchObject({ word: "Webhook", detail: "3 today" })
     const spot = placed(view.boxes, view.wires, 1300)
@@ -143,33 +168,32 @@ describe("a pipeline's map", () => {
       [part("script:asks"), part("script:keep")],
       [line("script:asks", "duet:Claude"), line("merge:messages", "script:keep")],
     )
-    for (const open of [[], ["fold:merge:messages"]])
-      for (const room of [1300, 340]) {
-        const { boxes, wires } = drawn(extra, { now, open })
-        const spot = placed(boxes, wires, room)
-        expect(spot.across).toBe(room === 1300)
-        expect(spot.width).toBeLessThanOrEqual(room)
-        wires.forEach((wire, n) => {
-          // Every level or upright stretch of it: a curve only joins two of them in the space between.
-          let [x, y] = [0, 0]
-          for (const [, op, rest] of spot.tracks[n]!.path.matchAll(/([MHVQC])([^MHVQC]*)/g)) {
-            const n = rest!.trim().split(/\s+/).map(Number)
-            const from = { x, y }
-            if (op === "H") x = n[0]!
-            else if (op === "V") y = n[0]!
-            else [x, y] = [n.at(-2)!, n.at(-1)!]
-            if (op !== "H" && op !== "V") continue
-            for (const [id, box] of spot.at) {
-              if (id === wire.from || id === wire.to) continue
-              const apart =
-                Math.max(from.x, x) <= box.x ||
-                Math.min(from.x, x) >= box.x + spot.box.width ||
-                Math.max(from.y, y) <= box.y ||
-                Math.min(from.y, y) >= box.y + spot.box.height
-              expect(apart, `${wire.from} to ${wire.to} past ${id}`).toBe(true)
-            }
+    for (const room of [1300, 340]) {
+      const { boxes, wires } = drawn(extra, { now })
+      const spot = placed(boxes, wires, room)
+      expect(spot.across).toBe(room === 1300)
+      expect(spot.width).toBeLessThanOrEqual(room)
+      wires.forEach((wire, n) => {
+        // Every level or upright stretch of it: a curve only joins two of them in the space between.
+        let [x, y] = [0, 0]
+        for (const [, op, rest] of spot.tracks[n]!.path.matchAll(/([MHVQC])([^MHVQC]*)/g)) {
+          const n = rest!.trim().split(/\s+/).map(Number)
+          const from = { x, y }
+          if (op === "H") x = n[0]!
+          else if (op === "V") y = n[0]!
+          else [x, y] = [n.at(-2)!, n.at(-1)!]
+          if (op !== "H" && op !== "V") continue
+          for (const [id, box] of spot.at) {
+            if (id === wire.from || id === wire.to) continue
+            const apart =
+              Math.max(from.x, x) <= box.x ||
+              Math.min(from.x, x) >= box.x + spot.wide ||
+              Math.max(from.y, y) <= box.y ||
+              Math.min(from.y, y) >= box.y + heightOf(boxes.find((one) => one.id === id)!)
+            expect(apart, `${wire.from} to ${wire.to} past ${id}`).toBe(true)
           }
-        })
-      }
+        }
+      })
+    }
   })
 })

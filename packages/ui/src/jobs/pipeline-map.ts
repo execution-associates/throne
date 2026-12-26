@@ -17,11 +17,19 @@ export interface Box {
   readonly tone: Tone
   /** Off the path that is picked out. */
   readonly dim: boolean
-  /** The parts folded into it. */
-  readonly members: ReadonlyArray<string>
+  /** The places items come from that are listed in it, each a part. */
+  readonly rows: ReadonlyArray<Row>
   /** Against another revision. */
   readonly change: "added" | "removed" | null
   readonly column: number
+}
+export interface Row {
+  readonly id: string
+  readonly title: string
+  readonly detail: string
+  readonly tone: Tone
+  readonly dim: boolean
+  readonly change: "added" | "removed" | null
 }
 export interface Wire {
   readonly from: string
@@ -39,8 +47,10 @@ export interface Drawn {
   readonly wires: ReadonlyArray<Wire>
 }
 
-/** So many that start alike and go to one place are drawn as one. */
-const foldFrom = 4
+/** So many that start alike and go to one place are listed in one box, each by name. */
+const listFrom = 4
+/** What a part is called: what its pipeline calls it, else its job's name. */
+export const titleOf = (part: PipelinePart): string => part.title ?? part.job ?? part.name
 
 const kindWords: Record<string, string> = {
   service: "Service",
@@ -156,8 +166,6 @@ export function drawn(
   shown: PipelineShown,
   how: {
     readonly now: number
-    /** Folded boxes that are open. */
-    readonly open: ReadonlyArray<string>
     /** Only what leads to this end stands out. */
     readonly only?: string | null
     /** One item's way: only the lines it took. */
@@ -194,16 +202,16 @@ export function drawn(
   const places = parts.filter((one) => !isClock(one))
 
   const boxOf = new Map(places.map((one) => [one.id, one.id]))
-  const folds = new Map<string, PipelinePart[]>()
+  const lists = new Map<string, PipelinePart[]>()
   for (const part of places) {
     const out = flows.filter((one) => one.from === part.id)
     if (out.length !== 1 || flows.some((one) => one.to === part.id)) continue
     if (!["service", "script"].includes(part.kind)) continue
-    const key = `fold:${out[0]!.to}`
-    folds.set(key, [...(folds.get(key) ?? []), part])
+    const key = `from:${out[0]!.to}`
+    lists.set(key, [...(lists.get(key) ?? []), part])
   }
-  for (const [key, members] of folds)
-    if (members.length < foldFrom || how.open.includes(key)) folds.delete(key)
+  for (const [key, members] of lists)
+    if (members.length < listFrom) lists.delete(key)
     else for (const one of members) boxOf.set(one.id, key)
 
   const lit = new Set(
@@ -236,42 +244,41 @@ export function drawn(
     boxes.push({
       id,
       kind: part.kind,
-      title: part.job ?? part.name,
+      title: titleOf(part),
       word: clock ? capital(clockWords(clock)) : kindOfPart(part.kind),
       detail: shown.pipeline.live && !took ? detail : "",
       tone: shown.pipeline.live && !took ? tone : "quiet",
       dim: picks && !lit.has(id),
-      members: [],
+      rows: [],
       change: changeOf(part.id, hasPart, hadPart),
       column: isEnd(part) ? last : columnOf(id),
     })
   }
-  for (const [id, members] of folds) {
-    const all = members.map((one) => standing(one, lines, now))
-    const worst =
-      (["bad", "warn", "good"] as const).find((tone) => all.some((one) => one.tone === tone)) ??
-      "quiet"
-    const ill = all.filter((one) => one.tone === "bad" || one.tone === "warn").length
-    const off = members.filter((one) => one.on === false).length
-    const came = members.reduce((n, one) => n + (one.came ?? 0), 0)
+  for (const [id, members] of lists) {
     const live = shown.pipeline.live && !took
     boxes.push({
       id,
-      kind: "fold",
-      title: `${members.length} collectors`,
-      word: "Tap to open",
-      detail: live
-        ? [
-            ill > 0 ? `${ill} need a look` : "all well",
-            off > 0 ? `${off} off` : null,
-            came > 0 ? `${came} today` : null,
-          ]
-            .filter(Boolean)
-            .join(" · ")
-        : "",
-      tone: live ? worst : "quiet",
+      kind: "sources",
+      title: `${members.length} sources`,
+      word: "",
+      detail: "",
+      tone: "quiet",
       dim: picks && !lit.has(id),
-      members: members.map((one) => one.id),
+      rows: members.map((one) => {
+        const { tone, detail } = standing(one, lines, now)
+        return {
+          id: one.id,
+          title: titleOf(one),
+          // In a list there is room for one word: what is wrong, else when it last had something.
+          detail:
+            live && detail !== "nothing yet"
+              ? detail.split(" · ").at(tone === "good" ? -1 : 0)!
+              : "",
+          tone: live ? tone : "quiet",
+          dim: picks && !flows.some((line) => line.from === one.id && lineLit(line)),
+          change: changeOf(one.id, hasPart, hadPart),
+        }
+      }),
       change: null,
       column: columnOf(id),
     })
@@ -281,7 +288,8 @@ export function drawn(
   for (const line of flows) {
     const from = boxOf.get(line.from)!
     const to = boxOf.get(line.to)!
-    const key = `${from} ${line.on ?? ""} ${to}`
+    // Two outcomes to one place are one wire, which names both.
+    const key = `${from} ${to}`
     const step = took?.get(line.id)
     const before = wires.get(key)
     wires.set(key, {
@@ -289,12 +297,17 @@ export function drawn(
       to,
       label: step
         ? `+${elapsed(Math.max(0, step.at - began))}${step.state === "failed" ? " failed" : ""}`
-        : (before?.label ?? (took ? "" : lineLabel(line))),
+        : took
+          ? (before?.label ?? "")
+          : [...new Set([before?.label ?? "", lineLabel(line)])].filter(Boolean).join(", "),
       dim: (before?.dim ?? true) && picks && !lineLit(line),
       held: (before?.held ?? false) || (line.held ?? false),
       tells: false,
       busy: (before?.busy ?? false) || (line.running ?? 0) > 0,
-      change: changeOf(line.id, hasLine, had),
+      change:
+        before && before.change !== changeOf(line.id, hasLine, had)
+          ? null
+          : changeOf(line.id, hasLine, had),
     })
   }
   // What a decision's model is told comes from a script's last answer: no item passes there.
@@ -326,12 +339,17 @@ export interface Placed {
   readonly across: boolean
   readonly width: number
   readonly height: number
-  readonly box: { readonly width: number; readonly height: number }
+  /** How wide every box is; how tall, heightOf says. */
+  readonly wide: number
   readonly at: ReadonlyMap<string, Spot>
   /** Each wire's, in their order. */
   readonly tracks: ReadonlyArray<Track>
 }
 const boxHeight = 68
+const rowHeight = 28
+/** A box is as tall as what it lists. */
+export const heightOf = (box: Box): number =>
+  box.rows.length === 0 ? boxHeight : 34 + box.rows.length * rowHeight
 /** Across, between columns: room for a wire's words. */
 const gap = 76
 const boxWidth = 176
@@ -369,22 +387,22 @@ function rows(
   room: number,
 ): Placed {
   const over = paths.length > 0 ? placed(paths, wires, room) : null
-  const box = over?.box ?? { width: boxWidth, height: boxHeight }
+  const wide = over?.wide ?? boxWidth
   const space = 20
-  const per = Math.max(1, Math.floor((room + space) / (box.width + space)))
+  const per = Math.max(1, Math.floor((room + space) / (wide + space)))
   const top = over ? over.height + 32 : 0
   const at = new Map(over?.at)
   alone.forEach((one, n) =>
     at.set(one.id, {
-      x: (n % per) * (box.width + space),
-      y: top + Math.floor(n / per) * (box.height + space),
+      x: (n % per) * (wide + space),
+      y: top + Math.floor(n / per) * (boxHeight + space),
     }),
   )
   return {
     across: over?.across ?? true,
-    width: Math.max(over?.width ?? 0, Math.min(alone.length, per) * (box.width + space) - space),
-    height: top + Math.ceil(alone.length / per) * (box.height + space) - space,
-    box,
+    width: Math.max(over?.width ?? 0, Math.min(alone.length, per) * (wide + space) - space),
+    height: top + Math.ceil(alone.length / per) * (boxHeight + space) - space,
+    wide,
     at,
     tracks: over?.tracks ?? [],
   }
@@ -406,7 +424,7 @@ function across(
   const column = new Map(boxes.map((one) => [one.id, one.column]))
   const slots = new Map<string, Slot>()
   for (const box of boxes) {
-    const slot = { id: box.id, tall: boxHeight, from: [] }
+    const slot = { id: box.id, tall: heightOf(box), from: [] }
     slots.set(box.id, slot)
     columns[box.column]!.push(slot)
   }
@@ -441,7 +459,7 @@ function across(
   }
   const x = (c: number) => c * (boxWidth + gap)
   const at = new Map(
-    boxes.map((one) => [one.id, { x: x(one.column), y: middle.get(one.id)! - boxHeight / 2 }]),
+    boxes.map((one) => [one.id, { x: x(one.column), y: middle.get(one.id)! - heightOf(one) / 2 }]),
   )
   const tracks = wires.map((wire, n): Track => {
     const first = column.get(wire.from)!
@@ -459,7 +477,7 @@ function across(
       label: { x: x(first) + boxWidth + gap / 2, y: (stops[0]! + stops[1]!) / 2 },
     }
   })
-  return { across: true, width, height, box: { width: boxWidth, height: boxHeight }, at, tracks }
+  return { across: true, width, height, wide: boxWidth, at, tracks }
 }
 
 function down(boxes: ReadonlyArray<Box>, wires: ReadonlyArray<Wire>, room: number): Placed {
@@ -496,26 +514,31 @@ function down(boxes: ReadonlyArray<Box>, wires: ReadonlyArray<Wire>, room: numbe
   })
   const margin = lanes.length * 14 + (lanes.length > 0 ? 14 : 0)
   const width = Math.min(room, margin + 340)
-  const box = { width: width - margin, height: boxHeight }
-  const step = boxHeight + 34
-  const at = new Map(order.map((one, n) => [one.id, { x: margin, y: n * step }]))
+  const wide = width - margin
+  const tall = new Map(order.map((one) => [one.id, heightOf(one)]))
+  const at = new Map<string, Spot>()
+  let height = -34
+  for (const one of order) {
+    at.set(one.id, { x: margin, y: height + 34 })
+    height += 34 + heightOf(one)
+  }
   const tracks = wires.map((wire, n): Track => {
     const from = at.get(wire.from)!
     const to = at.get(wire.to)!
     const lane = laneOf[n]
     if (lane === null || lane === undefined) {
-      const x = margin + box.width / 2
-      const y = from.y + boxHeight
+      const x = margin + wide / 2
+      const y = from.y + tall.get(wire.from)!
       return { path: `M ${x} ${y} V ${to.y - 2}`, label: { x: x + 8, y: (y + to.y) / 2 } }
     }
     const x = margin - 14 - lane * 14
-    const start = from.y + boxHeight / 2 + 12
-    const end = to.y + boxHeight / 2 - 12
+    const start = from.y + tall.get(wire.from)! / 2 + 12
+    const end = to.y + tall.get(wire.to)! / 2 - 12
     const turn = Math.sign(end - start) * 6
     return {
       path: `M ${margin} ${start} H ${x + 6} Q ${x} ${start} ${x} ${start + turn} V ${end - turn} Q ${x} ${end} ${x + 6} ${end} H ${margin - 2}`,
       label: null,
     }
   })
-  return { across: false, width, height: order.length * step - 34, box, at, tracks }
+  return { across: false, width, height, wide, at, tracks }
 }

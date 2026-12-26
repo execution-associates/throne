@@ -63,6 +63,18 @@ describe("a graph", () => {
       }),
     ).toThrow("two ways")
   })
+  test("a part has a title of its own, which is no other part", () => {
+    const wired = (title: string) =>
+      graphOf(({ service, script }) => void service("a", { title }).to(script("x")))
+    expect(wired("iMessage").nodes[0]).toEqual({
+      id: "service:a",
+      kind: "service",
+      name: "a",
+      title: "iMessage",
+    })
+    expect(badGraph(wired("iMessage"))).toBeUndefined()
+    expect(badGraph(wired(" "))).toContain("title")
+  })
   test("a script's answer is an item by its text, or whole", () => {
     expect(itemOf("hi")).toEqual({ text: "hi", value: "hi" })
     expect(itemOf({ id: 7, text: "hi", facts: { vip: true } })).toMatchObject({
