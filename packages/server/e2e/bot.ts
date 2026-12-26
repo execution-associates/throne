@@ -314,7 +314,13 @@ export async function run(s: System) {
   expect(gauge).toMatchObject({ name: "gauge", created_by: "bot" })
   const { jobs: allJobs } = await s.tool<{
     jobs: Array<{ id: string; name: string; owner_kind: string; owner: string; spec: unknown }>
-  }>("list_jobs", {})
+  }>("list_jobs", { full: true })
+  // As a model asks: in short, and by a word of it.
+  const listed = await s.tool<{ jobs: Array<Record<string, unknown>> }>("list_jobs", { q: "Gauge" })
+  expect(listed.jobs).toHaveLength(1)
+  expect(listed.jobs[0]).toMatchObject({ name: "echo.gauge", on: true, owner: "bot echo" })
+  expect(listed.jobs[0]).not.toHaveProperty("spec")
+  expect((await s.tool<{ jobs: [] }>("list_jobs", { q: "no such job" })).jobs).toEqual([])
   expect(allJobs.find((one) => one.id === gauge!.id)).toMatchObject({
     name: "echo.gauge",
     owner_kind: "bot",

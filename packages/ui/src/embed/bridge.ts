@@ -2,6 +2,7 @@
 // connector's, `throne_app` (packages/server/src/app-bridge.ts). A request is a
 // call of its own; everything live shares one channel, a poll that waits for
 // what arrived and sends for what the page says, each in order.
+import type { Names } from "./drive.ts"
 import { ask, type ToolAnswer } from "./host.ts"
 
 /** Most of a request's body one call carries. */
@@ -99,6 +100,11 @@ export class Bridge {
         await pause(Math.min(500 * 2 ** (tried - 1), 10_000))
       }
     }
+  }
+
+  /** Every name in throne with its page (packages/server/src/app-names.ts). */
+  names(): Promise<Names> {
+    return this.insist<Names>({ op: "names" }, 2)
   }
 
   async request(request: Request): Promise<Response> {

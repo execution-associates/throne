@@ -16,6 +16,8 @@ import { Mount } from "@effect/ui"
 import { Effect, Schema, Stream } from "effect"
 import { addressFrame } from "../agent/PageView.ts"
 import { pageDocument } from "../agent/page-bridge.ts"
+import { inClaude } from "../embed/marker.ts"
+import { pictureOf } from "./PagePicture.ts"
 
 const own = (url: string): boolean => {
   try {
@@ -75,6 +77,18 @@ export const PagePreview = Mount.makeStream(
             made.src = url
           }
           const load = () => {
+            // Nothing is framed there: a page's still picture, and an address its plain card.
+            if (inClaude()) {
+              if (address) return
+              const picture = document.createElement("img")
+              picture.className = "library-preview-picture"
+              picture.alt = ""
+              picture.addEventListener("load", () => node.classList.add("library-preview-on"))
+              picture.addEventListener("error", () => picture.remove())
+              picture.src = pictureOf(src, "card")
+              node.append(picture)
+              return
+            }
             if (address) {
               // Throne's own origin is never framed with its own origin kept.
               if (own(src)) return

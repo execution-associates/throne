@@ -10,6 +10,7 @@
 // arrived, `send` carries what the page opens, says and closes.
 import { randomUUID } from "node:crypto"
 import type { AccessIdentity } from "./access.ts"
+import { namesOf } from "./app-names.ts"
 import type { AppTickets } from "./app-tickets.ts"
 import type { Tool, ToolAnswer, View } from "./mcp.ts"
 
@@ -114,7 +115,7 @@ export const paced = (peer: Peer): Pick<Peer, "open" | "send" | "close"> => {
   }
 }
 
-const served = (path: string) => path.startsWith("/api/") || path.startsWith("/fonts/")
+const served = (path: string) => /^\/(?:api|fonts|wallpapers)\//.test(path)
 /** The request headers the UI sets itself. */
 const passed = ["accept", "content-type", "range", "if-none-match"]
 
@@ -372,7 +373,7 @@ export class AppBridge {
       content: [
         {
           type: "text",
-          text: "Throne's page is opening in this conversation, in the side panel where Claude puts it there. While it is open, its own tools move it (go_to) and say where the person is (where_am_i): use those rather than opening it again.",
+          text: "Throne's page is opening in this conversation, in the side panel where Claude puts it there. While it is open, its own tools move it by name (go_to), scroll it (scroll) and read it (look, where_am_i): use those rather than opening it again.",
         },
       ],
       _meta: {
@@ -391,6 +392,12 @@ export class AppBridge {
     switch (args.op) {
       case "request":
         return this.request(args, owner, email)
+      case "names":
+        return namesOf((path) => {
+          const url = new URL(path, this.deps.origin() || "https://throne")
+          const caller = { email, commonName: "" }
+          return this.deps.serve({ request: new Request(url), url, caller })
+        })
       case "more":
         return this.more(String(args.id), Number(args.offset), owner)
       case "part":

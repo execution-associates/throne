@@ -194,7 +194,7 @@ export async function run(s: System) {
     const { page } = s
     await page.setViewport({ width: 560, height: 800 })
     await page.goto(`http://127.0.0.1:${host.port}/`)
-    const view = await s.until(
+    let view = await s.until(
       async () => page.frames().find((one) => one.url().includes("/mcp_apps")),
       "throne's frame",
     )
@@ -225,17 +225,156 @@ export async function run(s: System) {
     const offered = await page.evaluate(() => (globalThis as any).askView("tools/list", {}))
     assert.deepEqual(
       offered.tools.map((one: { name: string }) => one.name),
-      ["go_to", "where_am_i"],
+      ["go_to", "scroll", "look", "screenshot", "where_am_i"],
     )
     const moved = await drive("go_to", { path: "/jobs/new" })
     assert.equal(JSON.parse(moved.content[0]!.text).path, "/jobs/new")
     await shown("New job")
-    assert.equal((await drive("go_to", { path: "/nowhere" })).isError, true)
+    assert.equal((await drive("go_to", { to: "/nowhere" })).isError, true)
+    assert.equal((await drive("go_to", { to: "payroll zeppelin" })).isError, true)
+    // By what the person calls it, wherever they are: one call.
+    const settings = JSON.parse(
+      (await drive("go_to", { to: "the appearance settings" })).content[0]!.text,
+    )
+    assert.equal(settings.path, "/settings/appearance")
+    const down = JSON.parse((await drive("scroll", { to: "bottom" })).content[0]!.text)
+    assert.equal(down.scrolled, true)
+    assert.notDeepEqual(down.in_view, settings.in_view)
+    const looked = (await drive("look")).content[0]!.text
+    assert.match(looked, /^at \/settings\/appearance\ne\d+ /)
+    assert.match(looked, /\(out of view\)/)
+    const ref = /^(e\d+) .*\(out of view\)$/m.exec(looked)![1]!
+    const back = JSON.parse((await drive("scroll", { to: ref })).content[0]!.text)
+    assert.ok(back.target.startsWith(`${ref} `))
+    assert.match(
+      (await drive("look")).content[0]!.text,
+      new RegExp(`^${ref} (?!.*out of view)`, "m"),
+    )
     await go(`/agent/${made.address}`)
     await page.waitForFunction((id) => (globalThis as any).place?.page.id === id, {}, made.address)
     const at = JSON.parse((await drive("where_am_i")).content[0]!.text)
-    assert.deepEqual(at.page, { kind: "agent", id: made.address, tab: "terminal" })
+    assert.deepEqual(at.page, { kind: "agent", id: made.address, tab: "chat" })
     await view.waitForSelector("textarea[data-chat-draft]")
+
+    // As wide as a desktop, and with Terminal picked on throne's own page: still its Chat,
+    // with no switch, and what throne keeps for that page is left as it was.
+    const picked = { agentView: { [made.address]: "terminal" } }
+    await s.api("ui-state", picked, "PATCH")
+    await page.setViewport({ width: 1200, height: 800 })
+    await page.reload()
+    const wide = await s.until(
+      async () => page.frames().find((one) => one.url().includes("/mcp_apps")),
+      "throne's frame, wide",
+    )
+    await wide.waitForSelector("textarea[data-chat-draft]")
+    assert.equal(await wide.$(".mode-toggle"), null)
+    assert.equal(await wide.$(".xterm"), null)
+    const state = await s.api<typeof picked>("ui-state")
+    assert.equal(state.agentView[made.address], "terminal")
+
+    // The backdrop is there as a still: its bytes came through Claude, under its scrim.
+    await wide.waitForFunction(() => {
+      const drawn = getComputedStyle(document.querySelector(".app")!).backgroundImage
+      return drawn.startsWith("linear-gradient(") && drawn.includes('url("blob:')
+    })
+    assert.equal(await wide.$(".moving-backdrop"), null)
+    await page.screenshot({ path: "/tmp/panel.png" })
+    await page.setViewport({ width: 560, height: 800 })
+    await page.reload()
+    view = await s.until(
+      async () => page.frames().find((one) => one.url().includes("/mcp_apps")),
+      "throne's frame, narrow again",
+    )
+    await view.waitForSelector("textarea[data-chat-draft]")
+
+    // A page the agent opened, which no frame here can show: its still picture, drawn where it
+    // can do nothing, at an address of its own.
+    let reached = 0
+    const outside = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => (reached++, new Response("")),
+    })
+    const tides = join(s.home, "tides.html")
+    await writeFile(
+      tides,
+      `<!doctype html><title>Tides</title><body style="background:#0a7d4f;color:#fff;font:80px sans-serif">High tide
+<script>fetch("http://127.0.0.1:${outside.port}/act", { method: "POST" }).catch(() => {})
+new Image().src = "http://127.0.0.1:${outside.port}/pixel"</script>`,
+    )
+    await s.tool("open_page", { path: tides, title: "Tide map", terminal: made.address })
+    await s.api(
+      "server-settings",
+      {
+        settings: { THRONE_PICTURE_BROWSER: `http://${new URL(s.browser.wsEndpoint()).host}` },
+      },
+      "PUT",
+    )
+    await s.until(
+      async () => (await s.api<{ pages: unknown[] }>("library/pages")).pages.length > 0,
+      "the page in the Library",
+    )
+    const page1 = JSON.parse((await drive("go_to", { to: "the tide map" })).content[0]!.text)
+    assert.equal(page1.page.kind, "page")
+    assert.equal(page1.title, "Tide map")
+    const drawn = (selector: string) =>
+      view.waitForFunction(
+        (at) => {
+          const one = document.querySelector<HTMLImageElement>(at)
+          return one !== null && one.complete && one.naturalWidth > 0
+        },
+        {},
+        selector,
+      )
+    await drawn(".page-still img")
+    await drive("go_to", { to: "library" })
+    await drawn(".library-preview-picture")
+    assert.equal(await view.$("iframe"), null)
+    assert.equal(reached, 0)
+    await outside.stop(true)
+
+    // The agent's own views, by name; throne's own page keeps the tab it had.
+    const panes = async () =>
+      (await s.api<{ panes: Record<string, { selected?: string }> }>("ui-state")).panes
+    const before = await panes()
+    await drive("go_to", { to: `/agent/${made.address}` })
+    const files = JSON.parse((await drive("go_to", { to: "files" })).content[0]!.text)
+    assert.equal(files.showing, "Files")
+    await view.waitForSelector(".pane-files:not(.hidden)", { visible: true })
+    const chat = JSON.parse((await drive("go_to", { to: "back to the chat" })).content[0]!.text)
+    assert.equal(chat.showing, "Agent")
+    await view.waitForSelector("textarea[data-chat-draft]", { visible: true })
+    assert.deepEqual(await panes(), before)
+
+    // What the person sees, as a picture: painted, and a secret covered.
+    await view.evaluate(() => {
+      const secret = document.createElement("div")
+      secret.dataset.secret = ""
+      secret.textContent = "hunter2"
+      secret.style.cssText = "position:fixed;left:0;top:0;width:100px;height:100px;z-index:99"
+      document.querySelector(".app")!.append(secret)
+    })
+    const shot = (await drive("screenshot")).content as unknown as Array<{
+      data: string
+      mimeType: string
+    }>
+    await writeFile("/tmp/shot.jpg", Buffer.from(shot[1]!.data, "base64"))
+    const colours = await page.evaluate(async (data) => {
+      const image = new Image()
+      image.src = `data:image/jpeg;base64,${data}`
+      await image.decode()
+      const canvas = document.createElement("canvas")
+      canvas.width = image.width
+      canvas.height = image.height
+      const ctx = canvas.getContext("2d")!
+      ctx.drawImage(image, 0, 0)
+      const seen = new Set<number>()
+      for (const value of ctx.getImageData(0, 0, image.width, image.height).data) seen.add(value)
+      return { secret: [...ctx.getImageData(50, 50, 1, 1).data], tones: seen.size }
+    }, shot[1]!.data)
+    assert.ok(colours.secret.slice(0, 3).every((one) => Math.abs(one - 128) < 6))
+    assert.ok(colours.tones > 50)
+    await view.evaluate(() => document.querySelector(".app > [data-secret]")!.remove())
 
     // An ask answered here reaches the terminal of the agent that asked.
     await view.type("textarea[data-chat-draft]", "ASK: Which harbor?")

@@ -752,7 +752,7 @@ Throne keeps the keys agents, bots, jobs and scripts need, one kind of secret (`
 
 ## Jobs
 
-A job is one of three kinds: a script, which runs and ends; a service, a program kept running; or a pipeline, which wires the other two together ([Pipelines](#pipelines)). A script is a Bun script that throne runs by hand, on a schedule, from a webhook or on one of its events, durably, and keeps the history of (`packages/server/src/jobs/`). The actions `list_jobs`, `create_job`, `update_job`, `run_job`, `get_run`, `read_run_log`, `retry_run`, `send_run_event`, `add_trigger`, `add_job_alert` and the rest are `/api` routes and MCP tools alike (`jobs/api.ts`), the person's and agents', not a bot's.
+A job is one of three kinds: a script, which runs and ends; a service, a program kept running; or a pipeline, which wires the other two together ([Pipelines](#pipelines)). A script is a Bun script that throne runs by hand, on a schedule, from a webhook or on one of its events, durably, and keeps the history of (`packages/server/src/jobs/`). The actions `list_jobs`, `create_job`, `update_job`, `run_job`, `get_run`, `read_run_log`, `retry_run`, `send_run_event`, `add_trigger`, `add_job_alert` and the rest are `/api` routes and MCP tools alike (`jobs/api.ts`), the person's and agents', not a bot's. As tools, `list_jobs` and `list_archived` answer in short unless asked for `full` (`short-lists.ts`, an action's `toolArgs`); their routes answer whole, for the UI.
 
 - `spec.ts`: a job is `main.ts` (`code`), any other files beside it (`files`, by path, 2 MB in all), and settings (the secrets it reads, the webhooks it pushes to, its default input, one at a time, a timeout, and run-level retries: `retries`, 0 to 10, and `retry_backoff_seconds`, 30 by default, doubled for each retry after the first).
 - A job runs unsandboxed, so it takes no npm packages: a save that names or imports one is refused (`checkSpec`). Bun's and Node's own modules are not packages, `fs` as much as `node:fs`.
@@ -2035,8 +2035,8 @@ only (`appTools`, `appViews`; `serveMcp`'s `views`).
   opened to the internet for it. `shims.ts` puts `fetch`, `EventSource` and
   `WebSocket` for the page's own origin over it, so the rest of the UI asks as it
   does everywhere. `media.ts` does the same for pictures, whose addresses are
-  attributes. The server answers with the Access listener's own routes, `/api` and
-  `/fonts` only, and the three sockets through a `Peer`.
+  attributes. The server answers with the Access listener's own routes, `/api`,
+  `/fonts` and `/wallpapers` only, and the three sockets through a `Peer`.
 - A request is one call. Streams and sockets share a long poll a page (`poll`) and
   ordered batches (`send`); a round trip through Claude is about half a second, so
   a terminal lags by that much. What a page has not taken is bounded, and a page
@@ -2048,14 +2048,29 @@ only (`appTools`, `appViews`; `serveMcp`'s `views`).
   model could reach what `notActions` keeps from tools. Claude Code does write
   `_meta` into a session's transcript, so there the hint is what holds. A ticket is one person's, and ends 30 minutes
   after its page last asked.
-- The page offers Claude two tools of its own (`drive.ts`), as an MCP App may: `go_to`
-  moves it to another page and answers where it landed, `where_am_i` reads that. It also
-  reports its place with `ui/update-model-context` whenever it changes. They navigate
-  and press nothing, and they answer with an error while the page opens or once it has
-  ended.
-- Frames (a page an agent opened, a job's UI, a PDF) cannot load there and give way
-  to a link to throne, as links that leave the page do. Backdrops and push
-  notifications are off.
+- The page offers Claude tools of its own (`drive.ts`), as an MCP App may. `go_to` takes
+  the person's words, a ref or a path: words are matched (`find.ts`) against the links on
+  the page and every name in throne, which `throne_app`'s `names` answers without the
+  megabytes of the lists (`app-names.ts`). `scroll` moves what scrolls or brings a named
+  thing into view, `look` outlines the page as a screen reader would (`outline.ts`), and
+  `where_am_i` sums it up. The same summary goes out with `ui/update-model-context` when
+  the person moves or scrolls. None presses a button or fills a field, and the outline
+  leaves out plain text and what fields hold, so a secret on the page is not in it. They
+  answer with an error while the page opens or once it has ended.
+- `screenshot` answers the panel as a picture (`picture.ts`): the page painted again on a
+  canvas, since no script can photograph its own page. What fields hold is not painted, and
+  whatever carries `data-secret` is covered: mark a secret a view shows with it.
+- Frames (a job's UI, a PDF) cannot load there and give way to a link to throne, as links
+  that leave the page do. A page an agent opened is its still picture instead, on its Library
+  card, in its tab and at `/library/page/<owner>/<id>`, where `go_to` lands. The server draws
+  it (`page-pictures.ts`) in the Chrome that Settings' Picture browser names, one without
+  logins: every request the page makes is answered from its own files or refused, but for a few
+  font and library hosts, so drawing it does nothing. An address is never drawn. Which tab
+  an agent's side area shows is not kept from there. Push notifications are off.
+- An agent or bot there is its Chat, with no switch to its Terminal, and nothing of that
+  is kept (`viewOf`, `chatOnly`); a plain terminal, and an agent without a Chat, is its
+  terminal. The backdrop is its still picture, brought over the bridge (`media.ts`),
+  never its loop.
 
 A Claude Code session on the person's own machine (Remote Control) shows no
 connector's panel. A claude.ai artifact opens beside one, and can hold the same
