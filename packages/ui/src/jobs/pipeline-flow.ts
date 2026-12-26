@@ -16,10 +16,69 @@ import {
 import "@xyflow/react/base.css"
 import { createElement as el, Fragment, useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { type Box, type Drawn, placed, type Track, type Wire } from "./pipeline-map.ts"
+import { type Box, type Drawn, heightOf, placed, type Track, type Wire } from "./pipeline-map.ts"
 import "./flow.css"
 
-type BoxNode = Node<{ box: Box; across: boolean; chosen: boolean; pick: () => void }>
+type BoxNode = Node<{
+  box: Box
+  across: boolean
+  chosen: string | null
+  pick: (id: string) => void
+}>
+/** Where items come from, each by name with how it is; a press on one is about that one. */
+function Sources({
+  box,
+  chosen,
+  pick,
+}: {
+  box: Box
+  chosen: string | null
+  pick: (id: string) => void
+}) {
+  return el(
+    "div",
+    {
+      className:
+        "pipe-box pipe-sources flex h-full w-full flex-col overflow-hidden rounded-surface border border-line bg-fill",
+      role: "group",
+      "aria-label": box.title,
+      "data-kind": box.kind,
+      "data-dim": box.dim ? "" : undefined,
+    },
+    el(
+      "span",
+      { className: "flex min-h-0 flex-1 items-center px-3 text-11 text-muted" },
+      box.title,
+    ),
+    ...box.rows.map((row) =>
+      el(
+        "button",
+        {
+          key: row.id,
+          type: "button",
+          className:
+            "pipe-row flex w-full flex-none cursor-pointer items-center gap-2 border-t border-line px-3 text-left",
+          "data-part": row.id,
+          "data-tone": row.tone,
+          "data-dim": row.dim && !box.dim ? "" : undefined,
+          "data-change": row.change ?? undefined,
+          "aria-pressed": chosen === row.id,
+          title: row.title,
+          onClick: () => pick(row.id),
+        },
+        el("span", { className: "pipe-dot flex-none rounded-full", "aria-hidden": true }),
+        el(
+          "span",
+          { className: "min-w-0 flex-1 truncate-1 text-12 font-medium text-strong" },
+          row.title,
+        ),
+        row.detail !== "" &&
+          el("span", { className: "flex-none text-11 tabular text-muted" }, row.detail),
+      ),
+    ),
+  )
+}
+
 function BoxView({ data: { box, across, chosen, pick } }: NodeProps<BoxNode>) {
   const handle = (type: "source" | "target", position: Position) =>
     el(Handle, { type, position, isConnectable: false })
@@ -27,26 +86,32 @@ function BoxView({ data: { box, across, chosen, pick } }: NodeProps<BoxNode>) {
     Fragment,
     null,
     handle("target", across ? Position.Left : Position.Top),
-    el(
-      "button",
-      {
-        type: "button",
-        className:
-          "pipe-box flex h-full w-full cursor-pointer flex-col justify-center gap-px rounded-surface border border-line bg-fill px-3 text-left",
-        "data-tone": box.tone,
-        "data-kind": box.kind,
-        "data-part": box.id,
-        "data-dim": box.dim ? "" : undefined,
-        "data-change": box.change ?? undefined,
-        "aria-pressed": chosen,
-        title: box.title,
-        onClick: pick,
-      },
-      el("span", { className: "truncate-1 text-11 text-muted" }, box.word),
-      el("span", { className: "truncate-1 text-13 font-medium text-strong" }, box.title),
-      box.detail !== "" &&
-        el("span", { className: "pipe-detail truncate-1 text-11 tabular text-muted" }, box.detail),
-    ),
+    box.rows.length > 0
+      ? el(Sources, { box, chosen, pick })
+      : el(
+          "button",
+          {
+            type: "button",
+            className:
+              "pipe-box flex h-full w-full cursor-pointer flex-col justify-center gap-px rounded-surface border border-line bg-fill px-3 text-left",
+            "data-tone": box.tone,
+            "data-kind": box.kind,
+            "data-part": box.id,
+            "data-dim": box.dim ? "" : undefined,
+            "data-change": box.change ?? undefined,
+            "aria-pressed": chosen === box.id,
+            title: box.title,
+            onClick: () => pick(box.id),
+          },
+          el("span", { className: "truncate-1 text-11 text-muted" }, box.word),
+          el("span", { className: "truncate-1 text-13 font-medium text-strong" }, box.title),
+          box.detail !== "" &&
+            el(
+              "span",
+              { className: "pipe-detail truncate-1 text-11 tabular text-muted" },
+              box.detail,
+            ),
+        ),
     handle("source", across ? Position.Right : Position.Bottom),
   )
 }
@@ -120,10 +185,11 @@ function Map_({
     id: box.id,
     type: "box",
     position: spot.at.get(box.id)!,
-    ...spot.box,
-    measured: spot.box,
+    width: spot.wide,
+    height: heightOf(box),
+    measured: { width: spot.wide, height: heightOf(box) },
     focusable: false,
-    data: { box, across: spot.across, chosen: args.chosen === box.id, pick: () => pick(box.id) },
+    data: { box, across: spot.across, chosen: args.chosen, pick },
   }))
   const edges: WireEdge[] = args.wires.map((wire, at) => ({
     id: `wire-${at}`,

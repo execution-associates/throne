@@ -43,6 +43,7 @@ const nodeView = (node: Placed) => {
     }
   if (node.kind === "schedule") return { id, kind, name, config: node.config }
   if (node.kind === "event") return { id, kind, name, match: node.match }
+  if (isJob(node) && node.title !== undefined) return { id, kind, name, title: node.title }
   return { id, kind, name }
 }
 

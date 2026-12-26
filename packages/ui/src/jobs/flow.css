@@ -79,3 +79,45 @@
   border-color: var(--coral);
   border-style: dashed;
 }
+
+/* The places items come from, listed in one box. */
+.pipe-sources {
+  border-left-width: 1px;
+}
+.pipe-sources:hover {
+  background: var(--fill);
+}
+.pipe-row {
+  height: 28px;
+}
+.pipe-row:hover,
+.pipe-row[aria-pressed="true"] {
+  background: var(--hover);
+}
+.pipe-row:focus-visible {
+  outline: 2px solid var(--peach);
+  outline-offset: -2px;
+}
+.pipe-row[data-dim] {
+  opacity: 0.35;
+}
+.pipe-row[data-change="added"] {
+  box-shadow: inset 3px 0 var(--good);
+}
+.pipe-row[data-change="removed"] {
+  box-shadow: inset 3px 0 var(--coral);
+}
+.pipe-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--faint);
+}
+.pipe-row[data-tone="good"] .pipe-dot {
+  background: var(--good);
+}
+.pipe-row[data-tone="warn"] .pipe-dot {
+  background: var(--warn);
+}
+.pipe-row[data-tone="bad"] .pipe-dot {
+  background: var(--coral);
+}
