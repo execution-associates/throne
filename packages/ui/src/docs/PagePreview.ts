@@ -80,13 +80,23 @@ export const PagePreview = Mount.makeStream(
             // Nothing is framed there: a page's still picture, and an address its plain card.
             if (inClaude()) {
               if (address) return
+              const note = document.createElement("p")
+              note.className = "library-preview-note"
+              note.textContent = "Drawing…"
               const picture = document.createElement("img")
               picture.className = "library-preview-picture"
               picture.alt = ""
-              picture.addEventListener("load", () => node.classList.add("library-preview-on"))
-              picture.addEventListener("error", () => picture.remove())
+              picture.addEventListener("load", () => {
+                note.remove()
+                node.classList.add("library-preview-on")
+              })
+              // The plain card is left.
+              picture.addEventListener("error", () => {
+                note.remove()
+                picture.remove()
+              })
               picture.src = pictureOf(src, "card")
-              node.append(picture)
+              node.append(note, picture)
               return
             }
             if (address) {
