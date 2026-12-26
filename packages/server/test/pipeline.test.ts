@@ -505,7 +505,9 @@ describe("a pipeline", () => {
     await pipelines.turned(job.id, false)
     now += 5 * 3600_000
     await pipelines.tick()
+    await pipelines.rewind(job.id)
     await jobs.update(job.id, { enabled: true })
+    await pipelines.tick()
     await pipelines.turned(job.id, true)
     await pipelines.tick()
     await delivery.tick()
@@ -533,10 +535,12 @@ describe("a pipeline", () => {
     await pipelines.emit(id, { text: "two" }, "2")
     await delivery.tick()
     await pipelines.tick()
-    expect(starts.map((one) => (one.input as { decided: unknown }).decided)).toEqual([
+    // The two start side by side, in either order.
+    const told = starts.map((one) => (one.input as { decided: { outcome: string } }).decided)
+    expect(told.toSorted((a, b) => a.outcome.localeCompare(b.outcome))).toEqual([
       { outcome: "deliver", rule: "vip" },
       { outcome: "log", rule: null },
-    ])
+    ] as never)
   })
 
   test("a service no pipeline takes from is told so, so it keeps its place", async () => {

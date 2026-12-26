@@ -144,7 +144,6 @@ const lineLabel = (line: PipelineLine): string =>
     line.where && line.where.length > 0 ? "some" : null,
     line.gather ? "in bursts" : null,
     line.digest && line.on !== "digest" ? "digest" : null,
-    line.held ? "held" : null,
   ]
     .filter(Boolean)
     .join(" · ")
@@ -266,15 +265,22 @@ export function drawn(
       dim: picks && !lit.has(id),
       rows: members.map((one) => {
         const { tone, detail } = standing(one, lines, now)
+        const held = flows.some((line) => line.from === one.id && line.held)
+        const words = detail.split(" · ")
+        // There is room for one word: what is wrong, else when it last had something.
+        const word =
+          one.on === false || tone === "bad" || tone === "warn"
+            ? words[0]!
+            : held
+              ? "held"
+              : detail === "nothing yet"
+                ? ""
+                : words.at(-1)!
         return {
           id: one.id,
           title: titleOf(one),
-          // In a list there is room for one word: what is wrong, else when it last had something.
-          detail:
-            live && detail !== "nothing yet"
-              ? detail.split(" · ").at(tone === "good" ? -1 : 0)!
-              : "",
-          tone: live ? tone : "quiet",
+          detail: live ? word : "",
+          tone: !live ? "quiet" : held && tone !== "bad" ? "warn" : tone,
           dim: picks && !flows.some((line) => line.from === one.id && lineLit(line)),
           change: changeOf(one.id, hasPart, hadPart),
         }
@@ -292,6 +298,10 @@ export function drawn(
     const key = `${from} ${to}`
     const step = took?.get(line.id)
     const before = wires.get(key)
+    const change = changeOf(line.id, hasLine, had)
+    // Beside another revision, each outcome says whether it is new or gone.
+    const mark = change === "added" ? "+ " : change === "removed" ? "− " : ""
+    const word = lineLabel(line)
     wires.set(key, {
       from,
       to,
@@ -299,22 +309,25 @@ export function drawn(
         ? `+${elapsed(Math.max(0, step.at - began))}${step.state === "failed" ? " failed" : ""}`
         : took
           ? (before?.label ?? "")
-          : [...new Set([before?.label ?? "", lineLabel(line)])].filter(Boolean).join(", "),
+          : [...new Set([before?.label ?? "", word && line.on ? mark + word : word])]
+              .filter(Boolean)
+              .join(", "),
       dim: (before?.dim ?? true) && picks && !lineLit(line),
-      held: (before?.held ?? false) || (line.held ?? false),
+      // Held only when nothing passes it: one of a list says so on its own row.
+      held: (before?.held ?? true) && (line.held ?? false),
       tells: false,
       busy: (before?.busy ?? false) || (line.running ?? 0) > 0,
-      change:
-        before && before.change !== changeOf(line.id, hasLine, had)
-          ? null
-          : changeOf(line.id, hasLine, had),
+      change: before ? (before.change ?? change) : change,
     })
   }
+  // A held wire says so, and no more: there is no room for both.
+  for (const [key, wire] of wires)
+    if (wire.held && !took) wires.set(key, { ...wire, label: "held" })
   // What a decision's model is told comes from a script's last answer: no item passes there.
   for (const part of places)
     if (part.context && boxOf.has(`script:${part.context}`))
       wires.set(`tells ${part.id}`, {
-        from: `script:${part.context}`,
+        from: boxOf.get(`script:${part.context}`)!,
         to: part.id,
         label: "",
         tells: true,

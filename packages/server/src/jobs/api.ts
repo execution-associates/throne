@@ -466,6 +466,7 @@ export function jobActions(deps: {
             if (rejected) return { ...(await jobView(current.id)), rejected }
           }
           if (Object.keys(patch).length > 0) {
+            if (patch.enabled === true && !current.enabled) await pipelines?.rewind(current.id)
             await store.update(current.id, patch)
             if (current.spec.pipeline && pipelines) {
               if (patch.name !== undefined) await pipelines.renamed(current.id, patch.name.trim())

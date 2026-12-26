@@ -93,6 +93,53 @@ describe("a pipeline's map", () => {
   test("two outcomes to one place are one wire that names both", () => {
     const wires = drawn(shown(), { now }).wires.filter((one) => one.to === "duet:Claude")
     expect(wires.map((one) => one.label)).toEqual(["deliver, digest"])
+    // One of them new, it is seen which.
+    const one = shown()
+    const before = { ...one, lines: one.lines.filter((line) => line.on !== "digest") }
+    const [beside] = drawn(one, { now, against: before }).wires.filter(
+      (wire) => wire.to === "duet:Claude",
+    )
+    expect(beside).toMatchObject({ label: "deliver, + digest", change: "added" })
+  })
+
+  test("one source held says so on its row; all of them held, on their wire", () => {
+    const hold = (...names: string[]) => {
+      const one = shown()
+      const lines = one.lines.map((line) =>
+        names.includes(line.from) ? { ...line, held: true } : line,
+      )
+      const view = drawn({ ...one, lines }, { now })
+      return {
+        rows: at(view, "from:merge:messages").rows.map((row) => row.detail),
+        wire: view.wires.find((wire) => wire.to === "merge:messages")!,
+      }
+    }
+    const some = hold("service:b")
+    expect(some.rows.filter((word) => word === "held")).toHaveLength(1)
+    expect(some.wire).toMatchObject({ held: false, label: "" })
+    expect(hold(...collectors.map((one) => one.id)).wire).toMatchObject({
+      held: true,
+      label: "held",
+    })
+  })
+
+  test("a listed source that a decision is told by is drawn from its list", () => {
+    const told = shown(
+      [part("script:brief", { on: true, state: "succeeded", came: 3, last_came: now - 300_000 })],
+      [line("script:brief", "merge:messages")],
+    )
+    const parts = told.parts.map((one) =>
+      one.kind === "decide" ? { ...one, context: "brief" } : one,
+    )
+    const { boxes, wires } = drawn({ ...told, parts }, { now })
+    expect(wires.find((wire) => wire.tells)!.from).toBe("from:merge:messages")
+    expect(boxes.flatMap((box) => box.rows).find((row) => row.title === "brief")!.detail).toBe("5m")
+    for (const room of [1300, 340])
+      expect(
+        placed(boxes, wires, room)
+          .tracks.map((one) => one.path)
+          .join(),
+      ).not.toContain("NaN")
   })
 
   test("what starts a script is said on it, and is no box", () => {

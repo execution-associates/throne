@@ -537,19 +537,6 @@ export class Pipelines {
         for (const id of row.stopped)
           if (await this.deps.jobs.get(id)) await this.deps.jobs.update(id, { enabled: true })
         await this.db.run("UPDATE pipelines SET stopped='[]' WHERE job_id=?", jobId)
-        // Its next times are from now: what it missed while off is not made up for.
-        const now = this.now()
-        for (const one of await this.db.all<{ node: string; config: ScheduleConfig }>(
-          "SELECT node,config FROM pipeline_clocks WHERE pipeline=? AND next_fire<=?",
-          jobId,
-          now,
-        ))
-          await this.db.run(
-            "UPDATE pipeline_clocks SET next_fire=? WHERE pipeline=? AND node=?",
-            nextOf(one.config, now),
-            jobId,
-            one.node,
-          )
       } else {
         const stopped: string[] = []
         for (const node of row.graph.nodes) {
@@ -572,6 +559,27 @@ export class Pipelines {
       await this.pauses(jobId)
     })
     this.poke()
+  }
+
+  /**
+   * Before a pipeline is turned on: its next times are from now, and what it
+   * missed while off is not made up for. Before, so no look finds it on and late.
+   */
+  async rewind(jobId: string): Promise<void> {
+    const now = this.now()
+    await this.db.tx(async () => {
+      for (const one of await this.db.all<{ node: string; config: ScheduleConfig }>(
+        "SELECT node,config FROM pipeline_clocks WHERE pipeline=? AND next_fire<=?",
+        jobId,
+        now,
+      ))
+        await this.db.run(
+          "UPDATE pipeline_clocks SET next_fire=? WHERE pipeline=? AND node=?",
+          nextOf(one.config, now),
+          jobId,
+          one.node,
+        )
+    })
   }
 
   /** Its source is called by its name, in the log. */
