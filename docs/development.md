@@ -2104,8 +2104,10 @@ only (`appTools`, `appViews`; `serveMcp`'s `views`).
   kept from there. Push notifications are off.
 - An agent or bot there is its Chat, with no switch to its Terminal, and nothing of that
   is kept (`viewOf`, `chatOnly`); a plain terminal, and an agent without a Chat, is its
-  terminal. The backdrop is its still picture, brought over the bridge (`media.ts`),
-  never its loop.
+  terminal. It wears Anthropocentric whatever theme the person chose, which
+  stays as it is (`look.ts`): light or dark, colours and faces come from Claude's host
+  context, first and at each change, and what Claude does not send, or would not read, is the
+  theme's own.
 
 A Claude Code session on the person's own machine (Remote Control) shows no
 connector's panel. A claude.ai artifact opens beside one, and can hold the same
@@ -2170,7 +2172,7 @@ contract and `packages/server/test/shares.test.ts` for the loopback API and work
 
 ### Themes
 
-Throne ships two themes, Execution Associates and Orange County AI. Every
+Throne ships Execution Associates, Orange County AI, and Anthropocentric in light and dark. Every
 other theme is a file: one `<id>.json` per theme in `~/.config/throne/themes`,
 each matching the theme JSON Schema (`GET /api/theme/schema.json`, the
 `get_theme_schema` tool, or Settings › Appearance › Themes › Copy theme schema). Throne

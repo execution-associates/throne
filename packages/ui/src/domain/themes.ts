@@ -6,6 +6,8 @@
 import { type TextSettings, terminalTextOf } from "./text.ts"
 import { Schema } from "effect"
 import {
+  anthropocentricDark,
+  anthropocentricLight,
   canonicalThemeFile,
   claudeColoursOf,
   themeFileOfUi,
@@ -16,6 +18,7 @@ import {
   ThemeShape,
   ThemeTerminal,
   ThemeUi,
+  type ThemeFile,
 } from "@throne/protocol"
 import { thumbs } from "./thumbs.ts"
 
@@ -284,8 +287,33 @@ export const orangeCountyAi: ThemeDef = {
   builtIn: true,
 }
 
+/** No picture behind it and no face of its own to load: the device's, or Claude's (embed/look.ts). */
+const plain = (file: ThemeFile): ThemeDef => ({
+  ...(file as ThemeDef),
+  fonts: {
+    sans: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+    mono: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
+    label: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+    display: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+  },
+  texture: "off",
+  backdrop: "none",
+  dim: 0,
+  wallpapers: [],
+  builtIn: true,
+})
+export const anthropocentric: Readonly<Record<ThemeDef["scheme"], ThemeDef>> = {
+  light: plain(anthropocentricLight),
+  dark: plain(anthropocentricDark),
+}
+
 /** Throne's own themes, which ship with it; every other is a file in ~/.config/throne/themes. */
-export const builtInThemes: ReadonlyArray<ThemeDef> = [executionAssociates, orangeCountyAi]
+export const builtInThemes: ReadonlyArray<ThemeDef> = [
+  executionAssociates,
+  orangeCountyAi,
+  anthropocentric.light,
+  anthropocentric.dark,
+]
 
 const hexRe = /^#[0-9a-f]{6}$/i
 

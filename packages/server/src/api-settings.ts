@@ -636,7 +636,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
     action({
       name: "list_themes",
       description:
-        "The person's own themes: every theme file in ~/.config/throne/themes (each a throne theme, see get_theme_schema), and what is wrong with any file there that is not one. Throne's own two (execution-associates, ocai) are built in and not listed. You may also write a theme there yourself as <id>.json matching the schema; throne reads the folder as it changes.",
+        "The person's own themes: every theme file in ~/.config/throne/themes (each a throne theme, see get_theme_schema), and what is wrong with any file there that is not one. Throne's own (execution-associates, ocai, anthropocentric, anthropocentric-dark) are built in and not listed. You may also write a theme there yourself as <id>.json matching the schema; throne reads the folder as it changes.",
       method: "GET",
       path: "themes",
       run: () => {

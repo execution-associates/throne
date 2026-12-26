@@ -10,7 +10,7 @@ import {
 } from "./domain/shortcuts.ts"
 import { Command, Component, Mount, Router, Subscription } from "@effect/ui"
 import { addFiles, AnswerPastes, dropFile, resolveFiles } from "./now/answerFiles.ts"
-import { ChatFont, chatSpec, chatVars, TerminalFont, terminalSpec } from "./domain/text.ts"
+import { ChatFont, chatSpec, chatVars, ownFace, TerminalFont, terminalSpec } from "./domain/text.ts"
 import { PaintChrome, screenId } from "./shell/chrome.ts"
 import { pageMotion } from "./shell/navigation.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
@@ -6138,10 +6138,14 @@ export const App = Html.component({
       .attr("data-scheme", theme.scheme)
       .attr("data-fx", prefs.texture === "off" || model.fx.grain === "" ? undefined : prefs.texture)
       .attr("data-backdrop", wallpaper ? (whole ? "whole" : "on") : undefined)
-      .attr("data-glass", model.appearance.glass === false ? undefined : "")
+      .attr("data-glass", model.appearance.glass === false || inClaude() ? undefined : "")
       .style({
         ...themeVars(theme),
-        ...chatVars(model.appearance.text, theme.fonts.sans),
+        // Inside Claude the chat keeps the person's sizes, in Claude's face.
+        ...chatVars(
+          inClaude() ? ownFace(model.appearance.text) : model.appearance.text,
+          theme.fonts.sans,
+        ),
         colorScheme: theme.scheme,
         "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
         "--fx-glow": model.fx.glow ? `url("${model.fx.glow}")` : "none",
