@@ -166,6 +166,9 @@ export async function run(s: System) {
   const opened = await call("open_throne", { path: `/agent/${made.address}` })
   const { ticket } = opened._meta!["throne/view"]!
   assert.ok(!JSON.stringify(opened.content).includes(ticket))
+  // Where Claude draws no panel, the agent is told how to show it all the same.
+  for (const words of [open.description as string, opened.content[0]!.text])
+    assert.ok(words.includes('tools: ["open_throne", "throne_app"]'))
   // Nor does a ticket reach what is not the page's to ask for.
   for (const path of ["/mcp", "/gw/x", "/api/../mcp", "/api/secrets/values"]) {
     const answer = await call("throne_app", {
