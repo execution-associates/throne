@@ -317,6 +317,7 @@ export async function run(s: System) {
       tides,
       `<!doctype html><title>Tides</title><body style="background:#0a7d4f;color:#fff;font:80px sans-serif">High tide
 <img src="buoy.svg" alt=""><button onclick="press()">Pressed <b>0</b></button>
+<a href="#ebb">Ebb</a><p style="margin-top:3000px" id="ebb">Ebb tide</p>
 <script>
 const count = document.querySelector("b")
 async function press() {
@@ -368,6 +369,9 @@ new Image().src = "http://127.0.0.1:${outside.port}/pixel"</script>`,
       const buoy = document.querySelector("img")
       return buoy?.complete && buoy.naturalWidth > 0
     })
+    await live.click('a[href="#ebb"]')
+    await live.waitForFunction(() => scrollY > 1000 && document.body.innerText.includes("Ebb tide"))
+    await live.evaluate(() => scrollTo(0, 0))
     await live.click("button")
     await live.waitForFunction(() => /^kept /.test(document.title))
     assert.equal(await live.$eval("b", (one) => one.textContent), "1")

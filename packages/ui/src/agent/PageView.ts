@@ -28,7 +28,7 @@ import type { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream, Queue } from "effect"
 import { PageStill, pictureOf } from "../docs/PagePicture.ts"
 import { inClaude } from "../embed/marker.ts"
-import { needsInternet, whole } from "../embed/whole.ts"
+import { whole } from "../embed/whole.ts"
 import type { PanePage } from "../domain/pane.ts"
 import { Icon } from "../icons.ts"
 import { listenToPage, ownerViewer, pageDocument, pageUrl } from "./page-bridge.ts"
@@ -79,31 +79,31 @@ const PageFrame = Mount.makeStream(
           activeSecret = ""
         let attach: (secret: string) => void
         let still: HTMLElement | undefined
-        /** Inside Claude: the page itself, or its picture where it needs the internet. */
-        const place = async (src: string, at: string) => {
+        /** Inside Claude: the page itself, or its picture where it would have to load more. */
+        const place = async (src: string, at: string, mount: () => void) => {
           const answer = await fetch(src)
-          const html = answer.ok ? await answer.text() : ""
-          const outside = needsInternet(html)
-          const page = answer.ok && !outside ? await whole(html, src) : ""
+          if (!answer.ok) throw new Error("the page was not served")
+          const page = await whole(await answer.text(), src)
           if (shown !== src || !frame.isConnected) return
           still?.remove()
           still = undefined
-          if (page !== "") {
+          frame.hidden = page === undefined
+          missing.hidden = page !== undefined
+          if (page !== undefined) {
+            // The page before keeps its bridge until this one takes its place.
+            mount()
             frame.srcdoc = page
             return
           }
-          frame.hidden = true
-          missing.hidden = false
-          if (!answer.ok) {
-            shown = null
-            missing.textContent = "The page can't be shown."
-            return
-          }
-          missing.textContent =
-            "This page loads parts of itself from the internet, which Claude does not allow here. This is its picture."
+          const why = "This page needs files or libraries that Claude's panel cannot load."
+          missing.textContent = `${why} This is its picture.`
           const picture = document.createElement("img")
           picture.className = "h-auto w-full"
           picture.alt = ""
+          picture.addEventListener("error", () => {
+            missing.textContent = why
+            picture.remove()
+          })
           picture.src = pictureOf(at, "whole")
           still = picture
           node.append(picture)
@@ -140,13 +140,15 @@ const PageFrame = Mount.makeStream(
               }
               if (src === shown && activeSecret === secret) return
               activeSecret = secret
-              mount(secret)
               shown = src
               if (inClaude())
-                void place(src, url).catch(() => {
+                void place(src, url, () => mount(secret)).catch(() => {
                   if (shown === src) shown = null
                 })
-              else frame.src = src
+              else {
+                mount(secret)
+                frame.src = src
+              }
             })
             .catch(() => undefined)
         }

@@ -2090,9 +2090,9 @@ only (`appTools`, `appViews`; `serveMcp`'s `views`).
   reaches neither the panel nor its ticket; its only way out is the page's own bridge
   (state, events), as in any tab. Claude's sandbox page and its host each take messages from
   the panel's own window alone, so a page cannot call tools as throne: check that again
-  before giving the frame more. It inherits the sandbox's rules, so it fetches nothing from
-  the internet and its links lead nowhere. A page whose scripts come from there shows its
-  picture, and an address only its link.
+  before giving the frame more. It inherits the sandbox's rules, so it fetches nothing, and
+  its links lead only within it. A page that would load more (a library from the internet, a
+  module or data beside it) shows its picture, and an address only its link.
 - A Library card is the page's still picture. The server draws it (`page-pictures.ts`) in the
   Chrome that Settings' Picture browser names, one without logins: every request the page
   makes is answered from its own files or refused, but for a few font and library hosts, so
