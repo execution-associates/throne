@@ -76,6 +76,8 @@ export const Ask = Schema.Struct({
       address: Schema.String,
       title: Schema.String,
       page: Schema.optionalKey(Schema.String),
+      /** The terminal a service filed it for. */
+      for: Schema.optionalKey(Schema.String),
       source: Schema.Literals(["tool", "hook"]),
       /** Answered in the agent's terminal only: throne shows it. */
       terminal_only: Schema.optionalKey(Schema.Boolean),
@@ -104,6 +106,8 @@ export const Ask = Schema.Struct({
   updated_at: Schema.optionalKey(Schema.String),
   /** When it was settled: answered, dismissed, withdrawn or expired. */
   closed_at: Schema.optionalKey(Schema.String),
+  /** Why throne took the ask back, when it did and the asker did not. */
+  withdrawn_reason: Schema.optionalKey(Schema.String),
 })
 export type Ask = typeof Ask.Type
 
@@ -281,6 +285,13 @@ export const timeOf = (instant: string): string => {
 export const closedMs = (ask: Ask): number =>
   ms(ask.closed_at) || ms(ask.updated_at) || ms(ask.created_at)
 
+/** Why throne took an ask back, by the reason it records (ask-event-log.ts). */
+const TAKEN_BACK: Record<string, string> = {
+  agent_closed: "its agent was closed",
+  agent_gone: "its agent is gone",
+  answered_in_terminal: "answered in the terminal",
+}
+
 /**
  * How a settled ask ended, in a few words: "Withdrawn by jessica · Superseded:
  * …", "Answered · Yes", "Dismissed", "Expired". The bot's note follows when it
@@ -288,9 +299,12 @@ export const closedMs = (ask: Ask): number =>
  */
 export const closedWords = (ask: Ask): string => {
   const answer = ask.answer?.label ?? ask.answer?.other
+  const taken = ask.withdrawn_reason
   const how =
     ask.state === "withdrawn"
-      ? `Withdrawn by ${askerOf(ask)}`
+      ? taken
+        ? `Withdrawn by throne: ${TAKEN_BACK[taken] ?? taken}`
+        : `Withdrawn by ${askerOf(ask)}`
       : ask.state === "answered"
         ? answer === undefined
           ? "Answered"

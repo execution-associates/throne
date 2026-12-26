@@ -437,6 +437,32 @@ export async function run(s: System) {
   await press(`${beside} .card-choices button`)
   await shown(`Acknowledged: [throne inbox] ${connected.ask_id} answered north North pier`)
 
+  // A service asks on the agent's behalf (mailcal's approval): the agent sees
+  // it waiting, the sweep for gone agents leaves it, and the answer is typed
+  // into the agent's terminal.
+  const service = {
+    "content-type": "application/json",
+    "x-throne-session": "mailcal-service",
+    "x-throne-title": "mailcal",
+    "x-throne-for-terminal": address,
+  }
+  const sent = await fetch(mine, {
+    method: "POST",
+    headers: service,
+    body: JSON.stringify({
+      question: "Send the harbor email?",
+      options: [{ id: "send", label: "Send" }],
+    }),
+  })
+  assert.equal(sent.status, 201)
+  const approval = ((await sent.json()) as { ask_id: string }).ask_id
+  const waiting = await fetch(`${mine}?state=open`, { headers: { "x-throne-terminal": address } })
+  expect(await waiting.json()).toMatchObject({
+    asks: [{ ask_id: approval, filed_by: "mailcal" }],
+  })
+  await press(`[data-pane-ask="${approval}"] .card-choices button`)
+  await shown(`Acknowledged: [throne inbox] ${approval} answered send Send`)
+
   // The person dismisses another without answering.
   const dropped = await ask("Should I repaint the harbor shed?")
   await press('button.inbox-button[aria-label*="need you"]')

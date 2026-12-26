@@ -7,7 +7,9 @@ import type { Fleet, Terminal } from "@throne/protocol"
 import { action, actionTools, type ThroneAction } from "../src/actions.ts"
 import { findAgent, plainScreen } from "../src/agents-find.ts"
 import { handleRpc } from "./mcp-client.ts"
-import { replyFooter, ReplyInbox } from "../src/replies.ts"
+import { replyFooter, ReplyInbox, replyOwner } from "../src/replies.ts"
+import { gatewayContext } from "../src/gateway/http.ts"
+import { owner as shellCaller } from "../src/gateway/registry.ts"
 import { memoryStore } from "../src/store.ts"
 import { voiceActions } from "../src/voice.ts"
 import { Schema } from "effect"
@@ -88,22 +90,24 @@ test("a reply appended to its file is read once, a stretch at a time, and the to
     title: "hello",
   })
   expect(replyFooter(token)).toContain(`~/.throne-replies/${token}`)
-  expect(await inbox.wait({ messageId: id, seconds: 0 })).toEqual([])
+  expect(await inbox.wait({ messageId: id }, { seconds: 0 })).toEqual([])
   mkdirSync(join(home, ".throne-replies"))
   writeFileSync(join(home, ".throne-replies", token), "four\n")
-  const first = await inbox.wait({ messageId: id, seconds: 0 })
+  const first = await inbox.wait({ messageId: id }, { seconds: 0 })
   expect(first.map((one) => one.text)).toEqual(["four"])
   expect(first[0]?.to).toBe("hello (macmini/t2)")
   // Read once; what is appended after is the next reply.
-  expect(await inbox.wait({ messageId: id, seconds: 0 })).toEqual([])
+  expect(await inbox.wait({ messageId: id }, { seconds: 0 })).toEqual([])
   writeFileSync(join(home, ".throne-replies", token), "four\nfive, line one\nline two\n")
-  expect((await inbox.wait({ messageId: id, seconds: 0 })).map((one) => one.text)).toEqual([
+  expect((await inbox.wait({ messageId: id }, { seconds: 0 })).map((one) => one.text)).toEqual([
     "five, line one\nline two",
   ])
   expect(await inbox.answer(token, "six")).toEqual({ message_id: id })
   await expect(inbox.answer("not-a-token-at-all-really", "x")).rejects.toThrow("no message")
-  expect((await inbox.wait({ seconds: 0 })).map((one) => one.via)).toEqual(["tool"])
-  expect((await inbox.wait({ messageId: id, includeRead: true, seconds: 0 })).length).toBe(3)
+  expect((await inbox.wait({ messageId: id }, { seconds: 0 })).map((one) => one.via)).toEqual([
+    "tool",
+  ])
+  expect((await inbox.wait({ messageId: id }, { includeRead: true, seconds: 0 })).length).toBe(3)
   expect(readFileSync(join(home, ".throne-replies", token), "utf8")).toContain("five")
 })
 
@@ -113,7 +117,7 @@ test("get_replies waits for an answer that comes", async () => {
   const { id, token } = await inbox.open({ machine: null, terminal: "t1", title: "" })
   setTimeout(() => void inbox.answer(token, "done"), 300)
   const started = Date.now()
-  const got = await inbox.wait({ messageId: id, seconds: 10 })
+  const got = await inbox.wait({ messageId: id }, { seconds: 10 })
   expect(got.map((one) => one.text)).toEqual(["done"])
   expect(Date.now() - started).toBeLessThan(5000)
 })
@@ -224,7 +228,7 @@ async function voiceWorld(holdRead?: Promise<void>) {
     const text = answer.result.content[0]?.text ?? ""
     return { text, error: answer.result.isError === true, json: () => JSON.parse(text) }
   }
-  return { tool, pushed, chatCalls, settingsCalls, replies }
+  return { tool, pushed, chatCalls, settingsCalls, replies, terminals }
 }
 
 test("whoami maps a terminal, on its machine by name or hostname, to its agent", async () => {
@@ -342,6 +346,97 @@ test("a stalled chat read returns a cursor that a nonblocking read can resume", 
     updates: [{ text: "working" }],
     wait_for: { cursor: "3" },
   })
+})
+
+test("who owns a reply: one agent or one bot, never a name callers share", () => {
+  const terminals = [
+    terminal("t1", { createdMs: 5 }),
+    terminal("t2", { labels: { "throne.kind": "bot", "throne.bot": "ada" } }),
+    terminal("t3", { createdMs: 6, labels: { "throne.parent": "bot:ada" } }),
+    terminal("t4", { createdMs: 9, labels: { "throne.shareOwner": '["t1",5]' } }),
+  ]
+  const of = (principal?: string) => replyOwner(principal, terminals)
+  expect(of("bot:ada")).toBe("bot:ada")
+  expect(of("agent:t2")).toBe("bot:ada")
+  // A bot's agent is itself.
+  expect(of("agent:t3")).toBe('agent:["t3",6]')
+  // Kept across a restart, and not a later terminal's at the same address.
+  expect(of("agent:t4")).toBe(of("agent:t1"))
+  expect(replyOwner("agent:t1", [terminal("t1", { createdMs: 7 })])).not.toBe(of("agent:t1"))
+  for (const shared of [undefined, "sam@example.test", "agent:", "agent:t99"])
+    expect(of(shared)).toBeUndefined()
+})
+
+test("get_replies never consumes another caller's replies", async () => {
+  const world = await voiceWorld()
+  const { replies, terminals } = world
+  terminals.push(terminal("a"), terminal("b"))
+  const owner = (name: string) => replyOwner(name, terminals)
+  const caller: { name?: string | undefined } = {}
+  const tool = (name: string, args: Record<string, unknown>) =>
+    gatewayContext.run(
+      caller.name === undefined ? undefined : { ...shellCaller, principal: caller.name },
+      () => world.tool(name, args),
+    )
+  const send = (by?: string) =>
+    replies.open({
+      machine: null,
+      terminal: "t1",
+      title: "Hello",
+      ...(by ? { owner: owner(by) } : {}),
+    })
+  const [a1, b1, a2, shared] = [
+    await send("agent:a"),
+    await send("agent:b"),
+    await send("agent:a"),
+    await send(),
+  ]
+  await replies.answer(a1.token, "a one")
+  await replies.answer(b1.token, "b one")
+  await replies.answer(a2.token, "a two")
+  await replies.answer(shared.token, "shared one")
+  const got = async (args: Record<string, unknown> = {}) =>
+    (await tool("get_replies", args)).json() as {
+      replies: Array<{ text: string }>
+      uncollected?: Array<{ message_id: string }>
+    }
+  const texts = async (args?: Record<string, unknown>) =>
+    (await got(args)).replies.map((one) => one.text)
+  const waiting = async () => (await got()).uncollected!.map((one) => one.message_id).sort()
+  const all = [a1.id, b1.id, a2.id, shared.id].sort()
+
+  // A caller that cannot be told apart gets no text and marks nothing, even when waiting.
+  const started = Date.now()
+  expect(await texts({ timeout_seconds: 5, include_read: true })).toEqual([])
+  expect(Date.now() - started).toBeLessThan(3000)
+  expect(await waiting()).toEqual(all)
+
+  // Each agent gets its own, interleaved as they are.
+  caller.name = "agent:a"
+  expect(await texts()).toEqual(["a one", "a two"])
+  expect(await texts()).toEqual([])
+  expect(await texts({ include_read: true })).toEqual(["a one", "a two"])
+  // The same name on a new connection is the same caller.
+  await replies.answer(a1.token, "a three")
+  expect(await texts()).toEqual(["a three"])
+
+  // Another caller's answer neither wakes a wait nor is taken by it.
+  const since = Date.now()
+  const waited = texts({ timeout_seconds: 2 })
+  setTimeout(() => void replies.answer(b1.token, "b two"), 200)
+  expect(await waited).toEqual([])
+  expect(Date.now() - since).toBeGreaterThanOrEqual(1900)
+
+  // An id collects, whoever asks, and only that message.
+  caller.name = undefined
+  expect(await texts({ message_id: b1.id })).toEqual(["b one", "b two"])
+  expect(await waiting()).toEqual([shared.id])
+  expect(await texts({ message_id: b1.id, include_read: true })).toEqual(["b one", "b two"])
+  caller.name = "agent:b"
+  expect(await texts()).toEqual([])
+  expect((await got({ list_uncollected: true })).uncollected).toMatchObject([
+    { message_id: shared.id, replies: 1, to: "Hello (t1)" },
+  ])
 })
 
 test("get_replies and reply_message are the reply inbox's", async () => {

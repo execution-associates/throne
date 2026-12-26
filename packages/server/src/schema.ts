@@ -593,6 +593,14 @@ export const steps: readonly string[] = [
   // gather_key is what they have in common.
   `ALTER TABLE push_routes ADD COLUMN gather JSONB;
    ALTER TABLE push_deliveries ADD COLUMN gather_key TEXT;`,
+  // Who a service filed an ask for (agent-asks.ts, `for`), and why throne took one back.
+  `ALTER TABLE agent_asks ADD COLUMN for_terminal TEXT;
+   ALTER TABLE agent_asks ADD COLUMN for_session TEXT;
+   ALTER TABLE agent_asks ADD COLUMN withdrawn_reason TEXT;`,
+  // Which agent or bot a message to an agent is from, when throne can tell
+  // (replies.ts, replyOwner): whose its replies are to collect. `asker` is the
+  // log's name for it, which callers share.
+  `ALTER TABLE agent_messages ADD COLUMN owner TEXT;`,
   // Pipelines (jobs/pipeline.ts). A pipeline's revision that is live, with its
   // graph; its lines are push routes (`pipeline`, from the part `from_node`,
   // only what came to `port`), and what waits on them deliveries: `journey` is

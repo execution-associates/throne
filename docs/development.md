@@ -786,6 +786,28 @@ export const workflow = [
 - `alerts.ts`: rules that send to the alert channels (Settings › Notifications) when a run fails, when a job has not succeeded in N hours, or when a run goes past N minutes, each once for what it is about (`job_alert_fired`). They go out through `Alerts.sendJob`, with the same retries and `alert_deliveries` rows as a bot's alerts.
 - `ui.ts` and `@throne/protocol`'s `jobui.ts`: a job's own UI tab, `spec.ui`, saved with its script as a revision and checked as it is saved (`checkJobUi`). A job that has one opens on it from its card; its Code tab edits it beside each of the job's files. `{spec}` is a [json-render](https://json-render.dev) spec drawn natively with throne's components (`packages/ui/src/jobs/JobUi.ts`, its state and actions in `jobui-state.ts`, resolving json-render's expressions and conditions with `@json-render/core`): the catalog is `jobUiComponents`, the actions `jobUiActions` (json-render's `setState`, `pushState`, `removeState`, and throne's `run`, `send_event`, `refresh`, `open`), and throne keeps `/job`, `/runs`, `/last`, `/output`, `/started` and `/error` in its state, read every 3 seconds. `{html}` is a whole document served at `/api/jobs/<name>/ui` with the page sandbox's headers, and framed without `allow-same-origin`; `ui-bridge.js` gives it `window.throne.job` (`on`, `run`, `send`, `refresh`), which the tab answers over `postMessage`. `create_job` and `update_job` take `ui` (null removes it), their descriptions carrying the catalog (`jobUiHelp`).
 
+## The reply inbox
+
+`send_agent` types a message into an agent's terminal with a footer naming a
+token, and returns the message's id (`replies.ts`). The agent answers by
+appending to `~/.throne-replies/<token>` or calling `reply_message`.
+`get_replies` collects. No call takes everyone's replies:
+
+- With `message_id`, that message's replies, for any caller: the way for one
+  that lost its context but kept the id.
+- Without it, an agent (`X-Throne-Terminal`) or a bot (its token, on `/mcp`)
+  gets the replies to its own messages (`replyOwner`): an agent is its
+  terminal's identity, kept across a restart, a bot's agents are each their
+  own. The owner is stored with each message.
+- Every other caller shares its name with others (claude.ai, cloud sessions and
+  Duet the person's Access login, local shells "you"), and throne's MCP keeps no
+  session to tell them apart by. It collects nothing: `uncollected` lists the
+  messages with unread replies, by id, agent and time, without their text.
+  `list_uncollected: true` gives any caller that list. Reply files are read for
+  the newest 100 messages of the last 7 days; an older message's by its id.
+
+A wait without `message_id` reads and wakes on the caller's own messages only.
+
 ### Pipelines
 
 A pipeline is a job with `pipeline: true` whose `main.ts` wires scripts and services together. What it wires is what throne runs and what the page draws: there is no second description of it.

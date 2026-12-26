@@ -163,4 +163,42 @@ export async function run(s: System) {
     const { text } = await s.tool<{ text: string }>("read_agent", { agent: restarted.address })
     return text.includes("Remembered Chart the reef.")
   }, "its conversation resumed")
+  // samples goes back under the bot: still itself, not the bot, to the inbox.
+  await s.tool("move_agent", { agent: samples.address, parent: "ada" })
+  await replyOwnership(s, restarted.address, [samples.address, tide.address])
+}
+
+/**
+ * An agent under a bot, another agent and a caller with no name of its own send to one
+ * agent: each of the two collects its own answer, the unnamed one nothing.
+ */
+async function replyOwnership(s: System, to: string, from: readonly [string, string]) {
+  const as = (terminal: string) => ({ "x-throne-terminal": terminal })
+  const [child, other] = [as(from[0]), as(from[1])]
+  const sql = new Bun.SQL(s.database)
+  const sent: string[] = []
+  for (const [index, headers] of [child, other, {}].entries()) {
+    const { message_id } = await s.tool<{ message_id: string }>(
+      "send_agent",
+      { agent: to, message: `Question ${index}` },
+      headers,
+    )
+    // The token its footer typed into the agent's terminal.
+    const [row] = await sql`SELECT token FROM agent_messages WHERE id = ${message_id}`
+    await s.tool("reply_message", { token: row.token, text: `Answer ${index}` })
+    sent.push(message_id)
+  }
+  await sql.close()
+  type Got = { replies: Array<{ text: string }>; uncollected?: Array<{ message_id: string }> }
+  const take = async (headers: Record<string, string>, args = {}) =>
+    s.tool<Got>("get_replies", args, headers)
+
+  const unnamed = await take({})
+  expect(unnamed.replies).toEqual([])
+  expect(unnamed.uncollected?.map((one) => one.message_id).sort()).toEqual([...sent].sort())
+  expect((await take(other)).replies.map((one) => one.text)).toEqual(["Answer 1"])
+  expect((await take(child)).replies.map((one) => one.text)).toEqual(["Answer 0"])
+  expect((await take({}, { message_id: sent[2] })).replies.map((one) => one.text)).toEqual([
+    "Answer 2",
+  ])
 }

@@ -544,9 +544,76 @@ test("closing or archiving an agent takes back its open asks, and only its own",
     { "x-throne-terminal": "t8" },
   )
   expect(await asks.withdrawTerminal("t7")).toBe(1)
-  expect((await asks.get(mine.body.ask_id)).state).toBe("withdrawn")
+  expect(await asks.get(mine.body.ask_id)).toMatchObject({
+    state: "withdrawn",
+    withdrawn_reason: "agent_closed",
+  })
   expect((await asks.get(answered.body.ask_id)).state).toBe("answered")
   expect((await asks.openForInbox()).map((one) => one.id)).toEqual([other.body.ask_id])
+})
+
+test("an ask a service files for an agent is that agent's to see and hear, not to withdraw", async () => {
+  const { asks, call, agent } = await setup()
+  const service = { "x-throne-session": "mailcal-service", "x-throne-title": "mailcal" }
+  const made = await call(
+    "POST",
+    "/api/agent-asks/mine",
+    { question: "Send it?" },
+    { ...service, "x-throne-for-terminal": "t7" },
+  )
+  const id = made.body.ask_id as string
+  const listed = await call("GET", "/api/agent-asks/mine?state=open", undefined, agent)
+  expect(listed.body.asks).toMatchObject([{ ask_id: id, filed_by: "mailcal" }])
+  const open = await call("GET", "/api/agent-asks/mine/open", undefined, agent)
+  expect(open.body.asks).toMatchObject([{ id }])
+  const refused = await call("POST", `/api/agent-asks/mine/${id}/withdraw`, {}, agent)
+  expect(refused).toMatchObject({ status: 403 })
+  expect((await asks.get(id)).state).toBe("open")
+  // Another agent sees nothing of it.
+  const other = { "x-throne-terminal": "t8" }
+  expect((await call("GET", `/api/agent-asks/mine/${id}`, undefined, other)).status).toBe(404)
+
+  await call("POST", `/api/agent-asks/${id}/answer`, { other: "yes" })
+  // The service reading the answer does not count as the agent having heard it.
+  expect((await call("GET", `/api/agent-asks/mine/${id}`, undefined, service)).body.state).toBe(
+    "answered",
+  )
+  expect(await asks.deliveryOf(id)).toBeNull()
+  await call("GET", `/api/agent-asks/mine/${id}`, undefined, agent)
+  expect(await asks.deliveryOf(id)).toMatchObject({ via: "read" })
+})
+
+test("only a service files for another, and only for a terminal there is", async () => {
+  const { call, agent } = await setup()
+  const file = (headers: Record<string, string>) =>
+    call("POST", "/api/agent-asks/mine", { question: "Send it?" }, headers)
+  await file({ "x-throne-terminal": "t8", "x-throne-for-terminal": "t7" })
+  await file({ "x-throne-session": "mailcal-service", "x-throne-for-terminal": "t99" })
+  const listed = await call("GET", "/api/agent-asks/mine?state=open", undefined, agent)
+  expect(listed.body.asks).toEqual([])
+})
+
+test("the latest agent a service files the same ask for is the one that hears it", async () => {
+  const { asks } = await setup()
+  const service = {
+    address: "session:mailcal-service",
+    title: "mailcal",
+    session: "mailcal-service",
+  }
+  const ask = { question: "Send it?", dedupe_key: "draft" }
+  const first = await asks.create(service, { ...ask, for: { terminal: "t7", session: "a" } })
+  await asks.create(service, { ...ask, for: { terminal: "t9", session: "b" } })
+  const id = first.ask.id
+  // A new agent at a reused address is not the one that asked.
+  expect(await asks.listMine({ address: "t9", title: "", session: "c" })).toEqual([])
+  expect(await asks.listMine({ address: "t9", title: "", session: "b" })).toMatchObject([
+    { ask_id: id },
+  ])
+  await asks.answer(id, { other: "yes" })
+  expect(await asks.pushable(60_000)).toMatchObject([{ terminal: "t9", session: "b" }])
+  expect(await asks.waitUndelivered({ terminal: "t9", session: "b" }, 0)).toMatchObject([
+    { ask_id: id },
+  ])
 })
 
 test("the person's /mcp tools list, answer, drop and reopen every agent's asks, as the Inbox counts them", async () => {
