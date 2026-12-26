@@ -12,7 +12,7 @@ import { followKeyboard } from "../ui/keyboard.ts"
 import { longPressMenus } from "../ui/longPress.ts"
 import { focusUnderOutsidePress } from "../ui/pressThrough.ts"
 import { Bridge, Expired } from "./bridge.ts"
-import { reportPlace, runViewTool, viewTools } from "./drive.ts"
+import { driver, reportPlace, viewTools } from "./drive.ts"
 import { greet } from "./host.ts"
 import { followLinks, outside } from "./links.ts"
 import { followMedia } from "./media.ts"
@@ -78,10 +78,14 @@ const followFonts = () => {
 let idle = "Throne's page is still opening. Try again in a few seconds."
 
 const start = async () => {
+  let bridge: Bridge | undefined
+  const drive = driver(() =>
+    bridge ? bridge.names() : Promise.reject(new Error("throne's page is not open yet")),
+  )
   askForFonts()
   const opened = await greet({
     tools: viewTools,
-    run: (name, args) => runViewTool(name, args, idle),
+    run: (name, args) => drive.run(name, args, idle),
   })
   if (!opened) {
     idle = "This page never got its ticket. Call open_throne again."
@@ -91,7 +95,7 @@ const start = async () => {
   ;(globalThis as { __throneInClaude?: boolean }).__throneInClaude = true
   // No service worker lives in Claude's sandbox: Settings says so, as for any browser without.
   Reflect.deleteProperty(window, "PushManager")
-  const bridge = new Bridge(ticket, () => {
+  bridge = new Bridge(ticket, () => {
     idle = "This page has ended. Call open_throne again."
     say(again)
   })
@@ -134,6 +138,7 @@ const start = async () => {
   Layer.launch(Main).pipe(Effect.runFork)
   idle = ""
   reportPlace()
+  drive.warm()
 }
 
 void start().catch((error: unknown) => {

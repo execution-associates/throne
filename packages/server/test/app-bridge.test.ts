@@ -258,3 +258,34 @@ test("a poll never begins a page, so one asked again across a restart learns the
   const { call } = await setup()
   expect(await call({ op: "poll", page: "new", ack: 0, fresh: true })).toEqual({ gone: true })
 })
+
+test("the names of everything carry their pages, and a list that fails is said", async () => {
+  const bodies: Record<string, unknown> = {
+    "/api/fleet": { terminals: [{ address: "laptop/t7", name: null, title: "Fix login" }] },
+    "/api/bots": { bots: [{ name: "clem" }] },
+    "/api/jobs": { jobs: [{ name: "intake-feed", spec: "long" }] },
+    "/api/plan": {
+      areas: [],
+      projects: [{ id: "p1", name: "Tides", closedAt: null }],
+      tasks: [
+        { id: "k1", title: "Open", closedAt: null },
+        { id: "k2", title: "Done", closedAt: 5 },
+      ],
+    },
+    "/api/parked": { parked: [{ id: 3, title: "Old one" }] },
+  }
+  const { call } = await setup((_, url) =>
+    bodies[url.pathname] ? Response.json(bodies[url.pathname]) : new Response("", { status: 500 }),
+  )
+  expect(await call({ op: "names" })).toEqual({
+    names: [
+      ["agent", "Fix login", "/agent/laptop~t7"],
+      ["bot", "clem", "/bot/clem"],
+      ["job", "intake-feed", "/jobs/intake-feed"],
+      ["project", "Tides", "/plan/project/p1"],
+      ["task", "Open", "/plan/task/k1"],
+      ["archived", "Old one", "/parked/3"],
+    ],
+    missing: ["docs"],
+  })
+})

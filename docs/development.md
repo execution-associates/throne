@@ -2001,8 +2001,8 @@ only (`appTools`, `appViews`; `serveMcp`'s `views`).
   opened to the internet for it. `shims.ts` puts `fetch`, `EventSource` and
   `WebSocket` for the page's own origin over it, so the rest of the UI asks as it
   does everywhere. `media.ts` does the same for pictures, whose addresses are
-  attributes. The server answers with the Access listener's own routes, `/api` and
-  `/fonts` only, and the three sockets through a `Peer`.
+  attributes. The server answers with the Access listener's own routes, `/api`,
+  `/fonts` and `/wallpapers` only, and the three sockets through a `Peer`.
 - A request is one call. Streams and sockets share a long poll a page (`poll`) and
   ordered batches (`send`); a round trip through Claude is about half a second, so
   a terminal lags by that much. What a page has not taken is bounded, and a page
@@ -2014,14 +2014,21 @@ only (`appTools`, `appViews`; `serveMcp`'s `views`).
   model could reach what `notActions` keeps from tools. Claude Code does write
   `_meta` into a session's transcript, so there the hint is what holds. A ticket is one person's, and ends 30 minutes
   after its page last asked.
-- The page offers Claude two tools of its own (`drive.ts`), as an MCP App may: `go_to`
-  moves it to another page and answers where it landed, `where_am_i` reads that. It also
-  reports its place with `ui/update-model-context` whenever it changes. They navigate
-  and press nothing, and they answer with an error while the page opens or once it has
-  ended.
+- The page offers Claude tools of its own (`drive.ts`), as an MCP App may. `go_to` takes
+  the person's words, a ref or a path: words are matched (`find.ts`) against the links on
+  the page and every name in throne, which `throne_app`'s `names` answers without the
+  megabytes of the lists (`app-names.ts`). `scroll` moves what scrolls or brings a named
+  thing into view, `look` outlines the page as a screen reader would (`outline.ts`), and
+  `where_am_i` sums it up. The same summary goes out with `ui/update-model-context` when
+  the person moves or scrolls. None presses a button or fills a field, and the outline
+  leaves out plain text and what fields hold, so a secret on the page is not in it. They
+  answer with an error while the page opens or once it has ended.
 - Frames (a page an agent opened, a job's UI, a PDF) cannot load there and give way
-  to a link to throne, as links that leave the page do. Backdrops and push
-  notifications are off.
+  to a link to throne, as links that leave the page do. Push notifications are off.
+- An agent or bot there is its Chat, with no switch to its Terminal, and nothing of that
+  is kept (`viewOf`, `chatOnly`); a plain terminal, and an agent without a Chat, is its
+  terminal. The backdrop is its still picture, brought over the bridge (`media.ts`),
+  never its loop.
 
 A Claude Code session on the person's own machine (Remote Control) shows no
 connector's panel. A claude.ai artifact opens beside one, and can hold the same

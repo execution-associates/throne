@@ -11,6 +11,7 @@ import { AgentDefaultsChange } from "./client.ts"
 import { OmpCatalog } from "./domain/session.ts"
 import { NeedsMe, PlanSnapshot } from "@throne/protocol"
 import { Availability } from "./domain/world.ts"
+import { inClaude } from "./embed/marker.ts"
 import { RunSummary } from "./jobs/client.ts"
 import { TaskChange } from "./plan/client.ts"
 
@@ -490,26 +491,37 @@ export const viewOf = (
     readonly labels: Readonly<Record<string, string>>
   },
 ): "chat" | "terminal" =>
-  // A phone shows an agent only as its Chat: a terminal does not work well there.
-  model.narrow && terminal.labels["throne.kind"] !== "terminal" && agentLike(terminal)
-    ? "chat"
-    : (model.agentView[terminal.name ?? terminal.address.replaceAll("/", "~")] ??
-      // An API-credits agent opens on its Chat everywhere: its terminal is a plain render.
-      (isSdkAgent(terminal) ||
-      // A phone opens a Claude Code or omp agent on its Chat; a desktop on what Settings › Agents says.
-      ((model.narrow || model.newAgentView === "chat") &&
-        chatPrograms.has(terminal.program ?? "") &&
-        terminal.labels["throne.kind"] !== "terminal" &&
-        model.world.transcripts[terminal.address]?.state !== "absent")
-        ? "chat"
-        : "terminal"))
+  inClaude()
+    ? // Beside a conversation in Claude every agent that has a Chat is its Chat, whatever is
+      // kept for throne's own page; one without, and a plain terminal, is its terminal.
+      terminal.labels["throne.kind"] !== "terminal" &&
+      (isSdkAgent(terminal) || chatPrograms.has(terminal.program ?? "")) &&
+      model.world.transcripts[terminal.address]?.state !== "absent"
+      ? "chat"
+      : "terminal"
+    : // A phone shows an agent only as its Chat: a terminal does not work well there.
+      model.narrow && terminal.labels["throne.kind"] !== "terminal" && agentLike(terminal)
+      ? "chat"
+      : (model.agentView[terminal.name ?? terminal.address.replaceAll("/", "~")] ??
+        // An API-credits agent opens on its Chat everywhere: its terminal is a plain render.
+        (isSdkAgent(terminal) ||
+        // A phone opens a Claude Code or omp agent on its Chat; a desktop on what Settings › Agents says.
+        ((model.narrow || model.newAgentView === "chat") &&
+          chatPrograms.has(terminal.program ?? "") &&
+          terminal.labels["throne.kind"] !== "terminal" &&
+          model.world.transcripts[terminal.address]?.state !== "absent")
+          ? "chat"
+          : "terminal"))
+
+/** Whether there is no choice of Chat or Terminal here, and so none to keep: a phone, or the panel in Claude. */
+export const chatOnly = (model: { readonly narrow: boolean }): boolean => model.narrow || inClaude()
 
 /** Where a bot's Chat or Terminal pick is kept: beside the agents' views, under a key no agent id has. */
 export const botViewKey = (name: string) => `bot:${name}`
 
 /** The tab a bot opens on: its last pick of Chat or Terminal, and Chat on a phone or before any pick. */
 export const botViewOf = (model: AppModel, name: string): "chat" | "terminal" =>
-  !model.narrow && model.agentView[botViewKey(name)] === "terminal" ? "terminal" : "chat"
+  !chatOnly(model) && model.agentView[botViewKey(name)] === "terminal" ? "terminal" : "chat"
 
 /** The programs whose conversation throne reads as a chat: Claude Code, and omp (its session read as Claude Code's). */
 export const chatPrograms: ReadonlySet<string> = new Set(["claude", "omp"])

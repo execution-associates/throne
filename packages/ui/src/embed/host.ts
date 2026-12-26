@@ -23,6 +23,7 @@ interface Rpc {
 export interface ToolAnswer {
   readonly isError?: boolean
   readonly content?: ReadonlyArray<{ readonly type: string; readonly text?: string }>
+  readonly structuredContent?: object
   readonly _meta?: Record<string, unknown>
 }
 
