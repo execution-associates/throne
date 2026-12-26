@@ -752,7 +752,7 @@ Throne keeps the keys agents, bots, jobs and scripts need, one kind of secret (`
 
 ## Jobs
 
-A job is a Bun script that throne runs by hand, on a schedule, from a webhook or on one of its events, durably, and keeps the history of (`packages/server/src/jobs/`). The actions `list_jobs`, `create_job`, `update_job`, `run_job`, `get_run`, `read_run_log`, `retry_run`, `send_run_event`, `add_trigger`, `add_job_alert` and the rest are `/api` routes and MCP tools alike (`jobs/api.ts`), the person's and agents', not a bot's.
+A job is a Bun script that throne runs by hand, on a schedule, from a webhook or on one of its events, durably, and keeps the history of (`packages/server/src/jobs/`). The actions `list_jobs`, `create_job`, `update_job`, `run_job`, `get_run`, `read_run_log`, `retry_run`, `send_run_event`, `add_trigger`, `add_job_alert` and the rest are `/api` routes and MCP tools alike (`jobs/api.ts`), the person's and agents', not a bot's. As tools, `list_jobs` and `list_archived` answer in short unless asked for `full` (`short-lists.ts`, an action's `toolArgs`); their routes answer whole, for the UI.
 
 - `spec.ts`: a job is `main.ts` (`code`), any other files beside it (`files`, by path, 2 MB in all), and settings (the secrets it reads, the webhooks it pushes to, its default input, one at a time, a timeout, and run-level retries: `retries`, 0 to 10, and `retry_backoff_seconds`, 30 by default, doubled for each retry after the first).
 - A job runs unsandboxed, so it takes no npm packages: a save that names or imports one is refused (`checkSpec`). Bun's and Node's own modules are not packages, `fs` as much as `node:fs`.

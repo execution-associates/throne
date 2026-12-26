@@ -115,6 +115,7 @@ import {
   validateProviders,
 } from "./llm/providers.ts"
 import { generatedAgents, ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
+import { answers, shortArchived } from "./short-lists.ts"
 import type { Session } from "./transcript.ts"
 import { conversationOf, Namer, NamingError, NamingFailed, namingActions } from "./naming.ts"
 import type { SessionMod } from "./session-mod.ts"
@@ -2940,10 +2941,24 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     }),
     action({
       name: "list_archived",
-      description: "The archived agents (Done in throne's sidebar), newest first.",
+      description:
+        "The archived agents (Done in throne's sidebar), newest first, in short: id, title, what each did last, and when it was archived. It answers the newest 50 and the `total`; `q` keeps those with its words in their title or summary, and `limit` asks for more. `full` answers every record whole.",
       method: "GET",
       path: "parked",
-      run: async () => ({ parked: await deps.parked.list() }),
+      input: S.Struct({
+        q: optional(S.String),
+        limit: optional(S.Union([S.Number, S.String])),
+        full: optional(S.Union([S.Boolean, S.String])),
+      }),
+      toolArgs: { full: false },
+      run: async ({ q, limit, full }) => {
+        const found = (await deps.parked.list()).filter((one) =>
+          answers(q, one.title, one.summary ?? null),
+        )
+        if (full === undefined || full === true || full === "true") return { parked: found }
+        const most = Math.max(1, Number(limit) || 50)
+        return { total: found.length, parked: found.slice(0, most).map(shortArchived) }
+      },
     }),
     action({
       name: "resume_archived",

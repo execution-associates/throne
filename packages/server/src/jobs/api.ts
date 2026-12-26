@@ -10,6 +10,7 @@ import { AlertRule, type JobAlerts } from "./alerts.ts"
 import { type JobRunner, runLog } from "./runner.ts"
 import type { Services } from "./services.ts"
 import { shapeOf, type ShapeStep } from "./shape.ts"
+import { answers, shortJob } from "../short-lists.ts"
 import {
   checkSpec,
   type Edit,
@@ -256,12 +257,26 @@ export function jobActions(deps: {
     action({
       name: "list_jobs",
       description:
-        "Throne's jobs: each one's name, whether it is on, its script, its triggers with when each next fires, its last five runs, and how a service is (service: state, since, port, restarts, last_exit).",
+        "Throne's jobs in short: each one's name, what it is for, whether it is on, what starts it, its next and last run, and a service's state. `q` keeps those with its words in their name, description or owner. get_job has the rest of one; `full` answers every script, trigger and recent run of all of them, which is megabytes.",
       method: "GET",
       path: "jobs",
-      run: async () => {
+      input: S.Struct({ q: optional(S.String), full: optional(Flag) }),
+      toolArgs: { full: false },
+      run: async ({ q, full }) => {
         const up = await services?.views()
-        const jobs = (await store.list()).map((job) => ({
+        const found = (await store.list()).filter((job) =>
+          answers(q, job.name, job.description, job.owner),
+        )
+        if (full !== undefined && !flag(full))
+          return {
+            jobs: found.map((job) =>
+              shortJob({
+                ...job,
+                ...(job.spec.service ? { service: up?.get(job.id) ?? null } : {}),
+              }),
+            ),
+          }
+        const jobs = found.map((job) => ({
           ...job,
           ...(job.spec.service ? { service: up?.get(job.id) ?? null } : {}),
           shape: shape(job.id, job.revision, job.spec.code),
