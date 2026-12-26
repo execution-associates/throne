@@ -2,6 +2,7 @@
 // The mod against the engine's `$`. The test's own hooks sit beneath it and stand for
 // the engine: the environment, the network, the connector and the dialog itself.
 import { CONNECTORS } from "./asks.ts"
+import { FORMER_CONNECTORS } from "./former-name.ts"
 import { describe, expect, test } from "claude-code/testing"
 
 declare const setTimeout: (fn: () => void, ms: number) => unknown
@@ -1152,19 +1153,15 @@ describe("the connector's copies of the mod's own tools", () => {
   test("the connector's name is the person's to type: either capital, and its former name, are its copies", async ($, on) => {
     const w = engine(on, here)
     await start($)
-    for (const server of ["claude_ai_Throne", "claude_ai_throne", "claude_ai_lasso", "Throne"]) {
-      await $.tool.run({
-        ...args("ask_user", { question: server }),
-        tool: `mcp__${server}__ask_user`,
-      })
+    const servers = ["claude.ai Throne", "claude.ai throne", "Throne", ...FORMER_CONNECTORS]
+    for (const server of servers) {
+      const tool = `mcp__${server.replace(/[. ]/g, "_")}__ask_user`
+      await $.tool.run({ ...args("ask_user", { question: server }), tool })
     }
     const asked = w.sent.filter((one) => one.url === `${LOOPBACK}/api/agent-asks/mine`)
-    expect(asked.filter((one) => one.method === "POST").map((one) => one.body.question)).toEqual([
-      "claude_ai_Throne",
-      "claude_ai_throne",
-      "claude_ai_lasso",
-      "Throne",
-    ])
+    expect(asked.filter((one) => one.method === "POST").map((one) => one.body.question)).toEqual(
+      servers,
+    )
     expect(w.served).toEqual([])
   })
 
