@@ -39,7 +39,15 @@ import { keepAsksViewed } from "./domain/asksViewed.ts"
 import { isDesktop, keepDesktopNotices, noticeKey, noticesOf } from "./desktop.ts"
 import { doneItems } from "./domain/done.ts"
 import { AgentView } from "./agent/Agent.ts"
-import { askPage, asksOnScreen, paneShown, paneTabs, PaneWork, splitBox } from "./agent/Pane.ts"
+import {
+  askPage,
+  asksOnScreen,
+  paneAsks,
+  paneShown,
+  paneTabs,
+  PaneWork,
+  splitBox,
+} from "./agent/Pane.ts"
 import { Screen } from "./agent/Screen.ts"
 import { BotChat, BotPage } from "./bot/Bot.ts"
 import {
@@ -5993,7 +6001,7 @@ export const App = Html.component({
                 return terminal ? (model.remote[terminal.address] ?? null) : null
               })(),
               paneShown: paneShown(model, page),
-              paneTabs: paneTabs(model, page).filter((tab) => tab !== "files").length,
+              paneAsks: paneAsks(model, page).length,
               paneBeside: horizontalOf(model.panes[page], model.atLeast1024),
               now: model.now,
               profiles: Object.keys(world.models?.profiles ?? {}),

@@ -14,7 +14,7 @@ import { Segmented } from "../ui/Segmented.ts"
 import { agentOverflow } from "../shell/header.ts"
 import { Counts, DiffTable } from "./Chat.ts"
 import { ModPanes } from "./ModPanes.ts"
-import { filesRoot, paneHasChanges, paneTabs, PaneWork } from "./Pane.ts"
+import { filesRoot, paneAsks, paneHasChanges, paneTabs, PaneWork } from "./Pane.ts"
 import { ChatOrLoading } from "./ChatLoading.ts"
 import { Screen } from "./Screen.ts"
 import { horizontalOf, sideOpen } from "../domain/pane.ts"
@@ -266,8 +266,7 @@ export const AgentView = (
         !model.narrow &&
           PaneToggle(h, {
             shown: paneOpen,
-            // What waits there besides its Files.
-            tabs: tabs.filter((tab) => tab !== "files").length,
+            asks: paneAsks(model, id).length,
             beside: horizontalOf(pane, model.atLeast1024),
             message: AppMessage.ToggledPane({ page: id }),
           }),
