@@ -11,6 +11,7 @@ import { AgentDefaultsChange } from "./client.ts"
 import { OmpCatalog } from "./domain/session.ts"
 import { NeedsMe, PlanSnapshot } from "@throne/protocol"
 import { Availability } from "./domain/world.ts"
+import { claudeTheme } from "./embed/look.ts"
 import { inClaude } from "./embed/marker.ts"
 import { RunSummary } from "./jobs/client.ts"
 import { TaskChange } from "./plan/client.ts"
@@ -465,6 +466,8 @@ export const themeById = (model: AppModel, id: string): ThemeDef =>
 
 /** The theme on screen: the mode's, with System following the device. */
 export const activeTheme = (model: AppModel): ThemeDef => {
+  // Beside a conversation in Claude it is the one made for there, whatever is chosen here.
+  if (inClaude()) return claudeTheme(model.systemDark ? "dark" : "light")
   const a = model.appearance
   const dark = a.mode === "dark" || (a.mode === "system" && model.systemDark)
   return themeById(model, dark ? a.dark : a.light)

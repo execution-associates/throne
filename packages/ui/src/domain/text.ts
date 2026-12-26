@@ -131,6 +131,13 @@ export const terminalTextOf = (
   return { ...t, family: [first, nerdFont, ...rest].join(", ") }
 }
 
+/** The same settings, with the chat in the theme's own face. */
+export const ownFace = (text: TextSettings | undefined): TextSettings | undefined => {
+  if (text?.chat?.font === undefined) return text
+  const { font: _font, ...chat } = text.chat
+  return { ...text, chat }
+}
+
 /** The custom properties `.app` carries for the chat's text (app.css reads them). */
 export const chatVars = (text: TextSettings | undefined, themeSans: string) => {
   const t = chatTextOf(text, themeSans)

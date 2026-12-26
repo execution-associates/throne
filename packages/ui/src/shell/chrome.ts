@@ -6,6 +6,7 @@
 import { Mount } from "@effect/ui"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../client.ts"
+import { inClaude } from "../embed/marker.ts"
 import { remembered, remember } from "../storage.ts"
 
 /** This browser's stable id across reloads, so one screen's scheme change repaints only its agents. */
@@ -46,6 +47,8 @@ const paint = (color: string, scheme: string) => {
 let shown: string | undefined
 const report = (scheme: string) => {
   if (scheme !== "light" && scheme !== "dark") return
+  // Claude's light or dark is not the person's for their own agents' terminals.
+  if (inClaude()) return
   shown = scheme
   void request("POST", "/api/appearance/scheme", { scheme, screen: screenId }).catch(
     () => undefined,
