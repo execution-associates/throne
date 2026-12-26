@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { expect } from "bun:test"
 import { mkdir, rename, writeFile } from "node:fs/promises"
-import type { Fleet } from "@throne/protocol"
 import { chooseMenu, installCli, type System } from "./system.ts"
 
 type Pins = { pins: string[] }
@@ -166,22 +165,19 @@ export async function run(s: System) {
   }, "its conversation resumed")
   // samples goes back under the bot: still itself, not the bot, to the inbox.
   await s.tool("move_agent", { agent: samples.address, parent: "ada" })
-  const bot = (await s.api<Fleet>("fleet")).terminals.find(
-    (one) => one.labels["throne.kind"] === "bot" && one.labels["throne.bot"] === "ada",
-  )!
-  await replyOwnership(s, restarted.address, [samples.address, bot.address])
+  await replyOwnership(s, restarted.address, [samples.address, tide.address])
 }
 
 /**
- * A bot, an agent under it and a caller with no name of its own send to one
+ * An agent under a bot, another agent and a caller with no name of its own send to one
  * agent: each of the two collects its own answer, the unnamed one nothing.
  */
 async function replyOwnership(s: System, to: string, from: readonly [string, string]) {
   const as = (terminal: string) => ({ "x-throne-terminal": terminal })
-  const [child, bot] = [as(from[0]), as(from[1])]
+  const [child, other] = [as(from[0]), as(from[1])]
   const sql = new Bun.SQL(s.database)
   const sent: string[] = []
-  for (const [index, headers] of [child, bot, {}].entries()) {
+  for (const [index, headers] of [child, other, {}].entries()) {
     const { message_id } = await s.tool<{ message_id: string }>(
       "send_agent",
       { agent: to, message: `Question ${index}` },
@@ -200,7 +196,7 @@ async function replyOwnership(s: System, to: string, from: readonly [string, str
   const unnamed = await take({})
   expect(unnamed.replies).toEqual([])
   expect(unnamed.uncollected?.map((one) => one.message_id).sort()).toEqual([...sent].sort())
-  expect((await take(bot)).replies.map((one) => one.text)).toEqual(["Answer 1"])
+  expect((await take(other)).replies.map((one) => one.text)).toEqual(["Answer 1"])
   expect((await take(child)).replies.map((one) => one.text)).toEqual(["Answer 0"])
   expect((await take({}, { message_id: sent[2] })).replies.map((one) => one.text)).toEqual([
     "Answer 2",
