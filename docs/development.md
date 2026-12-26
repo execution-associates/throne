@@ -795,13 +795,16 @@ appending to `~/.throne-replies/<token>` or calling `reply_message`.
 
 - With `message_id`, that message's replies, for any caller: the way for one
   that lost its context but kept the id.
-- Without it, an agent (`X-Throne-Terminal`) or a bot (its token) gets the
-  replies to its own messages. That name is stored with each message.
+- Without it, an agent (`X-Throne-Terminal`) or a bot (its token, on `/mcp`)
+  gets the replies to its own messages (`replyOwner`): an agent is its
+  terminal's identity, kept across a restart, a bot's agents are each their
+  own. The owner is stored with each message.
 - Every other caller shares its name with others (claude.ai, cloud sessions and
   Duet the person's Access login, local shells "you"), and throne's MCP keeps no
   session to tell them apart by. It collects nothing: `uncollected` lists the
   messages with unread replies, by id, agent and time, without their text.
-  `list_uncollected: true` gives any caller that list.
+  `list_uncollected: true` gives any caller that list. Reply files are read for
+  the newest 100 messages of the last 7 days; an older message's by its id.
 
 A wait without `message_id` reads and wakes on the caller's own messages only.
 

@@ -593,6 +593,10 @@ export const steps: readonly string[] = [
   // gather_key is what they have in common.
   `ALTER TABLE push_routes ADD COLUMN gather JSONB;
    ALTER TABLE push_deliveries ADD COLUMN gather_key TEXT;`,
+  // Which agent or bot a message to an agent is from, when throne can tell
+  // (replies.ts, replyOwner): whose its replies are to collect. `asker` is the
+  // log's name for it, which callers share.
+  `ALTER TABLE agent_messages ADD COLUMN owner TEXT;`,
 ]
 
 /** Brings throne's tables up to date. Safe on every start. */

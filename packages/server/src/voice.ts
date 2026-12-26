@@ -10,7 +10,8 @@ import type { Fleet } from "@throne/protocol"
 import { action, ActionError, type ThroneAction, runAction } from "./actions.ts"
 import { agentEntry, findAgent, machineArg } from "./agents-find.ts"
 import type { Notice, PushKind } from "./push.ts"
-import { type ReplyInbox, replyWait } from "./replies.ts"
+import { gatewayContext } from "./gateway/http.ts"
+import { type ReplyInbox, replyOwner, replyWait } from "./replies.ts"
 
 const S = Schema
 const optional = Schema.optionalKey
@@ -19,8 +20,6 @@ export interface VoiceDeps {
   readonly fleet: () => Fleet
   readonly call: <T>(method: string, params: Record<string, unknown>) => Promise<T>
   readonly replies: ReplyInbox
-  /** The calling agent or bot; undefined for a caller others share a name with. */
-  readonly replyOwner: () => string | undefined
   /** Pushes a notice to the admin's devices that take its kind: how many took it. */
   readonly push: (kind: PushKind, notice: Notice) => Promise<number>
   /** Chat's People API as the admin, below `/api/chat`. */
@@ -338,7 +337,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<ThroneAction> {
         if (message_id !== undefined && !(await deps.replies.known(message_id))) {
           throw new ActionError("no message has that id", 404)
         }
-        const owner = deps.replyOwner()
+        const owner = replyOwner(gatewayContext.getStore()?.principal, deps.fleet().terminals)
         const scope =
           message_id !== undefined
             ? { messageId: message_id }
@@ -346,13 +345,19 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<ThroneAction> {
               ? undefined
               : { owner }
         if (!scope) {
+          const { messages, total } = await deps.replies.uncollected(include_read)
+          const more =
+            total > messages.length
+              ? `; only the newest ${messages.length} of ${total} are listed`
+              : ""
           return {
             replies: [],
-            uncollected: await deps.replies.uncollected(include_read),
+            uncollected: messages,
             detail:
-              owner === undefined
+              (owner === undefined
                 ? "nothing was collected: other callers share your connection's name, so throne cannot tell which messages are yours. Call get_replies with the message_id of a message you sent; `uncollected` also lists other callers' messages, so leave those"
-                : "nothing was collected: call get_replies with the message_id of a message you sent",
+                : "nothing was collected: call get_replies with the message_id of a message you sent") +
+              more,
           }
         }
         const seconds = Math.min(Math.max(Math.trunc(timeout_seconds ?? 0) || 0, 0), 50)

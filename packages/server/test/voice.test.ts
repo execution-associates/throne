@@ -8,6 +8,8 @@ import { action, actionTools, type ThroneAction } from "../src/actions.ts"
 import { findAgent, plainScreen } from "../src/agents-find.ts"
 import { handleRpc } from "./mcp-client.ts"
 import { replyFooter, ReplyInbox, replyOwner } from "../src/replies.ts"
+import { gatewayContext } from "../src/gateway/http.ts"
+import { owner as shellCaller } from "../src/gateway/registry.ts"
 import { memoryStore } from "../src/store.ts"
 import { voiceActions } from "../src/voice.ts"
 import { Schema } from "effect"
@@ -202,10 +204,7 @@ async function voiceWorld(holdRead?: Promise<void>) {
   ]
   const home = mkdtempSync(join(tmpdir(), "throne-voice-"))
   const replies = new ReplyInbox(await fresh(), localExec(home))
-  /** Who calls get_replies: unset is a caller sharing its name, as claude.ai's sessions do. */
-  const caller: { name?: string | undefined } = {}
   const voice = voiceActions({
-    replyOwner: () => caller.name,
     fleet,
     call: async <T>(method: string) =>
       (method === "machine.list"
@@ -229,7 +228,7 @@ async function voiceWorld(holdRead?: Promise<void>) {
     const text = answer.result.content[0]?.text ?? ""
     return { text, error: answer.result.isError === true, json: () => JSON.parse(text) }
   }
-  return { tool, pushed, chatCalls, settingsCalls, replies, caller }
+  return { tool, pushed, chatCalls, settingsCalls, replies, terminals }
 }
 
 test("whoami maps a terminal, on its machine by name or hostname, to its agent", async () => {
@@ -349,21 +348,48 @@ test("a stalled chat read returns a cursor that a nonblocking read can resume", 
   })
 })
 
-test("who owns a reply: agents and bots, never a name many callers share", () => {
-  expect(replyOwner("agent:t1")).toBe("agent:t1")
-  expect(replyOwner("bot:ada")).toBe("bot:ada")
-  for (const shared of [undefined, "you", "sam@example.test", "duet:Claude", "agent:"])
-    expect(replyOwner(shared)).toBeUndefined()
+test("who owns a reply: one agent or one bot, never a name callers share", () => {
+  const terminals = [
+    terminal("t1", { createdMs: 5 }),
+    terminal("t2", { labels: { "throne.kind": "bot", "throne.bot": "ada" } }),
+    terminal("t3", { createdMs: 6, labels: { "throne.parent": "bot:ada" } }),
+    terminal("t4", { createdMs: 9, labels: { "throne.shareOwner": '["t1",5]' } }),
+  ]
+  const of = (principal?: string) => replyOwner(principal, terminals)
+  expect(of("bot:ada")).toBe("bot:ada")
+  expect(of("agent:t2")).toBe("bot:ada")
+  // A bot's agent is itself.
+  expect(of("agent:t3")).toBe('agent:["t3",6]')
+  // Kept across a restart, and not a later terminal's at the same address.
+  expect(of("agent:t4")).toBe(of("agent:t1"))
+  expect(replyOwner("agent:t1", [terminal("t1", { createdMs: 7 })])).not.toBe(of("agent:t1"))
+  for (const shared of [undefined, "sam@example.test", "agent:", "agent:t99"])
+    expect(of(shared)).toBeUndefined()
 })
 
 test("get_replies never consumes another caller's replies", async () => {
-  const { tool, replies, caller } = await voiceWorld()
-  const send = (by: string) => replies.open({ machine: null, terminal: "t1", title: "Hello", by })
+  const world = await voiceWorld()
+  const { replies, terminals } = world
+  terminals.push(terminal("a"), terminal("b"))
+  const owner = (name: string) => replyOwner(name, terminals)
+  const caller: { name?: string | undefined } = {}
+  const tool = (name: string, args: Record<string, unknown>) =>
+    gatewayContext.run(
+      caller.name === undefined ? undefined : { ...shellCaller, principal: caller.name },
+      () => world.tool(name, args),
+    )
+  const send = (by?: string) =>
+    replies.open({
+      machine: null,
+      terminal: "t1",
+      title: "Hello",
+      ...(by ? { owner: owner(by) } : {}),
+    })
   const [a1, b1, a2, shared] = [
     await send("agent:a"),
     await send("agent:b"),
     await send("agent:a"),
-    await send("sam@example.test"),
+    await send(),
   ]
   await replies.answer(a1.token, "a one")
   await replies.answer(b1.token, "b one")

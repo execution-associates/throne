@@ -48,7 +48,7 @@ import {
   machineOfAddress,
   plainScreen,
 } from "./agents-find.ts"
-import { replyFooter, type ReplyInbox, replyWait } from "./replies.ts"
+import { replyFooter, type ReplyInbox, replyOwner, replyWait } from "./replies.ts"
 import {
   claudeHarness,
   claudeEffortLevels,
@@ -2464,6 +2464,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
                 terminal: found.address,
                 title: entry.title,
                 by: deps.log?.who(gatewayContext.getStore()),
+                owner: replyOwner(gatewayContext.getStore()?.principal, fleet().terminals),
               })
             : undefined
         const sent = await call<{ status?: string }>("terminal.send", {

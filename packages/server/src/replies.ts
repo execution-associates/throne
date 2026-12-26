@@ -10,7 +10,8 @@ import { randomBytes } from "node:crypto"
 import type { Db } from "@throne/chat-server/pg"
 import type { LogSink } from "./log/log.ts"
 import { Schema } from "effect"
-import { formerName } from "@throne/protocol"
+import { formerName, type Terminal } from "@throne/protocol"
+import { ownerIdentity } from "./page-owner.ts"
 
 export const replyWait = Schema.optionalKey(
   Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 50 })).annotate({
@@ -21,6 +22,10 @@ export const replyWait = Schema.optionalKey(
 
 /** The most of one message's replies kept, all together. */
 export const replyCap = 1024 * 1024
+
+/** How many messages `uncollected` lists, and how long it waits on their files. */
+const listCap = 500
+const listWaitMs = 5000
 
 /** Runs a program on a machine (null: this one): its exit code and stdout. */
 export type ReplyExec = (
@@ -58,13 +63,25 @@ interface ReplyRow {
 }
 
 /**
- * Who a caller is to the inbox, from the name the log gives them: an agent's
- * terminal or a bot, each one session's own. None of the rest is: every
- * claude.ai and Claude Code cloud session, and Duet, share the person's Access
- * login; every local shell is "you". Those collect by message id only.
+ * Who a caller is to the inbox: one agent or one bot, each its own session's.
+ * An agent is its terminal's identity, kept across a restart and never a later
+ * terminal's that reuses the address; an agent a bot started is itself, not the
+ * bot. No one else is anyone: every claude.ai and Claude Code cloud session,
+ * and Duet, share the person's Access login; every local shell is the person.
+ * Those collect by message id only.
  */
-export const replyOwner = (who: string | undefined): string | undefined =>
-  who !== undefined && /^(agent|bot):./.test(who) ? who : undefined
+export function replyOwner(
+  principal: string | undefined,
+  terminals: ReadonlyArray<Terminal>,
+): string | undefined {
+  if (principal?.startsWith("bot:")) return principal
+  if (!principal?.startsWith("agent:")) return undefined
+  const found = terminals.find((one) => one.live && one.address === principal.slice(6))
+  if (!found) return undefined
+  if (found.labels["throne.kind"] === "bot")
+    return `bot:${found.labels["throne.bot"] ?? found.name}`
+  return `agent:${ownerIdentity(found)}`
+}
 
 /** Whose replies: one message's, or those to everything one owner sent. */
 export type ReplyScope = { readonly messageId: string } | { readonly owner: string }
@@ -115,6 +132,8 @@ export class ReplyInbox {
     title: string
     /** Who asked, as the log names them: its replies are to them. */
     by?: string | undefined
+    /** Whose it is to collect (replyOwner); none: by its id only. */
+    owner?: string | undefined
   }): Promise<{
     id: string
     token: string
@@ -122,7 +141,7 @@ export class ReplyInbox {
     const id = `msg_${randomBytes(6).toString("hex")}`
     const token = randomBytes(18).toString("base64url")
     await this.db.run(
-      "INSERT INTO agent_messages (id, token, machine, terminal, title, created_ms, asker) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO agent_messages (id, token, machine, terminal, title, created_ms, asker, owner) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       token,
       to.machine,
@@ -130,6 +149,7 @@ export class ReplyInbox {
       to.title,
       this.now(),
       to.by ?? null,
+      to.owner ?? null,
     )
     return { id, token }
   }
@@ -193,7 +213,7 @@ export class ReplyInbox {
             scope.messageId,
           )
         : await this.db.all<MessageRow>(
-            `SELECT * FROM agent_messages WHERE created_ms > ?${scope ? " AND asker = ?" : ""}
+            `SELECT * FROM agent_messages WHERE created_ms > ?${scope ? " AND owner = ?" : ""}
              ORDER BY created_ms DESC LIMIT 100`,
             since,
             ...(scope ? [scope.owner] : []),
@@ -236,7 +256,7 @@ export class ReplyInbox {
    */
   async take(scope: ReplyScope, includeRead = false): Promise<ReadonlyArray<Reply>> {
     const [match, value] =
-      "messageId" in scope ? ["r.message_id = ?", scope.messageId] : ["m.asker = ?", scope.owner]
+      "messageId" in scope ? ["r.message_id = ?", scope.messageId] : ["m.owner = ?", scope.owner]
     // Read and marked read together, so two takers never both get a reply as unread.
     const rows = await this.db.tx(async () => {
       const unread = await this.db.all<ReplyRow>(
@@ -263,28 +283,41 @@ export class ReplyInbox {
   /**
    * Which messages have unread replies (any replies with `includeRead`), newest
    * first: how a caller that cannot be told apart, or has lost an id, finds its
-   * own. It marks nothing read.
+   * own. It marks nothing read. A machine slow to answer does not hold it up.
    */
-  async uncollected(includeRead = false): Promise<ReadonlyArray<Uncollected>> {
-    await this.poll()
+  async uncollected(
+    includeRead = false,
+  ): Promise<{ readonly messages: ReadonlyArray<Uncollected>; readonly total: number }> {
+    const timeout = Promise.withResolvers<void>()
+    const timer = setTimeout(timeout.resolve, listWaitMs)
+    try {
+      await Promise.race([this.poll(), timeout.promise])
+    } finally {
+      clearTimeout(timer)
+    }
     const rows = await this.db.all<{
       id: string
       terminal: string
       title: string
       created_ms: number
       replies: number
+      total: number
     }>(
-      `SELECT m.id, m.terminal, m.title, m.created_ms, COUNT(*) AS replies
+      `SELECT m.id, m.terminal, m.title, m.created_ms, COUNT(*) AS replies,
+         COUNT(*) OVER () AS total
        FROM agent_replies r JOIN agent_messages m ON m.id = r.message_id
        ${includeRead ? "" : "WHERE r.read = 0"}
-       GROUP BY m.id ORDER BY m.created_ms DESC LIMIT 50`,
+       GROUP BY m.id ORDER BY m.created_ms DESC LIMIT ${listCap}`,
     )
-    return rows.map((row) => ({
-      message_id: row.id,
-      to: addressed(row),
-      sent_at: new Date(row.created_ms).toISOString(),
-      replies: Number(row.replies),
-    }))
+    return {
+      messages: rows.map((row) => ({
+        message_id: row.id,
+        to: addressed(row),
+        sent_at: new Date(row.created_ms).toISOString(),
+        replies: Number(row.replies),
+      })),
+      total: Number(rows[0]?.total ?? 0),
+    }
   }
 
   async known(messageId: string): Promise<boolean> {
