@@ -158,14 +158,14 @@ const barButtonClass =
 const tabClass = (on: boolean) =>
   cx(
     "pane-tab group flex h-6 max-w-trunc flex-none items-center gap-1 rounded-control pl-2 pr-1 text-12",
-    on ? "pane-tab-on bg-here text-strong" : "text-muted hover:bg-hover hover:text-strong",
+    on ? "pane-tab-on text-strong" : "text-muted hover:bg-hover hover:text-strong",
   )
 
-/** A phone's switch item: the shown one tinted like a segmented control's. */
+/** A phone's switch item: a pill with the bar's space around it, the shown one lifted like a segment. */
 const switchClass = (on: boolean) =>
   cx(
-    "pane-switch-item flex min-h-switch flex-none items-stretch border-r border-line text-13",
-    on ? "pane-switch-on rounded-control bg-here text-strong" : "text-muted hover:text-strong",
+    "pane-switch-item flex h-8 flex-none items-stretch rounded-control text-13",
+    on ? "pane-switch-on text-strong" : "text-muted hover:bg-hover hover:text-strong",
   )
 
 /**
@@ -192,7 +192,7 @@ const SwitchItem = (
     .class(switchClass(o.on))
     .children(
       h.button
-        .class("flex max-w-trunc cursor-pointer items-center gap-1 pl-4", closes ? "pr-1" : "pr-4")
+        .class("flex max-w-trunc cursor-pointer items-center gap-1 pl-3", closes ? "pr-1" : "pr-3")
         .attr("type", "button")
         .attr("aria-pressed", o.on ? "true" : "false")
         .on("click", o.pick)
@@ -203,7 +203,7 @@ const SwitchItem = (
       closes &&
         h.button
           .class(
-            "pane-switch-close grid flex-none cursor-pointer place-items-center px-3 text-muted hover:text-accent",
+            "pane-switch-close grid flex-none cursor-pointer place-items-center px-2 text-muted hover:text-strong",
           )
           .attr("type", "button")
           .attr("aria-label", `Close ${o.label}`)
@@ -271,12 +271,16 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
       ShareHost(h, { key: page, props: { page } }),
       phone &&
         h.nav
-          .class("pane-switch flex flex-none border-b border-line bg-surface-deep")
+          .class(
+            "pane-switch flex min-h-switch flex-none items-center gap-1 border-b border-line bg-surface-deep px-2",
+          )
           .attr("aria-label", "Agent and its tabs")
           .children(
             // The tabs scroll on their own; + stays put at the right.
             h.div
-              .class("pane-switch-tabs flex min-w-0 flex-1 overflow-x-auto scrollbar-none")
+              .class(
+                "pane-switch-tabs -m-1 flex min-w-0 flex-1 gap-1 overflow-x-auto p-1 scrollbar-none",
+              )
               .children(
                 SwitchItem(h, {
                   key: "main",
@@ -311,7 +315,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
               h.button
                 .key("add")
                 .class(
-                  "pane-switch-add grid min-h-switch flex-none px-4 cursor-pointer place-items-center border-l border-line text-muted hover:text-accent",
+                  "pane-switch-add grid size-8 flex-none cursor-pointer place-items-center rounded-control text-muted hover:bg-hover hover:text-strong",
                 )
                 .attr("type", "button")
                 .attr("aria-label", "New terminal")

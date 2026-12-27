@@ -1587,7 +1587,7 @@ const SettingSelect = (
   h.select
     .class(
       cx(
-        `chat-${setting} h-6 cursor-pointer truncate rounded-control border-0 bg-transparent px-1 text-12 text-muted hover:bg-fill hover:text-strong focus-visible:bg-fill focus-visible:text-strong focus-visible:outline-none`,
+        `chat-${setting} h-6 cursor-pointer truncate rounded-control border-0 bg-transparent px-2 text-13 text-muted hover:bg-fill hover:text-strong focus-visible:bg-fill focus-visible:text-strong focus-visible:outline-none`,
         className,
       ),
     )
@@ -1662,6 +1662,9 @@ const OmpWindows = Mount.makeStream(
 )
 
 /** A session's model and effort, each switchable, and how full its context is. */
+/** The most characters a narrow composer keeps in one row with its buttons. */
+const oneRow = 34
+
 const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, id: string) => {
   const omp = isOmpAgent(terminal)
   const machine = machineOf(terminal.address) ?? ""
@@ -1677,7 +1680,7 @@ const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, 
   const used = settings.window > 0 ? settings.used : undefined
   const percent = used === undefined ? 0 : Math.min(100, Math.round((used / settings.window) * 100))
   const tone = percent >= 85 ? "bg-bad" : percent >= 60 ? "bg-ansi-yellow" : "bg-accent"
-  const bar = h.div.class("chat-session mt-1 flex min-w-0 items-center gap-1 px-1").children(
+  const bar = h.div.class("chat-session mt-2 flex min-w-0 items-center gap-1 px-2").children(
     omp
       ? ModelPicker(h, {
           key: `chat-model:${id}`,
@@ -2101,10 +2104,14 @@ export const ChatView = (
                     ),
                 ),
               ),
-          // One field: the attach square, the message, Send, each on the 28px family, 4px inside the box.
+          // One field: attach, the message, Send, each on the 28px family, 8px inside the box.
           h.div
             .class(
-              "compose-box flex items-end gap-2 rounded-input border border-input bg-fill p-1 hover:border-input-hover focus-within:border-accent",
+              cx(
+                "compose-box flex items-end gap-2 rounded-box p-2",
+                // Longer than a narrow box's one row (app.css); a wide one just grows.
+                (draft.includes("\n") || draft.length > oneRow) && "compose-tall",
+              ),
             )
             .children(
               Button(h, {
@@ -2152,12 +2159,16 @@ export const ChatView = (
                         : undefined,
                   { preventDefault: true },
                 ),
+              // Shown once there is something to send (app.css).
               Button(h, {
-                kind: sendable ? "primary" : "secondary",
-                hook: cx("button button-small compose-send", sendable && "button-primary"),
+                kind: "primary",
+                hook: "button button-small compose-send size-control px-0",
                 type: "submit",
-                label: "Send",
-              }).disabled(!sendable),
+                icon: "up",
+                ariaLabel: "Send",
+              })
+                .attr("title", "Send")
+                .disabled(!sendable),
             ),
           (terminal.program === "claude" && !terminal.labels["throne.sdk"]) || isOmpAgent(terminal)
             ? SessionBar(h, model, terminal, id)

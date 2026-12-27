@@ -55,6 +55,10 @@
   /* Corners: a theme's shape sets --r-*; without one, fields keep 2px, the rest square. */
   --radius-input: var(--r-control, 2px);
   --radius-control: var(--r-control, 0px);
+  /* A box with controls 8px inside it: its corners run beside theirs. */
+  --radius-box: calc(var(--r-control, 0px) + 6px);
+  /* A segment, 1px inside its track. */
+  --radius-segment: calc(var(--r-control, 1px) - 1px);
   --radius-surface: var(--r-surface, 0px);
   --radius-chip: var(--r-chip, 0px);
 
@@ -933,8 +937,8 @@ select.field {
   /* An inline SVG glyph (icons.ts). */
   .glyph {
     flex: none;
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
   }
 
   /* The switch's track and knob. */
@@ -1195,7 +1199,6 @@ select.field {
 @media (max-width: 859.98px) {
   .bar {
     --bar: 48px;
-    --control-h: 40px;
   }
   .bar .bar-back {
     font-size: 15px;
@@ -1206,6 +1209,16 @@ select.field {
   }
   .bar .bar-title {
     font-size: 17px;
+  }
+}
+
+/* A thumb's size only where there is a thumb: a narrow window under a mouse keeps 28px. */
+@media (max-width: 859.98px) and (pointer: coarse) {
+  .bar {
+    --control-h: 40px;
+  }
+  .compose-box {
+    --control-h: 36px;
   }
 }
 
@@ -1808,22 +1821,32 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
   }
 }
 
-/* A composer on a phone is a card: the text across its whole width on top,
-   growing as it is typed (ui/keyboard.ts), and its actions in a row beneath,
+/* A narrow composer is one row until the message is longer than it: then the text has the
+   whole width on top, growing as it is typed (ui/keyboard.ts), and its actions a row beneath,
    attach at the left and Send at the right. */
 @media (width < 860px) {
-  .compose-box {
+  .compose-box.compose-tall {
     flex-wrap: wrap;
-    row-gap: 0.25rem;
+    row-gap: 8px;
   }
-  .compose-box > .compose-field {
+  .compose-tall > .compose-field {
     order: -1;
     flex-basis: 100%;
     padding-inline: 0.5rem;
   }
-  .compose-box > .compose-send {
+  .compose-tall > .compose-send {
     margin-left: auto;
   }
+}
+/* Nothing written, nothing attached: no button to send it. */
+.compose-field:placeholder-shown ~ .compose-send:disabled {
+  display: none;
+}
+/* A hint too long for the row ends in an ellipsis. */
+.compose-field:placeholder-shown {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* A new ask's toast: a column at the corner, wide enough for two lines of a question. */
@@ -1854,7 +1877,7 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
 
 /* The Inbox's icon while anything waits: heavier than the other icons (InboxButton). */
 .inbox-full .glyph {
-  stroke-width: 2.75;
+  stroke-width: 1.9;
 }
 
 /* The file viewer's line numbers: as wide as the last line's number

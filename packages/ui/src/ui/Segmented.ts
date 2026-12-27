@@ -1,4 +1,4 @@
-// The segmented control: one bordered strip of 28px items, the selected one tinted.
+// The segmented control: a 28px track, the selected item a card on it (surfaces.css).
 import type { Html } from "@effect/ui/html"
 import { Icon, type IconName } from "../icons.ts"
 import { Badge } from "./Badge.ts"
@@ -19,8 +19,8 @@ export interface SegItem<M> {
 
 const itemClass = (on: boolean) =>
   cx(
-    "seg-item inline-flex items-center gap-1 px-3 text-12 font-medium no-underline whitespace-nowrap cursor-pointer not-first:border-l not-first:border-faint",
-    on ? "seg-on bg-here text-strong" : "text-muted hover:text-strong",
+    "seg-item inline-flex items-center gap-1 rounded-segment px-3 text-12 font-medium no-underline whitespace-nowrap cursor-pointer",
+    on ? "seg-on text-strong" : "text-muted hover:text-strong",
   )
 
 export const Segmented = <M>(
@@ -62,7 +62,7 @@ export const Segmented = <M>(
         .class(
           "seg",
           options.hook ?? false,
-          "inline-flex h-control flex-none overflow-hidden rounded-control border border-faint",
+          "inline-flex h-control flex-none rounded-control bg-here p-px",
         )
         .attr("aria-label", options.label)
         .children(kids)
@@ -70,7 +70,7 @@ export const Segmented = <M>(
         .class(
           "seg",
           options.hook ?? false,
-          "inline-flex h-control flex-none overflow-hidden rounded-control border border-faint",
+          "inline-flex h-control flex-none rounded-control bg-here p-px",
         )
         .attr("role", "radiogroup")
         .attr("aria-label", options.label)
