@@ -2234,7 +2234,19 @@ files, as do the `save_theme` and `delete_theme` tools. The rest of the
 appearance (mode, which theme each scheme uses, texture, backdrop, text) is
 kept in throne's database.
 
-A built-in backdrop may have a loop beside its still (`<file>.mp4`, named in
+The look is Spindrift's (`execution-associates/spindrift`), in the theme's own
+colours and at throne's density: `packages/ui/src/spindrift/` holds what came from
+it, each file naming the source and commit, with `spindrift.css` for its buttons,
+picks, wells and motion and `surfaces.css` for throne's surfaces. Views draw
+through `src/ui/` and never name an effect. The backdrop `field`, every theme's
+default, is one canvas under the window (`Field.ts`): Drift on a dark theme,
+Pigment on a light one, with the colours `fieldColours` (`themes.ts`) makes from the
+theme's roles. It moves 12 times a second, or holds one still picture on a phone,
+under reduced motion and with Moving backdrop off. All effects share one WebGL2
+context (`stage.ts`), let go once nothing moves. Anthropocentric, worn inside
+Claude, has none of it.
+
+A built-in wallpaper may have a loop beside its still (`<file>.mp4`, named in
 `moving`, `themes.ts`), drawn over the still by `ui/MovingBackdrop.ts` unless
 Settings › Appearance › Moving backdrop is off. A phone, a system set to less
 motion and a hidden tab hold still. To make one, generate a clip from the still

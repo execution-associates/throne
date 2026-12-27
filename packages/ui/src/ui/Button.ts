@@ -1,4 +1,5 @@
-// Every button: one height (28px), one border family, a badge slot. Callers
+// Every button: one height (28px), round-ended, a badge slot, and a bloom of the
+// theme's colours under the pointer (spindrift.css). Callers
 // chain what they need after it: .on("click", …), .disabled(…), .attr(…).
 import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
@@ -18,26 +19,25 @@ export type ButtonKind = "primary" | "secondary" | "danger" | "quiet" | "icon" |
 export const buttonClass = (kind: ButtonKind = "secondary", pressed = false, wrap = false) =>
   cx(
     "control inline-flex items-center justify-center gap-2 font-sans font-medium cursor-pointer",
+    kind !== "link" && "control-fill",
     kind === "primary" && "control-primary",
-    kind === "secondary" && "control-raised",
+    kind === "danger" && "control-danger",
+    (kind === "quiet" || kind === "icon") && "control-bare",
     wrap
       ? "min-w-0 max-w-full whitespace-normal wrap-anywhere text-left"
       : "flex-none whitespace-nowrap",
     "disabled:cursor-default disabled:opacity-50",
     kind !== "link" && (wrap ? "min-h-control py-1" : "h-control"),
-    kind !== "link" && "rounded-control border text-12",
-    kind === "primary" &&
-      "border-strong bg-strong px-3 text-surface enabled:hover:border-accent enabled:hover:bg-accent",
-    kind === "secondary" &&
-      "border-faint px-3 text-ink enabled:hover:border-outline enabled:hover:text-strong",
-    kind === "danger" && "border-bad px-3 text-bad enabled:hover:bg-bad enabled:hover:text-surface",
-    kind === "quiet" && "border-transparent px-2 text-muted enabled:hover:text-strong",
-    // Its glyph alone, a fill under the pointer: the space around it is what sets it apart.
-    kind === "icon" &&
-      "size-control border-transparent p-0 text-ink enabled:hover:bg-hover enabled:hover:text-strong",
+    kind !== "link" && (wrap ? "rounded-box text-12" : "rounded-pill text-12"),
+    kind === "primary" && "px-3 text-surface",
+    kind === "secondary" && "px-3 text-ink enabled:hover:text-strong",
+    kind === "danger" && "px-3 text-bad enabled:hover:text-strong",
+    kind === "quiet" && "px-3 text-muted enabled:hover:text-strong",
+    // Its glyph alone, a bloom under the pointer: the space around it is what sets it apart.
+    kind === "icon" && "size-control p-0 text-ink enabled:hover:text-strong",
     kind === "link" &&
       "p-0 text-12 text-muted underline decoration-faint underline-offset-4 hover:text-accent hover:decoration-current",
-    pressed && "bg-here text-strong",
+    pressed && "control-on text-strong",
   )
 
 export interface ButtonOptions<M> {

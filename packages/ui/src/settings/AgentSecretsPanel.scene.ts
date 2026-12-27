@@ -51,7 +51,7 @@ describe("Settings › Connections › Secrets", () => {
       s.resolve(SaveAgentSecret, M.SucceededSave({ loaded: one, name: "RUNPOD_API_KEY" })).emitted(
         SettingsSectionEvents.Noticed({ text: "Saved RUNPOD_API_KEY." }),
       )
-      s.expect(Locator.text("Served 3 times")).toExist()
+      s.expect(Locator.text("Served 3 times", { exact: false })).toExist()
       s.expect(Locator.text("In Throne")).toExist()
       s.expect(HtmlLocator.label("Value")).toHaveAttribute("type", "password")
     }),

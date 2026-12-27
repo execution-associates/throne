@@ -492,7 +492,7 @@ const Head = (
       ...keys.map((key, index) =>
         h.span
           .key(key)
-          .class("rounded-chip border border-line px-1 font-mono text-11 text-muted")
+          .class("rounded-chip border border-line px-1 font-label text-11 text-muted")
           .children(`${index + 1} ${key}`),
       ),
       extra,
@@ -515,7 +515,7 @@ const Delivered = (ctx: Ctx) => {
           Kicker(h, "Delivered"),
           h.span.class("text-13 text-ink").children(`${review.delivered.closed} tasks closed`),
           h.span
-            .class("plan-spark font-mono text-11 text-muted")
+            .class("plan-spark font-label text-11 text-muted")
             .attr("aria-hidden", "true")
             .children(sparkline(plan.closedWeeks)),
           h.span
@@ -821,7 +821,7 @@ const NextWeek = (ctx: Ctx) => {
                         .class("plan-review-where truncate-1 text-12 text-muted")
                         .children(one.kind),
                       h.span
-                        .class("truncate-1 text-right font-mono text-11 text-muted")
+                        .class("truncate-1 text-right font-label text-11 text-muted")
                         .children(
                           daysBetween(plan.today, one.day) < 7
                             ? longDate(one.day)

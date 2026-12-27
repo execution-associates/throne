@@ -311,7 +311,7 @@ export const RunsList = Html.component({
                       .children(
                         h.span
                           .class(
-                            "flex w-full flex-col justify-end overflow-hidden",
+                            "dots flex w-full flex-col justify-end overflow-hidden",
                             hour.runs > 0 ? "bg-working" : "bg-line",
                           )
                           .style({

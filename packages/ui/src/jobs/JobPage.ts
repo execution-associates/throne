@@ -1542,7 +1542,7 @@ export const JobPage = Html.component({
                       ),
                     resolved[dep] !== undefined &&
                       h.span
-                        .class("flex-none font-mono text-11 tabular text-muted")
+                        .class("flex-none font-label text-11 tabular text-muted")
                         .children(resolved[dep]),
                     Button(h, {
                       kind: "link",
@@ -1560,7 +1560,7 @@ export const JobPage = Html.component({
                       .class("min-w-0 flex-1 truncate-1 font-mono text-12 text-ink")
                       .children(dep),
                     h.span
-                      .class("flex-none font-mono text-11 tabular text-muted")
+                      .class("flex-none font-label text-11 tabular text-muted")
                       .children(resolved[dep] ?? "latest, at save"),
                     Button(h, { kind: "link", label: "Pin" }).on(
                       "click",

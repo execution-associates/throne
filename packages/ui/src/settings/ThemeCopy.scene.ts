@@ -1,5 +1,5 @@
 import { EdgeBack } from "../ui/EdgeBack.ts"
-import { PlayBackdrop } from "../ui/MovingBackdrop.ts"
+import { PaintField } from "../spindrift/Field.ts"
 import { LoadJobRuns } from "../jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "../plan/commands.ts"
 import { Component } from "effect/ui"
@@ -56,7 +56,7 @@ const appearance = Effect.gen(function* () {
   s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
   s.expectMount(AnswerPastes({}))
   s.expectMount(EdgeBack())
-  s.expectMount(PlayBackdrop())
+  s.expectMount(PaintField({ fps: 12, grain: 0.45 }))
   s.expectMount(pageMotion(settingsRoute("appearance", "themes")))
   return s
 })
@@ -75,7 +75,7 @@ describe("Settings › Appearance: a theme for an agent", () => {
       s.resolve(CopyText, AppMessage.Answered({ text: "Copied the theme schema.", error: false }))
       s.expect(Locator.text("Copied the theme schema.")).toExist()
       // The box beside it holds the same schema, to copy by hand without a clipboard.
-      s.expect(HtmlLocator.role("textbox", { name: "The theme JSON Schema" })).toExist()
+      s.expect(Locator.attr("aria-label", "The theme JSON Schema")).toExist()
     }),
   )
 

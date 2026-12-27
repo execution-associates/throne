@@ -10,7 +10,6 @@ import { Combobox } from "effect/ui/kit"
 import { Effect, Schema, Stream } from "effect"
 import { Icon } from "../icons.ts"
 import { fieldClass } from "./Field.ts"
-import { Glass } from "./Glass.ts"
 
 const PickerItem = Schema.Struct({
   value: Schema.String,
@@ -168,7 +167,6 @@ export const Picker = Html.component({
                   ),
                 )
                 .children(
-                  Glass(h),
                   combobox
                     .input(
                       h.input.class(
@@ -187,7 +185,6 @@ export const Picker = Html.component({
                               .key(item.value)
                               .class(
                                 "picker-item flex cursor-pointer items-baseline gap-3 px-3 py-1 text-13 text-strong",
-                                "data-highlighted:bg-accent-tint data-highlighted:text-accent",
                               ),
                             value: item.value,
                           })
@@ -198,7 +195,7 @@ export const Picker = Html.component({
                             h.span.class("min-w-0 flex-1 truncate-1").children(item.label),
                             item.note !== undefined &&
                               h.span
-                                .class("picker-note flex-none font-mono text-11 text-muted")
+                                .class("picker-note flex-none font-label text-11 text-muted")
                                 .children(item.note),
                           ),
                       ),

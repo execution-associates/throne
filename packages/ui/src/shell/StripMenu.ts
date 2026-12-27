@@ -7,7 +7,6 @@ import { Icon, type IconName } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { buttonClass } from "../ui/Button.ts"
-import { Glass } from "../ui/Glass.ts"
 import { Mark, type MarkKind } from "../ui.ts"
 import { menuMargin } from "./Menu.ts"
 
@@ -94,7 +93,7 @@ export const StripMenu = (
               h.span.class("menu-item-label min-w-0 flex-1 truncate-1").children(item.label),
               item.count !== undefined &&
                 h.span
-                  .class("font-mono text-11 tabular", item.count.tone)
+                  .class("font-label text-11 tabular", item.count.tone)
                   .children(String(item.count.n)),
             ),
         )
@@ -133,7 +132,6 @@ export const StripMenu = (
             )
             .attr("aria-label", label)
             .children(
-              Glass(h),
               h.div.class("menu-scroll min-h-0 overflow-y-auto overscroll-contain py-1").children(
                 shown.flatMap((group, at) => [
                   group.heading !== undefined &&

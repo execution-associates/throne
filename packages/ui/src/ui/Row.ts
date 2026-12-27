@@ -135,7 +135,7 @@ export const Row = <M>(h: Html.H<M>, o: RowOptions<M>) => {
     o.meta !== undefined && o.meta !== false
       ? h.span
           .class(
-            "row-end justify-self-end font-mono text-11 text-muted whitespace-nowrap",
+            "row-end justify-self-end font-label text-11 text-muted whitespace-nowrap",
             hasActions &&
               "group-hover/row:invisible group-focus-within/row:invisible pointer-coarse:visible max-md:visible",
           )

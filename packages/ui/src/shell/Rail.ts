@@ -492,7 +492,7 @@ export const AgentGroups = (
 export const AgentOrderToggle = (h: Html.H<AppMessage>, model: AppModel) =>
   h.button
     .class(
-      "agent-order flex-none cursor-pointer px-1 font-mono text-11 lowercase text-muted hover:text-strong",
+      "agent-order flex-none cursor-pointer px-1 font-label text-11 lowercase text-muted hover:text-strong",
     )
     .attr("type", "button")
     .attr(
@@ -538,7 +538,7 @@ const Grip = (h: Html.H<AppMessage>, key: string) =>
     .on("pointerdown", ({ button, y }) =>
       button === 0 ? AppMessage.PressedPinRow({ key, y }) : undefined,
     )
-    .children(h.span.class("row-grip-dots font-mono text-11 leading-none").children("⋮⋮"))
+    .children(h.span.class("row-grip-dots font-label text-11 leading-none").children("⋮⋮"))
 
 /**
  * A bot's row: name and state; one that asks shows its ask beneath and its mark.
@@ -880,7 +880,7 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       .children(
         h.span.class("truncate-1").children(label),
         count > 0 &&
-          h.span.class("rail-place-count font-mono text-11 tabular", tone).children(String(count)),
+          h.span.class("rail-place-count font-label text-11 tabular", tone).children(String(count)),
       )
   return h.div
     .class("rail-places flex flex-none items-center gap-1 px-2 pb-2")

@@ -146,7 +146,7 @@ describe("JobsFace", () => {
         .emitted(JobsFaceEvents.Noticed({ text: "Deleted job morning." }))
         .expect(table)
         .toBeAbsent()
-        .expect(Locator.text("No jobs yet"))
+        .expect(Locator.text("No jobs yet", { exact: false }))
         .toExist()
     }),
   )

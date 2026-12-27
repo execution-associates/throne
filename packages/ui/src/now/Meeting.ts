@@ -120,7 +120,7 @@ export const MeetingDetails = (h: Html.H<AppMessage>, model: AppModel) => {
                 .attr("target", "_blank")
                 .attr("rel", "noopener noreferrer"),
               h.p
-                .class("meeting-link break-all font-mono text-11 text-muted")
+                .class("meeting-link break-all font-label text-11 text-muted")
                 .children(meeting.link),
             ),
           place !== null &&

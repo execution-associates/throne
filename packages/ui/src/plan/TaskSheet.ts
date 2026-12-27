@@ -478,7 +478,7 @@ const Body = (
                     .class("flex min-w-0 items-baseline gap-2 text-12")
                     .children(
                       h.span
-                        .class("plan-when flex-none font-mono text-11 text-muted")
+                        .class("plan-when flex-none font-label text-11 text-muted")
                         .children(ago(props.now, line.at)),
                       h.span
                         .class("min-w-0 text-ink wrap-anywhere")
@@ -490,7 +490,7 @@ const Body = (
                   .class("flex min-w-0 items-baseline gap-2 text-12")
                   .children(
                     h.span
-                      .class("plan-when flex-none font-mono text-11 text-muted")
+                      .class("plan-when flex-none font-label text-11 text-muted")
                       .children(ago(props.now, task.createdAt)),
                     h.span
                       .class("text-muted")

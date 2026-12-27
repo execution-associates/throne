@@ -75,7 +75,7 @@ export const Burnup = <M>(h: Html.H<M>, project: ProjectView, today: string) => 
       h.div.class("flex min-w-0 gap-2").children(
         h.div
           .class(
-            "plan-burnup-axis flex flex-col justify-between text-right font-mono text-11 text-muted",
+            "plan-burnup-axis flex flex-col justify-between text-right font-label text-11 text-muted",
           )
           .attr("aria-hidden", "true")
           .children(...axis.map((n) => h.span.key(String(n)).children(String(n)))),
@@ -125,7 +125,7 @@ export const Burnup = <M>(h: Html.H<M>, project: ProjectView, today: string) => 
                 index === 0 || columns[index - 1]!.week.slice(5, 7) !== one.week.slice(5, 7)
               return h.span
                 .key(one.week)
-                .class("flex min-w-0 flex-1 flex-col items-center font-mono text-11 text-muted")
+                .class("flex min-w-0 flex-1 flex-col items-center font-label text-11 text-muted")
                 .children(
                   h.span.children(String(Number(one.week.slice(8, 10)))),
                   h.span.children(first ? (monthNames[month] ?? "") : " "),

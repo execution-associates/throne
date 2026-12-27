@@ -494,7 +494,7 @@ export const DocPage = Html.component({
                                   .join(" · "),
                               ),
                             h.span
-                              .class("font-mono text-11 text-muted")
+                              .class("font-label text-11 text-muted")
                               .children(ago(now, Date.parse(item.at))),
                           ),
                         h.div.class("flex items-center gap-2").children(

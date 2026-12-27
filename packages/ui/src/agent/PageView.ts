@@ -368,7 +368,7 @@ export const PageView = (h: Html.H<PageSaid>, page: string, id: string, opened: 
                 "page-address flex h-6 flex-none items-center gap-2 border-b border-line bg-surface-deep px-2 text-12 text-muted",
               )
               .children(
-                h.span.class("min-w-0 flex-1 truncate-1 font-mono text-11").children(opened.url),
+                h.span.class("min-w-0 flex-1 truncate-1 font-label text-11").children(opened.url),
                 h.a
                   .class("page-open grid size-5 flex-none place-items-center hover:text-accent")
                   .attr("href", opened.url)

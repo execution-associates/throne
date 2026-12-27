@@ -1382,7 +1382,9 @@ export const Creator = Html.component({
                               .children(project.name),
                             // Cut from the left, where paths agree; the mark keeps the slashes in place.
                             h.span
-                              .class("composer-option-path truncate-1 font-mono text-11 text-muted")
+                              .class(
+                                "composer-option-path truncate-1 font-label text-11 text-muted",
+                              )
                               .attr("dir", "rtl")
                               .children(`\u200e${project.path}`),
                           ),

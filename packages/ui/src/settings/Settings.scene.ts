@@ -64,7 +64,7 @@ describe("Settings › the search", () => {
         ({ row, field }) => `${row.section}/${row.id}${field ? `: ${field}` : ""}`,
       )
     assert.deepStrictEqual(names("team access"), ["server/advanced: Access team"])
-    assert.deepStrictEqual(names("liquid"), ["appearance/background: Liquid glass"])
+    assert.deepStrictEqual(names("dimming"), ["appearance/background: Dimming"])
     assert.strictEqual(names("naming")[0], "agents/naming")
     assert.deepStrictEqual(names("  "), [])
   })

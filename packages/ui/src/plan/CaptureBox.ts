@@ -224,7 +224,9 @@ export const Capture = Html.component({
                 .attr("aria-busy", model.pending ? "true" : undefined)
                 .value(model.text)
                 .on("input", ({ value }) => CaptureMessage.Typed({ text: value })),
-              h.span.class("flex-none font-mono text-11 text-muted").children(keyLabel("new-task")),
+              h.span
+                .class("flex-none font-label text-11 text-muted")
+                .children(keyLabel("new-task")),
             ),
             props.plan !== null && Chips(h, props.plan, props.context, model.text),
             h.div

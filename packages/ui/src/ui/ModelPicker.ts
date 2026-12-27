@@ -451,12 +451,12 @@ export const ModelPicker = Html.component({
                             .children(row.label),
                           row.value === value &&
                             h.span
-                              .class("flex-none font-mono text-11 text-muted")
+                              .class("flex-none font-label text-11 text-muted")
                               .children("current"),
                         ),
                       row.detail !== "" &&
                         h.span
-                          .class("truncate-1 font-mono text-11 text-muted")
+                          .class("truncate-1 font-label text-11 text-muted")
                           .children(row.detail),
                     ),
                 ]

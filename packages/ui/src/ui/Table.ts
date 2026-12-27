@@ -70,7 +70,7 @@ export const Table = <M>(
                 .attr("scope", "col")
                 .class(
                   cell(column),
-                  "font-mono text-11 font-normal tracking-label text-muted",
+                  "font-label text-11 font-normal tracking-label text-muted",
                   column.num ? "" : "text-left",
                 )
                 .children(

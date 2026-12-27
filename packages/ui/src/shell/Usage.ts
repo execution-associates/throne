@@ -320,7 +320,7 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
   h.footer
     .class(
       "usage flex h-footer flex-none items-center justify-between gap-6 border-t border-line bg-plate-deep px-page",
-      "font-mono text-11 uppercase tracking-label whitespace-nowrap text-muted max-md:hidden",
+      "font-label text-11 uppercase tracking-label whitespace-nowrap text-muted max-md:hidden",
     )
     .attr("aria-label", "Usage")
     .children(

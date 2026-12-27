@@ -323,7 +323,7 @@ export const RunPage = Html.component({
                             .children(`${one.tries.length} tries`),
                         kept && h.span.class("flex-none text-11 text-muted").children("kept"),
                         h.span
-                          .class("ml-auto flex-none font-mono text-11 tabular text-muted")
+                          .class("ml-auto flex-none font-label text-11 tabular text-muted")
                           .children(
                             last.status === "waiting" && last.wake_at !== null
                               ? `until ${when(now, last.wake_at)}`

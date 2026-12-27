@@ -1,0 +1,179 @@
+// What answers a person, after Spindrift's src/spindrift/fx/gestures.ts at
+// 8e430d7: a button takes the light from where the pointer is, keyboard focus
+// travels from one control to the next, and big surfaces come and go as grain.
+// Started once with the page (main.ts); the looks are in spindrift.css.
+
+// --- Bloom: where the pointer is over a button ----------------------------
+
+const bloom = (event: PointerEvent) => {
+  const el = (event.target as Element | null)?.closest?.<HTMLElement>(".control")
+  if (!el) return
+  const box = el.getBoundingClientRect()
+  el.style.setProperty("--bx", `${(event.clientX - box.left).toFixed(1)}px`)
+  el.style.setProperty("--by", `${(event.clientY - box.top).toFixed(1)}px`)
+}
+
+// --- Focus: one ring that travels -----------------------------------------
+
+// A field draws its own focus, a menu's row is highlighted instead, and a terminal is where
+// the keys go, not a control.
+const ownRing =
+  "[role^=menuitem], [role=menu], [role=option], [role=dialog], input:not([type=checkbox], [type=radio], [type=range], [type=button]), textarea, select, [contenteditable], .xterm *"
+
+/** What people see of a focused element: a switch is a hidden checkbox and its track. */
+const shownOf = (el: Element): Element => {
+  if (el.matches(".switch-input")) return el.nextElementSibling ?? el
+  return el.closest(".pane-tab, .pane-switch-item") ?? el
+}
+
+const followFocus = () => {
+  const still = matchMedia("(prefers-reduced-motion: reduce)")
+  const ring = document.createElement("div")
+  ring.className = "focus-trace"
+  ring.setAttribute("aria-hidden", "true")
+  // The top layer, so a dialog's own controls are never above it.
+  ring.setAttribute("popover", "manual")
+
+  let target: Element | null = null
+  let at: { x: number; y: number; w: number; h: number } | null = null
+  let raf = 0
+  // :focus-visible also matches when script moves focus after a click. Only a key earns the ring.
+  let byPointer = false
+
+  const hide = () => {
+    target?.removeAttribute("data-traced")
+    target = at = null
+    cancelAnimationFrame(raf)
+    raf = 0
+    if (ring.matches(":popover-open")) ring.hidePopover()
+  }
+  const frame = () => {
+    raf = 0
+    if (!target?.isConnected) return hide()
+    const b = target.getBoundingClientRect()
+    if (b.width === 0 || b.height === 0) return hide()
+    const to = { x: b.left - 3, y: b.top - 3, w: b.width + 6, h: b.height + 6 }
+    const k = still.matches || !at ? 1 : 0.3
+    at = at
+      ? {
+          x: at.x + (to.x - at.x) * k,
+          y: at.y + (to.y - at.y) * k,
+          w: at.w + (to.w - at.w) * k,
+          h: at.h + (to.h - at.h) * k,
+        }
+      : to
+    ring.style.translate = `${at.x}px ${at.y}px`
+    ring.style.width = `${at.w}px`
+    ring.style.height = `${at.h}px`
+    // Follows for as long as the control has focus: a list under it may still move.
+    raf = requestAnimationFrame(frame)
+  }
+  const focusin = (event: FocusEvent) => {
+    const el = event.target
+    if (!(el instanceof Element)) return
+    if (byPointer || !el.matches(":focus-visible") || el.matches(ownRing)) return hide()
+    const seen = shownOf(el)
+    const app = seen.closest(".app")
+    if (!app || !("showPopover" in ring)) return hide()
+    target?.removeAttribute("data-traced")
+    target = seen
+    seen.setAttribute("data-traced", "")
+    if (ring.parentElement !== app) app.append(ring)
+    const corner = parseFloat(getComputedStyle(seen).borderTopLeftRadius) || 0
+    ring.style.borderRadius = `${corner === 0 ? 0 : corner + 3}px`
+    // Shown again, it is on top of whatever opened since.
+    if (ring.matches(":popover-open")) ring.hidePopover()
+    ring.showPopover()
+    if (raf === 0) raf = requestAnimationFrame(frame)
+  }
+  document.addEventListener("focusin", focusin)
+  document.addEventListener("focusout", () =>
+    requestAnimationFrame(() => {
+      if (!document.activeElement || document.activeElement === document.body) hide()
+    }),
+  )
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      byPointer = true
+      hide()
+    },
+    true,
+  )
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      // A shortcut is not navigation.
+      if (event.metaKey || event.ctrlKey || event.altKey || event.key === "Shift") return
+      byPointer = false
+    },
+    true,
+  )
+}
+
+// --- Dissolve: nine thresholds of one even noise tile, as CSS masks -------
+
+const STEPS = 9
+const tile = (size: number) => {
+  const canvas = Object.assign(document.createElement("canvas"), { width: size, height: size })
+  return { canvas, ctx: canvas.getContext("2d") }
+}
+
+const installDissolve = () => {
+  const N = 72
+  const { canvas, ctx } = tile(N)
+  if (!ctx) return
+  // Pushed away from its neighbours' mean twice: even, blue-ish noise instead of clumps.
+  const threshold = Float32Array.from({ length: N * N }, Math.random)
+  for (let pass = 0; pass < 2; pass++) {
+    const src = threshold.slice()
+    for (let y = 0; y < N; y++)
+      for (let x = 0; x < N; x++) {
+        let sum = 0
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) sum += src[((y + dy + N) % N) * N + ((x + dx + N) % N)]!
+        const own = src[y * N + x]!
+        threshold[y * N + x] = own + (own - sum / 9) * 0.9
+      }
+  }
+  const rank = new Float32Array(N * N)
+  Array.from(threshold.keys())
+    .sort((a, b) => threshold[a]! - threshold[b]!)
+    .forEach((i, r) => {
+      rank[i] = r / (N * N)
+    })
+  for (let step = 0; step < STEPS; step++) {
+    const image = ctx.createImageData(N, N)
+    const cut = ((step + 0.6) / STEPS) ** 1.25
+    for (let i = 0; i < N * N; i++) image.data[i * 4 + 3] = rank[i]! < cut ? 255 : 0
+    ctx.putImageData(image, 0, 0)
+    const url = canvas.toDataURL()
+    document.documentElement.style.setProperty(`--fx-m${step}`, `url(${url})`)
+    // Decoded ahead of time, so the first dialog doesn't flash.
+    new Image().src = url
+  }
+  document.documentElement.dataset.dissolve = ""
+}
+
+/** Film: very fine neutral noise over colour, to give it tooth. */
+const installFilm = () => {
+  const N = 96
+  const { canvas, ctx } = tile(N)
+  if (!ctx) return
+  const image = ctx.createImageData(N, N)
+  for (let i = 0; i < N * N; i++) {
+    const v = Math.random()
+    const tone = v < 0.5 ? 0 : 255
+    image.data.set([tone, tone, tone, Math.round(Math.abs(v - 0.5) * 2 * 56)], i * 4)
+  }
+  ctx.putImageData(image, 0, 0)
+  document.documentElement.style.setProperty("--fx-film", `url(${canvas.toDataURL()})`)
+}
+
+export const atmosphere = () => {
+  installDissolve()
+  installFilm()
+  document.addEventListener("pointermove", bloom, { passive: true })
+  document.addEventListener("pointerdown", bloom, { passive: true, capture: true })
+  followFocus()
+}

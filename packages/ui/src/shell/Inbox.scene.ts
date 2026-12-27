@@ -1,5 +1,6 @@
 import { EdgeBack } from "../ui/EdgeBack.ts"
-import { PlayBackdrop } from "../ui/MovingBackdrop.ts"
+import { DriftGrains } from "../spindrift/Adrift.ts"
+import { PaintField } from "../spindrift/Field.ts"
 import { LoadJobRuns } from "../jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "../plan/commands.ts"
 import { Component } from "effect/ui"
@@ -84,7 +85,7 @@ const scene = (asks = examples, route = nowRoute) =>
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
     s.expectMount(EdgeBack())
-    s.expectMount(PlayBackdrop())
+    s.expectMount(PaintField({ fps: 12, grain: 0.45 }))
     s.expectMount(pageMotion(route))
     // Now's cards stand on their own carousel.
     if (asks.length > 0 && route === nowRoute) s.expectMount(NowCarousel({ index: 0 }))
@@ -268,6 +269,7 @@ describe("the Inbox", () => {
       const s = yield* scene([])
       s.click(button("Inbox · ⌘J"))
       // The asks are in, the fleet is not yet: waiting, not "nothing".
+      s.expectMount(DriftGrains())
       s.expect(Locator.text("Loading what is waiting on you…")).toExist()
       s.expect(Locator.text("Nothing is waiting on you.")).toBeAbsent()
       s.subscription(

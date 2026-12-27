@@ -74,10 +74,8 @@ export const Appearance = Schema.Struct({
   ),
   /** The backdrop under the whole window, every theme: absent is on. */
   whole: Schema.optionalKey(Schema.Boolean),
-  /** The backdrop moves, where it has a loop: absent is on. */
+  /** The backdrop moves, where it can (the field, a picture with a loop): absent is on. */
   motion: Schema.optionalKey(Schema.Boolean),
-  /** What floats over the page (dialogs, menus, tips, notices) as liquid glass: absent is on. */
-  glass: Schema.optionalKey(Schema.Boolean),
   /** Chat and terminal text (domain/text.ts): absent fields are the defaults. */
   text: Schema.optionalKey(TextSettings),
   /** Claude Code's theme: follow (absent) repaints every session as throne's scheme changes; launch sets it as each starts. */
@@ -388,7 +386,7 @@ export const AppModel = Schema.Struct({
     Schema.Struct({ file: Schema.String, problems: Schema.Array(Schema.String) }),
   ),
   /** The texture images for the active theme, as blob URLs, and what they were drawn for. */
-  fx: Schema.Struct({ key: Schema.String, glow: Schema.String, grain: Schema.String }),
+  fx: Schema.Struct({ key: Schema.String, grain: Schema.String }),
   /** The theme whose card Settings › Appearance has open, and the custom one being edited. */
   themeCard: Schema.String,
   editingTheme: Schema.NullOr(Schema.String),

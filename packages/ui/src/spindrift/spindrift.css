@@ -1,0 +1,517 @@
+/* Spindrift in throne: everything arrives as grain and settles into structure
+   (github.com/execution-associates/spindrift, css/{tokens,components,motion}.css
+   at 8e430d7), drawn at throne's density and in the theme's own colours.
+
+   - Effects belong to arrival, change and touch. Nothing being read moves.
+   - Grain never crosses a label. Small controls move cleanly; big surfaces dissolve.
+   - A press stays inside what was pressed.
+   - What a status means is its own colour, never the spectrum's.
+
+   Anthropocentric, the theme throne wears inside Claude, is flat: it takes the
+   tokens at the end of this block and none of the grain. */
+
+/* Registered, so the shaders (spindrift/theme.ts) read them as plain colours. */
+@property --fx-paper {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #15101d;
+}
+@property --fx-core {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #362f58;
+}
+@property --fx-cool {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #8a8ff0;
+}
+@property --fx-warm {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #f78478;
+}
+@property --fx-glow {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #febe75;
+}
+/* How far a button's bloom reaches. */
+@property --reach {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 28px;
+}
+
+.app {
+  /* It arrives fast and settles long. */
+  --settle: cubic-bezier(0.16, 1, 0.3, 1);
+  --snap: linear(0, 0.32 6%, 0.86 16%, 1.08 25%, 1.11 30%, 1.03 44%, 0.99 58%, 1);
+  /* A control that is a pill, unless the theme's controls are square. */
+  --r-pill: calc(var(--r-control, 0px) * 99);
+  --well: color-mix(in oklab, var(--fg) 7%, var(--ink));
+  --edge: color-mix(in oklab, var(--fg) calc(13% * var(--lines, 1)), transparent);
+  --spectrum: linear-gradient(100deg, var(--fx-cool), var(--fx-warm) 62%, var(--fx-glow));
+  --floating: 0 24px 60px -14px color-mix(in srgb, var(--fx-ink) 85%, transparent);
+  /* What is picked, and what a list's keys or pointer are on. */
+  --pick: var(--white);
+  --pick-ink: var(--ink);
+}
+.app[data-theme^="anthropocentric"] {
+  --r-pill: var(--r-control, 0px);
+  --spectrum: linear-gradient(var(--white), var(--white));
+  --floating: var(--shadow);
+  --pick: var(--here);
+  --pick-ink: var(--white);
+}
+
+/* ------------------------------------------------------------- the field */
+
+/* The ground under the whole window (spindrift/Field.ts), and its scrim. */
+.app:has(> .field-ground) {
+  isolation: isolate;
+}
+.field-ground {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.field-ground > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* Text set straight on the field (a terminal, a diff, the Plan's lists) gets a deeper wash
+   than the gaps between cards, so its faintest words hold over the brightest ink. */
+.app[data-field] {
+  --wash: color-mix(in srgb, var(--ink) 66%, transparent);
+}
+.app[data-field][data-backdrop="whole"] .main {
+  --stage: var(--wash);
+}
+.app[data-field] .view-plan {
+  background-color: var(--wash);
+}
+/* Its swatch in Settings: the same colours, still. */
+.backdrop-field {
+  background-image:
+    radial-gradient(70% 90% at 78% 100%, var(--fx-warm), transparent 70%),
+    radial-gradient(90% 110% at 20% 110%, var(--fx-cool), transparent 75%),
+    linear-gradient(var(--fx-paper), var(--fx-paper));
+}
+
+/* Waiting for a whole page: grains that have not settled (spindrift/Adrift.ts). */
+.adrift {
+  display: block;
+  width: min(420px, 100%);
+  height: 120px;
+  pointer-events: none;
+}
+
+/* A filled bar as a halftone, in whatever colour it means. */
+.dots {
+  mask: radial-gradient(circle, #000 2.2px, transparent 2.7px) 50% 100% / 6px 6px;
+}
+.dots.bg-line {
+  mask: none;
+}
+
+/* A box to tick: it fills from its middle, then the tick is drawn. */
+.app input[type="checkbox"]:not(.switch-input) {
+  appearance: none;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  overflow: hidden;
+  cursor: pointer;
+  border-radius: min(var(--r-control, 0px), 5px);
+  background-color: var(--well);
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--fg) 40%, transparent);
+}
+.app input[type="checkbox"]:not(.switch-input):hover:enabled {
+  box-shadow: inset 0 0 0 1.5px var(--white);
+}
+.app input[type="checkbox"]:not(.switch-input)::before {
+  content: "";
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--white);
+  scale: 0.5;
+  opacity: 0;
+}
+.app input[type="checkbox"]:not(.switch-input):is(:checked, :indeterminate)::before {
+  scale: 1;
+  opacity: 1;
+}
+.app input[type="checkbox"]:not(.switch-input):is(:checked, :indeterminate)::after {
+  content: "";
+  grid-area: 1 / 1;
+  z-index: 1;
+  width: 10px;
+  height: 10px;
+  background: var(--ink);
+  clip-path: polygon(8% 48%, 20% 36%, 40% 56%, 82% 12%, 94% 24%, 40% 82%);
+}
+.app input[type="checkbox"]:not(.switch-input):indeterminate::after {
+  clip-path: inset(40% 5%);
+}
+
+/* A dial: a halftone that thickens up to the value (--at, 0% to 100%). */
+.dial {
+  height: 24px;
+  appearance: none;
+  background: none;
+}
+.dial::-webkit-slider-runnable-track {
+  height: 14px;
+  background:
+    linear-gradient(90deg, var(--fx-cool), var(--fx-warm)) 0 0 / var(--at, 0%) 100% no-repeat,
+    color-mix(in srgb, var(--fg) 26%, transparent);
+  mask: radial-gradient(circle, #000 2.2px, transparent 2.7px) 0 50% / 7px 7px;
+}
+.dial::-moz-range-track {
+  height: 14px;
+  background:
+    linear-gradient(90deg, var(--fx-cool), var(--fx-warm)) 0 0 / var(--at, 0%) 100% no-repeat,
+    color-mix(in srgb, var(--fg) 26%, transparent);
+  mask: radial-gradient(circle, #000 2.2px, transparent 2.7px) 0 50% / 7px 7px;
+}
+
+/* --------------------------------------------------------------- buttons */
+
+/* A bloom of colour follows the pointer and deepens on a press. It is smooth, with grain only as film, so it never competes with the label. */
+@layer components {
+  .control-fill {
+    position: relative;
+    isolation: isolate;
+    --face: var(--well);
+    --near: color-mix(in oklab, var(--fx-warm) 40%, var(--face));
+    --far: color-mix(in oklab, var(--fx-cool) 42%, var(--face));
+  }
+}
+.control-fill::before,
+.control-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.control-fill::before {
+  background: var(--face);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.control-fill::after {
+  opacity: 0;
+  background:
+    var(--fx-film, none),
+    radial-gradient(
+      circle at var(--bx, 50%) var(--by, 100%),
+      var(--near),
+      var(--far) calc(var(--reach) * 0.62)
+    );
+  background-size:
+    48px 48px,
+    auto;
+  background-blend-mode: soft-light;
+  mask-image: radial-gradient(
+    circle at var(--bx, 50%) var(--by, 100%),
+    #000 calc(var(--reach) * 0.35),
+    transparent var(--reach)
+  );
+}
+.control-primary {
+  --face: var(--white);
+  --near: color-mix(in oklab, var(--fx-warm) 58%, var(--face));
+  --far: color-mix(in oklab, var(--fx-cool) 44%, var(--face));
+}
+.control-primary::before {
+  box-shadow: none;
+}
+.control-danger {
+  --near: color-mix(in oklab, var(--coral) 34%, var(--face));
+  --far: color-mix(in oklab, var(--coral) 16%, var(--face));
+}
+/* No face of its own until it is pointed at. */
+.control-bare::before {
+  background: none;
+  box-shadow: none;
+}
+.control-on::before {
+  background: var(--here);
+}
+@media (hover: hover) {
+  .control-fill:not(:disabled):hover {
+    --reach: 84px;
+  }
+  .control-fill:not(:disabled):hover::after {
+    opacity: 1;
+  }
+}
+.control-fill:not(:disabled):active {
+  --reach: 240px;
+}
+.control-fill:not(:disabled):active::after {
+  opacity: 1;
+}
+/* Flat inside Claude: a plain fill where the bloom would be. */
+.app[data-theme^="anthropocentric"] .control-fill::after {
+  background: var(--hover);
+  mask-image: none;
+}
+
+/* ------------------------------------------------------- one of a few */
+
+/* The pick sits on a pill that travels to it: anchored to the picked segment,
+   so it needs no script. Without anchors the segment is filled in place. */
+@layer components {
+  .seg {
+    position: relative;
+    isolation: isolate;
+    padding: 2px;
+    background-color: var(--well);
+    box-shadow: inset 0 0 0 1px var(--edge);
+  }
+}
+.seg-on {
+  background-color: var(--pick);
+  color: var(--pick-ink);
+}
+.seg-on .badge {
+  background-color: color-mix(in srgb, currentColor 16%, transparent);
+  color: inherit;
+}
+@supports (anchor-scope: --picked) {
+  .seg {
+    anchor-scope: --picked;
+  }
+  .seg-on {
+    anchor-name: --picked;
+    background-color: transparent;
+  }
+  .seg:has(> .seg-on)::before {
+    content: "";
+    position: absolute;
+    position-anchor: --picked;
+    z-index: -1;
+    top: anchor(top);
+    left: anchor(left);
+    width: anchor-size(width);
+    height: anchor-size(height);
+    border-radius: var(--r-pill);
+    background-color: var(--pick);
+  }
+}
+
+/* ------------------------------------------------- what a list is on */
+
+:is(.menu-item, .picker-item)[data-highlighted],
+.palette-item-on {
+  background-color: var(--pick);
+  color: var(--pick-ink);
+}
+:is(.menu-item, .picker-item)[data-highlighted] *,
+.palette-item-on :not(.mark) {
+  color: inherit;
+}
+.menu-item-danger[data-highlighted] {
+  background-color: var(--coral);
+}
+.app[data-theme^="anthropocentric"] .menu-item-danger[data-highlighted] {
+  background-color: var(--here);
+  color: var(--coral);
+}
+@layer components {
+  .menu-item,
+  .picker-item,
+  .palette-item {
+    margin-inline: 5px;
+    border-radius: max(0px, calc(var(--r-surface, 0px) - 5px));
+  }
+}
+
+/* --------------------------------------------------------- the focus ring */
+
+/* One ring that travels between controls (spindrift/atmosphere.ts). A control
+   it is on draws none of its own; without the script each still does. */
+.focus-trace {
+  position: fixed;
+  inset: 0 auto auto 0;
+  box-sizing: border-box;
+  border: var(--ring, 2px) solid var(--peach);
+  overflow: visible;
+  pointer-events: none;
+}
+[data-traced],
+[data-traced]:focus-visible,
+[data-traced] :focus-visible {
+  outline-color: transparent !important;
+}
+
+/* ---------------------------------------------------------------- motion */
+
+/* Dissolve: a big surface enters and leaves as grain. The masks are nine
+   thresholds of one even noise tile (atmosphere.ts), stepped by keyframes. */
+@keyframes fx-in {
+  0% {
+    mask-image: var(--fx-m0);
+    translate: 0 10px;
+    scale: 0.985;
+  }
+  12% {
+    mask-image: var(--fx-m1);
+  }
+  24% {
+    mask-image: var(--fx-m2);
+  }
+  36% {
+    mask-image: var(--fx-m3);
+  }
+  48% {
+    mask-image: var(--fx-m4);
+  }
+  60% {
+    mask-image: var(--fx-m5);
+  }
+  72% {
+    mask-image: var(--fx-m6);
+  }
+  84% {
+    mask-image: var(--fx-m7);
+  }
+  96% {
+    mask-image: var(--fx-m8);
+  }
+  100% {
+    mask-image: none;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+@keyframes fx-out {
+  0% {
+    mask-image: var(--fx-m8);
+  }
+  15% {
+    mask-image: var(--fx-m7);
+  }
+  30% {
+    mask-image: var(--fx-m6);
+  }
+  45% {
+    mask-image: var(--fx-m4);
+  }
+  60% {
+    mask-image: var(--fx-m3);
+  }
+  75% {
+    mask-image: var(--fx-m2);
+  }
+  90% {
+    mask-image: var(--fx-m1);
+  }
+  100% {
+    mask-image: var(--fx-m0);
+    translate: 0 -8px;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+    scale: 0.98;
+  }
+}
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app input[type="checkbox"]::before {
+    transition:
+      scale 300ms var(--settle),
+      opacity 140ms;
+  }
+  .control-fill {
+    transition:
+      scale 420ms var(--settle),
+      --reach 700ms var(--settle),
+      color 200ms;
+  }
+  .control-fill::after {
+    transition: opacity 260ms;
+  }
+  .control-fill:not(:disabled):active {
+    scale: 0.97;
+    transition-duration: 120ms, 420ms, 200ms;
+  }
+  .control-fill:not(:disabled):active::after {
+    transition-duration: 60ms;
+  }
+  .seg:has(> .seg-on)::before {
+    transition:
+      left 380ms var(--settle),
+      width 380ms var(--settle);
+  }
+
+  /* Small popups slip in fast. */
+  :is(.menu, .picker-popup, .tip-popup)[data-open] {
+    animation: pop-in 240ms var(--settle);
+  }
+  :is(.menu, .picker-popup, .tip-popup)[data-ending-style] {
+    animation: pop-out 120ms ease-in forwards;
+  }
+
+  /* Dialogs are big enough to dissolve; a phone's full-screen sheet slides (surfaces.css). */
+  html[data-dissolve]
+    .app:not([data-theme^="anthropocentric"])
+    :is(.modal-backdrop, .modal-viewport:not([data-place="sheet"]) .modal-popup) {
+    /* The shadow outside the box is part of the picture too. */
+    mask-clip: no-clip;
+    transition: none;
+    opacity: 1;
+    transform: none;
+    &[data-open] {
+      animation: fx-in 480ms var(--settle);
+    }
+    &[data-ending-style] {
+      animation: fx-out 240ms linear forwards;
+    }
+  }
+  @media (width >= 860px) {
+    html[data-dissolve]
+      .app:not([data-theme^="anthropocentric"])
+      :is(.modal-viewport[data-place="sheet"] .modal-popup) {
+      /* The shadow outside the box is part of the picture too. */
+      mask-clip: no-clip;
+      transition: none;
+      opacity: 1;
+      transform: none;
+      &[data-open] {
+        animation: fx-in 480ms var(--settle);
+      }
+      &[data-ending-style] {
+        animation: fx-out 240ms linear forwards;
+      }
+    }
+  }
+}
+/* Half-pixel grain wherever the screen can show it. */
+@media (min-resolution: 1.5dppx) {
+  .modal-popup,
+  .modal-backdrop {
+    mask-size: 36px 36px;
+  }
+}

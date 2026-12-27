@@ -113,15 +113,18 @@ export const ThemeDef = Schema.Struct({
 })
 export type ThemeDef = typeof ThemeDef.Type
 
+/** The backdrop every theme can have: Spindrift's field, drawn in its own colours (spindrift/Field.ts). */
+export const FIELD = "field"
+
 /**
- * The built-ins' type: IBM Plex Sans for the interface and labels, Space
- * Grotesk for titles, JetBrains Mono for code, all loaded by throne.
+ * The built-ins' type, Spindrift's: Host Grotesk for the interface, Martian
+ * Mono for labels and small data. Code and terminals are JetBrains Mono.
  */
 const builtInFonts = {
-  sans: '"IBM Plex Sans", system-ui, sans-serif',
+  sans: '"Host Grotesk", system-ui, sans-serif',
   mono: '"JetBrains Mono", monospace',
-  label: '"IBM Plex Sans", system-ui, sans-serif',
-  display: '"Space Grotesk", "IBM Plex Sans", system-ui, sans-serif',
+  label: '"Martian Mono", "JetBrains Mono", ui-monospace, monospace',
+  display: '"Host Grotesk", system-ui, sans-serif',
 }
 
 /** The type of a theme that names none: Space Grotesk, Space Mono and JetBrains Mono. */
@@ -202,7 +205,7 @@ export const executionAssociates: ThemeDef = {
     density: "regular",
   },
   texture: "subtle",
-  backdrop: "01-golden-hour",
+  backdrop: FIELD,
   dim: 0.7,
   wallpapers: [
     wallpaper("execution-associates", "01-golden-hour", "Golden Hour"),
@@ -273,7 +276,7 @@ export const orangeCountyAi: ThemeDef = {
     density: "regular",
   },
   texture: "subtle",
-  backdrop: "06-laguna-cliffs",
+  backdrop: FIELD,
   dim: 0.8,
   wallpapers: [
     wallpaper("ocai", "06-laguna-cliffs", "Laguna Cliffs"),
@@ -424,7 +427,28 @@ export const themeVars = (theme: ThemeDef): Record<string, string> => {
     "--mono": theme.fonts.mono,
     "--label": theme.fonts.label,
     "--display": theme.fonts.display,
+    // Host Grotesk reads at a lighter weight than the other faces.
+    "--weight": theme.fonts.sans.startsWith('"Host Grotesk"') ? "450" : "500",
+    ...fieldColours(theme),
     ...shapeVars(theme),
+  }
+}
+
+/**
+ * The five colours Spindrift's shaders, blooms and fills draw with, from the
+ * theme's own roles: paper, the dark core of the ink, a cool pole, a warm one
+ * and what glows between them. On paper the inks are the deeper ones.
+ */
+export const fieldColours = (theme: ThemeDef): Record<string, string> => {
+  const u = theme.ui
+  const light = theme.scheme === "light"
+  const warm = light ? theme.ansi.brightRed : u.peach
+  return {
+    "--fx-paper": u.panelBg,
+    "--fx-core": light ? u.text : mix(u.panelBg, u.blue, 0.28),
+    "--fx-cool": light ? theme.ansi.brightBlue : u.blue,
+    "--fx-warm": warm,
+    "--fx-glow": light ? mix(warm, u.panelBg, 0.6) : u.accent,
   }
 }
 
@@ -524,7 +548,7 @@ export const parseTheme = (
       ...(canonicalThemeFile(o).claude ? { claude: canonicalThemeFile(o).claude! } : {}),
       ...(canonicalThemeFile(o).shape ? { shape: canonicalThemeFile(o).shape! } : {}),
       texture: (o.texture as Texture | undefined) ?? "subtle",
-      backdrop: "none",
+      backdrop: FIELD,
       dim: 0.7,
       ...(o.wallpapersFrom === "execution-associates" || o.wallpapersFrom === "ocai"
         ? { wallpapersFrom: o.wallpapersFrom }

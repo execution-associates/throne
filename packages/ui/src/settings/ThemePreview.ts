@@ -47,7 +47,7 @@ const railRow = (h: H, mark: string, name: string, meta: string, on = false) =>
         .class("block size-2 flex-none", mark)
         .style({ borderRadius: "min(calc(var(--r-control, 0px) / 4), 2px)" }),
       h.span.class("truncate-1 min-w-0 flex-1").children(name),
-      h.span.class("font-mono text-11 text-muted").children(meta),
+      h.span.class("font-label text-11 text-muted").children(meta),
     )
 
 const Home = (h: H, phone: boolean) =>
@@ -92,7 +92,7 @@ const Home = (h: H, phone: boolean) =>
             .children(
               Tag(h, "Permission", { tone: "accent" }),
               h.span.class("truncate-1 min-w-0 flex-1 text-13 text-ink").children("fix-login"),
-              h.span.class("font-mono text-11 text-muted").children("2m"),
+              h.span.class("font-label text-11 text-muted").children("2m"),
             ),
           CardTitle(h, "Run bun test in the sandbox?"),
           CardDetail(h, "It touches packages/server only. Nothing leaves the machine."),
@@ -112,7 +112,7 @@ const Home = (h: H, phone: boolean) =>
             .children(
               Tag(h, "Question"),
               h.span.class("truncate-1 min-w-0 flex-1 text-13 text-ink").children("jessica"),
-              h.span.class("font-mono text-11 text-muted").children("12m"),
+              h.span.class("font-label text-11 text-muted").children("12m"),
             ),
           CardTitle(h, "Move the board meeting to Thursday?"),
           h.div

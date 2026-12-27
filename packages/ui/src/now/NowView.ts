@@ -104,7 +104,7 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
     title: [
       h.span.class("line-title font-medium text-strong").children(title),
       h.span
-        .class("line-project ml-3 font-mono text-11 text-accent max-md:hidden")
+        .class("line-project ml-3 font-label text-11 text-accent max-md:hidden")
         .children(beside),
     ],
     secondTone: "muted",
@@ -118,7 +118,7 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
               h.span.class("line-text truncate-1 flex-1").children(second),
               h.span
                 .class(
-                  "line-time row-time hidden flex-none font-mono text-11 max-md:inline pointer-coarse:inline",
+                  "line-time row-time hidden flex-none font-label text-11 max-md:inline pointer-coarse:inline",
                 )
                 .children(time),
             ),
@@ -168,7 +168,7 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
         h.span.class("line-text truncate-1 flex-1").children(text),
         h.span
           .class(
-            "line-time row-time hidden flex-none font-mono text-11 max-md:inline pointer-coarse:inline",
+            "line-time row-time hidden flex-none font-label text-11 max-md:inline pointer-coarse:inline",
           )
           .children(time),
       )
@@ -183,7 +183,7 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
       title: [
         h.span.class("line-title font-medium text-ink").children(parked.title),
         h.span
-          .class("line-project ml-3 font-mono text-11 text-accent max-md:hidden")
+          .class("line-project ml-3 font-label text-11 text-accent max-md:hidden")
           .children(projectOfParked(parked)),
       ],
       secondTone: "muted",
@@ -227,7 +227,9 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
     mark: Mark(h, "quiet"),
     title: [
       h.span.class("line-title font-medium text-ink").children(ask.question),
-      h.span.class("line-project ml-3 font-mono text-11 text-accent max-md:hidden").children(asker),
+      h.span
+        .class("line-project ml-3 font-label text-11 text-accent max-md:hidden")
+        .children(asker),
     ],
     secondTone: "muted",
     second: second(closedWords(ask)),
@@ -450,7 +452,7 @@ const MeLine = (h: Html.H<AppMessage>, model: AppModel, task: TaskView) => {
         .children(task.title),
       h.span.class("plan-me-area truncate-1 text-12 text-muted").children(area?.name ?? ""),
       h.span
-        .class("text-right font-mono text-11", task.overdue ? "text-bad" : "text-muted")
+        .class("text-right font-label text-11", task.overdue ? "text-bad" : "text-muted")
         .children(late > 0 ? `${late}d over` : task.due ? dayLabel(task.due, today) : ""),
       h.span.class("plan-me-note truncate-1 text-12 text-muted").children(note ?? ""),
     )

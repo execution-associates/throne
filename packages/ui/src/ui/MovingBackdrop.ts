@@ -81,8 +81,6 @@ export const MovingBackdrop = <M>(h: Html.H<M>, src: string, scrim: string) =>
     .key(`backdrop-${src}`)
     .class("moving-backdrop")
     .attr("aria-hidden", "true")
-    // Glass paints fixed layers last, over the page: its picture keeps to the still.
-    .attr("data-glass-skip", "")
     .children(
       h.video
         .attr("data-src", src)

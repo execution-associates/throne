@@ -496,7 +496,7 @@ export const NotificationsSection = Html.component({
             M.ClickedRemoveDevice({ id: device.id }),
           ),
       )
-    const head = "font-mono text-11 font-normal tracking-label text-muted"
+    const head = "font-label text-11 font-normal tracking-label text-muted"
     return Setting(
       h,
       panel,

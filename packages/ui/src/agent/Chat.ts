@@ -467,7 +467,7 @@ const ChatFiles = (
               h.span.class("chat-file-name min-w-0 truncate-1 text-strong").children(file.name),
               file.state === "sending"
                 ? h.span
-                    .class("chat-file-progress font-mono text-11 text-muted")
+                    .class("chat-file-progress font-label text-11 text-muted")
                     .attr("role", "status")
                     .children(
                       file.size > 0
@@ -1724,7 +1724,7 @@ const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, 
     used !== undefined &&
       h.span
         .class(
-          "chat-context-use ml-auto flex flex-none items-center gap-2 font-mono text-11 text-muted",
+          "chat-context-use ml-auto flex flex-none items-center gap-2 font-label text-11 text-muted",
         )
         .attr(
           "aria-label",
@@ -2081,7 +2081,7 @@ export const ChatView = (
                     )
                     .children(
                       h.span
-                        .class("flex-none font-mono text-11 uppercase tracking-label text-muted")
+                        .class("flex-none font-label text-11 uppercase tracking-label text-muted")
                         .children("Queued"),
                       h.span
                         .class(

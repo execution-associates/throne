@@ -15,7 +15,6 @@ import type { Html } from "effect/ui/html"
 import { Menu, Positioning } from "effect/ui/kit"
 import { Effect, Schema, Stream } from "effect"
 import { Icon, type IconName } from "../icons.ts"
-import { Glass } from "../ui/Glass.ts"
 
 /** An item's icon before its label (one of icons.ts). */
 const MenuIcon = Schema.Literals([
@@ -175,8 +174,7 @@ export interface RowMenuOptions<Msg> {
 }
 
 const itemClass = (item: MenuItem) => [
-  "menu-item flex h-menu-item w-full items-center gap-3 px-4 text-left text-13 cursor-pointer outline-none",
-  "data-highlighted:bg-accent-tint data-highlighted:text-accent",
+  "menu-item flex h-menu-item w-full items-center gap-3 px-3 text-left text-13 cursor-pointer outline-none",
   item.danger ? "menu-item-danger text-bad" : "text-strong",
   item.apart === true && "menu-item-apart mt-1 border-t border-line",
 ]
@@ -229,7 +227,6 @@ export const RowMenu = <Msg>(h: Html.H<Msg>, options: RowMenuOptions<Msg>) => {
           )
           .attr("aria-label", label)
           .children(
-            Glass(h),
             h.div.class("menu-scroll min-h-0 overflow-y-auto overscroll-contain py-1").children(
               runs(items).map((run) => {
                 const draw = (item: MenuItem) => {

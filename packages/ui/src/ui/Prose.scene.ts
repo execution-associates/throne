@@ -214,7 +214,7 @@ describe("Prose", () => {
       const s = yield* HtmlScene.make(Shown, { text })
       s.expect(Locator.tag("del")).toHaveCount(0)
       s.expect(Locator.tag("em")).toHaveCount(0)
-      s.expect(Locator.text(smsUrl)).toExist()
+      s.expect(Locator.text(smsUrl, { exact: false })).toExist()
       s.expect(Locator.attr("href", "https://example.com/a~b~/c_d_e?q=1%2C2")).toHaveCount(1)
     }),
   )

@@ -41,7 +41,7 @@ export const CardHead = <M>(
         Tag(h, options.kind, { hook: "tag tag-kind", tone: "accent" }),
         options.step
           ? h.span
-              .class("card-step font-mono text-11 text-muted whitespace-nowrap")
+              .class("card-step font-label text-11 text-muted whitespace-nowrap")
               .children(options.step)
           : false,
         options.link !== null
@@ -56,7 +56,7 @@ export const CardHead = <M>(
                   .class("card-who-name truncate-1 text-13 text-ink group-hover/who:text-accent")
                   .children(options.who),
                 h.span
-                  .class("card-who-where truncate-1 font-mono text-11 text-muted max-md:hidden")
+                  .class("card-who-where truncate-1 font-label text-11 text-muted max-md:hidden")
                   .children(options.where),
               )
           : h.span
@@ -68,7 +68,7 @@ export const CardHead = <M>(
     CardCorner(
       h,
       h.span
-        .class("card-age font-mono text-11 text-muted whitespace-nowrap")
+        .class("card-age font-label text-11 text-muted whitespace-nowrap")
         .attr("title", "Waiting for")
         .children(options.age),
       options.aside,

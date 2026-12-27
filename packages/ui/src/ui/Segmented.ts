@@ -1,4 +1,4 @@
-// The segmented control: a 28px track, the selected item a card on it (surfaces.css).
+// The segmented control: a 28px track, and a pill that travels to the pick (spindrift.css).
 import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "../icons.ts"
 import { Badge } from "./Badge.ts"
@@ -19,8 +19,8 @@ export interface SegItem<M> {
 
 const itemClass = (on: boolean) =>
   cx(
-    "seg-item inline-flex items-center gap-1 rounded-segment px-3 text-12 font-medium no-underline whitespace-nowrap cursor-pointer",
-    on ? "seg-on text-strong" : "text-muted hover:text-strong",
+    "seg-item inline-flex items-center gap-1 rounded-pill px-3 text-12 font-medium no-underline whitespace-nowrap cursor-pointer",
+    on ? "seg-on" : "text-muted hover:text-strong",
   )
 
 export const Segmented = <M>(
@@ -59,19 +59,11 @@ export const Segmented = <M>(
   )
   return links
     ? h.nav
-        .class(
-          "seg",
-          options.hook ?? false,
-          "inline-flex h-control flex-none rounded-control bg-here p-px",
-        )
+        .class("seg", options.hook ?? false, "inline-flex h-control flex-none rounded-pill")
         .attr("aria-label", options.label)
         .children(kids)
     : h.div
-        .class(
-          "seg",
-          options.hook ?? false,
-          "inline-flex h-control flex-none rounded-control bg-here p-px",
-        )
+        .class("seg", options.hook ?? false, "inline-flex h-control flex-none rounded-pill")
         .attr("role", "radiogroup")
         .attr("aria-label", options.label)
         .children(kids)

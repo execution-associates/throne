@@ -18,7 +18,7 @@ const colour = (description: string) =>
 
 const face = (description: string) =>
   Schema.String.annotate({
-    description: `${description} A CSS font-family list, such as '"Space Grotesk", system-ui, sans-serif'. Throne loads Space Grotesk, Space Mono and JetBrains Mono; other families must be installed on the viewer's device.`,
+    description: `${description} A CSS font-family list, such as '"Space Grotesk", system-ui, sans-serif'. Throne loads Host Grotesk, Martian Mono, IBM Plex Sans, Space Grotesk, Space Mono and JetBrains Mono; other families must be installed on the viewer's device.`,
   })
 
 export const ThemeUi = Schema.Struct({
@@ -486,10 +486,10 @@ export const ocaiTheme: ThemeFile = {
     brightWhite: "#d3b07c",
   },
   fonts: {
-    sans: '"IBM Plex Sans", system-ui, sans-serif',
+    sans: '"Host Grotesk", system-ui, sans-serif',
     mono: '"JetBrains Mono", monospace',
-    label: '"IBM Plex Sans", system-ui, sans-serif',
-    display: '"Space Grotesk", "IBM Plex Sans", system-ui, sans-serif',
+    label: '"Martian Mono", "JetBrains Mono", ui-monospace, monospace',
+    display: '"Host Grotesk", system-ui, sans-serif',
   },
   terminal: { lineHeight: 1.3, cursorStyle: "bar", selection: "#dfb488" },
   shape: {

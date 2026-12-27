@@ -147,7 +147,7 @@ describe("Settings › Connections › Cloudflare", () => {
       ).toExist()
       s.expect(HtmlLocator.role("button", { name: "Unshare Closed board (owner)" })).toBeDisabled()
       s.expect(Locator.text("Stop retries…")).toExist()
-      s.click(HtmlLocator.role("button", { name: "Forget it here" })).resolve(
+      s.click(Locator.text("Forget it here")).resolve(
         Run,
         CloudflareMessage.Loaded({ ...data, all: [] }),
       )

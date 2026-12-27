@@ -3,7 +3,7 @@ import type { Html } from "effect/ui/html"
 import { keyLabel } from "../domain/shortcuts.ts"
 import { ShortcutsRow } from "./ShortcutsRow.ts"
 import { themeJsonSchema } from "@throne/protocol"
-import { themeVars, type ThemeDef } from "../domain/themes.ts"
+import { FIELD, themeVars, type ThemeDef } from "../domain/themes.ts"
 import { AppMessage } from "../messages.ts"
 import { activeTheme, allThemes, type AppModel, draftOf, prefsOf, themeById } from "../model.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
@@ -392,7 +392,7 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel, open: string 
         row: "background",
         open,
         title: "Background",
-        summary: `${wallpaper?.label ?? "No backdrop"}, ${prefs.texture === "off" ? "no" : prefs.texture} texture, glass ${a.glass === false ? "off" : "on"}`,
+        summary: `${wallpaper?.label ?? (prefs.backdrop === FIELD ? "Field" : "No backdrop")}, ${prefs.texture === "off" ? "no" : prefs.texture} texture`,
         description: `${theme.name}, the theme on screen now. Every theme keeps its own backdrop and texture.`,
       },
       Form(h, ...backgroundRows(h, model, theme)),

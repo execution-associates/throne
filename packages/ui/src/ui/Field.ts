@@ -1,4 +1,4 @@
-// Inputs, selects and text areas: 28px (an area grows), 2px radius, one border.
+// Inputs, selects and text areas: 28px (an area grows), a filled well with one line (surfaces.css).
 import type { Html } from "effect/ui/html"
 import { Icon } from "../icons.ts"
 import { cx } from "./cx.ts"
@@ -6,14 +6,14 @@ import { cx } from "./cx.ts"
 export const fieldClass = (extra?: string) =>
   cx(
     "field h-control w-full min-w-0 rounded-input border border-input bg-fill px-2 text-13 text-strong",
-    "placeholder:text-muted hover:border-input-hover focus:border-accent focus:outline-none disabled:opacity-50",
+    "placeholder:text-muted hover:border-input-hover focus:border-strong focus:outline-none disabled:opacity-50",
     extra,
   )
 
 export const areaClass = (extra?: string) =>
   cx(
     "field w-full min-w-0 rounded-input border border-input bg-fill px-2 py-1 text-13 text-strong",
-    "placeholder:text-muted hover:border-input-hover focus:border-accent focus:outline-none",
+    "placeholder:text-muted hover:border-input-hover focus:border-strong focus:outline-none",
     extra,
   )
 

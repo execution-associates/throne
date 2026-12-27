@@ -1,22 +1,86 @@
 import { expect } from "bun:test"
 import type { System } from "./system.ts"
 
-/** Each built-in theme's own backdrop moves until it is switched off, and stays off after a reload. */
+/** A hash of what a canvas shows, or null while it is blank. */
+const pictureOf = (page: System["page"], selector: string) =>
+  page.evaluate((at) => {
+    const canvas = document.querySelector<HTMLCanvasElement>(at)
+    const ctx = canvas?.getContext("2d")
+    if (!canvas || !ctx || canvas.width < 2) return null
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    const seen = new Set<number>()
+    let sum = 0
+    for (let i = 0; i < data.length; i += 4 * 97) {
+      const colour = (data[i]! << 16) | (data[i + 1]! << 8) | data[i + 2]!
+      seen.add(colour)
+      sum = (sum * 31 + colour) | 0
+    }
+    return seen.size > 8 ? sum : null
+  }, selector)
+
+/**
+ * Each built-in theme stands on the field in its own colours, which drifts until
+ * motion is switched off; a wallpaper picked instead is what a fresh page shows.
+ */
 async function backdrop({ base, page, api }: System) {
+  const field = ".field-canvas[data-painted]"
+  const until = async (holds: () => Promise<boolean>, what: string) => {
+    for (let tries = 0; tries < 100; tries++) {
+      if (await holds()) return
+      await Bun.sleep(100)
+    }
+    throw new Error(`never: ${what}`)
+  }
+  const kept = async () =>
+    (
+      await api<{
+        appearance: { motion?: boolean; light: string; prefs: Record<string, { backdrop: string }> }
+      }>("appearance")
+    ).appearance
+  const drifts = async () => {
+    await page.waitForSelector(field)
+    let first: number | null = null
+    await until(async () => (first = await pictureOf(page, field)) !== null, "the field is painted")
+    await until(async () => (await pictureOf(page, field)) !== first, "the field drifts")
+  }
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }])
+  await page.goto(`${base}/settings/appearance/background`)
+  await drifts()
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }])
+  await page.waitForSelector('.app[data-scheme="dark"]')
+  await drifts()
+
+  // Switched off it is one still picture, and stays so after a reload.
+  await page.click(".motion-row label.switch")
+  await until(async () => (await kept()).motion === false, "motion is kept off")
+  await page.reload()
+  await page.waitForSelector(".motion-row .switch-input:not(:checked)")
+  await page.waitForSelector(field)
+  // The colour scheme is read as the page opens: let its last repaint pass.
+  await Bun.sleep(1500)
+  const still = await pictureOf(page, field)
+  expect(still).not.toBeNull()
+  await Bun.sleep(700)
+  expect(await pictureOf(page, field)).toBe(still)
+  await page.click(".motion-row label.switch")
+  await until(async () => (await kept()).motion !== false, "motion is kept on")
+
+  // A wallpaper with a loop, picked in light: it plays, and holds still on a phone on its side.
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }])
+  await page.waitForSelector('.app[data-scheme="light"]')
+  await page.click('.backdrops button[aria-label="Laguna Cliffs"]')
+  await until(
+    async () => (await kept()).prefs.ocai?.backdrop === "06-laguna-cliffs",
+    "the wallpaper is kept",
+  )
+  await page.reload()
   const playing = () =>
     page.waitForFunction(() => {
       const video = document.querySelector<HTMLVideoElement>(".moving-backdrop[data-playing] video")
       return video !== null && !video.paused && video.currentTime > 0
     })
-  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }])
-  await page.goto(`${base}/settings/appearance/background`)
-  await page.waitForSelector('.moving-backdrop video[data-src$="/06-laguna-cliffs.mp4"]')
   await playing()
-  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }])
-  await page.waitForSelector('.moving-backdrop video[data-src$="/01-golden-hour.mp4"]')
-  await playing()
-
-  // A phone on its side holds still.
+  expect(await page.$(".field-canvas")).toBeNull()
   const size = page.viewport()
   await page.setViewport({ width: 852, height: 393 })
   await page.waitForFunction(
@@ -26,23 +90,38 @@ async function backdrop({ base, page, api }: System) {
   )
   await page.setViewport(size)
   await playing()
+  await page.click('.backdrops button[aria-label="Field"]')
+  await drifts()
+}
 
-  await page.click(".motion-row label.switch")
-  await page.waitForFunction(() => document.querySelector(".moving-backdrop") === null)
-  for (let tries = 0; tries < 50; tries++) {
-    if ((await api<{ appearance: { motion?: boolean } }>("appearance")).appearance.motion === false)
-      break
-    await Bun.sleep(100)
-  }
-  await page.reload()
-  await page.waitForSelector(".motion-row .switch-input:not(:checked)")
-  expect(await page.$(".moving-backdrop")).toBeNull()
+/** A dialog comes and goes as grain, takes the keys at once, and leaves nothing behind. */
+async function dissolve({ base, page }: System) {
+  await page.goto(`${base}/now`)
+  await (await page.waitForSelector(".inbox-button"))!.click()
+  await page.waitForFunction(() => {
+    const popup = document.querySelector(".modal-popup")
+    return popup !== null && getComputedStyle(popup).animationName === "fx-in"
+  })
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => document.querySelector(".modal-popup") === null)
+  // What is typed as a dialog opens lands in its field, not on its first button.
+  await page.keyboard.down("Control")
+  await page.keyboard.press("k")
+  await page.keyboard.up("Control")
+  await page.waitForSelector(".modal-popup input")
+  await page.keyboard.type("log")
+  await page.waitForFunction(
+    () => document.querySelector<HTMLInputElement>(".modal-popup input")?.value === "log",
+  )
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => document.querySelector(".modal-popup") === null)
 }
 
 /** Ctrl+E is left to text fields; a key chosen in Settings works, and stays after a reload. */
 export async function run(s: System) {
   const { base, page } = s
   await backdrop(s)
+  await dissolve(s)
   await page.goto(`${base}/settings/appearance/shortcuts`)
   await page.click('button[aria-label="Change New task"]')
   await page.waitForSelector('button[aria-label="Cancel New task"]')

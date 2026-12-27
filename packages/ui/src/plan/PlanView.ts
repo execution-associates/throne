@@ -1351,7 +1351,7 @@ export const HealthMarkOf = <M>(h: Html.H<M>, mark: HealthMark) =>
 
 const Spark = (h: H, values: ReadonlyArray<number>, hook = "") =>
   h.span
-    .class("plan-spark font-mono text-11 text-muted", hook)
+    .class("plan-spark font-label text-11 text-muted", hook)
     .attr("aria-hidden", "true")
     .children(sparkline(values))
 
@@ -1829,7 +1829,7 @@ const SubProject = (ctx: Ctx, project: ProjectView, parent: string) => {
             .class("plan-sub-why truncate-1 text-13 text-muted")
             .children(project.health.reason),
           h.span
-            .class("text-right font-mono text-11 text-muted")
+            .class("text-right font-label text-11 text-muted")
             .children(project.target ? shortDate(project.target) : ""),
         ),
       peeked &&
@@ -2083,7 +2083,7 @@ const TaskRow = (
           .children(options.place ?? task.where),
       h.span
         .class(
-          "plan-task-day text-right font-mono text-11",
+          "plan-task-day text-right font-label text-11",
           task.overdue ? "text-bad" : "text-muted",
         )
         .children(task.due ? dayLabel(task.due, plan.today) : ""),
@@ -2182,7 +2182,7 @@ export const StandsCell = (ctx: { readonly h: H; readonly props: Props }, task: 
             .children(
               Mark(h, agent.mark as MarkKind),
               h.span.class("truncate-1").children(agent.title),
-              h.span.class("flex-none font-mono text-11").children(agent.time),
+              h.span.class("flex-none font-label text-11").children(agent.time),
             )
         : line(false, `agent ${stands.agent}`)
     }
@@ -2579,7 +2579,7 @@ const AgentsPanel = (ctx: Ctx, repos: ReadonlyArray<string>) => {
             .children(
               Mark(h, agent.mark as MarkKind),
               h.span.class("min-w-0 flex-1 truncate-1").children(agent.title),
-              h.span.class("flex-none font-mono text-11 text-muted").children(agent.time),
+              h.span.class("flex-none font-label text-11 text-muted").children(agent.time),
             ),
         ),
   )
@@ -3086,10 +3086,10 @@ const ProjectRow = (ctx: Ctx, project: ProjectView) => {
               .attr("href", href(projectRoute(project.id)))
               .children(projectName(project)),
             h.span
-              .class("text-right font-mono text-11 text-muted")
+              .class("text-right font-label text-11 text-muted")
               .children(project.target ? shortDate(project.target) : ""),
             h.span
-              .class("text-right font-mono text-11 text-muted")
+              .class("text-right font-label text-11 text-muted")
               .children(`${project.doneCount} of ${scope}`),
           ),
           h.div
@@ -3153,10 +3153,10 @@ const ProjectPage = (ctx: Ctx, project: ProjectView) => {
                       .class("min-w-0 flex-1 truncate-1 text-13 font-medium text-strong")
                       .children(section.milestone?.name ?? "No milestone"),
                     h.span
-                      .class("font-mono text-11 text-muted")
+                      .class("font-label text-11 text-muted")
                       .children(section.milestone?.due ? shortDate(section.milestone.due) : ""),
                     h.span
-                      .class("plan-ms-count text-right font-mono text-11 text-muted")
+                      .class("plan-ms-count text-right font-label text-11 text-muted")
                       .children(`${section.done} of ${section.total}`),
                     h.span
                       .class(
@@ -3448,7 +3448,7 @@ const BoardCard = (ctx: Ctx, task: TaskView) => {
               .children(
                 task.due &&
                   h.span
-                    .class("flex-none font-mono text-11", task.overdue ? "text-bad" : "text-muted")
+                    .class("flex-none font-label text-11", task.overdue ? "text-bad" : "text-muted")
                     .children(dayLabel(task.due, plan.today)),
                 blocked && h.span.class("flex-none text-warn").children("blocked:"),
                 stands,

@@ -571,7 +571,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedSchemeTheme: { scheme: Schema.Literals(["light", "dark"]), id: Schema.String },
   ChangedSystemDark: { dark: Schema.Boolean },
   ToggledWholeBackdrop: {},
-  ToggledGlass: {},
   ToggledBackdropMotion: {},
   ToggledCodexUsage: {},
   PickedClaudeTheme: { choice: Schema.Literals(["follow", "launch"]) },
@@ -673,6 +672,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   CopiedTheme: { what: Schema.Literals(["schema", "theme"]), id: Schema.NullOr(Schema.String) },
   PickedThemeFile: { file: Schema.instanceOf(File) },
   LaterThemeFileRead: { text: Schema.String },
-  TexturesDrawn: { key: Schema.String, glow: Schema.String, grain: Schema.String },
+  TexturesDrawn: { key: Schema.String, grain: Schema.String },
 })
 export type AppMessage = typeof AppMessage.Type
