@@ -682,6 +682,19 @@ export async function run(s: System) {
   await send("Continue")
   await shown("Remembered Survey the harbor. Received Continue")
 
+  // Deleted, it is not in Done, but its old link still has its conversation and Resume.
+  const again = new URL(page.url()).pathname.split("/")[2]!
+  await s.tool("delete_agent", { agent: again })
+  assert.ok(
+    !(await s.api<{ parked: Parked[] }>("parked")).parked.some((one) => one.address === again),
+  )
+  await page.goto(`${base}/agent/${again}`)
+  await page.waitForFunction(() => location.pathname.startsWith("/parked/"))
+  await shown(receipt)
+  await press(".parked-resume")
+  await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
+  await shown("Remembered Survey the harbor. Received Continue")
+
   // An already-running omp without the review hook reports only its blocked
   // status. The Inbox reads the plan from that process's open session.
   await writeFile(

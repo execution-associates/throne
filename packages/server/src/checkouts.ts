@@ -1,5 +1,6 @@
 // A checkout is an agent's own working copy of a repository. One interface,
 // several ways to make one; which is used is the person's choice per start.
+import { existsSync } from "node:fs"
 import { mkdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
@@ -174,6 +175,39 @@ export async function removeCheckout(
   }
   if (checkout.branch) await run(["git", "branch", "-d", checkout.branch], checkout.repo)
   return { removed: true, reason: null }
+}
+
+/**
+ * Makes a removed worktree again, where it was, for an agent that comes back to
+ * it: on its branch when that is still there, else on a new one of that name
+ * from the main line, which has what the old one held. One still there is left.
+ */
+export async function restoreCheckout(
+  checkout: Pick<Checkout, "path" | "repo" | "branch">,
+  run: Run = spawn,
+): Promise<void> {
+  const { path, repo, branch } = checkout
+  if (existsSync(path)) return
+  if (!branch || !branchName(branch)) throw new CheckoutError(`${path} is gone`)
+  const has = async (ref: string) =>
+    (await run(["git", "rev-parse", "--verify", "--quiet", ref], repo)).code === 0
+  // A folder deleted by hand is still registered, and git would refuse its path.
+  await run(["git", "worktree", "remove", "--force", path], repo)
+  let start = [path, branch]
+  if (!(await has(`refs/heads/${branch}`))) {
+    let base: string | undefined
+    for (const one of ["origin/HEAD", "main", "master"])
+      if (base === undefined && (await has(one))) base = one
+    if (base === undefined) throw new CheckoutError(`${repo} has no main line to start from`)
+    start = ["--no-track", "-b", branch, path, base]
+  }
+  const added = await run(
+    ["git", "-c", "core.hooksPath=/dev/null", "worktree", "add", ...start],
+    repo,
+  )
+  if (added.code !== 0) {
+    throw new CheckoutError(added.stderr.trim().split("\n").at(-1) ?? "git worktree add failed")
+  }
 }
 
 export interface BranchStatus {

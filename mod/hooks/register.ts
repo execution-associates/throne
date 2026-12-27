@@ -1159,7 +1159,7 @@ async function onStop($: EngineInterface, e: any, next: any) {
 
 // archive_self and delete_self: the agent ends itself. archive_self is throne's Archive
 // (archive_agent): the agent goes to the top of Done, to be resumed. delete_self is
-// delete_agent: it is removed for good. They are added to the session's own
+// delete_agent: it is removed, and not in Done. They are added to the session's own
 // tools (tool.list), not as mcp__throne__*: a person's MCP server named throne
 // hides a plugin's mcp__throne__ tools.
 const ARCHIVE_SELF = {
@@ -1172,7 +1172,7 @@ const ARCHIVE_SELF = {
 const DELETE_SELF = {
   name: "delete_self",
   description:
-    'Delete yourself for good: throne ends your session and removes your terminal, as delete_agent does, and you do not appear in Done (your worktree is removed only when it holds nothing unmerged). Only when a skill or the person asks for delete_self by name; for anything else that means you are done, use archive_self. Nothing after this call runs. Without throne, `hc run --bg --no-parent --rm sh -c \'hc kill "$1"; hc rm "$1"\' sh "$HC_TERMINAL_ID"` in a shell does the same, from a terminal of its own (killing yours ends the shell that runs it).',
+    'Delete yourself: throne ends your session and removes your terminal, as delete_agent does, and you do not appear in Done (your worktree is removed only when it holds nothing unmerged). Only when a skill or the person asks for delete_self by name; for anything else that means you are done, use archive_self. Nothing after this call runs. Without throne, `hc run --bg --no-parent --rm sh -c \'hc kill "$1"; hc rm "$1"\' sh "$HC_TERMINAL_ID"` in a shell does the same, from a terminal of its own (killing yours ends the shell that runs it).',
   inputSchema: { type: "object", properties: {} },
 }
 

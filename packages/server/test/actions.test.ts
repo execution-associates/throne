@@ -2920,6 +2920,42 @@ test("create_agent loads no channels and has throne answer the trust dialog in i
   expect(pressed).toEqual([])
 })
 
+test("a deleted agent is not in Done, and resumes with its session and its removed worktree back", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "throne-deleted-"))
+  const repo = join(dir, "repo")
+  const path = join(dir, "checkouts", "task")
+  const git = (...args: string[]) =>
+    expect(
+      Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args])
+        .exitCode,
+    ).toBe(0)
+  git("init", "-q", "-b", "main", repo)
+  git("-C", repo, "commit", "-q", "--allow-empty", "-m", "first")
+  git("-C", repo, "worktree", "add", "-q", "-b", "task", path)
+  const session = { id: "kept", path: "/kept.jsonl", machine: null }
+  const { terminals, tool, runs, deps } = await world({
+    terminals: { transcripts: { session: async () => session } } as any,
+  })
+  const labels = {
+    "throne.kind": "agent",
+    "throne.checkout": path,
+    "throne.repo": repo,
+    "throne.branch": "task",
+  }
+  terminals.push(terminal("t2", { cwd: path, labels }))
+  expect((await tool("delete_agent", { agent: "t2" })).json().checkout.removed).toBe(true)
+  expect(await Bun.file(join(path, ".git")).exists()).toBe(false)
+  expect(await deps.parked.list()).toEqual([])
+  const [deleted] = await deps.parked.deleted()
+  expect(deleted).toMatchObject({ address: "t2", session: "kept" })
+
+  expect((await tool("resume_archived", { id: String(deleted!.id) })).error).toBe(false)
+  expect(runs.at(-1)).toMatchObject({ cwd: path })
+  expect(runs.at(-1)!.argv).toContain("kept")
+  expect(await Bun.file(join(path, ".git")).exists()).toBe(true)
+  expect(await deps.parked.deleted()).toEqual([])
+})
+
 test("deleting an agent and forgetting a parked agent retire their page queues and state", async () => {
   const forgotten: string[] = []
   const removed: string[] = []

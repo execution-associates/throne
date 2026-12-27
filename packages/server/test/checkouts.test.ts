@@ -9,6 +9,7 @@ import {
   checkoutState,
   createCheckout,
   removeCheckout,
+  restoreCheckout,
   updateBranch,
 } from "../src/checkouts.ts"
 
@@ -88,6 +89,27 @@ test("forced, a worktree goes with its work; commits the main line lacks stay on
   expect(await Bun.file(join(made.path, "c.txt")).exists()).toBe(false)
   // git branch -d refuses an unmerged branch, so its commit survives.
   expect(await git(repo, "branch", "--list", "task-forced")).toContain("task-forced")
+})
+
+test("a removed worktree comes back where it was: on its kept branch, or anew from the main line", async () => {
+  const merged = await createCheckout("worktree", repo, "back-merged", undefined, root)
+  await removeCheckout(merged)
+  await restoreCheckout(merged)
+  expect(await git(merged.path, "branch", "--show-current")).toBe("back-merged")
+  expect(await git(merged.path, "rev-parse", "HEAD")).toBe(await git(repo, "rev-parse", "main"))
+
+  // One with work of its own, its folder deleted by hand: its commit is there again.
+  await writeFile(join(merged.path, "e.txt"), "work\n")
+  await git(merged.path, "add", ".")
+  await git(merged.path, "commit", "-q", "-m", "own work")
+  await rm(merged.path, { recursive: true })
+  await restoreCheckout(merged)
+  expect(await Bun.file(join(merged.path, "e.txt")).text()).toBe("work\n")
+
+  // One still there is left as it is.
+  await writeFile(join(merged.path, "f.txt"), "unsaved\n")
+  await restoreCheckout(merged)
+  expect(await Bun.file(join(merged.path, "f.txt")).exists()).toBe(true)
 })
 
 test("a taken name and a folder that is no repository are refused", async () => {
