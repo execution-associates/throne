@@ -1117,9 +1117,9 @@ select.caret {
 }
 
 /* The backdrop across the whole window (Appearance; data-backdrop="whole"):
-   one picture under everything, as herdr draws its theme. The surfaces (the
-   rail, bars, footers, panels, the chat) are --plate-a opaque, Appearance's
-   Surface opacity; the work
+   one picture under everything, as herdr draws its theme. The rail, bars and
+   footers are solid (spindrift.css); panels and the chat are --plate-a opaque,
+   Appearance's Surface opacity; the work
    areas (terminals, diffs) have no surface at all: their text sits on the
    picture under the scrim, which wholeDim raises as far as that needs. What
    floats over the page (dialogs, menus, tooltips, lists, notices) keeps a
@@ -1128,11 +1128,6 @@ select.caret {
    inline on .app, so the work areas lose their ground below .app, on main. */
 .app[data-backdrop="whole"] .main {
   --stage: transparent;
-}
-
-/* The bars over a pane (its tabs, a phone's switch) are surfaces like the rail. */
-.app[data-backdrop="whole"] :is(.pane-tabs, .pane-switch) {
-  background-color: var(--plate-deep);
 }
 
 /* Keep a status sentence inside even the narrowest settings column. */
