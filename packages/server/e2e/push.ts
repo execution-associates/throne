@@ -172,8 +172,33 @@ export async function run(s: System) {
     }, "the message in the log")
     assert.equal(kept.to, "project:Ticket 500")
 
-    // One made in Chrome for a project picked from those there are, not the channel beside it.
+    // A claude.ai session that gave its link asks, the person answers in Chrome, and it is told.
     const { page } = s
+    const asked = await s.tool<{ ask_id: string; delivery: string }>("ask_user", {
+      question: "Ring the plover?",
+      options: [{ id: "ring", label: "Ring it" }],
+      quiet: true,
+      session_url: "https://claude.ai/code/session_asker",
+    })
+    assert.equal(asked.delivery, "push")
+    await page.goto(`${s.base}/now`)
+    await page.waitForSelector('.card a.card-title-link[href$="/session_asker"]')
+    await page.waitForFunction(() => {
+      const button = [...document.querySelectorAll<HTMLElement>(".card button")].find((one) =>
+        one.textContent?.includes("Ring it"),
+      )
+      button?.click()
+      return button !== undefined
+    })
+    const [word] = await s.until(
+      async () => to("session_asker").length > 0 && to("session_asker"),
+      "the asking session told",
+    )
+    assert.ok(word!.text.includes(asked.ask_id) && !word!.text.includes("Ring it"))
+    const read = await s.tool<{ choice: string }>("get_ask", { ask_id: asked.ask_id })
+    assert.equal(read.choice, "ring")
+
+    // One made in Chrome for a project picked from those there are, not the channel beside it.
     const press = (label: string) =>
       page.waitForFunction(
         (label) => {
@@ -663,6 +688,8 @@ export async function claudeStandIn(s: System) {
             session("session_duet", "ticket-500", ["config:aibo"]),
           ],
         })
+      if (pathname === "/v1/sessions/session_asker")
+        return Response.json({ id: "session_asker", session_status: "idle" })
       const to = /^\/v1\/sessions\/(\w+)\/events$/.exec(pathname)?.[1]
       if (to === undefined) return new Response("", { status: 404 })
       if (to === "session_project" && state.refused === 0) {

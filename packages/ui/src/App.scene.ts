@@ -1893,6 +1893,29 @@ describe("an agent's Changes", () => {
   )
 })
 
+describe("an ask from a claude.ai session", () => {
+  it.effect("its card's name and question open that session in a tab of its own", () =>
+    Effect.gen(function* () {
+      const page = "https://claude.ai/code/session_01Ab"
+      const s = yield* scene(nowRoute, [], [], undefined, undefined, [
+        ask("a1", 0, {
+          bot: "",
+          agent: { address: "", title: "claude.ai", source: "tool", page },
+        }),
+      ])
+      s.expectMount(NowCarousel({ index: 0 }))
+      const links = s.all(Locator.attr("href", page))
+      assert.deepStrictEqual(
+        links.map((one) => [one.attrs?.target, one.attrs?.rel]),
+        [
+          ["_blank", "noopener noreferrer"],
+          ["_blank", "noopener noreferrer"],
+        ],
+      )
+    }),
+  )
+})
+
 describe("an alert of throne's own", () => {
   it.effect("reads as an alert, with Dismiss and nothing to answer", () =>
     Effect.gen(function* () {

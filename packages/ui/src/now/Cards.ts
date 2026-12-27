@@ -32,6 +32,7 @@ import {
   chipClass,
   codeClass,
   codeTextClass,
+  newTab,
 } from "../ui/Card.ts"
 import { areaClass } from "../ui/Field.ts"
 import { Prose } from "../ui/Prose.ts"
@@ -610,6 +611,8 @@ export const AskCard = (
     ask.options.length === 2 ? (index === 0 ? "y" : "d") : index < 9 ? String(index + 1) : undefined
   const where = agent ? (agent.source === "hook" ? "Dialog" : "Agent") : "Chat"
   const link = agent ? (agent.page ? agent.page : null) : href(askRoute(ask))
+  // Asked from claude.ai: its session is not a page here to go to.
+  const outside = link !== null && newTab(link) !== undefined
   // A plan reads as a document: it takes the width it is given, where other asks keep a dialog's.
   const inline = !linked && !isPlanAsk(ask)
   // A dialog of several questions: one card for all of them, answered with one Submit.
@@ -627,7 +630,7 @@ export const AskCard = (
   return CardShell(
     h,
     index,
-    linked && (!agent || agent.page) ? AppMessage.ClickedGo({ route: askRoute(ask) }) : null,
+    linked && link !== null && !outside ? AppMessage.ClickedGo({ route: askRoute(ask) }) : null,
   )
     .key(ask.id)
     .class(cardClass(focused, inline), "focus:outline-none")
@@ -693,6 +696,8 @@ export const AskCard = (
               ? h.a
                   .class("card-title-link text-inherit no-underline hover:text-accent")
                   .attr("href", link)
+                  .attr("target", newTab(link))
+                  .attr("rel", newTab(link) && "noopener noreferrer")
                   .attr("title", `Open ${who}`)
                   .children(ask.question)
               : ask.question,
