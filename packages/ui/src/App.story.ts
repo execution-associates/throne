@@ -1266,7 +1266,7 @@ describe("the app", () => {
           fleet: fleetOf(
             terminal("t1", { labels: thrones }),
             terminal("t2", { labels: thrones }),
-            terminal("t3"),
+            terminal("t3", { program: "bash" }),
           ),
         }),
       )

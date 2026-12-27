@@ -27,6 +27,7 @@ import {
   questionOf,
   questionsOf,
   quiet,
+  restartable,
   startedByThrone,
   starterOf,
   statusLine,
@@ -393,10 +394,15 @@ describe("an agent whose turn ended with a shell left running", () => {
 })
 
 describe("parking and closing", () => {
-  it("parks only throne's own agents between turns", () => {
+  it("parks agents between turns, however they were started", () => {
     expect(parkable(terminal("t1", { labels: thrones }))).toBe(true)
     expect(parkable(busy("t1"))).toBe(false)
-    expect(parkable(terminal("t1"))).toBe(false)
+    // `hc run claude`: no labels, still an agent.
+    expect(parkable(terminal("t1"))).toBe(true)
+    expect(restartable(terminal("t1"))).toBe(false)
+    expect(parkable(terminal("t1", { program: "bash" }))).toBe(false)
+    expect(parkable(terminal("t1", { labels: { "throne.kind": "terminal" } }))).toBe(false)
+    expect(parkable(terminal("t1", { labels: { "throne.kind": "bot" } }))).toBe(false)
     expect(startedByThrone(terminal("t1", { labels: thrones }))).toBe(true)
     expect(startedByThrone(terminal("t1"))).toBe(false)
   })
