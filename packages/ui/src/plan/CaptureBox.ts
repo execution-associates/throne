@@ -3,8 +3,9 @@
 // comes after). It starts on the area or project being looked at. Enter adds
 // the task and keeps the box open for the next; ⌘↵ adds it and starts an
 // agent on it in its place's repo; Escape closes it.
+import { Icon } from "../icons.ts"
 import { keyLabel, mac } from "../domain/shortcuts.ts"
-import { Command, UiSchema } from "@effect/ui"
+import { Command, UiSchema, type View } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { leadYou, PlanSnapshot, Project } from "@throne/protocol"
 import { Effect, Schema } from "effect"
@@ -296,7 +297,12 @@ const Chips = (
               : bot.how === "named"
                 ? bot.bot
                 : `${bot.bot}, its lead`
-  const chip = (hook: string, value: string, hint: string, tone = "text-ink") =>
+  const chip = (
+    hook: string,
+    value: View.Input<typeof CaptureMessage.Type, never>,
+    hint: string,
+    tone = "text-ink",
+  ) =>
     h.span
       .key(hook)
       .class(`plan-chip-${hook}`, "flex min-w-0 flex-col gap-1")
@@ -312,7 +318,7 @@ const Chips = (
       chip("day", captured.due ? dayLabel(captured.due, plan.today) : "no day", "a day"),
       chip(
         "star",
-        captured.starred ? "★" : "☆",
+        Icon(h, "star", { small: true, solid: captured.starred }),
         "!",
         captured.starred ? "text-accent" : "text-muted",
       ),

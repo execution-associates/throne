@@ -613,7 +613,8 @@ const Tree = (
             .attr("aria-hidden", "true")
             .children(Icon(h, entry.dir ? (expanded ? "folder-open" : "folder") : "file")),
           h.span.class("min-w-0 truncate-1").children(entry.name),
-          entry.link && h.span.class("flex-none text-11 text-muted").children("↗"),
+          entry.link &&
+            h.span.class("flex-none text-muted").children(Icon(h, "external", { small: true })),
         )
       return entry.dir && expanded ? [row, ...level(path, depth + 1)] : [row]
     })

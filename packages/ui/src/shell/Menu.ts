@@ -389,25 +389,23 @@ const Calendar = <Msg>(h: Html.H<Msg>, grid: MenuGrid, onChose: (id: string) => 
     .class("menu-grid flex flex-col gap-1 px-2 pb-1")
     .onMount(CalendarKeys({ start: startCell(grid), columns: grid.columns.length }))
     .children(
-      h.div
-        .class("flex h-control items-center gap-1")
-        .children(
-          h.button
-            .class(
-              "menu-grid-back flex size-control flex-none cursor-pointer items-center justify-center rounded-control text-13 text-muted outline-none hover:bg-hover hover:text-strong focus-visible:bg-accent-tint focus-visible:text-accent",
-            )
-            .attr("type", "button")
-            .attr("data-back", "")
-            .attr("tabindex", "-1")
-            .attr("aria-label", "Back")
-            .attr("title", "Back")
-            .on("click", onChose(grid.back))
-            .children("‹"),
-          h.span
-            .class("menu-grid-title min-w-0 flex-1 truncate-1 text-12 text-muted")
-            .attr("id", titleId)
-            .children(grid.title),
-        ),
+      h.div.class("flex h-control items-center gap-1").children(
+        h.button
+          .class(
+            "menu-grid-back flex size-control flex-none cursor-pointer items-center justify-center rounded-control text-13 text-muted outline-none hover:bg-hover hover:text-strong focus-visible:bg-accent-tint focus-visible:text-accent",
+          )
+          .attr("type", "button")
+          .attr("data-back", "")
+          .attr("tabindex", "-1")
+          .attr("aria-label", "Back")
+          .attr("title", "Back")
+          .on("click", onChose(grid.back))
+          .children(Icon(h, "left", { small: true })),
+        h.span
+          .class("menu-grid-title min-w-0 flex-1 truncate-1 text-12 text-muted")
+          .attr("id", titleId)
+          .children(grid.title),
+      ),
       h.div
         .class("menu-grid-days flex flex-col gap-1")
         .attr("role", "grid")

@@ -30,8 +30,7 @@ const markWords: Record<MarkKind, string> = {
 }
 
 /**
- * A status mark: a small square drawn in CSS, its colour and motion from
- * `kind`, with its meaning as hidden text for a screen reader.
+ * A status mark (app.css): its shape, colour and motion from `kind`, with its meaning as hidden text for a screen reader.
  */
 export const Mark = <M>(h: Html.H<M>, kind: MarkKind, spoken = true) =>
   h.span
@@ -40,7 +39,7 @@ export const Mark = <M>(h: Html.H<M>, kind: MarkKind, spoken = true) =>
     .children(spoken ? h.span.class("visually-hidden").children(markWords[kind]) : false)
 
 /** Three small squares: the "more" control, drawn rather than typed. */
-export const Dots = <M>(h: Html.H<M>) => h.span.class("dots").attr("aria-hidden", "true")
+export const Dots = <M>(h: Html.H<M>) => Icon(h, "more")
 
 const words = ["Nothing", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]
 
@@ -109,8 +108,8 @@ export const SearchButton = (h: Html.H<AppMessage>) =>
     .on("click", AppMessage.OpenedPalette())
     .children(Icon(h, "search"))
 
-/** A plus drawn in CSS, for "New agent". */
-export const Plus = <M>(h: Html.H<M>) => h.span.class("plus").attr("aria-hidden", "true")
+/** The plus of whatever makes or adds something. */
+export const Plus = <M>(h: Html.H<M>) => Icon(h, "plus")
 
 export const NewTerminalButton = (h: Html.H<AppMessage>, tip: string | null, place: string) =>
   Tip(h, {

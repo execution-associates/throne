@@ -5,6 +5,7 @@
 // 8px apart. The header is a container: below `fold` (520px) it folds the
 // controls marked `foldClass` into its ⋯ and shows the ones marked
 // `unfoldClass`.
+import { Icon } from "../icons.ts"
 import { Mount, type View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Effect, Stream } from "effect"
@@ -72,7 +73,7 @@ export const HeaderBar = <M>(
             .attr("href", options.back.href)
             .attr("aria-label", options.back.label)
             .children(
-              h.span.class("chevron-back").attr("aria-hidden", "true"),
+              Icon(h, "left", { small: true }),
               h.span.class("bar-back-text").children(options.back.label),
             )
         : false,

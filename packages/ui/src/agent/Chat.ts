@@ -1587,7 +1587,7 @@ const SettingSelect = (
   h.select
     .class(
       cx(
-        `chat-${setting} h-6 cursor-pointer truncate rounded-control border-0 bg-transparent px-2 text-13 text-muted hover:bg-fill hover:text-strong focus-visible:bg-fill focus-visible:text-strong focus-visible:outline-none`,
+        `chat-${setting} caret h-6 cursor-pointer truncate rounded-control border-0 bg-transparent px-2 text-13 text-muted hover:bg-fill hover:text-strong focus-visible:bg-fill focus-visible:text-strong focus-visible:outline-none`,
         className,
       ),
     )

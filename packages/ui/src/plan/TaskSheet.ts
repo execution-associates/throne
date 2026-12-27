@@ -3,6 +3,7 @@
 // on it, and what has happened to it. Every edit is written as it is made
 // (the App sends it); there is no Save. The task drawn is the snapshot's, so a
 // bot's change shows here the moment the Plan's revision moves.
+import { Icon } from "../icons.ts"
 import { Command, UiSchema, type View } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { leadYou, PlanSnapshot, type TaskView } from "@throne/protocol"
@@ -210,7 +211,11 @@ const Body = (
             ...(crumbs.length === 0
               ? [h.span.children("No area: file it")]
               : crumbs.flatMap((crumb, index) => [
-                  index > 0 && h.span.key(`sep${index}`).attr("aria-hidden", "true").children("›"),
+                  index > 0 &&
+                    h.span
+                      .key(`sep${index}`)
+                      .attr("aria-hidden", "true")
+                      .children(Icon(h, "chevron", { small: true })),
                   crumb,
                 ])),
           ),
@@ -277,7 +282,10 @@ const Body = (
             .attr("type", "button")
             .attr("aria-pressed", task.starred ? "true" : "false")
             .on("click", change({ starred: !task.starred }))
-            .children(task.starred ? "★ Starred" : "☆ Star"),
+            .children(
+              Icon(h, "star", { small: true, solid: task.starred }),
+              task.starred ? "Starred" : "Star",
+            ),
           h.label.class("flex cursor-pointer items-center gap-2 text-13").children(
             h.input
               .class("plan-sheet-me")

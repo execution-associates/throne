@@ -1,23 +1,21 @@
 /* Plan: its marks, and the columns its rows share down a list. */
 
-/* A health mark: the status square, coloured for where a thing stands. */
+/* A health mark: a status mark (app.css) for where a thing stands. */
 .mark[data-kind="plan-off_track"] {
   background: var(--coral);
-  box-shadow: none;
+  mask-image: var(--mark-alarm);
 }
 .mark[data-kind="plan-at_risk"] {
   background: var(--warn);
-  box-shadow: none;
-}
-.mark[data-kind="plan-quiet"] {
-  box-shadow: inset 0 0 0 1px var(--muted);
+  mask-image: var(--mark-half);
 }
 .mark[data-kind="plan-on_track"] {
   background: var(--good);
-  box-shadow: none;
+  mask-image: var(--mark-dot);
 }
 .mark[data-kind="plan-delivered"] {
-  box-shadow: inset 0 0 0 1px var(--good);
+  background: var(--good);
+  mask-image: var(--mark-tick);
 }
 
 .plan-heading {
@@ -554,6 +552,13 @@
   .plan-status {
     transition: none;
   }
+}
+
+/* The tick inside a ring or a box: smaller than any icon beside words, and heavier for it. */
+:is(.plan-status, .plan-pick) .glyph {
+  width: 10px;
+  height: 10px;
+  stroke-width: 2.6;
 }
 
 /* A row being done: it stays a moment, struck through, then leaves. */

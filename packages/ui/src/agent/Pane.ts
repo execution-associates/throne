@@ -150,14 +150,14 @@ export const paneTabs = (model: AppModel, page: string): ReadonlyArray<string> =
 /** A view tab's name; neither closes from its tab. */
 const viewLabel = (tab: string) => (tab === "asks" ? "Asks" : "Files")
 
-/** A tab bar's buttons: 24px squares. */
+/** A tab bar's buttons, as every icon button is: a glyph, and a fill under the pointer. */
 const barButtonClass =
-  "grid size-6 flex-none cursor-pointer place-items-center rounded-control border border-transparent text-muted hover:border-faint hover:text-accent"
+  "grid size-control flex-none cursor-pointer place-items-center rounded-control text-muted hover:bg-hover hover:text-strong"
 
 /** A tab: rounded as the theme's controls are, the one showing tinted like a segmented control's. */
 const tabClass = (on: boolean) =>
   cx(
-    "pane-tab group flex h-6 max-w-trunc flex-none items-center gap-1 rounded-control pl-2 pr-1 text-12",
+    "pane-tab group flex h-8 max-w-trunc flex-none items-center gap-1 rounded-control pl-3 pr-2 text-13",
     on ? "pane-tab-on text-strong" : "text-muted hover:bg-hover hover:text-strong",
   )
 
@@ -209,7 +209,7 @@ const SwitchItem = (
           .attr("aria-label", `Close ${o.label}`)
           .attr("title", o.close!.title)
           .on("click", o.close!.message)
-          .children(Icon(h, "close")),
+          .children(Icon(h, "close", { small: true })),
     )
 }
 
@@ -315,7 +315,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
               h.button
                 .key("add")
                 .class(
-                  "pane-switch-add grid size-8 flex-none cursor-pointer place-items-center rounded-control text-muted hover:bg-hover hover:text-strong",
+                  "pane-switch-add grid size-control flex-none cursor-pointer place-items-center rounded-control text-muted hover:bg-hover hover:text-strong",
                 )
                 .attr("type", "button")
                 .attr("aria-label", "New terminal")
@@ -553,7 +553,7 @@ const Divider = (
 const tabType = "application/x-throne-pane-tab"
 
 /**
- * The side area's 28px bar: its tabs (each with its ×, dragged along the bar
+ * The side area's bar, spaced as a phone's switch is: its tabs (each with its ×, dragged along the bar
  * to reorder), then + for another terminal or a view, the turn (beside or
  * below), and the tabs expanded. Esc restores.
  */
@@ -579,7 +579,7 @@ const TabBar = (
   const { page, tabs, selected, labelOf, kidOf, asks, horizontal, expanded, canAdd, drop } = o
   return h.div
     .class(
-      "pane-tabs flex h-control flex-none items-center gap-1 border-b border-line bg-surface-deep px-1",
+      "pane-tabs flex min-h-switch flex-none items-center gap-1 border-b border-line bg-surface-deep px-2",
     )
     .on("keydown", ({ key }) =>
       key === "Escape" && expanded !== null ? AppMessage.RestoredPane({ page }) : undefined,
@@ -588,7 +588,9 @@ const TabBar = (
     .children(
       // The tabs scroll on their own; the bar's buttons stay put at the right.
       h.div
-        .class("pane-tablist flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none")
+        .class(
+          "pane-tablist -m-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1 scrollbar-none",
+        )
         .attr("role", "tablist")
         .attr("aria-label", "Tabs")
         .children(
@@ -640,7 +642,7 @@ const TabBar = (
               })
               .children(
                 h.button
-                  .class("flex min-w-0 cursor-pointer items-center gap-1")
+                  .class("flex h-full min-w-0 cursor-pointer items-center gap-2 pr-1")
                   .attr("type", "button")
                   .attr("role", "tab")
                   .attr("aria-selected", on ? "true" : "false")
@@ -663,14 +665,14 @@ const TabBar = (
                 !isView(tab) &&
                   h.button
                     .class(
-                      "pane-tab-close grid size-4 flex-none cursor-pointer place-items-center text-muted hover:text-accent",
+                      "pane-tab-close grid size-6 flex-none cursor-pointer place-items-center rounded-control text-muted hover:bg-hover hover:text-strong",
                       !on && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
                     )
                     .attr("type", "button")
                     .attr("aria-label", `Close ${label}`)
                     .attr("title", kid ? `Close ${label}: ends its terminal` : `Close ${label}`)
                     .on("click", AppMessage.ClosedPaneTab({ page, tab }))
-                    .children(Icon(h, "close")),
+                    .children(Icon(h, "close", { small: true })),
               )
           }),
         ),
