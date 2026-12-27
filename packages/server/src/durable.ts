@@ -165,7 +165,6 @@ export async function startDurable(options: {
       }),
     ),
   )
-  const began = Date.now()
   const runtime = ManagedRuntime.make(worker)
   await runtime.runPromise(Effect.void)
 
@@ -212,13 +211,7 @@ export async function startDurable(options: {
       await runtime.runPromise(Effect.flatMap(Durable.Client, (client) => client.cancel(id)))
     },
     wake: async (id) => {
-      const send = () =>
-        runtime.runPromise(Durable.send(id, Schema.Unknown, null, { topic: "wake" }))
-      await send()
-      // As throne starts, a run may be waiting before DBOS hears what is sent to it: told
-      // again a little later. One told twice only looks once more.
-      if (Date.now() - began < 60_000)
-        setTimeout(() => void send().catch(() => undefined), 5000).unref()
+      await runtime.runPromise(Durable.send(id, Schema.Unknown, null, { topic: "wake" }))
     },
   }
   return {

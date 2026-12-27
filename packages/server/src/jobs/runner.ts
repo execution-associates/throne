@@ -228,6 +228,15 @@ export class JobRunner implements JobWorkService {
     if (control === undefined) return
     for (const wake of this.waiting) wake()
     this.waiting.clear()
+    for (const run of this.unwoken) void control.wake(run).catch(() => undefined)
+    this.unwoken.clear()
+  }
+  /** Runs something came for before DBOS had started. */
+  private readonly unwoken = new Set<string>()
+  /** Has a run that waits look again: at once, or as soon as DBOS has started. */
+  async wake(run: string): Promise<void> {
+    if (this.controlled) await this.controlled.wake(run)
+    else this.unwoken.add(run)
   }
   /** Parts going, by their token's hash. */
   private readonly parts = new Map<string, Part>()
@@ -457,7 +466,7 @@ export class JobRunner implements JobWorkService {
       await this.deps.pipelines?.().cancel(runId, why)
       const ended = (await this.deps.store.run(runId))!
       await this.deps.ended?.(ended).catch(() => undefined)
-      if (ended.parent_id !== null) await this.control?.wake(ended.parent_id).catch(() => undefined)
+      if (ended.parent_id !== null) await this.wake(ended.parent_id).catch(() => undefined)
       return ended
     }
     // Marked before the kill: a part about to spawn looks again after it
@@ -475,7 +484,7 @@ export class JobRunner implements JobWorkService {
     if (ended.parent_id !== null) {
       const parent = await this.deps.store.run(ended.parent_id)
       if (parent && parent.ended_at === null) {
-        await this.control?.wake(ended.parent_id).catch(() => undefined)
+        await this.wake(ended.parent_id).catch(() => undefined)
       }
     }
     return ended
@@ -495,7 +504,7 @@ export class JobRunner implements JobWorkService {
     if (!run) throw new JobError(`no run ${runId}`, 404)
     if (run.ended_at !== null) throw new JobError(`run ${run.n} has ended`, 409)
     await this.deps.store.sendMail(runId, topic, value)
-    await this.control?.wake(runId)
+    await this.wake(runId)
   }
 
   /** Builds a revision's folder now (as it is saved), and keeps how that went. */
