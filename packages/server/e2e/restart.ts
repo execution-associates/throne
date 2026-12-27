@@ -149,7 +149,9 @@ export async function run(s: System) {
   await (await page.waitForSelector('button[aria-label^="Doomed fixture,"]'))!.click()
   await chooseMenu(page, 'button[aria-label="Actions for doomed"]', "Remove…")
   await page.waitForFunction(() => !document.querySelector(".menu-item"))
-  const yes = (await page.waitForSelector('xpath///dialog//button[normalize-space(.)="Remove"]'))!
+  const yes = (await page.waitForSelector(
+    'xpath///*[@role="dialog"]//button[normalize-space(.)="Remove"]',
+  ))!
   // The dialog is still being placed for its first frames: press once it takes it.
   await page.waitForFunction(
     (node) => {

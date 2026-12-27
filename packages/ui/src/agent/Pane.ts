@@ -1,6 +1,6 @@
-import { Html } from "@effect/ui/html"
+import { Html } from "effect/ui/html"
 import { ariaKeys, withKeyInBrackets } from "../domain/shortcuts.ts"
-import type { View } from "@effect/ui"
+import type { View } from "effect/ui"
 import type { Terminal } from "@throne/protocol"
 import {
   addressOf,

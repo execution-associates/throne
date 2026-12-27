@@ -2,8 +2,8 @@
 // (agents from before a shell stayed after it, or a resume that failed). Its
 // last screen, Resume (its own conversation, in a new terminal in its folder)
 // and a plain shell there. "Gone" is only for what was closed or never was.
-import { Mount } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import { Mount } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import type { Terminal } from "@throne/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { titleOf } from "../domain/fleet.ts"

@@ -1,13 +1,12 @@
 // The folded rail's menus: one icon for related things, whose menu of them
 // opens under the pointer (or on a press or Enter). Which one
 // is open is the App's one `tip` field, so a menu and a tooltip never both show.
-import type { Html } from "@effect/ui/html"
-import { Menu } from "@effect/ui-kit"
+import type { Html } from "effect/ui/html"
+import { Menu } from "effect/ui/kit"
 import { Icon, type IconName } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { buttonClass } from "../ui/Button.ts"
-import { Glass } from "../ui/Glass.ts"
 import { Mark, type MarkKind } from "../ui.ts"
 import { menuMargin } from "./Menu.ts"
 
@@ -79,8 +78,7 @@ export const StripMenu = (
               element: h.a
                 .key(item.id)
                 .class(
-                  "menu-item flex h-menu-item w-full items-center gap-3 px-4 text-13 no-underline cursor-pointer outline-none",
-                  "data-highlighted:bg-accent-tint data-highlighted:text-accent",
+                  "menu-item flex h-menu-item items-center gap-3 px-3 text-13 no-underline cursor-pointer outline-none",
                   item.here ? "bg-here text-strong" : "text-strong",
                 )
                 .attr("href", item.href)
@@ -94,7 +92,7 @@ export const StripMenu = (
               h.span.class("menu-item-label min-w-0 flex-1 truncate-1").children(item.label),
               item.count !== undefined &&
                 h.span
-                  .class("font-mono text-11 tabular", item.count.tone)
+                  .class("font-label text-11 tabular", item.count.tone)
                   .children(String(item.count.n)),
             ),
         )
@@ -133,7 +131,6 @@ export const StripMenu = (
             )
             .attr("aria-label", label)
             .children(
-              Glass(h),
               h.div.class("menu-scroll min-h-0 overflow-y-auto overscroll-contain py-1").children(
                 shown.flatMap((group, at) => [
                   group.heading !== undefined &&

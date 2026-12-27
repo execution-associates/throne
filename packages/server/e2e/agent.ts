@@ -638,14 +638,17 @@ export async function run(s: System) {
     for (const scheme of ["dark", "light"]) {
       await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }])
       await page.waitForFunction(
-        (one) => document.documentElement.style.colorScheme === one,
+        (one) => document.documentElement.style.colorScheme.includes(one),
         {},
         scheme,
       )
       await drawn(`Tide ${name}`)
       // The frame stays in throne's scheme: a page's own dark theme is not forced light.
       const framed = `${visible} iframe.page-frame`
-      assert.equal(await page.$eval(framed, (one) => getComputedStyle(one).colorScheme), scheme)
+      // A light theme says `only light`, so a browser that darkens pages leaves it be.
+      assert.ok(
+        (await page.$eval(framed, (one) => getComputedStyle(one).colorScheme)).includes(scheme),
+      )
       await s.until(async () => (await contrast()) > 128, `readable ${name} page in ${scheme}`)
     }
   }

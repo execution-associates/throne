@@ -1,7 +1,7 @@
 // Settings' sections down the side, and the two rows of Connections that only
 // count what is on their own pages.
-import { Command, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { listServers } from "../gateway/client.ts"
 import { href, SettingsSection, settingsRoute } from "../routes.ts"

@@ -1,7 +1,7 @@
 // What the App draws over any page of tasks: the bar of what can be done to
 // every picked task, and the small dialog a task's menu opens (a message
 // about it, or a due day to pick).
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { buttonClass } from "../ui/Button.ts"

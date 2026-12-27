@@ -1,11 +1,11 @@
 import { EdgeBack } from "../ui/EdgeBack.ts"
-import { PlayBackdrop } from "../ui/MovingBackdrop.ts"
+import { PaintField } from "../spindrift/Field.ts"
 import { LoadJobRuns } from "../jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "../plan/commands.ts"
-import { Component } from "@effect/ui"
+import { Component } from "effect/ui"
 import { AnswerPastes } from "./answerFiles.ts"
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { Parked } from "@throne/protocol"
@@ -98,7 +98,7 @@ const scene = () =>
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
     s.expectMount(EdgeBack())
-    s.expectMount(PlayBackdrop())
+    s.expectMount(PaintField({ fps: 12, grain: 0.45, pointer: false }))
     s.expectMount(pageMotion(nowRoute))
     return s
   })

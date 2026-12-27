@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import type { Changes as FolderChanges, Terminal } from "@throne/protocol"
 import { type DiffFile, parseDiff } from "../domain/diff.ts"
 import { endLabel, idOf, machineOf, parkable, projectOf, titleOf } from "../domain/fleet.ts"

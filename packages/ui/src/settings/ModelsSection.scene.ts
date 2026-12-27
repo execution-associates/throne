@@ -1,6 +1,6 @@
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import type { Provider } from "@throne/protocol"
-import { Locator } from "@effect/ui/testing"
+import { Locator } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { SettingsSectionEvents } from "./events.ts"

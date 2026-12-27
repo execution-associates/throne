@@ -1,5 +1,5 @@
 import { StoredPage } from "./docs/client.ts"
-import { UiSchema } from "@effect/ui"
+import { UiSchema } from "effect/ui"
 import {
   Bot,
   Changes,
@@ -571,9 +571,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedSchemeTheme: { scheme: Schema.Literals(["light", "dark"]), id: Schema.String },
   ChangedSystemDark: { dark: Schema.Boolean },
   ToggledWholeBackdrop: {},
-  ToggledGlass: {},
   ToggledBackdropMotion: {},
+  ToggledBackdropPointer: {},
   ToggledCodexUsage: {},
+  ToggledExaMark: {},
   PickedClaudeTheme: { choice: Schema.Literals(["follow", "launch"]) },
   /** How a chat's reply box sends: ⌘/Ctrl+Enter or Enter. */
   /** The shortcut whose new keys are awaited; null to stop. */
@@ -673,6 +674,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   CopiedTheme: { what: Schema.Literals(["schema", "theme"]), id: Schema.NullOr(Schema.String) },
   PickedThemeFile: { file: Schema.instanceOf(File) },
   LaterThemeFileRead: { text: Schema.String },
-  TexturesDrawn: { key: Schema.String, glow: Schema.String, grain: Schema.String },
+  TexturesDrawn: { key: Schema.String, grain: Schema.String },
 })
 export type AppMessage = typeof AppMessage.Type

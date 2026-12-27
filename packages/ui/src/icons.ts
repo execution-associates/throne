@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 
 type Drawn = readonly [tag: "path" | "circle" | "rect", attrs: Readonly<Record<string, string>>]
 

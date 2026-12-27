@@ -1,5 +1,5 @@
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { CloudflareMessage, CloudflarePanel, Run } from "./CloudflarePanel.ts"
@@ -147,7 +147,7 @@ describe("Settings › Connections › Cloudflare", () => {
       ).toExist()
       s.expect(HtmlLocator.role("button", { name: "Unshare Closed board (owner)" })).toBeDisabled()
       s.expect(Locator.text("Stop retries…")).toExist()
-      s.click(HtmlLocator.role("button", { name: "Forget it here" })).resolve(
+      s.click(Locator.text("Forget it here")).resolve(
         Run,
         CloudflareMessage.Loaded({ ...data, all: [] }),
       )

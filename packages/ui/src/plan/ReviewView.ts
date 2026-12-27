@@ -3,8 +3,8 @@
 // be acted on, the digits act on the row as Now's cards do, `a` cancels every
 // stale todo at once, and Mark reviewed says it was read through.
 import { Icon } from "../icons.ts"
-import { Command, Router, UiSchema, type View } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Command, Router, UiSchema, type View } from "effect/ui"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import { PlanSnapshot, Review, type RhythmView, type TaskView } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { AppRoute, href, planRoute, projectRoute } from "../routes.ts"
@@ -492,7 +492,7 @@ const Head = (
       ...keys.map((key, index) =>
         h.span
           .key(key)
-          .class("rounded-chip border border-line px-1 font-mono text-11 text-muted")
+          .class("rounded-chip border border-line px-1 font-label text-11 text-muted")
           .children(`${index + 1} ${key}`),
       ),
       extra,
@@ -515,7 +515,7 @@ const Delivered = (ctx: Ctx) => {
           Kicker(h, "Delivered"),
           h.span.class("text-13 text-ink").children(`${review.delivered.closed} tasks closed`),
           h.span
-            .class("plan-spark font-mono text-11 text-muted")
+            .class("plan-spark font-label text-11 text-muted")
             .attr("aria-hidden", "true")
             .children(sparkline(plan.closedWeeks)),
           h.span
@@ -603,7 +603,7 @@ const TaskList = (
               const key = `${section}:${task.id}`
               return h.li
                 .key(task.id)
-                .on("mouseleave", ReviewMessage.LeftRow({ key }))
+                .on("pointerleave", ReviewMessage.LeftRow({ key }))
                 .children(
                   h.div
                     .class(
@@ -761,7 +761,7 @@ const Updates = (ctx: Ctx) => {
               const project = plan.projects.find((one) => one.id === update.projectId)
               return h.li
                 .key(update.id)
-                .on("mouseleave", ReviewMessage.LeftRow({ key }))
+                .on("pointerleave", ReviewMessage.LeftRow({ key }))
                 .children(
                   h.a
                     .class(
@@ -807,7 +807,7 @@ const NextWeek = (ctx: Ctx) => {
               const key = `nextWeek:${one.kind}:${one.id}:${one.day}`
               return h.li
                 .key(key)
-                .on("mouseleave", ReviewMessage.LeftRow({ key }))
+                .on("pointerleave", ReviewMessage.LeftRow({ key }))
                 .children(
                   h.div
                     .class(
@@ -821,7 +821,7 @@ const NextWeek = (ctx: Ctx) => {
                         .class("plan-review-where truncate-1 text-12 text-muted")
                         .children(one.kind),
                       h.span
-                        .class("truncate-1 text-right font-mono text-11 text-muted")
+                        .class("truncate-1 text-right font-label text-11 text-muted")
                         .children(
                           daysBetween(plan.today, one.day) < 7
                             ? longDate(one.day)

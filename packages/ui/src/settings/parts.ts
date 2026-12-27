@@ -1,8 +1,8 @@
 // The pieces every Settings section draws the same way: a refusal, an empty
 // or waiting line, a status with its mark, an inline confirm and an
 // add-a-thing form.
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Mark, type MarkKind } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"

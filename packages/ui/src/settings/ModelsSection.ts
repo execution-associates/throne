@@ -1,5 +1,5 @@
-import { Command, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Provider } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { Failed as FailedRead, Skeleton } from "../ui/Loading.ts"

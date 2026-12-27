@@ -1,6 +1,6 @@
 import { inClaude } from "../embed/marker.ts"
-import { Command, Subscription, UiSchema, type View } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Command, Subscription, UiSchema, type View } from "effect/ui"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import { GatewayInput, GatewayView } from "@throne/protocol"
 import { Effect, Schema as S, Stream } from "effect"
 import { agoLong, ago } from "../domain/time.ts"
@@ -139,7 +139,7 @@ export const ServerDetails = Html.component({
                         "gw-entry flex w-full min-w-0 items-baseline gap-3 py-2 text-left text-12 cursor-pointer",
                       )
                       .attr("type", "button")
-                      .attr("aria-expanded", String(open))
+                      .attr("aria-expanded", open ? "true" : "false")
                       .on("click", D.ToggledEntry({ name: x.name }))
                       .children(
                         h.code.class("flex-none text-strong").children(x.name),

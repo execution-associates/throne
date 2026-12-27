@@ -1,8 +1,8 @@
 // One of the Library's pages at an address of its own, whether or not its agent is
 // still there: where a link to a page leads from outside throne. Inside
 // Claude it is the page too, written in place (embed/whole.ts).
-import { Command, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { PageView, type PageSaid } from "../agent/PageView.ts"
 import { AccessPageState, PostPageEvent } from "../commands.ts"

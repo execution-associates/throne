@@ -2,7 +2,7 @@
 // Bots and Agents) and names a group: the label face, 11px, tracked, muted,
 // so the rows under it carry the weight. A count sits beside it in the same
 // face.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 
 export const kickerClass = "font-label text-11 font-bold uppercase tracking-label text-muted"
 
@@ -12,7 +12,9 @@ export const Kicker = <M>(h: Html.H<M>, label: string, count?: number, hook?: st
     .children(
       h.span.class(kickerClass).children(label),
       count !== undefined
-        ? h.span.class("kicker-count font-mono text-11 tabular text-accent").children(String(count))
+        ? h.span
+            .class("kicker-count font-label text-11 tabular text-accent")
+            .children(String(count))
         : false,
     )
 
@@ -27,7 +29,7 @@ export const GroupName = <M>(h: Html.H<M>, name: string) => {
     .children(
       h.span.class("truncate-1 text-12 font-bold text-ink").children(project ?? name),
       rest.length > 0
-        ? h.span.class("truncate-1 font-mono text-11 text-muted").children(rest.join(" · "))
+        ? h.span.class("truncate-1 font-label text-11 text-muted").children(rest.join(" · "))
         : false,
     )
 }

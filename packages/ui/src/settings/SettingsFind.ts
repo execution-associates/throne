@@ -1,8 +1,8 @@
 // The search in Settings' header: every row and field by its words
 // (rows.ts), in a list under the box. Choosing one opens its row and marks the
 // field for a moment.
-import { Command, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { href, SettingsSection, settingsRoute } from "../routes.ts"
 import { cx } from "../ui/cx.ts"

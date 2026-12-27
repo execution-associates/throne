@@ -6,8 +6,8 @@
 // Delete bot…, Save & restart and Save, its fields a draft until saved.
 // Today's Talk, Instructions and avatar have nothing behind them here yet,
 // so they are not drawn.
-import { Command, Mount, UiSchema, type View } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Mount, UiSchema, type View } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Bot, BotSpec } from "@throne/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { request } from "../api.ts"

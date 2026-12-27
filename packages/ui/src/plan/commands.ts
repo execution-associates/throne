@@ -1,6 +1,6 @@
 // The app's Plan requests, as commands: the snapshot, what Now draws, and a
 // change to one task. Each answers with an AppMessage.
-import { Command } from "@effect/ui"
+import { Command } from "effect/ui"
 import { Effect, Schema } from "effect"
 import { AppMessage } from "../messages.ts"
 import {

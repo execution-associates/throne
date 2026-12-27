@@ -2,8 +2,8 @@
 // their tries, a step's answer or error, the whole log (polled while it
 // goes), its output and input, the runs it started; retry it from a step or
 // whole, cancel it, or hand a waiting waitFor its event.
-import { Command, Router, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Router, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { when } from "../domain/time.ts"
 import { AppRoute, href, JobTab, jobRoute, runRoute } from "../routes.ts"
@@ -323,7 +323,7 @@ export const RunPage = Html.component({
                             .children(`${one.tries.length} tries`),
                         kept && h.span.class("flex-none text-11 text-muted").children("kept"),
                         h.span
-                          .class("ml-auto flex-none font-mono text-11 tabular text-muted")
+                          .class("ml-auto flex-none font-label text-11 tabular text-muted")
                           .children(
                             last.status === "waiting" && last.wake_at !== null
                               ? `until ${when(now, last.wake_at)}`

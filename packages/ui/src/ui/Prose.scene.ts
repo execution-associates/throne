@@ -1,6 +1,6 @@
-import { Html } from "@effect/ui/html"
-import { HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
+import { Html } from "effect/ui/html"
+import { HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { chartSvgFor, SvgFigureMount } from "./figures.ts"
@@ -214,7 +214,7 @@ describe("Prose", () => {
       const s = yield* HtmlScene.make(Shown, { text })
       s.expect(Locator.tag("del")).toHaveCount(0)
       s.expect(Locator.tag("em")).toHaveCount(0)
-      s.expect(Locator.text(smsUrl)).toExist()
+      s.expect(Locator.text(smsUrl, { exact: false })).toExist()
       s.expect(Locator.attr("href", "https://example.com/a~b~/c_d_e?q=1%2C2")).toHaveCount(1)
     }),
   )

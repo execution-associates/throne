@@ -1,5 +1,5 @@
-import { Command, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema as S } from "effect"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"

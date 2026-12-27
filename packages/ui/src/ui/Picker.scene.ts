@@ -1,7 +1,7 @@
-import { HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
+import { HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
 import { describe, it } from "@effect/vitest"
-import { Combobox } from "@effect/ui-kit"
+import { Combobox } from "effect/ui/kit"
 import { Effect } from "effect"
 import { HoldFocusOnTrigger, Picker, PickerEvents } from "./Picker.ts"
 

@@ -8,13 +8,13 @@ import {
   withShortcut,
   type ShortcutId,
 } from "./domain/shortcuts.ts"
-import { Command, Component, Mount, Router, Subscription } from "@effect/ui"
+import { Command, Component, Mount, Router, Subscription } from "effect/ui"
 import { addFiles, AnswerPastes, dropFile, resolveFiles } from "./now/answerFiles.ts"
 import { ChatFont, chatSpec, chatVars, ownFace, TerminalFont, terminalSpec } from "./domain/text.ts"
 import { PaintChrome, screenId } from "./shell/chrome.ts"
 import { pageMotion } from "./shell/navigation.ts"
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
-import type { View } from "@effect/ui"
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
+import type { View } from "effect/ui"
 import {
   askGroupId,
   groupArrived,
@@ -132,7 +132,7 @@ import {
   CopyText,
 } from "./commands.ts"
 import { remembered } from "./storage.ts"
-import { PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
+import { FIELD_GRAIN, FIELD_SURFACE, PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
 import {
   agentById,
   botPin,
@@ -214,6 +214,10 @@ import {
   themeAgentTitle,
   themeKey,
   exportTheme,
+  FIELD,
+  FIELD_SOAK,
+  FIELD_WASH,
+  fieldDim,
   fixContrast,
   paletteFrom,
   parseTheme,
@@ -370,6 +374,7 @@ import { arrivalOf, freshAsks, Toasts, toastFor } from "./shell/toasts.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
 import { EdgeBack } from "./ui/EdgeBack.ts"
 import { Modal } from "./ui/Modal.ts"
+import { Field } from "./spindrift/Field.ts"
 import { MovingBackdrop } from "./ui/MovingBackdrop.ts"
 import { Loading } from "./ui/Loading.ts"
 import { Button, buttonClass, ButtonLink } from "./ui/Button.ts"
@@ -467,15 +472,7 @@ export const readsEvery = "15 seconds"
 /** What the texture images are drawn for: a change in any of it draws them again. */
 const textureKey = (model: AppModel): string => {
   const theme = activeTheme(model)
-  return JSON.stringify([
-    theme.id,
-    theme.scheme,
-    theme.ansi.blue,
-    theme.ansi.magenta,
-    theme.ansi.yellow,
-    theme.ui.panelBg,
-    prefsOf(model, theme).texture,
-  ])
+  return JSON.stringify([theme.id, theme.scheme, prefsOf(model, theme).texture])
 }
 
 /** The command that draws the texture for the model, when what is on screen is not already it. */
@@ -487,9 +484,6 @@ const retexture = (model: AppModel) => {
   if (k === 0) return null
   return RenderTexture.make({
     key,
-    a: theme.ansi.blue,
-    b: theme.ansi.magenta,
-    c: theme.ansi.yellow,
     light: theme.scheme === "light",
     k,
   })
@@ -1264,7 +1258,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   customThemes: [],
   themesDir: "~/.config/throne/themes",
   themeProblems: [],
-  fx: { key: "", glow: "", grain: "" },
+  fx: { key: "", grain: "" },
   themeCard: "execution-associates",
   editingTheme: null,
   themeEditorTab: "interface",
@@ -5068,10 +5062,15 @@ export const App = Html.component({
           ...model,
           appearance: { ...model.appearance, motion: model.appearance.motion === false },
         })
-      case "ToggledGlass":
+      case "ToggledBackdropPointer":
         return restyle({
           ...model,
-          appearance: { ...model.appearance, glass: model.appearance.glass === false },
+          appearance: { ...model.appearance, pointer: model.appearance.pointer !== true },
+        })
+      case "ToggledExaMark":
+        return restyle({
+          ...model,
+          appearance: { ...model.appearance, exaMark: model.appearance.exaMark === false },
         })
       case "ToggledCodexUsage": {
         const { codexUsage: was, ...rest } = model.appearance
@@ -5256,7 +5255,7 @@ export const App = Html.component({
           const { wallpapersFrom: _was, ...rest } = theme
           const from = builtInThemes.find((one) => one.id === message.from)
           return message.from === "none" || !from
-            ? { ...rest, wallpapers: [], backdrop: "none" }
+            ? { ...rest, wallpapers: [], backdrop: FIELD }
             : {
                 ...rest,
                 wallpapersFrom: message.from,
@@ -5347,7 +5346,8 @@ export const App = Html.component({
           ...paletteFrom(from.scheme, from.ui.accent),
           fonts: { ...throneThemeFonts },
           texture: "subtle",
-          backdrop: "none",
+          // What its file reads back as (parseTheme): the backdrop is not kept in it.
+          backdrop: FIELD,
           dim: 0.7,
           wallpapers: [],
           builtIn: false,
@@ -5481,13 +5481,13 @@ export const App = Html.component({
       case "TexturesDrawn": {
         // Older images are let go; a draw that was overtaken is dropped.
         if (message.key !== textureKey(model)) {
-          for (const url of [message.glow, message.grain]) if (url) URL.revokeObjectURL(url)
+          if (message.grain) URL.revokeObjectURL(message.grain)
           return model
         }
-        for (const url of [model.fx.glow, model.fx.grain]) if (url) URL.revokeObjectURL(url)
+        if (model.fx.grain) URL.revokeObjectURL(model.fx.grain)
         return $.set({
           ...model,
-          fx: { key: message.key, glow: message.glow, grain: message.grain },
+          fx: { key: message.key, grain: message.grain },
         })
       }
       // A card's click puts that theme in use for its scheme. A mode fixed to the
@@ -6120,9 +6120,11 @@ export const App = Html.component({
       prefs.backdrop === "none"
         ? undefined
         : theme.wallpapers.find((one) => one.id === prefs.backdrop)
-    // The backdrop across the whole window: plates see-through, the scrim raised as text needs.
-    const whole = wallpaper !== undefined && model.appearance.whole !== false
-    const dim = whole ? wholeDim(theme, prefs.dim) : prefs.dim
+    // Beside a conversation in Claude there is no field.
+    const field = prefs.backdrop === FIELD && !inClaude()
+    // The backdrop across the whole window: work areas see-through, the scrim raised as text needs.
+    const whole = (wallpaper !== undefined || field) && model.appearance.whole !== false
+    const dim = field ? fieldDim(theme, prefs.dim) : whole ? wholeDim(theme, prefs.dim) : prefs.dim
     const scrim = `color-mix(in srgb, ${theme.ui.panelBg} ${Math.round(dim * 100)}%, transparent)`
     const opened = model.notice?.open
     const openTerminal = opened
@@ -6138,8 +6140,8 @@ export const App = Html.component({
       .attr("data-theme", theme.id)
       .attr("data-scheme", theme.scheme)
       .attr("data-fx", prefs.texture === "off" || model.fx.grain === "" ? undefined : prefs.texture)
-      .attr("data-backdrop", wallpaper ? (whole ? "whole" : "on") : undefined)
-      .attr("data-glass", model.appearance.glass === false || inClaude() ? undefined : "")
+      .attr("data-backdrop", wallpaper || field ? (whole ? "whole" : "on") : undefined)
+      .attr("data-field", field && whole ? "" : undefined)
       .style({
         ...themeVars(theme),
         // Inside Claude the chat keeps the person's sizes, in Claude's face.
@@ -6147,10 +6149,11 @@ export const App = Html.component({
           inClaude() ? ownFace(model.appearance.text) : model.appearance.text,
           theme.fonts.sans,
         ),
-        colorScheme: theme.scheme,
+        colorScheme: theme.scheme === "light" ? "only light" : theme.scheme,
         "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
-        "--fx-glow": model.fx.glow ? `url("${model.fx.glow}")` : "none",
-        "--plate-a": `${Math.round((whole ? (prefs.surface ?? SURFACE) : PLATE) * 100)}%`,
+        "--plate-a": `${Math.round((whole ? (prefs.surface ?? (field ? FIELD_SURFACE[theme.scheme] : SURFACE)) : PLATE) * 100)}%`,
+        "--wash-a": `${FIELD_WASH * 100}%`,
+        "--soak-a": `${FIELD_SOAK * 100}%`,
         "--fx-k": String(STRENGTH[prefs.texture] * (theme.scheme === "light" ? 0.6 : 1)),
         backgroundImage: wallpaper
           ? `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")`
@@ -6162,6 +6165,12 @@ export const App = Html.component({
           // Beside a conversation in Claude the picture stays still.
           !inClaude() &&
           MovingBackdrop(h, wallpaper.video, scrim),
+        field &&
+          Field(h, scrim, {
+            fps: model.appearance.motion === false ? 0 : 12,
+            grain: FIELD_GRAIN[prefs.texture],
+            pointer: model.appearance.pointer === true,
+          }),
         // The page root and the browser's bar in this theme (the iOS status bar's strip).
         h.span
           .class("hidden")

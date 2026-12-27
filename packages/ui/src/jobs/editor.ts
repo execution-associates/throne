@@ -6,8 +6,8 @@
 // `code` back in the editor when it changes (the job loaded again, a save's
 // answer); between epochs the editor is the source of the text. Its language
 // and label are read once: an editor for another file is another mount.
-import { Mount } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Mount } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 
 const edited = "code-edit"

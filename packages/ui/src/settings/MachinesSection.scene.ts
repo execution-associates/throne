@@ -1,5 +1,5 @@
 import type { Machine } from "@throne/protocol"
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { SettingsSectionEvents } from "./events.ts"

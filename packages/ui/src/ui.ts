@@ -1,8 +1,8 @@
 // Small view functions every screen shares. Pure: they take `h` and data
 // and return builders, so any component's view can use them.
 import { ariaKeys, keyLabel } from "./domain/shortcuts.ts"
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import type { Attention, BotState } from "./domain/fleet.ts"
 import { AppMessage } from "./messages.ts"
 import { Icon } from "./icons.ts"

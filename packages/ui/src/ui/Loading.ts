@@ -5,10 +5,11 @@
 // app.css), so an answer that comes at once never flashes it. An empty state
 // is drawn only once the read has answered; a failure keeps its own line and
 // Retry (`Failed`). A button waiting on its answer is `Button({ pending })`.
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Button } from "./Button.ts"
 import { cx } from "./cx.ts"
+import { Adrift } from "../spindrift/Adrift.ts"
 import { Spinner } from "./Spinner.ts"
 
 export { Spinner }
@@ -20,20 +21,23 @@ export interface LoadingOptions {
   readonly center?: boolean
 }
 
-/** A spinner and what is being read, as one live status line. */
+/**
+ * A spinner and what is being read, as one live status line; centred, for a
+ * whole page or a dialog, grains adrift over it.
+ */
 export const Loading = <M>(h: Html.H<M>, text: string, options: LoadingOptions = {}) => {
   const line = h.p
     .class(
       cx(
         "loading loading-reveal flex items-center gap-2 text-13 text-muted",
-        options.center && "justify-center py-6",
+        options.center && "flex-col justify-center py-6",
         options.hook,
       ),
     )
     .attr("role", "status")
     .attr("aria-busy", "true")
     .attr("aria-live", "polite")
-    .children(Spinner(h), text)
+    .children(options.center ? Adrift(h) : Spinner(h), text)
   return options.key ? line.key(options.key) : line
 }
 

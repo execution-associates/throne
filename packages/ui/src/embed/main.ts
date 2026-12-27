@@ -2,11 +2,10 @@
 // (main.ts), over the connector instead of a connection of its own.
 import "@xterm/xterm/css/xterm.css"
 import "../app.css"
-import { Router } from "@effect/ui"
-import { BrowserHost, BrowserRouter } from "@effect/ui/html"
+import { Router } from "effect/ui"
+import { BrowserHost, BrowserRouter } from "effect/ui/html"
 import { Effect, Layer } from "effect"
 import { App } from "../App.ts"
-import { followGlass } from "../glass/follow.ts"
 import { AppRoute } from "../routes.ts"
 import { followKeyboard } from "../ui/keyboard.ts"
 import { longPressMenus } from "../ui/longPress.ts"
@@ -126,7 +125,6 @@ const start = async () => {
   focusUnderOutsidePress()
   followKeyboard()
   longPressMenus()
-  followGlass()
   Layer.launch(Main).pipe(Effect.runFork)
   idle = ""
   reportPlace()

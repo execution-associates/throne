@@ -1,7 +1,7 @@
 // The next meeting on Now: a line in its bar (a phone's app bar, the desktop's
 // sentence row) saying when and what, which opens its details: the link to
 // join it, where, and what the invitation says.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import type { Meeting } from "@throne/protocol"
 import {
   isSoon,
@@ -120,7 +120,7 @@ export const MeetingDetails = (h: Html.H<AppMessage>, model: AppModel) => {
                 .attr("target", "_blank")
                 .attr("rel", "noopener noreferrer"),
               h.p
-                .class("meeting-link break-all font-mono text-11 text-muted")
+                .class("meeting-link break-all font-label text-11 text-muted")
                 .children(meeting.link),
             ),
           place !== null &&

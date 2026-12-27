@@ -1,7 +1,7 @@
 // A done agent's page (parked, in the code): its conversation, read from the
 // session throne kept when it was marked done, without starting it again. Writing to it resumes it with the
 // message as its first turn; Resume brings it back as it was.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import type { Parked, Terminal } from "@throne/protocol"
 import { ago } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
