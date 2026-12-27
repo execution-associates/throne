@@ -370,7 +370,8 @@ export function importNames(code: string): ReadonlyArray<string> {
     if (/^(\.|\/|node:|bun(:|$))/.test(spec)) continue
     const parts = spec.split("/")
     const name = spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!
-    if (!sdkNames.includes(name)) names.add(name)
+    // Throne's own, and Effect, which it gives every job at one version.
+    if (!sdkNames.includes(name) && name !== "effect") names.add(name)
   }
   return [...names]
 }

@@ -203,6 +203,11 @@ export function jobActions(deps: {
         await store.discard(current.id, revision)
         return { error: build.error ?? "it did not build" }
       }
+      const breaks = await pipelines?.breaks(current, build.contract)
+      if (breaks !== undefined) {
+        await store.discard(current.id, revision)
+        return { error: breaks }
+      }
       const graph = spec.pipeline && build.graph ? build.graph : undefined
       if (graph && pipelines) {
         const placed = await pipelines.place(current, graph)

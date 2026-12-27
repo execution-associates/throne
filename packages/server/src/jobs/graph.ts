@@ -2,9 +2,9 @@
 // graph itself is what the pipeline's main.ts wires (sdk/jobs.ts, `pipeline`).
 import { badDecision, type Decision } from "../decisions/rules.ts"
 import { badCondition } from "../push/match.ts"
-import type { Graph, GraphEdge, GraphNode } from "./sdk/jobs.ts"
+import type { Contract, Graph, GraphEdge, GraphNode } from "./sdk/jobs.ts"
 
-export type { Graph, GraphEdge, GraphNode }
+export type { Contract, Graph, GraphEdge, GraphNode }
 
 /** What only sends: nothing comes out of it. */
 export const isEnd = (node: GraphNode): boolean =>
@@ -99,3 +99,20 @@ export function badGraph(graph: Graph): string | undefined {
   if (by.has("output") && !by.has("input")) return "an output answers an input: there is none"
   return undefined
 }
+
+/** JSON with its keys in one order, so that the same is the same text. */
+const plainly = (value: unknown): string =>
+  JSON.stringify(value, (_, one: unknown) =>
+    typeof one === "object" && one !== null && !Array.isArray(one)
+      ? Object.fromEntries(Object.entries(one).toSorted(([a], [b]) => (a < b ? -1 : 1)))
+      : one,
+  ) ?? "undefined"
+
+/** Which side of a contract is not the same in both, or undefined. */
+export const differing = (
+  one: Contract,
+  other: Contract,
+): "input" | "output" | "emits" | undefined =>
+  (["input", "output", "emits"] as const).find(
+    (side) => plainly(one[side]) !== plainly(other[side]),
+  )

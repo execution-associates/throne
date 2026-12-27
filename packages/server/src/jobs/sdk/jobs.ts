@@ -335,7 +335,15 @@ export interface GraphEdge {
   readonly expect?: { readonly within_seconds?: number; readonly every_seconds?: number }
 }
 /** What a pipeline is: what throne moves items along, and what it draws. */
+/** What a part takes and gives, as JSON Schema: what throne holds a pipeline and its parts to. */
+export interface Contract {
+  readonly input?: unknown
+  readonly output?: unknown
+  readonly emits?: unknown
+}
 export interface Graph {
+  /** By the job's name, as this pipeline has them. */
+  readonly contracts?: Readonly<Record<string, Contract>>
   readonly nodes: ReadonlyArray<GraphNode>
   readonly edges: ReadonlyArray<GraphEdge>
 }
@@ -572,6 +580,26 @@ function graphOf(wire: (parts: PipelineParts) => void): Graph {
   return { nodes: [...nodes.values()], edges }
 }
 
+/** What throne's starter file calls: read as it is saved, run after. */
+export async function __main(
+  definition: { graph?: unknown; contract?: () => Contract; run?: unknown } | undefined,
+  kind: "script" | "service" | "pipeline",
+): Promise<void> {
+  if (kind === "pipeline") return __graph(definition as PipelineDefinition | undefined)
+  const file = process.env.THRONE_GRAPH_FILE
+  if (file !== undefined) {
+    if (typeof definition?.contract !== "function")
+      throw new Error(
+        `a ${kind}'s main.ts has \`export default ${kind === "script" ? "Script" : "Service"}...\``,
+      )
+    await Bun.write(file, JSON.stringify(definition.contract()))
+    // What it opened as it was loaded does not keep it.
+    process.exit(0)
+  }
+  if (kind === "service") await __serve(definition as ServiceDefinition)
+  else await __start(definition as JobDefinition)
+}
+
 /** What throne runs as a pipeline is saved: its graph, twice, written to the file named. */
 export async function __graph(definition: PipelineDefinition | undefined): Promise<void> {
   if (typeof definition?.graph !== "function")
@@ -683,6 +711,9 @@ interface Place {
 }
 const place = new AsyncLocalStorage<Place>()
 const start: Place = { id: "", near: "", nested: false, made: new Map() }
+/** For throne's library alone (index.ts): where a fiber is, which the async context does not follow. */
+export const __place = { store: place, start }
+export type __Place = Place
 const idOf = (...parts: ReadonlyArray<string | number>) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("base64url").slice(0, 16)
 
@@ -1009,7 +1040,9 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
               : error instanceof Error
                 ? (error.stack ?? error.message)
                 : String(error)
-          const last = attempt - begun.attempt + 1 >= most
+          // What the script says will not change is not tried again.
+          const last =
+            attempt - begun.attempt + 1 >= most || (error as { final?: unknown }).final === true
           const end = () =>
             call("step/end", { ...made, attempt, ok: false, error: message, final: last })
           if (last) {

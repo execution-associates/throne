@@ -28,6 +28,8 @@ import {
   isClock,
   isJob,
   isOutside,
+  type Contract,
+  differing,
 } from "./graph.ts"
 import type { EventConfig, ScheduleConfig } from "./spec.ts"
 import { kindOf } from "./spec.ts"
@@ -234,6 +236,7 @@ export class Pipelines {
             422,
           )
         if (node.kind === "pipeline") await this.nests(job, found)
+        await this.keeps(found, node.name, graph.contracts?.[node.name])
         nodes.push({ ...node, ref: found.id })
       } else if (node.kind === "webhook") {
         const source = await this.deps.push.source(node.name)
@@ -260,7 +263,39 @@ export class Pipelines {
         nodes.push({ ...node, ref: found.id })
       } else nodes.push(node)
     }
-    return { nodes, edges: graph.edges }
+    return {
+      nodes,
+      edges: graph.edges,
+      ...(graph.contracts === undefined ? {} : { contracts: graph.contracts }),
+    }
+  }
+
+  /** Refuses a part this pipeline has another way than the job itself says it is. */
+  private async keeps(part: Job, name: string, has: Contract | undefined): Promise<void> {
+    if (has === undefined) return
+    const own = (await this.deps.jobs.buildOf(part.id, part.revision))?.contract
+    const differs = own === undefined ? "a contract" : differing(has, own)
+    if (differs === undefined) return
+    throw new JobError(
+      own === undefined
+        ? `${name} has no contract yet: save it first`
+        : `${name} ${differs} is another here than in the job itself: take its definition from one file`,
+      422,
+    )
+  }
+
+  /** Why a job's new revision would break a pipeline it is in: undefined when it would not. */
+  async breaks(job: Pick<Job, "id">, next: Contract | undefined): Promise<string | undefined> {
+    if (next === undefined) return undefined
+    for (const row of await this.using(job.id)) {
+      // By the name it was wired by: it may have another since.
+      const name = row.graph.nodes.find((one) => one.ref === job.id)?.name ?? ""
+      const has = row.graph.contracts?.[name]
+      const differs = has === undefined ? undefined : differing(has, next)
+      if (differs !== undefined)
+        return `${row.name} has ${name} as a part, and its ${differs} would no longer be what is wired there`
+    }
+    return undefined
   }
 
   /** Refuses a pipeline inside one that is inside it. */

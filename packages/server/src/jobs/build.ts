@@ -18,13 +18,24 @@ import { isBuiltin } from "node:module"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import sdkModule from "./sdk/jobs.ts" with { type: "text" }
+import effectPackage from "effect/package.json" with { type: "json" }
+import bunTypes from "@types/bun/package.json" with { type: "json" }
+import rootPackage from "../../../../package.json" with { type: "json" }
+import libraryModule from "./sdk/index.ts" with { type: "text" }
 import { filesOf, importNames, type JobSpec } from "./spec.ts"
 import { badGraph } from "./graph.ts"
-import type { Graph } from "./sdk/jobs.ts"
+import type { Contract, Graph } from "./sdk/jobs.ts"
 import { builtMark, sdkFolder, sdkNames, sdkPackage, starterFile } from "./former-name.ts"
 
 /** Bun imports the SDK's source as its text (with { type: "text" }). */
 const sdkSource = sdkModule as unknown as string
+const librarySource = libraryModule as unknown as string
+/** What a job is built with: one Effect for every job, and what checks its types as it is saved. */
+const tools = {
+  effect: effectPackage.version,
+  "@types/bun": bunTypes.version,
+  typescript: rootPackage.devDependencies.typescript,
+}
 
 export interface Build {
   readonly ok: boolean
@@ -36,6 +47,8 @@ export interface Build {
   readonly resolved?: Readonly<Record<string, string>>
   /** A pipeline's: what its main.ts wires (graph.ts). */
   readonly graph?: Graph
+  /** A script's or a service's: what it takes and gives. */
+  readonly contract?: Contract
 }
 
 /** Bun, to run a script or install its packages: throne's own binary as bun when compiled. */
@@ -93,10 +106,14 @@ export function refreshSdk(dir: string): void {
 }
 
 /**
- * A pipeline's graph: its main.ts run once, which only wires. It gets no
- * secret and no token, and nothing of throne's to call.
+ * What a main.ts says of itself: a pipeline's graph, or the contract of a script
+ * or a service. It is only loaded, its run never begun, and gets no secret, no
+ * token and nothing of throne's to call.
  */
-async function graphOf(dir: string): Promise<{ graph: Graph } | { error: string }> {
+async function readOf(
+  dir: string,
+  pipeline: boolean,
+): Promise<{ graph: Graph } | { contract: Contract } | { error: string }> {
   const runner = bun()
   const file = join(dir, ".graph.json")
   const proc = Bun.spawn([...runner.command, starterFile], {
@@ -112,10 +129,30 @@ async function graphOf(dir: string): Promise<{ graph: Graph } | { error: string 
     },
   })
   const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
-  if (code !== 0) return { error: `its wiring: ${err.trim().slice(-4000) || `exited ${code}`}` }
-  const graph = JSON.parse(readFileSync(file, "utf8")) as Graph
+  const what = pipeline ? "its wiring" : "its contract"
+  if (code !== 0) return { error: `${what}: ${err.trim().slice(-4000) || `exited ${code}`}` }
+  const read = JSON.parse(readFileSync(file, "utf8")) as Graph & Contract
+  if (!pipeline) return { contract: read }
+  const graph: Graph = read
   const bad = badGraph(graph)
   return bad === undefined ? { graph } : { error: `its wiring: ${bad}` }
+}
+
+/** What its types say is wrong, file and line first; undefined when nothing is. */
+async function mistyped(dir: string, timeoutMs: number): Promise<string | undefined> {
+  const proc = Bun.spawn([join(dir, "node_modules", ".bin", "tsc"), "--noEmit", "-p", "."], {
+    cwd: dir,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: timeoutMs,
+    env: { HOME: homedir(), PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}` },
+  })
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ])
+  return code === 0 ? undefined : (out + err).trim().slice(0, 6000) || `tsc exited ${code}`
 }
 
 /** What its files import that is not there, by bundling them without running anything. */
@@ -155,22 +192,20 @@ export async function buildRevision(
     writeFileSync(join(dir, path), text)
   }
   writeFileSync(join(dir, sdkFolder, "jobs.ts"), sdkSource)
+  writeFileSync(join(dir, sdkFolder, "index.ts"), librarySource)
   writeFileSync(
     join(dir, sdkFolder, "package.json"),
     JSON.stringify({
       name: sdkPackage,
       private: true,
       type: "module",
-      exports: { "./jobs": "./jobs.ts" },
+      exports: { ".": "./index.ts", "./jobs": "./jobs.ts" },
     }),
   )
+  // One file for all three: throne only reads what main.ts says as it is saved, and runs it after.
   writeFileSync(
     join(dir, starterFile),
-    spec.pipeline
-      ? `import definition from "./main.ts"\nimport { __graph } from "${sdkPackage}/jobs"\nawait __graph(definition)\n`
-      : spec.service
-        ? `import * as main from "./main.ts"\nimport { __serve } from "${sdkPackage}/jobs"\nawait __serve(main.default)\n`
-        : `import definition from "./main.ts"\nimport { __start } from "${sdkPackage}/jobs"\nawait __start(definition)\n`,
+    `import definition from "./main.ts"\nimport { __main } from "${sdkPackage}/jobs"\nawait __main(definition, ${JSON.stringify(spec.pipeline ? "pipeline" : spec.service ? "service" : "script")})\n`,
   )
   const dependencies = dependenciesOf(spec, lock)
   writeFileSync(
@@ -180,7 +215,7 @@ export async function buildRevision(
         name: `${sdkPackage}-job`,
         private: true,
         type: "module",
-        dependencies: { ...dependencies, [sdkPackage]: `file:./${sdkFolder}` },
+        dependencies: { ...dependencies, ...tools, [sdkPackage]: `file:./${sdkFolder}` },
       },
       null,
       2,
@@ -194,7 +229,11 @@ export async function buildRevision(
         module: "preserve",
         moduleResolution: "bundler",
         strict: true,
+        noEmit: true,
+        allowImportingTsExtensions: true,
+        noUncheckedIndexedAccess: true,
         skipLibCheck: true,
+        types: ["bun"],
       },
     }),
   )
@@ -242,6 +281,8 @@ export async function buildRevision(
   if (lock === undefined) {
     const missing = await unresolved(dir, timeoutMs)
     if (missing !== undefined) return { ok: false, at, error: missing }
+    const wrongly = await mistyped(dir, timeoutMs)
+    if (wrongly !== undefined) return { ok: false, at, error: `its types: ${wrongly}` }
   }
   const written = existsSync(join(dir, "bun.lock"))
     ? readFileSync(join(dir, "bun.lock"), "utf8")
@@ -253,8 +294,8 @@ export async function buildRevision(
       resolved[name] = String(meta.version)
     } catch {}
   }
-  const wired = spec.pipeline ? await graphOf(dir) : undefined
-  if (wired && "error" in wired) return { ok: false, at, error: wired.error }
+  const wired = await readOf(dir, spec.pipeline === true)
+  if ("error" in wired) return { ok: false, at, error: wired.error }
   writeFileSync(join(dir, builtMark), written)
   return { ok: true, at, lock: written, resolved, ...wired }
 }
