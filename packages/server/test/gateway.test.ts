@@ -1734,7 +1734,9 @@ test("a sign-in begun just after its server changed is not taken for one from be
   // The change's clearing of earlier sign-ins takes its time.
   const run = registry.db.run.bind(registry.db)
   registry.db.run = async (sql, ...args) => {
-    if (sql.startsWith("DELETE FROM secrets WHERE name LIKE")) await Bun.sleep(300)
+    registry.db.run = run
+    expect(sql).toStartWith("DELETE FROM secrets WHERE name LIKE")
+    await Bun.sleep(1500)
     return run(sql, ...args)
   }
   gateway.credentials.invalidate(s.id)
