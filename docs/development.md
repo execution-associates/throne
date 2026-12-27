@@ -336,6 +336,17 @@ granted to each caller.
     (`packages/server/src/worktrees.ts`): a scratch folder that links to a
     worktree of each, on a branch of the agent's name. The label
     `throne.worktrees` holds them, so they are removed and restored with it.
+    The form shows the prompt and one line saying what Create will do; every
+    setting is under Advanced. As typing pauses, `read_prompt`
+    (`packages/server/src/decisions/prompt.ts`) asks the default decision model
+    what the prompt says of them: the thinking effort, a plan first, archiving
+    when done, no worktree, and of several repositories the one most of the
+    work is in, which it then works in with a worktree of the rest beside it.
+    With no decision model, or no answer from it, the endpoint that names agents
+    is asked. Settings › Agents › Naming switches each on or off
+    (`readWithDecision`, `readWithEndpoint`), and Advanced does for one launch. Neither is needed: a setting nobody reads stays as it is, and a
+    Create pressed before the answer waits three seconds at most
+    (`StopHolding`). What is set by hand is never changed (`heard`).
     A model named settles the harness, since each harness's models are its own,
     and the list then holds only that harness's. One the prompt opens with runs
     the agent; the others are helpers. A repository's name typed and not picked

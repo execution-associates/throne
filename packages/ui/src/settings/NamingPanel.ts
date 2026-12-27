@@ -25,6 +25,7 @@ export const NamingPanelMessage = UiSchema.TaggedEnum({
   SucceededListModels: { models: Schema.Array(Schema.String) },
   FailedListModels: { reason: Schema.String },
   ToggledNaming: {},
+  ToggledReader: { which: Schema.Literals(["readWithDecision", "readWithEndpoint"]) },
   SucceededSaveNaming: { naming: NamingSettings },
   FailedSaveNaming: { reason: Schema.String, absent: Schema.Boolean },
   ClickedTestNaming: {},
@@ -227,6 +228,14 @@ export const NamingPanel = Html.component({
         SaveNaming.make({ naming: next }),
       )
     },
+    ToggledReader: ($, { which }) => {
+      const naming = $.model.naming
+      if (naming === null) return $.model
+      const next = { ...naming, [which]: !naming[which] }
+      return $.evolve({ naming: next, error: null, saves: (n) => n + 1 }).run(
+        SaveNaming.make({ naming: next }),
+      )
+    },
     // While later saves are on their way, the screen keeps what the person made.
     SucceededSaveNaming: ($, { naming }) =>
       $.model.saves > 1
@@ -404,6 +413,23 @@ export const NamingPanel = Html.component({
                       ),
                   ],
             ),
+        ),
+        FormRow(
+          h,
+          { label: "Read prompts" },
+          Switch(h, {
+            on: naming.readWithDecision,
+            label: "With the default decision model",
+            message: M.ToggledReader({ which: "readWithDecision" }),
+          }),
+          Switch(h, {
+            on: naming.readWithEndpoint,
+            label: "With the model above",
+            message: M.ToggledReader({ which: "readWithEndpoint" }),
+          }),
+          hint(
+            "Sets a new agent's thinking effort, plan mode and repository from what its prompt says. With both on, the decision model (Settings › Models) is asked first and the model above when it does not answer. An agent can always be started without either.",
+          ),
         ),
         ServerPanel(h, {
           props: { parts: ["naming"] },

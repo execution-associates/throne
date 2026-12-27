@@ -624,6 +624,9 @@ export const NamingSettings = Schema.Struct({
   fallback: Schema.Literals(["claude", "none"]),
   agents: Schema.Boolean,
   terminals: Schema.Boolean,
+  /** Who reads a new agent's prompt for its settings (read_prompt): the default decision model, then the endpoint. */
+  readWithDecision: Schema.optionalKey(Schema.Boolean),
+  readWithEndpoint: Schema.optionalKey(Schema.Boolean),
 })
 export type NamingSettings = typeof NamingSettings.Type
 

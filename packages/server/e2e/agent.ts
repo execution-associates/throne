@@ -973,7 +973,12 @@ async function repositories(s: System) {
   )
   assert.deepEqual(boxes[1], boxes[0])
   // Two repositories: it works in a new folder that links to its own worktree of each.
-  await page.waitForSelector(".creator-places")
+  // No decision model or naming endpoint is set up here, and Create needs neither.
+  await page.waitForFunction(() =>
+    document
+      .querySelector<HTMLElement>(".creator-summary")
+      ?.innerText.includes("a new folder, with a worktree each of old/lib and app"),
+  )
   await page.click('form[aria-label="New agent"] button[type="submit"]:not([disabled])')
   await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
   const address = new URL(page.url()).pathname.split("/")[2]!
@@ -993,4 +998,18 @@ async function repositories(s: System) {
   // Both go with the agent, holding nothing.
   await s.tool("delete_agent", { agent: address })
   assert.deepEqual([await made("app"), await made("lib"), await readdir(folder)], [[], [], []])
+  // In one of them instead: its own worktree is the folder it works in, the other's is beside it.
+  const home = await s.tool<{ address: string; checkout: string; worktrees: Array<string> }>(
+    "create_agent",
+    {
+      project: `${s.home}/projects/app`,
+      repos: [{ project: `${s.home}/projects/old/lib` }],
+      prompt: "Port the retry",
+    },
+  )
+  assert.equal(home.checkout, `${s.home}/checkouts/app/${(await made("app"))[0]}`)
+  assert.deepEqual(home.worktrees, [`${s.home}/checkouts/lib/${(await made("app"))[0]}`])
+  assert.ok(!(await readdir(home.checkout)).includes("lib"))
+  await s.tool("delete_agent", { agent: home.address })
+  assert.deepEqual([await made("app"), await made("lib")], [[], []])
 }

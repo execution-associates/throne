@@ -53,7 +53,7 @@ const Source = Schema.Union([OmpSource, ClaudeSource, AnySource])
 type Source = typeof Source.Type
 
 export type Harness = "claude" | "omp" | "claude-sdk"
-const harnessName: Readonly<Record<Harness, string>> = {
+export const harnessName: Readonly<Record<Harness, string>> = {
   claude: "Claude Code",
   omp: "Oh My Pi",
   "claude-sdk": "Claude (API credits)",

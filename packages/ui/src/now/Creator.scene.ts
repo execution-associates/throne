@@ -3,7 +3,7 @@ import { HtmlCommand } from "effect/ui/html"
 import { Dialog } from "effect/ui/kit"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Picker as PickerField, PickerEvents } from "../ui/Picker.ts"
 import {
@@ -16,12 +16,16 @@ import {
   LoadDraft,
   LoadHarnesses,
   LoadModels,
+  ReadPrompt,
+  Resubmit,
+  StopHolding,
   SaveDraft,
   AttachPicker,
   PromptPaste,
 } from "./Creator.ts"
 import { ModelPicker, ModelPickerEvents, runnerValue } from "../ui/ModelPicker.ts"
 import { claudeModel, ompModel, subagentModel } from "../domain/mentions.ts"
+import { PromptSays } from "../client.ts"
 import { ScrollsWithField } from "../ui/Mentions.ts"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 
@@ -175,6 +179,34 @@ const settled = <
   }
 }
 
+/** Presses Create, and answers what it asks about the prompt: that it says nothing, unless told. */
+const create = <
+  S extends {
+    pending: ReadonlyArray<{ command: { name: string; args?: unknown } }>
+    click: Function
+    resolve: Function
+  },
+>(
+  s: S,
+  says: typeof PromptSays.Type | null = null,
+): S => {
+  s.click(HtmlLocator.role("button", { name: "Create agent" }))
+  const run = s.pending.find((one) => one.command.name === ReadPrompt.name)
+  if (run === undefined) return s
+  const { key } = run.command.args as { key: string }
+  s.resolve(ReadPrompt, CreatorMessage.HeardPrompt({ key, says }))
+  s.resolve(StopHolding, CreatorMessage.HeldLongEnough({ key }))
+  settled(s as never)
+  s.resolve(Resubmit, CreatorMessage.Submitted())
+  return s
+}
+
+/** Opens Advanced, where every setting is. */
+const advanced = <S extends { click: Function; expectMount: Function }>(s: S): S =>
+  s
+    .click(HtmlLocator.role("button", { name: "Advanced" }))
+    .expectMount(AttachPicker({ machine: "" }))
+
 const field = (name: string) => HtmlLocator.role("textbox", { name })
 
 describe("separate creation forms", () => {
@@ -300,7 +332,7 @@ describe("the new-agent dialog", () => {
         s.expect(HtmlLocator.role("alert")).toHaveCount(0)
         s.type(field("Prompt (optional)"), "@throne Say hi")
         // Create asks first: nothing goes until one of the two is picked.
-        settled(s.click(HtmlLocator.role("button", { name: "Create agent" })), 2)
+        settled(create(s), 2)
         s.expect(HtmlLocator.role("alert")).toHaveText(/main is 2 commits behind/)
         const made = (updateBase: boolean) =>
           CreatorEvents.Created({
@@ -345,7 +377,7 @@ describe("the new-agent dialog", () => {
       s.expect(HtmlLocator.role("switch", { name: "Go to agent" })).toBeChecked()
       s.click(HtmlLocator.role("switch", { name: "Go to agent" }))
       s.type(field("Prompt (optional)"), "@throne Say hi")
-      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      create(s)
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
@@ -384,7 +416,7 @@ describe("the new-agent dialog", () => {
       s.expect(HtmlLocator.role("switch", { name: "Go to agent" })).toBeChecked(false)
       // The next one goes to the same project and machine, its name on the new suffix.
       s.type(field("Prompt (optional)"), "@throne Say bye")
-      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      create(s)
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
@@ -429,6 +461,7 @@ describe("the new-agent dialog", () => {
           }),
         ),
       )
+      advanced(s)
       s.childEmit(
         ModelPicker,
         "runner",
@@ -444,7 +477,7 @@ describe("the new-agent dialog", () => {
       s.change(HtmlLocator.role("combobox", { name: "Model preset" }), "cyber")
       s.expect(HtmlLocator.role("combobox", { name: "Model preset" })).toHaveValue("cyber")
       s.type(field("Prompt (optional)"), "@throne Say hi")
-      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      create(s)
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
@@ -489,11 +522,12 @@ describe("the new-agent dialog", () => {
           }),
         ),
       )
+      advanced(s)
       // Presets are omp's: Claude Code has none to offer.
       s.expect(HtmlLocator.role("combobox", { name: "Model preset" })).toBeAbsent()
       s.change(HtmlLocator.role("combobox", { name: "Thinking effort" }), "xhigh")
       s.type(field("Prompt (optional)"), "@throne Say hi")
-      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      create(s)
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
@@ -536,6 +570,7 @@ describe("the new-agent dialog", () => {
           CreatorMessage.LoadedDefaults({ defaults: { ...defaults, machine: "devbox" } }),
         ),
       )
+      advanced(s)
       s.childEmit(
         ModelPicker,
         "runner",
@@ -543,7 +578,7 @@ describe("the new-agent dialog", () => {
       )
       s.expect(Locator.text("Claude.ai connectors won’t load", { exact: false })).toExist()
       s.type(field("Prompt (optional)"), "@throne Say hi")
-      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      create(s)
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
@@ -582,7 +617,7 @@ describe("the new-agent dialog", () => {
       const s = yield* open()
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
       s.type(field("Prompt (optional)"), "@throne Fix login")
-      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      create(s)
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
@@ -641,12 +676,13 @@ describe("the new-agent dialog", () => {
         }),
       )
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      advanced(s)
       s.expect(field("Prompt (optional)")).toHaveValue("Port the retry from @api into @throne")
-      s.expect(Locator.text("with a worktree of each", { exact: false })).toExist()
+      s.expect(Locator.text("with a worktree each of api and throne", { exact: false })).toExist()
       settled(
         s.childEmit(PickerField, "base:/w/api", PickerEvents.Chose({ value: "origin/release" })),
       )
-      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      create(s)
       s.emitted(
         CreatorEvents.Created({
           kind: "scratch",
@@ -703,7 +739,7 @@ describe("the new-agent dialog", () => {
         ),
         2,
       )
-      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      create(s)
       settled(s, 2)
       s.expect(HtmlLocator.role("alert")).toHaveText(
         /api: main is 2 commits behind.*throne: main is 2 commits behind/s,
@@ -728,9 +764,10 @@ describe("the new-agent dialog", () => {
             CreatorMessage.LoadedDefaults({ defaults: { ...defaults, kind: "scratch" } }),
           ),
         )
+        advanced(s)
         s.expect(preset).toExist()
         s.expect(Locator.text("Helpers: glm-5.4")).toExist()
-        s.click(HtmlLocator.role("button", { name: "Create agent" }))
+        create(s)
         s.emitted(
           CreatorEvents.Created({
             kind: "scratch",
@@ -782,6 +819,7 @@ describe("the new-agent dialog", () => {
           }),
         ),
       )
+      advanced(s)
       // Named later it only helps, but it still settles the harness.
       s.expect(preset).toBeAbsent()
       s.expect(field("Prompt (optional)")).toHaveValue("Fix it. Have @gpt-6.3-astra review it")
@@ -811,10 +849,11 @@ describe("the new-agent dialog", () => {
         })
         settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
         s.type(field("Prompt (optional)"), "Add the unit to @infra, then stop")
-        s.click(HtmlLocator.role("button", { name: "Create agent" }))
+        create(s)
         s.expect(HtmlLocator.role("alert")).toHaveText(/2 repositories\. Which one\?/)
         settled(s.click(HtmlLocator.role("button", { name: "/w/old/infra" })))
         s.expect(field("Prompt (optional)")).toHaveValue("Add the unit to @old/infra, then stop")
+        advanced(s)
         s.expect(HtmlLocator.role("combobox", { name: "Checkout" })).toHaveValue("worktree")
       }),
   )
@@ -823,15 +862,13 @@ describe("the new-agent dialog", () => {
     Effect.gen(function* () {
       const s = yield* open()
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      advanced(s)
       s.childEmit(PickerField, "home", PickerEvents.Chose({ value: "/w/api" }))
       settled(s)
-      s.click(HtmlLocator.role("button", { name: "Advanced" })).expectMount(
-        AttachPicker({ machine: "" }),
-      )
       s.expect(field("Branch prefix")).toHaveValue("api")
       settled(s.childEmit(PickerField, "base", PickerEvents.Chose({ value: "origin/release-2" })))
       s.type(field("Prompt (optional)"), "@api Fix login")
-      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      create(s)
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
@@ -886,7 +923,7 @@ describe("the new-agent dialog", () => {
         s.expect(HtmlLocator.role("list", { name: "Attachments" })).toHaveText(/a\.png.*b\.txt/s)
         s.click(HtmlLocator.role("button", { name: "Remove b.txt" }))
         s.type(field("Prompt (optional)"), "@throne Look")
-        s.click(HtmlLocator.role("button", { name: "Create agent" }))
+        create(s)
         s.emitted(
           CreatorEvents.Created({
             kind: "git",
@@ -925,12 +962,11 @@ describe("the new-agent dialog", () => {
       const s = yield* open()
       const { profile: _, ...noProfile } = defaults
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults: noProfile })))
-      // The profile is under Advanced, as today's throne has it; the row holds the model and effort.
-      s.expect(HtmlLocator.role("combobox", { name: "Model profile" })).toBeAbsent()
+      // Every setting is under Advanced; the form itself says what they come to.
+      s.expect(HtmlLocator.role("combobox", { name: "Thinking effort" })).toBeAbsent()
+      s.expect(Locator.text("Runs on Claude Code (default model).", { exact: false })).toExist()
+      advanced(s)
       s.expect(HtmlLocator.role("combobox", { name: "Thinking effort" })).toExist()
-      s.click(HtmlLocator.role("button", { name: /Advanced/ })).expectMount(
-        AttachPicker({ machine: "" }),
-      )
       s.expect(HtmlLocator.role("option", { name: "None" })).toExist()
       s.expect(Locator.text("Runs on your Claude Code subscription.")).toExist()
     }),
@@ -1019,13 +1055,11 @@ describe("a refused Create", () => {
           CreatorMessage.LoadedDefaults({ defaults: { ...defaults, claudeModel: "opus" } }),
         ),
       )
+      advanced(s)
       s.childEmit(
         ModelPicker,
         "runner",
         ModelPickerEvents.Chose({ value: runnerValue("claude", "sonnet") }),
-      )
-      s.click(HtmlLocator.role("button", { name: /Advanced/ })).expectMount(
-        AttachPicker({ machine: "" }),
       )
       s.type(field("Extra CLI args"), "--verbose")
       s.childEmit(Dialog, "creator", { _tag: "RequestedClose", reason: "escape-key" })
@@ -1043,6 +1077,196 @@ describe("a refused Create", () => {
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
       s.childEmit(Dialog, "creator", { _tag: "RequestedClose", reason: "escape-key" })
       s.emitted(CreatorEvents.Closed())
+    }),
+  )
+})
+
+describe("what the prompt says of the settings", () => {
+  const draft =
+    "Port the retry from [api](throne://repo/w/api) into [throne](throne://repo/w/throne)"
+  const said = {
+    home: "throne",
+    effort: "high" as const,
+    plan: true,
+    archive: false,
+    inPlace: false,
+  }
+  const opened = () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      s.resolve(LoadDraft, CreatorMessage.LoadedDraft({ draft }))
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      return s
+    })
+  /** Typing pauses, and the prompt is read. */
+  const heard = (s: Effect.Success<ReturnType<typeof opened>>) => {
+    s.subscription(
+      s.subscriptions.find((key) => key.startsWith("read"))!,
+      CreatorMessage.PausedToRead(),
+    )
+    const { key } = s.pending.find((one) => one.command.name === ReadPrompt.name)!.command.args as {
+      key: string
+    }
+    settled(s.resolve(ReadPrompt, CreatorMessage.HeardPrompt({ key, says: said })))
+  }
+
+  it.effect("it works in the repository most of the work is in, with a worktree of the rest", () =>
+    Effect.gen(function* () {
+      const s = yield* opened()
+      heard(s)
+      s.expect(Locator.text("From your prompt:", { exact: false })).toHaveText(
+        "From your prompt: most of the work is in throne, high effort, a plan first.",
+      )
+      create(s)
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "git",
+          title: "Port the retry from api into throne",
+          prompt: "Port the retry from api into throne",
+          project: "throne",
+          cwd: "/w/throne",
+          branch: "you/port-the-retry-from-0001",
+          base: "origin/main",
+          worktree: true,
+          repos: [{ project: "/w/api", base: "", updateBase: false }],
+          machine: "devbox",
+          profile: "",
+          command: "",
+          prefix: "you",
+          pickedProfile: "",
+          harness: "claude",
+          model: "",
+          effort: "high",
+          preset: "",
+          planMode: true,
+          archiveWhenFinished: false,
+          autoTitle: null,
+          named: false,
+          extraArgs: "",
+          attachments: [],
+          openAfter: true,
+          updateBase: false,
+        }),
+      )
+    }),
+  )
+
+  it.effect("what is set by hand stays, whatever the prompt says", () =>
+    Effect.gen(function* () {
+      const s = yield* opened()
+      advanced(s)
+      s.change(HtmlLocator.role("combobox", { name: "Thinking effort" }), "low")
+      settled(s.childEmit(PickerField, "home", PickerEvents.Chose({ value: "/w/api" })))
+      heard(s)
+      s.expect(HtmlLocator.role("combobox", { name: "Thinking effort" })).toHaveValue("low")
+      s.expect(Locator.text("Works in api", { exact: false })).toExist()
+      s.expect(Locator.text("From your prompt:", { exact: false })).toHaveText(
+        "From your prompt: a plan first.",
+      )
+    }),
+  )
+
+  it.effect("Settings say who may read it, and the form changes that for one launch", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      s.resolve(LoadDraft, CreatorMessage.LoadedDraft({ draft }))
+      settled(
+        s.resolve(
+          LoadAgentDefaults,
+          CreatorMessage.LoadedDefaults({ defaults: { ...defaults, readWithDecision: false } }),
+        ),
+      )
+      advanced(s)
+      const decision = HtmlLocator.role("switch", { name: /with the decision model/ })
+      const naming = HtmlLocator.role("switch", { name: /with the naming model/ })
+      s.expect(decision).toBeChecked(false)
+      s.expect(naming).toBeChecked()
+      heard(s)
+      s.expect(Locator.text("From your prompt:", { exact: false })).toExist()
+      // With nobody left to read it, what it said is gone and Create asks nobody.
+      settled(s.click(naming))
+      s.expect(Locator.text("From your prompt:", { exact: false })).toBeAbsent()
+      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      assert.isUndefined(s.pending.find((one) => one.command.name === ReadPrompt.name))
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "scratch",
+          title: "Port the retry from api into throne",
+          prompt: "Port the retry from api into throne",
+          project: "scratch",
+          cwd: "port-the-retry-from-0001",
+          branch: null,
+          base: "",
+          worktree: false,
+          repos: [
+            { project: "/w/api", base: "", updateBase: false },
+            { project: "/w/throne", base: "origin/main", updateBase: false },
+          ],
+          machine: "devbox",
+          profile: "",
+          command: "",
+          prefix: "",
+          pickedProfile: "",
+          harness: "claude",
+          model: "",
+          effort: "",
+          preset: "",
+          planMode: false,
+          archiveWhenFinished: false,
+          autoTitle: null,
+          named: false,
+          extraArgs: "",
+          attachments: [],
+          openAfter: true,
+          updateBase: false,
+        }),
+      )
+    }),
+  )
+
+  it.effect("Create goes through when nothing ever answers", () =>
+    Effect.gen(function* () {
+      const s = yield* opened()
+      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      const { key } = s.pending.find((one) => one.command.name === ReadPrompt.name)!.command
+        .args as { key: string }
+      s.expect(HtmlLocator.role("button", { name: "Creating…" })).toBeDisabled()
+      s.resolve(StopHolding, CreatorMessage.HeldLongEnough({ key }))
+      s.resolve(Resubmit, CreatorMessage.Submitted())
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "scratch",
+          title: "Port the retry from api into throne",
+          prompt: "Port the retry from api into throne",
+          project: "scratch",
+          cwd: "port-the-retry-from-0001",
+          branch: null,
+          base: "",
+          worktree: false,
+          repos: [
+            { project: "/w/api", base: "", updateBase: false },
+            { project: "/w/throne", base: "origin/main", updateBase: false },
+          ],
+          machine: "devbox",
+          profile: "",
+          command: "",
+          prefix: "",
+          pickedProfile: "",
+          harness: "claude",
+          model: "",
+          effort: "",
+          preset: "",
+          planMode: false,
+          archiveWhenFinished: false,
+          autoTitle: null,
+          named: false,
+          extraArgs: "",
+          attachments: [],
+          openAfter: true,
+          updateBase: false,
+        }),
+      )
+      s.resolve(ReadPrompt, CreatorMessage.HeardPrompt({ key, says: null }))
     }),
   )
 })

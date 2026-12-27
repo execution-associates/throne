@@ -119,6 +119,9 @@ export const AgentDefaults = Schema.Struct({
   /** The extra CLI flags typed last, and whether Settings names new agents from their prompt. */
   extraArgs: Schema.optionalKey(Schema.String),
   autoTitle: Schema.optionalKey(Schema.Boolean),
+  /** Who may read a new agent's prompt for its settings (Settings › Agents › Naming). */
+  readWithDecision: Schema.optionalKey(Schema.Boolean),
+  readWithEndpoint: Schema.optionalKey(Schema.Boolean),
   /** Each project's own: what its worktrees start from, what its branches are prefixed with. */
   projects: Schema.Record(
     Schema.String,
@@ -330,6 +333,28 @@ export const interruptTerminal = (address: string) =>
   done("POST", `/api/terminals/${encodeURIComponent(address)}/interrupt`)
 
 // ---------------------------------------------------------------- changes
+
+/** What a prompt says of how to start its agent (read_prompt): repositories by the names given. */
+export const PromptSays = Schema.Struct({
+  home: Schema.NullOr(Schema.String),
+  effort: Schema.NullOr(Schema.Literals(["low", "medium", "high", "xhigh", "max"])),
+  plan: Schema.Boolean,
+  archive: Schema.Boolean,
+  inPlace: Schema.Boolean,
+})
+export type PromptSays = typeof PromptSays.Type
+export const readPrompt = (body: {
+  readonly prompt: string
+  readonly repositories: ReadonlyArray<string>
+  readonly helpers: ReadonlyArray<string>
+  /** Only when chosen in the form: else Settings say. */
+  readonly readers?: { readonly decision: boolean; readonly endpoint: boolean }
+}) =>
+  read(Schema.decodeUnknownSync(Schema.Struct({ says: Schema.NullOr(PromptSays) })))(
+    "POST",
+    "/api/agents/read-prompt",
+    body,
+  )
 
 export const startAgent = (body: {
   readonly cwd: string

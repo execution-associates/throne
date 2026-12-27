@@ -1910,6 +1910,15 @@ const everyAction: ReadonlyArray<ThroneAction> = [
       const { principal } = gatewayContext.getStore() ?? {}
       return principal ? decideLimiter.take(eventLog.who(gatewayContext.getStore())) : 0
     },
+    outside: async (text) => {
+      const safe = await eventLog.forOutside({ names: [], text })
+      return "why" in safe ? null : safe.text
+    },
+    readers: async () => {
+      const { readWithDecision, readWithEndpoint } = await namer.settings()
+      return { decision: readWithDecision !== false, endpoint: readWithEndpoint !== false }
+    },
+    write: (instruction) => namer.ask(instruction),
   }),
   ...pushActions({
     badModel: async (decision: Decision) => {

@@ -1645,7 +1645,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             }),
           ).annotate({
             description:
-              "For work across several repositories, in place of project: it starts in a new scratch folder (named by cwd, else from its title or prompt) that links to a worktree of its own for each, on a branch of one name. The prompt's end tells it where they are. This machine only.",
+              "For work across several repositories: a worktree of its own in each, on a branch of one name, which the prompt's end tells it of. With project it works there, and these are the others. Without, it works in a new scratch folder (named by cwd, else from its title or prompt) that links to each. This machine only.",
           }),
         ),
         gatewayServers: optional(
@@ -2171,16 +2171,21 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
 
         const repos = args.repos ?? []
         if (repos.length > 0) {
-          if (args.project) throw new ActionError("repos is in place of project")
           if (repos.length > 8) throw new ActionError("repos: at most 8")
           if (machine !== null) throw new ActionError("a worktree is made on this machine only")
         }
-        // A branch the agent's own name, under each project's own prefix.
-        const worktreesFor = async (name: string, folder: string): Promise<Array<Worktree>> => {
+        // Its folder is a repository, and the rest are beside it.
+        const inRepository = args.project !== undefined || isAbsolute(args.cwd ?? "")
+        // A branch of the agent's own name, under each project's own prefix.
+        const worktreesFor = async (
+          name: string,
+          folder: string | null,
+          besides?: string,
+        ): Promise<Array<Worktree>> => {
           const paths = await Promise.all(
             repos.map(({ project }) => (isAbsolute(project) ? project : projectPath(project))),
           )
-          if (new Set(paths).size !== paths.length)
+          if (new Set([besides, ...paths]).size !== paths.length + 1)
             throw new ActionError("repos: each repository once")
           const names = linkNames(paths)
           const made: Array<Worktree> = []
@@ -2196,7 +2201,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
                 repo: one.repo,
                 path: one.path,
                 branch: one.branch,
-                link: linkIn(folder, names[at]!),
+                link: folder === null ? null : linkIn(folder, names[at]!),
               })
               await linkWorktree(made.at(-1)!)
             }
@@ -2211,7 +2216,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           return made
         }
 
-        if (args.scratch || repos.length > 0) {
+        if (args.scratch || (repos.length > 0 && !inRepository)) {
           const name = (args.cwd ?? args.project ?? "").trim() || scratchName(title || prompt)
           if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
             throw new ActionError("a scratch folder is named with letters, digits and ._-")
@@ -2285,8 +2290,25 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             labels["throne.checkout"] = checkout.path
             if (checkout.branch) labels["throne.branch"] = checkout.branch
           }
+          let worktrees: Array<Worktree> = []
+          if (repos.length > 0) {
+            const plain =
+              prefix && name.startsWith(`${prefix}/`) ? name.slice(prefix.length + 1) : name
+            worktrees = await worktreesFor(plain, null, cwd).catch(async (error: unknown) => {
+              if (checkout.kind === "worktree")
+                await removeCheckout(checkout).catch(() => undefined)
+              throw error
+            })
+            placesNote = worktreesText(worktrees)
+            labels[worktreesLabel] = JSON.stringify(worktrees)
+          }
           const address = await launch(checkout.path)
-          return { address, ...linkToNew(address), checkout: checkout.path }
+          return {
+            address,
+            ...linkToNew(address),
+            checkout: checkout.path,
+            ...(worktrees.length > 0 ? { worktrees: worktrees.map((one) => one.path) } : {}),
+          }
         } catch (error) {
           if (error instanceof CheckoutError) throw new ActionError(error.message)
           throw error
@@ -2426,13 +2448,17 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "get_agent_defaults",
       description:
-        "What the new-agent dialog starts on: the kind (git, scratch or terminal), the last project, the default machine from Settings › Agents (a machine override applies to one launch), no model profile, whether Settings names new agents from their prompt (autoTitle), and each project's own defaults (the base its worktrees start from, the prefix of its branches), keyed by repository path. create_agent uses a project's base and prefix when it is not given them.",
+        "What the new-agent dialog starts on: the kind (git, scratch or terminal), the last project, the default machine from Settings › Agents (a machine override applies to one launch), no model profile, whether Settings names new agents from their prompt (autoTitle) and who may read it for its settings (readWithDecision, readWithEndpoint), and each project's own defaults (the base its worktrees start from, the prefix of its branches), keyed by repository path. create_agent uses a project's base and prefix when it is not given them.",
       method: "GET",
       path: "agents/defaults",
       // With Settings' auto-titling, which the dialog's switch starts at.
       run: async () => ({
         ...(await agentDefaults.read()),
-        autoTitle: (await naming.settings()).agents,
+        ...(({ agents, readWithDecision, readWithEndpoint }) => ({
+          autoTitle: agents,
+          readWithDecision: readWithDecision !== false,
+          readWithEndpoint: readWithEndpoint !== false,
+        }))(await naming.settings()),
       }),
     }),
     action({

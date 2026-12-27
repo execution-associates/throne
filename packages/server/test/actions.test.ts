@@ -1716,7 +1716,12 @@ test("a screen's reported scheme repaints only the omp agents it launched", asyn
 
 test("the new-agent defaults are one record, set field by field and per project", async () => {
   const { tool, http } = await world()
-  expect((await tool("get_agent_defaults")).json()).toEqual({ projects: {}, autoTitle: true })
+  expect((await tool("get_agent_defaults")).json()).toEqual({
+    projects: {},
+    autoTitle: true,
+    readWithDecision: true,
+    readWithEndpoint: true,
+  })
   const set = await tool("set_agent_defaults", {
     kind: "git",
     project: "throne",
@@ -1736,6 +1741,8 @@ test("the new-agent defaults are one record, set field by field and per project"
     project: "/p/exa/throne",
     projects: { "/p/exa/throne": { base: "origin/main" } },
     autoTitle: true,
+    readWithDecision: true,
+    readWithEndpoint: true,
   })
   expect((await tool("set_agent_defaults", { base: "main" })).text).toContain("for_project")
   expect((await tool("set_agent_defaults", { for_project: "throne", base: "a..b" })).error).toBe(
