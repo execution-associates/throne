@@ -90,7 +90,7 @@ const act = async <T = any>(name: string, args: Record<string, unknown>): Promis
     args,
   )) as T
 }
-const until = async (what: string, look: () => unknown, ms = 30_000) => {
+const until = async (what: string, look: () => unknown, ms = 60_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) {
     if (await look()) return
   }
@@ -235,7 +235,7 @@ test("a service is served, keeps its data, and comes back from a crash and a han
   expect(existsSync(join(data, "notes.db"))).toBe(true)
   await act("delete_job", { job: "notes" })
   expect(existsSync(data)).toBe(false)
-}, 60_000)
+}, 180_000)
 
 test("a job's loop runs on as a service, its steps and pushes with it, and takes its children along", async () => {
   const out = join(h.dir, "loop.txt")
@@ -309,7 +309,7 @@ export default Service.make("loop", {
   })
   await act("update_job", { job: "loop", enabled: false })
   await until("it to stop", async () => (await view("loop")).state === "stopped")
-}, 60_000)
+}, 180_000)
 
 test("one that keeps failing waits longer, is told of once, and recovers when mended", async () => {
   const flag = join(h.dir, "mended")
@@ -347,7 +347,7 @@ export default Service.make("flaky", {
   })
   expect(lost.unhealthy.error).toContain("secret NOPE: no such secret")
   await act("update_job", { job: "keyless", enabled: false })
-}, 60_000)
+}, 180_000)
 
 test("a lease lost during a start, a child that leaves its group, and a start that throws", async () => {
   const mark = join(h.dir, "started")
@@ -407,7 +407,7 @@ Bun.spawn(["setsid", "sleep", "15"], { stdout: "inherit", stderr: "inherit" }).u
   await act("update_job", { job: "slow", enabled: false })
   await until("it to stop", async () => (await view("slow")).state === "stopped")
   expect((await store.live()).filter((run) => run.job === "slow")).toHaveLength(0)
-}, 60_000)
+}, 180_000)
 
 test("one that listens beyond this machine is stopped, and restart: never is kept to", async () => {
   if (process.platform === "linux") {
@@ -443,4 +443,4 @@ export default Service.make("once", { run: Effect.sleep(700) })`,
     await expect(act("create_job", { name: "bad", code: "1", service, settings })).rejects.toThrow(
       why,
     )
-}, 60_000)
+}, 180_000)

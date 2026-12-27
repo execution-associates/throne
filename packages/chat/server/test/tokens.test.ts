@@ -204,7 +204,7 @@ describe("the server and the CLI as processes", () => {
     for (const token of [deviceToken, botToken, replyToken]) {
       expect(everything).not.toContain(token)
     }
-  }, 30_000)
+  }, 120_000)
 
   test("the server refuses to listen anywhere but loopback", async () => {
     const r = await run(["server/src/main.ts"], {

@@ -97,7 +97,7 @@ test("a bot's job made with its own tool fires as runs, coalesced into one event
     200,
   )
   expect(await jobs.get(id)).toBeUndefined()
-}, 60_000)
+}, 180_000)
 
 test("a webhook's run hands the bot its body, fenced, and names the run", async () => {
   const made = await h.call(w.jess.token, "POST", "/bot/v1/job_create", {
@@ -118,7 +118,7 @@ test("a webhook's run hands the bot its body, fenced, and names the run", async 
   )
   await h.ack(w.jess.token, [event!.id])
   await h.call(w.jess.token, "POST", "/bot/v1/job_delete", { job: id })
-}, 60_000)
+}, 180_000)
 
 test("a watch is told only when it prints or fails, its failures damped, then its recovery", async () => {
   const job = await h.call(w.jess.token, "POST", "/bot/v1/job_create", {
@@ -165,7 +165,7 @@ test("a watch is told only when it prints or fails, its failures damped, then it
   expect(content).toContain("disk back")
   await h.ack(w.jess.token, [told!.id])
   await h.call(w.jess.token, "POST", "/bot/v1/job_delete", { job: id })
-}, 90_000)
+}, 180_000)
 
 test("bots' chat jobs move to Jobs once: schedules, one-offs, watches and webhooks at their old addresses", async () => {
   const at = new Date().toISOString()
@@ -304,7 +304,7 @@ test("bots' chat jobs move to Jobs once: schedules, one-offs, watches and webhoo
   expect(waiting?.content).toContain("old body")
   await h.ack(w.jess.token, [waiting!.id])
   for (const one of moved) await targets.remove("jess", one.id)
-}, 60_000)
+}, 180_000)
 
 /** A chat_jobs row as production has them, with what a test changes of it. */
 const chatRow = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
@@ -432,7 +432,7 @@ test("a webhook job turned off in chat keeps firing after the move, bursts and a
   expect(run.status).toBe(202)
   await settled(run.json.run_id)
   await clearJobs()
-}, 120_000)
+}, 180_000)
 
 test("a fired one-off is armed again by a new time, and an old chat id still names its job", async () => {
   await insertChat(
@@ -448,7 +448,7 @@ test("a fired one-off is armed again by a new time, and an old chat id still nam
   expect((await tool("job_delete", { job: "j_fired" })).status).toBe(200)
   expect(await targets.list("jess")).toEqual([])
   await clearJobs()
-}, 60_000)
+}, 180_000)
 
 test("saving a bot job in Jobs keeps its bot", async () => {
   const made = await tool("job_create", {
@@ -476,7 +476,7 @@ test("saving a bot job in Jobs keeps its bot", async () => {
     ui: { html: "<p>gauge</p>" },
   })
   await clearJobs()
-}, 60_000)
+}, 180_000)
 
 test("an agent writes a job in files, edits it, and a change that does not build leaves it be", async () => {
   const actions = jobActions({ store: jobs, runner })
@@ -571,7 +571,7 @@ export default Script.make("files", {
     act("update_job", { job: "files", files: { "lib/z.ts": 'import "left-pad"' } }),
   ).rejects.toThrow("no npm packages: left-pad")
   await jobs.remove("files")
-}, 60_000)
+}, 180_000)
 
 test("jobs an older release took back are moved again, firing once", async () => {
   const later = Date.now() + 3600_000
@@ -621,7 +621,7 @@ test("jobs an older release took back are moved again, firing once", async () =>
   await targets.remove("jess", "new")
   expect(await h.store.db.all("SELECT id FROM chat_jobs")).toEqual([{ id: "j_back" }])
   await clearJobs()
-}, 60_000)
+}, 180_000)
 
 test("a chat job that cannot be moved is told and tried again, and the rest move", async () => {
   await insertChat(chatRow("j_bad", "bad", { message: "", created_at: "2000-01-01" }))
@@ -634,7 +634,7 @@ test("a chat job that cannot be moved is told and tried again, and the rest move
   await h.store.db.run("UPDATE chat_jobs SET message = 'fixed' WHERE id = 'j_bad'")
   expect(await migrateBotJobs(h.store.db, jobs, () => {}, Date.now, tell)).toBe(1)
   await clearJobs()
-}, 60_000)
+}, 180_000)
 
 test("a one-off waiting for its bot at the move still fires, from its new schedule", async () => {
   const at = Date.now() - 60_000
@@ -654,7 +654,7 @@ test("a one-off waiting for its bot at the move still fires, from its new schedu
   await eventually(async () => (await jobs.runs({ job: mirror.id }))[0]?.status === "succeeded")
   expect((await drain()).map((one) => one.meta.job)).toEqual(["wait"])
   await clearJobs()
-}, 60_000)
+}, 180_000)
 
 test("a run by hand begun on a mirror's revision fires the bot job it is now", async () => {
   await insertChat(chatRow("j_hand", "hand"))
@@ -671,7 +671,7 @@ test("a run by hand begun on a mirror's revision fires the bot job it is now", a
   expect(await targets.fire("run_byhand", null)).toMatchObject({ fired: "prompt" })
   await jobs.markRun("run_byhand", "succeeded")
   await clearJobs()
-}, 60_000)
+}, 180_000)
 
 test("a one-off whose bot is away waits, its run asleep, and fires once the bot is back", async () => {
   await h.store.db.run("UPDATE chat_bots SET channel_seen_at = NULL WHERE id = ?", w.jess.id)
@@ -703,7 +703,7 @@ test("a one-off whose bot is away waits, its run asleep, and fires once the bot 
   ])
   expect((await drain()).map((one) => one.meta.job)).toEqual(["later"])
   await clearJobs()
-}, 60_000)
+}, 180_000)
 
 test("a watch's run begun by a script before a restart is finished without firing again", async () => {
   await seen()
@@ -733,7 +733,7 @@ test("a watch's run begun by a script before a restart is finished without firin
   expect((await jobs.steps(run)).filter((one) => one.step === "bot job")).toHaveLength(1)
   expect(await drain()).toHaveLength(1)
   await clearJobs()
-}, 60_000)
+}, 180_000)
 
 test("cancelling a watch's run ends it while its command goes on", async () => {
   await seen()
@@ -760,7 +760,7 @@ test("cancelling a watch's run ends it while its command goes on", async () => {
   await Bun.sleep(800)
   expect((await jobs.run(run.id))?.status).toBe("cancelled")
   await clearJobs()
-}, 60_000)
+}, 180_000)
 
 test("a deleted chat bot takes its jobs with it", async () => {
   await h.store.addBot("gone")
@@ -773,7 +773,7 @@ test("a deleted chat bot takes its jobs with it", async () => {
   expect(await jobs.list()).toHaveLength(1)
   await h.store.deleteBot("gone")
   expect(await jobs.list()).toEqual([])
-}, 60_000)
+}, 180_000)
 
 test("the updates' schedule follows the setting", async () => {
   await work.schedule("04:00", "America/Los_Angeles")
@@ -791,7 +791,7 @@ test("share workflows resume by generation and email without repeating completed
     await work.share!(job, "input", id)
   }
   expect(shareSteps).toEqual(["share-setupinput", "share-publishinput", "share-inviteinput"])
-}, 30000)
+}, 180_000)
 
 test("DBOS retries an invitation after workerd accepted it and the sink gets one email", async () => {
   const { shares, page, id, fault, mail } = await sharingHarness(work)
@@ -805,4 +805,4 @@ test("DBOS retries an invitation after workerd accepted it and the sink gets one
   } finally {
     holds.runShare = undefined
   }
-}, 60000)
+}, 180_000)

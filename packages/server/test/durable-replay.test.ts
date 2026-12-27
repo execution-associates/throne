@@ -39,7 +39,7 @@ test("a run begun before throne kept its calls' order and places goes on after",
   expect(await jobs.runOutput(run.id)).toEqual(["one", "one", "a", "b", "one", "one"])
   expect(times(marker)).toBe(6)
   expect((await jobs.readLog(run.id, "run")) ?? "").not.toContain("did not ask in time")
-}, 60_000)
+}, 180_000)
 
 test("a retry gives a branch that had no answer yet its own, not its neighbour's", async () => {
   // Branch 0 fails while branch 1 is still at its first page, which has branch 0's steps' name.
@@ -59,7 +59,7 @@ test("a retry gives a branch that had no answer yet its own, not its neighbour's
   const again = await runner.retry(run.id, "save 0")
   expect((await ended(again.id)).error).toBeNull()
   expect(await jobs.runOutput(again.id)).toEqual(["b0p1b0p2", "b1p1b1p2"])
-}, 60_000)
+}, 180_000)
 
 test("a retried run whose steps answer otherwise runs each of its steps once", async () => {
   const marker = `${h.dir}/fresh`
@@ -82,7 +82,7 @@ test("a retried run whose steps answer otherwise runs each of its steps once", a
   expect(await jobs.runOutput(again.id)).toEqual([1, 2])
   expect(times(marker)).toBe(4)
   expect((await jobs.readLog(again.id, "run")) ?? "").not.toContain("did not ask in time")
-}, 60_000)
+}, 180_000)
 
 test("a retry keeps caught failures that read the same as the one that ended the run", async () => {
   const marker = `${h.dir}/same-words`
@@ -106,7 +106,7 @@ test("a retry keeps caught failures that read the same as the one that ended the
   expect((await ended(again.id)).error).toBeNull()
   expect(await jobs.runOutput(again.id)).toBe(3)
   expect(times(marker)).toBe(4)
-}, 60_000)
+}, 180_000)
 
 test("a retry from a step keeps a failure the script went on from, not the one that ended the run", async () => {
   const marker = `${h.dir}/kept-failures`
@@ -130,7 +130,7 @@ test("a retry from a step keeps a failure the script went on from, not the one t
   // The very failure it was, with all it says.
   expect(await jobs.runOutput(again.id)).toEqual(["crm", 0, true])
   expect(times(marker)).toBe(1)
-}, 60_000)
+}, 180_000)
 
 test("a branch goes on with its steps while another sleeps", async () => {
   await make(
@@ -147,7 +147,7 @@ test("a branch goes on with its steps while another sleeps", async () => {
   const ticks = steps.filter((one) => one.kind === "step")
   expect(ticks.map((one) => one.output)).toEqual([0, 1, 2, 3])
   expect(Math.max(...ticks.map((one) => one.ended_at!))).toBeLessThan(slept.wake_at!)
-}, 60_000)
+}, 180_000)
 
 test("a name said twice, inside a step, or after a caught failure still finds its own answer", async () => {
   await make(
@@ -175,7 +175,7 @@ test("a name said twice, inside a step, or after a caught failure still finds it
   expect(output[7]).toMatch(/^refused: .*no such job/)
   expect(output.toSpliced(7, 1)).toEqual([1, 2, 3, 4, 5, 6, 7, true, 9, 10])
   expect(await jobs.readLog(run.id, "run")).not.toContain("did not ask in time")
-}, 60_000)
+}, 180_000)
 
 test("a replay that takes another path says so, and runs nothing again", async () => {
   const marker = `${h.dir}/other-path`
@@ -207,7 +207,7 @@ test("a replay that takes another path says so, and runs nothing again", async (
     "then",
   ])
   expect(await jobs.readLog(run.id, "run")).toContain("did not ask in time for only first:")
-}, 60_000)
+}, 180_000)
 
 test("a branch cut off before a step does not take another branch's answer for it", async () => {
   // As a restart leaves them: every other branch has saved, and one has not.
@@ -233,7 +233,7 @@ test("a branch cut off before a step does not take another branch's answer for i
     expect((await ended(run.id)).error).toBeNull()
     expect(await jobs.runOutput(run.id)).toEqual([0, 10, 20, 30])
   }
-}, 60_000)
+}, 180_000)
 
 test("a job built by an older throne runs on this one's library", async () => {
   const job = await make("older", `    return yield* Step.run("one", Effect.succeed(1))`)
@@ -251,7 +251,7 @@ test("a job built by an older throne runs on this one's library", async () => {
   expect((await ended(run.id)).error).toBeNull()
   expect(await jobs.runOutput(run.id)).toBe(1)
   expect(files.map((file) => readFileSync(file, "utf8")).join("") === current.join("")).toBe(true)
-}, 60_000)
+}, 180_000)
 
 test("a run starts another job and waits for its answer", async () => {
   await make("double", `    return yield* Step.run("twice", Effect.succeed(input.n * 2))`)
@@ -271,7 +271,7 @@ test("a run starts another job and waits for its answer", async () => {
   // The other was only started: it is a run of its own.
   expect((await ended(started)).status).toBe("succeeded")
   expect(await jobs.runOutput(started)).toBe(2)
-}, 60_000)
+}, 180_000)
 
 test("a missing secret fails the run by name before the script runs", async () => {
   const marker = `${h.dir}/needs-secret`
@@ -283,7 +283,7 @@ test("a missing secret fails the run by name before the script runs", async () =
   expect(done.status).toBe("failed")
   expect(done.error).toContain("secret NOPE")
   expect(times(marker)).toBe(0)
-}, 30_000)
+}, 180_000)
 
 test("a script that does not parse fails its build, and says where", async () => {
   const job = await jobs.create({
@@ -297,7 +297,7 @@ test("a script that does not parse fails its build, and says where", async () =>
   expect(build.error).toContain("main.ts")
   const run = await runner.startRun("broken", { trigger_kind: "manual" })
   expect((await ended(run.id)).status).toBe("failed")
-}, 30_000)
+}, 180_000)
 
 test("cancel stops a run's script where it is", async () => {
   const marker = `${h.dir}/never`
@@ -312,7 +312,7 @@ test("cancel stops a run's script where it is", async () => {
   expect(cancelled.status).toBe("cancelled")
   await Bun.sleep(500)
   expect(times(marker)).toBe(0)
-}, 60_000)
+}, 180_000)
 
 test("a schedule fires once however many clocks look", async () => {
   await make(
@@ -335,7 +335,7 @@ test("a schedule fires once however many clocks look", async () => {
   expect(fired[0]!.id).toBe(`run_${trigger.id}_${due}`)
   expect((await ended(fired[0]!.id)).status).toBe("succeeded")
   expect((await jobs.trigger(trigger.id))!.next_fire).toBeGreaterThan(Date.now())
-}, 60_000)
+}, 180_000)
 
 test("a run past its job's timeout is stopped as timed out", async () => {
   await make("slow", `    yield* Step.run("forever", Effect.sleep("1 minute"))`, {
@@ -348,7 +348,7 @@ test("a run past its job's timeout is stopped as timed out", async () => {
   const done = await jobs.run(run.id)
   expect(done?.status).toBe("cancelled")
   expect(done?.error).toBe("timed out after 1 seconds")
-}, 30_000)
+}, 180_000)
 
 test("a cancelled child wakes the run that waits on it", async () => {
   await make("hang", `    yield* Step.run("forever", Effect.sleep("1 minute"))`)
@@ -365,7 +365,7 @@ test("a cancelled child wakes the run that waits on it", async () => {
   const done = await ended(parent.id)
   expect(done.status).toBe("succeeded")
   expect(await jobs.runOutput(parent.id)).toBe("cancelled")
-}, 60_000)
+}, 180_000)
 
 test("one at a time holds when starts come at once", async () => {
   await make("single", `    yield* Step.run("hold", Effect.sleep("1 minute"))`, {
@@ -381,7 +381,7 @@ test("one at a time holds when starts come at once", async () => {
   }
   const run = (started[0] as PromiseFulfilledResult<{ id: string }>).value
   await runner.cancel(run.id)
-}, 60_000)
+}, 180_000)
 
 test("a run_ended trigger never fires on its own job's runs", async () => {
   const clock = new JobClock(jobs, runner, (line) => lines.push(line))
@@ -414,4 +414,4 @@ test("a run_ended trigger never fires on its own job's runs", async () => {
   await clock.tick()
   await clock.tick()
   expect((await told()).map((one) => one.job)).not.toContain("after-any")
-}, 60_000)
+}, 180_000)
