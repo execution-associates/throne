@@ -1298,6 +1298,7 @@ can use an upstream without a helper agent.
 | `get_gateway_settings`          | `GET settings`                        | none                                                                                  | `GatewaySettings`                                |
 | `set_gateway_settings`          | `PUT settings`                        | `{codeMode?, redirectBase?, clientMetadataUrl?, cimd?, agentsDefault?, botsDefault?}` | `GatewaySettings`                                |
 | `check_gateway_client_metadata` | `POST settings/check-client-metadata` | none                                                                                  | `{ok, status, problem}`                          |
+| `detect_gateway_auth`           | `POST detect-auth`                    | `url`                                                                                 | `{auth: "none" \| "bearer" \| "oauth" \| null}`  |
 | `set_gateway_server`            | `PUT servers/:id`                     | `GatewayInput` fields                                                                 | `{server: GatewayView}`                          |
 | `remove_gateway_server`         | `DELETE servers/:id`                  | none                                                                                  | `{ok: true}`                                     |
 | `connect_gateway_server`        | `POST servers/:id/connect`            | none                                                                                  | `{authorizationUrl: string}`                     |

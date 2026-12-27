@@ -64,7 +64,7 @@ const errorCode = (v: unknown) => (typeof v === "string" && /^[a-z_]{1,64}$/.tes
 // Postgres may cast before it filters by name, so the cast only ever sees a pending row.
 const pendingField = (field: string) =>
   `CASE WHEN name LIKE '${pendingPrefix}%' THEN value::jsonb->>'${field}' END`
-export type CallbackResult = { ok: true } | { ok: false; reason: string; id?: string }
+export type CallbackResult = { ok: true; id: string } | { ok: false; reason: string; id?: string }
 
 // Never forward an SDK exception, HTML, URLs or credential-like fields into the catalog.
 async function registrationRefusal(response: Response) {
@@ -266,6 +266,42 @@ export class Credentials {
       (this.invalidated.get(p.id) ?? -1) > p.started ||
       (this.invalidated.get(p.key) ?? -1) > p.started
     )
+  }
+  /** What an upstream asks of a caller with no credential; null when it does not say. */
+  async detectAuth(url: string): Promise<"none" | "bearer" | "oauth" | null> {
+    const dest = this.registry.upstream(url)
+    try {
+      const probe = await this.fetchFn(dest, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "throne", version: "1" },
+          },
+        }),
+      })
+      const challenge = extractWWWAuthenticateParams(probe)
+      await probe.body?.cancel()
+      if (probe.ok) return "none"
+      if (probe.status !== 401 && probe.status !== 403) return null
+      const { authorizationServerMetadata } = await discoverOAuthServerInfo(url, {
+        fetchFn: this.fetchFn,
+        ...(challenge.resourceMetadataUrl
+          ? { resourceMetadataUrl: challenge.resourceMetadataUrl }
+          : {}),
+      })
+      return authorizationServerMetadata ? "oauth" : "bearer"
+    } catch {
+      return null
+    }
   }
   async start(s: GatewayServer, user: string) {
     if (s.auth !== "oauth" || !s.enabled) throw new ActionError("enable OAuth on this server first")
@@ -571,7 +607,7 @@ export class Credentials {
     }
     this.invalidate(p.id, p.key)
     this.changed(p.id, p.key)
-    return { ok: true }
+    return { ok: true, id }
   }
   private async oauth(s: GatewayServer, user: string, key: string, raw: string, rejected?: string) {
     const data: Stored = JSON.parse(raw)
