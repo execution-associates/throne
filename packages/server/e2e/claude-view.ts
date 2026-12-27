@@ -192,6 +192,10 @@ export async function run(s: System) {
   // Where Claude draws no panel, the agent is told how to show it all the same.
   for (const words of [open.description as string, opened.content[0]!.text])
     assert.ok(words.includes('tools: ["open_throne", "throne_app"]'))
+  // In a Claude project that comes first, and ends with a step only the person can do.
+  for (const words of [open.description as string, opened.content[0]!.text])
+    assert.match(words, /In a Claude project.*list_project_artifacts.*Custom view.*Pin artifact/)
+  assert.match(hello.instructions, /open_throne.*In a Claude project.*Custom view/)
   // Nor does a ticket reach what is not the page's to ask for.
   for (const path of ["/mcp", "/gw/x", "/api/../mcp", "/api/secrets/values"]) {
     const answer = await call("throne_app", {
