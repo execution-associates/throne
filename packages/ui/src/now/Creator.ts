@@ -2640,20 +2640,18 @@ export const Creator = Html.component({
               hint: "Sends the prompt to the titling model. Off names the agent from the prompt's first line.",
               message: CreatorMessage.ToggledAutoTitle(),
             }),
-            h.div.class("flex flex-col gap-3").children(
-              Switch(h, {
-                on: model.readers.decision,
-                label: "Read the prompt with the decision model",
-                hint: "Sets the effort, plan mode and repository it asks for. Settings › Agents › Naming has the default.",
-                message: CreatorMessage.ToggledReader({ which: "decision" }),
-              }),
-              Switch(h, {
-                on: model.readers.endpoint,
-                label: "Read the prompt with the naming model",
-                hint: "Asked when the decision model is off or does not answer.",
-                message: CreatorMessage.ToggledReader({ which: "endpoint" }),
-              }),
-            ),
+            Switch(h, {
+              on: model.readers.decision,
+              label: "Read the prompt with the decision model",
+              hint: "Sets the effort, plan mode and repository it asks for. Settings › Agents › Naming has the default.",
+              message: CreatorMessage.ToggledReader({ which: "decision" }),
+            }),
+            Switch(h, {
+              on: model.readers.endpoint,
+              label: "Read the prompt with the naming model",
+              hint: "Asked when the decision model is off or does not answer.",
+              message: CreatorMessage.ToggledReader({ which: "endpoint" }),
+            }),
           ),
         git &&
           local &&
