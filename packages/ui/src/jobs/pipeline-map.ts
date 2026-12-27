@@ -2,7 +2,7 @@
 // follow (packages/server/src/jobs/pipeline-view.ts); here it is only put in
 // columns, folded and worded. Nothing is added to it, so nothing here can say
 // something the pipeline does not do. All pure, and tested.
-import { ago, agoLong, describeCron, elapsed } from "../domain/time.ts"
+import { ago, agoLong, describeCron, describeEvery, elapsed } from "../domain/time.ts"
 import { triggerLine } from "./spec.ts"
 import type { PathStep, PipelineLine, PipelinePart, PipelineShown } from "./client.ts"
 
@@ -26,6 +26,8 @@ export interface Box {
 export interface Row {
   readonly id: string
   readonly title: string
+  /** A script runs now and then: what starts it, and whether that is the clock. A service has none. */
+  readonly starts: { readonly by: "clock" | "trigger"; readonly words: string } | null
   readonly detail: string
   readonly tone: Tone
   readonly dim: boolean
@@ -78,15 +80,24 @@ const eventWords: Record<string, string> = {
   run_ended: "when a run ends",
   ask_changed: "when a question changes",
 }
+const everySeconds = (config: unknown): number | null => {
+  const every = (config as { readonly every_seconds?: unknown } | null | undefined)?.every_seconds
+  return typeof every === "number" ? every : null
+}
 /** What starts a script, in words. */
 export const clockWords = (part: PipelinePart): string =>
   part.kind === "started"
     ? (part.starts ?? []).map(triggerLine).join("; ") || "By hand"
     : part.kind === "event"
       ? (eventWords[part.name] ?? part.name)
-      : part.name.startsWith("every ")
-        ? part.name
-        : describeCron(part.name)
+      : everySeconds(part.config) !== null
+        ? describeEvery(everySeconds(part.config)!)
+        : part.name.startsWith("every ")
+          ? part.name
+          : describeCron(part.name)
+const byClock = (part: PipelinePart): boolean =>
+  part.kind === "schedule" ||
+  (part.kind === "started" && (part.starts ?? []).some((one) => one.kind === "schedule"))
 const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1)
 
 const stateTone: Record<string, Tone> = {
@@ -267,6 +278,7 @@ export function drawn(
         const { tone, detail } = standing(one, lines, now)
         const held = flows.some((line) => line.from === one.id && line.held)
         const words = detail.split(" · ")
+        const clock = clocks.get(one.id)
         // There is room for one word: what is wrong, else when it last had something.
         // That it only ran is left to its own panel: the name matters more.
         const word =
@@ -280,6 +292,13 @@ export function drawn(
         return {
           id: one.id,
           title: titleOf(one),
+          starts:
+            one.kind === "script"
+              ? {
+                  by: clock && byClock(clock) ? "clock" : "trigger",
+                  words: clock ? capital(clockWords(clock)) : "By hand",
+                }
+              : null,
           detail: live ? word : "",
           tone: !live ? "quiet" : held && tone !== "bad" ? "warn" : tone,
           dim: picks && !flows.some((line) => line.from === one.id && lineLit(line)),

@@ -52,6 +52,12 @@ const PipelineMap = Mount.make(
             Schema.Struct({
               id: Schema.String,
               title: Schema.String,
+              starts: Schema.NullOr(
+                Schema.Struct({
+                  by: Schema.Literals(["clock", "trigger"]),
+                  words: Schema.String,
+                }),
+              ),
               detail: Schema.String,
               tone: Tone,
               dim: Schema.Boolean,

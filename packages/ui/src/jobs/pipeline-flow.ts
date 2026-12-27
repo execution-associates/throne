@@ -16,7 +16,16 @@ import {
 import "@xyflow/react/base.css"
 import { createElement as el, Fragment, useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
-import { type Box, type Drawn, heightOf, placed, type Track, type Wire } from "./pipeline-map.ts"
+import { shapesOf } from "../icons.ts"
+import {
+  type Box,
+  type Drawn,
+  heightOf,
+  placed,
+  type Row,
+  type Track,
+  type Wire,
+} from "./pipeline-map.ts"
 import "./flow.css"
 
 type BoxNode = Node<{
@@ -25,6 +34,39 @@ type BoxNode = Node<{
   chosen: string | null
   pick: (id: string) => void
 }>
+/** A service is always on, and its dot is how it is. A script is not: what starts it is shown instead. */
+function Mark({ starts }: { starts: Row["starts"] }) {
+  if (starts === null)
+    return el(
+      "span",
+      { className: "pipe-mark", "aria-hidden": true },
+      el("span", { className: "pipe-dot rounded-full" }),
+    )
+  return el(
+    "span",
+    {
+      className: "pipe-mark",
+      role: "img",
+      "aria-label": starts.words,
+      title: starts.words,
+      "data-starts": starts.by,
+    },
+    el(
+      "svg",
+      {
+        viewBox: "0 0 20 20",
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth: 1.8,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        "aria-hidden": true,
+      },
+      ...shapesOf(starts.by).map(([tag, attrs], at) => el(tag, { key: at, ...attrs })),
+    ),
+  )
+}
+
 /** Where items come from, each by name with how it is; a press on one is about that one. */
 function Sources({
   box,
@@ -57,7 +99,7 @@ function Sources({
           key: row.id,
           type: "button",
           className:
-            "pipe-row flex w-full flex-none cursor-pointer items-center gap-2 border-t border-line px-3 text-left",
+            "pipe-row flex w-full flex-none cursor-pointer items-center gap-1 border-t border-line px-3 text-left",
           "data-part": row.id,
           "data-tone": row.tone,
           "data-dim": row.dim && !box.dim ? "" : undefined,
@@ -66,7 +108,7 @@ function Sources({
           title: row.title,
           onClick: () => pick(row.id),
         },
-        el("span", { className: "pipe-dot flex-none rounded-full", "aria-hidden": true }),
+        el(Mark, { starts: row.starts }),
         el(
           "span",
           { className: "min-w-0 flex-1 truncate-1 text-12 font-medium text-strong" },

@@ -351,6 +351,23 @@ export default Pipeline.define("harbor", { input: Schema.Json, output: Schema.Js
       ).toSorted(),
       ["Harbor log", "gull", "poll", "tide"],
     )
+    // A script says what starts it; a service has its dot.
+    assert.deepEqual(
+      (
+        await page.$$eval(".pipe-row", (all) =>
+          all.map((one) => {
+            const mark = one.querySelector<HTMLElement>("[data-starts]")
+            return [(one as HTMLElement).title, mark?.dataset.starts ?? "dot", mark?.title ?? ""]
+          }),
+        )
+      ).toSorted(),
+      [
+        ["Harbor log", "dot", ""],
+        ["gull", "trigger", "By hand"],
+        ["poll", "clock", "Every 10 seconds"],
+        ["tide", "trigger", "By hand"],
+      ],
+    )
     assert.ok(
       (await page.$$eval(".pipe-label", (all) => all.map((one) => one.textContent))).includes(
         "deliver, digest",
