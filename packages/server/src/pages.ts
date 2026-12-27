@@ -25,7 +25,7 @@ import { shareErrors } from "@throne/protocol"
 // proxies to hand the agent's HTML over as it wrote it.
 import { bridge, inject, pageHeaders, isDocument } from "./page-document.ts"
 import { eventName } from "./page-event-types.ts"
-import { besideFile, folderVersion, pageTokens } from "./page-assets.ts"
+import { besideFile, folderVersion, pageFilesPath, pageTokens } from "./page-assets.ts"
 import type { PageEventSink, PageEventsConfig } from "./page-event-types.ts"
 import type { PageEvents } from "./page-events.ts"
 import { stateViewer, storageLimit, type PageState, type StateAddress } from "./page-state.ts"
@@ -566,12 +566,14 @@ export async function servePage(
   // A folder's page starts at its index, a file's at the file, by its own name.
   const entry = opened.folder ? "index.html" : posix.basename(opened.path)
   const site = () => `~${tokens.mint(page, id, opened.nonce)}/${encodeURIComponent(entry)}`
+  const frame = () =>
+    `${pageFilesPath}${encodeURIComponent(page)}/${encodeURIComponent(id)}/${site()}`
   // A page opened in a tab of its own (the Library's link, once its agent has
   // ended) goes on to its token, so its relative assets load.
   if (!asset && request.method === "GET" && request.headers.get("sec-fetch-dest") === "document")
     return new Response(null, {
       status: 302,
-      headers: { Location: `${pathname}/${site()}`, "Cache-Control": "no-store" },
+      headers: { Location: frame(), "Cache-Control": "no-store" },
     })
   const isEntry = !asset || asset.relative === entry
   const path = opened.folder
@@ -615,12 +617,15 @@ export async function servePage(
   if (asset) {
     headers.set("Access-Control-Allow-Origin", "*")
     headers.set("Cross-Origin-Resource-Policy", "cross-origin")
+    // Reached without a login, so nothing between here and the browser may keep it.
+    headers.set("Cache-Control", "private, no-cache, no-transform")
     if (!html) headers.set("Content-Type", Bun.file(path).type || "application/octet-stream")
   } else if (request.method === "HEAD") {
     // A file's page has a header of its own: a shell that predates it reads the
     // folder's token as leading to index.html, which here is some other file.
     if (opened.folder) headers.set("Throne-Page-Token", tokens.mint(page, id, opened.nonce))
     else if (!entry.includes("\\")) headers.set("Throne-Page-Site", site())
+    if (!entry.includes("\\")) headers.set("Throne-Page-Frame", frame())
     headers.set("Cache-Control", "no-store, no-transform")
   }
   // The viewer's storage is private and changes independently of the site.
@@ -687,7 +692,9 @@ export async function pageRoute(
         "Cache-Control": "private, max-age=3600",
       },
     })
-  const match = /^\/api\/pages\/([^/]+)\/([a-z0-9]+)(?:\/(events|receipt|state|~.*))?$/.exec(path)
+  const match = path.startsWith(pageFilesPath)
+    ? /^\/page-files\/([^/]+)\/([a-z0-9]+)\/(~.*)$/.exec(path)
+    : /^\/api\/pages\/([^/]+)\/([a-z0-9]+)(?:\/(events|receipt|state|~.*))?$/.exec(path)
   if (!match) return missing()
   let page: string
   try {

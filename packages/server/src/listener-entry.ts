@@ -3,7 +3,7 @@ import { refuse } from "./guard.ts"
 import { gateAccess, type Health, serveHealth } from "./healthz.ts"
 import { serveClientMetadata } from "./gateway/metadata.ts"
 import type { Registry } from "./gateway/registry.ts"
-import type { PageTokens } from "./page-assets.ts"
+import { pageFilesPath, type PageTokens } from "./page-assets.ts"
 import type { DocSocketData } from "./docs-socket.ts"
 import { pushHookPath } from "./push/hook.ts"
 
@@ -40,6 +40,14 @@ export async function listenerEntry(
   ) {
     return { caller: undefined }
   }
+  // A page's own files, which its frame asks for without Access's cookie: the token in the path
+  // opens them, and only a GET or HEAD of that page's files (page-assets.ts).
+  if (
+    role === "access" &&
+    url.pathname.startsWith(pageFilesPath) &&
+    deps.assetTokens?.asset(request)
+  )
+    return { caller: undefined }
   if (role === "access") {
     const gated = await gateAccess(
       request,

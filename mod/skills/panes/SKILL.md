@@ -378,8 +378,11 @@ What you see is a copy. To show a newer version, read the artifact again and rew
 ### What a page can't do
 
 Files and folders run in a sandbox with an opaque origin. The page can't read throne's cookies or
-call its tools. Opening a single file gives it no access to files beside it. A folder's relative
-links use a prefix that survives server restarts and rotates after closing and reopening the tab.
+call its tools. Opening a single file lets it load the web files beside it (images, fonts, styles,
+scripts, JSON), but no hidden or secret-named ones, and nothing when it sits right in a home folder.
+A folder's relative links use a prefix that survives server restarts and rotates after closing and
+reopening the tab. Behind Cloudflare Access, images, fonts and scripts beside a page need Access to
+let `/page-files/*` through. If they don't load there, put them inline in the HTML.
 Fetching HTML as a resource gives you the file without the bridge. An artifact's connectors and
 stored data need claude.ai's runtime.
 

@@ -31,7 +31,11 @@ export function refuse(
   if (!host || (knownHost && !names().has(bare(host)))) {
     return new Response("unknown host", { status: 421 })
   }
-  if (request.url.includes("/api/pages/") && tokens?.asset(request)) return undefined
+  if (
+    (request.url.includes("/api/pages/") || request.url.includes("/page-files/")) &&
+    tokens?.asset(request)
+  )
+    return undefined
   const origin = request.headers.get("origin")
   if (origin !== null) {
     let originHost: string

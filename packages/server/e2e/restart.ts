@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { mcpHeaders, modernParams } from "@throne/protocol"
 import type { FakeVaults } from "../test/fake-op.ts"
 import { fromBase32, totp } from "../src/totp.ts"
+import { run as pageFiles } from "./page-files.ts"
 import { chooseMenu, type System } from "./system.ts"
 
 /** RFC 6238's seed, in base32. */
@@ -375,6 +376,7 @@ export async function run(s: System) {
   await enter("echo resumed-$((answer+1))")
   await screen("resumed-42")
   await assertAdmission()
+  await pageFiles(s, access, address)
   // The linked key is served from what was read and sealed before: listed again, never read.
   assert.equal(await served("STRIPE_KEY"), "sk-journey-0002")
   assert.equal((await vaults.read()).calls["item get"], undefined)

@@ -191,7 +191,7 @@ import { readUiState, sharedPage, type PaneKeptPage } from "./api-settings.ts"
 import { EventDelivery } from "./event-delivery.ts"
 import { HumanInput } from "./human-input.ts"
 import { PageEvents, pageEventProvider } from "./page-events.ts"
-import { pageTokens } from "./page-assets.ts"
+import { pageFilesPath, pageTokens } from "./page-assets.ts"
 import { pageAddress, pageOwnerAt, botOfTerminal } from "./page-owner.ts"
 import { pageActions, pageEventsConfig, pageRoute, servePage } from "./pages.ts"
 import { PagePictures } from "./page-pictures.ts"
@@ -2595,6 +2595,10 @@ function routesFor(role: Role) {
         { store, call, messages: pageMessages, sink: pageEvents, state: pageState },
         caller?.email || "owner",
       ),
+    ),
+    // Its frame's files, by their token: who asks is not known here.
+    route(`${pageFilesPath}*`, ({ request }) =>
+      pageRoute(request, { store, call, messages: pageMessages, state: pageState }, "owner"),
     ),
     route("/api/bots/:name/avatar", async ({ request }, { name }) => {
       const bot = (await bots.list()).find((one) => one.name === name)

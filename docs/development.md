@@ -415,7 +415,12 @@ granted to each caller.
     `allow-same-origin`. An https address loads in the person's browser with
     its own origin. The UI (`PageView.ts`) never frames throne's origin that way.
   - `page-assets.ts`: the folder's version and the capability in its asset
-    URLs (`/~<token>/index.html` and its siblings). The token derives from a
+    URLs, `/page-files/<page>/<id>/~<token>/index.html` and its siblings. The frame's
+    opaque origin sends font and module requests without cookies (images and styles
+    too, in a browser that blocks third-party ones), so Cloudflare Access would
+    refuse them: `/page-files/*` needs an Access bypass, and there the Access listener
+    admits a GET or HEAD on a live token alone (`listener-entry.ts`). Without
+    the bypass those files load only over loopback or a tailnet dev server. The token derives from a
     stored HMAC key, pane and page ids and a nonce kept while the tab is open.
     Closing and reopening the tab rotates it. After a restart the shell's
     first HEAD poll activates the same URL. Polls and asset reads renew it

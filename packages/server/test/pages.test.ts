@@ -297,7 +297,7 @@ test("a folder's index and sibling assets share a scoped, expiring capability", 
   // Opened in a tab of its own, the folder goes on to its token.
   const opened = await get("agent-one", id, { "sec-fetch-dest": "document" })
   expect(opened.status).toBe(302)
-  expect(opened.headers.get("location")).toBe(`/api/pages/agent-one/${id}/~${token}/index.html`)
+  expect(opened.headers.get("location")).toBe(`/page-files/agent-one/${id}/~${token}/index.html`)
   const site = `http://localhost/api/pages/agent-one/${id}`
   const cross = (suffix: string, method = "GET") =>
     new Request(`${site}${suffix}`, {
@@ -390,7 +390,9 @@ for (const host of [null, "remote"]) {
     const site = head.headers.get("throne-page-site")!
     expect(site).toMatch(/^~[0-9a-f]{64}\/tide%20pool\.html$/)
     const tab = await serve("", "GET", { "sec-fetch-dest": "document" })
-    expect(tab.headers.get("location")).toBe(`${new URL(url).pathname}/${site}`)
+    const frame = `/page-files/agent/${pageIdOf(host, path)}/${site}`
+    expect(tab.headers.get("location")).toBe(frame)
+    expect(head.headers.get("throne-page-frame")).toBe(frame)
     const beside = (name: string) => serve(`/${site.split("/")[0]}/${name}`)
     expect(await (await beside("tide%20pool.html")).text()).toContain('<img src="rick.png">')
     const image = await beside("rick.png?v=2")

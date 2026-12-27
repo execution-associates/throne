@@ -30,6 +30,14 @@ export function besideFile(host: string | null, root: string, relative: string) 
   )
 }
 
+/**
+ * Where a page's frame loads it and its files from. The frame has an opaque origin, so a browser
+ * sends its font and module requests without cookies, and others too where it blocks third-party
+ * ones: Cloudflare Access refuses those before throne sees them. This path holds nothing but what
+ * a live token opens, so an Access bypass can cover it whole (listener-entry.ts).
+ */
+export const pageFilesPath = "/page-files/"
+
 const keyOf = (page: string, id: string) => `${page}/${id}`
 const secretName = "page_assets_hmac"
 
@@ -77,7 +85,7 @@ export class PageTokens {
   asset(request: Request, now = Date.now()) {
     if ((request.method !== "GET" && request.method !== "HEAD") || request.headers.has("upgrade"))
       return
-    const match = /^\/api\/pages\/([^/]+)\/([a-z0-9]+)\/~([a-f0-9]{64})\/(.*)$/.exec(
+    const match = /^\/(?:api\/pages|page-files)\/([^/]+)\/([a-z0-9]+)\/~([a-f0-9]{64})\/(.*)$/.exec(
       new URL(request.url).pathname,
     )
     if (!match) return
