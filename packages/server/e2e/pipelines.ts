@@ -335,6 +335,7 @@ export default Pipeline.define("harbor", { input: Schema.Json, output: Schema.Js
     // Many places items come from are listed, each by what the pipeline calls it, and each pressed for itself.
     await script("tide", "return null")
     await script("gull", "return null")
+    await s.tool("add_trigger", { job: "tide", kind: "schedule", config: { every_seconds: 3600 } })
     await s.tool("update_job", {
       job: "harbor",
       files: wiring({
@@ -350,6 +351,23 @@ export default Pipeline.define("harbor", { input: Schema.Json, output: Schema.Js
         await page.$$eval(".pipe-row", (all) => all.map((one) => (one as HTMLElement).title))
       ).toSorted(),
       ["Harbor log", "gull", "poll", "tide"],
+    )
+    // A script says what starts it; a service has its dot.
+    assert.deepEqual(
+      (
+        await page.$$eval(".pipe-row", (all) =>
+          all.map((one) => {
+            const mark = one.querySelector<HTMLElement>("[data-starts]")
+            return [(one as HTMLElement).title, mark?.dataset.starts ?? "dot", mark?.title ?? ""]
+          }),
+        )
+      ).toSorted(),
+      [
+        ["Harbor log", "dot", ""],
+        ["gull", "trigger", "By hand"],
+        ["poll", "clock", "Every 10 seconds"],
+        ["tide", "clock", "Every hour"],
+      ],
     )
     assert.ok(
       (await page.$$eval(".pipe-label", (all) => all.map((one) => one.textContent))).includes(

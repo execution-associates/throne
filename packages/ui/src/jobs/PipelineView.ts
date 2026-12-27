@@ -24,7 +24,7 @@ import {
   watchPipeline,
 } from "./client.ts"
 import { Problem } from "./parts.ts"
-import { clockWords, drawn, isEnd, kindOfPart, standing, titleOf } from "./pipeline-map.ts"
+import { drawn, isEnd, kindOfPart, standing, startWords, titleOf } from "./pipeline-map.ts"
 
 const picked = "pipeline-pick"
 /** The element the map is drawn in; `on("pipeline-pick")` hears each press on a box. */
@@ -52,6 +52,12 @@ const PipelineMap = Mount.make(
             Schema.Struct({
               id: Schema.String,
               title: Schema.String,
+              starts: Schema.NullOr(
+                Schema.Struct({
+                  by: Schema.Literals(["clock", "trigger"]),
+                  words: Schema.String,
+                }),
+              ),
               detail: Schema.String,
               tone: Tone,
               dim: Schema.Boolean,
@@ -312,8 +318,11 @@ export const PipelineView = Html.component({
 
     const about = (part: PipelinePart) => {
       const into = lines.filter((one) => one.to === part.id && !clock(one.from))
-      const started = lines.find((one) => one.to === part.id && clock(one.from))
-      const by = started && parts.find((one) => one.id === started.from)
+      const by = lines
+        .filter((one) => one.to === part.id && clock(one.from))
+        .flatMap((line) => parts.filter((one) => one.id === line.from))
+      const starts = startWords(by)
+      const next = Math.min(...by.flatMap((one) => one.next_fire ?? []))
       const { detail } = standing(part, lines, now)
       return Panel(
         h,
@@ -337,14 +346,8 @@ export const PipelineView = Html.component({
           .class("flex flex-col gap-1")
           .children(
             fact("Now", detail),
-            by
-              ? fact(
-                  "Starts",
-                  by.next_fire
-                    ? `${clockWords(by)}, next ${when(now, by.next_fire)}`
-                    : clockWords(by),
-                )
-              : false,
+            starts !== null &&
+              fact("Starts", Number.isFinite(next) ? `${starts}, next ${when(now, next)}` : starts),
             part.reaches && part.reaches.length > 0
               ? fact("Reaches", part.reaches.map((one) => reached(one.kind, one.name)).join(", "))
               : false,

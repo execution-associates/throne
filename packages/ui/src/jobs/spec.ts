@@ -3,7 +3,7 @@
 // a card's state, the Runs tab's numbers, and the scripts a new job starts
 // from. Nothing here draws; each is tested (spec.test.ts).
 import { checkJobUi } from "@throne/protocol"
-import { agoLong, describeCron, elapsed } from "../domain/time.ts"
+import { agoLong, describeCron, describeEvery, elapsed } from "../domain/time.ts"
 import type { JobStarter } from "../routes.ts"
 import type {
   JobSpec,
@@ -77,8 +77,7 @@ export const triggerLine = (trigger: Pick<Trigger, "kind" | "config" | "auth">):
     return `${describeCron(config.cron)}, ${String(config.time_zone ?? "UTC")}`
   if (typeof config.once_at === "string")
     return `Once, ${new Date(config.once_at).toLocaleString()}`
-  if (typeof config.every_seconds === "number")
-    return `Every ${elapsed(config.every_seconds * 1000)}`
+  if (typeof config.every_seconds === "number") return describeEvery(config.every_seconds)
   return "Schedule"
 }
 
