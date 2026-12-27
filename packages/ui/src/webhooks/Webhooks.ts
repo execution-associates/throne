@@ -1280,7 +1280,7 @@ export const Webhooks = Html.component({
         : h.div.class("flex min-w-0 items-start gap-4 max-md:flex-col").children(
             h.nav
               .class(
-                "webhooks-list w-72 flex-none overflow-hidden rounded-surface border border-line bg-plate max-md:w-full",
+                "webhooks-list clip-rows w-72 flex-none rounded-surface border border-line bg-plate max-md:w-full",
                 inOne && "max-md:hidden",
               )
               .attr("aria-label", "Webhooks")

@@ -44,6 +44,7 @@ export const Panel = <M>(
     .class(
       options.hook ?? "setup-section",
       "@container/panel min-w-0 rounded-surface border border-line bg-plate shadow-lift",
+      options.flush === true && "clip-rows",
     )
     .attr("data-panel", "")
     .attr(

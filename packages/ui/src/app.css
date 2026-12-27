@@ -862,11 +862,13 @@ select.caret {
     rotate: 90deg;
   }
 
-  /* The plate's corners, on the heads that fill them. */
-  .setting-list > :first-child:is(.setting) > .setting-head,
-  .setting-list > .setting-rows:first-child > :first-child > .setting-head {
-    border-start-start-radius: inherit;
-    border-start-end-radius: inherit;
+  /* A rounded box whose rows run to its edges: it cuts their highlights to its
+     corners, and draws a full-width row's focus ring inside, where the cut leaves it. */
+  .clip-rows {
+    overflow: clip;
+  }
+  .clip-rows :is(.log-open, .arrival-open, .plan-slip-row, .webhook-row):focus-visible {
+    outline-offset: -2px;
   }
 
   @media (max-width: 859.98px) {

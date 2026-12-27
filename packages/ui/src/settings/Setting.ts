@@ -147,7 +147,7 @@ export const SettingControl = <M>(
 export const SettingList = <M>(h: Html.H<M>, ...rows: View.Children<M, never>) =>
   h.div
     .class(
-      "setting-list flex min-w-0 flex-col divide-y divide-line rounded-surface border border-line bg-plate shadow-lift",
+      "setting-list clip-rows flex min-w-0 flex-col divide-y divide-line rounded-surface border border-line bg-plate shadow-lift",
     )
     .children(rows)
 
