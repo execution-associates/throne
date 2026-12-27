@@ -207,10 +207,15 @@ describe("a pipeline", () => {
   test("a start that was cut off is made again as the same run", async () => {
     await make(straight)
     let stopped = true
-    starting = () => (stopped ? new Promise(() => {}) : Promise.resolve())
+    const asked = Promise.withResolvers<void>()
+    starting = () => {
+      if (!stopped) return Promise.resolve()
+      asked.resolve()
+      return new Promise(() => {})
+    }
     await pipelines.emit(await collect(), "one", "x")
     void pipelines.tick()
-    await Bun.sleep(50)
+    await asked.promise
     const { run } = (await db.get<{ run: string }>("SELECT run FROM push_deliveries"))!
     // Another throne finds it claimed, with no run of that name.
     stopped = false

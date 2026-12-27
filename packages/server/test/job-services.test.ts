@@ -262,7 +262,13 @@ export default Service.make("loop", {
     settings: { secrets: ["KEY"], input: { out }, hooks: { OUT: "src_1" } },
   })
   expect(made.job.service).toMatchObject({ state: "healthy", port: null })
-  const read = () => readFileSync(out, "utf8").split(" ")
+  // It is healthy before its first write, and one can be read half done: the last whole one counts.
+  let whole: string[] = []
+  const read = () => {
+    const got = existsSync(out) ? readFileSync(out, "utf8").split(" ") : []
+    if (got.length === 5) whole = got
+    return whole
+  }
   await until("steps past the first", () => Number(read()[0]) > 5)
   expect(read().slice(3)).toEqual([String(secretValue.length), "loop"])
   expect(pushed.map((one) => one.text)).toEqual(["tick 0", "tick 1", "tick 2"])

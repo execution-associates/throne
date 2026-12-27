@@ -30,6 +30,8 @@ export interface TipOptions<Msg> {
    * kit's own click only closes it. Pressing anywhere else still closes it.
    */
   readonly tap?: boolean
+  /** The tip adds to the control's label: a screen reader reads it as the control's description. */
+  readonly describes?: boolean
 }
 
 export const tipPopupClass =
@@ -47,6 +49,7 @@ export const Tip = <Msg>(h: Html.H<Msg>, options: TipOptions<Msg>) =>
       delay: 300,
       disableHoverablePopup: true,
       closeOnClick: options.tap !== true,
+      describesTrigger: options.describes === true,
     },
     onEmit: {
       RequestedOpen: () => options.onOpen,
