@@ -34,7 +34,7 @@ export const IsbDatabase = Resource<IsbDatabase>("Lasso.IsbDatabase")
  * On the host: adopt or create the database, then put its password into
  * ~/.pgpass first (where it wins over a wildcard line), every other line kept.
  */
-const ensure = (props: IsbDatabaseProps): string => {
+export const ensureIsb = (props: DatabaseSettings): string => {
   const q = (value: string | number) => Host.quote(String(value))
   return `set -e
 org=${q(props.org)} project=${q(props.project)} name=${q(props.name)}
@@ -76,7 +76,7 @@ export const IsbDatabaseProvider = () =>
 
       reconcile: ({ news }) =>
         Effect.map(
-          Host.exec(news.host, ensure(checkedSettings(news)), {
+          Host.exec(news.host, ensureIsb(checkedSettings(news)), {
             what: `isb database ${news.org}/${news.name}`,
           }),
           () => ({ url: urlOf(news) }),

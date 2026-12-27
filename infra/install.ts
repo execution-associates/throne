@@ -3,6 +3,7 @@
 // this machine, deploy.env), then the deploy (infra/deploy.ts --release). Every
 // step keeps what is there, so running it again updates throne.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fail, main, must, root } from "./src/checkout.ts"
 import { deployEnvFile, loadDeployEnv } from "./src/deploy-env.ts"
@@ -69,10 +70,12 @@ main(async () => {
   const url = `http://127.0.0.1:${process.env.THRONE_ENV_THRONE_PORT || "8290"}`
   if (!(await answers(url)))
     return fail(`install: throne does not answer on ${url}: journalctl -u throne says why`)
+  const user = userInfo().username
   console.log(`
-throne runs on ${url}, on this machine only. From another one:
-  ssh -L 8290:${url.slice("http://".length)} ${process.env.USER ?? "you"}@this-machine   # then open http://127.0.0.1:8290
-Its agents are your own Claude Code, installed and signed in as ${process.env.USER ?? "this user"}:
-  curl -fsSL https://claude.ai/install.sh | bash && claude
-Run the same installer again to update throne.`)
+throne runs on ${url}, on this machine only. From another one, with your ssh login here:
+  ssh -L 8290:${url.slice("http://".length)} <login>@<this machine>   # then open http://127.0.0.1:8290
+Its agents are Claude Code, installed and signed in as ${user}${process.env.SUDO_USER ? ` (sudo -iu ${user})` : ""}:
+  curl -fsSL https://claude.ai/install.sh | bash
+  claude
+Settings: ${deployEnvFile()}. Run the installer again to update throne.`)
 })

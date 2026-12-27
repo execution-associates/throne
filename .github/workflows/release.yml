@@ -4,7 +4,7 @@ name: release
 # holding the throne binary (the UI and every command built into it),
 # throne-ask and throne-ask-wait (links to throne, which runs as the command a
 # link is named for) and the Claude Code mod, plus checksums.txt and
-# install.sh, which installs the newest archive.
+# install.sh, which installs the newest release.
 #
 # The archives are named throne-<version>-<os>-<arch>.tar.gz. Throne 8's
 # `throne update` downloads a bare throne-<os>-<arch> asset from the newest

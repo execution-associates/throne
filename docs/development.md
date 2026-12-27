@@ -1771,6 +1771,15 @@ what a deploy would change; `bun run deploy` applies the stack with whatever
 binary of this checkout's version in `dist/` (`infra/src/published.ts`, checked
 against the release's `checksums.txt`) and deploys that.
 
+`install.sh` is how a fresh Ubuntu or Debian machine gets there. Its shell does
+root's part: packages, the user, and sudo without a password for that user until
+it ends (`/etc/sudoers.d/throne-install`, where it would ask for one). It checks
+out the newest release in `~/.local/share/throne-source` and runs
+`infra/install.ts` there with the pinned bun: a key for ssh to this machine,
+`~/.config/throne/deploy.env` from `deploy.env.example` when there is none, then
+`deploy:release`. To try a branch on a throwaway machine, set `THRONE_REF` (and
+`THRONE_REPO_URL`); the binary is still the published one of that version.
+
 `infra/host.ts` (`bun run plan`, `deploy`, `deploy:yes`) runs Alchemy on the host, never in a sandbox, since it
 reaches the machine over ssh and does root's work with `sudo -n`. Nothing a
 sandbox can write runs with that power: the checkout is mounted into its
@@ -1800,12 +1809,16 @@ it up front. The stack holds:
   environment, the tap for its own code, the gateway for its bundle or
   environment. A plan reads the machine as it is, so a file changed by hand
   shows as a change, and a deploy puts it back.
+- **herdr-core**, with `THRONE_HERDR_CORE=install` (`infra/src/herdr-core.ts`),
+  which `install.sh` sets on a machine that has no `hc`: the version throne is
+  tested with, run as the user's `hc.service`. `hc update` updates it from then
+  on, and no deploy does.
 - **The database**: throne's Postgres (`infra/src/database.ts`). A URL in
   `THRONE_ENV_THRONE_DATABASE_URL` is a Postgres of yours, anywhere, and the
   deploy makes none. Without one it makes `throne-db` on the host, published on
   `127.0.0.1:5432`: an isb database (`Lasso.IsbDatabase`) where the host runs
   isb, else a Docker container (`Throne.DockerDatabase`, its data in the volume
-  of the same name). `THRONE_DB_RUNTIME` says which; without it the host is
+  of the same name, with `sudo` where the user may not use Docker). `THRONE_DB_RUNTIME` says which; without it the host is
   asked, a Docker database already there wins, and a Docker or isb that is
   installed and does not answer stops the deploy, since throne's data may be in
   it. The rest is overridable as `THRONE_DB_…` (`deploy.env.example` has the

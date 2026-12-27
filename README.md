@@ -130,45 +130,44 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
 
 ## Install
 
-On Linux, deploy it as a service. The deploy sets up its Postgres too:
+On a fresh Ubuntu (or Debian) machine:
 
 ```sh
-git clone https://github.com/execution-associates/throne && cd throne
-cp deploy.env.example deploy.env   # works as it is
-bun run deploy:release             # then open http://127.0.0.1:8290
+curl -fsSL https://raw.githubusercontent.com/execution-associates/throne/main/install.sh | sh
 ```
 
-It is an [Alchemy](https://alchemy.run) program that installs this version's
-published release, makes a Postgres in Docker (or in isb, where the machine has
-it), and runs throne under systemd. Running it again changes only what differs.
-To update, `git pull` and run it again.
+Then open http://127.0.0.1:8290 there. It installs what the machine lacks (git,
+rsync, an ssh server, Docker), checks out the newest release in
+`~/.local/share/throne-source`, and deploys it with
+[Alchemy](https://alchemy.run): [herdr-core](https://github.com/herdrdev/herdr-core),
+a Postgres in Docker (or in isb, where the machine has it), and throne as a
+systemd service. Run it again to update; that changes only what differs.
 
-- **What it needs:** [Bun](https://bun.sh), git, rsync, systemd, Docker that
-  your user can run, `sudo` without a password, and an ssh server, since it
-  reaches even its own machine over ssh. Make it a key once:
+- **Who it runs as:** you. As root, it is whoever ran `sudo`, else a user
+  `throne` that it makes. It asks for your sudo password when there is one, and
+  lets the deploy use sudo without it until it ends.
+- **Your own Postgres** (16 or later) instead: put its password in `~/.pgpass`
+  (mode 600) and give its URL, and none is made:
 
   ```sh
-  mkdir -p ~/.ssh && chmod 700 ~/.ssh
-  ssh-keygen -t ed25519 -N '' -f ~/.ssh/alchemy_localhost
-  echo "from=\"127.0.0.1,::1\" $(cat ~/.ssh/alchemy_localhost.pub)" >> ~/.ssh/authorized_keys
-  chmod 600 ~/.ssh/authorized_keys
-  ssh -i ~/.ssh/alchemy_localhost 127.0.0.1 true   # answer yes, once
+  curl -fsSL https://raw.githubusercontent.com/execution-associates/throne/main/install.sh |
+    THRONE_DATABASE_URL=postgresql://throne@db.example.com:5432/throne sh
   ```
 
-- **Your own Postgres** (16 or later): put its URL in
-  `THRONE_ENV_THRONE_DATABASE_URL` in `deploy.env`, and its password in
-  `~/.pgpass` (mode 600) rather than in the URL. The deploy then makes none.
-- **Backups are yours either way.** The Docker database's data is in the volume
-  `throne-db`: `docker exec throne-db pg_dump -U throne throne > throne.sql`.
-- **A hostname of your own**, behind Cloudflare Access, is optional: see
+- **Settings** are in `~/.config/throne/deploy.env`: change them and run it again.
+  A hostname of your own, behind Cloudflare Access, is one of them: see
   [Deploying](docs/development.md#deploying).
+- **Backups are yours.** The database's data is in the Docker volume `throne-db`:
+  `sudo docker exec throne-db pg_dump -U throne throne > throne.sql`.
+- **An ssh server it had to install** listens on this machine only, for Alchemy.
+  Remove `/etc/ssh/sshd_config.d/10-throne-loopback.conf` to let others in.
 
 ### Only the program
 
 On a Mac, or to run throne yourself on a Postgres you have:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/execution-associates/throne/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/execution-associates/throne/main/install.sh | sh -s -- --program
 export THRONE_DATABASE_URL=postgresql://throne@127.0.0.1:5432/throne   # your Postgres
 throne                        # then open http://127.0.0.1:8290
 ```
