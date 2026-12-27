@@ -113,6 +113,8 @@ const shared = (type: string) => `import { Schema } from "effect"
 import { Pipeline, Script, Service } from "throne"
 export const Item = Schema.Struct({ id: Schema.String, text: Schema.${type} })
 export const spring = Service.define("spring", { emits: Item })
+export const tick = Script.define("tick")
+export const tock = Script.define("tock")
 export const keep = Script.define("keep", { input: Item, output: Schema.Null })
 export const one = Pipeline.define("one", { input: Schema.String, output: Schema.String })
 export const two = Pipeline.define("two", { input: Schema.String, output: Schema.String })
@@ -157,14 +159,23 @@ export default keep.handler((item) => Step.run("keep", Effect.sync(() => { appen
   const river = (type: string) => ({
     "parts.ts": shared(type),
     "main.ts": `import { Pipeline } from "throne"
-import { keep, spring } from "./parts.ts"
-export default Pipeline.make("river", [Pipeline.from(spring).to(keep)])`,
+import { keep, spring, tick, tock } from "./parts.ts"
+export default Pipeline.make("river", [
+  Pipeline.from(spring).to(keep),
+  Pipeline.every("1 hour", tick),
+  Pipeline.cron("0 4 * * *", "UTC", tock),
+])`,
   })
   const has = async () => (await readFile(kept, "utf8")).split("\n").filter(Boolean)
   const revision = async (job: string) =>
     (await s.tool<{ job: { revision: number } }>("get_job", { job })).job.revision
 
   await s.tool("create_job", { name: "keep", files: keep("String") })
+  for (const name of ["tick", "tock"])
+    await s.tool("create_job", {
+      name,
+      code: `import { Effect } from "effect"\nimport { Script } from "throne"\nexport default Script.make("${name}", { run: () => Effect.succeed(null) })`,
+    })
   await s.tool("create_job", { name: "spring", files: spring("String"), service: {} })
   await s.tool("create_job", { name: "river", files: river("String"), pipeline: true })
   await appendFile(feed, "heron\n")

@@ -778,10 +778,8 @@ type Takes<A, I> = [A] extends [I]
   ? unknown
   : { readonly "this script does not take what comes to it": { comes: A; takes: I } }
 type Sendable<A> = [A] extends [Told] ? unknown : { readonly "this has no text or note to send": A }
-/** What a schedule gives the script it runs. */
-interface Due {
-  readonly due: string
-}
+/** What a schedule gives the script it runs. A type, as an interface is not known to be JSON. */
+type Due = { readonly due: string }
 export interface PartOptions {
   readonly title?: string
   readonly atOnce?: number

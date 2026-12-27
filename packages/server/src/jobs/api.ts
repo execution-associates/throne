@@ -233,7 +233,7 @@ export function jobActions(deps: {
       // Each to its end, so that what is dropped is all there is.
       const tried = await Promise.allSettled(
         all.map(async ({ current, spec, from }) => {
-          const revision = await store.draft(current.id, spec, current.revision)
+          const revision = await store.draft(current.id, spec, current.revision, from !== undefined)
           const draft = { current, revision, build: { ok: false, at: 0 } as Build }
           drafts.push(draft)
           draft.build =
