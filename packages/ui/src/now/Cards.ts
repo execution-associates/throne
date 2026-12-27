@@ -316,7 +316,7 @@ const Plan = (h: Html.H<AppMessage>, plan: string) =>
     .attr("aria-label", "Plan")
     .attr("tabindex", "0")
     .on("keydown", stay)
-    .children(Prose(h, plan))
+    .children(h.div.class("max-w-plan").children(Prose(h, plan)))
 
 /**
  * What a permission dialog would allow, in full: the person answers on it.
@@ -697,7 +697,7 @@ export const AskCard = (
                   .children(ask.question)
               : ask.question,
           ),
-          ask.why ? CardProse(h, ask.why) : false,
+          ask.why ? CardProse(h, ask.why, isPlanAsk(ask)) : false,
           ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
           terminalOnly &&
             CardDetail(

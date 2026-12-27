@@ -95,11 +95,15 @@ export const CardDetail = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
 /**
  * The detail as the chat draws a message (ui/Prose.ts): an ask's `why` is
  * the bot's own Markdown, so `[#91](…)` is a link "#91", `**this**` bold and
- * `code` a chip, while plain text reads exactly as written.
+ * `code` a chip, while plain text reads exactly as written. It keeps a reading
+ * width; a plan, a document of its own, gets more of it.
  */
-export const CardProse = <M>(h: Html.H<M>, text: string) =>
+export const CardProse = <M>(h: Html.H<M>, text: string, plan = false) =>
   h.div
-    .class("card-detail min-w-0 max-w-prose text-13 leading-relaxed text-ink")
+    .class(
+      "card-detail min-w-0 text-13 leading-relaxed text-ink",
+      plan ? "max-w-plan" : "max-w-prose",
+    )
     .children(Prose(h, text))
 
 // A bare https link in plain text, up to whitespace; closing punctuation stays text.

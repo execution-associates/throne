@@ -354,7 +354,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedForget: { id: Schema.Number },
   /** "+ New agent": on that project when one is named. */
   ClickedNewAgent: { path: Schema.String },
-  /** "New agent", ⌘O (Git), ⌘⇧O (Scratch), ⌘I (Terminal) or n on Now; `last` keeps the kind this browser last used. */
+  /** "New agent", ⌘⇧O (Git), ⌘⇧P (Scratch), ⌘I (Terminal) or n on Now; `last` keeps the kind this browser last used. */
   OpenedCreator: {
     kind: Schema.Literals(["git", "scratch", "terminal", "last"]),
     path: Schema.String,
