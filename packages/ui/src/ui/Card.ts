@@ -95,9 +95,9 @@ export const CardDetail = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
 /**
  * The detail as the chat draws a message (ui/Prose.ts): an ask's `why` is
  * the bot's own Markdown, so `[#91](…)` is a link "#91", `**this**` bold and
- * `code` a chip, while plain text reads exactly as written.
+ * `code` a chip, while plain text reads exactly as written. It keeps a reading
+ * width; a plan, a document of its own, gets more of it.
  */
-/** A card's Markdown, at a reading width: a plan, a document of its own, gets more of it. */
 export const CardProse = <M>(h: Html.H<M>, text: string, plan = false) =>
   h.div
     .class(

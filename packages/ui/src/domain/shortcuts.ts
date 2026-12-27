@@ -32,8 +32,13 @@ export type ShortcutKeys = Readonly<Record<string, string>>
 export const defaultKeys = (id: ShortcutId, onMac = mac()): string =>
   id === "new-task" && !onMac ? "" : shortcutActions.find((one) => one.id === id)!.keys
 
-export const keysFor = (id: ShortcutId, chosen: ShortcutKeys = held): string =>
-  chosen[id] ?? defaultKeys(id)
+/** The person's key, else the default, unless they gave that one to something else. */
+export const keysFor = (id: ShortcutId, chosen: ShortcutKeys = held): string => {
+  const mine = chosen[id]
+  if (mine !== undefined) return mine
+  const fallback = defaultKeys(id)
+  return Object.values(chosen).includes(fallback) ? "" : fallback
+}
 
 let held: ShortcutKeys = {}
 
