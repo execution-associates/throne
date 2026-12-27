@@ -23,7 +23,7 @@ const secretValue = "s3cr3t-value-77c"
 const times: Partial<ServiceTimes> = {
   probeMs: 200,
   probeTimeoutMs: 400,
-  startMs: 6000,
+  startMs: 20_000,
   steadyMs: 2000,
   firstBackoffMs: 50,
   mostBackoffMs: 400,

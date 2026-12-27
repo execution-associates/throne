@@ -135,7 +135,7 @@ export class Credentials {
       ? { client_id: info.client_id, client_secret: await this.resolve(id, secret) }
       : info
   }
-  // Deletes of pending sign-ins that invalidate started: a callback waits for them first.
+  // Deletes of pending sign-ins that invalidate started: a callback and a new sign-in wait for them first.
   private dropping: Promise<void> = Promise.resolve()
   // When each server (by id) and credential (by key) was last invalidated, in this process.
   private invalidated = new Map<string, number>()
@@ -314,6 +314,8 @@ export class Credentials {
   }
   async start(s: GatewayServer, user: string) {
     if (s.auth !== "oauth" || !s.enabled) throw new ActionError("enable OAuth on this server first")
+    // A change to the server just before is still deleting its sign-ins, and would take this one.
+    await this.dropping
     const started = Date.now()
     const signal = this.generation(keyOf(s, user))
     const { options } = this.registry

@@ -192,6 +192,9 @@ test("an answer pressed once; one that cannot be pressed is reported once, never
   const [second] = await w.asks.listOpen()
   w.set([blocked({ status: { state: "working", kind: null, msg: null }, statusMs: 3000 })])
   await w.asks.answer(second!.id, { choice: "deny" })
+  const reported = async () =>
+    (await w.asks.get(second!.id)).answer?.label?.startsWith("the dialog")
+  for (let i = 0; i < 500 && !(await reported()); i++) await Bun.sleep(10)
   await Bun.sleep(50)
   const settled = w.changes()
   for (let i = 0; i < 3; i++) await w.permission.pass()

@@ -1728,6 +1728,26 @@ test("forced discovery drains active calls before deleting the old session", asy
   await until(() => fake.state.deletes === 1)
 })
 
+test("a sign-in begun just after its server changed is not taken for one from before", async () => {
+  const { gateway, registry, save, fake } = await world()
+  const s = await save("oauth", { auth: "oauth" })
+  // The change's clearing of earlier sign-ins takes its time.
+  const run = registry.db.run.bind(registry.db)
+  registry.db.run = async (sql, ...args) => {
+    if (sql.startsWith("DELETE FROM secrets WHERE name LIKE")) await Bun.sleep(300)
+    return run(sql, ...args)
+  }
+  gateway.credentials.invalidate(s.id)
+  const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
+    .searchParams
+  fake.state.challenge = query.get("code_challenge")!
+  expect(
+    await gateway.credentials.callback(
+      new URLSearchParams({ state: query.get("state")!, code: "good" }),
+    ),
+  ).toBe(true)
+})
+
 for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-failure"] as const)
   test(`two hours of background sync: ${scenario}`, async () => {
     const { gateway, registry, save, fake } = await world()
@@ -1752,6 +1772,8 @@ for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-
           new URLSearchParams({ state: query.get("state")!, code: "good" }),
         ),
       ).toBe(true)
+      // Signed in, it is synced in the background: that is not what is counted.
+      await until(() => !gateway["queued"].size && !gateway["scheduled"] && !gateway["active"])
       fake.state.reject = true
       fake.state.keepRejecting = scenario === "oauth-rejected"
       fake.state.transient = scenario === "oauth-temporary"

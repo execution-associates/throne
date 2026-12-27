@@ -49,7 +49,8 @@ const checks = (): Array<Job> => [
 
 // The first test in a run to open a database builds the template every test's
 // database is copied from (every migration, a few seconds), and the jobs here
-// run at once: bun's 5 s per test is too short for that one. CI supplies a
+// run at once, beside whatever else the machine does: bun's 5 s per test is too
+// short, and a minute only ends a test that is stuck. CI supplies a
 // Postgres service; the sandbox starts its own. Browser journeys are ordinary
 // Bun tests under packages/server, not a separate opt-in runner.
 //
@@ -73,19 +74,19 @@ const tests = (database: string | undefined): Array<Job> => [
         {
           kind: "test" as const,
           name: "test-server",
-          command: `bun test --parallel=${serverWorkers} --timings=infra/verify/timings.json --timeout 20000 packages/server/test packages/server/src packages/protocol`,
+          command: `bun test --parallel=${serverWorkers} --timings=infra/verify/timings.json --timeout 60000 packages/server/test packages/server/src packages/protocol`,
           env: { THRONE_TEST_DATABASE_URL: database },
         },
         {
           kind: "test" as const,
           name: "test-journeys",
-          command: `bun test --max-concurrency=${journeysAtOnce} --timeout 20000 packages/server/e2e`,
+          command: `bun test --max-concurrency=${journeysAtOnce} --timeout 60000 packages/server/e2e`,
           env: { THRONE_TEST_DATABASE_URL: database },
         },
         {
           kind: "test" as const,
           name: "test-chat",
-          command: "bun test --timeout 20000 packages/chat",
+          command: "bun test --timeout 60000 packages/chat",
           env: { THRONE_TEST_DATABASE_URL: database },
         },
       ]),

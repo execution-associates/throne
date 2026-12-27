@@ -46,8 +46,9 @@ function fake() {
   return { state, place }
 }
 
-async function start() {
+async function start(hears = true) {
   const bot = fake()
+  bot.state.hears = hears
   h = await harness({
     reach: async (name) => (name === "jess" ? bot.place() : null),
     sweepMs: 50,
@@ -129,8 +130,7 @@ describe("delivery into a bot's terminal", () => {
   }, 15_000)
 
   test("a session that hears no lines is typed nothing and its events stay queued", async () => {
-    const bot = await start()
-    bot.hears = false
+    const bot = await start(false)
     await w.send(w.annToken, "jess", "for later")
     await Bun.sleep(300)
     expect(bot.lines).toEqual([])

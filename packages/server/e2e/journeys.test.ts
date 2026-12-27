@@ -59,7 +59,7 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
   )
   test(
     "an agent receives its Inbox answer and resumes the same conversation",
-    () => journey("agent", agent),
+    () => journey("agent", agent, { motion: true }),
     240_000,
   )
   test(
