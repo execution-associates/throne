@@ -381,11 +381,15 @@ export async function run(s: System) {
 
   await s.tool("create_job", {
     name: "till",
-    code: `import { job } from "throne/jobs"
-export default job<{ what: string }>({
-  async run({ input, hooks }) {
-    await hooks.ORDERS.push({ id: input.what, title: "Order", text: \`a long receipt for \${input.what}\`, note: \`sold: \${input.what}\` })
-  },
+    code: `import { Effect, Schema } from "effect"
+import { push, Script } from "throne"
+export default Script.make("till", {
+  input: Schema.Struct({ what: Schema.String }),
+  output: Schema.Null,
+  run: ({ what }) => Effect.as(
+    push("ORDERS", { id: what, title: "Order", text: \`a long receipt for \${what}\`, note: \`sold: \${what}\` }),
+    null,
+  ),
 })
 `,
   })
@@ -444,19 +448,23 @@ export default job<{ what: string }>({
   await sell("curlew", "succeeded")
   await sell("dunlin", "succeeded")
 
-  // A script from before bindings, which has it by its name, goes on as it did.
+  // Another job, bound to it by its new name, sends one of them again: it is not taken twice.
   await s.tool("create_job", {
-    name: "old till",
-    code: `import { job } from "throne/jobs"
-export default job({ run: ({ push }) => push("Sales", { id: "dunlin", text: "again" }) })
+    name: "other till",
+    settings: { hooks: { SALES: "Sales" } },
+    code: `import { Effect } from "effect"
+import { push, Script } from "throne"
+export default Script.make("other till", {
+  run: () => Effect.as(push("SALES", { id: "dunlin", text: "again" }), null),
+})
 `,
   })
-  const { run: old } = await s.tool<{ run: { id: string } }>("run_job", { job: "old till" })
+  const { run: other } = await s.tool<{ run: { id: string } }>("run_job", { job: "other till" })
   await s.until(
     async () =>
-      (await s.tool<{ run: { status: string } }>("get_run", { run: old.id })).run.status ===
+      (await s.tool<{ run: { status: string } }>("get_run", { run: other.id })).run.status ===
       "succeeded",
-    "a job that pushes by the name",
+    "the other job's push",
   )
 
   // On its page: each once, with what became of it, opening to all of it.
@@ -523,9 +531,12 @@ export default job({ run: ({ push }) => push("Sales", { id: "dunlin", text: "aga
 async function toJob(s: System) {
   await s.tool("create_job", {
     name: "sorter",
-    code: `import { job } from "throne/jobs"
-export default job<{ source: string; items: Array<{ id: string; text: string; data: { n: number } }> }>({
-  async run({ input }) { return { source: input.source, got: input.items.map((one) => [one.id, one.text.length, one.data.n]) } },
+    code: `import { Effect, Schema } from "effect"
+import { Script } from "throne"
+const { Finite, String: Text, Struct } = Schema
+export default Script.make("sorter", {
+  input: Struct({ source: Text, items: Schema.Array(Struct({ id: Text, text: Text, data: Struct({ n: Finite }) })) }),
+  run: ({ source, items }) => Effect.succeed({ source, got: items.map((one) => [one.id, one.text.length, one.data.n]) }),
 })
 `,
   })
@@ -535,12 +546,14 @@ export default job<{ source: string; items: Array<{ id: string; text: string; da
     to: { job: "sorter" },
     gather: { by: "facts.thread", quiet_seconds: 3, most_seconds: 30 },
   })
-  const code = `import { job } from "throne/jobs"
-export default job({
-  async run({ hooks }) {
-    for (const [n, thread] of [[1, "a"], [2, "b"], [3, "a"]])
-      await hooks.CHATS.push({ id: "m" + n, text: "x".repeat(20_000), data: { n }, facts: { thread } })
-  },
+  const code = `import { Effect } from "effect"
+import { push, Script } from "throne"
+export default Script.make("chatter", {
+  run: Effect.fn(function* () {
+    for (const [n, thread] of [[1, "a"], [2, "b"], [3, "a"]] as const)
+      yield* push("CHATS", { id: "m" + n, text: "x".repeat(20_000), data: { n }, facts: { thread } })
+    return null
+  }),
 })
 `
   const hooks = { CHATS: chats.source.id }

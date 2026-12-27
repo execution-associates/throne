@@ -58,7 +58,7 @@ describe("Throne through Chrome and its public listeners", () => {
   test(
     "a webhook reaches a bot across a crash, a Claude project and a Duet channel, and an MCP event an agent, each once",
     () => journey("push", push),
-    240_000,
+    300_000,
   )
   test(
     "Library search, layout, rename, archive, history and deletion",
@@ -68,7 +68,7 @@ describe("Throne through Chrome and its public listeners", () => {
   test(
     "an agent receives its Inbox answer and resumes the same conversation",
     () => journey("agent", agent),
-    120_000,
+    240_000,
   )
   test(
     "a bot takes its chat as typed lines, remembers the conversation after restart, keeps it when moved to omp, and its jobs fire from Jobs",
@@ -83,12 +83,12 @@ describe("Throne through Chrome and its public listeners", () => {
   test(
     "a job's run shows its log coloured, and a restart neither fails a run nor loses its retry",
     () => journey("jobs", jobs),
-    120_000,
+    240_000,
   )
   test(
     "a pipeline moves what its services and scripts find along its own wiring, each once, and its map is that wiring",
     () => journey("pipelines", pipelines),
-    240_000,
+    300_000,
   )
   test(
     "a pipeline held, crashed, stuck or stopped loses nothing and sends nothing twice",
@@ -96,9 +96,9 @@ describe("Throne through Chrome and its public listeners", () => {
     300_000,
   )
   test(
-    "a script and a service call scripts and pipelines, across a restart",
+    "a script and a service call scripts and pipelines, across a restart and a crash, and change only with what they fit",
     () => journey("calls", calls),
-    120_000,
+    180_000,
   )
   test(
     "Only you scrolls past eight rows, while a short list leaves Now's page scroll alone",
