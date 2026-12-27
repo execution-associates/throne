@@ -362,7 +362,7 @@ test("gateway actions over /api and throne's own MCP redact credentials, refuse 
       ).json(),
     )
   expect((await call("tools/call", { name: "own" })).result.content[0].text).toBe("original")
-  expect((await call("tools/list")).result.tools).toHaveLength(23)
+  expect((await call("tools/list")).result.tools).toHaveLength(24)
   expect(JSON.stringify(await call("tools/call", { name: "list_gateway_servers" }))).not.toContain(
     "private-",
   )

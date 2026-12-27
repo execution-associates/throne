@@ -435,7 +435,7 @@ describe("Settings › Connections › MCP gateway", () => {
       s.expect(Locator.text(callback)).toExist()
       s.resolve(Resubmit, FormMessage.Submitted()).expectExact(SaveServer)
       assert.strictEqual(
-        (s.pending[0]?.command.args as { input: { auth: string } }).input.auth,
+        (s.pending[0]!.command.args as { input: { auth: string } }).input.auth,
         "oauth",
       )
       s.resolve(SaveServer, FormMessage.Failed({ reason: "Refused" }))
