@@ -1046,8 +1046,9 @@ test("a slow model on one route holds up no other route", async () => {
   for (let i = 0; i < 20; i++) await post(a.source.id, a.secret, `s${i}`)
   await post(b.source.id, b.secret, "q")
   const first = delivery.tick()
-  await Bun.sleep(100)
-  expect(await store.deliveries(b.source.routes[0]!.id)).toMatchObject([{ state: "waiting" }])
+  const quick = async () => (await store.deliveries(b.source.routes[0]!.id)).map((one) => one.state)
+  for (let i = 0; i < 1000 && (await quick())[0] !== "waiting"; i++) await Bun.sleep(10)
+  expect(await quick()).toEqual(["waiting"])
   slow.reject(new Error("too slow"))
   await first
 })

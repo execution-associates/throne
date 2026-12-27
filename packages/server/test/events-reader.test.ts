@@ -16,7 +16,7 @@ const item = { name, timestamp: "2026-02-19T15:30:00Z", data: { code: 42 }, even
 const active = { cursor: "a", truncated: false, heartbeatMs: 30000 }
 const end = { error: { code: -32024, message: "secret", data: { reason: "secret" } } }
 const notification = "notifications/events/"
-const deadline = () => AbortSignal.timeout(4000)
+const deadline = () => AbortSignal.timeout(20_000)
 
 async function setup() {
   const db = await memoryStore()

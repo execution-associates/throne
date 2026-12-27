@@ -145,7 +145,7 @@ export async function local(t, upload) {
   return { origin, mail, api, fetch, signed, setup, publish, link, guest, invite, login, mac }
 }
 export async function until(fn) {
-  for (let n = 0; n < 500; n++) {
+  for (const end = Date.now() + 30_000; Date.now() < end;) {
     const value = fn()
     if (value) return value
     await delay(10)

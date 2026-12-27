@@ -296,9 +296,12 @@ export class Commands {
       this.active.set(row.id, run)
       run.done = this.start(run)
     }
+    // One being sent as these are read may be sent and recorded before its turn below.
+    const sending = new Set(this.sending)
     for (const row of await this.db.all<Row>("SELECT * FROM scheduled_commands WHERE pending=1")) {
       if (
         !row.notify_agent ||
+        sending.has(row.id) ||
         this.sending.has(row.id) ||
         this.agents.created(row.notify_agent) !== row.agent_created
       )

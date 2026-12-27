@@ -247,7 +247,9 @@ test("a transient completion write error retries without re-execution", async ()
      CREATE TRIGGER busy BEFORE UPDATE OF finished_ms ON scheduled_commands FOR EACH ROW EXECUTE FUNCTION busy()`,
   )
   await tick()
-  await expect(wait(id)).rejects.toThrow("busy")
+  // Not `expect(…).rejects`: Bun waits for it in a loop of its own, in which
+  // the command's output is at times never read.
+  expect(await wait(id).catch(String)).toContain("busy")
   await db.exec("DROP TRIGGER busy ON scheduled_commands")
   await tick()
   expect(await get(id)).toMatchObject({ runs: 1, output: "once", status: "finished" })

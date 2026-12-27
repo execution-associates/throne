@@ -381,7 +381,7 @@ granted to each caller.
     `schema.ts` (throne's tables) and `db.ts` (chat's, `chat_…`) are ordered
     steps, each applied once at the owner's start; a new step is appended.
     The tests run on the Postgres `THRONE_TEST_DATABASE_URL` names
-    (`infra/verify/postgres.ts` starts one in the sandbox), each on a
+    (`infra/verify/postgres.ts` starts one in the sandbox, in memory), each on a
     database of its own copied from one template.
   - `sqlite-import.ts`: a `lasso.db` (SQLite, throne 9.42 or later) in the
     state folder is copied in once, on the owner's first start, in one
@@ -1522,6 +1522,11 @@ Keep focused tests for cases such as malformed input, access rules and races.
 The server's Bun tests discover the browser journeys like any other test.
 They build the UI once and run each journey with
 a private home, Postgres database, herdr-core, Throne process and Chrome profile.
+The journeys run side by side, and the server's test files in several processes, as
+many as the machine has CPUs free when the run starts (`infra/verify/jobs.ts`). A
+journey's Chrome asks for reduced motion unless the journey is given `motion`. A test
+waits for what it asserts (`s.until`): a state shown in one place can reach
+another a moment later, and on a busy machine that moment is long.
 No model account is needed. The browser sees the same HTTP and WebSocket
 listeners as a normal session. `bun run setup` supplies Chrome and copies
 `hc` into the sandbox; have `hc` on the host's PATH before installing.

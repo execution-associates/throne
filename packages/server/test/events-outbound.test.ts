@@ -56,7 +56,7 @@ async function setup(url: string, run: (rt: Runtime) => Promise<void>) {
 // The real supervisor runs against Postgres and the platform clock; wait for
 // its committed checkpoint or TTL cleanup, not a fixed number of timer ticks.
 async function until(check: () => Promise<boolean>) {
-  const deadline = Date.now() + 4000
+  const deadline = Date.now() + 20_000
   while (!(await check())) {
     if (Date.now() > deadline) throw new Error("Expected event checkpoint")
     await Bun.sleep(25)
