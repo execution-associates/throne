@@ -13,7 +13,12 @@ const COUNT = 5000
 const attach = (canvas: HTMLCanvasElement) => {
   let theme = readTheme(canvas)
   let born = 0
-  let held: { generation: number; vao: WebGLVertexArrayObject | null } | null = null
+  let held: {
+    readonly gl: WebGL2RenderingContext
+    readonly generation: number
+    readonly vao: WebGLVertexArrayObject | null
+    readonly buffer: WebGLBuffer | null
+  } | null = null
   const seeds = Float32Array.from({ length: COUNT * 2 }, Math.random)
   const handle = addSurface({
     canvas,
@@ -26,11 +31,12 @@ const attach = (canvas: HTMLCanvasElement) => {
         const vao = gl.createVertexArray()
         gl.bindVertexArray(vao)
         const at = gl.getAttribLocation(p, "aSeed")
-        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+        const buffer = gl.createBuffer()
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
         gl.bufferData(gl.ARRAY_BUFFER, seeds, gl.STATIC_DRAW)
         gl.enableVertexAttribArray(at)
         gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0)
-        held = { generation, vao }
+        held = { gl, generation, vao, buffer }
       }
       const size = dpr > 1 ? 1.15 : 1.35
       gl.useProgram(p)
@@ -60,6 +66,9 @@ const attach = (canvas: HTMLCanvasElement) => {
   return () => {
     off()
     handle.remove()
+    // The context outlives this canvas: give back what it was lent. (A lost one ignores it.)
+    held?.gl.deleteVertexArray(held.vao)
+    held?.gl.deleteBuffer(held.buffer)
   }
 }
 

@@ -78,8 +78,7 @@ export const StripMenu = (
               element: h.a
                 .key(item.id)
                 .class(
-                  "menu-item flex h-menu-item w-full items-center gap-3 px-4 text-13 no-underline cursor-pointer outline-none",
-                  "data-highlighted:bg-accent-tint data-highlighted:text-accent",
+                  "menu-item flex h-menu-item items-center gap-3 px-3 text-13 no-underline cursor-pointer outline-none",
                   item.here ? "bg-here text-strong" : "text-strong",
                 )
                 .attr("href", item.href)

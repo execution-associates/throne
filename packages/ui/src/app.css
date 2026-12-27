@@ -1344,6 +1344,8 @@ select.caret {
 }
 .cards-slide .card-body {
   overflow-y: auto;
+  /* However many answers there are, the question they answer stays in view. */
+  min-height: min(72px, 15dvh);
 }
 
 /* On a phone the carousel runs edge to edge past the page's padding, one
@@ -1364,7 +1366,6 @@ select.caret {
     max-height: 55dvh;
   }
   .cards-slide .card-body {
-    min-height: min(72px, 15dvh);
     overscroll-behavior-y: contain;
   }
 }

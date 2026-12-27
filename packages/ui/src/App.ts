@@ -5255,7 +5255,7 @@ export const App = Html.component({
           const { wallpapersFrom: _was, ...rest } = theme
           const from = builtInThemes.find((one) => one.id === message.from)
           return message.from === "none" || !from
-            ? { ...rest, wallpapers: [], backdrop: "none" }
+            ? { ...rest, wallpapers: [], backdrop: FIELD }
             : {
                 ...rest,
                 wallpapersFrom: message.from,
@@ -5346,7 +5346,8 @@ export const App = Html.component({
           ...paletteFrom(from.scheme, from.ui.accent),
           fonts: { ...throneThemeFonts },
           texture: "subtle",
-          backdrop: "none",
+          // What its file reads back as (parseTheme): the backdrop is not kept in it.
+          backdrop: FIELD,
           dim: 0.7,
           wallpapers: [],
           builtIn: false,

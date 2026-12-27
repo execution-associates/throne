@@ -35,25 +35,44 @@ const followFocus = () => {
   ring.setAttribute("popover", "manual")
 
   let target: Element | null = null
+  /** The element with focus: `target`, or what it draws for (a switch's hidden checkbox). */
+  let focused: Element | null = null
+  /** What scrolls or clips around the target: the ring is cut where it is. */
+  let clips: Array<Element> = []
   let at: { x: number; y: number; w: number; h: number } | null = null
   let raf = 0
+  let rest = 0
   // :focus-visible also matches when script moves focus after a click. Only a key earns the ring.
   let byPointer = false
 
   const hide = () => {
     target?.removeAttribute("data-traced")
-    target = at = null
+    target = focused = at = null
     cancelAnimationFrame(raf)
+    clearTimeout(rest)
     raf = 0
     if (ring.matches(":popover-open")) ring.hidePopover()
   }
+  const wake = () => {
+    if (target && raf === 0) raf = requestAnimationFrame(frame)
+  }
   const frame = () => {
     raf = 0
-    if (!target?.isConnected) return hide()
+    clearTimeout(rest)
+    // Focus that goes into a frame says nothing here: only what has it now does.
+    if (!target?.isConnected || document.activeElement !== focused) return hide()
     const b = target.getBoundingClientRect()
     if (b.width === 0 || b.height === 0) return hide()
     const to = { x: b.left - 3, y: b.top - 3, w: b.width + 6, h: b.height + 6 }
-    const k = still.matches || !at ? 1 : 0.3
+    const near = at
+      ? Math.max(
+          Math.abs(to.x - at.x),
+          Math.abs(to.y - at.y),
+          Math.abs(to.w - at.w),
+          Math.abs(to.h - at.h),
+        )
+      : 0
+    const k = still.matches || !at || near < 0.5 ? 1 : 0.3
     at = at
       ? {
           x: at.x + (to.x - at.x) * k,
@@ -65,8 +84,22 @@ const followFocus = () => {
     ring.style.translate = `${at.x}px ${at.y}px`
     ring.style.width = `${at.w}px`
     ring.style.height = `${at.h}px`
-    // Follows for as long as the control has focus: a list under it may still move.
-    raf = requestAnimationFrame(frame)
+    // The top layer knows nothing of the scrollers it is over: cut it where they cut the control.
+    const cut = { t: 0, r: 0, b: 0, l: 0 }
+    for (const one of clips) {
+      const c = one.getBoundingClientRect()
+      cut.t = Math.max(cut.t, c.top - at.y)
+      cut.l = Math.max(cut.l, c.left - at.x)
+      cut.r = Math.max(cut.r, at.x + at.w - c.right)
+      cut.b = Math.max(cut.b, at.y + at.h - c.bottom)
+    }
+    ring.style.clipPath =
+      cut.t > 3 || cut.r > 3 || cut.b > 3 || cut.l > 3
+        ? `inset(${cut.t}px ${cut.r}px ${cut.b}px ${cut.l}px)`
+        : "none"
+    // There: look again on a scroll or a resize, and now and then for a list that moved under it.
+    if (k === 1) rest = window.setTimeout(wake, 200)
+    else raf = requestAnimationFrame(frame)
   }
   const focusin = (event: FocusEvent) => {
     const el = event.target
@@ -77,21 +110,26 @@ const followFocus = () => {
     if (!app || !("showPopover" in ring)) return hide()
     target?.removeAttribute("data-traced")
     target = seen
+    focused = el
     seen.setAttribute("data-traced", "")
+    clips = []
+    for (let up = seen.parentElement; up && up !== app; up = up.parentElement) {
+      if (getComputedStyle(up).overflow !== "visible") clips.push(up)
+      // The top layer starts afresh: what is around a dialog does not clip it.
+      if (up.matches("[popover]")) break
+    }
     if (ring.parentElement !== app) app.append(ring)
     const corner = parseFloat(getComputedStyle(seen).borderTopLeftRadius) || 0
     ring.style.borderRadius = `${corner === 0 ? 0 : corner + 3}px`
     // Shown again, it is on top of whatever opened since.
     if (ring.matches(":popover-open")) ring.hidePopover()
     ring.showPopover()
-    if (raf === 0) raf = requestAnimationFrame(frame)
+    wake()
   }
   document.addEventListener("focusin", focusin)
-  document.addEventListener("focusout", () =>
-    requestAnimationFrame(() => {
-      if (!document.activeElement || document.activeElement === document.body) hide()
-    }),
-  )
+  document.addEventListener("focusout", () => requestAnimationFrame(wake))
+  window.addEventListener("scroll", wake, { passive: true, capture: true })
+  window.addEventListener("resize", wake, { passive: true })
   document.addEventListener(
     "pointerdown",
     () => {

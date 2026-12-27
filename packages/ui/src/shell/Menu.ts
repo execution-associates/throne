@@ -174,7 +174,7 @@ export interface RowMenuOptions<Msg> {
 }
 
 const itemClass = (item: MenuItem) => [
-  "menu-item flex h-menu-item w-full items-center gap-3 px-3 text-left text-13 cursor-pointer outline-none",
+  "menu-item flex h-menu-item items-center gap-3 px-3 text-left text-13 cursor-pointer outline-none",
   item.danger ? "menu-item-danger text-bad" : "text-strong",
   item.apart === true && "menu-item-apart mt-1 border-t border-line",
 ]

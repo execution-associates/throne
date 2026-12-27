@@ -11,13 +11,22 @@
 
 export type Quality = "full" | "still"
 
+/** A frame that takes longer than this (ms), a few times running, is too slow to go on with. */
+const SLOW = 24
+let slow = false
+let late = 0
+
 // Read on first use: importing a component must work on a server and in tests.
 let reduced: MediaQueryList | undefined
 
-/** `full`: everything moves. `still`: one settled picture, for prefers-reduced-motion. */
+/**
+ * `full`: everything moves. `still`: one settled picture, for prefers-reduced-motion and
+ * for a machine that draws too slowly to spare the page the time (no GPU: a virtual
+ * machine, a remote desktop).
+ */
 export const quality = (): Quality => {
   reduced ??= matchMedia("(prefers-reduced-motion: reduce)")
-  if (reduced.matches) return "still"
+  if (reduced.matches || slow) return "still"
   return "full"
 }
 
@@ -152,6 +161,7 @@ const programFor =
   }
 
 const paint = (entry: Entry, now: number) => {
+  const began = performance.now()
   const g = acquire()
   if (!g || !glCanvas || !entry.ctx) {
     // Every request to draw needs an answer, not only the first.
@@ -189,6 +199,15 @@ const paint = (entry: Entry, now: number) => {
   }
   entry.ctx.clearRect(0, 0, w, h)
   entry.ctx.drawImage(glCanvas, 0, glCanvas.height - h, w, h, 0, 0, w, h)
+  // The first few include the shaders' compiling, so it takes several in a row.
+  late = performance.now() - began > SLOW ? late + 1 : 0
+  if (late >= 4 && !slow) {
+    slow = true
+    document.documentElement.dataset.fxHeld = ""
+    entries.forEach((one) => {
+      one.dirty = true
+    })
+  }
 }
 
 const tick = (ms: number) => {
@@ -210,7 +229,8 @@ const tick = (ms: number) => {
   if (busy) {
     idleSince = 0
     raf = requestAnimationFrame(tick)
-  } else if (idleSince === 0) {
+  } else {
+    // Any repaint starts the wait again: a still page redrawn once must let go too.
     idleSince = now
     clearTimeout(release)
     // Give the context back once nothing has moved for a while.

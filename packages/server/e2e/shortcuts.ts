@@ -41,7 +41,13 @@ async function backdrop({ base, page, api }: System) {
     await page.waitForSelector(field)
     let first: number | null = null
     await until(async () => (first = await pictureOf(page, field)) !== null, "the field is painted")
-    await until(async () => (await pictureOf(page, field)) !== first, "the field drifts")
+    // Without a GPU, as here, it may find itself too slow and settle for one still picture.
+    await until(
+      async () =>
+        (await page.evaluate(() => "fxHeld" in document.documentElement.dataset)) ||
+        (await pictureOf(page, field)) !== first,
+      "the field drifts, or holds still for a slow machine",
+    )
   }
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }])
   await page.goto(`${base}/settings/appearance/background`)
@@ -158,12 +164,63 @@ async function wordmark({ base, page, api }: System) {
   expect(await page.$(".exa-mark")).toBeNull()
 }
 
+/** One ring follows the keyboard, cut where its control is, and gone once focus is in a frame. */
+async function focusRing({ base, page }: System) {
+  await page.goto(`${base}/settings/appearance`)
+  await page.waitForSelector(".exa-mark-row, [data-setting='appearance/exa-mark']")
+  await page.focus("input[aria-label='Find a setting']")
+  const on = () =>
+    page.waitForFunction(() => {
+      const ring = document.querySelector(".focus-trace:popover-open")?.getBoundingClientRect()
+      const at = document.querySelector("[data-traced]")?.getBoundingClientRect()
+      return !!ring && !!at && Math.abs(ring.x + 3 - at.x) < 1 && Math.abs(ring.y + 3 - at.y) < 1
+    })
+  await page.keyboard.press("Tab")
+  await on()
+  await page.keyboard.press("Tab")
+  await on()
+  await page.evaluate(() => {
+    const frame = document.createElement("iframe")
+    frame.id = "elsewhere"
+    frame.srcdoc = "<button>In a frame</button>"
+    document.querySelector(".main-body")!.append(frame)
+  })
+  const frame = await (await page.waitForSelector("#elsewhere"))!.contentFrame()
+  await frame!.waitForSelector("button")
+  await page.evaluate(() => document.querySelector<HTMLIFrameElement>("#elsewhere")!.focus())
+  await page.waitForFunction(() => document.querySelector(".focus-trace:popover-open") === null)
+}
+
+/** Many long answers leave their question in view on Now, and a menu's rows fit the menu. */
+async function fits({ base, page, tool }: System) {
+  const { ask_id } = await tool<{ ask_id: string }>("ask_user", {
+    question: "Which way should the harbor lights face?",
+    why: "They were set before the pier moved. ".repeat(12),
+    options: Array.from({ length: 7 }, (_, n) => ({
+      id: `way-${n}`,
+      label: `Way ${n}: turn every second lamp toward the outer wall and leave the others as they are, then look again after the next storm`,
+    })),
+  })
+  await page.goto(`${base}/now`)
+  await page.waitForSelector(".cards-slide .card-body")
+  expect(
+    await page.$eval(".cards-slide .card-body", (one) => one.clientHeight),
+  ).toBeGreaterThanOrEqual(72)
+  await tool("withdraw_ask", { ask_id })
+  await (await page.waitForSelector(".rail .new-agent, .rail button[aria-label^='New']"))!.click()
+  await page.waitForSelector(".menu .menu-item")
+  expect(await page.$eval(".menu-scroll", (one) => one.scrollWidth - one.clientWidth)).toBe(0)
+  await page.keyboard.press("Escape")
+}
+
 /** Ctrl+E is left to text fields; a key chosen in Settings works, and stays after a reload. */
 export async function run(s: System) {
   const { base, page } = s
   await backdrop(s)
   await dissolve(s)
   await wordmark(s)
+  await focusRing(s)
+  await fits(s)
   await page.goto(`${base}/settings/appearance/shortcuts`)
   await page.click('button[aria-label="Change New task"]')
   await page.waitForSelector('button[aria-label="Cancel New task"]')
