@@ -5,7 +5,7 @@
 //   bun infra/verify/jobs.ts [check|test|all]
 //
 // A job's output is shown only when it fails. Exits non-zero when any job did.
-import { availableParallelism } from "node:os"
+import { availableParallelism, loadavg } from "node:os"
 import { resolve } from "node:path"
 import { ensurePostgres } from "./postgres.ts"
 
@@ -57,9 +57,14 @@ const checks = (): Array<Job> => [
 // their own: one after another, either would outlast every other job here.
 // timings.json has how long each file took, so that the longest start first: one
 // begun last is waited for alone. `--update-timings` beside it writes it again.
+// As many as the CPUs nothing else is using: more only wait on each other until
+// they are out of time. On a busy machine still some, which get their share.
 const cpus = availableParallelism()
-const journeysAtOnce = Math.min(14, Math.max(2, Math.floor(cpus * 0.75)))
-const serverWorkers = Math.min(12, Math.max(2, Math.floor(cpus / 2)))
+const free = Math.max(0, cpus - loadavg()[0]!)
+const atOnce = (each: number, most: number) =>
+  Math.max(Math.min(6, Math.floor(cpus / each)), Math.min(most, Math.floor(free / each)), 2)
+const journeysAtOnce = atOnce(4 / 3, 14)
+const serverWorkers = atOnce(2, 12)
 const tests = (database: string | undefined): Array<Job> => [
   { kind: "test", name: "test-share", command: "cd packages/share && bun run test" },
   ...(database === undefined
@@ -195,6 +200,10 @@ if (what !== "check") {
 const run = crypto.randomUUID().slice(0, 8)
 process.env.THRONE_TEST_RUN = run
 const jobs = [...checks(), ...tests(database)].filter((job) => what === "all" || job.kind === what)
+if (what !== "check")
+  console.log(
+    `${cpus} CPUs, ${Math.round(free)} free: ${journeysAtOnce} journeys and ${serverWorkers} server test files at once`,
+  )
 const results = [...early, ...(await Promise.all(jobs.map((job) => runJob(job, cwd))))]
 
 if (database !== undefined) {

@@ -99,7 +99,7 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
   )
   test(
     "Library search, layout, rename, archive, history and deletion",
-    () => journey("library", library),
+    () => journey("library", library, { motion: true }),
     120_000,
   )
   test(

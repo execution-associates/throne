@@ -1505,8 +1505,9 @@ Keep focused tests for cases such as malformed input, access rules and races.
 The server's Bun tests discover the browser journeys like any other test.
 They build the UI once and run each journey with
 a private home, Postgres database, herdr-core, Throne process and Chrome profile.
-The journeys run side by side, as many at once as the machine's CPUs allow, and
-the server's test files run in several processes (`infra/verify/jobs.ts`). A test
+The journeys run side by side, and the server's test files in several processes, as
+many as the machine has CPUs free when the run starts (`infra/verify/jobs.ts`). A
+journey's Chrome asks for reduced motion unless the journey is given `motion`. A test
 waits for what it asserts (`s.until`): a state shown in one place can reach
 another a moment later, and on a busy machine that moment is long.
 No model account is needed. The browser sees the same HTTP and WebSocket
