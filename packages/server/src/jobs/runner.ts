@@ -1,7 +1,7 @@
 // What a job's run does on throne's machine. A run is its script, run in
 // parts: each part runs its starter file in the revision's folder
 // (build.ts) and ends when the script ends, fails, or stops to wait (exit
-// 75). A part replays the script from the top, and the SDK (sdk/jobs.ts)
+// 75). A part replays the script from the top, and the SDK (sdk/runtime.ts)
 // asks throne, at `/api/job-sdk/<op>` on the local listener with the part's
 // token, for what each step answered before; only steps not yet done run.
 //
@@ -11,12 +11,12 @@
 //
 // A job that fires a bot (spec.bot) runs no script: throne fires it here
 // (firePart), as the same workflow and the same recorded steps as
-// `ctx.botJob()`, so either picks up a run the other began.
+// `fireBot`, so either picks up a run the other began.
 import type { Questions } from "../decisions/model.ts"
 import type { Pipelines } from "./pipeline.ts"
 import type { PushItem } from "../push/model.ts"
 import { createHash, randomBytes } from "node:crypto"
-import { rmSync } from "node:fs"
+import { cpSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { supervise } from "../commands.ts"
@@ -98,7 +98,7 @@ export interface RunnerDeps {
 
 /** A step's answer is kept whole (a replay hands it back), up to this. */
 const answerCap = 1 << 20
-/** The exit of a script that stopped to wait (sdk/jobs.ts). */
+/** The exit of a script that stopped to wait (sdk/runtime.ts). */
 const suspendedExit = 75
 const mask = "••••"
 /**
@@ -228,6 +228,15 @@ export class JobRunner implements JobWorkService {
     if (control === undefined) return
     for (const wake of this.waiting) wake()
     this.waiting.clear()
+    for (const run of this.unwoken) void control.wake(run).catch(() => undefined)
+    this.unwoken.clear()
+  }
+  /** Runs something came for before DBOS had started. */
+  private readonly unwoken = new Set<string>()
+  /** Has a run that waits look again: at once, or as soon as DBOS has started. */
+  async wake(run: string): Promise<void> {
+    if (this.controlled) await this.controlled.wake(run)
+    else this.unwoken.add(run)
   }
   /** Parts going, by their token's hash. */
   private readonly parts = new Map<string, Part>()
@@ -457,7 +466,7 @@ export class JobRunner implements JobWorkService {
       await this.deps.pipelines?.().cancel(runId, why)
       const ended = (await this.deps.store.run(runId))!
       await this.deps.ended?.(ended).catch(() => undefined)
-      if (ended.parent_id !== null) await this.control?.wake(ended.parent_id).catch(() => undefined)
+      if (ended.parent_id !== null) await this.wake(ended.parent_id).catch(() => undefined)
       return ended
     }
     // Marked before the kill: a part about to spawn looks again after it
@@ -475,7 +484,7 @@ export class JobRunner implements JobWorkService {
     if (ended.parent_id !== null) {
       const parent = await this.deps.store.run(ended.parent_id)
       if (parent && parent.ended_at === null) {
-        await this.control?.wake(ended.parent_id).catch(() => undefined)
+        await this.wake(ended.parent_id).catch(() => undefined)
       }
     }
     return ended
@@ -495,7 +504,7 @@ export class JobRunner implements JobWorkService {
     if (!run) throw new JobError(`no run ${runId}`, 404)
     if (run.ended_at !== null) throw new JobError(`run ${run.n} has ended`, 409)
     await this.deps.store.sendMail(runId, topic, value)
-    await this.control?.wake(runId)
+    await this.wake(runId)
   }
 
   /** Builds a revision's folder now (as it is saved), and keeps how that went. */
@@ -508,6 +517,29 @@ export class JobRunner implements JobWorkService {
       const done = await buildRevision(dir, spec)
       await this.deps.store.setBuild(jobId, revision, done)
       return done
+    })
+  }
+
+  /**
+   * Makes a revision ready from one that was built before, as it was built: no
+   * package is fetched and nothing checked again. Undefined when its folder is gone.
+   */
+  async reuse(jobId: string, from: number, revision: number): Promise<Build | undefined> {
+    const kept = await this.deps.store.buildOf(jobId, from)
+    const had = join(this.deps.root, jobId, `r${from}`)
+    if (!kept?.ok || !built(had, kept.lock)) return undefined
+    const dir = join(this.deps.root, jobId, `r${revision}`)
+    return this.once(dir, async () => {
+      rmSync(dir, { recursive: true, force: true })
+      // Linked, not copied: a file in a revision's folder is only ever replaced whole.
+      const done = Bun.spawnSync(["cp", "-al", had, dir], { stderr: "ignore" })
+      if (done.exitCode !== 0) {
+        rmSync(dir, { recursive: true, force: true })
+        cpSync(had, dir, { recursive: true, verbatimSymlinks: true })
+      }
+      const build = { ...kept, at: Date.now() }
+      await this.deps.store.setBuild(jobId, revision, build)
+      return build
     })
   }
 
@@ -859,7 +891,7 @@ export class JobRunner implements JobWorkService {
 
   /**
    * A bot job's part: its bot fired, and a watch's command waited for. The
-   * steps and their names are `ctx.botJob()`'s (sdk/jobs.ts): keep the two alike.
+   * steps and their names are `fireBot`'s (sdk/runtime.ts): keep the two alike.
    */
   private async firePart(runId: string): Promise<PartEnd> {
     const { store, botJobs } = this.deps
@@ -1036,7 +1068,7 @@ export class JobRunner implements JobWorkService {
           await ended(attempt, {
             status: "failed",
             output: { final: body.final === true },
-            error: redact(String(body.error ?? "failed"), part.values).slice(0, 16_000),
+            error: redact(String(body.error ?? "failed"), part.values).slice(0, 256_000),
           })
         }
         return {}
@@ -1057,7 +1089,10 @@ export class JobRunner implements JobWorkService {
       case "wait": {
         const topic = String(body.topic ?? "")
         let last = await store.lastTry(run, key)
-        if (last?.status === "succeeded") return { value: last.output ?? undefined }
+        // None came: said apart from an event whose value is null.
+        const none = { timed_out: true }
+        if (last?.status === "succeeded")
+          return JSON.stringify(last.output) === JSON.stringify(none) ? {} : { value: last.output }
         if (!last) {
           await started(1, "wait", "waiting", now + (Number(body.ms) || 0))
           last = await store.lastTry(run, key)
@@ -1068,8 +1103,8 @@ export class JobRunner implements JobWorkService {
           return { value: mail.value }
         }
         if (last?.wake_at !== null && last?.wake_at !== undefined && now >= last.wake_at) {
-          await ended(1, { status: "succeeded", output: null })
-          return { value: undefined }
+          await ended(1, { status: "succeeded", output: none })
+          return {}
         }
         return { suspend: true }
       }

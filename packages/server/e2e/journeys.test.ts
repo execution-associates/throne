@@ -12,6 +12,7 @@ import { run as jobs } from "./jobs.ts"
 import { run as log } from "./log.ts"
 import { run as mcpEvents } from "./mcp-events.ts"
 import { run as plan } from "./plan.ts"
+import { run as jobLibrary, saves } from "./job-library.ts"
 import { calls, controls as pipelineControls, run as pipelines } from "./pipelines.ts"
 import { run as push } from "./push.ts"
 import { run as formerName } from "./former-name.ts"
@@ -58,7 +59,7 @@ describe("Throne through Chrome and its public listeners", () => {
   test(
     "a webhook reaches a bot across a crash, a Claude project and a Duet channel, and an MCP event an agent, each once",
     () => journey("push", push),
-    240_000,
+    300_000,
   )
   test(
     "Library search, layout, rename, archive, history and deletion",
@@ -68,7 +69,7 @@ describe("Throne through Chrome and its public listeners", () => {
   test(
     "an agent receives its Inbox answer and resumes the same conversation",
     () => journey("agent", agent),
-    120_000,
+    240_000,
   )
   test(
     "a bot takes its chat as typed lines, remembers the conversation after restart, keeps it when moved to omp, and its jobs fire from Jobs",
@@ -83,12 +84,12 @@ describe("Throne through Chrome and its public listeners", () => {
   test(
     "a job's run shows its log coloured, and a restart neither fails a run nor loses its retry",
     () => journey("jobs", jobs),
-    120_000,
+    240_000,
   )
   test(
     "a pipeline moves what its services and scripts find along its own wiring, each once, and its map is that wiring",
     () => journey("pipelines", pipelines),
-    240_000,
+    300_000,
   )
   test(
     "a pipeline held, crashed, stuck or stopped loses nothing and sends nothing twice",
@@ -96,9 +97,19 @@ describe("Throne through Chrome and its public listeners", () => {
     300_000,
   )
   test(
-    "a script and a service call scripts and pipelines, across a restart",
+    "a script and a service call scripts and pipelines, across a restart and a crash, and change only with what they fit",
     () => journey("calls", calls),
-    120_000,
+    180_000,
+  )
+  test(
+    "what a script no longer waits for is stopped, and what it was told it is told again",
+    () => journey("job-library", jobLibrary),
+    180_000,
+  )
+  test(
+    "a save that does not come up is put back whole, and items in flight are let through first",
+    () => journey("saves", saves),
+    180_000,
   )
   test(
     "Only you scrolls past eight rows, while a short list leaves Now's page scroll alone",

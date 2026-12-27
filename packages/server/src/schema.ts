@@ -560,7 +560,7 @@ export const steps: readonly string[] = [
    CREATE INDEX push_deliveries_deciding ON push_deliveries(id) WHERE state='deciding';`,
   // The order a run's calls began in and were answered in (jobs/store.ts,
   // endedOrder): a replay answers them in it. Times alone tie. call_id: the
-  // call as a replay knows it, by where the script made it, call_from (sdk/jobs.ts, claim).
+  // call as a replay knows it, by where the script made it, call_from (sdk/runtime.ts, claim).
   `CREATE SEQUENCE job_step_seq;
    ALTER TABLE job_run_steps ADD COLUMN began_seq BIGINT;
    ALTER TABLE job_run_steps ADD COLUMN ended_seq BIGINT;
