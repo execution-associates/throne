@@ -128,6 +128,11 @@ async function backdrop({ base, page, api }: System) {
         return { name, backgroundColor, backgroundImage }
       }),
     )
+  // Their grain is drawn after the page opens.
+  await until(
+    async () => (await bars()).every((bar) => JSON.stringify(bar).includes("blob:")),
+    "the bars' grain over a picture",
+  )
   const overPicture = await bars()
   await page.click('.backdrops button[aria-label="Field"]')
   await drifts()
