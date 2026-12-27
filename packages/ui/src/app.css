@@ -1117,9 +1117,9 @@ select.caret {
 }
 
 /* The backdrop across the whole window (Appearance; data-backdrop="whole"):
-   one picture under everything, as herdr draws its theme. The surfaces (the
-   rail, bars, footers, panels, the chat) are --plate-a opaque, Appearance's
-   Surface opacity; the work
+   one picture under everything, as herdr draws its theme. The rail, bars and
+   footers are solid (spindrift.css); panels and the chat are --plate-a opaque,
+   Appearance's Surface opacity; the work
    areas (terminals, diffs) have no surface at all: their text sits on the
    picture under the scrim, which wholeDim raises as far as that needs. What
    floats over the page (dialogs, menus, tooltips, lists, notices) keeps a
@@ -1128,11 +1128,6 @@ select.caret {
    inline on .app, so the work areas lose their ground below .app, on main. */
 .app[data-backdrop="whole"] .main {
   --stage: transparent;
-}
-
-/* The bars over a pane (its tabs, a phone's switch) are surfaces like the rail. */
-.app[data-backdrop="whole"] :is(.pane-tabs, .pane-switch) {
-  background-color: var(--plate-deep);
 }
 
 /* Keep a status sentence inside even the narrowest settings column. */
@@ -1844,11 +1839,19 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
 .compose-field:placeholder-shown ~ .compose-send:disabled {
   display: none;
 }
+/* With no Send beside it, the hint ends as far from the box's edge as attach's plus begins. */
+.compose-field:placeholder-shown:has(~ .compose-send:disabled) {
+  margin-inline-end: 0.5rem;
+}
 /* A hint too long for the row ends in an ellipsis. */
 .compose-field:placeholder-shown {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Browsers draw no ellipsis in a focused field: there the hint fades out at its edge. */
+.compose-field:placeholder-shown:focus {
+  mask-image: linear-gradient(to left, transparent, #000 1.25rem);
 }
 
 /* A new ask's toast: a column at the corner, wide enough for two lines of a question. */

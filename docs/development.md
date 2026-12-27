@@ -2178,6 +2178,11 @@ view: a page that declares the capability
 `(await claude.use("embed")).render(element, {server: "Throne", tool: "open_throne", input: {}})`.
 The person allows it once, and gives it throne whole by that, so it stays private to them.
 
+A Claude project's chat shows no panel either. There the artifact is made by a session of
+the project, since one made outside it may not be offered to pin, and the person opens it in
+the side pane: Custom view, Pin artifact, Throne. `open_throne`'s description and answer
+(`inProject`, `app-bridge.ts`) and `/mcp`'s instructions (`base`, `mcp.ts`) tell the agent so.
+
 `packages/server/e2e/claude-view.ts` is its journey, with a stand-in for Claude.
 
 ### Sharing Pages and Docs
@@ -2259,8 +2264,7 @@ under reduced motion and with Moving backdrop off. All effects share one WebGL2
 context (`stage.ts`), let go once nothing moves. Anthropocentric, worn inside
 Claude, has none of it.
 
-A built-in wallpaper may have a loop beside its still (`<file>.mp4`, named in
-`moving`, `themes.ts`), drawn over the still by `ui/MovingBackdrop.ts` unless
+A built-in wallpaper has a loop beside its still (`<file>.mp4`), drawn over the still by `ui/MovingBackdrop.ts` unless
 Settings › Appearance › Moving backdrop is off. A phone, a system set to less
 motion and a hidden tab hold still. To make one, generate a clip from the still
 as both its first and last frame, then
