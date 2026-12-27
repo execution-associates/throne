@@ -316,12 +316,20 @@ test("one that keeps failing waits longer, is told of once, and recovers when me
   told.length = 0
   const made = await act("create_job", {
     name: "flaky",
-    code: program(
-      "flaky",
-      `if (!existsSync(${JSON.stringify(flag)})) throw new Error("not yet")`,
-      'import { existsSync } from "node:fs"',
-    ),
-    service: {},
+    // Its health is asked for: staying up a while would pass for health on a
+    // machine so busy that the script is still loading by then.
+    code: `import { Effect } from "effect"
+import { Service } from "throne"
+import { existsSync } from "node:fs"
+const mended = () => existsSync(${JSON.stringify(flag)})
+export default Service.make("flaky", {
+  run: Effect.andThen(Effect.sync(() => {
+    if (!mended()) throw new Error("not yet")
+  }), Effect.never),
+  fetch: () => new Response("", { status: mended() ? 200 : 503 }),
+})
+`,
+    service: { port: "auto" },
   })
   expect(made.unhealthy.error).toContain("not yet")
   await until("failing", async () => (await view("flaky")).state === "failing")

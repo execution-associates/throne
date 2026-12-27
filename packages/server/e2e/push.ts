@@ -328,9 +328,16 @@ export async function run(s: System) {
       45_000,
     )
     assert.ok(told.includes("tern") && !told.includes("pigeon"))
-    const { deliveries: judgedOnes } = await s.tool<{
-      deliveries: Array<{ state: string; verdict: { rule: string | null; unclassified?: string } }>
-    }>("list_push_deliveries", { id: judged.source.routes[0]!.id })
+    // Its session has it a moment before it is marked delivered.
+    const judgedOnes = await s.until(async () => {
+      const { deliveries } = await s.tool<{
+        deliveries: Array<{
+          state: string
+          verdict: { rule: string | null; unclassified?: string }
+        }>
+      }>("list_push_deliveries", { id: judged.source.routes[0]!.id })
+      return deliveries.filter((one) => one.state === "delivered").length === 2 && deliveries
+    }, "what was judged marked delivered")
     assert.deepEqual(
       judgedOnes.toReversed().map((one) => one.state),
       ["delivered", "logged", "delivered"],
@@ -474,8 +481,11 @@ export default Script.make("other till", {
   })
   await page.click(".arrival-open")
   await shows(".arrival-detail", "a long receipt for dunlin")
-  const sold = (await heard("bot")).filter((one) => one.includes("sold: "))
-  assert.ok(sold.some((one) => one.includes("sold: curlew")))
+  // Delivered is typed: the session has it in its transcript a moment later.
+  const sold = await s.until(async () => {
+    const all = (await heard("bot")).filter((one) => one.includes("sold: "))
+    return ["sold: curlew", "sold: dunlin"].every((what) => all.join("").includes(what)) && all
+  }, "both orders in the bot's session")
   assert.equal(sold.join("").split("sold: curlew").length, 2, "the same order is taken once")
   assert.ok(sold.every((one) => one.includes("Thank whoever bought.")))
   assert.ok(!sold.join("").includes("long receipt"))

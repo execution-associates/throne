@@ -5,6 +5,7 @@
 //   bun infra/verify/jobs.ts [check|test|all]
 //
 // A job's output is shown only when it fails. Exits non-zero when any job did.
+import { availableParallelism } from "node:os"
 import { resolve } from "node:path"
 import { ensurePostgres } from "./postgres.ts"
 
@@ -51,6 +52,12 @@ const checks = (): Array<Job> => [
 // run at once: bun's 5 s per test is too short for that one. CI supplies a
 // Postgres service; the sandbox starts its own. Browser journeys are ordinary
 // Bun tests under packages/server, not a separate opt-in runner.
+//
+// The journeys run side by side, and the server's test files in processes of
+// their own: one after another, either would outlast every other job here.
+const cpus = availableParallelism()
+const journeysAtOnce = Math.min(8, Math.max(2, Math.floor(cpus * 0.75)))
+const serverWorkers = Math.min(8, Math.max(2, Math.floor(cpus / 2)))
 const tests = (database: string | undefined): Array<Job> => [
   { kind: "test", name: "test-share", command: "cd packages/share && bun run test" },
   ...(database === undefined
@@ -59,15 +66,13 @@ const tests = (database: string | undefined): Array<Job> => [
         {
           kind: "test" as const,
           name: "test-server",
-          command:
-            "bun test --timeout 20000 packages/server/test packages/server/src packages/protocol",
+          command: `bun test --parallel=${serverWorkers} --timeout 20000 packages/server/test packages/server/src packages/protocol`,
           env: { THRONE_TEST_DATABASE_URL: database },
         },
-        // The browser journeys mostly wait: beside the other server tests, not after.
         {
           kind: "test" as const,
           name: "test-journeys",
-          command: "bun test --timeout 20000 packages/server/e2e",
+          command: `bun test --max-concurrency=${journeysAtOnce} --timeout 20000 packages/server/e2e`,
           env: { THRONE_TEST_DATABASE_URL: database },
         },
         {

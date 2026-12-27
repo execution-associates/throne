@@ -127,14 +127,25 @@ export async function run(s: System) {
   const before = await polls()
   assert.ok(before.every((p) => p.severity === "P1" && p.name === "incident.created"))
   await Bun.write(join(s.home, "published"), "1")
-  const waiting = await s.until(async () => {
+  // The agent is blocked, so its item waits. The bot is idle, and may have taken its own already.
+  const seqs = await s.until(async () => {
     const rows = await list()
+    const pending = (sub: Subscription) => rows.find((r) => r.id === sub.id)?.pendingSeqs ?? []
+    const taken = (await targets.receipts()).bot.map((line) =>
+      Number(/ seq=(\d+);/.exec(line)?.[1]),
+    )
+    const forAgent = pending(agent)
+    const forBot = [...new Set([...pending(botSub), ...taken])]
     return (
-      [agent, botSub].every((sub) => rows.find((r) => r.id === sub.id)?.pendingSeqs.length === 1) &&
-      rows
+      forAgent.length === 1 &&
+      forBot.length === 1 &&
+      new Map([
+        [agent.id, forAgent[0]!],
+        [botSub.id, forBot[0]!],
+      ])
     )
   }, "one journal item per target while the agent is blocked")
-  const seq = (sub: Subscription) => waiting.find((r) => r.id === sub.id)!.pendingSeqs[0]!
+  const seq = (sub: Subscription) => seqs.get(sub.id)!
   assert.notEqual(seq(agent), seq(botSub))
   assert.deepEqual((await targets.receipts()).agent, [])
   await s.restart("crash")

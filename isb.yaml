@@ -11,8 +11,8 @@ services:
   dev:
     container_name: "${THRONE_SANDBOX:?not set. Use `bun run`, or scripts/isb.ts in place of isb}"
     image: dev-base
-    cpus: 8
-    mem_limit: 8g
+    cpus: 16
+    mem_limit: 16g
     idmap: auto
     labels:
       owner: throne

@@ -58,9 +58,9 @@ async function start() {
 }
 
 async function until(what: string, done: () => boolean) {
-  for (let i = 0; i < 200; i += 1) {
+  // Longer than the door waits after a few passes the bot did not take (it doubles, to 8 s by the fifth).
+  for (const end = Date.now() + 12_000; Date.now() < end; await Bun.sleep(25)) {
     if (done()) return
-    await Bun.sleep(25)
   }
   throw new Error(`never: ${what}`)
 }
