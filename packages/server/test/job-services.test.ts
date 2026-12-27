@@ -143,12 +143,22 @@ export const ready = (): void => {}
 `
 
 test("a service is served, keeps its data, and comes back from a crash and a hang", async () => {
-  const made = await act("create_job", {
-    name: "notes",
-    files: { "main.ts": web, "word.ts": words },
-    service: { port: "auto" },
-    settings: { secrets: ["KEY"] },
-  })
+  const make = () =>
+    act("create_job", {
+      name: "notes",
+      files: { "main.ts": web, "word.ts": words },
+      service: { port: "auto" },
+      settings: { secrets: ["KEY"] },
+    })
+  let made = await make()
+  // Another of the suite's processes can take the port it was given before it does. It then
+  // starts again on another, rightly, but its restarts are counted here: begin afresh.
+  for (let i = 0; i < 3 && /port \d+ in use/.test(made.job.service.last_exit ?? ""); i++) {
+    await act("update_job", { job: "notes", enabled: false })
+    await until("it to stop", async () => (await view("notes")).state === "stopped")
+    await act("delete_job", { job: "notes" })
+    made = await make()
+  }
   expect(made.unhealthy).toBeUndefined()
   expect(made.job.service).toMatchObject({ state: "healthy", restarts: 0, last_exit: null })
   const { port } = made.job.service
