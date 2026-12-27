@@ -53,21 +53,17 @@
   --r-pill: calc(var(--r-control, 0px) * 99);
   --well: color-mix(in oklab, var(--fg) 7%, var(--ink));
   --edge: color-mix(in oklab, var(--fg) calc(13% * var(--lines, 1)), transparent);
-  --spectrum: linear-gradient(100deg, var(--fx-cool), var(--fx-warm) 62%, var(--fx-glow));
+  /* About a fifth of the page in it, so a switch that is on does not outshout what it is beside. */
+  --spectrum: linear-gradient(
+    100deg,
+    color-mix(in oklab, var(--fx-cool) 80%, var(--ink)),
+    color-mix(in oklab, var(--fx-warm) 80%, var(--ink)) 66%,
+    color-mix(in oklab, var(--fx-glow) 80%, var(--ink))
+  );
   --floating: 0 24px 60px -14px color-mix(in srgb, var(--fx-ink) 85%, transparent);
   /* What is picked, and what a list's keys or pointer are on. */
   --pick: var(--white);
   --pick-ink: var(--ink);
-}
-/* On paper the inks are deep: let some of the page into them, so a switch that is on
-   does not outshout what it is beside. */
-.app[data-scheme="light"] {
-  --spectrum: linear-gradient(
-    100deg,
-    color-mix(in oklab, var(--fx-cool) 82%, var(--ink)),
-    color-mix(in oklab, var(--fx-warm) 79%, var(--ink)) 70%,
-    var(--fx-glow)
-  );
 }
 .app[data-theme^="anthropocentric"] {
   --r-pill: var(--r-control, 0px);
