@@ -5,7 +5,7 @@
 // here too: which turn of each terminal the person has looked at.
 import type { Db } from "@throne/chat-server/pg"
 import type { Parked, Terminal } from "@throne/protocol"
-import { bothLabels, presentLabels, trustedLabel } from "@throne/protocol"
+import { archivableAgent, bothLabels, presentLabels, trustedLabel } from "@throne/protocol"
 import type { Session } from "./transcript.ts"
 
 /** On an agent started with "Archive when finished": it archives itself when its task is done. */
@@ -59,6 +59,10 @@ export function withArchiveNote(argv: Array<string>): void {
 }
 
 import { ownerIdentity } from "./page-owner.ts"
+/** A throne agent parks even once its terminal has ended. */
+const archivableOrEnded = (terminal: Terminal): boolean =>
+  terminal.labels["throne.kind"] === "agent" || archivableAgent(terminal)
+
 interface Row {
   id: number
   title: string
@@ -97,13 +101,19 @@ export class ParkedAgents {
     return (await this.db.all<Row>("SELECT * FROM parked ORDER BY parked_ms DESC")).map(view)
   }
 
-  /** Records a terminal so it can be brought back. Only throne's own agents park. */
+  /** Records a terminal so it can be brought back. Only agents park. */
   async park(
     terminal: Terminal,
     session?: Session,
     gateway: string | null = null,
   ): Promise<Parked | undefined> {
-    if (terminal.labels["throne.kind"] !== "agent" || !terminal.cwd) return undefined
+    if (!archivableOrEnded(terminal) || !terminal.cwd) return undefined
+    // One started without throne has no labels: it resumes as throne's agent, in its own program.
+    const labels = {
+      ...terminal.labels,
+      "throne.kind": "agent",
+      ...(terminal.program === "omp" ? { "throne.harness": "omp" } : {}),
+    }
     const slash = terminal.address.indexOf("/")
     const identity = ownerIdentity(terminal)
     const sharing = await this.db.get(
@@ -118,11 +128,7 @@ export class ParkedAgents {
       terminal.name ?? (terminal.title !== "" ? terminal.title : "agent"),
       terminal.cwd,
       slash >= 0 ? terminal.address.slice(0, slash) : null,
-      JSON.stringify(
-        bothLabels(
-          sharing ? { ...terminal.labels, "throne.shareOwner": identity } : terminal.labels,
-        ),
-      ),
+      JSON.stringify(bothLabels(sharing ? { ...labels, "throne.shareOwner": identity } : labels)),
       terminal.status?.msg ?? null,
       this.now(),
       session?.id ?? null,
