@@ -293,8 +293,8 @@
      interrupted closes. Don't animate the positioner or disturb its anchor. */
   :is(.modal-popup, .modal-backdrop) {
     transition:
-      opacity 140ms ease-out,
-      transform 200ms var(--settle);
+      opacity 80ms ease-out,
+      transform 125ms var(--settle);
   }
 
   :is(.menu, .picker-popup, .tip-popup) {
