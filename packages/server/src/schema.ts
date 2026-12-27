@@ -628,6 +628,8 @@ export const steps: readonly string[] = [
      config JSONB NOT NULL, next_fire BIGINT, last_fired BIGINT, PRIMARY KEY(pipeline,node));
    CREATE TABLE job_touches(job_id TEXT NOT NULL REFERENCES jobs ON DELETE CASCADE, kind TEXT NOT NULL,
      name TEXT NOT NULL, first BIGINT NOT NULL, last BIGINT NOT NULL, PRIMARY KEY(job_id,kind,name));`,
+  // A deleted agent is kept out of Done, but its old link still resumes it (parked.ts).
+  `ALTER TABLE parked ADD COLUMN deleted_ms BIGINT;`,
 ]
 
 /** Brings throne's tables up to date. Safe on every start. */

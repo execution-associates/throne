@@ -1,5 +1,6 @@
 // A checkout is an agent's own working copy of a repository. One interface,
 // several ways to make one; which is used is the person's choice per start.
+import { existsSync } from "node:fs"
 import { mkdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
@@ -174,6 +175,58 @@ export async function removeCheckout(
   }
   if (checkout.branch) await run(["git", "branch", "-d", checkout.branch], checkout.repo)
   return { removed: true, reason: null }
+}
+
+/** The branch a worktree is on and its commit, read before it is removed, to restore it by. */
+export async function checkoutPosition(
+  path: string,
+  run: Run = spawn,
+): Promise<{ readonly branch: string | null; readonly head: string } | undefined> {
+  const head = await run(["git", "rev-parse", "HEAD"], path)
+  if (head.code !== 0) return undefined
+  const branch = (await run(["git", "branch", "--show-current"], path)).stdout.trim()
+  return { branch: branchName(branch) ? branch : null, head: head.stdout.trim() }
+}
+
+/**
+ * Makes a removed worktree again, where it was, for an agent that comes back to
+ * it: on its branch when that is still there, else on a new one of that name.
+ * That one starts from the main line when it has `head`, the commit the old one
+ * was at, and else from `head`: git also drops a branch that was only pushed.
+ * One still there is left.
+ */
+export async function restoreCheckout(
+  checkout: Pick<Checkout, "path" | "repo" | "branch"> & { readonly head?: string | undefined },
+  run: Run = spawn,
+): Promise<void> {
+  const { path, repo, branch, head } = checkout
+  if (existsSync(path)) return
+  if (!branch || !branchName(branch)) throw new CheckoutError(`${path} is gone`)
+  const has = async (ref: string) =>
+    (await run(["git", "rev-parse", "--verify", "--quiet", ref], repo)).code === 0
+  // A folder deleted by hand is still registered, and git would refuse its path.
+  await run(["git", "worktree", "remove", "--force", path], repo)
+  let start = [path, branch]
+  if (!(await has(`refs/heads/${branch}`))) {
+    let base: string | undefined
+    for (const one of ["origin/HEAD", "main", "master"])
+      if (base === undefined && (await has(one))) base = one
+    if (base === undefined) throw new CheckoutError(`${repo} has no main line to start from`)
+    if (head !== undefined && /^[0-9a-f]{40,64}$/.test(head)) {
+      if (!(await has(`${head}^{commit}`)))
+        throw new CheckoutError(`the commit its worktree was at, ${head.slice(0, 9)}, is gone`)
+      const merged = await run(["git", "merge-base", "--is-ancestor", head, base], repo)
+      if (merged.code !== 0) base = head
+    }
+    start = ["--no-track", "-b", branch, path, base]
+  }
+  const added = await run(
+    ["git", "-c", "core.hooksPath=/dev/null", "worktree", "add", ...start],
+    repo,
+  )
+  if (added.code !== 0) {
+    throw new CheckoutError(added.stderr.trim().split("\n").at(-1) ?? "git worktree add failed")
+  }
 }
 
 export interface BranchStatus {

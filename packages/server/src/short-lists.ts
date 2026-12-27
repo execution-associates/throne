@@ -47,11 +47,13 @@ interface Archived {
   readonly summary?: string | null
   readonly machine: string | null
   readonly parkedMs: number
+  readonly deletedMs?: number
 }
 export const shortArchived = (one: Archived) => ({
   id: one.id,
   title: one.title,
   about: brief(one.summary),
   machine: one.machine ?? undefined,
-  archived: when(one.parkedMs),
+  archived: one.deletedMs === undefined ? when(one.parkedMs) : undefined,
+  deleted: when(one.deletedMs),
 })

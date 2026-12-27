@@ -97,7 +97,8 @@ const botsOf = Schema.decodeUnknownSync(Schema.Struct({ bots: Schema.Array(Bot) 
 export const loadBots = () => read((body) => botsOf(body).bots)("GET", "/api/bots")
 
 const parkedOf = Schema.decodeUnknownSync(Schema.Struct({ parked: Schema.Array(Parked) }))
-export const loadParked = () => read((body) => parkedOf(body).parked)("GET", "/api/parked")
+export const loadParked = () =>
+  read((body) => parkedOf(body).parked)("GET", "/api/parked?deleted=true")
 
 const projectsOf = Schema.decodeUnknownSync(Schema.Struct({ projects: Schema.Array(Project) }))
 /** What the new-agent dialog starts on, kept by throne so every browser and agent sees the same. */

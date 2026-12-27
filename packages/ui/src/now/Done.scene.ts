@@ -27,6 +27,7 @@ import {
   ReopenAskNow,
   ResumeParked,
 } from "../commands.ts"
+import { Menu, MenuEvents } from "effect/ui/kit"
 import { ask, at, epoch } from "../domain/chat.fixtures.ts"
 import type { Ask } from "../domain/chat.ts"
 import { AppMessage } from "../messages.ts"
@@ -65,7 +66,13 @@ const closed: ReadonlyArray<Ask> = [
   ask("aask_a", 1, {
     bot: "",
     question: "Archive the old agent?",
-    agent: { address: "t7", title: "Sweep old agents", page: "/agent/t7", source: "tool" },
+    agent: {
+      address: "t7",
+      title: "Sweep old agents",
+      page: "/agent/t7",
+      session: "s2",
+      source: "tool",
+    },
     state: "answered",
     answer: { choice: "yes", label: "Archive it" },
     closed_at: at(2000),
@@ -80,7 +87,15 @@ const scene = () =>
       .resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
       .resolve(
         LoadParked,
-        AppMessage.LoadedParked({ parked: [parked(1, "Release notes", now - 600_000)] }),
+        AppMessage.LoadedParked({
+          parked: [
+            parked(1, "Release notes", now - 600_000),
+            // Deleted: not in Done, but the ask it filed still resumes it.
+            { ...parked(2, "Sweep old agents", now), address: "t9", session: "s2", deletedMs: now },
+            // Another agent had the asker's address after it.
+            { ...parked(3, "Newer agent", now), address: "t7", session: "s3", deletedMs: now },
+          ],
+        }),
       )
       .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
       .resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null }))
@@ -138,6 +153,21 @@ describe("Done", () => {
         assert.deepStrictEqual(s.pending[0]?.command.args, {
           id: 1,
           title: "Release notes",
+          message: "",
+        })
+        s.resolve(ResumeParked, AppMessage.Answered({ text: "Not resumed: test", error: true }))
+        // An ask's right click resumes the agent that asked, though it was deleted and is not in Done.
+        s.expect(
+          onNow(HtmlLocator.role("button", { name: "Resume Sweep old agents" })),
+        ).toBeAbsent()
+        s.click(onNow(HtmlLocator.role("button", { name: "More for Archive the old agent?" })))
+        s.expect(HtmlLocator.role("menuitem", { name: "Resume agent" })).toExist()
+        s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "resume" })).expectExact(
+          ResumeParked,
+        )
+        assert.deepStrictEqual(s.pending[0]?.command.args, {
+          id: 2,
+          title: "Sweep old agents",
           message: "",
         })
         s.resolve(ResumeParked, AppMessage.Answered({ text: "Not resumed: test", error: true }))

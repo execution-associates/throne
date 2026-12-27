@@ -1,6 +1,6 @@
 // A done agent's page (parked, in the code): its conversation, read from the
 // session throne kept when it was marked done, without starting it again. Writing to it resumes it with the
-// message as its first turn; Resume brings it back as it was.
+// message as its first turn; Resume brings it back as it was. A deleted one, which an old link still finds, has the same page.
 import type { Html } from "effect/ui/html"
 import type { Parked, Terminal } from "@throne/protocol"
 import { ago } from "../domain/time.ts"
@@ -14,7 +14,7 @@ import { ChatView } from "./Chat.ts"
 /** The address its chat goes by: not a terminal, so nothing typed reaches one. */
 export const parkedAddress = (id: number): string => `parked:${id}`
 
-/** The done agent an old link to an agent's page meant: the newest that was that terminal. */
+/** The done or deleted agent an old link to an agent's page meant: the newest that was that terminal. */
 export const parkedByAgentId = (parked: ReadonlyArray<Parked>, id: string): Parked | undefined =>
   parked.find((one) => one.name === id || one.address?.replaceAll("/", "~") === id)
 
@@ -41,7 +41,7 @@ export const ParkedView = (h: Html.H<AppMessage>, model: AppModel, parked: Parke
     Bar(h, {
       title: parked.title,
       meta: [
-        `done ${ago(model.now, parked.parkedMs)}`,
+        `${parked.deletedMs === undefined ? "done" : "deleted"} ${ago(model.now, parked.parkedMs)}`,
         ...(parked.machine ? [parked.machine] : []),
       ],
       back: { href: href(agentsRoute), label: "Agents" },

@@ -14,6 +14,9 @@ export const archiveLabel = "throne.archive-when-finished"
 /** The label keeping the extra CLI flags an agent was started with, so it starts with them again. */
 export const argsLabel = "throne.args"
 
+/** On a deleted agent's record: the commit its worktree was at, to make it again from. */
+export const headLabel = "throne.head"
+
 /** The label keeping which MCP servers are off for it (a fork in its bot's folder). */
 export const mcpOffLabel = "throne.mcp-off"
 
@@ -76,6 +79,7 @@ interface Row {
   transcript: string | null
   address: string | null
   name: string | null
+  deleted_ms: number | null
 }
 
 const view = (row: Row): Parked => ({
@@ -89,6 +93,7 @@ const view = (row: Row): Parked => ({
   session: row.session,
   address: row.address,
   name: row.name,
+  ...(row.deleted_ms === null ? {} : { deletedMs: row.deleted_ms }),
 })
 
 export class ParkedAgents {
@@ -98,7 +103,20 @@ export class ParkedAgents {
   ) {}
 
   async list(): Promise<ReadonlyArray<Parked>> {
-    return (await this.db.all<Row>("SELECT * FROM parked ORDER BY parked_ms DESC")).map(view)
+    return (
+      await this.db.all<Row>(
+        "SELECT * FROM parked WHERE deleted_ms IS NULL ORDER BY parked_ms DESC",
+      )
+    ).map(view)
+  }
+
+  /** The deleted agents, not in Done: what an old link to one, or an ask it filed, resumes. */
+  async deleted(): Promise<ReadonlyArray<Parked>> {
+    return (
+      await this.db.all<Row>(
+        "SELECT * FROM parked WHERE deleted_ms IS NOT NULL ORDER BY parked_ms DESC",
+      )
+    ).map(view)
   }
 
   /** Records a terminal so it can be brought back. Only agents park. */
@@ -106,6 +124,7 @@ export class ParkedAgents {
     terminal: Terminal,
     session?: Session,
     gateway: string | null = null,
+    deleted = false,
   ): Promise<Parked | undefined> {
     if (!archivableOrEnded(terminal) || !terminal.cwd) return undefined
     // One started without throne has no labels: it resumes as throne's agent, in its own program.
@@ -123,8 +142,8 @@ export class ParkedAgents {
       identity,
     )
     const row = await this.db.get<Row>(
-      `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name, gateway)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+      `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name, gateway, deleted_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
       terminal.name ?? (terminal.title !== "" ? terminal.title : "agent"),
       terminal.cwd,
       slash >= 0 ? terminal.address.slice(0, slash) : null,
@@ -136,6 +155,7 @@ export class ParkedAgents {
       terminal.address,
       terminal.name,
       gateway,
+      deleted ? this.now() : null,
     )
     return row ? view(row) : undefined
   }
@@ -226,8 +246,8 @@ export class ParkedAgents {
   /** Puts one back, under its own id, for when it could not be started after all. */
   async restore(row: Row): Promise<void> {
     await this.db.run(
-      `INSERT INTO parked (id, title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name, gateway)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO parked (id, title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name, gateway, deleted_ms)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       row.id,
       row.title,
       row.cwd,
@@ -240,6 +260,7 @@ export class ParkedAgents {
       row.address,
       row.name,
       row.gateway,
+      row.deleted_ms,
     )
   }
 

@@ -98,7 +98,9 @@ import {
   CheckoutError,
   branchStatus,
   checkoutName,
+  checkoutPosition,
   createCheckout,
+  restoreCheckout,
   updateBranch,
   removeCheckout,
 } from "./checkouts.ts"
@@ -128,6 +130,7 @@ import {
   keptArgs,
   mcpOffLabel,
   withArchiveNote,
+  headLabel,
 } from "./parked.ts"
 import { channelArgs, channelsFromLabels, confirmDevChannels } from "./dev-channels.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
@@ -2605,7 +2608,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "delete_agent",
       description:
-        "Delete an agent for good: its terminal ends, it does not go to Done and throne cannot resume it. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds, unless folder is delete. To keep it resumable, use archive_agent instead.",
+        "Delete an agent: its terminal ends and it does not go to Done. Only its old link, or an ask it filed, still resumes it, when throne found its conversation. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds, unless folder is delete. To keep it in Done, use archive_agent instead.",
       method: "POST",
       path: "terminals/close",
       input: S.Struct({
@@ -2621,7 +2624,27 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       aliases: { terminal: "agent", pane_id: "agent", ...agentAliases },
       run: async ({ agent, machine, folder }) => {
         const found = find(agent, machine)
+        // Read before it ends. Without its session a resume would continue whatever ran last there.
+        // What cannot be kept does not hold up the delete.
+        const read = async () => {
+          const session = await deps.terminals.transcripts.session(found.address)
+          if (!session) return undefined
+          const path = found.labels["throne.checkout"]
+          const at = path ? await checkoutPosition(path) : undefined
+          const labels = {
+            ...found.labels,
+            ...(at ? { [headLabel]: at.head } : {}),
+            ...(at?.branch ? { "throne.branch": at.branch } : {}),
+          }
+          return { session, labels, granted: capture(found.address) }
+        }
+        const kept = await read().catch(() => undefined)
         const closed = await close(found, folder === "delete")
+        // Only once it has ended and its folder is settled, so no resume meets the delete halfway.
+        if (kept)
+          await deps.parked
+            .park({ ...found, labels: kept.labels }, kept.session, kept.granted, true)
+            .catch(() => undefined)
         await forgetGrants(gateway, found.address)
         await projects.release(found.address)
         await forgetOwner(found.name ?? found.address.replaceAll("/", "~"), ownerIdentity(found))
@@ -2947,19 +2970,24 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "list_archived",
       description:
-        "The archived agents (Done in throne's sidebar), newest first, in short: id, title, what each did last, and when it was archived. It answers the newest 50 and the `total`; `q` keeps those with its words in their title or summary, and `limit` asks for more. `full` answers every record whole.",
+        "The archived agents (Done in throne's sidebar), newest first, in short: id, title, what each did last, and when it was archived. It answers the newest 50 and the `total`; `q` keeps those with its words in their title or summary, and `limit` asks for more. `full` answers every record whole; with `deleted`, the deleted agents too, which Done does not show (each says so).",
       method: "GET",
       path: "parked",
       input: S.Struct({
         q: optional(S.String),
         limit: optional(S.Union([S.Number, S.String])),
         full: optional(S.Union([S.Boolean, S.String])),
+        deleted: optional(S.Union([S.Boolean, S.String])),
       }),
       toolArgs: { full: false },
-      run: async ({ q, limit, full }) => {
-        const found = (await deps.parked.list()).filter((one) =>
-          answers(q, one.title, one.summary ?? null),
-        )
+      run: async ({ q, limit, full, deleted }) => {
+        const all =
+          deleted === true || deleted === "true"
+            ? [...(await deps.parked.list()), ...(await deps.parked.deleted())].toSorted(
+                (a, b) => b.parkedMs - a.parkedMs,
+              )
+            : await deps.parked.list()
+        const found = all.filter((one) => answers(q, one.title, one.summary ?? null))
         if (full === undefined || full === true || full === "true") return { parked: found }
         const most = Math.max(1, Number(limit) || 50)
         return { total: found.length, parked: found.slice(0, most).map(shortArchived) }
@@ -2987,6 +3015,13 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             taken.parked.parkedMs,
           )
           const machine = taken.parked.machine
+          // Its worktree may have been removed with it, or since.
+          const path = labels["throne.checkout"]
+          const repo = labels["throne.repo"]
+          const head = labels[headLabel]
+          delete labels[headLabel]
+          if (machine === null && path && repo)
+            await restoreCheckout({ path, repo, branch: labels["throne.branch"] ?? null, head })
           const handed = await handAgent(
             machine,
             labels["throne.harness"],
