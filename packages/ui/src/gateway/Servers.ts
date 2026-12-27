@@ -209,7 +209,7 @@ export const ServerMessage = UiSchema.TaggedEnum({
   PickedMenu: { id: S.String },
   ClickedEdit: { server: S.NullOr(GatewayView) },
   CancelledForm: {},
-  SavedForm: {},
+  SavedForm: { server: GatewayView },
   ClickedRemove: { id: S.String },
   Requested: Operation,
   ClickedRefreshAll: {},
@@ -480,7 +480,15 @@ export const Servers = Html.component({
     },
     ClickedEdit: ($, { server }) => $.evolve({ editing: true, server, confirming: "", error: "" }),
     CancelledForm: ($) => $.evolve({ editing: false, server: null }),
-    SavedForm: ($) => $.evolve({ editing: false, server: null, query: "" }).run(LoadServers.make()),
+    SavedForm: ($, { server }) => {
+      const saved = $.evolve({ editing: false, server: null, query: "" })
+      // Saving an OAuth server that holds no sign-in goes straight on to it.
+      if (server.auth !== "oauth" || !server.enabled || server.secretSet || $.model.busy)
+        return saved.run(LoadServers.make())
+      return saved
+        .evolve({ busy: server.id, error: "" })
+        .run(LoadServers.make(), RunAction.make({ action: "Connect", server }))
+    },
     ClickedRemove: ($, { id }) => $.evolve({ confirming: id }),
     Requested: ($, { action, server }) =>
       $.model.busy
@@ -498,7 +506,10 @@ export const Servers = Html.component({
     HtmlSubscription.onWindow("focus", () => M.Returned()),
     Subscription.make(
       "poll",
-      m.queue.length || m.servers?.some((s) => s.status === "syncing") ? "3 seconds" : "20 seconds",
+      // Short while a sign-in is out in another tab: nothing else says it finished.
+      m.queue.length || m.authorizing.length || m.servers?.some((s) => s.status === "syncing")
+        ? "3 seconds"
+        : "20 seconds",
       (every) =>
         Stream.tick(every).pipe(
           Stream.drop(1),
@@ -520,7 +531,10 @@ export const Servers = Html.component({
         { title: m.server ? `Edit ${m.server.id}` : "Add server" },
         ServerForm(h, {
           props: { server: m.server, ids: servers.map((s) => s.id), callback: m.callback },
-          onEmit: { Saved: () => M.SavedForm(), Cancelled: () => M.CancelledForm() },
+          onEmit: {
+            Saved: ({ server }) => M.SavedForm({ server }),
+            Cancelled: () => M.CancelledForm(),
+          },
         }),
       )
     const active = m.queue[0]
