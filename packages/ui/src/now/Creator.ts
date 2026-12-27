@@ -1,5 +1,4 @@
 import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui"
-import { keyLabel } from "../domain/shortcuts.ts"
 import { Html, HtmlCommand } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Icon } from "../icons.ts"

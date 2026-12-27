@@ -927,29 +927,33 @@ async function makeRepositories(s: System) {
 async function repositories(s: System) {
   const { page, base } = s
   const prompt = 'textarea[aria-label="Prompt (optional)"]'
+  // By xpath: puppeteer reads a slash in ::-p-text() as no text at all, which any row has.
+  const library =
+    'xpath///button[contains(@class,"mention-item") and .//span[normalize-space()="old/lib"]]'
   const written = () => page.$eval(prompt, (node) => (node as HTMLTextAreaElement).value)
   await page.goto(`${base}/agents`)
   await page.waitForSelector('button[aria-label="New agent"]', { visible: true })
   await page.click('button[aria-label="New agent"]')
   await page.waitForSelector(prompt, { visible: true })
   await page.type(prompt, "Port the retry from @lib")
-  await page.waitForSelector('.creator .mention-item::-p-text("old/lib")')
-  // A row cut short tells all of it on hover. The form may still be sliding into
-  // place under the pointer, so it is put back on the row until the tip is up.
-  await s.until(async () => {
-    await page.hover('.creator .mention-item::-p-text("old/lib")')
-    return page.evaluate(() =>
-      [...document.querySelectorAll<HTMLElement>(".tip-popup")].some(
-        (tip) => tip.checkVisibility() && tip.innerText.endsWith("/projects/old/lib"),
-      ),
-    )
-  }, "the hovered row's whole name")
+  await page.waitForSelector(library)
+  // A row cut short tells all of it on hover.
+  await page.hover(library)
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll<HTMLElement>(".tip-popup")].some(
+      (tip) => tip.checkVisibility() && tip.innerText.endsWith("/projects/old/lib"),
+    ),
+  )
   // Escape puts the list away and leaves the form; the bare name is then asked about.
   await page.keyboard.press("Escape")
   await page.waitForFunction(() => !document.querySelector(".creator .mention-list"))
-  await page.waitForSelector('.creator-loose::-p-text("2 repositories")')
+  await page.waitForSelector(
+    'xpath///*[contains(@class,"creator-loose") and contains(.,"2 repositories")]',
+  )
   await page.click('xpath///div[contains(@class,"creator-loose")]//button[contains(.,"/old/lib")]')
-  await page.waitForSelector('.creator .compose-chips .mention::-p-text("old/lib")')
+  await page.waitForSelector(
+    'xpath///*[contains(@class,"compose-chips")]//*[contains(concat(" ",@class," ")," mention ") and contains(.,"old/lib")]',
+  )
   await page.keyboard.type("into @ap")
   await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(app)')
   await page.keyboard.press("Enter")
@@ -974,7 +978,9 @@ async function repositories(s: System) {
     (await readdir(`${s.home}/checkouts/${repo}`).catch(() => [])) as Array<string>
   assert.equal((await made("lib")).length, 1)
   assert.deepEqual(await made("app"), await made("lib"))
-  await page.waitForSelector('.chat-user .mention::-p-text("old/lib")')
+  await page.waitForSelector(
+    'xpath///*[contains(@class,"chat-user")]//*[contains(concat(" ",@class," ")," mention ") and contains(.,"old/lib")]',
+  )
   await page.waitForFunction(
     (path) => document.body.innerText.includes(`${path}: your own worktree of`),
     {},
