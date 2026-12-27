@@ -166,6 +166,20 @@ export const listLibraryPages = () =>
       Schema.decodeUnknownSync(Schema.Struct({ pages: Schema.Array(StoredPage) }))(body).pages,
   )
 
+/** A page open in its agent's or bot's pane, as the Library would list it; null when no tab holds it. */
+export const openPage = async (page: string, id: string): Promise<StoredPage | null> => {
+  const got = await decoded(request("GET", "/api/ui-state"), (body) => {
+    const { panes = {} } = body as {
+      panes?: Record<string, { pages?: Record<string, object> } | undefined>
+    }
+    const held = panes[page]?.pages?.[id]
+    return held === undefined
+      ? null
+      : Schema.decodeUnknownSync(StoredPage)({ openedAt: 0, ...held, page, id })
+  })
+  return got.ok ? got.value : null
+}
+
 export const removeLibraryPage = (page: string, id: string) =>
   decoded(request("DELETE", libraryPath(page, id)), () => undefined)
 

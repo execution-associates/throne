@@ -373,3 +373,12 @@
     backdrop-filter: none;
   }
 }
+
+/* A tab's focus is the whole pill's, with its corners: not a box around its words. */
+:is(.pane-tab, .pane-switch-item) > button:first-child:focus-visible {
+  outline: none;
+}
+:is(.pane-tab, .pane-switch-item):has(> button:first-child:focus-visible) {
+  outline: var(--ring, 2px) solid var(--peach);
+  outline-offset: 1px;
+}
