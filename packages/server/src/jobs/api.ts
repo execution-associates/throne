@@ -308,7 +308,8 @@ export function jobActions(deps: {
       'Its files by path, {"main.ts": ..., "lib/read.ts": ...}, up to 2 MB together; import them as "./lib/read.ts". Only those given change, and null removes one. code is the same as main.ts.',
   })
   const Dependencies = S.Record(S.String, S.String).annotate({
-    description: "npm packages by name and version. A job takes none: any is refused. effect is there already.",
+    description:
+      "npm packages by name and version. A job takes none: any is refused. effect is there already.",
   })
   const Check = S.Boolean.annotate({
     description:

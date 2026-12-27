@@ -428,8 +428,17 @@ const unit = (name: string) =>
       const [result = "", status = ""] = shown.out.trim().split("\n")
       const journal = yield* command(
         [
-          ...["journalctl", "--user", "--user-unit", name, "--since", `@${since}`],
-          ...["-o", "cat", "--no-pager", "-n", "2000"],
+          "journalctl",
+          "--user",
+          "--user-unit",
+          name,
+          "--since",
+          `@${since}`,
+          "-o",
+          "cat",
+          "--no-pager",
+          "-n",
+          "2000",
         ],
         { env },
       )
@@ -744,22 +753,22 @@ class Flowing {
   constructor(make: (wiring: Wiring) => Line) {
     this.make = make
   }
-  private then(next: (line: Line, wiring: Wiring) => Line) {
+  private after(next: (line: Line, wiring: Wiring) => Line) {
     return new Flowing((wiring) => next(wiring.line(this), wiring))
   }
   to(part: Part<any, any> | End, options?: PartOptions) {
-    return this.then((line, wiring) =>
+    return this.after((line, wiring) =>
       line.to(part.kind === "end" ? part.part(wiring.parts) : wiring.part(part, options)),
     )
   }
   where(...conditions: ReadonlyArray<Condition>) {
-    return this.then((line) => line.where(...conditions))
+    return this.after((line) => line.where(...conditions))
   }
   gather({ by, quiet, most }: { by: string; quiet: Duration.Input; most: Duration.Input }) {
-    return this.then((line) => line.gather({ by, quiet: span(quiet), most: span(most) }))
+    return this.after((line) => line.gather({ by, quiet: span(quiet), most: span(most) }))
   }
   decide(name: string, { context, ...rules }: Decision<any, any>) {
-    return this.then((line, wiring) => {
+    return this.after((line, wiring) => {
       if (typeof context === "object") wiring.note(context)
       return line.decide(
         {
@@ -773,16 +782,16 @@ class Flowing {
     })
   }
   on(outcome: Outcome) {
-    return this.then((line) => line.on(outcome))
+    return this.after((line) => line.on(outcome))
   }
   digest(times: ReadonlyArray<string>, options?: { zone?: string }) {
-    return this.then((line) => line.digest(times, options))
+    return this.after((line) => line.digest(times, options))
   }
   instructions(text: string) {
-    return this.then((line) => line.instructions(text))
+    return this.after((line) => line.instructions(text))
   }
   expect({ within, every }: { within?: Duration.Input; every?: Duration.Input }) {
-    return this.then((line) =>
+    return this.after((line) =>
       line.expect({
         ...(within === undefined ? {} : { within: span(within) }),
         ...(every === undefined ? {} : { every: span(every) }),

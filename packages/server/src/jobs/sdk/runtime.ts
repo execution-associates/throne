@@ -604,8 +604,7 @@ const suspendedExit = 75
 
 const env = (name: string): string => {
   const value = process.env[name]
-  if (value === undefined)
-    throw new Error(`throne: ${name} is not set; throne runs this script`)
+  if (value === undefined) throw new Error(`throne: ${name} is not set; throne runs this script`)
   return value
 }
 
@@ -882,8 +881,7 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
     })
   /** A call that may say to wait: the branch then stops, and the script ends once all have. */
   const waiting = async <T>(op: string, made: Call, body: Record<string, unknown>): Promise<T> => {
-    if (service)
-      throw new Error(`throne: a service has no ${op === "child" ? "run" : "waitFor"}`)
+    if (service) throw new Error(`throne: a service has no ${op === "child" ? "run" : "waitFor"}`)
     inFlight++
     try {
       const ask = () => call<{ suspend?: boolean } & T>(op, { ...made, ...body })
@@ -1121,8 +1119,7 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
       )
     },
     emit: async (item) => {
-      if (!service)
-        throw new Error("throne: a script returns what goes on; emit is a service's")
+      if (!service) throw new Error("throne: a script returns what goes on; emit is a service's")
       const made = claim("emit")
       await call("emit", { item: item ?? null, key: made.key })
     },

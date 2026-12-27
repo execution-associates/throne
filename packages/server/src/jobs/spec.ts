@@ -14,11 +14,11 @@ const S = Schema
 const optional = Schema.optionalKey
 
 export const JobSettings = S.Struct({
-  /** Secrets for agents (Settings › Connections › Secrets) the script reads, as `secrets.NAME`. */
+  /** Secrets for agents (Settings › Connections › Secrets) the script reads, as `secret("NAME")`. */
   secrets: optional(S.Array(S.String)),
   /**
    * The webhooks it pushes to, by the name its script has for each
-   * (`hooks.ORDERS.push`). Given by the webhook's name or id, or as one to make
+   * (`push("ORDERS", …)`). Given by the webhook's name or id, or as one to make
    * when there is none of that name; kept by its id, so it may be renamed.
    */
   hooks: optional(

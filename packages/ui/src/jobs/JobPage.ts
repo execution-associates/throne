@@ -1596,7 +1596,7 @@ export const JobPage = Html.component({
             h,
             {
               title: "Secrets",
-              description: "secrets.NAME in the script; cut from every log",
+              description: 'secret("NAME") in the script; cut from every log',
               hook: "code-secrets",
             },
             h.div.class("flex flex-col gap-2").children(
@@ -1644,7 +1644,7 @@ export const JobPage = Html.component({
             h,
             {
               title: "Webhooks",
-              description: "hooks.NAME.push(…) in the script, with no key",
+              description: 'push("NAME", …) in the script, with no key',
               hook: "code-hooks",
             },
             h.div.class("flex flex-col gap-2").children(
@@ -1845,7 +1845,7 @@ export const JobPage = Html.component({
             h.p
               .class("text-warn")
               .children(
-                "After a sleep, a waitFor or a restart the script runs again from the top, and only a finished step() is skipped: keep everything that changes the world (sending, writing, calling an API) inside a step, or it happens again.",
+                "After a sleep, a waitFor or a restart the script runs again from the top, and only a finished Step.run is skipped: keep everything that changes the world (sending, writing, calling an API) inside a step, or it happens again.",
               ),
             h.p
               .class("text-muted")

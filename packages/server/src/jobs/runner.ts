@@ -11,7 +11,7 @@
 //
 // A job that fires a bot (spec.bot) runs no script: throne fires it here
 // (firePart), as the same workflow and the same recorded steps as
-// `ctx.botJob()`, so either picks up a run the other began.
+// `fireBot`, so either picks up a run the other began.
 import type { Questions } from "../decisions/model.ts"
 import type { Pipelines } from "./pipeline.ts"
 import type { PushItem } from "../push/model.ts"
@@ -859,7 +859,7 @@ export class JobRunner implements JobWorkService {
 
   /**
    * A bot job's part: its bot fired, and a watch's command waited for. The
-   * steps and their names are `ctx.botJob()`'s (sdk/runtime.ts): keep the two alike.
+   * steps and their names are `fireBot`'s (sdk/runtime.ts): keep the two alike.
    */
   private async firePart(runId: string): Promise<PartEnd> {
     const { store, botJobs } = this.deps

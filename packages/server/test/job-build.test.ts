@@ -97,7 +97,10 @@ test("a main.ts with no contract, or written with the modules from before, is re
   expect(bare.error).toContain("export default Script")
   for (const name of ["throne/jobs", "lasso/jobs"]) {
     const files = { "lib/old.ts": `import { job } from "${name}"\nexport const old = job\n` }
-    const built = await buildRevision(join(root, "former"), { code: `import "./lib/old.ts"`, files })
+    const built = await buildRevision(join(root, "former"), {
+      code: `import "./lib/old.ts"`,
+      files,
+    })
     expect(built.ok).toBe(false)
     expect(built.error).toStartWith("lib/old.ts: ")
     expect(built.error).toContain('from "throne"')
