@@ -2,6 +2,7 @@
 // The mod against the engine's `$`. The test's own hooks sit beneath it and stand for
 // the engine: the environment, the network, the connector and the dialog itself.
 import { CONNECTORS } from "./asks.ts"
+import { FORMER_CONNECTORS } from "./former-name.ts"
 import { describe, expect, test } from "claude-code/testing"
 
 declare const setTimeout: (fn: () => void, ms: number) => unknown
@@ -498,7 +499,7 @@ describe("finding throne", () => {
       traits: [],
     })
     expect(composed.sections.map((one: any) => one.id)).toEqual(["intro"])
-    expect(w.connects).toEqual(["claude.ai throne"])
+    expect(w.connects).toEqual(["claude.ai Throne"])
     expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
   })
 
@@ -700,9 +701,9 @@ describe("AskUserQuestion, through the person's throne connector", () => {
     expect((await ask($)).result).toBe("from the terminal")
     await settle()
     // Once for the subagent types at the session's start, once for the dialog.
-    expect(w.connects).toEqual(["claude.ai throne", "claude.ai throne"])
+    expect(w.connects).toEqual(["claude.ai Throne", "claude.ai Throne"])
     const filed = w.called.find((one) => one.tool === "ask_user")
-    expect(filed?.server).toBe("claude.ai throne")
+    expect(filed?.server).toBe("claude.ai Throne")
     expect(filed?.args).toMatchObject({
       question: "Which db?",
       why: "Postgres: the usual",
@@ -760,7 +761,7 @@ describe("AskUserQuestion, through the person's throne connector", () => {
     await check($)
     await settle()
     // Its subagent types still come through the connector.
-    expect(w.connects).toEqual(["claude.ai throne"])
+    expect(w.connects).toEqual(["claude.ai Throne"])
     expect(w.called.map((one) => one.tool)).toEqual(["list_subagents"])
   })
 })
@@ -813,7 +814,7 @@ describe("a permission prompt", () => {
     const w = world(on, { throne: false, connector: true })
     await start($)
     for (const name of ["ask_user", "get_ask", "withdraw_ask"]) {
-      expect(await check($, `mcp__claude_ai_throne__${name}`, { ask_id: "aask_m1" })).toEqual({
+      expect(await check($, `mcp__claude_ai_Throne__${name}`, { ask_id: "aask_m1" })).toEqual({
         decision: "ask",
       })
     }
@@ -1125,7 +1126,7 @@ describe("the connector's copies of the mod's own tools", () => {
     return { ...w, served }
   }
   const args = (name: string, more: Record<string, unknown> = {}) => ({
-    tool: `mcp__claude_ai_throne__${name}`,
+    tool: `mcp__claude_ai_Throne__${name}`,
     tool_use_id: "tu8",
     ...more,
   })
@@ -1146,6 +1147,21 @@ describe("the connector's copies of the mod's own tools", () => {
     await $.tool.run(args("list_my_asks"))
     await $.tool.run(args("withdraw_ask", { ask_id: "aask_h1" }))
     expect(bodyOf(w, "/api/agent-asks/mine/aask_h1/withdraw")).toBeDefined()
+    expect(w.served).toEqual([])
+  })
+
+  test("the connector's name is the person's to type: either capital, and its former name, are its copies", async ($, on) => {
+    const w = engine(on, here)
+    await start($)
+    const servers = ["claude.ai Throne", "claude.ai throne", "Throne", ...FORMER_CONNECTORS]
+    for (const server of servers) {
+      const tool = `mcp__${server.replace(/[. ]/g, "_")}__ask_user`
+      await $.tool.run({ ...args("ask_user", { question: server }), tool })
+    }
+    const asked = w.sent.filter((one) => one.url === `${LOOPBACK}/api/agent-asks/mine`)
+    expect(asked.filter((one) => one.method === "POST").map((one) => one.body.question)).toEqual(
+      servers,
+    )
     expect(w.served).toEqual([])
   })
 
@@ -1187,7 +1203,7 @@ describe("the connector's copies of the mod's own tools", () => {
       args("read_doc", { id: "doc_A", version: 3 }),
       args("read_doc", { id: "doc_elsewhere" }),
       args("list_agents"),
-      { tool: "mcp__claude_ai_throne_two__open_page", tool_use_id: "tu8", path: "a.html" },
+      { tool: "mcp__claude_ai_Throne_two__open_page", tool_use_id: "tu8", path: "a.html" },
     ]
     for (const one of others) await $.tool.run(one as any)
     expect(w.served.map((one) => one.tool)).toEqual(others.map((one) => one.tool))
@@ -1224,7 +1240,7 @@ describe("the connector's copies of the mod's own tools", () => {
 describe("an agent that starts another", () => {
   const create = ($: any, args: Record<string, unknown> = {}) =>
     $.tool.call({
-      tool: "mcp__claude_ai_throne__create_agent",
+      tool: "mcp__claude_ai_Throne__create_agent",
       tool_use_id: "tu9",
       prompt: "help",
       ...args,
@@ -1293,8 +1309,8 @@ describe("subagent types with no throne on this machine", () => {
       ["astra", "codex/gpt-6.3-astra", "medium", 272000],
     ])
     expect(w.called.map((one) => [one.server, one.tool, one.args])).toEqual([
-      ["claude.ai throne", "list_subagents", {}],
-      ["claude.ai throne", "model_gateway", { path: "/v1/models", wait_seconds: 20 }],
+      ["claude.ai Throne", "list_subagents", {}],
+      ["claude.ai Throne", "model_gateway", { path: "/v1/models", wait_seconds: 20 }],
     ])
     expect(w.logs).toEqual([])
     expect((await $.agent.offer({ agent: "throne:astra" })).isOffered).not.toBe(false)
@@ -1339,6 +1355,17 @@ describe("subagent types with no throne on this machine", () => {
     expect(new Set(w.called.map((one) => one.server))).toEqual(new Set(["throne"]))
   })
 
+  for (const connectorAs of ["claude.ai throne", "Throne"]) {
+    test(`a connector listed as ${connectorAs} is found`, async ($, on) => {
+      const w = world(on, { throne: false, connector: true, connectorAs, subagents: [ASTRA] })
+      await start($)
+      await settle()
+      expect((await ask($)).result).toBe("from the terminal")
+      await settle()
+      expect(w.called.find((one) => one.tool === "ask_user")?.server).toBe(connectorAs)
+    })
+  }
+
   test("the mod's own tools are a server named throne too: it is no connector, and nothing is registered or filed", async ($, on) => {
     const w = world(on, { throne: false, connector: false, ownServer: true, subagents: [ASTRA] })
     await start($)
@@ -1380,7 +1407,7 @@ describe("subagent types with no throne on this machine", () => {
     expect(w.connects.length).toBe(13 * CONNECTORS.length)
     // What it saw is left where whoever debugs it can read it.
     const trace = w.written["/tmp/throne-mod-start.log"] ?? ""
-    expect(trace).toContain("claude.ai throne: failed")
+    expect(trace).toContain("claude.ai Throne: failed")
     expect(trace).toContain("start: gave up waiting")
   })
 

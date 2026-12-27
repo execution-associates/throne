@@ -1499,7 +1499,7 @@ const GlanceRow = (ctx: Ctx, rhythm: RhythmView, ...hooks: ReadonlyArray<string 
             )
             .attr("title", done ? "Kept today · click to take it back" : "Log today")
             .on("click", PlanViewMessage.ToggledHit({ id: rhythm.id, on: !done }))
-            .children(done ? "●" : "○"),
+            .children(Icon(h, done ? "kept" : "open")),
       h.span.class("flex min-w-0 items-baseline gap-2").children(
         h.a
           .class("plan-glance-name truncate-1 text-13 text-strong no-underline hover:underline")
@@ -1800,7 +1800,7 @@ const FootLine = (ctx: Ctx) => {
       h.a
         .class("plan-foot-tasks ml-auto no-underline", buttonClass("quiet"))
         .attr("href", href(tasksRoute()))
-        .children("Tasks →"),
+        .children("Tasks", Icon(h, "onward", { small: true })),
     )
 }
 
@@ -2111,7 +2111,9 @@ const PickBox = (ctx: Ctx, task: TaskView) => {
     .attr("aria-label", `Select ${task.title}`)
     .attr("title", "Select · x")
     .on("click", ({ shift }) => PlanViewMessage.ClickedPick({ id: task.id, shift }))
-    .children(h.span.attr("aria-hidden", "true").children(picked ? "✓" : ""))
+    .children(
+      h.span.attr("aria-hidden", "true").children(picked && Icon(h, "check", { small: true })),
+    )
 }
 
 /**
@@ -2130,7 +2132,7 @@ export const StatusRing = <M>(h: Html.H<M>, task: TaskView, leaving: boolean, pr
     .attr("aria-pressed", status === "done" ? "true" : "false")
     .attr("title", open ? `${statusWords[status]} · mark done` : statusWords[status])
     .on("click", pressed)
-    .children(h.span.attr("aria-hidden", "true").children("✓"))
+    .children(h.span.attr("aria-hidden", "true").children(Icon(h, "check", { small: true })))
 }
 
 const StarButton = (h: H, task: TaskView) =>
@@ -2143,7 +2145,7 @@ const StarButton = (h: H, task: TaskView) =>
     .attr("aria-pressed", task.starred ? "true" : "false")
     .attr("aria-label", task.starred ? `Unstar ${task.title}` : `Star ${task.title}`)
     .on("click", PlanViewMessage.StarredTask({ id: task.id, starred: !task.starred }))
-    .children(task.starred ? "★" : "☆")
+    .children(Icon(h, "star", { small: true, solid: task.starred }))
 
 /** How a task stands, in its row's last column: a live mark for whoever is on it, or why it waits. */
 export const StandsCell = (ctx: { readonly h: H; readonly props: Props }, task: TaskView) => {
@@ -2201,7 +2203,8 @@ const Crumbs = (h: H, rungs: ReadonlyArray<{ readonly label: string; readonly to
     .attr("aria-label", "Where")
     .children(
       rungs.flatMap((rung, index) => [
-        index > 0 && h.span.attr("aria-hidden", "true").children("›"),
+        index > 0 &&
+          h.span.attr("aria-hidden", "true").children(Icon(h, "chevron", { small: true })),
         h.a
           .class("truncate-1 text-muted no-underline hover:text-strong")
           .attr("href", href(rung.to))
@@ -2850,7 +2853,7 @@ const RhythmRow = (ctx: Ctx, rhythm: RhythmView) => {
             )
             .attr("title", done ? "Kept today · click to take it back" : "Log today")
             .on("click", PlanViewMessage.ToggledHit({ id: rhythm.id, on: !done }))
-            .children(done ? "●" : "○"),
+            .children(Icon(h, done ? "kept" : "open")),
       h.span.class("truncate-1 text-13 text-strong").children(rhythm.name),
       h.span
         .class("plan-rhythm-every truncate-1 text-12 text-muted")
@@ -3433,7 +3436,10 @@ const BoardCard = (ctx: Ctx, task: TaskView) => {
           h.span
             .class("flex min-w-0 items-baseline gap-2")
             .children(
-              task.starred && h.span.class("flex-none text-11 text-accent").children("★"),
+              task.starred &&
+                h.span
+                  .class("flex-none self-center text-accent")
+                  .children(Icon(h, "star", { small: true, solid: true })),
               h.span.class("line-clamp-2 text-13 text-strong wrap-anywhere").children(task.title),
             ),
           (task.due !== null || stands !== false) &&
@@ -3849,12 +3855,12 @@ const LaneCell = (ctx: Ctx, group: TaskGroup, status: TaskStatus, folded: boolea
       : closed
         ? h.button
             .class(
-              "plan-lane-closed cursor-pointer self-start text-12 text-muted hover:text-strong",
+              "plan-lane-closed row-fold flex cursor-pointer items-center gap-1 self-start text-12 text-muted hover:text-strong",
             )
             .attr("type", "button")
             .attr("aria-expanded", opened ? "true" : "false")
             .on("click", PlanViewMessage.ToggledMore({ key: closedKey }))
-            .children(`${opened ? "▾" : "▸"} ${all.length}`)
+            .children(Icon(h, "chevron", { small: true }), String(all.length))
         : h.span.class("font-mono text-12 tabular text-muted").children(String(all.length))
   return h.div
     .key(status)

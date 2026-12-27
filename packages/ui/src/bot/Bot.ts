@@ -151,8 +151,8 @@ const BotPageProps = Schema.Struct({
   folded: Schema.Array(Schema.String),
   /** Whether its pane's side area shows. */
   paneShown: Schema.Boolean,
-  /** How many tabs its side area has. */
-  paneTabs: Schema.Number,
+  /** How many asks it has open. */
+  paneAsks: Schema.Number,
   /** Whether its side area sits beside it (else below). */
   paneBeside: Schema.Boolean,
   now: Schema.Number,
@@ -488,11 +488,14 @@ export const BotPage = Html.component({
             (tab === "chat" ? hasInbox : tab === "terminal" && running) &&
             PaneToggle(h, {
               shown: h.props.paneShown,
-              tabs: h.props.paneTabs,
+              asks: h.props.paneAsks,
               beside: h.props.paneBeside,
               message: BotPageMessage.ClickedPaneToggle(),
             }),
-          h.props.remote !== null && !folded.includes("remote") && RemoteLink(h, h.props.remote),
+          h.props.remote !== null &&
+            !inClaude() &&
+            !folded.includes("remote") &&
+            RemoteLink(h, h.props.remote),
           // A new agent that goes on from its conversation so far, nested under it.
           running &&
             h.props.terminal !== null &&

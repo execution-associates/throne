@@ -237,13 +237,13 @@ const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
 /**
  * A phone's thin usage bar above its tab bar, on every page: the footer's meters (the
  * footer is hidden there), compact, each tappable for its details. Each
- * provider is a group led by its name, a rule between groups; where they do
+ * provider is a group led by its name, a rule between groups, centred; where they do
  * not all fit, the bar scrolls sideways.
  */
 export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
   h.div
     .class(
-      "usage-strip flex h-8 flex-none items-center justify-between gap-2 overflow-x-auto scrollbar-none border-t border-line bg-plate-deep px-page",
+      "usage-strip flex h-8 flex-none items-center justify-center-safe gap-2 overflow-x-auto scrollbar-none border-t border-line bg-plate-deep px-page",
       // No letter spacing here: two providers' meters fit a 390px phone without it.
       "font-mono text-12 uppercase whitespace-nowrap text-muted md:hidden",
     )

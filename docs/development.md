@@ -2046,7 +2046,8 @@ arrives); and the pages it opened with `open_page`. Tabs drag along their bar
 to reorder. Closing a terminal's tab ends that terminal, with an Undo; closing
 a page ends nothing. The side area shows while it holds more than its Files,
 until the person chooses: the header's pane button (or ⌘\\) puts it away, its
-tabs kept and its terminals running, or shows it, and that choice is kept. ⌘⇧Enter from a
+tabs kept and its terminals running, or shows it, and that choice is kept. While
+it is away the button carries a number only for open asks. ⌘⇧Enter from a
 tab's terminal expands the tabs over the agent, and the divider drags or takes
 the arrow keys (the agent keeps 30% to 80%). On a phone the page shows the
 agent or one tab at a time, picked from a bar over them. Each page's

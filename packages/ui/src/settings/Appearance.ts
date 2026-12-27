@@ -239,7 +239,7 @@ export const Themes = (h: Html.H<AppMessage>, model: AppModel) => {
                       : `Edit ${theme.name}`,
                   )
                   .on("click", AppMessage.OpenedThemeEditor({ id: theme.id })),
-                Button(h, { kind: "quiet", label: "⋯" })
+                Button(h, { kind: "quiet", icon: "more" })
                   .attr("aria-label", `More for ${theme.name}`)
                   .attr("aria-haspopup", "menu")
                   .on("click", ({ x, y }) =>

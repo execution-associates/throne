@@ -3,6 +3,7 @@
 // the bot's components do not depend on the shell's messages. Pure: `h` and
 // data in, builders out.
 import type { Html } from "@effect/ui/html"
+import { Icon } from "../icons.ts"
 import { buttonClass } from "../ui/Button.ts"
 
 export type MarkKind = "needs-you" | "working" | "running" | "stopped" | "starting" | "quiet"
@@ -36,7 +37,7 @@ export const MoreButton = <M>(
     .attr("aria-label", label)
     .attr("aria-haspopup", "menu")
     .on("click", ({ x, y }) => open(x, y))
-    .children(h.span.class("dots").attr("aria-hidden", "true"))
+    .children(Icon(h, "more"))
 
 /** A section that is not on the server yet: what it will hold, and that it is coming. */
 export const NotYet = <M>(h: Html.H<M>, what: string) =>

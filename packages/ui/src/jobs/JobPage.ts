@@ -2,6 +2,7 @@
 // went, what it is for, what fires it, the secrets and packages it uses, its
 // alerts and limits), its own UI, its Runs, its Triggers, its Code (each of its
 // files in an editor, its packages, secrets and default input) and its Settings.
+import { Icon } from "../icons.ts"
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
@@ -1543,10 +1544,11 @@ export const JobPage = Html.component({
                       h.span
                         .class("flex-none font-mono text-11 tabular text-muted")
                         .children(resolved[dep]),
-                    Button(h, { kind: "link", label: "✕", ariaLabel: `Remove ${dep}` }).on(
-                      "click",
-                      JobPageMessage.RemovedDep({ name: dep }),
-                    ),
+                    Button(h, {
+                      kind: "link",
+                      label: Icon(h, "close", { small: true }),
+                      ariaLabel: `Remove ${dep}`,
+                    }).on("click", JobPageMessage.RemovedDep({ name: dep })),
                   ),
               ),
               ...imported.map((dep) =>
@@ -1616,7 +1618,7 @@ export const JobPage = Html.component({
                             .attr("type", "button")
                             .attr("aria-label", `Stop reading ${one}`)
                             .on("click", JobPageMessage.RemovedSecret({ name: one }))
-                            .children("×"),
+                            .children(Icon(h, "close", { small: true })),
                         ),
                     ),
                   ),
@@ -1676,7 +1678,7 @@ export const JobPage = Html.component({
                           .children(`→ ${name}`),
                     Button(h, {
                       kind: "link",
-                      label: "×",
+                      label: Icon(h, "close", { small: true }),
                       ariaLabel: `Stop pushing to ${name ?? "it"}`,
                     }).on("click", JobPageMessage.RemovedHook({ at })),
                   )

@@ -5,6 +5,7 @@
 // the preview builds its screens from their parts instead. A layer over the
 // screens keeps them inert and turns a click into a pick: the colour under the
 // pointer, found among the theme's roles, opens in the editor.
+import { Icon } from "../icons.ts"
 import type { Html } from "@effect/ui/html"
 import { DiffTable } from "../agent/Chat.ts"
 import { claudeSampleColours, legibleMuted, themeVars, type ThemeDef } from "../domain/themes.ts"
@@ -169,7 +170,7 @@ const Chat = (h: H) =>
       h.div
         .class("flex items-center gap-2 font-mono text-12 text-muted")
         .children(
-          h.span.class("text-good").children("✓"),
+          h.span.class("text-good").children(Icon(h, "check", { small: true })),
           "Edit domain/themes.ts",
           h.span.class("text-diff-add").children("+2"),
           h.span.class("text-diff-del").children("-1"),

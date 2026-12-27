@@ -65,6 +65,8 @@ const icons = {
   settings: sliders,
   chevron: [line("m8 5.4 4.6 4.6L8 14.6")],
   left: [line("M12 5.4 7.4 10l4.6 4.6")],
+  // On to a page of its own.
+  onward: [line("M4 10h12M11.2 5.2 16 10l-4.8 4.8")],
   prompt: [line("m4.6 5.6 4.4 4.4-4.4 4.4M10.8 14.4h5")],
   chat: [bubble],
   terminal: shell,
@@ -102,6 +104,8 @@ const icons = {
   // An agent's or a bot's header: its pane shown or put away, the side area where it sits.
   "pane-beside": [screen, line("M12.6 4v12")],
   "pane-below": [screen, line("M3 12h14")],
+  // The rail, shown or put away.
+  rail: [screen, line("M7.6 4v12")],
   search: [ring(9, 9, 5.3), line("m13 13 3.6 3.6")],
   keys: [
     box(2.4, 5.2, 15.2, 9.6, 2.6),
@@ -165,6 +169,9 @@ const icons = {
   library: [line("M4 4.4v11.2M7.4 4.4v11.2M10.8 4.4v11.2M13.6 5l2.9 10.4")],
   plan: [line("M3.6 5.6h7.6M6.6 10h8M4.8 14.4h5.6"), ring(14.6, 5.6, 1.3), ring(14, 14.4, 1.3)],
   board: [box(2.8, 3.4, 14.4, 13.2, 3), line("M6.8 7v5.6M10 7v3M13.2 7v6.4")],
+  // A rhythm's day: still to do, and kept.
+  open: [ring(10, 10, 5)],
+  kept: [dot(10, 10, 5.4)],
   star: [line("m10 3.3 1.9 4.1 4.5.6-3.3 3.1.8 4.4-3.9-2.2-3.9 2.2.8-4.4L3.6 8l4.5-.6L10 3.3Z")],
   list: [
     line("M7.6 5.6h8.8M7.6 10h8.8M7.6 14.4h8.8"),
@@ -257,14 +264,19 @@ const icons = {
 
 export type IconName = keyof typeof icons
 
-export const Icon = <M>(h: Html.H<M>, name: IconName) =>
+/** `small`: beside 11 to 13px words, or in a control of that size. `solid`: filled, a star that is given. */
+export const Icon = <M>(
+  h: Html.H<M>,
+  name: IconName,
+  how: { readonly small?: boolean; readonly solid?: boolean } = {},
+) =>
   h.svg
-    .class("glyph", `glyph-${name}`)
+    .class("glyph", how.small === true && "glyph-small", `glyph-${name}`)
     .attrs({
       viewBox: "0 0 20 20",
       width: "18",
       height: "18",
-      fill: "none",
+      fill: how.solid === true ? "currentColor" : "none",
       stroke: "currentColor",
       "stroke-width": "1.4",
       "stroke-linecap": "round",

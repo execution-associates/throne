@@ -400,7 +400,7 @@ describe("the app on screen", () => {
         s.expect(Locator.inside(withClass("bar-controls"), button(/New terminal/))).toBeAbsent()
         s.expect(Locator.inside(withClass("rail-foot"), button("New terminal"))).toBeAbsent()
         s.expect(button("Files")).toBeAbsent()
-        s.expect(button("Show the pane: its Files")).toExist()
+        s.expect(button("Show the pane")).toExist()
         s.expect(withClass("header-menu")).toExist()
         if (s.pending.some((run) => run.command.name === MarkSeen.name))
           s.resolve(MarkSeen, AppMessage.FailedMarkSeen({ terminal: "t1", turn: 0 }))
@@ -438,7 +438,7 @@ describe("the app on screen", () => {
       s.click(button("Hide the pane"))
       s.resolve(SavePane, Component.noop)
       s.expect(HtmlLocator.role("tab", { name: /build/ })).toBeAbsent()
-      s.click(button("Show the pane, 1 tab"))
+      s.click(button("Show the pane"))
       s.resolve(SavePane, Component.noop)
       s.expect(HtmlLocator.role("tab", { name: /build/ })).toExist()
     }),
@@ -1847,7 +1847,7 @@ describe("an agent's Changes", () => {
         if (s.pending.some((run) => run.command.name === LoadTranscript.name))
           s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: true }))
         // The pane shown, its Files switched to what changed (the count is the switch's).
-        s.click(button("Show the pane: its Files"))
+        s.click(button("Show the pane"))
         s.resolve(SavePane, Component.noop)
         s.expect(button("Hide the pane")).toExist()
         s.expect(HtmlLocator.role("radio", { name: /Changes\s*2/ })).toExist()

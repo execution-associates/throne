@@ -39,7 +39,15 @@ import { keepAsksViewed } from "./domain/asksViewed.ts"
 import { isDesktop, keepDesktopNotices, noticeKey, noticesOf } from "./desktop.ts"
 import { doneItems } from "./domain/done.ts"
 import { AgentView } from "./agent/Agent.ts"
-import { askPage, asksOnScreen, paneShown, paneTabs, PaneWork, splitBox } from "./agent/Pane.ts"
+import {
+  askPage,
+  asksOnScreen,
+  paneAsks,
+  paneShown,
+  paneTabs,
+  PaneWork,
+  splitBox,
+} from "./agent/Pane.ts"
 import { Screen } from "./agent/Screen.ts"
 import { BotChat, BotPage } from "./bot/Bot.ts"
 import {
@@ -902,9 +910,9 @@ const groupOf = (json: string): { name: string; ids: ReadonlyArray<string> } => 
   }
 }
 
-/** "Open in claude.ai" as a link item, only for a claude.ai address. */
+/** "Open in claude.ai" as a link item, only for a claude.ai address, and not where Claude is around it already. */
 const claudeLink = (url: string | null | undefined) =>
-  typeof url === "string" && url.startsWith("https://claude.ai/")
+  !inClaude() && typeof url === "string" && url.startsWith("https://claude.ai/")
     ? [
         {
           id: "remote",
@@ -5996,7 +6004,7 @@ export const App = Html.component({
                 return terminal ? (model.remote[terminal.address] ?? null) : null
               })(),
               paneShown: paneShown(model, page),
-              paneTabs: paneTabs(model, page).filter((tab) => tab !== "files").length,
+              paneAsks: paneAsks(model, page).length,
               paneBeside: horizontalOf(model.panes[page], model.atLeast1024),
               now: model.now,
               profiles: Object.keys(world.models?.profiles ?? {}),
