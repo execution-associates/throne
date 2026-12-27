@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { comboLabel, comboOf, defaultKeys, rowsFor, takenBy, withShortcut } from "./shortcuts.ts"
+import {
+  comboLabel,
+  comboOf,
+  defaultKeys,
+  keysFor,
+  rowsFor,
+  takenBy,
+  withShortcut,
+} from "./shortcuts.ts"
 
 const on = (platform: string) =>
   vi.spyOn(navigator, "platform", "get").mockReturnValue(platform as never)
@@ -24,6 +32,14 @@ describe("shortcuts", () => {
     on("Linux x86_64")
     expect(defaultKeys("new-task")).toBe("")
     expect(rowsFor("mod+k")).toMatchObject([{ key: "k", ctrl: true, meta: false }])
+  })
+
+  it("a key the person chose beats a later default of the same key", () => {
+    on("Linux x86_64")
+    const chosen = { now: "mod+shift+p" }
+    expect(keysFor("scratch-agent", chosen)).toBe("")
+    expect(keysFor("now", chosen)).toBe("mod+shift+p")
+    expect(keysFor("git-agent", chosen)).toBe("mod+shift+o")
   })
 
   it("a recorded + fires on the key that was pressed", () => {

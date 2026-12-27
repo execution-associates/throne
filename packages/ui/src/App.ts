@@ -1999,7 +1999,7 @@ export const App = Html.component({
     const reopenAsk = (base: AppModel, askId: string) =>
       $.set({ ...base, notice: null, lastDrop: null }).run(ReopenAskNow.make({ id: askId }))
 
-    /** Opens the creator, or, open already, switches its kind as ⌘O and ⌘⇧O do. */
+    /** Opens the creator, or, open already, switches its kind as ⌘⇧O and ⌘⇧P do. */
     const openCreator = (
       base: AppModel,
       kind: "git" | "scratch" | "terminal" | "last",

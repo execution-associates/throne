@@ -74,4 +74,20 @@ export async function run(s: System) {
   await page.keyboard.up("Shift")
   await page.keyboard.up("Control")
   await page.waitForSelector(".plan-capture")
+
+  // Ctrl+Shift+O opens the creator for a Git agent, Ctrl+Shift+P switches it to Scratch.
+  await page.goto(`${base}/`)
+  await page.waitForSelector(".app")
+  await Bun.sleep(250)
+  const chord = async (key: "O" | "P") => {
+    await page.keyboard.down("Control")
+    await page.keyboard.down("Shift")
+    await page.keyboard.press(key)
+    await page.keyboard.up("Shift")
+    await page.keyboard.up("Control")
+  }
+  await chord("O")
+  await page.waitForSelector('.creator-kinds button[aria-pressed="true"]::-p-text(Git)')
+  await chord("P")
+  await page.waitForSelector('.creator-kinds button[aria-pressed="true"]::-p-text(Scratch)')
 }
