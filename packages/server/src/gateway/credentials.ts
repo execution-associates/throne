@@ -289,8 +289,16 @@ export class Credentials {
         }),
       })
       const challenge = extractWWWAuthenticateParams(probe)
+      if (probe.ok) {
+        // Open means it answered MCP, not that some web page said 200.
+        if (probe.headers.get("content-type")?.includes("text/event-stream")) {
+          await probe.body?.cancel()
+          return "none"
+        }
+        const reply = (await probe.json()) as { jsonrpc?: unknown; result?: unknown }
+        return reply.jsonrpc === "2.0" && reply.result ? "none" : null
+      }
       await probe.body?.cancel()
-      if (probe.ok) return "none"
       if (probe.status !== 401 && probe.status !== 403) return null
       const { authorizationServerMetadata } = await discoverOAuthServerInfo(url, {
         fetchFn: this.fetchFn,
@@ -298,7 +306,8 @@ export class Credentials {
           ? { resourceMetadataUrl: challenge.resourceMetadataUrl }
           : {}),
       })
-      return authorizationServerMetadata ? "oauth" : "bearer"
+      // A challenge that names resource metadata is OAuth, even with it unreachable.
+      return challenge.resourceMetadataUrl || authorizationServerMetadata ? "oauth" : "bearer"
     } catch {
       return null
     }

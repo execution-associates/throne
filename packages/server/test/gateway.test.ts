@@ -1572,6 +1572,15 @@ test("auth detection tells OAuth, a typed credential and an open server apart", 
   expect(await detect(fake.url + "/json")).toBe("none")
   expect(await detect(`http://127.0.0.1:${locked.port}/mcp`)).toBe("bearer")
   expect(await detect(fake.url + "/down")).toBeNull()
+  const page = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response("<html></html>", { headers: { "content-type": "text/html" } }),
+  })
+  clean.push(() => {
+    void page.stop(true)
+  })
+  expect(await detect(`http://127.0.0.1:${page.port}/`)).toBeNull()
 })
 test("OAuth explains unavailable registration over HTTP and on the server row", async () => {
   const { save, gateway, fake } = await world()

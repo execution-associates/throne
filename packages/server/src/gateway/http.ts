@@ -63,7 +63,8 @@ export async function gatewayRoute(req: Request, gateway: Gateway, caller: Calle
   if (caller.principal || req.method !== "GET") return new Response("not found", { status: 404 })
   const result = await gateway.credentials.complete(url.searchParams, caller.user)
   // Sync now, so every open page sees it connected without asking for a refresh.
-  if (result.ok) void gateway.refresh(gateway.registry.get(result.id), caller.user)
+  const server = result.ok && gateway.registry.all().find((s) => s.id === result.id)
+  if (server) void gateway.refresh(server, caller.user)
   return new Response(
     result.ok ? "Connected. You can close this window." : `Connection failed. ${result.reason}`,
     {

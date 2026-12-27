@@ -448,6 +448,26 @@ describe("Settings › Connections › MCP gateway", () => {
       assert.strictEqual(s.pending.length, 0)
     }),
   )
+  it.effect("starts detection over when the transport is switched back", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ServerForm, { server: null, ids: [], callback })
+      s.type(field("Server URL"), server.url)
+      s.change(combo("Runs as"), "stdio")
+      s.resolve(DetectAuth, FormMessage.Detected({ url: server.url, auth: "oauth" }))
+      s.change(combo("Runs as"), "http").expectExact(DetectAuth)
+      s.resolve(DetectAuth, FormMessage.Detected({ url: server.url, auth: "oauth" }))
+      s.expect(Locator.text("Detected: OAuth.")).toExist()
+    }),
+  )
+  it.effect("asks for a saved token again when the URL changes", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ServerForm, { server, ids: [server.id], callback })
+      s.type(field("Server URL"), "https://other.example.org/mcp")
+      s.submit(HtmlLocator.role("form", { name: "Edit server" }))
+      s.expect(Locator.text("This server needs a token.")).toExist()
+      assert.strictEqual(s.pending.length, 0)
+    }),
+  )
   it.effect("only submits credentials for the selected auth method", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ServerForm, { server: null, ids: [], callback })

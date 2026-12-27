@@ -276,6 +276,8 @@ const live = Layer.effect(
           args: [
             "--no-sandbox",
             "--disable-gpu",
+            // The gateway journey's own upstream: nothing but loopback resolves here.
+            "--ignore-certificate-errors",
             "--disable-background-networking",
             "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
           ],

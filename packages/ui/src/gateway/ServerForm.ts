@@ -213,8 +213,12 @@ export const ServerForm = Html.component({
     Edited: ($, { field, value }) => {
       const draft = { ...$.model.draft, [field]: value }
       if (field !== "url" || $.model.picked) return $.evolve({ draft: () => draft })
-      // A saved server keeps its auth until its URL changes.
-      const auth = draft.url === $.props.server?.url ? $.props.server.auth : "auto"
+      // A saved server keeps its auth until its URL changes. A typed credential
+      // can't be detected, so a server that takes one keeps it through the change.
+      const saved = $.props.server
+      const keeps =
+        draft.url === saved?.url || saved?.auth === "bearer" || saved?.auth === "headers"
+      const auth = saved && keeps ? saved.auth : "auto"
       const url = value.trim()
       const ask = auth === "auto" && draft.transport === "http" && askable(url)
       const next = $.evolve({
@@ -249,13 +253,24 @@ export const ServerForm = Html.component({
         : next
     },
     PickedMode: ($, { mode }) => $.evolve({ draft: (d) => ({ ...d, mode }) }),
-    PickedTransport: ($, { transport }) =>
-      $.evolve({
+    PickedTransport: ($, { transport }) => {
+      const saved = $.props.server,
+        url = $.model.draft.url.trim()
+      const auth = saved && $.model.draft.url === saved.url ? saved.auth : "auto"
+      const ask = transport === "http" && auth === "auto" && askable(url)
+      // Whatever was being asked is moot: start over for the transport picked.
+      const next = $.evolve({
         draft: (d) =>
           transport === "stdio"
             ? { ...d, transport, auth: "none", mode: "shared", bearer: "", clientSecret: "" }
-            : { ...d, transport, auth: $.props.server?.auth ?? "auto" },
-      }),
+            : { ...d, transport, auth },
+        picked: false,
+        detecting: ask,
+        detected: null,
+        submitting: false,
+      })
+      return ask ? next.run(DetectAuth.make({ url })) : next
+    },
     ToggledEnabled: ($) => $.evolve({ draft: (d) => ({ ...d, enabled: !d.enabled }) }),
     AddedHeader: ($) =>
       $.evolve({ draft: (d) => ({ ...d, headers: [...d.headers, emptyHeader] }) }),
@@ -291,8 +306,13 @@ export const ServerForm = Html.component({
         if ($.model.detecting) return $.evolve({ submitting: true, saving: true, error: "" })
         return $.evolve({ error: "Authentication wasn’t detected. Check the URL or pick one." })
       }
-      if (d.auth === "auto" && auth === "bearer" && !d.bearer && !$.props.server?.secretSet)
+      // A new URL drops the saved credential, so it has to be typed again.
+      const saved = $.props.server
+      const held = saved?.secretSet && saved.auth === auth && input.url === saved.url
+      if (auth === "bearer" && !held && !d.bearer && (saved || d.auth === "auto"))
         return $.evolve({ error: "This server needs a token." })
+      if (auth === "headers" && !held && saved && !input.headers)
+        return $.evolve({ error: "Enter this server’s headers again." })
       if (auth === "headers") {
         const names = d.headers.map((x) => x.name.trim().toLowerCase()).filter(Boolean)
         if (
