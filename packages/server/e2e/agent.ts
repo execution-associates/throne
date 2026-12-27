@@ -936,7 +936,11 @@ async function repositories(s: System) {
   await page.waitForSelector('.creator .mention-item::-p-text("old/lib")')
   // A row cut short tells all of it on hover.
   await page.hover('.creator .mention-item::-p-text("old/lib")')
-  await page.waitForSelector(`.tip-popup::-p-text("projects/old/lib")`, { visible: true })
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll<HTMLElement>(".tip-popup")].some(
+      (tip) => tip.checkVisibility() && tip.innerText.endsWith("/projects/old/lib"),
+    ),
+  )
   // Escape puts the list away and leaves the form; the bare name is then asked about.
   await page.keyboard.press("Escape")
   await page.waitForFunction(() => !document.querySelector(".creator .mention-list"))
