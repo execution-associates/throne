@@ -210,6 +210,17 @@ export async function run(s: System) {
   }
   await page.goto(`${base}/settings/server`)
   await saysOf("server/admins", "no people")
+  // A row's highlight stops at the list's round corners: the corner itself is not the row's.
+  assert.equal(
+    await page.$eval(".setting-list", (list) => {
+      ;(list as HTMLElement).style.borderRadius = "24px"
+      const { x, y } = list.getBoundingClientRect()
+      const hit = document.elementFromPoint(x + 2, y + 2)
+      ;(list as HTMLElement).style.borderRadius = ""
+      return hit?.closest(".setting-head") === null
+    }),
+    true,
+  )
   await (await page.waitForSelector('[data-setting="server/admins"] .setting-head'))!.click()
   await page.type(await field("Admins"), "tester@example.test")
   await save()

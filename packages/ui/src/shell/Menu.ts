@@ -224,7 +224,7 @@ export const RowMenu = <Msg>(h: Html.H<Msg>, options: RowMenuOptions<Msg>) => {
         menu
           .popup(
             h.div.class(
-              "menu flex max-h-menu min-w-menu flex-col rounded-surface border border-faint bg-surface-deep text-ink shadow-float outline-none",
+              "menu clip-rows flex max-h-menu min-w-menu flex-col rounded-surface border border-faint bg-surface-deep text-ink shadow-float outline-none",
             ),
           )
           .attr("aria-label", label)

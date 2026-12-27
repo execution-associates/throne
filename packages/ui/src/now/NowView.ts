@@ -62,7 +62,7 @@ const ListPanel = (
 ) => {
   const actions = (options.actions ?? []).filter((one) => one !== false)
   return h.section
-    .class("list list-panel", panelClass)
+    .class("list list-panel clip-rows", panelClass)
     .attr("aria-label", options.label)
     .children(
       h.div
@@ -552,7 +552,7 @@ const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
     rhythmsToday.length > 0 && RhythmsToday(h, rhythmsToday),
     h.section
       .key("slipping")
-      .class("list list-panel now-slipping", panelClass)
+      .class("list list-panel now-slipping clip-rows", panelClass)
       .attr("aria-label", "Slipping")
       .children(
         h.div
