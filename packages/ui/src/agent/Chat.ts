@@ -2123,6 +2123,11 @@ export const ChatView = (
               rows: mentions,
               index: picked,
               place: "absolute right-4 bottom-full left-4 z-20",
+              tip: model.tip,
+              onTip: (tip) =>
+                tip === null
+                  ? AppMessage.ClosedTip({ id: model.tip ?? "" })
+                  : AppMessage.OpenedTip({ id: tip }),
               onHighlight: (index) => AppMessage.HighlightedMention({ index }),
               onPick: (mention) => AppMessage.PickedMention({ id, mention }),
             }),

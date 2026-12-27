@@ -934,6 +934,9 @@ async function repositories(s: System) {
   await page.waitForSelector(prompt, { visible: true })
   await page.type(prompt, "Port the retry from @lib")
   await page.waitForSelector('.creator .mention-item::-p-text("old/lib")')
+  // A row cut short tells all of it on hover.
+  await page.hover('.creator .mention-item::-p-text("old/lib")')
+  await page.waitForSelector(`.tip-popup::-p-text("projects/old/lib")`, { visible: true })
   // Escape puts the list away and leaves the form; the bare name is then asked about.
   await page.keyboard.press("Escape")
   await page.waitForFunction(() => !document.querySelector(".creator .mention-list"))

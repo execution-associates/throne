@@ -253,6 +253,8 @@ const CreatorModel = Schema.Struct({
   /** What the prompt's @ names stand for, the one being typed, and the models offered for it. */
   mentions: DraftMentions,
   mention: Schema.NullOr(MentionQuery),
+  /** The row of the @ list whose tip shows. */
+  tip: Schema.NullOr(Schema.String),
   models: Schema.Struct({ source: Schema.String, list: Schema.Array(Mention) }),
   /** The repository it works in, of those the prompt names; empty for none (`placed` keeps it so). */
   project: Schema.String,
@@ -354,6 +356,7 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   HighlightedMention: { index: Schema.Number },
   PickedMention: { mention: Mention },
   ClosedMentions: {},
+  ChangedTip: { tip: Schema.NullOr(Schema.String) },
   ErasedMention: { start: Schema.Number, end: Schema.Number },
   /** Where it works, from the form: a repository's path, or empty for a new folder. */
   PickedHome: { path: Schema.String },
@@ -890,11 +893,15 @@ const sourceOf = (model: CreatorModel, machines: typeof CreatorProps.Type.machin
 /** The @ word the caret is in now, as typed. */
 const queried = (model: CreatorModel, caret: number | null): CreatorModel => {
   const at = caret === null ? undefined : mentionAt(model.prompt, caret)
-  if (!at) return model.mention === null ? model : { ...model, mention: null }
+  if (!at) return model.mention === null ? model : { ...model, mention: null, tip: null }
   const was = model.mention?.start === at.start ? model.mention : null
   return was?.query === at.query
     ? model
-    : { ...model, mention: { key: "prompt", ...at, index: 0, closed: was?.closed ?? false } }
+    : {
+        ...model,
+        tip: null,
+        mention: { key: "prompt", ...at, index: 0, closed: was?.closed ?? false },
+      }
 }
 
 /** What the @ word being typed can become. */
@@ -946,6 +953,7 @@ export const Creator = Html.component({
       prompt: "",
       mentions: {},
       mention: null,
+      tip: null,
       models: { source: "", list: [] },
       project: "",
       home: project,
@@ -1155,12 +1163,18 @@ export const Creator = Html.component({
         ? step.run(LoadModels.make({ source: sourceOf(next, $.props.machines) }))
         : step
     },
-    MovedCaret: ($, { caret }) => queried($.model, caret),
+    MovedCaret: ($, { caret }) => {
+      const next = queried($.model, caret)
+      return next.mention !== null && next.mention.start !== $.model.mention?.start
+        ? $.set(next).run(LoadModels.make({ source: sourceOf(next, $.props.machines) }))
+        : next
+    },
     LoadedModels: ($, { source, models }) => $.evolve({ models: { source, list: [...models] } }),
     HighlightedMention: ($, { index }) =>
       $.model.mention
         ? $.evolve({ mention: { ...$.model.mention, index } }).run(RevealMention.make())
         : $.model,
+    ChangedTip: ($, { tip }) => $.evolve({ tip }),
     ClosedMentions: ($) =>
       $.model.mention ? $.evolve({ mention: { ...$.model.mention, closed: true } }) : $.model,
     PickedMention: ($, { mention }) => {
@@ -1172,6 +1186,7 @@ export const Creator = Html.component({
         prompt: made.draft,
         mentions: made.mentions,
         mention: null,
+        tip: null,
         edits: model.edits + 1,
       })
       return $.set(next)
@@ -2270,6 +2285,8 @@ export const Creator = Html.component({
                 rows,
                 index: picked,
                 place: "creator-mentions",
+                tip: model.tip,
+                onTip: (tip) => CreatorMessage.ChangedTip({ tip }),
                 onHighlight: (index) => CreatorMessage.HighlightedMention({ index }),
                 onPick: (mention) => CreatorMessage.PickedMention({ mention }),
               }),

@@ -1873,6 +1873,7 @@ export const App = Html.component({
       if (was?.query === at.query) return $.set(next)
       const set = $.set({
         ...next,
+        tip: null,
         mention: { key, ...at, index: 0, closed: was?.closed ?? false },
       })
       const source = modelSource(isOmpAgent(terminal), machineOf(terminal.address))
@@ -4850,6 +4851,7 @@ export const App = Html.component({
         return $.set({
           ...model,
           mention: null,
+          tip: null,
           drafts: { ...model.drafts, [key]: made.draft },
           draftMentions: { ...model.draftMentions, [key]: made.mentions },
         })
