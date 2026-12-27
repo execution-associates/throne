@@ -9,8 +9,8 @@ export const mac = (): boolean =>
 
 export const shortcutActions = [
   { id: "palette", title: "Jump to an agent, a bot or a setting", keys: "mod+k" },
-  { id: "git-agent", title: "New Git agent", keys: "mod+o" },
-  { id: "scratch-agent", title: "New Scratch agent", keys: "mod+shift+o" },
+  { id: "git-agent", title: "New Git agent", keys: "mod+shift+o" },
+  { id: "scratch-agent", title: "New Scratch agent", keys: "mod+shift+p" },
   { id: "terminal", title: "New terminal", keys: "mod+i" },
   { id: "pane-terminal", title: "A new terminal, a tab beside the agent", keys: "mod+d" },
   { id: "turn-tabs", title: "The agent's tabs: beside it or below it", keys: "mod+shift+d" },
@@ -32,8 +32,13 @@ export type ShortcutKeys = Readonly<Record<string, string>>
 export const defaultKeys = (id: ShortcutId, onMac = mac()): string =>
   id === "new-task" && !onMac ? "" : shortcutActions.find((one) => one.id === id)!.keys
 
-export const keysFor = (id: ShortcutId, chosen: ShortcutKeys = held): string =>
-  chosen[id] ?? defaultKeys(id)
+/** The person's key, else the default, unless they gave that one to something else. */
+export const keysFor = (id: ShortcutId, chosen: ShortcutKeys = held): string => {
+  const mine = chosen[id]
+  if (mine !== undefined) return mine
+  const fallback = defaultKeys(id)
+  return Object.values(chosen).includes(fallback) ? "" : fallback
+}
 
 let held: ShortcutKeys = {}
 
