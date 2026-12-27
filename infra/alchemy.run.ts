@@ -19,10 +19,10 @@
 //   binaries and mod in THRONE_INSTALL_DIR, built beforehand into dist/ by
 //   infra/deploy.ts; /etc/throne.env; throne.service, throne-tap.service and
 //   throne-llm.service, each restarted only when what it runs changed.
-// - Database: throne's Postgres. An isb database on the host when deploy.env
-//   names one (THRONE_DB_NAME), adopted when it exists; otherwise
-//   THRONE_ENV_THRONE_DATABASE_URL points at one anywhere.
-// - Cloudflare: the hostname's CNAME to your tunnel and the Access
+// - Database: throne's Postgres. The one THRONE_ENV_THRONE_DATABASE_URL names,
+//   anywhere, when deploy.env gives it; otherwise one made on the host, in isb
+//   or in Docker, and adopted when it exists (src/database.ts).
+// - Cloudflare, when THRONE_DOMAIN is set: the hostname's CNAME to your tunnel and the Access
 //   application in front of it, adopted when they exist and never recreated.
 //   The tunnel's ingress (hostname to throne's Access listener) is the
 //   tunnel's own config and is not managed here.
@@ -34,7 +34,7 @@
 // protected: a plan that would delete or replace one of them, including by
 // leaving it out once it is in the state, fails instead.
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import * as Cloudflare from "@alchemy.run/cloudflare"
 import * as Host from "@execution-associates/alchemy-host"
@@ -47,19 +47,19 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"
 import { guardReadOnly } from "./src/readonly.ts"
-import { IsbDatabase, type IsbDatabaseProps } from "./src/IsbDatabase.ts"
+import { chooseDatabase } from "./src/database.ts"
+import { DockerDatabase } from "./src/DockerDatabase.ts"
+import { installHerdrCore } from "./src/herdr-core.ts"
+import { IsbDatabase } from "./src/IsbDatabase.ts"
 import * as Throne from "./src/providers.ts"
 import { account, envLines, host, installDir, optional, required } from "./src/settings.ts"
 import { unit } from "./src/units.ts"
 import { programs, type Target } from "./src/targets.ts"
-import { FORMER_NAME, formerLinks } from "./src/former-name.ts"
+import { formerLinks } from "./src/former-name.ts"
 
 if (process.env.THRONE_INFRA_READONLY === "1") guardReadOnly()
 
 const target = (process.env.THRONE_TARGET ?? "host") as Target
-/** A setting only the host target needs, required there. */
-const hostSetting = (name: string): string => (target === "host" ? required(name) : "")
-
 /** The checkout being deployed: its dist/ (built by infra/deploy.ts), mod/, scripts/ and units. */
 const source = resolve(required("THRONE_SOURCE"))
 const withToken = process.env.THRONE_INFRA_TOKEN !== "0"
@@ -70,28 +70,23 @@ const sha = (...paths: string[]) => {
 }
 
 /**
- * Throne's database as an isb Postgres on the host, when deploy.env names one
- * (THRONE_DB_NAME). The other settings default to the ones titan's `lasso-db` has.
+ * Throne's Postgres: yours, or one made on the host (src/database.ts).
+ * infra/host.ts has asked the host what runs it, and sets THRONE_DB_RUNTIME.
  */
-const DATABASE: Omit<IsbDatabaseProps, "host"> | undefined =
-  optional("THRONE_DB_NAME") === undefined
-    ? undefined
-    : {
-        org: optional("THRONE_DB_ORG") ?? "default",
-        project: optional("THRONE_DB_PROJECT") ?? FORMER_NAME,
-        name: required("THRONE_DB_NAME"),
-        database: optional("THRONE_DB_DATABASE") ?? FORMER_NAME,
-        user: optional("THRONE_DB_USER") ?? FORMER_NAME,
-        port: Number(optional("THRONE_DB_PORT") ?? "5432"),
-        memory: optional("THRONE_DB_MEMORY") ?? "2g",
-        cpus: Number(optional("THRONE_DB_CPUS") ?? "2"),
-      }
+const DATABASE = target === "host" ? chooseDatabase(process.env) : undefined
+
+/**
+ * Whether Cloudflare is part of this install: it is when deploy.env gives the
+ * hostname throne is served on. Without it throne answers on loopback only.
+ */
+const PUBLIC = target === "host" && optional("THRONE_DOMAIN") !== undefined
+const publicSetting = (name: string): string => (PUBLIC ? required(name) : "")
 
 /** The hostname throne is served on, such as throne.example.com. */
-const DOMAIN = hostSetting("THRONE_DOMAIN")
-const ZONE_ID = hostSetting("CLOUDFLARE_ZONE_ID")
+const DOMAIN = publicSetting("THRONE_DOMAIN")
+const ZONE_ID = publicSetting("CLOUDFLARE_ZONE_ID")
 /** The Cloudflare tunnel that reaches the host throne runs on. */
-const TUNNEL_ID = hostSetting("CLOUDFLARE_TUNNEL_ID")
+const TUNNEL_ID = publicSetting("CLOUDFLARE_TUNNEL_ID")
 /** An Access application that already guards DOMAIN, adopted rather than made. */
 const ACCESS_APP_ID = optional("THRONE_ACCESS_APP_ID")
 /** Who may sign in as throne's admin. Required for a new application; for an adopted one, set to manage its policy. */
@@ -99,7 +94,7 @@ const ADMIN_EMAILS = (optional("THRONE_ADMIN_EMAILS") ?? "")
   .split(",")
   .map((one) => one.trim())
   .filter((one) => one !== "")
-if (target === "host" && ACCESS_APP_ID === undefined && ADMIN_EMAILS.length === 0) {
+if (PUBLIC && ACCESS_APP_ID === undefined && ADMIN_EMAILS.length === 0) {
   throw new Error(
     "THRONE_ADMIN_EMAILS is not set: a new Access application needs someone it admits",
   )
@@ -207,18 +202,38 @@ const machine = (runtime?: {
       triggers: [installDir],
     })
 
+    // herdr-core, on a machine that had none (src/herdr-core.ts); one that is
+    // there already is not this deploy's.
+    if (optional("THRONE_HERDR_CORE") === "install") {
+      const core = yield* Host.Command("HerdrCore", { host, run: installHerdrCore })
+      yield* Host.SystemdUnit("Unit-hc", {
+        host,
+        name: "hc.service",
+        scope: "user",
+        content: readFileSync(join(required("THRONE_UNITS"), "hc.service.in"), "utf8"),
+        // Its value never changes: it orders the unit after the binary.
+        restartOn: [core.sha256],
+      })
+    }
+
     // The env file waits on the database (its url) and on the runtime token, so
     // a database that is refused changes nothing after it.
-    const database = DATABASE ? yield* IsbDatabase("Database", { host, ...DATABASE }) : undefined
+    const database =
+      DATABASE?.kind !== "managed"
+        ? undefined
+        : DATABASE.runtime === "docker"
+          ? yield* DockerDatabase("DockerDatabase", { host, ...DATABASE.settings })
+          : yield* IsbDatabase("Database", { host, ...DATABASE.settings })
+    const yours = DATABASE?.kind === "yours" ? DATABASE.url : undefined
     // The lines, for the stack's output and to fail at plan on a missing one; the
     // values the deploy makes (the url, the token) stand in by name.
     const env = envLines({
-      ...(DATABASE ? { THRONE_DATABASE_URL: "-" } : {}),
+      THRONE_DATABASE_URL: "-",
       ...(runtime ? { THRONE_CLOUDFLARE_API_TOKEN: "-", THRONE_CLOUDFLARE_ACCOUNT_ID: "-" } : {}),
     })
     const content = Output.map(
       Output.all(
-        database ? database.url : Output.literal(undefined),
+        database ? database.url : Output.literal(yours),
         runtime ? runtime.token : Output.literal(undefined),
       ),
       ([url, token]: [string | undefined, Redacted.Redacted<string> | undefined]) =>
@@ -257,8 +272,12 @@ const machine = (runtime?: {
       throne.path,
       sha("packages/server/src/tap.ts", "packages/server/src/tap-proxy.ts"),
     ])
+    // A release has no bundle of the gateway's to compare: its whole binary stands in.
+    const gateway = existsSync(join(source, "dist/llm-service.js"))
+      ? sha("dist/llm-service.js")
+      : throne.sha256
     // The model gateway: only when what it runs (its bundle) or its environment changed.
-    yield* service("throne-llm", [throne.path, sha("dist/llm-service.js"), envFile.sha256])
+    yield* service("throne-llm", [throne.path, gateway, envFile.sha256])
 
     return { throne: throne.sha256, mod: mod.tree, env: env.keys }
   })
@@ -273,23 +292,32 @@ export default target === "host"
         state: Alchemy.localState().pipe(Layer.provide(passphraseEncryption()), Layer.orDie),
       },
       Effect.gen(function* () {
-        const cf = yield* cloudflare
+        const cf = PUBLIC ? yield* cloudflare : undefined
 
         const host = yield* machine(
-          cf.runtimeToken ? { token: cf.runtimeToken.value, accountId: cf.accountId } : undefined,
+          cf?.runtimeToken ? { token: cf.runtimeToken.value, accountId: cf.accountId } : undefined,
         )
 
         return {
           throne: host.throne,
           env: host.env,
-          ...(DATABASE
-            ? { database: `isb ${DATABASE.org}/${DATABASE.project}/${DATABASE.name}` }
+          ...(DATABASE?.kind === "managed"
+            ? {
+                database:
+                  DATABASE.runtime === "docker"
+                    ? `Docker container ${DATABASE.settings.name}`
+                    : `isb ${DATABASE.settings.org}/${DATABASE.settings.project}/${DATABASE.settings.name}`,
+              }
             : {}),
-          hostname: cf.hostname.name,
-          tunnel: cf.tunnel.tunnelId,
-          accessAppId: cf.admin.applicationId,
-          accessAud: cf.admin.aud,
-          ...(cf.runtimeToken ? { runtimeTokenId: cf.runtimeToken.tokenId } : {}),
+          ...(cf
+            ? {
+                hostname: cf.hostname.name,
+                tunnel: cf.tunnel.tunnelId,
+                accessAppId: cf.admin.applicationId,
+                accessAud: cf.admin.aud,
+              }
+            : {}),
+          ...(cf?.runtimeToken ? { runtimeTokenId: cf.runtimeToken.tokenId } : {}),
         }
       }),
     )

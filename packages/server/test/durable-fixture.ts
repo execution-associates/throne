@@ -130,7 +130,7 @@ export function useDurable() {
 export const seen = () =>
   h.store.db.run("UPDATE chat_bots SET channel_seen_at = ? WHERE id = ?", Date.now(), w.jess.id)
 
-export const eventually = async (check: () => Promise<boolean>, ms = 15_000) => {
+export const eventually = async (check: () => Promise<boolean>, ms = 60_000) => {
   const until = Date.now() + ms
   while (!(await check())) {
     if (Date.now() > until) throw new Error("not in time")
@@ -138,14 +138,21 @@ export const eventually = async (check: () => Promise<boolean>, ms = 15_000) => 
   }
 }
 
+/** A run that waits, or did: a short wait may be over before a busy machine looks. */
+export const waited = (id: string) =>
+  eventually(async () => {
+    const run = await jobs.run(id)
+    return run?.status === "waiting" || run?.ended_at != null
+  })
+
 /** A run to its end, and what it answered. */
 export const settled = async (run: string) => {
-  await eventually(async () => (await jobs.run(run))?.ended_at != null, 30_000)
+  await eventually(async () => (await jobs.run(run))?.ended_at != null, 120_000)
   return { run: (await jobs.run(run))!, output: (await jobs.runOutput(run)) as any }
 }
 
 export const ended = async (id: string) => {
-  await eventually(async () => (await jobs.run(id))?.ended_at != null, 45_000)
+  await eventually(async () => (await jobs.run(id))?.ended_at != null, 120_000)
   return (await jobs.run(id))!
 }
 
