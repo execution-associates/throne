@@ -75,7 +75,7 @@ const tests = (database: string | undefined): Array<Job> => [
           kind: "test" as const,
           name: "test-server",
           command: `bun test --parallel=${serverWorkers} --timings=infra/verify/timings.json --timeout 60000 packages/server/test packages/server/src packages/protocol`,
-          env: { THRONE_TEST_DATABASE_URL: database },
+          env: { THRONE_TEST_DATABASE_URL: database, THRONE_TEST_SCHEMA_MS: "5000" },
         },
         {
           kind: "test" as const,

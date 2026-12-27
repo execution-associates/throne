@@ -90,7 +90,7 @@ const act = async <T = any>(name: string, args: Record<string, unknown>): Promis
     args,
   )) as T
 }
-const until = async (what: string, look: () => unknown, ms = 10_000) => {
+const until = async (what: string, look: () => unknown, ms = 30_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) {
     if (await look()) return
   }

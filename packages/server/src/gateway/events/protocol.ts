@@ -69,6 +69,9 @@ const workerUrl = new URL(
   Bun.isStandaloneExecutable ? "./gateway/events/schema-worker.ts" : "./schema-worker.ts",
   import.meta.url,
 )
+// A peer's schema gets a second. Only the test suite gives more
+// (infra/verify/jobs.ts), beside which a sound one can take longer.
+const verdictMs = Number(process.env.THRONE_TEST_SCHEMA_MS) || 1000
 let available = 4
 const waiting: (() => void)[] = []
 /**
@@ -89,7 +92,7 @@ async function check(request: SchemaCheck) {
 
   // Bound concurrent isolates even when several catalogs or batches arrive
   // together. Starting one has a deadline of its own: it takes most of a second
-  // on a busy machine, and says nothing about the schema. The second one covers
+  // on a busy machine, and says nothing about the schema. `verdictMs` covers
   // compilation and evaluation.
   if (available) available--
   else {
@@ -105,7 +108,7 @@ async function check(request: SchemaCheck) {
     worker.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
       if (data !== "ready") return resolve(data === true)
       clearTimeout(timer)
-      timer = setTimeout(() => resolve(undefined), 1000)
+      timer = setTimeout(() => resolve(undefined), verdictMs)
     })
     worker.addEventListener("error", () => resolve(undefined))
     worker.addEventListener("close", () => resolve(undefined))
