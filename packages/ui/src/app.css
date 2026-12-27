@@ -1863,7 +1863,7 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
   }
 }
 .toast {
-  animation: toast-in 180ms ease-out;
+  animation: toast-in 105ms ease-out;
 }
 @media (prefers-reduced-motion: reduce) {
   .toast {

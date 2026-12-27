@@ -506,10 +506,10 @@
 
   /* Small popups slip in fast. */
   :is(.menu, .picker-popup, .tip-popup)[data-open] {
-    animation: pop-in 240ms var(--settle);
+    animation: pop-in 115ms var(--settle);
   }
   :is(.menu, .picker-popup, .tip-popup)[data-ending-style] {
-    animation: pop-out 120ms ease-in forwards;
+    animation: pop-out 70ms ease-in forwards;
   }
 
   /* Dialogs are big enough to dissolve; a phone's full-screen sheet slides (surfaces.css). */
@@ -522,10 +522,10 @@
     opacity: 1;
     transform: none;
     &[data-open] {
-      animation: fx-in 480ms var(--settle);
+      animation: fx-in 220ms var(--settle);
     }
     &[data-ending-style] {
-      animation: fx-out 240ms linear forwards;
+      animation: fx-out 115ms linear forwards;
     }
   }
   @media (width >= 860px) {
@@ -538,10 +538,10 @@
       opacity: 1;
       transform: none;
       &[data-open] {
-        animation: fx-in 480ms var(--settle);
+        animation: fx-in 220ms var(--settle);
       }
       &[data-ending-style] {
-        animation: fx-out 240ms linear forwards;
+        animation: fx-out 115ms linear forwards;
       }
     }
   }
