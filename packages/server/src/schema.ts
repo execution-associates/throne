@@ -560,7 +560,7 @@ export const steps: readonly string[] = [
    CREATE INDEX push_deliveries_deciding ON push_deliveries(id) WHERE state='deciding';`,
   // The order a run's calls began in and were answered in (jobs/store.ts,
   // endedOrder): a replay answers them in it. Times alone tie. call_id: the
-  // call as a replay knows it, by where the script made it, call_from (sdk/jobs.ts, claim).
+  // call as a replay knows it, by where the script made it, call_from (sdk/runtime.ts, claim).
   `CREATE SEQUENCE job_step_seq;
    ALTER TABLE job_run_steps ADD COLUMN began_seq BIGINT;
    ALTER TABLE job_run_steps ADD COLUMN ended_seq BIGINT;
@@ -628,6 +628,8 @@ export const steps: readonly string[] = [
      config JSONB NOT NULL, next_fire BIGINT, last_fired BIGINT, PRIMARY KEY(pipeline,node));
    CREATE TABLE job_touches(job_id TEXT NOT NULL REFERENCES jobs ON DELETE CASCADE, kind TEXT NOT NULL,
      name TEXT NOT NULL, first BIGINT NOT NULL, last BIGINT NOT NULL, PRIMARY KEY(job_id,kind,name));`,
+  // A deleted agent is kept out of Done, but its old link still resumes it (parked.ts).
+  `ALTER TABLE parked ADD COLUMN deleted_ms BIGINT;`,
 ]
 
 /** Brings throne's tables up to date. Safe on every start. */

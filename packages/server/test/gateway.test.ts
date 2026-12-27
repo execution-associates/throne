@@ -362,7 +362,7 @@ test("gateway actions over /api and throne's own MCP redact credentials, refuse 
       ).json(),
     )
   expect((await call("tools/call", { name: "own" })).result.content[0].text).toBe("original")
-  expect((await call("tools/list")).result.tools).toHaveLength(23)
+  expect((await call("tools/list")).result.tools).toHaveLength(24)
   expect(JSON.stringify(await call("tools/call", { name: "list_gateway_servers" }))).not.toContain(
     "private-",
   )
@@ -1225,9 +1225,10 @@ test("sandbox search caps ranked matches, execution caps calls and contexts are 
 })
 
 test("busy guest times out while an unrelated gateway request completes", async () => {
-  const { rpc, save, fake } = await world(1500)
+  const { rpc, save, fake } = await world(5000)
   await save("modern")
   const start = performance.now()
+  let ended = false
   const pending = rpc(
     "tools/call",
     {
@@ -1236,11 +1237,13 @@ test("busy guest times out while an unrelated gateway request completes", async 
     },
     "/gw/mcp?codemode=search_and_execute",
   )
-  while (!fake.state.calls && performance.now() - start < 1100) await Bun.sleep(10)
+  void pending.finally(() => (ended = true)).catch(() => {})
+  while (!fake.state.calls && performance.now() - start < 4000) await Bun.sleep(10)
   expect(fake.state.calls).toBe(1)
   await Bun.sleep(100)
   expect((await rpc("prompts/list")).result.prompts[0].name).toBe("modern_draft_it")
-  expect(performance.now() - start).toBeLessThan(1300)
+  // Answered while the guest was still going round.
+  expect(ended).toBe(false)
   expect((await pending).result.structuredContent).toMatchObject({
     status: "error",
     error: "Sandbox timeout",
@@ -1555,6 +1558,33 @@ test("OAuth honors Cloudflare challenges, slash and segment boundaries, and regi
     "reserved",
   )
 })
+test("auth detection tells OAuth, a typed credential and an open server apart", async () => {
+  const { gateway, fake } = await world()
+  // A server that refuses everything and publishes no OAuth metadata takes a typed credential.
+  const locked = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req) =>
+      new Response(null, { status: new URL(req.url).pathname === "/mcp" ? 401 : 404 }),
+  })
+  clean.push(() => {
+    void locked.stop(true)
+  })
+  const detect = (url: string) => gateway.credentials.detectAuth(url)
+  expect(await detect(fake.url + "/oauth")).toBe("oauth")
+  expect(await detect(fake.url + "/json")).toBe("none")
+  expect(await detect(`http://127.0.0.1:${locked.port}/mcp`)).toBe("bearer")
+  expect(await detect(fake.url + "/down")).toBeNull()
+  const page = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response("<html></html>", { headers: { "content-type": "text/html" } }),
+  })
+  clean.push(() => {
+    void page.stop(true)
+  })
+  expect(await detect(`http://127.0.0.1:${page.port}/`)).toBeNull()
+})
 test("OAuth explains unavailable registration over HTTP and on the server row", async () => {
   const { save, gateway, fake } = await world()
   const s = await save("oauth", { auth: "oauth" })
@@ -1698,6 +1728,28 @@ test("forced discovery drains active calls before deleting the old session", asy
   await until(() => fake.state.deletes === 1)
 })
 
+test("a sign-in begun just after its server changed is not taken for one from before", async () => {
+  const { gateway, registry, save, fake } = await world()
+  const s = await save("oauth", { auth: "oauth" })
+  // The change's clearing of earlier sign-ins takes its time.
+  const run = registry.db.run.bind(registry.db)
+  registry.db.run = async (sql, ...args) => {
+    registry.db.run = run
+    expect(sql).toStartWith("DELETE FROM secrets WHERE name LIKE")
+    await Bun.sleep(1500)
+    return run(sql, ...args)
+  }
+  gateway.credentials.invalidate(s.id)
+  const query = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
+    .searchParams
+  fake.state.challenge = query.get("code_challenge")!
+  expect(
+    await gateway.credentials.callback(
+      new URLSearchParams({ state: query.get("state")!, code: "good" }),
+    ),
+  ).toBe(true)
+})
+
 for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-failure"] as const)
   test(`two hours of background sync: ${scenario}`, async () => {
     const { gateway, registry, save, fake } = await world()
@@ -1722,6 +1774,8 @@ for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-
           new URLSearchParams({ state: query.get("state")!, code: "good" }),
         ),
       ).toBe(true)
+      // Signed in, it is synced in the background: that is not what is counted.
+      await until(() => !gateway["queued"].size && !gateway["scheduled"] && !gateway["active"])
       fake.state.reject = true
       fake.state.keepRejecting = scenario === "oauth-rejected"
       fake.state.transient = scenario === "oauth-temporary"

@@ -5,10 +5,9 @@
 // Escape, a press or leaving closes it. A touch screen has no hover, so a
 // tip meant for one opens on a tap instead (`tap`). Which tip shows is the
 // App's one `tip` field, so opening one closes the last.
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
-import { Tooltip } from "@effect/ui-kit"
-import { Glass } from "./Glass.ts"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
+import { Tooltip } from "effect/ui/kit"
 
 export type TooltipParts = Parameters<Parameters<typeof Tooltip>[1]["view"]>[0]
 
@@ -31,6 +30,8 @@ export interface TipOptions<Msg> {
    * kit's own click only closes it. Pressing anywhere else still closes it.
    */
   readonly tap?: boolean
+  /** The tip adds to the control's label: a screen reader reads it as the control's description. */
+  readonly describes?: boolean
 }
 
 export const tipPopupClass =
@@ -48,6 +49,7 @@ export const Tip = <Msg>(h: Html.H<Msg>, options: TipOptions<Msg>) =>
       delay: 300,
       disableHoverablePopup: true,
       closeOnClick: options.tap !== true,
+      describesTrigger: options.describes === true,
     },
     onEmit: {
       RequestedOpen: () => options.onOpen,
@@ -69,7 +71,7 @@ export const Tip = <Msg>(h: Html.H<Msg>, options: TipOptions<Msg>) =>
           .children(
             tooltip
               .popup(h.div.class(tipPopupClass, options.popupClass ?? false))
-              .children(Glass(h, "chip"), options.content),
+              .children(options.content),
           ),
       ),
   })

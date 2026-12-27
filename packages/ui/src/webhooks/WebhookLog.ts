@@ -1,7 +1,7 @@
 // One webhook's log: what came by it, newest first and live, each with what
 // became of it, opening in place to all of it.
-import { Command, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { ago } from "../domain/time.ts"
 import { Problem } from "../jobs/parts.ts"

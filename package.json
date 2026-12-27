@@ -1,6 +1,6 @@
 {
   "name": "throne",
-  "version": "12.4.12",
+  "version": "13.2.0",
   "private": true,
   "workspaces": [
     "packages/docs",
@@ -31,7 +31,8 @@
     "plan": "bun infra/host.ts plan",
     "deploy": "bun infra/host.ts deploy",
     "deploy:yes": "bun infra/host.ts deploy --yes",
-    "deploy:script": "bun infra/deploy.ts"
+    "deploy:script": "bun infra/deploy.ts",
+    "deploy:release": "bun infra/deploy.ts --release"
   },
   "devDependencies": {
     "@types/bun": "latest",
@@ -39,14 +40,8 @@
     "oxlint": "latest",
     "typescript": "npm:@tsc-rs/typescript@0.8.0"
   },
-  "overrides": {
-    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0"
-  },
   "engines": {
     "node": "26.7.0"
   },
-  "packageManager": "bun@1.4.4",
-  "patchedDependencies": {
-    "@effect/ui-kit@https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@f4cddd0": "patches/@effect%2Fui-kit@https%3A%2F%2Fpkg.pr.new%2FEffect-TS%2Fui%2F@effect%2Fui-kit@f4cddd0.patch"
-  }
+  "packageManager": "bun@1.4.4"
 }

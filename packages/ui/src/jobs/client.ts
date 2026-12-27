@@ -185,6 +185,8 @@ export const PipelinePart = Schema.Struct({
   last_came: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   next_fire: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   last_fired: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  /** A schedule's own settings. */
+  config: Schema.optionalKey(Schema.Unknown),
   /** What of its own starts a script. */
   starts: Schema.optionalKey(
     Schema.Array(

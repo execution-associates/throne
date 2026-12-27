@@ -1,12 +1,10 @@
-import { Command, Component, Mount, Subscription, UiSchema, type View } from "@effect/ui"
-import { keyLabel } from "../domain/shortcuts.ts"
-import { Html, HtmlCommand } from "@effect/ui/html"
+import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui"
+import { Html, HtmlCommand } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Icon } from "../icons.ts"
 import { ModelProfile, Project, Provider } from "@throne/protocol"
 import { request } from "../api.ts"
 import * as client from "../client.ts"
-import { ToggleGroup } from "@effect/ui-kit"
 import { Switch } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
@@ -14,15 +12,48 @@ import { cx } from "../ui/cx.ts"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 import { type DialogParts, Modal } from "../ui/Modal.ts"
 import { Picker as PickerField } from "../ui/Picker.ts"
-import { ModelPicker } from "../ui/ModelPicker.ts"
+import { harnessName, ModelPicker, readRunner, runnerValue } from "../ui/ModelPicker.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { fuzzy } from "../shell/Palette.ts"
 import { pastedFile, uploadPaste } from "../terminal/clipboard.ts"
 import { imagePaths, isImagePath } from "../domain/images.ts"
 import { effortLevels } from "../domain/session.ts"
+import {
+  DraftMentions,
+  draftSegments,
+  harnessOf,
+  insertMention,
+  leadingModel,
+  mapMentions,
+  matchMentions,
+  Mention,
+  mentionAt,
+  mentionBefore,
+  MentionQuery,
+  modelsIn,
+  modelSource,
+  modelValue,
+  repoMentions,
+  repoPath,
+  reposIn,
+  toDraft,
+  toSent,
+  unpickedRepo,
+} from "../domain/mentions.ts"
+import { loadMentionModels } from "../domain/mentionModels.ts"
+import {
+  MentionList,
+  mentionListId,
+  RevealMention,
+  ScrollsWithField,
+  Words,
+} from "../ui/Mentions.ts"
 
 // Machine overrides belong to one launch. Only Settings changes the saved machine.
-// Git and Scratch share the optional prompt and model controls.
+// An agent's prompt says where it works: a repository named in it with "@" makes a
+// Git agent, and none a Scratch one, in a new empty folder. Of several it gets a
+// worktree each, linked from such a folder. A model named fixes the harness, since
+// it is Claude Code's or omp's, and one the prompt opens with runs the agent.
 
 export const AgentKind = Schema.Literals(["git", "scratch", "terminal"])
 export type AgentKind = typeof AgentKind.Type
@@ -110,6 +141,50 @@ export const LoadHarnesses = Command.make(
     }),
 )
 
+const Readers = Schema.Struct({ decision: Schema.Boolean, endpoint: Schema.Boolean })
+
+/** Asks throne's decision model, or its naming one, what the prompt says of how to start it; nothing when it cannot. */
+export const ReadPrompt = Command.make(
+  "creator/ReadPrompt",
+  {
+    args: {
+      key: Schema.String,
+      prompt: Schema.String,
+      repositories: Schema.Array(Schema.String),
+      helpers: Schema.Array(Schema.String),
+      readers: Schema.optionalKey(Readers),
+    },
+  },
+  ({ key, ...body }) =>
+    Effect.promise(async () => {
+      const read = await client.readPrompt(body)
+      return CreatorMessage.HeardPrompt({ key, says: read.ok ? read.value.says : null })
+    }),
+)
+
+/** Ends the wait of a Create that came before the prompt was read: it goes without, whatever is wrong. */
+export const StopHolding = Command.make(
+  "creator/StopHolding",
+  { args: { key: Schema.String } },
+  ({ key }) =>
+    Effect.sleep(longestHold).pipe(Effect.map(() => CreatorMessage.HeldLongEnough({ key }))),
+)
+
+/** Create again, once what held it has come. */
+export const Resubmit = Command.make("creator/Resubmit", {}, () =>
+  Effect.succeed(CreatorMessage.Submitted()),
+)
+
+/** The models "@" offers, for the harness and machine picked. */
+export const LoadModels = Command.make(
+  "creator/LoadModels",
+  { args: { source: Schema.String } },
+  ({ source }) =>
+    Effect.promise(async () =>
+      CreatorMessage.LoadedModels({ source, models: [...(await loadMentionModels(source))] }),
+    ),
+)
+
 /** Reads throne's defaults as the dialog opens, so one set over MCP shows here too. */
 export const LoadAgentDefaults = Command.make("creator/LoadAgentDefaults", {}, () =>
   Effect.promise(async () => {
@@ -147,6 +222,11 @@ export const SaveDraft = Command.make(
     }),
 )
 
+/** How long typing pauses before the prompt is read for what it says of the settings. */
+const readPause = "500 millis"
+/** The longest a Create waits for that. */
+const longestHold = "3 seconds"
+
 /** How long typing pauses before the prompt is kept as the draft. */
 const draftPause = "700 millis"
 
@@ -155,6 +235,13 @@ const slugify = (text: string) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
+
+/**
+ * ⌘Enter creates, from anywhere in the form. A press goes to the innermost element
+ * that listens and no further, so a field with keys of its own asks this too.
+ */
+const submitKey = ({ key, meta, ctrl }: Html.KeyPayload) =>
+  key === "Enter" && (meta || ctrl) ? CreatorMessage.Submitted() : undefined
 
 /** The prompt's first line, which titles the agent: as `promptTitle` does today. */
 export const promptTitle = (text: string): string =>
@@ -192,6 +279,10 @@ const CreatorProps = Schema.Struct({
   /** The opener asked for the kind picked last: throne's default kind wins once it is read. */
   lastKind: Schema.Boolean,
   projects: Schema.Array(Project),
+  /** The running agents, bots and machines "@" offers. */
+  things: Schema.Array(Mention),
+  /** Counts ⌘⇧O and ⌘⇧P pressed while it is open: each asks for `kind`. */
+  asked: Schema.Number,
   /** Whether throne has answered for the projects yet (absent: it has). */
   projectsLoaded: Schema.optionalKey(Schema.Boolean),
   machines: Schema.Array(Machine),
@@ -207,9 +298,58 @@ const CreatorProps = Schema.Struct({
   made: Schema.Number,
 })
 
+const Harness = Schema.Literals(["claude", "omp", "claude-sdk"])
+
+/** One of several repositories: its worktree's start, and that start against its upstream. */
+const Tree = Schema.Struct({
+  project: Schema.String,
+  base: Schema.String,
+  branches: Schema.Array(Schema.String),
+  current: Schema.String,
+  status: Schema.NullOr(Schema.Struct({ base: Schema.String, ...BranchStatus.fields })),
+})
+type Tree = typeof Tree.Type
+
 const CreatorModel = Schema.Struct({
   prompt: Schema.String,
+  /** What the prompt's @ names stand for, the one being typed, and the models offered for it. */
+  mentions: DraftMentions,
+  mention: Schema.NullOr(MentionQuery),
+  /** The row of the @ list whose tip shows. */
+  tip: Schema.NullOr(Schema.String),
+  /** Claude Code's, and omp's with the machine they were read from. */
+  models: Schema.Struct({
+    claude: Schema.Array(Mention),
+    omp: Schema.Array(Mention),
+    ompSource: Schema.String,
+  }),
+  /** The repository it works in: the one the prompt names, or of several the home; else empty (`placed`). */
   project: Schema.String,
+  /** Of several, the one picked by hand to work in; empty for a folder that links to them all. */
+  home: Schema.NullOr(Schema.String),
+  /** The several it names but the home: what each one's worktree starts from, and where that stands. */
+  trees: Schema.Array(Tree),
+  /** What the form chose to run it on, while a model in the prompt says otherwise. */
+  chosen: Schema.NullOr(
+    Schema.Struct({ harness: Harness, ompModel: Schema.String, ompEffort: Schema.String }),
+  ),
+  /** What the prompt says of the settings, `home` as a path, and the prompt it was read from. */
+  says: Schema.NullOr(client.PromptSays),
+  readFor: Schema.String,
+  /** Who may read it: what Settings say, until changed here for this launch. */
+  readers: Readers,
+  /** The settings set by hand, which what the prompt says leaves alone. */
+  byHand: Schema.Array(Schema.String),
+  /** Create was pressed before the prompt was read: it goes once it is. */
+  holding: Schema.Boolean,
+  /** Models that went back to words, since the harness picked cannot run them. */
+  dropped: Schema.Array(Schema.String),
+  /** @ names that are a repository's and were kept as plain words. */
+  plain: Schema.Array(Schema.String),
+  /** The repository the dialog put in the prompt itself: alone there, it is no draft. */
+  prefilled: Schema.String,
+  /** The last Git agent's repository, from throne's defaults. */
+  lastProject: Schema.String,
   filter: Schema.String,
   picking: Schema.Boolean,
   highlighted: Schema.Number,
@@ -221,7 +361,7 @@ const CreatorModel = Schema.Struct({
   defaultsState: Schema.Literals(["loading", "loaded", "failed"]),
   profile: Schema.String,
   /** What it runs, and omp's model and thinking level (empty: omp's own). */
-  harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
+  harness: Harness,
   ompModel: Schema.String,
   ompEffort: Schema.String,
   /** omp's models on the picked machine (its role aliases first) and its thinking levels. */
@@ -241,8 +381,6 @@ const CreatorModel = Schema.Struct({
   name: Schema.String,
   /** A terminal's folder (empty: the home folder). Its own: an agent's project is never carried over. */
   folder: Schema.String,
-  /** Set after a Create that could not go: what is missing. */
-  problem: Schema.NullOr(Schema.String),
   /** Each project's saved base and prefix, by repository path, from throne's defaults. */
   projectDefaults: ProjectDefaults,
   /** The picked project's branches, newest first, and the one it is on. */
@@ -292,8 +430,27 @@ type CreatorModel = typeof CreatorModel.Type
 
 export const CreatorMessage = UiSchema.TaggedEnum({
   Cancelled: {},
-  ClickedKind: { kind: AgentKind },
-  UpdatedPrompt: { value: Schema.String },
+  /** Typing paused on a prompt not read yet; and what it says, for the prompt `key` names. */
+  PausedToRead: {},
+  HeldLongEnough: { key: Schema.String },
+  HeardPrompt: { key: Schema.String, says: Schema.NullOr(client.PromptSays) },
+  /** ⌘⇧O or ⌘⇧P with the dialog open. */
+  AskedKind: {},
+  UpdatedPrompt: { value: Schema.String, caret: Schema.NullOr(Schema.Number) },
+  MovedCaret: { caret: Schema.NullOr(Schema.Number) },
+  LoadedModels: { source: Schema.String, models: Schema.Array(Mention) },
+  HighlightedMention: { index: Schema.Number },
+  PickedMention: { mention: Mention },
+  ClosedMentions: {},
+  ChangedTip: { tip: Schema.NullOr(Schema.String) },
+  ErasedMention: { start: Schema.Number, end: Schema.Number },
+  /** Where it works, from the form: a repository's path, or empty for a new folder. */
+  PickedHome: { path: Schema.String },
+  /** One of several repositories: what its worktree starts from, or taken out of the prompt. */
+  PickedTreeBase: { project: Schema.String, value: Schema.String },
+  RemovedTree: { project: Schema.String },
+  /** The repository a typed name meant; empty keeps it as words. */
+  ResolvedRepo: { path: Schema.String },
   LoadedDraft: { draft: Schema.String },
   /** Typing paused: the prompt is kept as the draft. */
   PausedTyping: {},
@@ -313,8 +470,8 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   ToggledWorktree: { on: Schema.Boolean },
   PickedMachine: { value: Schema.String },
   PickedProfile: { value: Schema.String },
-  PickedHarness: { value: Schema.String },
-  PickedModel: { value: Schema.String },
+  /** What runs it and on which model (`runnerValue`). */
+  PickedRunner: { value: Schema.String },
   PickedOmpEffort: { value: Schema.String },
   PickedOmpPreset: { value: Schema.String },
   LoadedHarnesses: {
@@ -340,6 +497,7 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   ToggledPlanMode: {},
   ToggledArchiveWhenFinished: {},
   ToggledAutoTitle: {},
+  ToggledReader: { which: Schema.Literals(["decision", "endpoint"]) },
   ToggledOpenAfter: {},
   /** One started with "Go to" off: the dialog is ready for the next. */
   Made: {},
@@ -358,8 +516,6 @@ export const CreatorMessage = UiSchema.TaggedEnum({
 })
 
 export const CreatorEvents = UiSchema.TaggedEnum({
-  /** The person asked for the other kind: the opener holds the kind, as ⌘O and ⌘⇧O set it too. */
-  ChoseKind: { kind: AgentKind },
   /** What the person changed in this opening, to keep as throne's defaults. */
   Changed: { change: client.AgentDefaultsChange },
   Closed: {},
@@ -373,6 +529,10 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     /** The branch a worktree starts from; empty for the repository's own. */
     base: Schema.String,
     worktree: Schema.Boolean,
+    /** Several repositories, a worktree in each; `cwd` then names its scratch folder. */
+    repos: Schema.Array(
+      Schema.Struct({ project: Schema.String, base: Schema.String, updateBase: Schema.Boolean }),
+    ),
     machine: Schema.String,
     profile: Schema.String,
     /** A terminal's command; empty for an agent, and for a login shell. */
@@ -535,6 +695,8 @@ export const PromptPaste = Mount.makeStream(
 
 const CommandField = Html.ref("Creator.command", "input")
 const Picker = Html.ref("Creator.project", "input")
+/** "Works in" with no repository: no path is this. */
+const newFolder = "new"
 const UpdateButton = Html.ref("Creator.update", "button")
 
 const choicesOf = (projects: ReadonlyArray<Project>, filter: string) =>
@@ -545,6 +707,91 @@ const choicesOf = (projects: ReadonlyArray<Project>, filter: string) =>
     .toSorted((a, b) => (filter.trim() === "" ? 0 : (b.score ?? 0) - (a.score ?? 0)))
     .slice(0, 8)
     .map((one) => one.project)
+
+/** What stands in the prompt for a repository, listed or not. */
+const repoOf = (projects: ReadonlyArray<Project>, path: string): Mention =>
+  repoMentions([...projects, { name: path, path }]).find((one) => repoPath(one.token) === path)!
+
+/** Terminal, or what the prompt makes of an agent: Git with a repository named, else Scratch. */
+const kindOf = (model: CreatorModel, props: { readonly kind: AgentKind }): AgentKind =>
+  props.kind === "terminal" ? "terminal" : model.project === "" ? "scratch" : "git"
+
+const isHome = (model: CreatorModel, token: string) =>
+  model.project !== "" && repoPath(token) === model.project
+
+/** The prompt without its repositories: a Scratch agent's. */
+const withoutRepos = (model: CreatorModel) =>
+  mapMentions(model.prompt, model.mentions, (one) =>
+    one.kind === "repo" ? undefined : `@${one.label}`,
+  )
+
+/** The prompt with a repository put in front of it. */
+const withRepo = (
+  model: CreatorModel,
+  projects: ReadonlyArray<Project>,
+  path: string,
+): CreatorModel => {
+  const rest = model.prompt === "" ? "" : ` ${model.prompt}`
+  const made = insertMention(
+    `@${rest}`,
+    { start: 0, query: "" },
+    repoOf(projects, path),
+    model.mentions,
+  )
+  return { ...model, prompt: made.draft, mentions: made.mentions, edits: model.edits + 1 }
+}
+
+/** The prompt without the model it opens with: that one is who reads it. */
+const unled = (model: CreatorModel): CreatorModel => {
+  const lead = leadingModel(model.prompt, model.mentions)
+  if (!lead) return model
+  let found = false
+  const prompt = mapMentions(model.prompt, model.mentions, (one) => {
+    if (found || one.token !== lead.token) return `@${one.label}`
+    found = true
+    return undefined
+  })
+  return { ...model, prompt: prompt.replace(/^((?:@\S+\s+)*)[,:]\s*/, "$1") }
+}
+
+/** The prompt's words for a title and a branch: what it opens with to say where and who is not among them. */
+const wordsOf = (given: CreatorModel) => {
+  const model = unled(given)
+  return mapMentions(model.prompt, model.mentions, (one) =>
+    isHome(model, one.token) && model.prompt.slice(0, one.at).trim() === "" ? undefined : one.label,
+  )
+}
+
+/**
+ * The prompt as the agent is sent it. Repositories go by name alone: a link to
+ * one would lead the agent out of its own worktree, to the repository itself.
+ */
+const sentPrompt = (given: CreatorModel): string => {
+  const model = unled(given)
+  const rest = mapMentions(model.prompt, model.mentions, (one) =>
+    one.kind === "repo" ? undefined : one.label,
+  )
+  if (rest.trim() === "") return ""
+  const named = mapMentions(model.prompt, model.mentions, (one) => {
+    if (one.kind !== "repo") return `@${one.label}`
+    const opens = isHome(model, one.token) && model.prompt.slice(0, one.at).trim() === ""
+    return opens && /^\s/.test(model.prompt.slice(one.at + one.label.length + 1))
+      ? `${one.label}:`
+      : one.label
+  })
+  return toSent(named, model.mentions).trim()
+}
+
+/** The prompt as it is kept: with what its names stand for, and empty while only the dialog wrote it. */
+const draftText = (model: CreatorModel): string =>
+  model.prefilled !== "" &&
+  model.project === model.prefilled &&
+  model.prompt.trim() === `@${repoLabelIn(model)}`
+    ? ""
+    : toSent(model.prompt, model.mentions)
+
+const repoLabelIn = (model: CreatorModel) =>
+  Object.values(model.mentions).find((one) => isHome(model, one.token))?.label ?? ""
 
 const nameOf = (projects: ReadonlyArray<Project>, path: string) =>
   projects.find((project) => project.path === path)?.name ?? ""
@@ -576,8 +823,10 @@ const launchProblem = (model: CreatorModel, props: typeof CreatorProps.Type) => 
   if (issue || isLocal(model, props.machines) || props.kind === "terminal") return issue
   if (model.harness === "claude-sdk")
     return "API credits require the local machine. Change the machine in Advanced or choose a different agent."
-  if (props.kind === "git" && model.worktree)
-    return `Worktrees are local only. In Advanced, choose the local machine or turn off the new worktree to use the existing checkout on ${model.machine}.`
+  if (model.trees.length > 0)
+    return "Worktrees are local only. Choose the local machine in Advanced, or name one repository."
+  if (kindOf(model, props) === "git" && model.worktree)
+    return `Worktrees are local only. Choose the local machine in Advanced, or the repository itself to use the existing checkout on ${model.machine}.`
   return null
 }
 
@@ -586,7 +835,7 @@ const archivable = (model: CreatorModel, machines: typeof CreatorProps.Type.mach
   model.harness === "claude" && isLocal(model, machines)
 
 const branchOf = (model: CreatorModel, opened: number): string => {
-  const raw = model.branch.trim() || generateName(promptTitle(model.prompt), suffixOf(opened))
+  const raw = model.branch.trim() || generateName(promptTitle(wordsOf(model)), suffixOf(opened))
   const prefix = model.prefix.trim().replace(/\/+$/, "")
   return prefix && raw ? `${prefix}/${raw}` : raw
 }
@@ -597,6 +846,136 @@ const withProject = (model: CreatorModel, path: string) => ({
   base: model.projectDefaults[path]?.base ?? "",
   prefix: model.projectDefaults[path]?.prefix ?? "",
 })
+
+const labelOf = (model: CreatorModel, path: string) =>
+  Object.values(model.mentions).find((one) => repoPath(one.token) === path)?.label ?? path
+
+/** Where it works, as the prompt says: `project` for one repository, `trees` for several. */
+const placedIn = (model: CreatorModel, again: boolean): CreatorModel => {
+  const repos = reposIn(model.prompt, model.mentions)
+  // Of several, the one picked by hand, else the one the prompt says most of the work is in.
+  const home = model.home ?? model.says?.home ?? ""
+  const project = repos.length === 1 ? repos[0]! : repos.includes(home) ? home : ""
+  const trees =
+    repos.length < 2
+      ? []
+      : repos
+          .filter((path) => path !== project)
+          .map(
+            (path): Tree =>
+              (again ? undefined : model.trees.find((one) => one.project === path)) ?? {
+                project: path,
+                base: model.projectDefaults[path]?.base ?? "",
+                branches: [],
+                current: "",
+                status: null,
+              },
+          )
+  const next =
+    trees.length === model.trees.length && trees.every((one, at) => one === model.trees[at])
+      ? model
+      : { ...model, trees, asking: false }
+  return project === model.project && !again
+    ? next
+    : { ...next, ...withProject(next, project), branches: [], current: "", asking: false }
+}
+
+/**
+ * What runs it, as the prompt says: a model named is one harness's, and one it
+ * opens with is the model. With none, the form's own choice is back.
+ */
+const runOn = (model: CreatorModel): CreatorModel => {
+  const named = modelsIn(model.prompt, model.mentions)
+  const chosen = model.chosen ?? {
+    harness: model.harness,
+    ompModel: model.ompModel,
+    ompEffort: model.ompEffort,
+  }
+  if (named.length === 0)
+    return model.chosen === null ? model : { ...model, ...chosen, chosen: null }
+  const harness = harnessOf(named[0]!.token)
+  const lead = leadingModel(model.prompt, model.mentions)
+  const same = chosen.harness === harness
+  const switched = model.harness !== harness
+  return {
+    ...model,
+    chosen,
+    harness,
+    // One whose list has not come yet has no value: the form's own shows until it has.
+    ompModel: (lead && modelValue(lead)) ?? (same ? chosen.ompModel : ""),
+    ompEffort: switched ? (same ? chosen.ompEffort : "") : model.ompEffort,
+    ...(switched
+      ? {
+          extraArgs: "",
+          ompPreset:
+            harness === "omp" && model.ompPresets.includes(model.presetDefault)
+              ? model.presetDefault
+              : "",
+        }
+      : {}),
+  }
+}
+
+/** The model with what its prompt says of where it works and what runs it. `again` reads the projects' defaults anew. */
+const placed = (model: CreatorModel, again = false): CreatorModel => runOn(placedIn(model, again))
+
+const effortsOf = (model: CreatorModel): ReadonlyArray<string> =>
+  model.harness === "claude-sdk"
+    ? sdkEfforts
+    : model.harness === "claude"
+      ? effortLevels
+      : model.ompEfforts
+
+/** The level a harness has for the one the prompt asks for: that one, or the nearest above, else below. */
+const effortFor = (asked: string, offered: ReadonlyArray<string>): string | undefined => {
+  const near: Readonly<Record<string, ReadonlyArray<string>>> = {
+    medium: ["high"],
+    xhigh: ["max", "high"],
+    max: ["xhigh", "high"],
+  }
+  return [asked, ...(near[asked] ?? [])].find((one) => offered.includes(one))
+}
+
+/** The model with what its prompt says in place of each setting the person has not set by hand. */
+const heard = (model: CreatorModel): CreatorModel => {
+  const { says, byHand } = model
+  if (says === null) return model
+  const open = (field: string) => !byHand.includes(field)
+  const effort = says.effort === null ? undefined : effortFor(says.effort, effortsOf(model))
+  return {
+    ...model,
+    ...(effort !== undefined && open("effort") ? { ompEffort: effort } : {}),
+    ...(says.plan && open("plan") ? { planMode: true } : {}),
+    ...(says.archive && open("archive") ? { archiveWhenFinished: true } : {}),
+    ...(says.inPlace && open("worktree") ? { worktree: false } : {}),
+  }
+}
+
+/** What there is to ask about the prompt, or nothing: a word or two says nothing of the settings. */
+const askOf = (model: CreatorModel, props: { readonly kind: AgentKind }) => {
+  const { mentions, readers } = model
+  if (props.kind === "terminal" || (!readers.decision && !readers.endpoint)) return undefined
+  const prompt = mapMentions(model.prompt, mentions, (one) => one.label).trim()
+  const repositories = reposIn(model.prompt, mentions).map((path) => labelOf(model, path))
+  if (repositories.length < 2 && prompt.split(/\s+/).length < 3) return undefined
+  const lead = leadingModel(model.prompt, mentions)?.token
+  const helpers = modelsIn(model.prompt, mentions)
+    .filter((one) => one.token !== lead)
+    .map((one) => one.label)
+  const chosen = model.touched.includes("readers") ? { readers } : {}
+  return {
+    key: JSON.stringify([prompt, repositories, helpers, chosen]),
+    prompt,
+    repositories,
+    helpers,
+    ...chosen,
+  }
+}
+
+const hand = (model: CreatorModel, field: string) => [
+  ...model.byHand.filter((one) => one !== field),
+  field,
+]
 
 /** The base whose branch status matters: a worktree's, or empty for the branch the repository is on. */
 const statusBase = (model: Pick<CreatorModel, "worktree" | "base">) =>
@@ -616,14 +995,21 @@ const statusNow = (model: CreatorModel) =>
     ? model.status
     : null
 
-/** Behind its upstream and nothing of its own: a fast-forward would bring it up to date. */
-const behindOnly = (model: CreatorModel) => {
-  const status = statusNow(model)
-  return status !== null && status.behind > 0 && status.ahead === 0 ? status : null
+/** Each start that is behind its upstream: the one repository's, or those of several. */
+const behinds = (model: CreatorModel) => {
+  const one = statusNow(model)
+  const all = [
+    ...(one ? [{ ...one, project: model.project }] : []),
+    ...model.trees.flatMap(({ project, base, status }) =>
+      status && status.base === base && status.branch !== null && status.upstream !== null
+        ? [{ ...status, project }]
+        : [],
+    ),
+  ]
+  return all.filter((status) => status.behind > 0)
 }
-
-/** Only the agent form offers a choice of workspace. */
-const KindToggle = ToggleGroup
+/** Behind and nothing of its own: a fast-forward would bring it up to date. */
+const updatable = (status: { readonly ahead: number }) => status.ahead === 0
 
 const touch = (model: CreatorModel, ...fields: ReadonlyArray<string>) => [
   ...model.touched,
@@ -646,12 +1032,10 @@ const changesOf = (model: CreatorModel, kind: AgentKind): client.AgentDefaultsCh
   const agent = kind !== "terminal"
   const git = kind === "git" && model.project !== ""
   const out: Record<string, unknown> = {
-    ...(agent && has("kind") ? { kind } : {}),
     ...(agent && has("harness") ? { harness: model.harness } : {}),
     ...(agent && has("extraArgs") && model.harness !== "claude-sdk"
       ? { extraArgs: empty(model.extraArgs.trim()) }
       : {}),
-    ...(git && has("project") ? { project: model.project } : {}),
     ...(git && (has("base") || has("prefix")) ? { for_project: model.project } : {}),
     ...(git && has("base") ? { base: empty(model.base.trim()) } : {}),
     ...(git && has("prefix") ? { prefix: empty(model.prefix.trim()) } : {}),
@@ -661,27 +1045,35 @@ const changesOf = (model: CreatorModel, kind: AgentKind): client.AgentDefaultsCh
 
 /** A Git or scratch agent's Create, as the dialog stands: `updateBase` fast-forwards its base first. */
 const agentCreated = (
-  model: CreatorModel,
+  given: CreatorModel,
   props: typeof CreatorProps.Type,
   updateBase: boolean,
 ) => {
-  const { kind, projects, opened } = props
-  const title = promptTitle(model.prompt) || "Untitled agent"
+  const { projects, opened } = props
+  const model = heard(given)
+  const kind = kindOf(model, props)
+  const title = promptTitle(wordsOf(model)) || "Untitled agent"
   const name = generateName(title, suffixOf(opened)) || `agent-${suffixOf(opened)}`
   const git = kind === "git"
   const branch = git && model.worktree ? branchOf(model, opened) || name : null
-  const project = git ? nameOf(projects, model.project) : "scratch"
+  const project = git ? nameOf(projects, model.project) || repoLabelIn(model) : "scratch"
   // The server makes the worktree (or the scratch folder) and says where it went.
   const cwd = git ? model.project : name
   return CreatorEvents.Created({
     kind,
     title,
-    prompt: model.prompt.trim(),
+    prompt: sentPrompt(model),
     project,
     cwd,
     branch,
     base: git ? model.base.trim() : "",
     worktree: git && model.worktree,
+    repos: model.trees.map(({ project, base }) => ({
+      project,
+      base: base.trim(),
+      updateBase:
+        updateBase && behinds(model).some((one) => one.project === project && updatable(one)),
+    })),
     machine: model.machine,
     // A model profile is Claude Code's environment; omp brings its own providers,
     // and an API-credits agent bills the Claude API key.
@@ -706,17 +1098,94 @@ const agentCreated = (
 }
 
 /** Whether the prompt has changed since throne last kept it as the draft. */
-const draftOwed = (model: CreatorModel) => model.draftLoaded && model.prompt !== model.savedDraft
+const draftOwed = (model: CreatorModel) =>
+  model.draftLoaded && draftText(model) !== model.savedDraft
 
 /** Hands what this opening changed to the App to save, when it changed anything. */
 const keep = <S extends { emit: (event: typeof CreatorEvents.Type) => S }>(
   step: S,
   model: CreatorModel,
   props: { readonly kind: AgentKind },
-  kind: AgentKind = props.kind,
 ): S => {
-  const found = changesOf(model, kind)
+  const found = changesOf(model, kindOf(model, props))
   return found === null ? step : step.emit(CreatorEvents.Changed({ change: found }))
+}
+
+/** Reads where a repository just placed stands: its branches, and its start against its upstream. */
+const reads = (was: CreatorModel, now: CreatorModel) => [
+  ...(now.project === "" || (was.project === now.project && was.base === now.base)
+    ? []
+    : [LoadBranches.make({ project: now.project }), loadStatus(now, now.project)]),
+  ...now.trees.flatMap(({ project, base }) =>
+    was.trees.some((one) => one.project === project && one.base === base)
+      ? []
+      : [LoadBranches.make({ project }), LoadBranchStatus.make({ project, base: base.trim() })],
+  ),
+]
+
+const promptCaret = (start: number) => HtmlCommand.select(Prompt, () => Component.noop, { start })
+const focusPrompt = () => HtmlCommand.focus(Prompt, () => Component.noop)
+
+const ompSourceOf = (model: CreatorModel, machines: typeof CreatorProps.Type.machines) =>
+  modelSource(true, isLocal(model, machines) ? null : model.machine)
+
+/** Reads both harnesses' models for "@". */
+const readModels = (model: CreatorModel, machines: typeof CreatorProps.Type.machines) => [
+  LoadModels.make({ source: modelSource(false, null) }),
+  LoadModels.make({ source: ompSourceOf(model, machines) }),
+]
+
+/** The harness the prompt's models settle, or none yet. */
+const settledOn = (model: CreatorModel) => {
+  const first = modelsIn(model.prompt, model.mentions)[0]
+  return first && harnessOf(first.token)
+}
+
+/** The @ word the caret is in now, as typed. */
+const queried = (model: CreatorModel, caret: number | null): CreatorModel => {
+  const at = caret === null ? undefined : mentionAt(model.prompt, caret)
+  if (!at) return model.mention === null ? model : { ...model, mention: null, tip: null }
+  const was = model.mention?.start === at.start ? model.mention : null
+  return was?.query === at.query
+    ? model
+    : {
+        ...model,
+        tip: null,
+        mention: { key: "prompt", ...at, index: 0, closed: was?.closed ?? false },
+      }
+}
+
+/** What the @ word being typed can become. */
+const rowsOf = (model: CreatorModel, props: typeof CreatorProps.Type): ReadonlyArray<Mention> => {
+  if (!model.mention || model.mention.closed) return []
+  const repos = repoMentions(props.projects)
+  const settled = settledOn(model)
+  const last = (one: Mention) => repoPath(one.token) === model.lastProject
+  return matchMentions(
+    [
+      ...repos.filter(last),
+      ...repos.filter((one) => !last(one)),
+      ...(settled === "omp" ? [] : model.models.claude),
+      ...(settled === "claude" || model.models.ompSource !== ompSourceOf(model, props.machines)
+        ? []
+        : model.models.omp),
+      ...props.things,
+    ],
+    model.mention.query,
+  )
+}
+
+/** A repository's name in the prompt that was not picked from the list, once it is no longer being typed. */
+const unpicked = (model: CreatorModel, props: typeof CreatorProps.Type) => {
+  if (props.kind === "terminal" || !model.prompt.includes("@")) return undefined
+  const found = unpickedRepo(
+    model.prompt,
+    model.mentions,
+    repoMentions(props.projects),
+    model.plain,
+  )
+  const typing = !model.asking && model.mention?.start === found?.start && !model.mention?.closed
+  return found && !typing ? found : undefined
 }
 
 /**
@@ -732,14 +1201,28 @@ export const Creator = Html.component({
   restore: false,
 }).make({
   init: ($) => {
-    const project = $.props.projects.some((one) => one.path === $.props.preset)
-      ? $.props.preset
-      : ""
+    const project = $.props.kind === "terminal" ? "" : $.props.preset
     const machine = $.props.machines[0]?.name ?? ""
     const profile = ""
-    const start = $.set({
+    const empty: CreatorModel = {
       prompt: "",
-      project,
+      mentions: {},
+      mention: null,
+      tip: null,
+      models: { claude: [], omp: [], ompSource: "" },
+      project: "",
+      home: null,
+      trees: [],
+      chosen: null,
+      says: null,
+      readFor: "",
+      readers: { decision: true, endpoint: true },
+      byHand: [],
+      holding: false,
+      dropped: [],
+      plain: [],
+      prefilled: project,
+      lastProject: "",
       filter: "",
       picking: false,
       highlighted: 0,
@@ -773,7 +1256,6 @@ export const Creator = Html.component({
       name: "",
       // "New terminal here" names its folder; otherwise it starts in the home folder.
       folder: $.props.kind === "terminal" ? $.props.preset : "",
-      problem: null,
       projectDefaults: {},
       touched: [],
       changed: [],
@@ -786,7 +1268,8 @@ export const Creator = Html.component({
       draftLoaded: false,
       savedDraft: "",
       edits: 0,
-    })
+    }
+    const start = $.set(project === "" ? empty : placed(withRepo(empty, $.props.projects, project)))
     // Focus stays on the prompt while defaults and the saved draft arrive.
     const focused = start
       .run(
@@ -811,38 +1294,108 @@ export const Creator = Html.component({
     // Closing keeps what was changed, typed fields too, as a Create would.
     // The prompt too: what was typed since the last pause is kept as the draft.
     Cancelled: ($) => {
-      const step = keep($.set({ ...$.model, savedDraft: $.model.prompt }), $.model, $.props)
-      const saved = draftOwed($.model) ? step.run(SaveDraft.make({ draft: $.model.prompt })) : step
+      const step = keep($.set({ ...$.model, savedDraft: draftText($.model) }), $.model, $.props)
+      const saved = draftOwed($.model)
+        ? step.run(SaveDraft.make({ draft: draftText($.model) }))
+        : step
       return saved.emit(CreatorEvents.Closed())
     },
-    ClickedKind: ($, { kind }) => {
-      const model = {
-        ...$.model,
-        problem: null,
-        touched: touch($.model, "kind"),
-        changed: change($.model, "kind"),
+    PausedToRead: ($) => {
+      const ask = askOf($.model, $.props)
+      return ask && ask.key !== $.model.readFor ? $.run(ReadPrompt.make(ask)) : $.model
+    },
+    HeldLongEnough: ($, { key }) =>
+      $.model.holding && askOf($.model, $.props)?.key === key
+        ? $.evolve({ holding: false, readFor: key }).run(Resubmit.make())
+        : $.model,
+    HeardPrompt: ($, { key, says }) => {
+      const model = $.model
+      const ask = askOf(model, $.props)
+      // An answer about words since changed: the next pause asks again.
+      if (ask?.key !== key) return model
+      const repos = reposIn(model.prompt, model.mentions)
+      const home = says?.home ? (repos[ask.repositories.indexOf(says.home)] ?? null) : null
+      const next = placed({
+        ...model,
+        says: says && { ...says, home },
+        readFor: key,
+        holding: false,
+      })
+      const step = $.set(next).run(...reads(model, next))
+      const now = heard(next)
+      const read =
+        now.project !== "" &&
+        now.project === model.project &&
+        now.worktree !== heard(model).worktree
+          ? step.run(loadStatus(now, now.project))
+          : step
+      return model.holding ? read.run(Resubmit.make()) : read
+    },
+    // ⌘⇧O puts the last repository in a prompt that names none; ⌘⇧P takes them all out.
+    AskedKind: ($) => {
+      const model = $.model
+      const named = reposIn(model.prompt, model.mentions).length > 0
+      if ($.props.kind === "git" && !named && model.lastProject !== "") {
+        const next = placed({
+          ...withRepo(model, $.props.projects, model.lastProject),
+          ...(model.prompt === "" ? { prefilled: model.lastProject } : {}),
+        })
+        return $.set(next)
+          .run(...reads(model, next))
+          .run(focusPrompt())
       }
-      return keep($.set(model).emit(CreatorEvents.ChoseKind({ kind })), model, $.props, kind)
+      return $.props.kind === "scratch" && named
+        ? $.set(
+            placed({
+              ...model,
+              prompt: withoutRepos(model),
+              mention: null,
+              edits: model.edits + 1,
+            }),
+          ).run(focusPrompt())
+        : model
     },
     LoadedBranches: ($, { project, current, branches }) =>
-      project !== $.model.project ? $.model : $.evolve({ current, branches: [...branches] }),
+      $.evolve({
+        ...(project === $.model.project ? { current, branches: [...branches] } : {}),
+        trees: $.model.trees.map((one) =>
+          one.project === project ? { ...one, current, branches: [...branches] } : one,
+        ),
+      }),
     LoadedBranchStatus: ($, status) =>
-      status.project !== $.model.project || status.base !== statusBase($.model)
-        ? $.model
-        : $.evolve({ status: { ...status } }),
+      $.evolve({
+        ...(status.project === $.model.project && status.base === statusBase(heard($.model))
+          ? { status: { ...status } }
+          : {}),
+        trees: $.model.trees.map((one) =>
+          one.project === status.project && one.base.trim() === status.base
+            ? { ...one, status: { ...status } }
+            : one,
+        ),
+      }),
     DefaultsFailed: ($) => $.evolve({ defaultsState: "failed" }),
     LoadedDefaults: ($, { defaults }) => {
-      const model = $.model
+      // What the form itself has chosen: a model in the prompt has its say again below.
+      const model: CreatorModel = { ...$.model, ...$.model.chosen, chosen: null }
       const { props } = $
       const projectDefaults = defaults.projects
       const seeded = { ...model, projectDefaults }
       const known = (path: string | undefined) =>
         path !== undefined && props.projects.some((one) => one.path === path)
-      // A project the opener asked for, or one already picked, wins; else the default one.
-      const project =
-        model.project === "" && !model.touched.includes("project") && known(defaults.project)
+      const lastProject =
+        known(defaults.project) || (props.projectsLoaded === false && defaults.project)
           ? defaults.project!
-          : model.project
+          : ""
+      // The last repository goes in the prompt of a Git agent that names none. One opened as
+      // "last" leaves the kept draft as it was: with a repository, or without.
+      const wants =
+        reposIn(model.prompt, model.mentions).length === 0 &&
+        props.preset === "" &&
+        !model.touched.includes("project") &&
+        lastProject !== "" &&
+        (props.lastKind
+          ? (defaults.kind ?? "git") !== "scratch" && model.savedDraft === ""
+          : props.kind === "git")
       const core = props.machines[0]?.name ?? ""
       const defaultMachine = defaults.machine || core
       const machine = model.touched.includes("machine") ? model.machine : defaultMachine
@@ -868,11 +1421,15 @@ export const Creator = Html.component({
       const presetDefault = defaults.ompPreset ?? ""
       const ompPreset =
         !model.touched.includes("ompPreset") && harness === "omp" ? presetDefault : model.ompPreset
-      const placed = project === "" ? {} : withProject(seeded, project)
-      const typing = model.filter !== "" || model.prompt !== ""
-      const next = $.set({
-        ...seeded,
-        ...placed,
+      const filled = wants
+        ? {
+            ...withRepo(seeded, props.projects, lastProject),
+            ...(model.prompt === "" ? { prefilled: lastProject } : {}),
+          }
+        : seeded
+      const next = runOn({
+        ...placedIn(filled, true),
+        lastProject,
         defaultsState: "loaded",
         defaultMachine,
         machine,
@@ -891,45 +1448,231 @@ export const Creator = Html.component({
         autoTitle: model.touched.includes("autoTitle")
           ? model.autoTitle
           : (defaults.autoTitle ?? true),
-        ...(project !== model.project && !typing ? { picking: false } : {}),
+        readers: model.touched.includes("readers")
+          ? model.readers
+          : {
+              decision: defaults.readWithDecision ?? true,
+              endpoint: defaults.readWithEndpoint ?? true,
+            },
       })
-      const follow =
-        props.lastKind &&
-        !model.touched.includes("kind") &&
-        defaults.kind !== undefined &&
-        defaults.kind !== "terminal" &&
-        defaults.kind !== props.kind
-      const told = follow ? next.emit(CreatorEvents.ChoseKind({ kind: defaults.kind! })) : next
-      const branched =
-        project !== "" && project !== model.project
-          ? told
-              .run(LoadBranches.make({ project }))
-              .run(loadStatus({ ...model, ...withProject(seeded, project) }, project))
-          : told
+      const branched = $.set(next).run(...reads(model, next))
       // Another machine: omp's models are that machine's.
-      const moved =
-        machine !== model.machine
-          ? branched.run(
-              LoadHarnesses.make({
-                machine: machine === (props.machines[0]?.name ?? "") ? "" : machine,
-              }),
-            )
-          : branched
-      return project !== model.project && !typing && props.kind !== "terminal"
-        ? moved.run(HtmlCommand.focus(Prompt, () => Component.noop))
-        : moved
+      return machine !== model.machine
+        ? branched.run(
+            LoadHarnesses.make({
+              machine: machine === (props.machines[0]?.name ?? "") ? "" : machine,
+            }),
+          )
+        : branched
     },
-    UpdatedPrompt: ($, { value }) => $.evolve({ prompt: value, edits: (n) => n + 1 }),
-    // A prompt typed before the draft came stays; else the draft fills the empty one.
-    LoadedDraft: ($, { draft }) =>
+    UpdatedPrompt: ($, { value, caret }) => {
+      const model = $.model
+      const next = placed(
+        queried(
+          {
+            ...model,
+            prompt: value,
+            asking: false,
+            holding: false,
+            dropped: [],
+            edits: model.edits + 1,
+          },
+          caret,
+        ),
+      )
+      const step = $.set(next).run(...reads(model, next))
+      // Read at each new @, so a model just added is there; what was read shows meanwhile.
+      return next.mention !== null && next.mention.start !== model.mention?.start
+        ? step.run(...readModels(next, $.props.machines))
+        : step
+    },
+    MovedCaret: ($, { caret }) => {
+      const next = queried($.model, caret)
+      return next.mention !== null && next.mention.start !== $.model.mention?.start
+        ? $.set(next).run(...readModels(next, $.props.machines))
+        : next
+    },
+    LoadedModels: ($, { source, models }) => {
+      const omp = source.startsWith("omp")
+      const now: CreatorModel = {
+        ...$.model,
+        models: omp
+          ? { ...$.model.models, omp: [...models], ompSource: source }
+          : { ...$.model.models, claude: [...models] },
+      }
+      // A kept draft's models are only tokens until their list says which they are, and by what name.
+      const found = Object.entries(now.mentions).flatMap(([label, one]) => {
+        const known =
+          one.kind === "model" && one.detail === ""
+            ? models.find((other) => other.token === one.token)
+            : undefined
+        if (!known) return []
+        // Not under the person's hands: a prompt they have edited keeps the name it shows.
+        const free = now.edits === 0 && now.mentions[known.label] === undefined
+        return [{ was: label, one: { ...known, label: free ? known.label : label } }]
+      })
+      if (found.length === 0) return now
+      const renamed = (label: string) => found.find((one) => one.was === label)?.one.label ?? label
+      return placed({
+        ...now,
+        prompt: mapMentions(now.prompt, now.mentions, (one) => `@${renamed(one.label)}`),
+        mentions: {
+          ...Object.fromEntries(
+            Object.entries(now.mentions).filter(
+              ([label]) => !found.some((one) => one.was === label),
+            ),
+          ),
+          ...Object.fromEntries(found.map(({ one }) => [one.label, one])),
+        },
+      })
+    },
+    HighlightedMention: ($, { index }) =>
+      $.model.mention
+        ? $.evolve({ mention: { ...$.model.mention, index } }).run(RevealMention.make())
+        : $.model,
+    ChangedTip: ($, { tip }) => $.evolve({ tip }),
+    ClosedMentions: ($) =>
+      $.model.mention ? $.evolve({ mention: { ...$.model.mention, closed: true } }) : $.model,
+    PickedMention: ($, { mention }) => {
+      const model = $.model
+      if (!model.mention) return model
+      const made = insertMention(model.prompt, model.mention, mention, model.mentions)
+      const next = placed({
+        ...model,
+        prompt: made.draft,
+        mentions: made.mentions,
+        mention: null,
+        tip: null,
+        edits: model.edits + 1,
+      })
+      return $.set(next)
+        .run(...reads(model, next))
+        .run(focusPrompt())
+        .run(promptCaret(made.caret))
+    },
+    ErasedMention: ($, { start, end }) => {
+      const model = $.model
+      const next = placed({
+        ...model,
+        prompt: model.prompt.slice(0, start) + model.prompt.slice(end),
+        mention: null,
+        edits: model.edits + 1,
+      })
+      return $.set(next)
+        .run(...reads(model, next))
+        .run(promptCaret(start))
+    },
+    // The prompt says where it works, so a choice made here is written there: the repository
+    // it worked in gives way to the new one, and a new folder takes them all out.
+    PickedHome: ($, { path }) => {
+      const model: CreatorModel = {
+        ...$.model,
+        mention: null,
+        touched: touch($.model, "project"),
+        edits: $.model.edits + 1,
+      }
+      if (path !== "" && path === model.project) return $.model
+      const named = reposIn(model.prompt, model.mentions)
+      if (named.length > 1 && (path === "" || named.includes(path))) {
+        const next = placed({ ...$.model, home: path, asking: false })
+        return $.set(next).run(...reads($.model, next))
+      }
+      const repo = path === "" ? undefined : repoOf($.props.projects, path)
+      const next = placed(
+        repo === undefined
+          ? { ...model, prompt: withoutRepos(model) }
+          : model.project === ""
+            ? withRepo(model, $.props.projects, path)
+            : {
+                ...model,
+                mentions: { ...model.mentions, [repo.label]: repo },
+                prompt: mapMentions(
+                  model.prompt,
+                  model.mentions,
+                  (one) => `@${isHome(model, one.token) ? repo.label : one.label}`,
+                ),
+              },
+      )
+      return $.set(next)
+        .run(...reads($.model, next))
+        .run(focusPrompt())
+    },
+    PickedTreeBase: ($, { project, value }) =>
       $.evolve({
-        prompt: $.model.prompt === "" ? draft : $.model.prompt,
-        savedDraft: draft,
-        draftLoaded: true,
-      }),
+        asking: false,
+        trees: $.model.trees.map((one) =>
+          one.project === project ? { ...one, base: value } : one,
+        ),
+      }).run(LoadBranchStatus.make({ project, base: value.trim() })),
+    RemovedTree: ($, { project }) => {
+      const model = $.model
+      const next = placed({
+        ...model,
+        mention: null,
+        edits: model.edits + 1,
+        prompt: mapMentions(model.prompt, model.mentions, (one) =>
+          repoPath(one.token) === project ? undefined : `@${one.label}`,
+        ),
+      })
+      return $.set(next)
+        .run(...reads(model, next))
+        .run(focusPrompt())
+    },
+    ResolvedRepo: ($, { path }) => {
+      const model = $.model
+      const found = unpicked(model, $.props)
+      if (!found) return model
+      if (path === "")
+        return $.evolve({ plain: [...model.plain, found.word], asking: false }).run(focusPrompt())
+      const made = insertMention(
+        model.prompt,
+        { start: found.start, query: found.word },
+        repoOf($.props.projects, path),
+        model.mentions,
+      )
+      const next = placed({
+        ...model,
+        prompt: made.draft,
+        mentions: made.mentions,
+        mention: null,
+        asking: false,
+        edits: model.edits + 1,
+      })
+      return $.set(next)
+        .run(...reads(model, next))
+        .run(focusPrompt())
+        .run(promptCaret(made.caret))
+    },
+    // A prompt typed before the draft came stays; else the draft fills the empty one.
+    LoadedDraft: ($, { draft }) => {
+      const model: CreatorModel = { ...$.model, savedDraft: draft, draftLoaded: true }
+      if (draft === "" || draftText($.model) !== "") return model
+      // Either harness's models: which one it runs may not be known yet.
+      const claude = toDraft(draft, false, [])
+      const { draft: prompt, mentions } = toDraft(claude.draft, true, [], claude.mentions)
+      const kept = { ...model, prompt, mentions: { ...model.mentions, ...mentions } }
+      const { preset, lastKind, kind } = $.props
+      const repos = reposIn(prompt, kept.mentions)
+      const first = preset === "" ? model.prefilled : preset
+      const next = placed(
+        kind === "scratch" && !lastKind
+          ? { ...kept, prompt: withoutRepos(kept) }
+          : first !== "" &&
+              (preset === "" ? !lastKind && repos.length === 0 : !repos.includes(first))
+            ? withRepo(kept, $.props.projects, first)
+            : kept,
+      )
+      // Its models are tokens until their lists are read.
+      const read = $.set(next).run(...reads($.model, next))
+      return modelsIn(next.prompt, next.mentions).length > 0
+        ? read.run(...readModels(next, $.props.machines))
+        : read
+    },
     PausedTyping: ($) =>
       draftOwed($.model)
-        ? $.evolve({ savedDraft: $.model.prompt }).run(SaveDraft.make({ draft: $.model.prompt }))
+        ? $.evolve({ savedDraft: draftText($.model) }).run(
+            SaveDraft.make({ draft: draftText($.model) }),
+          )
         : $.model,
     // The path goes on its own line where the paste landed, as today's throne puts it.
     PastedFile: ($, { state, text, start, end }) => {
@@ -949,27 +1692,11 @@ export const Creator = Html.component({
       })
     },
     FocusedProject: ($) => $.evolve({ picking: true, filter: "", highlighted: 0 }),
-    // A typed absolute path is a folder of its own, as today's creator takes one.
+    // A terminal's folder: a typed /path, or ~ for the home folder again.
     BlurredProject: ($) => {
       const typed = $.model.filter.trim().replace(/\/+$/, "")
-      if ($.props.kind === "terminal") {
-        // A terminal's folder: a typed /path, or ~ for the home folder again.
-        return typed.startsWith("/") || $.model.filter.trim() === "~"
-          ? $.evolve({ folder: typed.startsWith("/") ? typed : "", picking: false, filter: "" })
-          : $.evolve({ picking: false, filter: "" })
-      }
-      return typed.startsWith("/") && typed !== ""
-        ? $.set({
-            ...$.model,
-            ...withProject($.model, typed),
-            picking: false,
-            filter: "",
-            problem: null,
-            touched: touch($.model, "project"),
-            changed: change($.model, "project"),
-          })
-            .run(LoadBranches.make({ project: typed }))
-            .run(loadStatus({ ...$.model, ...withProject($.model, typed) }, typed))
+      return typed.startsWith("/") || $.model.filter.trim() === "~"
+        ? $.evolve({ folder: typed.startsWith("/") ? typed : "", picking: false, filter: "" })
         : $.evolve({ picking: false, filter: "" })
     },
     UpdatedFilter: ($, { value }) => $.evolve({ picking: true, filter: value, highlighted: 0 }),
@@ -982,58 +1709,28 @@ export const Creator = Html.component({
         case "ArrowUp":
           return $.evolve({ highlighted: (i) => (count === 0 ? 0 : (i - 1 + count) % count) })
         case "Enter": {
-          const choice = choices[$.model.highlighted]
-          if ($.props.kind === "terminal") {
-            const typed = $.model.filter.trim()
-            const folder = typed === "~" ? "" : (choice?.path ?? null)
-            return folder === null
-              ? $.model
-              : $.evolve({ folder, picking: false, filter: "" }).run(
-                  HtmlCommand.focus(CommandField, () => Component.noop),
-                )
-          }
-          return choice
-            ? $.set({
-                ...$.model,
-                ...withProject($.model, choice.path),
-                picking: false,
-                filter: "",
-                problem: null,
-                touched: touch($.model, "project"),
-                changed: change($.model, "project"),
-              })
-                .run(LoadBranches.make({ project: choice.path }))
-                .run(loadStatus({ ...$.model, ...withProject($.model, choice.path) }, choice.path))
-                .run(HtmlCommand.focus(Prompt, () => Component.noop))
-            : $.model
+          const folder =
+            $.model.filter.trim() === "~" ? "" : (choices[$.model.highlighted]?.path ?? null)
+          return folder === null
+            ? $.model
+            : $.evolve({ folder, picking: false, filter: "" }).run(
+                HtmlCommand.focus(CommandField, () => Component.noop),
+              )
         }
         default:
           return $.evolve({ picking: false, filter: "" })
       }
     },
     PickedProject: ($, { path }) =>
-      $.props.kind === "terminal"
-        ? $.evolve({ folder: path, picking: false, filter: "" }).run(
-            HtmlCommand.focus(CommandField, () => Component.noop),
-          )
-        : $.set({
-            ...$.model,
-            ...withProject($.model, path),
-            picking: false,
-            filter: "",
-            problem: null,
-            touched: touch($.model, "project"),
-            changed: change($.model, "project"),
-          })
-            .run(LoadBranches.make({ project: path }))
-            .run(loadStatus({ ...$.model, ...withProject($.model, path) }, path))
-            .run(HtmlCommand.focus(Prompt, () => Component.noop)),
+      $.evolve({ folder: path, picking: false, filter: "" }).run(
+        HtmlCommand.focus(CommandField, () => Component.noop),
+      ),
     PickedBase: ($, { value }) =>
       $.evolve({ base: value, asking: false, changed: change($.model, "base") }).run(
         loadStatus({ ...$.model, base: value }, $.model.project),
       ),
     ToggledWorktree: ($, { on }) =>
-      $.evolve({ worktree: on, asking: false }).run(
+      $.evolve({ worktree: on, asking: false, byHand: hand($.model, "worktree") }).run(
         loadStatus({ ...$.model, worktree: on }, $.model.project),
       ),
     PickedMachine: ($, { value }) =>
@@ -1049,34 +1746,75 @@ export const Creator = Html.component({
           }).run(LoadHarnesses.make({ machine: value === $.props.machines[0]?.name ? "" : value })),
     // The new profile supplies its own main model until explicitly overridden.
     PickedProfile: ($, { value }) =>
-      $.evolve({ profile: value, ompModel: "", touched: touch($.model, "profile", "ompModel") }),
-    // Models and efforts are each harness's own (claude's "opus" means nothing to omp):
-    // a switch goes back to the new one's default rather than carry a value over.
-    PickedHarness: ($, { value }) => {
-      const model: CreatorModel = {
-        ...$.model,
-        harness: value === "omp" || value === "claude-sdk" ? value : ("claude" as const),
-        ompModel: "",
-        ompEffort: "",
-        ompPreset:
-          value === "omp" && $.model.ompPresets.includes($.model.presetDefault)
-            ? $.model.presetDefault
-            : "",
-        extraArgs: "",
-        touched: touch($.model, "harness", "ompModel", "ompEffort", "ompPreset", "extraArgs"),
-        changed: [
-          ...$.model.changed.filter((field) => field !== "extraArgs"),
-          ...($.model.changed.includes("harness") ? [] : ["harness"]),
-        ],
-      }
-      return keep($.set(model), model, $.props)
+      $.evolve({
+        profile: value,
+        ...(leadingModel($.model.prompt, $.model.mentions) ? {} : { ompModel: "" }),
+        touched: touch($.model, "profile", "ompModel"),
+      }),
+    // Models and efforts are each harness's own (claude's "opus" means nothing to omp): a switch
+    // goes back to the new one's default effort, and a model the prompt names of the other one
+    // back to words. The one it opens with gives way to the one picked here. The model holds for
+    // this opening only: never kept as a default.
+    PickedRunner: ($, { value }) => {
+      const { harness, model: picked } = readRunner(value)
+      const was = $.model
+      const switched = harness !== was.harness
+      const own = (one: Mention) =>
+        one.kind !== "model" || (harness !== "claude-sdk" && harnessOf(one.token) === harness)
+      const lead = leadingModel(was.prompt, was.mentions)
+      const dropped = modelsIn(was.prompt, was.mentions).filter(
+        (one) => !own(one) && one.token !== lead?.token,
+      )
+      const offered = harness === "omp" ? was.models.omp : was.models.claude
+      const next =
+        lead && harness !== "claude-sdk"
+          ? offered.find((one) => modelValue(one) === picked)
+          : undefined
+      let led = false
+      const prompt = mapMentions(was.prompt, was.mentions, (one) => {
+        if (led || one.token !== lead?.token) return `@${one.label}`
+        led = true
+        return next && `@${next.label}`
+      })
+      const mentions = Object.fromEntries(
+        Object.entries({ ...was.mentions, ...(next ? { [next.label]: next } : {}) }).filter(
+          ([, one]) => own(one),
+        ),
+      )
+      const model = runOn({
+        ...was,
+        prompt,
+        mentions,
+        mention: null,
+        chosen: null,
+        edits: lead ? was.edits + 1 : was.edits,
+        dropped: [...new Set(dropped.map((one) => one.label))],
+        harness,
+        ompModel: picked,
+        ...(switched
+          ? {
+              ompEffort: "",
+              ompPreset:
+                harness === "omp" && was.ompPresets.includes(was.presetDefault)
+                  ? was.presetDefault
+                  : "",
+              extraArgs: "",
+              touched: touch(was, "harness", "ompModel", "ompEffort", "ompPreset", "extraArgs"),
+              changed: [
+                ...was.changed.filter((field) => field !== "extraArgs"),
+                ...(was.changed.includes("harness") ? [] : ["harness"]),
+              ],
+            }
+          : { touched: touch(was, "ompModel") }),
+      })
+      return switched ? keep($.set(model), model, $.props) : model
     },
-    // The model and effort hold for this opening only (and the next Creates while it stays open):
-    // never kept as defaults, so the next opening starts on the defaults again.
-    PickedModel: ($, { value }) =>
-      $.evolve({ ompModel: value, touched: touch($.model, "ompModel") }),
     PickedOmpEffort: ($, { value }) =>
-      $.evolve({ ompEffort: value, touched: touch($.model, "ompEffort") }),
+      $.evolve({
+        ompEffort: value,
+        touched: touch($.model, "ompEffort"),
+        byHand: hand($.model, "effort"),
+      }),
     PickedOmpPreset: ($, { value }) =>
       $.evolve({ ompPreset: value, touched: touch($.model, "ompPreset") }),
     LoadedHarnesses: ($, { machine, models, aliases, efforts, presets }) => {
@@ -1093,28 +1831,62 @@ export const Creator = Html.component({
           })
     },
     ToggledAdvanced: ($) => $.evolve({ advanced: (open) => !open }),
-    ToggledPlanMode: ($) => $.evolve({ planMode: (on) => !on }),
+    ToggledPlanMode: ($) =>
+      $.evolve({ planMode: !heard($.model).planMode, byHand: hand($.model, "plan") }),
     ToggledAutoTitle: ($) =>
       $.evolve({ autoTitle: (on) => !on, touched: touch($.model, "autoTitle") }),
+    // Another reader reads it anew; with none left, what was read no longer counts.
+    ToggledReader: ($, { which }) => {
+      const model = $.model
+      const next = placed({
+        ...model,
+        readers: { ...model.readers, [which]: !model.readers[which] },
+        touched: touch(model, "readers"),
+        says: null,
+        readFor: "",
+        holding: false,
+      })
+      return $.set(next).run(...reads(model, next))
+    },
     ToggledOpenAfter: ($) => $.evolve({ openAfter: (on) => !on }),
-    ToggledArchiveWhenFinished: ($) => $.evolve({ archiveWhenFinished: (on) => !on }),
+    ToggledArchiveWhenFinished: ($) =>
+      $.evolve({
+        archiveWhenFinished: !heard($.model).archiveWhenFinished,
+        byHand: hand($.model, "archive"),
+      }),
     // The machine override belongs to one launch, even when the dialog stays open.
     // A Git one may have updated its base: where that stands is asked again.
     Made: ($) => {
       if ($.props.kind === "terminal")
-        return $.evolve({ problem: null }).run(
-          HtmlCommand.focus(CommandField, () => Component.noop),
-        )
+        return $.evolve({}).run(HtmlCommand.focus(CommandField, () => Component.noop))
       const reset = $.model.machine !== $.model.defaultMachine
+      // The next one goes to the same repository, named in the fresh prompt.
+      const { project } = $.model
+      const blank: CreatorModel = { ...$.model, prompt: "", mentions: {} }
+      const again = placed(project === "" ? blank : withRepo(blank, $.props.projects, project))
       const cleared = $.evolve({
         machine: $.model.defaultMachine,
         ...(reset ? { ompModels: [], ompAliases: {}, ompPresets: [], ompEfforts: [] } : {}),
         touched: $.model.touched.filter((field) => field !== "machine"),
-        prompt: "",
+        prompt: again.prompt,
+        mentions: again.mentions,
+        mention: null,
+        prefilled: project,
+        home: null,
+        trees: [],
+        says: null,
+        readFor: "",
+        byHand: [],
+        holding: false,
+        chosen: null,
+        harness: again.harness,
+        ompModel: again.ompModel,
+        ompEffort: again.ompEffort,
+        dropped: [],
+        plain: [],
         attachments: [],
         branch: "",
         pasteNote: null,
-        problem: null,
         asking: false,
         edits: (n) => n + 1,
       }).run(HtmlCommand.focus(Prompt, () => Component.noop))
@@ -1126,9 +1898,7 @@ export const Creator = Html.component({
             }),
           )
         : cleared
-      return $.props.kind === "git" && $.model.project !== ""
-        ? next.run(loadStatus($.model, $.model.project))
-        : next
+      return project !== "" ? next.run(loadStatus($.model, $.model.project)) : next
     },
     UpdatedExtraArgs: ($, { value }) =>
       $.evolve({
@@ -1163,9 +1933,16 @@ export const Creator = Html.component({
     PressedCreate: ($) => $.model,
     Submitted: ($) => {
       // A file still uploading has no path in the prompt yet: the agent would start without it.
-      if ($.props.busy || $.model.uploading > 0 || launchProblem($.model, $.props)) return $.model
-      const { kind, projects } = $.props
-      const model = $.model
+      if (
+        $.props.busy ||
+        $.model.uploading > 0 ||
+        $.model.holding ||
+        launchProblem(heard($.model), $.props)
+      )
+        return $.model
+      const { projects } = $.props
+      const model = heard($.model)
+      const kind = kindOf(model, $.props)
       if (kind === "terminal") {
         const command = model.command.trim()
         // No folder: the server starts it in the home folder.
@@ -1180,6 +1957,7 @@ export const Creator = Html.component({
             branch: null,
             base: "",
             worktree: false,
+            repos: [],
             machine: model.terminalMachine,
             profile: "",
             command,
@@ -1200,45 +1978,69 @@ export const Creator = Html.component({
           }),
         )
       }
-      if (kind === "git" && model.project === "") {
-        return $.evolve({ problem: "Pick a project for a Git agent, or start a Scratch one." }).run(
-          HtmlCommand.focus(Picker, () => Component.noop),
-        )
-      }
+      // A repository's name that was never picked: which one, or none, is the person's to say.
+      if (unpicked({ ...model, asking: true }, $.props) !== undefined)
+        return $.evolve({ asking: true, mention: null })
+      // What it says of the settings is not known yet: Create waits for that, not for long.
+      const ask = askOf(model, $.props)
+      if (ask && ask.key !== model.readFor)
+        return $.evolve({ holding: true })
+          .run(ReadPrompt.make(ask))
+          .run(StopHolding.make({ key: ask.key }))
       // Behind its upstream and able to fast-forward: Create waits for the person's answer.
-      if (kind === "git" && isLocal(model, $.props.machines) && behindOnly(model) !== null) {
+      if (isLocal(model, $.props.machines) && behinds(model).some(updatable)) {
         return $.evolve({ asking: true }).run(HtmlCommand.focus(UpdateButton, () => Component.noop))
       }
       // The draft stays until the agent starts (the App clears it then): a refused Create loses nothing.
       return $.emit(agentCreated(model, $.props, false))
     },
     ChoseUpdate: ($, { update }) => {
-      if ($.props.busy || $.model.uploading > 0 || launchProblem($.model, $.props)) return $.model
+      if ($.props.busy || $.model.uploading > 0 || launchProblem(heard($.model), $.props))
+        return $.model
       return $.evolve({ asking: false }).emit(agentCreated($.model, $.props, update))
     },
   },
   // Each start with "Go to" off counts up `made`: a new key, so one Made for each.
   subscriptions: ({ props, model }) => [
+    props.asked > 0 &&
+      Subscription.make("asked", props.asked, () => Stream.make(CreatorMessage.AskedKind())),
     props.made > 0 &&
       Subscription.make("made", props.made, () => Stream.make(CreatorMessage.Made())),
+    // Read as typing pauses, so what it says of the settings shows before Create.
+    ...(() => {
+      const ask = props.open ? askOf(model, props) : undefined
+      return ask && ask.key !== model.readFor
+        ? [
+            Subscription.make("read", ask.key, () =>
+              Stream.fromEffect(Effect.sleep(readPause)).pipe(
+                Stream.map(() => CreatorMessage.PausedToRead()),
+              ),
+            ),
+          ]
+        : []
+    })(),
     // Each edit restarts the pause; the prompt is saved once typing stops.
-    model.draftLoaded &&
-      model.prompt !== model.savedDraft &&
+    // Not once it has closed: an agent that started within the pause took its prompt with it.
+    props.open &&
+      draftOwed(model) &&
       Subscription.make("draft", model.edits, () =>
         Stream.fromEffect(Effect.sleep(draftPause)).pipe(
           Stream.map(() => CreatorMessage.PausedTyping()),
         ),
       ),
   ],
-  view: (h, model) => {
-    const { kind, projects, machines, profiles, providers, opened } = h.props
+  view: (h, set) => {
+    // Every field shows what will be used: what the prompt says, unless set by hand.
+    const model = heard(set)
+    const kind = kindOf(model, h.props)
+    const { projects, machines, profiles, providers, opened } = h.props
     const git = kind === "git"
     const terminal = kind === "terminal"
     const unavailable = launchProblem(model, h.props)
     const uploadBlocked = machineProblem(model, h.props) !== null
     const choices = choicesOf(projects, model.filter)
 
-    const title = promptTitle(model.prompt)
+    const title = promptTitle(wordsOf(model))
     const pictures = [
       ...new Set([...imagePaths(model.prompt), ...model.attachments.filter(isImagePath)]),
     ]
@@ -1299,8 +2101,7 @@ export const Creator = Html.component({
           ),
         ),
     )
-    // The project picker; for a terminal it is the folder, and a typed /path is taken as one.
-    const placed = terminal ? model.folder : model.project
+    // A terminal's folder: a project's, or a typed /path.
     const picker = (label: string) =>
       row(
         "project",
@@ -1309,40 +2110,30 @@ export const Creator = Html.component({
           h.input
             .id(h.id("project"))
             .ref(Picker)
-            .class(
-              fieldClass(
-                model.problem !== null && model.project === ""
-                  ? "border-bad hover:border-bad"
-                  : undefined,
-              ),
-            )
+            .class(fieldClass())
             .attr("role", "combobox")
             .attr("aria-expanded", model.picking ? "true" : "false")
             .attr("aria-controls", h.id("projects"))
-            .attr(
-              "aria-invalid",
-              model.problem !== null && model.project === "" ? "true" : undefined,
-            )
             .attr("autocomplete", "off")
             .attr("spellcheck", "false")
-            .attr("placeholder", terminal ? "~ (home), a project, or a /path" : "Select a project…")
-            .value(model.picking ? model.filter : nameOf(projects, placed) || placed)
+            .attr("placeholder", "~ (home), a project, or a /path")
+            .value(model.picking ? model.filter : nameOf(projects, model.folder) || model.folder)
             .on("focus", CreatorMessage.FocusedProject())
             .on("blur", CreatorMessage.BlurredProject())
             .on("input", ({ value }) => CreatorMessage.UpdatedFilter({ value }))
             .on(
               "keydown",
-              ({ key }) =>
-                model.picking &&
-                (key === "ArrowDown" || key === "ArrowUp" || key === "Enter" || key === "Escape")
-                  ? CreatorMessage.PressedProjectKey({ key })
-                  : undefined,
+              (press) =>
+                submitKey(press) ??
+                (model.picking && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(press.key)
+                  ? CreatorMessage.PressedProjectKey({ key: press.key })
+                  : undefined),
               { preventDefault: true },
             ),
           model.picking &&
             h.ul
               .class(
-                "composer-list absolute top-full left-0 z-20 mt-1 w-full rounded-surface border border-faint bg-surface-deep py-1 shadow-float",
+                "composer-list clip-rows absolute top-full left-0 z-20 mt-1 w-full rounded-surface border border-faint bg-surface-deep py-1 shadow-float",
               )
               .id(h.id("projects"))
               .attr("role", "listbox")
@@ -1354,11 +2145,7 @@ export const Creator = Html.component({
                   : choices.length === 0
                     ? h.li
                         .class("composer-none px-3 py-2 text-13 text-muted")
-                        .children(
-                          terminal
-                            ? "No project matches; a /path works too."
-                            : "No project matches.",
-                        )
+                        .children("No project matches; a /path works too.")
                     : choices.map((project, index) =>
                         h.li
                           .key(project.path)
@@ -1382,18 +2169,15 @@ export const Creator = Html.component({
                               .children(project.name),
                             // Cut from the left, where paths agree; the mark keeps the slashes in place.
                             h.span
-                              .class("composer-option-path truncate-1 font-mono text-11 text-muted")
+                              .class(
+                                "composer-option-path truncate-1 font-label text-11 text-muted",
+                              )
                               .attr("dir", "rtl")
                               .children(`\u200e${project.path}`),
                           ),
                       ),
               ),
         ),
-        model.problem !== null &&
-          h.p
-            .class("creator-problem basis-full text-12 text-bad")
-            .attr("role", "alert")
-            .children(model.problem),
       )
     const local = isLocal(model, machines)
     const gatewayProfile = profiles[model.profile]?.gateway === true
@@ -1438,74 +2222,61 @@ export const Creator = Html.component({
               : "Runs on your Claude Code subscription.",
         ),
     )
-    const harnessRow = row(
-      "harness",
-      "AI agent",
-      h.select
-        .id(h.id("harness"))
-        .class(fieldClass())
-        .value(model.harness)
-        .on("change", ({ value }) => CreatorMessage.PickedHarness({ value }))
-        .children(
-          h.option
-            .key("claude")
-            .attr("value", "claude")
-            .selected(model.harness === "claude")
-            .children("Claude Code"),
-          h.option
-            .key("omp")
-            .attr("value", "omp")
-            .selected(model.harness === "omp")
-            .children("Oh My Pi"),
-          h.option
-            .key("claude-sdk")
-            .attr("value", "claude-sdk")
-            .selected(model.harness === "claude-sdk")
-            .children("Claude (API credits)"),
-        ),
-      model.harness === "claude-sdk" &&
-        h.p
-          .class("creator-hint text-12 text-muted")
-          .children("Billed to your plan's monthly API credits, on this machine."),
-    )
     // An API-credits agent's models and efforts are Claude's; omp's come from its machine.
     const sdk = model.harness === "claude-sdk"
     const claude = model.harness === "claude"
-    const effortChoices = sdk ? sdkEfforts : claude ? effortLevels : model.ompEfforts
+    const effortChoices = effortsOf(model)
     const claudeScope = gatewayProfile ? "gateway" : local && !model.profile ? "local" : "claude"
-    const modelRow = row(
-      "ompModel",
-      "Model",
+    // The harness and its model are one choice, as they are in the prompt.
+    const claudeSource = {
+      kind: "claude" as const,
+      scope: claudeScope as "gateway" | "local" | "claude",
+      providers,
+      empty: model.profile ? "Profile default" : "default",
+      description: "",
+    }
+    const helpers = modelsIn(model.prompt, model.mentions).filter(
+      (one) => one.token !== leadingModel(model.prompt, model.mentions)?.token,
+    )
+    const runnerRow = row(
+      "runner",
+      "Runs on",
       ModelPicker(h, {
-        key: model.harness,
+        key: "runner",
         props: {
-          id: h.id("ompModel"),
-          label: "Model",
-          value: model.ompModel,
-          source:
-            model.harness === "omp"
-              ? {
-                  kind: "omp",
-                  machine: local ? "" : model.machine,
-                  configured: model.ompModels,
-                  aliases: model.ompAliases,
-                }
-              : {
-                  kind: "claude",
-                  scope: sdk ? "sdk" : claudeScope,
-                  providers,
-                  empty: claude && model.profile ? "Profile default" : "default",
-                  description: sdk
-                    ? "Choose a Claude model for your API credits."
-                    : model.profile
-                      ? `Override the main model for ${model.profile} for this session.`
-                      : local
-                        ? "Choose a Claude Code model or a provider from throne’s gateway."
-                        : "Gateway models are only available on throne’s machine.",
-                },
+          id: h.id("runner"),
+          label: "Runs on",
+          value: runnerValue(model.harness, model.ompModel),
+          source: {
+            kind: "any",
+            machine: local ? "" : model.machine,
+            claude: claudeSource,
+            omp: {
+              kind: "omp",
+              machine: local ? "" : model.machine,
+              configured: model.ompModels,
+              aliases: model.ompAliases,
+            },
+            sdk: local ? { ...claudeSource, scope: "sdk" } : null,
+          },
         },
-        onEmit: { Chose: ({ value }) => CreatorMessage.PickedModel({ value }) },
+        onEmit: { Chose: ({ value }) => CreatorMessage.PickedRunner({ value }) },
       }),
+      sdk &&
+        h.p
+          .class("creator-hint text-12 text-muted")
+          .children("Billed to your plan's monthly API credits, on this machine."),
+      helpers.length > 0 &&
+        h.p
+          .class("creator-helpers text-12 text-muted")
+          .children(`Helpers: ${[...new Set(helpers.map((one) => one.label))].join(", ")}`),
+      model.dropped.length > 0 &&
+        h.p
+          .class("creator-dropped text-12 text-warn")
+          .attr("role", "status")
+          .children(
+            `Only words now, since ${model.harness === "omp" ? "Oh My Pi" : model.harness === "claude" ? "Claude Code" : "API credits"} can't run them: ${model.dropped.map((one) => `@${one}`).join(", ")}`,
+          ),
     )
     const ompEffortRow = row(
       "ompEffort",
@@ -1566,36 +2337,127 @@ export const Creator = Html.component({
               "The model and effort above still win for the main session; every other role follows the preset.",
             ),
       )
-    const repositoryPicker = PickerField(h, {
-      key: "repository",
-      props: {
-        label: "Repository",
-        id: h.id("project"),
-        value: model.project,
-        placeholder: "Select a repository…",
-        items: projects
-          .filter((project) => project.name !== "~")
-          .map((project) => ({ value: project.path, label: project.name })),
-        custom: false,
-        disabled: false,
-      },
-      onEmit: { Chose: ({ value }) => CreatorMessage.PickedProject({ path: value }) },
-    })
-    const repositoryRow = h.div
-      .key("project-row")
-      .class("min-w-0")
-      .children(
-        row(
-          "project",
-          "Repository",
-          repositoryPicker,
-          model.problem !== null &&
-            h.p
-              .class("creator-problem text-12 text-bad")
-              .attr("role", "alert")
-              .children(model.problem),
+    // Where it works: a repository the prompt names, or a new folder. Chosen here, it is written there.
+    const repos = repoMentions(projects)
+    const named = reposIn(model.prompt, model.mentions)
+    const several = model.trees.length > 0
+    const homeLabel = model.project === "" ? "" : repoLabelIn(model)
+    const homeRow = row(
+      "home",
+      "Works in",
+      PickerField(h, {
+        key: "home",
+        props: {
+          label: "Works in",
+          id: h.id("home"),
+          value: model.project || newFolder,
+          placeholder: "New folder",
+          items: [
+            {
+              value: newFolder,
+              label: several ? "A new folder that links to each" : "New empty folder",
+            },
+            ...(several
+              ? named.map((path) => ({ value: path, label: labelOf(model, path) }))
+              : repos.map((one) => ({ value: repoPath(one.token)!, label: one.label }))),
+            ...(!several && model.project !== "" && !repos.some((one) => isHome(model, one.token))
+              ? [{ value: model.project, label: homeLabel }]
+              : []),
+          ],
+          custom: false,
+          disabled: false,
+        },
+        onEmit: {
+          Chose: ({ value }) =>
+            CreatorMessage.PickedHome({ path: value === newFolder ? "" : value }),
+        },
+      }),
+    )
+    const checkoutRow = row(
+      "checkout",
+      "Checkout",
+      h.select
+        .id(h.id("checkout"))
+        .class(fieldClass())
+        .value(model.worktree ? "worktree" : "none")
+        .on("change", ({ value }) => CreatorMessage.ToggledWorktree({ on: value === "worktree" }))
+        .children(
+          h.option
+            .key("worktree")
+            .attr("value", "worktree")
+            .selected(model.worktree)
+            .children("New worktree"),
+          h.option
+            .key("none")
+            .attr("value", "none")
+            .selected(!model.worktree)
+            .children("The repository itself"),
         ),
-      )
+    )
+    // Several repositories: a worktree in each, linked from a new folder it works in.
+    const treeRows = model.trees.map(({ project, base, branches, current }) => {
+      const label = labelOf(model, project)
+      return h.div
+        .key(`tree:${project}`)
+        .class("creator-tree grid grid-cols-3 items-center gap-x-4 gap-y-2 text-13")
+        .children(
+          h.span.class("min-w-0 truncate-1 text-strong").attr("title", project).children(label),
+          PickerField(h, {
+            key: `base:${project}`,
+            props: {
+              label: `Base branch of ${label}`,
+              id: h.id(`base-${project}`),
+              value: base,
+              placeholder: current || "HEAD",
+              items: branches.map((name) => ({
+                value: name,
+                label: name,
+                ...(name === current ? { note: "current" } : {}),
+              })),
+              custom: true,
+              disabled: !local,
+            },
+            onEmit: { Chose: ({ value }) => CreatorMessage.PickedTreeBase({ project, value }) },
+          }),
+          Button(h, {
+            kind: "quiet",
+            label: "Remove",
+            ariaLabel: `Remove ${label}`,
+            hook: "justify-self-start",
+          }).on("click", CreatorMessage.RemovedTree({ project })),
+        )
+    })
+    // A repository's name typed or pasted, not picked: asked about, never guessed.
+    const loose = unpicked(model, h.props)
+    const looseNote =
+      loose !== undefined &&
+      h.div
+        .key("loose")
+        .class("creator-loose flex flex-wrap items-center gap-x-3 gap-y-2 text-12 text-warn")
+        .attr("role", model.asking ? "alert" : undefined)
+        .children(
+          h.p
+            .class("min-w-0")
+            .children(
+              loose.repos.length === 1
+                ? `@${loose.word} is a repository's name. Did you mean it?`
+                : `@${loose.word} is the name of ${loose.repos.length} repositories. Which one?`,
+            ),
+          h.div
+            .class("flex flex-wrap gap-2")
+            .children(
+              ...loose.repos.map((one) =>
+                Button(h, { kind: "secondary", label: one.detail }).on(
+                  "click",
+                  CreatorMessage.ResolvedRepo({ path: repoPath(one.token)! }),
+                ),
+              ),
+              Button(h, { kind: "quiet", label: "Just text" }).on(
+                "click",
+                CreatorMessage.ResolvedRepo({ path: "" }),
+              ),
+            ),
+        )
     // What the worktree starts from: the project's branches, the one it is on marked;
     // any ref may be typed (a remote branch is fetched first). Empty is the repository's HEAD.
     const baseRow = row(
@@ -1621,28 +2483,36 @@ export const Creator = Html.component({
     )
     // The start's local branch is behind its upstream: say so, and offer to bring it up to
     // date with the Create. Create pressed, it waits here for one of the two.
-    const status = statusNow(model)
+    const late = behinds(model)
     const plural = (n: number) => `${n} commit${n === 1 ? "" : "s"}`
     const behindNote =
-      status !== null &&
-      status.behind > 0 &&
+      late.length > 0 &&
       h.div
         .key("behind")
         .class("creator-behind flex flex-wrap items-center gap-x-3 gap-y-2 text-12 text-warn")
         .attr("role", model.asking ? "alert" : undefined)
         .children(
-          h.p
+          h.div
             .class("min-w-0 flex-1 max-md:basis-full")
             .children(
-              status.ahead > 0
-                ? `${status.branch} has diverged from ${status.upstream}: ${plural(status.behind)} behind, ${plural(status.ahead)} ahead. It starts from the local ${status.branch}.`
-                : `${status.branch} is ${plural(status.behind)} behind ${status.upstream}.`,
+              late.map((status) =>
+                h.p
+                  .key(status.project)
+                  .children(
+                    several && `${labelOf(model, status.project)}: `,
+                    status.ahead > 0
+                      ? `${status.branch} has diverged from ${status.upstream}: ${plural(status.behind)} behind, ${plural(status.ahead)} ahead. It starts from the local ${status.branch}.`
+                      : `${status.branch} is ${plural(status.behind)} behind ${status.upstream}.`,
+                  ),
+              ),
             ),
-          status.ahead === 0 &&
+          late.some(updatable) &&
             h.div.class("flex flex-wrap gap-2").children(
               Button(h, {
                 kind: model.asking ? "primary" : "secondary",
-                label: `Update ${status.branch} and create`,
+                label: several
+                  ? "Update and create"
+                  : `Update ${late.find(updatable)!.branch} and create`,
               })
                 .ref(UpdateButton)
                 .disabled(h.props.busy || unavailable !== null)
@@ -1655,9 +2525,96 @@ export const Creator = Html.component({
                 .on("click", CreatorMessage.ChoseUpdate({ update: false })),
             ),
         )
+    // What Create will do, in words: the fields themselves are under Advanced.
+    const list = (all: ReadonlyArray<string>) =>
+      all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`
+    const others = model.trees.map((one) => labelOf(model, one.project))
+    const start = model.base.trim() || model.current
+    const place = git
+      ? [
+          homeLabel,
+          !local ? `on ${model.machine}` : !model.worktree && "in its own checkout",
+          local && model.worktree && `in a new worktree${start === "" ? "" : ` from ${start}`}`,
+          several && `with a worktree of ${list(others)} too`,
+        ]
+      : [
+          several ? `a new folder, with a worktree each of ${list(others)}` : "a new empty folder",
+          !local && `on ${model.machine}`,
+        ]
+    const words = (all: ReadonlyArray<string | false>) => all.filter(Boolean).join(", ")
+    const summary = `Works in ${words(place)}. Runs on ${words([
+      `${harnessName[model.harness]} (${model.ompModel || "default model"})`,
+      model.ompEffort !== "" && `${model.ompEffort} effort`,
+      model.planMode && !sdk && "planning first",
+      model.archiveWhenFinished && archivable(model, machines) && "archiving itself when done",
+      helpers.length > 0 && `with ${list([...new Set(helpers.map((one) => one.label))])} to help`,
+    ])}.`
+    const { says } = set
+    const fromPrompt =
+      says === null
+        ? []
+        : [
+            says.home !== null &&
+              set.home === null &&
+              several &&
+              git &&
+              `most of the work is in ${homeLabel}`,
+            model.ompEffort !== set.ompEffort && `${model.ompEffort} effort`,
+            model.planMode !== set.planMode && "a plan first",
+            model.archiveWhenFinished !== set.archiveWhenFinished && "archive when done",
+            model.worktree !== set.worktree && git && "no new worktree",
+          ].filter((one) => one !== false)
+    const summaryNote = h.div
+      .key("summary")
+      .class("creator-summary flex flex-col gap-1 text-12 text-muted")
+      .attr("aria-live", "polite")
+      .children(
+        h.p.class("wrap-anywhere").children(summary),
+        fromPrompt.length > 0 &&
+          h.p
+            .class("creator-heard text-ink")
+            .children(`From your prompt: ${fromPrompt.join(", ")}.`),
+      )
     const advanced =
       model.advanced &&
       h.div.class("creator-advanced grid grid-cols-2 gap-x-4 gap-y-3 max-md:grid-cols-1").children(
+        h.div
+          .key("where")
+          .class(
+            cx(
+              "creator-place col-span-2 grid gap-x-4 gap-y-3 max-md:col-span-1 max-md:grid-cols-1",
+              git ? "grid-cols-3" : "grid-cols-2",
+            ),
+          )
+          .children(homeRow, git && checkoutRow, git && local && model.worktree && baseRow),
+        several &&
+          h.div
+            .key("places")
+            .class("creator-places col-span-2 flex flex-col gap-2 max-md:col-span-1")
+            .children(
+              h.p
+                .class("text-12 text-muted")
+                .children(git ? "And a worktree of its own in:" : "A worktree of its own in:"),
+              ...treeRows,
+            ),
+        h.div
+          .key("who")
+          .class(
+            "creator-agent-row col-span-2 grid grid-cols-3 gap-x-4 gap-y-3 max-md:col-span-1 max-md:grid-cols-1",
+          )
+          .children(
+            h.div.key("runner").class("col-span-2 min-w-0 max-md:col-span-1").children(runnerRow),
+            ompEffortRow,
+          ),
+        gatewayModel &&
+          h.p
+            .class("creator-hint col-span-2 text-12 text-muted max-md:col-span-1")
+            .children(
+              local
+                ? "Uses throne’s gateway. Claude.ai connectors won’t load; MCP servers configured in Claude Code still work."
+                : "Choose this machine or a different model. The gateway is local to throne.",
+            ),
+        presetRow,
         machineRow,
         claude && profileRow,
         h.div
@@ -1683,13 +2640,17 @@ export const Creator = Html.component({
               hint: "Sends the prompt to the titling model. Off names the agent from the prompt's first line.",
               message: CreatorMessage.ToggledAutoTitle(),
             }),
-          ),
-        git &&
-          h.div.class("col-span-2 max-md:col-span-1").children(
             Switch(h, {
-              on: model.worktree,
-              label: "In a new worktree, on a new branch",
-              message: CreatorMessage.ToggledWorktree({ on: !model.worktree }),
+              on: model.readers.decision,
+              label: "Read the prompt with the decision model",
+              hint: "Sets the effort, plan mode and repository it asks for. Settings › Agents › Naming has the default.",
+              message: CreatorMessage.ToggledReader({ which: "decision" }),
+            }),
+            Switch(h, {
+              on: model.readers.endpoint,
+              label: "Read the prompt with the naming model",
+              hint: "Asked when the decision model is off or does not answer.",
+              message: CreatorMessage.ToggledReader({ which: "endpoint" }),
             }),
           ),
         git &&
@@ -1768,6 +2729,28 @@ export const Creator = Html.component({
       h.div
         .class("creator-grid grid grid-cols-2 gap-x-4 gap-y-3 max-md:grid-cols-1")
         .children(...cells)
+    const drawn = terminal ? [] : draftSegments(model.prompt, model.mentions)
+    const chips = drawn.some((one) => typeof one !== "string")
+    const rows = terminal ? [] : rowsOf(model, h.props)
+    const picked = Math.min(model.mention?.index ?? 0, rows.length - 1)
+    /** What a key does while the @ list is up, or at a chip's end. */
+    const mentionKey = (press: Html.KeyPayload): typeof CreatorMessage.Type | undefined => {
+      if (press.composing || press.alt || press.ctrl || press.meta) return submitKey(press)
+      if (rows.length > 0) {
+        const by = press.key === "ArrowDown" ? 1 : press.key === "ArrowUp" ? -1 : 0
+        if (by !== 0)
+          return CreatorMessage.HighlightedMention({
+            index: (picked + by + rows.length) % rows.length,
+          })
+        if ((press.key === "Enter" || press.key === "Tab") && !press.shift)
+          return CreatorMessage.PickedMention({ mention: rows[picked]! })
+        if (press.key === "Escape") return CreatorMessage.ClosedMentions()
+      }
+      if (press.key !== "Backspace" || press.selectionStart === null) return undefined
+      if (press.selectionStart !== press.selectionEnd) return undefined
+      const whole = mentionBefore(model.prompt, model.mentions, press.selectionStart)
+      return whole && CreatorMessage.ErasedMention(whole)
+    }
     // The dialog opens on its first field: a terminal's command, an agent's prompt.
     const body = (dialog: DialogParts): ReadonlyArray<View.Input<any, never>> =>
       terminal
@@ -1807,22 +2790,77 @@ export const Creator = Html.component({
             ),
           ]
         : [
-            dialog
-              .initialFocus(h.textarea)
-              .id(h.id("prompt"))
-              .ref(Prompt)
-              .class(areaClass("creator-prompt resize-y"))
-              .attr("rows", "5")
-              .attr("aria-label", "Prompt (optional)")
-              .attr("data-upload-blocked", uploadBlocked ? "" : undefined)
-              .attr("placeholder", "What would you like the agent to do?")
-              .value(model.prompt)
-              .on("input", ({ value }) => CreatorMessage.UpdatedPrompt({ value }))
-              .onMount(
-                PromptPaste({
-                  machine: model.machine === (h.props.machines[0]?.name ?? "") ? "" : model.machine,
-                }).pipe(Mount.map((pasted) => CreatorMessage.PastedFile(pasted))),
+            h.div
+              .key("words")
+              .class("creator-words relative")
+              .children(
+                chips &&
+                  h.div
+                    .key("chips")
+                    .class("compose-chips text-13 text-strong")
+                    .attr("aria-hidden", "true")
+                    .onMount(ScrollsWithField())
+                    .children(Words(h, drawn), model.prompt.endsWith("\n") && " "),
+                dialog
+                  .initialFocus(h.textarea)
+                  .key("field")
+                  .id(h.id("prompt"))
+                  .ref(Prompt)
+                  .class(
+                    areaClass(cx("creator-prompt block resize-y", chips && "compose-field-chips")),
+                  )
+                  .attr("rows", "5")
+                  .attr("aria-label", "Prompt (optional)")
+                  .attr("aria-autocomplete", "list")
+                  .attrs(
+                    rows.length > 0
+                      ? {
+                          "aria-controls": mentionListId("creator"),
+                          "aria-activedescendant": `${mentionListId("creator")}-${picked}`,
+                        }
+                      : {},
+                  )
+                  .attr("data-upload-blocked", uploadBlocked ? "" : undefined)
+                  .attr(
+                    "placeholder",
+                    "What would you like the agent to do? @ names a repository to work in",
+                  )
+                  .value(model.prompt)
+                  .on("input", ({ value, selectionStart }) =>
+                    CreatorMessage.UpdatedPrompt({ value, caret: selectionStart ?? null }),
+                  )
+                  .on("selectionchange", ({ selectionStart, selectionEnd }) =>
+                    model.prompt.includes("@")
+                      ? CreatorMessage.MovedCaret({
+                          caret: selectionStart === selectionEnd ? selectionStart : null,
+                        })
+                      : undefined,
+                  )
+                  .on("keydown", mentionKey, { preventDefault: true })
+                  .onMount(
+                    PromptPaste({
+                      machine:
+                        model.machine === (h.props.machines[0]?.name ?? "") ? "" : model.machine,
+                    }).pipe(Mount.map((pasted) => CreatorMessage.PastedFile(pasted))),
+                  ),
               ),
+            rows.length > 0 &&
+              MentionList(h, {
+                id: "creator",
+                rows,
+                index: picked,
+                place: "creator-mentions",
+                byHarness: true,
+                note:
+                  settledOn(model) !== undefined && rows.some((one) => one.kind === "model")
+                    ? `Only ${settledOn(model) === "omp" ? "Oh My Pi" : "Claude Code"}'s models: the prompt already names one.`
+                    : undefined,
+                tip: model.tip,
+                onTip: (tip) => CreatorMessage.ChangedTip({ tip }),
+                onHighlight: (index) => CreatorMessage.HighlightedMention({ index }),
+                onPick: (mention) => CreatorMessage.PickedMention({ mention }),
+              }),
+            looseNote,
             // A paste of a photo can take a while on a phone: the spinner says it started.
             model.uploading > 0 &&
               Loading(
@@ -1891,40 +2929,8 @@ export const Creator = Html.component({
                       ),
                   ),
                 ),
-            git
-              ? grid(
-                  repositoryRow,
-                  local
-                    ? baseRow
-                    : h.p
-                        .class("self-center text-12 text-muted wrap-anywhere")
-                        .children(
-                          `Existing checkout on ${model.machine}: ${model.project || "select a repository"}`,
-                        ),
-                )
-              : false,
-            git && local && behindNote,
-            !git &&
-              model.problem !== null &&
-              h.p
-                .class("creator-problem text-12 text-bad")
-                .attr("role", "alert")
-                .children(model.problem),
-            h.div
-              .class("creator-agent-row grid grid-agent-model gap-x-4 gap-y-3 max-md:grid-cols-1")
-              .children(harnessRow, modelRow, ompEffortRow),
-            gatewayModel &&
-              h.p
-                .class("creator-hint text-12 text-muted")
-                .children(
-                  local
-                    ? "Uses throne’s gateway. Claude.ai connectors won’t load; MCP servers configured in Claude Code still work."
-                    : "Choose this machine or a different model. The gateway is local to throne.",
-                ),
-            presetRow &&
-              h.div
-                .class("creator-preset-row grid grid-cols-3 gap-x-4 max-md:grid-cols-1")
-                .children(presetRow),
+            summaryNote,
+            local && behindNote,
             Button(h, {
               kind: "quiet",
               hook: "creator-disclosure self-start",
@@ -1946,11 +2952,6 @@ export const Creator = Html.component({
               h.p.class("text-13 text-bad").attr("role", "alert").children(unavailable),
             advanced,
           ]
-    const segment = (selected: boolean) =>
-      cx(
-        "creator-kind inline-flex min-w-0 cursor-pointer items-center justify-center gap-2 px-3 text-12 font-medium not-first:border-l not-first:border-faint",
-        selected ? "creator-kind-on bg-here text-strong" : "text-muted hover:text-strong",
-      )
     return Modal(h, {
       key: "creator",
       open: h.props.open,
@@ -1967,12 +2968,7 @@ export const Creator = Html.component({
           .attr("aria-label", terminal ? "New terminal" : "New agent")
           .class("creator-form flex min-h-0 flex-1 flex-col")
           .on("submit", CreatorMessage.Submitted(), { preventDefault: true })
-          .on(
-            "keydown",
-            ({ key, meta, ctrl }) =>
-              key === "Enter" && (meta || ctrl) ? CreatorMessage.Submitted() : undefined,
-            { preventDefault: true },
-          )
+          .on("keydown", submitKey, { preventDefault: true })
           .children(
             h.header
               .class("creator-head flex flex-none items-start gap-3 border-b border-line px-4 py-3")
@@ -1985,46 +2981,6 @@ export const Creator = Html.component({
                     ),
                   )
                   .children(terminal ? "New terminal" : "New agent"),
-                !terminal &&
-                  KindToggle(h, {
-                    key: "kind",
-                    props: {
-                      value: [kind],
-                      items: [{ value: "git" }, { value: "scratch" }],
-                    },
-                    onEmit: ({ value }) =>
-                      value[0] === "git" || value[0] === "scratch"
-                        ? CreatorMessage.ClickedKind({ kind: value[0] })
-                        : undefined,
-                    view: (toggle) =>
-                      toggle
-                        .root(
-                          h.div.class(
-                            "creator-kinds grid grid-cols-2 h-control flex-none overflow-hidden rounded-control border border-faint",
-                          ),
-                        )
-                        .attr("aria-label", "Kind")
-                        .children(
-                          toggle
-                            .item({
-                              element: h.button.class(segment(git)),
-                              value: "git",
-                            })
-                            .children(
-                              "Git",
-                              h.kbd.class("max-md:hidden").children(keyLabel("git-agent")),
-                            ),
-                          toggle
-                            .item({
-                              element: h.button.class(segment(!git)),
-                              value: "scratch",
-                            })
-                            .children(
-                              "Scratch",
-                              h.kbd.class("max-md:hidden").children(keyLabel("scratch-agent")),
-                            ),
-                        ),
-                  }),
                 h.div.class("creator-close flex min-w-0 flex-1 justify-end").children(
                   dialog
                     .close(h.button.class(buttonClass("icon")))
@@ -2060,19 +3016,22 @@ export const Creator = Html.component({
                   // the finger, so the click would miss: the press keeps focus where it is.
                   Button(h, {
                     kind: "primary",
-                    label: h.props.busy
-                      ? terminal
-                        ? "Opening…"
-                        : "Creating…"
-                      : model.uploading > 0
-                        ? "Uploading…"
-                        : terminal
-                          ? "Open terminal"
-                          : "Create agent",
+                    label:
+                      h.props.busy || model.holding
+                        ? terminal
+                          ? "Opening…"
+                          : "Creating…"
+                        : model.uploading > 0
+                          ? "Uploading…"
+                          : terminal
+                            ? "Open terminal"
+                            : "Create agent",
                     type: "submit",
-                    pending: h.props.busy || model.uploading > 0,
+                    pending: h.props.busy || model.holding || model.uploading > 0,
                   })
-                    .disabled(h.props.busy || model.uploading > 0 || unavailable !== null)
+                    .disabled(
+                      h.props.busy || model.holding || model.uploading > 0 || unavailable !== null,
+                    )
                     .on("mousedown", () => CreatorMessage.PressedCreate(), {
                       preventDefault: true,
                     }),

@@ -172,8 +172,33 @@ export async function run(s: System) {
     }, "the message in the log")
     assert.equal(kept.to, "project:Ticket 500")
 
-    // One made in Chrome for a project picked from those there are, not the channel beside it.
+    // A claude.ai session that gave its link asks, the person answers in Chrome, and it is told.
     const { page } = s
+    const asked = await s.tool<{ ask_id: string; delivery: string }>("ask_user", {
+      question: "Ring the plover?",
+      options: [{ id: "ring", label: "Ring it" }],
+      quiet: true,
+      session_url: "https://claude.ai/code/session_asker",
+    })
+    assert.equal(asked.delivery, "push")
+    await page.goto(`${s.base}/now`)
+    await page.waitForSelector('.card a.card-title-link[href$="/session_asker"]')
+    await page.waitForFunction(() => {
+      const button = [...document.querySelectorAll<HTMLElement>(".card button")].find((one) =>
+        one.textContent?.includes("Ring it"),
+      )
+      button?.click()
+      return button !== undefined
+    })
+    const [word] = await s.until(
+      async () => to("session_asker").length > 0 && to("session_asker"),
+      "the asking session told",
+    )
+    assert.ok(word!.text.includes(asked.ask_id) && !word!.text.includes("Ring it"))
+    const read = await s.tool<{ choice: string }>("get_ask", { ask_id: asked.ask_id })
+    assert.equal(read.choice, "ring")
+
+    // One made in Chrome for a project picked from those there are, not the channel beside it.
     const press = (label: string) =>
       page.waitForFunction(
         (label) => {
@@ -328,9 +353,16 @@ export async function run(s: System) {
       45_000,
     )
     assert.ok(told.includes("tern") && !told.includes("pigeon"))
-    const { deliveries: judgedOnes } = await s.tool<{
-      deliveries: Array<{ state: string; verdict: { rule: string | null; unclassified?: string } }>
-    }>("list_push_deliveries", { id: judged.source.routes[0]!.id })
+    // Its session has it a moment before it is marked delivered.
+    const judgedOnes = await s.until(async () => {
+      const { deliveries } = await s.tool<{
+        deliveries: Array<{
+          state: string
+          verdict: { rule: string | null; unclassified?: string }
+        }>
+      }>("list_push_deliveries", { id: judged.source.routes[0]!.id })
+      return deliveries.filter((one) => one.state === "delivered").length === 2 && deliveries
+    }, "what was judged marked delivered")
     assert.deepEqual(
       judgedOnes.toReversed().map((one) => one.state),
       ["delivered", "logged", "delivered"],
@@ -381,11 +413,15 @@ export async function run(s: System) {
 
   await s.tool("create_job", {
     name: "till",
-    code: `import { job } from "throne/jobs"
-export default job<{ what: string }>({
-  async run({ input, hooks }) {
-    await hooks.ORDERS.push({ id: input.what, title: "Order", text: \`a long receipt for \${input.what}\`, note: \`sold: \${input.what}\` })
-  },
+    code: `import { Effect, Schema } from "effect"
+import { push, Script } from "throne"
+export default Script.make("till", {
+  input: Schema.Struct({ what: Schema.String }),
+  output: Schema.Null,
+  run: ({ what }) => Effect.as(
+    push("ORDERS", { id: what, title: "Order", text: \`a long receipt for \${what}\`, note: \`sold: \${what}\` }),
+    null,
+  ),
 })
 `,
   })
@@ -444,19 +480,23 @@ export default job<{ what: string }>({
   await sell("curlew", "succeeded")
   await sell("dunlin", "succeeded")
 
-  // A script from before bindings, which has it by its name, goes on as it did.
+  // Another job, bound to it by its new name, sends one of them again: it is not taken twice.
   await s.tool("create_job", {
-    name: "old till",
-    code: `import { job } from "throne/jobs"
-export default job({ run: ({ push }) => push("Sales", { id: "dunlin", text: "again" }) })
+    name: "other till",
+    settings: { hooks: { SALES: "Sales" } },
+    code: `import { Effect } from "effect"
+import { push, Script } from "throne"
+export default Script.make("other till", {
+  run: () => Effect.as(push("SALES", { id: "dunlin", text: "again" }), null),
+})
 `,
   })
-  const { run: old } = await s.tool<{ run: { id: string } }>("run_job", { job: "old till" })
+  const { run: other } = await s.tool<{ run: { id: string } }>("run_job", { job: "other till" })
   await s.until(
     async () =>
-      (await s.tool<{ run: { status: string } }>("get_run", { run: old.id })).run.status ===
+      (await s.tool<{ run: { status: string } }>("get_run", { run: other.id })).run.status ===
       "succeeded",
-    "a job that pushes by the name",
+    "the other job's push",
   )
 
   // On its page: each once, with what became of it, opening to all of it.
@@ -466,8 +506,11 @@ export default job({ run: ({ push }) => push("Sales", { id: "dunlin", text: "aga
   })
   await page.click(".arrival-open")
   await shows(".arrival-detail", "a long receipt for dunlin")
-  const sold = (await heard("bot")).filter((one) => one.includes("sold: "))
-  assert.ok(sold.some((one) => one.includes("sold: curlew")))
+  // Delivered is typed: the session has it in its transcript a moment later.
+  const sold = await s.until(async () => {
+    const all = (await heard("bot")).filter((one) => one.includes("sold: "))
+    return ["sold: curlew", "sold: dunlin"].every((what) => all.join("").includes(what)) && all
+  }, "both orders in the bot's session")
   assert.equal(sold.join("").split("sold: curlew").length, 2, "the same order is taken once")
   assert.ok(sold.every((one) => one.includes("Thank whoever bought.")))
   assert.ok(!sold.join("").includes("long receipt"))
@@ -523,9 +566,12 @@ export default job({ run: ({ push }) => push("Sales", { id: "dunlin", text: "aga
 async function toJob(s: System) {
   await s.tool("create_job", {
     name: "sorter",
-    code: `import { job } from "throne/jobs"
-export default job<{ source: string; items: Array<{ id: string; text: string; data: { n: number } }> }>({
-  async run({ input }) { return { source: input.source, got: input.items.map((one) => [one.id, one.text.length, one.data.n]) } },
+    code: `import { Effect, Schema } from "effect"
+import { Script } from "throne"
+const { Finite, String: Text, Struct } = Schema
+export default Script.make("sorter", {
+  input: Struct({ source: Text, items: Schema.Array(Struct({ id: Text, text: Text, data: Struct({ n: Finite }) })) }),
+  run: ({ source, items }) => Effect.succeed({ source, got: items.map((one) => [one.id, one.text.length, one.data.n]) }),
 })
 `,
   })
@@ -535,12 +581,14 @@ export default job<{ source: string; items: Array<{ id: string; text: string; da
     to: { job: "sorter" },
     gather: { by: "facts.thread", quiet_seconds: 3, most_seconds: 30 },
   })
-  const code = `import { job } from "throne/jobs"
-export default job({
-  async run({ hooks }) {
-    for (const [n, thread] of [[1, "a"], [2, "b"], [3, "a"]])
-      await hooks.CHATS.push({ id: "m" + n, text: "x".repeat(20_000), data: { n }, facts: { thread } })
-  },
+  const code = `import { Effect } from "effect"
+import { push, Script } from "throne"
+export default Script.make("chatter", {
+  run: Effect.fn(function* () {
+    for (const [n, thread] of [[1, "a"], [2, "b"], [3, "a"]] as const)
+      yield* push("CHATS", { id: "m" + n, text: "x".repeat(20_000), data: { n }, facts: { thread } })
+    return null
+  }),
 })
 `
   const hooks = { CHATS: chats.source.id }
@@ -650,6 +698,8 @@ export async function claudeStandIn(s: System) {
             session("session_duet", "ticket-500", ["config:aibo"]),
           ],
         })
+      if (pathname === "/v1/sessions/session_asker")
+        return Response.json({ id: "session_asker", session_status: "idle" })
       const to = /^\/v1\/sessions\/(\w+)\/events$/.exec(pathname)?.[1]
       if (to === undefined) return new Response("", { status: 404 })
       if (to === "session_project" && state.refused === 0) {

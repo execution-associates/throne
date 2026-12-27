@@ -104,6 +104,7 @@ test("an agent's ask is filed as its terminal, with its title and page, and read
     address: "t7",
     title: "Sweep old agents",
     page: "/agent/t7",
+    session: "11111111-2222",
     source: "tool",
   })
   expect(ask.options).toEqual([
@@ -233,6 +234,29 @@ test("a hook's ask stands for its terminal's dialog: one Inbox item, withdrawn w
   expect(
     (await call("POST", `/api/agent-asks/${shown.body.ask_id}/answer`, { other: "x" })).status,
   ).toBe(409)
+})
+
+test("ask_user keeps a claude.ai session's own link as its page, and no other address", async () => {
+  const { deps } = await setup()
+  const tool = agentAskTools(deps, () => ({ address: "", title: "claude.ai" })).find(
+    (one) => one.name === "ask_user",
+  )!
+  const pageFor = async (session_url: string) => {
+    const made = JSON.parse(await tool.run({ question: "Ship it?", quiet: true, session_url }))
+    return (await deps.asks.get(made.ask_id)).agent.page
+  }
+  expect(await pageFor("https://claude.ai/code/session_01Ab?from=x#y")).toBe(
+    "https://claude.ai/code/session_01Ab",
+  )
+  expect(await pageFor("")).toBeUndefined()
+  for (const url of [
+    "javascript:alert(1)",
+    "http://claude.ai/code/session_1",
+    "https://claude.ai.evil.test/code/session_1",
+    "https://claude.ai/settings/x",
+    "/agent/t1",
+  ])
+    await expect(pageFor(url)).rejects.toThrow("session_url")
 })
 
 test("ask_user and get_ask on /mcp ask as the MCP caller", async () => {

@@ -1,5 +1,5 @@
 import { Icon } from "../icons.ts"
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { machineOf, ownAgents, isTerminal } from "../domain/fleet.ts"
 import { GatewaySection } from "../gateway/GatewaySection.ts"
 import { AppMessage } from "../messages.ts"

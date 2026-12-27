@@ -9,7 +9,7 @@
 // Touch events, not pointer events: iOS Safari hands a sideways drag on a link
 // to the page reliably only through them, and only a touchmove can stop the
 // scroll once the swipe is under way.
-import { Mount } from "@effect/ui"
+import { Mount } from "effect/ui"
 import { Effect, Queue, Stream } from "effect"
 
 /** Below Tailwind's md (860px): a phone. */

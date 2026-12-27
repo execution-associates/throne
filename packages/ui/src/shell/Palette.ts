@@ -1,5 +1,5 @@
-import { Component, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand } from "@effect/ui/html"
+import { Component, UiSchema } from "effect/ui"
+import { Html, HtmlCommand } from "effect/ui/html"
 import { Icon } from "../icons.ts"
 import { Schema } from "effect"
 import { Mark, type MarkKind } from "../ui.ts"
@@ -289,7 +289,7 @@ export const Palette = Html.component({
             dialog
               .close(
                 h.button.class(
-                  "palette-esc flex-none cursor-pointer rounded-control border border-faint px-2 font-mono text-11 text-muted hover:text-strong max-md:hidden",
+                  "palette-esc flex-none cursor-pointer rounded-control border border-faint px-2 font-label text-11 text-muted hover:text-strong max-md:hidden",
                 ),
               )
               .attr("aria-label", "Close")
@@ -341,7 +341,7 @@ export const Palette = Html.component({
                         .id(h.id(`r${index}`))
                         .class(
                           "palette-item grid min-w-0 cursor-pointer grid-row-bare items-center gap-x-3 px-4 py-2",
-                          on && "palette-item-on bg-accent-tint",
+                          on && "palette-item-on",
                         )
                         .attr("role", "option")
                         .attr("aria-selected", on ? "true" : "false")
@@ -356,7 +356,7 @@ export const Palette = Html.component({
                             .children(Highlighted(h, item.label, model.query)),
                           h.span
                             .class(
-                              "palette-meta max-w-trunc justify-self-end truncate-1 font-mono text-11 text-muted",
+                              "palette-meta max-w-trunc justify-self-end truncate-1 font-label text-11 text-muted",
                             )
                             .children(item.meta ?? ""),
                           item.hint !== "" &&

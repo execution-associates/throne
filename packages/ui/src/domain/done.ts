@@ -30,7 +30,9 @@ export const doneItems = (world: Doneish): ReadonlyArray<DoneItem> => {
     ...world.asks.filter((ask) => !world.closedAsks.some((one) => one.id === ask.id)),
   ].filter(doneAsk)
   return [
-    ...world.parked.map((parked): DoneItem => ({ kind: "agent", parked, ms: parked.parkedMs })),
+    ...world.parked
+      .filter((parked) => parked.deletedMs === undefined)
+      .map((parked): DoneItem => ({ kind: "agent", parked, ms: parked.parkedMs })),
     ...asks.map((ask): DoneItem => ({ kind: "ask", ask, ms: closedMs(ask) })),
   ].toSorted((a, b) => b.ms - a.ms)
 }

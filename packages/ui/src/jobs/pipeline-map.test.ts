@@ -214,6 +214,93 @@ describe("a pipeline's map", () => {
     expect(spot.at.get("script:sweep")!.y).toBeGreaterThan(Math.max(...paths))
   })
 
+  test("a script in a list says what starts it, and a service has its dot", () => {
+    const starts = {
+      paper: [{ kind: "schedule" as const, config: { every_seconds: 300 } }],
+      alerts: [{ kind: "webhook" as const, config: {} }],
+      texts: [
+        {
+          kind: "schedule" as const,
+          config: { cron: "*/10 8-21 * * *", time_zone: "America/Los_Angeles" },
+        },
+      ],
+      hand: [],
+    }
+    const names = Object.keys(starts) as Array<keyof typeof starts>
+    const view = drawn(
+      shown(
+        [
+          ...names.flatMap((name) => [
+            part(`started:${name}`, { starts: starts[name] }),
+            part(`script:${name}`, { on: true }),
+          ]),
+          part("schedule:often", { name: "every 900000ms", config: { every_seconds: 900 } }),
+          part("script:often", { on: true }),
+          part("schedule:sweep", { name: "every 120000ms", config: { every_seconds: 120 } }),
+          part("script:sweep", { on: true }),
+        ],
+        [
+          ...names.flatMap((name) => [
+            line(`started:${name}`, `script:${name}`),
+            line(`script:${name}`, "merge:messages"),
+          ]),
+          line("schedule:often", "script:often"),
+          line("script:often", "merge:messages"),
+          line("schedule:sweep", "script:sweep"),
+        ],
+      ),
+      { now },
+    )
+    const rows = at(view, "from:merge:messages").rows
+    expect(rows.filter((row) => row.starts).map((row) => [row.title, row.starts])).toEqual([
+      ["paper", { by: "clock", words: "Every 5 minutes" }],
+      ["alerts", { by: "trigger", words: "Webhook" }],
+      ["texts", { by: "clock", words: "Every 10 minutes, 08:00 to 21:59, America/Los_Angeles" }],
+      ["hand", { by: "trigger", words: "By hand" }],
+      ["often", { by: "clock", words: "Every 15 minutes" }],
+    ])
+    expect(rows.filter((row) => row.starts === null)).toHaveLength(4)
+    expect(at(view, "script:sweep").word).toBe("Every 2 minutes")
+  })
+
+  test("what starts a script is said whole, with its zone, and as it is now beside another revision", () => {
+    const listed = (starts: PipelinePart[], from: string[], revision = 1): PipelineShown =>
+      shown(
+        [...starts, part("script:poll", { on: true })],
+        [...from.map((id) => line(id, "script:poll")), line("script:poll", "merge:messages")],
+        revision,
+      )
+    const startsOf = (view: ReturnType<typeof drawn>) =>
+      at(view, "from:merge:messages").rows.find((row) => row.title === "poll")!.starts
+    const often = part("schedule:poll", { name: "every 300000ms", config: { every_seconds: 300 } })
+    const ended = part("event:poll", { name: "run_ended" })
+    const own = part("started:poll")
+
+    const both = { by: "clock", words: "Every 5 minutes; When a run ends" }
+    expect(startsOf(drawn(listed([often, ended], [often.id, ended.id]), { now }))).toEqual(both)
+    expect(startsOf(drawn(listed([ended, often], [ended.id, often.id]), { now }))).toEqual({
+      by: "clock",
+      words: "When a run ends; Every 5 minutes",
+    })
+    const daily = part("schedule:poll", {
+      name: "*/10 8-21 * * *",
+      config: { cron: "*/10 8-21 * * *", time_zone: "UTC" },
+    })
+    expect(startsOf(drawn(listed([daily], [daily.id]), { now }))!.words).toBe(
+      "Every 10 minutes, 08:00 to 21:59, UTC",
+    )
+    // Another revision does not tell what starts the script itself: that is not "by hand".
+    const before = listed([own], [own.id])
+    expect(startsOf(drawn(before, { now }))!.words).toBe("By its own schedule or trigger")
+    const next = listed([often], [often.id], 2)
+    expect(startsOf(drawn(next, { now, against: before }))).toEqual({
+      by: "clock",
+      words: "Every 5 minutes",
+    })
+    // One that is gone keeps what started it.
+    expect(startsOf(drawn(shown([], [], 3), { now, against: next }))!.words).toBe("Every 5 minutes")
+  })
+
   test("no wire runs through a box, across or down", () => {
     const extra = shown(
       [part("script:asks"), part("script:keep")],

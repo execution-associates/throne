@@ -2,7 +2,8 @@
 // paragraphs apart, lists marked and indented, code on a fill (a block with
 // a copy button), real links that open beside throne. The look is app.css's
 // `.prose`; this file parses and picks the elements.
-import { type Html, Markdown, MarkdownParser } from "@effect/ui/html"
+import { Result } from "effect"
+import { type Html, Markdown, MarkdownParser } from "effect/ui/html"
 import { Icon } from "../icons.ts"
 import { Figure, isSvgSource, tableChartSvg } from "./figures.ts"
 import { htmlAsMarkdown } from "./proseHtml.ts"
@@ -176,28 +177,26 @@ export const parseLenient = (text: string): Markdown.Document => {
   const parked: Array<string> = []
   let source = outsideFences(text, (line) => settleLinks(noIslands(taskBoxes(line)), parked))
   for (let tries = 0; tries < 24; tries++) {
-    try {
-      const document = MarkdownParser.parseMarkdown(source)
+    const read = MarkdownParser.parseMarkdown(source)
+    if (Result.isSuccess(read)) {
+      const document = read.success
       return parked.length === 0 ? document : (unpark(document, parked) as Markdown.Document)
-    } catch (error) {
-      const line = (error as { line?: number }).line
-      if (typeof line !== "number") break
-      const lines = source.split("\n")
-      const at = line - 1
-      const was = lines[at]
-      if (was === undefined) break
-      let now = literalLine(was, /</)
-      if (now === was) {
-        // A parked link made literal shows its own URL, never the placeholder.
-        now = literalLine(was, /\[/).replace(/\(#throne-link-(\d+)\)/g, (all, index: string) => {
-          const url = parked[Number(index)]
-          return url === undefined ? all : `\\(${literal(url)}\\)`
-        })
-      }
-      if (now === was) break
-      lines[at] = now
-      source = lines.join("\n")
     }
+    const lines = source.split("\n")
+    const at = read.failure.line - 1
+    const was = lines[at]
+    if (was === undefined) break
+    let now = literalLine(was, /</)
+    if (now === was) {
+      // A parked link made literal shows its own URL, never the placeholder.
+      now = literalLine(was, /\[/).replace(/\(#throne-link-(\d+)\)/g, (all, index: string) => {
+        const url = parked[Number(index)]
+        return url === undefined ? all : `\\(${literal(url)}\\)`
+      })
+    }
+    if (now === was) break
+    lines[at] = now
+    source = lines.join("\n")
   }
   return plain(text)
 }

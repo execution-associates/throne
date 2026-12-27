@@ -6,7 +6,7 @@ import { botAccess } from "../src/bot-tools.ts"
 import { decideItem } from "../src/decisions/rules.ts"
 import { badGraph } from "../src/jobs/graph.ts"
 import { itemOf, lineId, Pipelines } from "../src/jobs/pipeline.ts"
-import { type Graph, pipeline, type PipelineParts } from "../src/jobs/sdk/jobs.ts"
+import { type Graph, pipeline, type PipelineParts } from "../src/jobs/sdk/runtime.ts"
 import { JobError, JobStore } from "../src/jobs/store.ts"
 import { EventLog } from "../src/log/log.ts"
 import { PushDelivery } from "../src/push/deliver.ts"
@@ -207,10 +207,15 @@ describe("a pipeline", () => {
   test("a start that was cut off is made again as the same run", async () => {
     await make(straight)
     let stopped = true
-    starting = () => (stopped ? new Promise(() => {}) : Promise.resolve())
+    const asked = Promise.withResolvers<void>()
+    starting = () => {
+      if (!stopped) return Promise.resolve()
+      asked.resolve()
+      return new Promise(() => {})
+    }
     await pipelines.emit(await collect(), "one", "x")
     void pipelines.tick()
-    await Bun.sleep(50)
+    await asked.promise
     const { run } = (await db.get<{ run: string }>("SELECT run FROM push_deliveries"))!
     // Another throne finds it claimed, with no run of that name.
     stopped = false

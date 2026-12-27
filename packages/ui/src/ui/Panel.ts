@@ -3,8 +3,8 @@
 // padding on every side (16px; 24px from 1200px). `flush` bodies (a list, a
 // table) run edge to edge and their rows bring their own padding. Panels
 // stack 16px apart in a PanelStack. The panel is a container named `panel`.
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { cx } from "./cx.ts"
 
 export interface PanelOptions<M> {
@@ -44,6 +44,7 @@ export const Panel = <M>(
     .class(
       options.hook ?? "setup-section",
       "@container/panel min-w-0 rounded-surface border border-line bg-plate shadow-lift",
+      options.flush === true && "clip-rows",
     )
     .attr("data-panel", "")
     .attr(

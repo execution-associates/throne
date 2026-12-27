@@ -1,5 +1,5 @@
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { JobForm, JobFormEvents, type JobRow } from "../bot/JobForm.ts"
@@ -146,7 +146,7 @@ describe("JobsFace", () => {
         .emitted(JobsFaceEvents.Noticed({ text: "Deleted job morning." }))
         .expect(table)
         .toBeAbsent()
-        .expect(Locator.text("No jobs yet"))
+        .expect(Locator.text("No jobs yet", { exact: false }))
         .toExist()
     }),
   )

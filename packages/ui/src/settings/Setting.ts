@@ -4,8 +4,8 @@
 // is too big for that is a row that leads to its own page; what is one choice
 // has its control on the row.
 import { Icon } from "../icons.ts"
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { href, type SettingsSection, settingsRoute } from "../routes.ts"
 import { Intro, Panel, type PanelOptions } from "../ui/Panel.ts"
@@ -147,7 +147,7 @@ export const SettingControl = <M>(
 export const SettingList = <M>(h: Html.H<M>, ...rows: View.Children<M, never>) =>
   h.div
     .class(
-      "setting-list flex min-w-0 flex-col divide-y divide-line rounded-surface border border-line bg-plate shadow-lift",
+      "setting-list clip-rows flex min-w-0 flex-col divide-y divide-line rounded-surface border border-line bg-plate shadow-lift",
     )
     .children(rows)
 

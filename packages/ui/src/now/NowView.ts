@@ -1,6 +1,6 @@
-import { Mount, type View } from "@effect/ui"
+import { Mount, type View } from "effect/ui"
 import { keyLabel } from "../domain/shortcuts.ts"
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import type { Terminal } from "@throne/protocol"
 import {
   attention,
@@ -62,7 +62,7 @@ const ListPanel = (
 ) => {
   const actions = (options.actions ?? []).filter((one) => one !== false)
   return h.section
-    .class("list list-panel", panelClass)
+    .class("list list-panel clip-rows", panelClass)
     .attr("aria-label", options.label)
     .children(
       h.div
@@ -104,7 +104,7 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
     title: [
       h.span.class("line-title font-medium text-strong").children(title),
       h.span
-        .class("line-project ml-3 font-mono text-11 text-accent max-md:hidden")
+        .class("line-project ml-3 font-label text-11 text-accent max-md:hidden")
         .children(beside),
     ],
     secondTone: "muted",
@@ -118,7 +118,7 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
               h.span.class("line-text truncate-1 flex-1").children(second),
               h.span
                 .class(
-                  "line-time row-time hidden flex-none font-mono text-11 max-md:inline pointer-coarse:inline",
+                  "line-time row-time hidden flex-none font-label text-11 max-md:inline pointer-coarse:inline",
                 )
                 .children(time),
             ),
@@ -168,7 +168,7 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
         h.span.class("line-text truncate-1 flex-1").children(text),
         h.span
           .class(
-            "line-time row-time hidden flex-none font-mono text-11 max-md:inline pointer-coarse:inline",
+            "line-time row-time hidden flex-none font-label text-11 max-md:inline pointer-coarse:inline",
           )
           .children(time),
       )
@@ -183,7 +183,7 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
       title: [
         h.span.class("line-title font-medium text-ink").children(parked.title),
         h.span
-          .class("line-project ml-3 font-mono text-11 text-accent max-md:hidden")
+          .class("line-project ml-3 font-label text-11 text-accent max-md:hidden")
           .children(projectOfParked(parked)),
       ],
       secondTone: "muted",
@@ -227,14 +227,17 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
     mark: Mark(h, "quiet"),
     title: [
       h.span.class("line-title font-medium text-ink").children(ask.question),
-      h.span.class("line-project ml-3 font-mono text-11 text-accent max-md:hidden").children(asker),
+      h.span
+        .class("line-project ml-3 font-label text-11 text-accent max-md:hidden")
+        .children(asker),
     ],
     secondTone: "muted",
     second: second(closedWords(ask)),
     meta: [h.span.class("line-time max-md:hidden pointer-coarse:hidden").children(time)],
-    actions: [back],
+    actions: [back, MoreButton(h, `More for ${ask.question}`, menuAt(`ask:${ask.id}`), "row-more")],
     inset: "page",
     wide: true,
+    context: menuAt(`ask:${ask.id}`),
   })
 }
 
@@ -450,7 +453,7 @@ const MeLine = (h: Html.H<AppMessage>, model: AppModel, task: TaskView) => {
         .children(task.title),
       h.span.class("plan-me-area truncate-1 text-12 text-muted").children(area?.name ?? ""),
       h.span
-        .class("text-right font-mono text-11", task.overdue ? "text-bad" : "text-muted")
+        .class("text-right font-label text-11", task.overdue ? "text-bad" : "text-muted")
         .children(late > 0 ? `${late}d over` : task.due ? dayLabel(task.due, today) : ""),
       h.span.class("plan-me-note truncate-1 text-12 text-muted").children(note ?? ""),
     )
@@ -552,7 +555,7 @@ const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
     rhythmsToday.length > 0 && RhythmsToday(h, rhythmsToday),
     h.section
       .key("slipping")
-      .class("list list-panel now-slipping", panelClass)
+      .class("list list-panel now-slipping clip-rows", panelClass)
       .attr("aria-label", "Slipping")
       .children(
         h.div

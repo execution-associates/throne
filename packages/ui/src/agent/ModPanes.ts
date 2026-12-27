@@ -6,7 +6,7 @@
 // shown but not pressable: only the terminal can press a mod's Button.
 // What a mod draws at the prompt (a companion, a meter) stands above the Chat's
 // composer the same way (`PromptSlots`), without a card.
-import { Mount } from "@effect/ui"
+import { Mount } from "effect/ui"
 import { Effect, Queue, Schema, Stream } from "effect"
 import type { SessionCommand } from "../model.ts"
 

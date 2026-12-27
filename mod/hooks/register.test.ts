@@ -884,6 +884,21 @@ describe("a call auto mode blocked", () => {
     expect(submitted.slice(1).map((e) => e.context)).toEqual([undefined, undefined])
   })
 
+  test("a prompt naming a machine or a bot carries what the link is, once", async ($, on) => {
+    world(on, AGENT)
+    const submitted: any[] = []
+    on("prompt.submit", async (_$: any, e: any) => {
+      submitted.push(e)
+      return { text: e.text, context: e.context }
+    })
+    await start($)
+    await $.prompt.submit({ text: "build it on [minime](throne://machine/minime)" })
+    await $.prompt.submit({ text: "read [the docs](https://a.test)" })
+    expect(submitted[0].context.length).toBe(1)
+    expect(submitted[0].context[0]).toContain("throne://machine/<name>")
+    expect(submitted[1].context).toBe(undefined)
+  })
+
   test("a session outside throne's terminals, or with no throne, files nothing", async ($, on) => {
     const w = world(on)
     await start($)

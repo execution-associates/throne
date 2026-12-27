@@ -10,6 +10,7 @@ import { type TapReader, tapEnv } from "./tap-client.ts"
 import type { Db } from "@throne/chat-server/pg"
 import { basename, isAbsolute } from "node:path"
 import {
+  archivableAgent,
   attention,
   botParentKey,
   botOwnerOf,
@@ -92,15 +93,28 @@ import { settleMs, withVerdicts, type ChannelCheck, type ChannelWatch } from "./
 import { type BotFolder, localFolder, remoteFolder } from "./folder.ts"
 import { botLabel, type Bots } from "./bots.ts"
 import { readChanges } from "./changes.ts"
+import type { DevServers } from "./dev-servers.ts"
 import {
   branchName,
   CheckoutError,
   branchStatus,
   checkoutName,
+  checkoutPosition,
   createCheckout,
+  restoreCheckout,
   updateBranch,
   removeCheckout,
 } from "./checkouts.ts"
+import {
+  linkIn,
+  linkNames,
+  linkWorktree,
+  unlinkWorktree,
+  type Worktree,
+  worktreesLabel,
+  worktreesOf,
+  worktreesText,
+} from "./worktrees.ts"
 import { codexName, codexProvider } from "./llm/codex.ts"
 import { FallbackError, FallbackState, writeFallbacks } from "./llm/fallbacks.ts"
 import { listedProviders, subscriptionProvider } from "./llm/gateway.ts"
@@ -127,6 +141,7 @@ import {
   keptArgs,
   mcpOffLabel,
   withArchiveNote,
+  headLabel,
 } from "./parked.ts"
 import { channelArgs, channelsFromLabels, confirmDevChannels } from "./dev-channels.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
@@ -216,6 +231,8 @@ export interface ApiDeps {
   readonly replies?: ReplyInbox
   /** Agents' asks: a closed or archived agent's open ones leave the Inbox. None in tests that need none. */
   readonly asks?: Pick<AgentAsks, "withdrawTerminal">
+  /** Stops what an archived or deleted agent leaves serving. None in tests that need none. */
+  readonly devServers?: Pick<DevServers, "of" | "settled">
 }
 
 const S = Schema
@@ -1115,6 +1132,19 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     return found[0]?.path ?? project
   }
 
+  /**
+   * Read before an agent's terminal ends; the answer then stops what it left
+   * serving, in the background: a sandbox can take half a minute to stop.
+   */
+  const devServersOf = async (found: Terminal): Promise<() => void> => {
+    const stop = await deps.devServers?.of(found).catch(() => undefined)
+    return () => {
+      void stop?.().catch((error: unknown) =>
+        console.warn(`dev servers of ${found.address} not stopped:`, error),
+      )
+    }
+  }
+
   const close = async (found: Terminal, force = false) => {
     // The fleet can lag a shell that just exited: herdr-core has already
     // removed it, and a kill finds no terminal. That is the close done.
@@ -1131,7 +1161,17 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     // all); otherwise it stays and the answer says what it still holds.
     const path = found.labels["throne.checkout"]
     const repo = found.labels["throne.repo"]
-    if (!path || !repo) return { ok: true }
+    const worktrees = []
+    for (const one of worktreesOf(found.labels)) {
+      const gone = await removeCheckout(one, undefined, force).catch((error: unknown) => ({
+        removed: false,
+        reason: error instanceof Error ? error.message : "could not check the checkout",
+      }))
+      if (gone.removed) await unlinkWorktree(one).catch(() => undefined)
+      worktrees.push({ path: one.path, ...gone })
+    }
+    const others = worktrees.length > 0 ? { worktrees } : {}
+    if (!path || !repo) return { ok: true, ...others }
     const checkout = await removeCheckout(
       { path, repo, branch: found.labels["throne.branch"] ?? null },
       undefined,
@@ -1140,7 +1180,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       removed: false,
       reason: error instanceof Error ? error.message : "could not check the checkout",
     }))
-    return { ok: true, checkout: { path, ...checkout } }
+    return { ok: true, checkout: { path, ...checkout }, ...others }
   }
 
   /** A bot's folder, on whichever machine it runs: there through herdr-core. */
@@ -1587,6 +1627,27 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
               "Start it in a new folder ~/scratch/<cwd> on its machine, not a repository; with no cwd the folder is named from its title or prompt.",
           }),
         ),
+        repos: optional(
+          S.Array(
+            S.Struct({
+              project: S.String.annotate({
+                description: "A project's name from list_projects, or an absolute path.",
+              }),
+              base: optional(
+                S.String.annotate({
+                  description:
+                    "What its worktree starts from; the project's own default when absent.",
+                }),
+              ),
+              updateBase: optional(
+                S.Boolean.annotate({ description: "As updateBase, for this repository." }),
+              ),
+            }),
+          ).annotate({
+            description:
+              "For work across several repositories: a worktree of its own in each, on a branch of one name, which the prompt's end tells it of. With project it works there, and these are the others. Without, it works in a new scratch folder (named by cwd, else from its title or prompt) that links to each. This machine only.",
+          }),
+        ),
         gatewayServers: optional(
           S.Array(S.String).annotate({
             description:
@@ -1729,7 +1790,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         }
         // With no folder given, the parent's own; a worktree of its repository when asked for one.
         const own =
-          !given.project && !given.cwd && given.scratch !== true && given.type !== "scratch"
+          !given.project &&
+          !given.cwd &&
+          given.scratch !== true &&
+          given.type !== "scratch" &&
+          !given.repos?.length
         if (source && own && !source.cwd) throw new ActionError("fork: its parent has no folder")
         const sourceFolder =
           source && own
@@ -1993,11 +2058,19 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         // so the forked history stays cached.
         // Always a first turn for a fork, prompt or not: until one, Claude Code has
         // written no session of the fork's own, and a resume would find the parent's.
-        const told = source
-          ? [forkNote(source, handedPrompt !== ""), handedPrompt].filter(Boolean).join("\n\n")
-          : handedPrompt
-        const argvFor = async (overlay: string | undefined): Promise<ReadonlyArray<string>> =>
-          omp
+        // Where its worktrees are, for an agent of several repositories: known just before the launch.
+        let placesNote = ""
+        const toldNow = () =>
+          [
+            source ? forkNote(source, handedPrompt !== "" || placesNote !== "") : "",
+            handedPrompt,
+            placesNote,
+          ]
+            .filter(Boolean)
+            .join("\n\n")
+        const argvFor = async (overlay: string | undefined): Promise<ReadonlyArray<string>> => {
+          const told = toldNow()
+          return omp
             ? ompArgv({
                 prompt: told,
                 skillDirs: handed.skillDirs,
@@ -2013,6 +2086,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             : told === ""
               ? [...claude, ...extra]
               : [...claude, ...extra, told]
+        }
         /**
          * A bot's folder holds the bot's own MCP servers (its chat, its tokens).
          * A fork there is an agent, not the bot: they are off for it, so no
@@ -2067,7 +2141,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
                   sdkId,
                   {
                     cwd,
-                    prompt: told,
+                    prompt: toldNow(),
                     ...(args.model ? { model: args.model } : {}),
                     ...(args.effort ? { effort: args.effort } : {}),
                   },
@@ -2095,7 +2169,54 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           return address
         }
 
-        if (args.scratch) {
+        const repos = args.repos ?? []
+        if (repos.length > 0) {
+          if (repos.length > 8) throw new ActionError("repos: at most 8")
+          if (machine !== null) throw new ActionError("a worktree is made on this machine only")
+        }
+        // Its folder is a repository, and the rest are beside it.
+        const inRepository = args.project !== undefined || isAbsolute(args.cwd ?? "")
+        // A branch of the agent's own name, under each project's own prefix.
+        const worktreesFor = async (
+          name: string,
+          folder: string | null,
+          besides?: string,
+        ): Promise<Array<Worktree>> => {
+          const paths = await Promise.all(
+            repos.map(({ project }) => (isAbsolute(project) ? project : projectPath(project))),
+          )
+          if (new Set([besides, ...paths]).size !== paths.length + 1)
+            throw new ActionError("repos: each repository once")
+          const names = linkNames(paths)
+          const made: Array<Worktree> = []
+          try {
+            for (const [at, repo] of paths.entries()) {
+              const saved = await agentDefaults.forProject(repo)
+              const prefix = (saved.prefix ?? "").replace(/\/+$/, "")
+              const branch = prefix ? `${prefix}/${name}` : name
+              const base = repos[at]!.base?.trim() || saved.base
+              if (repos[at]!.updateBase === true) await updateBranch(repo, base)
+              const one = await createCheckout("worktree", repo, branch, undefined, undefined, base)
+              made.push({
+                repo: one.repo,
+                path: one.path,
+                branch: one.branch,
+                link: folder === null ? null : linkIn(folder, names[at]!),
+              })
+              await linkWorktree(made.at(-1)!)
+            }
+          } catch (error) {
+            // Half of what was asked for is no start: what was made for it goes again.
+            for (const one of made) {
+              await removeCheckout(one).catch(() => undefined)
+              await unlinkWorktree(one).catch(() => undefined)
+            }
+            throw error instanceof CheckoutError ? new ActionError(error.message) : error
+          }
+          return made
+        }
+
+        if (args.scratch || (repos.length > 0 && !inRepository)) {
           const name = (args.cwd ?? args.project ?? "").trim() || scratchName(title || prompt)
           if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
             throw new ActionError("a scratch folder is named with letters, digits and ._-")
@@ -2118,8 +2239,18 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           }
           labels["throne.project"] = "scratch"
           labels["throne.scratch"] = folder
+          const worktrees = repos.length > 0 ? await worktreesFor(name, folder) : []
+          if (worktrees.length > 0) {
+            placesNote = worktreesText(worktrees)
+            labels[worktreesLabel] = JSON.stringify(worktrees)
+          }
           const address = await launch(folder)
-          return { address, ...linkToNew(address), checkout: folder }
+          return {
+            address,
+            ...linkToNew(address),
+            checkout: folder,
+            ...(worktrees.length > 0 ? { worktrees: worktrees.map((one) => one.path) } : {}),
+          }
         }
 
         const project = (args.project ?? args.cwd ?? "").trim()
@@ -2159,8 +2290,25 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             labels["throne.checkout"] = checkout.path
             if (checkout.branch) labels["throne.branch"] = checkout.branch
           }
+          let worktrees: Array<Worktree> = []
+          if (repos.length > 0) {
+            const plain =
+              prefix && name.startsWith(`${prefix}/`) ? name.slice(prefix.length + 1) : name
+            worktrees = await worktreesFor(plain, null, cwd).catch(async (error: unknown) => {
+              if (checkout.kind === "worktree")
+                await removeCheckout(checkout).catch(() => undefined)
+              throw error
+            })
+            placesNote = worktreesText(worktrees)
+            labels[worktreesLabel] = JSON.stringify(worktrees)
+          }
           const address = await launch(checkout.path)
-          return { address, ...linkToNew(address), checkout: checkout.path }
+          return {
+            address,
+            ...linkToNew(address),
+            checkout: checkout.path,
+            ...(worktrees.length > 0 ? { worktrees: worktrees.map((one) => one.path) } : {}),
+          }
         } catch (error) {
           if (error instanceof CheckoutError) throw new ActionError(error.message)
           throw error
@@ -2300,13 +2448,17 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "get_agent_defaults",
       description:
-        "What the new-agent dialog starts on: the kind (git, scratch or terminal), the last project, the default machine from Settings › Agents (a machine override applies to one launch), no model profile, whether Settings names new agents from their prompt (autoTitle), and each project's own defaults (the base its worktrees start from, the prefix of its branches), keyed by repository path. create_agent uses a project's base and prefix when it is not given them.",
+        "What the new-agent dialog starts on: the kind (git, scratch or terminal), the last project, the default machine from Settings › Agents (a machine override applies to one launch), no model profile, whether Settings names new agents from their prompt (autoTitle) and who may read it for its settings (readWithDecision, readWithEndpoint), and each project's own defaults (the base its worktrees start from, the prefix of its branches), keyed by repository path. create_agent uses a project's base and prefix when it is not given them.",
       method: "GET",
       path: "agents/defaults",
       // With Settings' auto-titling, which the dialog's switch starts at.
       run: async () => ({
         ...(await agentDefaults.read()),
-        autoTitle: (await naming.settings()).agents,
+        ...(({ agents, readWithDecision, readWithEndpoint }) => ({
+          autoTitle: agents,
+          readWithDecision: readWithDecision !== false,
+          readWithEndpoint: readWithEndpoint !== false,
+        }))(await naming.settings()),
       }),
     }),
     action({
@@ -2604,7 +2756,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "delete_agent",
       description:
-        "Delete an agent for good: its terminal ends, it does not go to Done and throne cannot resume it. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds, unless folder is delete. To keep it resumable, use archive_agent instead.",
+        "Delete an agent: its terminal ends and it does not go to Done. Only its old link, or an ask it filed, still resumes it, when throne found its conversation. Its worktree is removed only when it holds no uncommitted change and no commit the main line lacks; otherwise it stays and the answer says what it still holds, unless folder is delete. To keep it in Done, use archive_agent instead.",
       method: "POST",
       path: "terminals/close",
       input: S.Struct({
@@ -2620,7 +2772,39 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       aliases: { terminal: "agent", pane_id: "agent", ...agentAliases },
       run: async ({ agent, machine, folder }) => {
         const found = find(agent, machine)
+        // Read before it ends. Without its session a resume would continue whatever ran last there.
+        // What cannot be kept does not hold up the delete.
+        const read = async () => {
+          const session = await deps.terminals.transcripts.session(found.address)
+          if (!session) return undefined
+          const path = found.labels["throne.checkout"]
+          const at = path ? await checkoutPosition(path) : undefined
+          const worktrees = await Promise.all(
+            worktreesOf(found.labels).map(async (one) => {
+              const stands = await checkoutPosition(one.path)
+              return {
+                ...one,
+                ...(stands ? { head: stands.head, branch: stands.branch ?? one.branch } : {}),
+              }
+            }),
+          )
+          const labels = {
+            ...found.labels,
+            ...(worktrees.length > 0 ? { [worktreesLabel]: JSON.stringify(worktrees) } : {}),
+            ...(at ? { [headLabel]: at.head } : {}),
+            ...(at?.branch ? { "throne.branch": at.branch } : {}),
+          }
+          return { session, labels, granted: capture(found.address) }
+        }
+        const kept = await read().catch(() => undefined)
+        const stopServers = await devServersOf(found)
         const closed = await close(found, folder === "delete")
+        stopServers()
+        // Only once it has ended and its folder is settled, so no resume meets the delete halfway.
+        if (kept)
+          await deps.parked
+            .park({ ...found, labels: kept.labels }, kept.session, kept.granted, true)
+            .catch(() => undefined)
         await forgetGrants(gateway, found.address)
         await projects.release(found.address)
         await forgetOwner(found.name ?? found.address.replaceAll("/", "~"), ownerIdentity(found))
@@ -2800,7 +2984,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "archive_agent",
       description:
-        "Archive an agent, as throne's Archive does: its terminal ends, it goes to the top of Done in throne's sidebar, and its conversation stays in its folder to be resumed from there (resume_archived). This is what marking an agent done, or telling it it is done, means. An agent archiving itself passes its own $HC_TERMINAL_ID as agent and self: true.",
+        "Archive an agent, as throne's Archive does: its terminal ends, it goes to the top of Done in throne's sidebar, and its conversation stays in its folder to be resumed from there (resume_archived). The dev servers it left go too: servers started from its terminal, the transient user services (systemd-run) and isb sandboxes on its own worktree or scratch folder (sandboxes are stopped, not deleted), and the tailscale serve routes to them. This is what marking an agent done, or telling it it is done, means. An agent archiving itself passes its own $HC_TERMINAL_ID as agent and self: true.",
       method: "POST",
       path: "terminals/park",
       input: S.Struct({
@@ -2837,10 +3021,16 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         const session = await deps.terminals.transcripts
           .session(found.address)
           .catch(() => undefined)
+        // Without its session, one throne did not start could only `--continue` whatever ran last there.
+        if (!session && archivableAgent(found) && found.labels["throne.kind"] === undefined) {
+          throw new ActionError("its conversation was not found, so it could not be resumed", 409)
+        }
         const parked = await deps.parked.park(found, session, capture(found.address))
-        if (!parked) throw new ActionError("only an agent throne started can be archived")
+        if (!parked) throw new ActionError("only an agent can be archived")
         try {
+          const stopServers = await devServersOf(found)
           await call("terminal.kill", { terminal: found.address })
+          stopServers()
           await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
           await deps.asks?.withdrawTerminal(found.address)
           await projects.release(found.address)
@@ -2942,19 +3132,24 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "list_archived",
       description:
-        "The archived agents (Done in throne's sidebar), newest first, in short: id, title, what each did last, and when it was archived. It answers the newest 50 and the `total`; `q` keeps those with its words in their title or summary, and `limit` asks for more. `full` answers every record whole.",
+        "The archived agents (Done in throne's sidebar), newest first, in short: id, title, what each did last, and when it was archived. It answers the newest 50 and the `total`; `q` keeps those with its words in their title or summary, and `limit` asks for more. `full` answers every record whole; with `deleted`, the deleted agents too, which Done does not show (each says so).",
       method: "GET",
       path: "parked",
       input: S.Struct({
         q: optional(S.String),
         limit: optional(S.Union([S.Number, S.String])),
         full: optional(S.Union([S.Boolean, S.String])),
+        deleted: optional(S.Union([S.Boolean, S.String])),
       }),
       toolArgs: { full: false },
-      run: async ({ q, limit, full }) => {
-        const found = (await deps.parked.list()).filter((one) =>
-          answers(q, one.title, one.summary ?? null),
-        )
+      run: async ({ q, limit, full, deleted }) => {
+        const all =
+          deleted === true || deleted === "true"
+            ? [...(await deps.parked.list()), ...(await deps.parked.deleted())].toSorted(
+                (a, b) => b.parkedMs - a.parkedMs,
+              )
+            : await deps.parked.list()
+        const found = all.filter((one) => answers(q, one.title, one.summary ?? null))
         if (full === undefined || full === true || full === "true") return { parked: found }
         const most = Math.max(1, Number(limit) || 50)
         return { total: found.length, parked: found.slice(0, most).map(shortArchived) }
@@ -2968,6 +3163,13 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       path: "parked/:id/resume",
       input: S.Struct({ id: S.String, message: optional(S.String) }),
       run: async ({ id, message }) => {
+        // Just archived, its dev servers may still be stopping: not what it starts again.
+        // Waited for while it is still in Done, so a throne that restarts meanwhile keeps it.
+        const waiting = [...(await deps.parked.list()), ...(await deps.parked.deleted())].find(
+          (one) => one.id === Number(id),
+        )
+        if (waiting && waiting.machine === null && waiting.cwd)
+          await deps.devServers?.settled(waiting.cwd)
         const taken = await deps.parked.take(Number(id), message?.trim() || undefined)
         if (!taken) throw new ActionError("not found", 404)
         try {
@@ -2982,6 +3184,18 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             taken.parked.parkedMs,
           )
           const machine = taken.parked.machine
+          // Its worktree may have been removed with it, or since.
+          const path = labels["throne.checkout"]
+          const repo = labels["throne.repo"]
+          const head = labels[headLabel]
+          delete labels[headLabel]
+          if (machine === null && path && repo)
+            await restoreCheckout({ path, repo, branch: labels["throne.branch"] ?? null, head })
+          if (machine === null)
+            for (const one of worktreesOf(labels)) {
+              await restoreCheckout(one)
+              await linkWorktree(one).catch(() => undefined)
+            }
           const handed = await handAgent(
             machine,
             labels["throne.harness"],

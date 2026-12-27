@@ -1,4 +1,4 @@
-import { isSessionCommand } from "./agent/Chat.ts"
+import { chatInput, isSessionCommand } from "./agent/Chat.ts"
 import {
   comboOf,
   holdShortcuts,
@@ -8,13 +8,13 @@ import {
   withShortcut,
   type ShortcutId,
 } from "./domain/shortcuts.ts"
-import { Command, Component, Mount, Router, Subscription } from "@effect/ui"
+import { Command, Component, Mount, Router, Subscription } from "effect/ui"
 import { addFiles, AnswerPastes, dropFile, resolveFiles } from "./now/answerFiles.ts"
 import { ChatFont, chatSpec, chatVars, ownFace, TerminalFont, terminalSpec } from "./domain/text.ts"
 import { PaintChrome, screenId } from "./shell/chrome.ts"
 import { pageMotion } from "./shell/navigation.ts"
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
-import type { View } from "@effect/ui"
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
+import type { View } from "effect/ui"
 import {
   askGroupId,
   groupArrived,
@@ -75,6 +75,7 @@ import {
   SavePin,
   LoadChanges,
   LoadMachines,
+  LoadMentionModels,
   LoadModels,
   LoadParked,
   LoadProjects,
@@ -132,7 +133,7 @@ import {
   CopyText,
 } from "./commands.ts"
 import { remembered } from "./storage.ts"
-import { PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
+import { FIELD_GRAIN, FIELD_SURFACE, PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
 import {
   agentById,
   botPin,
@@ -153,6 +154,7 @@ import {
   parkable,
   forkable,
   archivable,
+  restartable,
   permissionOf,
   projectOf,
   questionOf,
@@ -198,6 +200,7 @@ import {
   askerOf,
   closedMs,
   openAsks,
+  undoable,
   withAsk,
   withClosedAsk,
   withOpenAsks,
@@ -213,6 +216,10 @@ import {
   themeAgentTitle,
   themeKey,
   exportTheme,
+  FIELD,
+  FIELD_SOAK,
+  FIELD_WASH,
+  fieldDim,
   fixContrast,
   paletteFrom,
   parseTheme,
@@ -230,6 +237,7 @@ import {
   themeAgentOf,
   defaultAppearance,
   draftOf,
+  mentionsOf,
   draftFilesOf,
   type Held,
   prefsOf,
@@ -254,6 +262,15 @@ import {
   revealSteps,
   textLength,
 } from "./domain/sdk.ts"
+import {
+  insertMention,
+  mentionAt,
+  modelSource,
+  throneMentions,
+  toDraft,
+  toSent,
+} from "./domain/mentions.ts"
+import { RevealMention } from "./ui/Mentions.ts"
 import { chatOfRecords, shouldQueueChat, withNewer } from "./domain/transcript.ts"
 import { sessionSettingCommand } from "./domain/session.ts"
 import { turnsOf } from "./domain/turns.ts"
@@ -369,6 +386,7 @@ import { arrivalOf, freshAsks, Toasts, toastFor } from "./shell/toasts.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
 import { EdgeBack } from "./ui/EdgeBack.ts"
 import { Modal } from "./ui/Modal.ts"
+import { Field } from "./spindrift/Field.ts"
 import { MovingBackdrop } from "./ui/MovingBackdrop.ts"
 import { Loading } from "./ui/Loading.ts"
 import { Button, buttonClass, ButtonLink } from "./ui/Button.ts"
@@ -446,6 +464,22 @@ const hitLogged = (model: AppModel, id: string, on: boolean, day?: string): AppM
   }
 }
 
+/** What resumes the agent that asked: its archived or deleted record, or its finished terminal. */
+const resumeOfAsk = (world: World, ask: Ask): Parked | Terminal | undefined => {
+  if (ask.agent === undefined) return undefined
+  const id = ask.agent.address.replaceAll("/", "~")
+  if (agentById(world, id)) return undefined
+  const ended = endedById(world, id)
+  // Addresses are reused: one started after the question did not ask it.
+  if (ended?.labels["throne.kind"] === "agent" && ended.createdMs <= Date.parse(ask.created_at))
+    return ended
+  // Its session decides when known; it also finds one that was resumed since, in another terminal.
+  const session = ask.agent.session
+  return session === undefined
+    ? parkedByAgentId(world.parked, id)
+    : world.parked.find((one) => one.session === session)
+}
+
 const archivedOnScreen = (model: AppModel): Parked | undefined => {
   const place = placeOf(model.route)
   const world = model.world
@@ -466,15 +500,7 @@ export const readsEvery = "15 seconds"
 /** What the texture images are drawn for: a change in any of it draws them again. */
 const textureKey = (model: AppModel): string => {
   const theme = activeTheme(model)
-  return JSON.stringify([
-    theme.id,
-    theme.scheme,
-    theme.ansi.blue,
-    theme.ansi.magenta,
-    theme.ansi.yellow,
-    theme.ui.panelBg,
-    prefsOf(model, theme).texture,
-  ])
+  return JSON.stringify([theme.id, theme.scheme, prefsOf(model, theme).texture])
 }
 
 /** The command that draws the texture for the model, when what is on screen is not already it. */
@@ -486,9 +512,6 @@ const retexture = (model: AppModel) => {
   if (k === 0) return null
   return RenderTexture.make({
     key,
-    a: theme.ansi.blue,
-    b: theme.ansi.magenta,
-    c: theme.ansi.yellow,
     light: theme.scheme === "light",
     k,
   })
@@ -514,6 +537,13 @@ const chatCommand = (
   return transcript && !shouldQueueChat(terminal, transcript.records)
     ? SendToTerminal.make({ ...args, after: transcript.cursor })
     : QueueToTerminal.make(args)
+}
+
+/** A sent message as this terminal's draft again, its tokens the names the person picked. */
+const draftAgain = (model: AppModel, terminal: Terminal | undefined, key: string, text: string) => {
+  const omp = terminal !== undefined && isOmpAgent(terminal)
+  const known = model.mentionModels[modelSource(omp, machineOf(terminal?.address ?? ""))] ?? []
+  return toDraft(text, omp, known, mentionsOf(model, key))
 }
 
 /** The bot whose session is on screen: its Chat tab. */
@@ -1044,7 +1074,7 @@ const menuItemsOf = (
               { id: "rename", label: "Rename…", danger: false },
               // A new agent that goes on from its conversation so far, nested under it.
               ...(forkable(terminal) ? [{ id: "fork", label: "Fork", danger: false }] : []),
-              ...(archivable(terminal) && forkable(terminal)
+              ...(restartable(terminal)
                 ? [{ id: "restart", label: "Restart", danger: false }]
                 : []),
               ...(parkable(terminal)
@@ -1074,6 +1104,26 @@ const menuItemsOf = (
             { id: "close", label: `Close ${titleOf(child)}`, danger: true, apart: true },
           ]
         : [],
+    }
+  }
+  // A settled ask under Done: the way to who asked, back to life when it has ended.
+  if (kind === "ask") {
+    const item = doneItems(model.world).find((one) => one.kind === "ask" && one.ask.id === id)
+    if (item?.kind !== "ask") return { label: id, items: [] }
+    const ask = item.ask
+    return {
+      label: ask.question,
+      items: [
+        {
+          id: "open",
+          label: ask.agent === undefined ? "Open chat" : "Open agent",
+          danger: false,
+        },
+        ...(resumeOfAsk(model.world, ask) === undefined
+          ? []
+          : [{ id: "resume", label: "Resume agent", danger: false }]),
+        ...(undoable(ask, model.now) ? [{ id: "undo", label: "Undo", danger: false }] : []),
+      ],
     }
   }
   if (kind === "parked") {
@@ -1200,6 +1250,9 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   pins: [],
   pinRev: 0,
   drafts: {},
+  draftMentions: {},
+  mention: null,
+  mentionModels: {},
   draftTransfers: {},
   draftFiles: {},
   agentView: {},
@@ -1228,6 +1281,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
     kind: "git",
     preset: "",
     n: 0,
+    asked: 0,
     opened: now,
     problem: null,
     busy: false,
@@ -1263,7 +1317,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   customThemes: [],
   themesDir: "~/.config/throne/themes",
   themeProblems: [],
-  fx: { key: "", glow: "", grain: "" },
+  fx: { key: "", grain: "" },
   themeCard: "execution-associates",
   editingTheme: null,
   themeEditorTab: "interface",
@@ -1808,11 +1862,29 @@ export const App = Html.component({
         ? saved.run(FocusLanding.make({ key: id, pane: null, composer: true }))
         : saved
     }
+    /** The @ word at the caret as a chat is typed in; the first one of a kind of session reads its models. */
+    const typedMention = (next: AppModel, key: string, draft: string, caret: number | null) => {
+      const id = key.replace(/^chat:/, "")
+      const terminal = chatTerminal(world, id)
+      const at = caret === null ? undefined : mentionAt(draft, caret)
+      if (!at || !terminal)
+        return next.mention === null ? $.set(next) : $.set({ ...next, mention: null })
+      const was = next.mention?.key === key && next.mention.start === at.start ? next.mention : null
+      if (was?.query === at.query) return $.set(next)
+      const set = $.set({
+        ...next,
+        tip: null,
+        mention: { key, ...at, index: 0, closed: was?.closed ?? false },
+      })
+      const source = modelSource(isOmpAgent(terminal), machineOf(terminal.address))
+      // Read at each new @, so a model or a machine just added is there; what was read shows meanwhile.
+      return was ? set : set.run(LoadMentionModels.make({ source })).run(LoadMachines.make())
+    }
     const keepView = (id: string, view: "chat" | "terminal") => {
       if (chatOnly(model) || model.draftTransfers[id] === "pending") return $.set(model)
       if (model.chatSending[id]) return saveView(model, id, view)
       const terminal = agentById(world, id)
-      const original = draftOf(model, `chat:${id}`)
+      const original = toSent(draftOf(model, `chat:${id}`), mentionsOf(model, `chat:${id}`))
       if (
         !terminal ||
         !terminal.live ||
@@ -1998,7 +2070,7 @@ export const App = Html.component({
     const reopenAsk = (base: AppModel, askId: string) =>
       $.set({ ...base, notice: null, lastDrop: null }).run(ReopenAskNow.make({ id: askId }))
 
-    /** Opens the creator, or, open already, switches its kind as ⌘O and ⌘⇧O do. */
+    /** Opens the creator, or, open already, asks it for a kind as ⌘⇧O and ⌘⇧P do. */
     const openCreator = (
       base: AppModel,
       kind: "git" | "scratch" | "terminal" | "last",
@@ -2010,7 +2082,13 @@ export const App = Html.component({
           return $.set(base)
         return $.set({
           ...base,
-          creator: { ...base.creator, kind: chosen, last: kind === "last", problem: null },
+          creator: {
+            ...base.creator,
+            kind: chosen,
+            last: kind === "last",
+            problem: null,
+            asked: base.creator.asked + 1,
+          },
         })
       }
       return $.set({
@@ -2024,6 +2102,7 @@ export const App = Html.component({
           kind: path !== "" && kind !== "terminal" ? "git" : chosen,
           preset: path,
           n: base.creator.n + 1,
+          asked: 0,
           opened: now,
           problem: null,
           busy: false,
@@ -2714,6 +2793,18 @@ export const App = Html.component({
               renaming: { id: `child:${id}`, draft: renameDraft(child) },
             })
           return $.set({ ...model, menu: null })
+        }
+        if (kind === "ask") {
+          const item = doneItems(world).find((one) => one.kind === "ask" && one.ask.id === id)
+          const closed = { ...model, menu: null }
+          if (item?.kind !== "ask") return $.set(closed)
+          if (message.id === "undo") return reopenAsk(closed, id)
+          if (message.id !== "resume") return $.set(closed).run(go(doneAskRoute(item.ask)))
+          const from = resumeOfAsk(world, item.ask)
+          if (from === undefined) return $.set(closed)
+          return "id" in from
+            ? $.set(closed).run(ResumeParked.make({ id: from.id, title: from.title, message: "" }))
+            : $.set(closed).run(ResumeAgent.make({ address: from.address, title: titleOf(from) }))
         }
         if (kind === "parked") {
           const parked = world.parked.find((one) => String(one.id) === id)
@@ -3824,9 +3915,10 @@ export const App = Html.component({
           ),
         )
         const next = { ...model, held }
-        return message.kept === null
-          ? $.set(next)
-          : $.set(notice(next, `Worktree kept: ${message.kept}`))
+        // Its record, which its old link and its asks resume it by.
+        return $.set(
+          message.kept === null ? next : notice(next, `Worktree kept: ${message.kept}`),
+        ).run(LoadParked.make())
       }
       case "ParkedTerminal": {
         const live = new Set(world.terminals.filter((one) => one.live).map((one) => one.address))
@@ -3874,8 +3966,6 @@ export const App = Html.component({
         return openCreator(model, "last", message.path)
       case "OpenedCreator":
         return openCreator(model, message.kind, message.path)
-      case "ChoseCreatorKind":
-        return $.set({ ...model, creator: { ...model.creator, kind: message.kind, problem: null } })
       case "ChangedCreatorPicks":
         return $.set({
           ...model,
@@ -3936,6 +4026,7 @@ export const App = Html.component({
             base: message.base === "" ? null : message.base,
             updateBase: message.updateBase,
             scratch: message.kind === "scratch",
+            repos: message.repos,
             harness: message.harness,
             model: message.model,
             effort: message.effort,
@@ -4144,7 +4235,7 @@ export const App = Html.component({
       case "ExchangedDraft": {
         const { id, terminal, action, original, text, cursor, status } = message
         const key = `chat:${id}`
-        const current = draftOf(model, key)
+        const current = toSent(draftOf(model, key), mentionsOf(model, key))
         const { [id]: _, ...draftTransfers } = model.draftTransfers
         const done = { ...model, draftTransfers }
         const conflict = () =>
@@ -4189,9 +4280,12 @@ export const App = Html.component({
         if (status !== "ok" || (text && current && text !== current)) return $.set(conflict())
         if (!text) return $.set(done)
         // Copy first. Only release the terminal's copy if it still matches exactly.
-        return $.set({ ...model, drafts: { ...model.drafts, [key]: text } }).run(
-          ExchangeDraft.make({ id, terminal, action: "clear", original: text, cursor }),
-        )
+        const again = draftAgain(model, agentById(world, id), key, text)
+        return $.set({
+          ...model,
+          drafts: { ...model.drafts, [key]: again.draft },
+          draftMentions: { ...model.draftMentions, [key]: again.mentions },
+        }).run(ExchangeDraft.make({ id, terminal, action: "clear", original: text, cursor }))
       }
       case "SavedAgentView": {
         const { [message.id]: _, ...rest } = model.agentViewSaving
@@ -4235,7 +4329,7 @@ export const App = Html.component({
         const files = model.chatFiles[message.id] ?? []
         if (files.some((one) => one.state === "sending")) return model
         const typed = draftOf(model, key)
-        const words = typed.trim()
+        const words = toSent(typed, mentionsOf(model, key)).trim()
         const paths = files.flatMap((one) => (one.state === "landed" && one.path ? [one.path] : []))
         // A file with no words gets some: Claude Code takes a paste that is one
         // image's path alone as an [Image #1] and drops the Enter that follows,
@@ -4247,6 +4341,7 @@ export const App = Html.component({
           ...model,
           drafts: { ...model.drafts, [key]: "" },
           chatFiles: { ...model.chatFiles, [message.id]: [] },
+          mention: null,
         }
         if (message.id.startsWith("parked:")) {
           const parked = world.parked.find((one) => parkedAddress(one.id) === message.id)
@@ -4311,8 +4406,13 @@ export const App = Html.component({
         // Back in the box, before whatever is being written there now.
         const key = `chat:${message.id}`
         const draft = draftOf(model, key)
-        const value = draft.trim() === "" ? message.text : `${message.text}\n\n${draft}`
-        return $.set({ ...model, drafts: { ...model.drafts, [key]: value } })
+        const again = draftAgain(model, chatTerminal(world, message.id), key, message.text)
+        const value = draft.trim() === "" ? again.draft : `${again.draft}\n\n${draft}`
+        return $.set({
+          ...model,
+          drafts: { ...model.drafts, [key]: value },
+          draftMentions: { ...model.draftMentions, [key]: again.mentions },
+        })
       }
       case "AcceptedChat": {
         const { [message.id]: _, ...chatSending } = model.chatSending
@@ -4720,8 +4820,60 @@ export const App = Html.component({
           ? run
           : run.run(FocusLanding.make({ key: message.id, pane: message.address }))
       }
-      case "UpdatedDraft":
-        return $.set({ ...model, drafts: { ...model.drafts, [message.key]: message.value } })
+      case "UpdatedDraft": {
+        const next = { ...model, drafts: { ...model.drafts, [message.key]: message.value } }
+        return message.caret === undefined
+          ? $.set(next)
+          : typedMention(next, message.key, message.value, message.caret)
+      }
+      case "MovedCaret":
+        return typedMention(model, message.key, draftOf(model, message.key), message.caret)
+      case "LoadedMentionModels":
+        return $.set({
+          ...model,
+          mentionModels: { ...model.mentionModels, [message.source]: message.models },
+        })
+      case "HighlightedMention":
+        return model.mention
+          ? $.set({ ...model, mention: { ...model.mention, index: message.index } }).run(
+              RevealMention.make(),
+            )
+          : model
+      case "ClosedMentions":
+        return model.mention
+          ? $.set({ ...model, mention: { ...model.mention, closed: true } })
+          : model
+      case "PickedMention": {
+        const key = `chat:${message.id}`
+        const at = model.mention
+        if (!at || at.key !== key) return model
+        const made = insertMention(draftOf(model, key), at, message.mention, mentionsOf(model, key))
+        return $.set({
+          ...model,
+          mention: null,
+          tip: null,
+          drafts: { ...model.drafts, [key]: made.draft },
+          draftMentions: { ...model.draftMentions, [key]: made.mentions },
+        })
+          .run(HtmlCommand.focus(chatInput(message.id), () => Component.noop))
+          .run(
+            HtmlCommand.select(chatInput(message.id), () => Component.noop, { start: made.caret }),
+          )
+      }
+      case "ErasedMention": {
+        const key = `chat:${message.id}`
+        const draft = draftOf(model, key)
+        return $.set({
+          ...model,
+          mention: null,
+          drafts: {
+            ...model.drafts,
+            [key]: draft.slice(0, message.start) + draft.slice(message.end),
+          },
+        }).run(
+          HtmlCommand.select(chatInput(message.id), () => Component.noop, { start: message.start }),
+        )
+      }
       case "PastedAnswerFile": {
         const { key, event } = message
         const files = draftFilesOf(model, key)
@@ -5067,10 +5219,15 @@ export const App = Html.component({
           ...model,
           appearance: { ...model.appearance, motion: model.appearance.motion === false },
         })
-      case "ToggledGlass":
+      case "ToggledBackdropPointer":
         return restyle({
           ...model,
-          appearance: { ...model.appearance, glass: model.appearance.glass === false },
+          appearance: { ...model.appearance, pointer: model.appearance.pointer !== true },
+        })
+      case "ToggledExaMark":
+        return restyle({
+          ...model,
+          appearance: { ...model.appearance, exaMark: model.appearance.exaMark === false },
         })
       case "ToggledCodexUsage": {
         const { codexUsage: was, ...rest } = model.appearance
@@ -5255,7 +5412,7 @@ export const App = Html.component({
           const { wallpapersFrom: _was, ...rest } = theme
           const from = builtInThemes.find((one) => one.id === message.from)
           return message.from === "none" || !from
-            ? { ...rest, wallpapers: [], backdrop: "none" }
+            ? { ...rest, wallpapers: [], backdrop: FIELD }
             : {
                 ...rest,
                 wallpapersFrom: message.from,
@@ -5346,7 +5503,8 @@ export const App = Html.component({
           ...paletteFrom(from.scheme, from.ui.accent),
           fonts: { ...throneThemeFonts },
           texture: "subtle",
-          backdrop: "none",
+          // What its file reads back as (parseTheme): the backdrop is not kept in it.
+          backdrop: FIELD,
           dim: 0.7,
           wallpapers: [],
           builtIn: false,
@@ -5480,13 +5638,13 @@ export const App = Html.component({
       case "TexturesDrawn": {
         // Older images are let go; a draw that was overtaken is dropped.
         if (message.key !== textureKey(model)) {
-          for (const url of [message.glow, message.grain]) if (url) URL.revokeObjectURL(url)
+          if (message.grain) URL.revokeObjectURL(message.grain)
           return model
         }
-        for (const url of [model.fx.glow, model.fx.grain]) if (url) URL.revokeObjectURL(url)
+        if (model.fx.grain) URL.revokeObjectURL(model.fx.grain)
         return $.set({
           ...model,
-          fx: { key: message.key, glow: message.glow, grain: message.grain },
+          fx: { key: message.key, grain: message.grain },
         })
       }
       // A card's click puts that theme in use for its scheme. A mode fixed to the
@@ -6119,9 +6277,11 @@ export const App = Html.component({
       prefs.backdrop === "none"
         ? undefined
         : theme.wallpapers.find((one) => one.id === prefs.backdrop)
-    // The backdrop across the whole window: plates see-through, the scrim raised as text needs.
-    const whole = wallpaper !== undefined && model.appearance.whole !== false
-    const dim = whole ? wholeDim(theme, prefs.dim) : prefs.dim
+    // Beside a conversation in Claude there is no field.
+    const field = prefs.backdrop === FIELD && !inClaude()
+    // The backdrop across the whole window: work areas see-through, the scrim raised as text needs.
+    const whole = (wallpaper !== undefined || field) && model.appearance.whole !== false
+    const dim = field ? fieldDim(theme, prefs.dim) : whole ? wholeDim(theme, prefs.dim) : prefs.dim
     const scrim = `color-mix(in srgb, ${theme.ui.panelBg} ${Math.round(dim * 100)}%, transparent)`
     const opened = model.notice?.open
     const openTerminal = opened
@@ -6137,8 +6297,8 @@ export const App = Html.component({
       .attr("data-theme", theme.id)
       .attr("data-scheme", theme.scheme)
       .attr("data-fx", prefs.texture === "off" || model.fx.grain === "" ? undefined : prefs.texture)
-      .attr("data-backdrop", wallpaper ? (whole ? "whole" : "on") : undefined)
-      .attr("data-glass", model.appearance.glass === false || inClaude() ? undefined : "")
+      .attr("data-backdrop", wallpaper || field ? (whole ? "whole" : "on") : undefined)
+      .attr("data-field", field && whole ? "" : undefined)
       .style({
         ...themeVars(theme),
         // Inside Claude the chat keeps the person's sizes, in Claude's face.
@@ -6146,10 +6306,11 @@ export const App = Html.component({
           inClaude() ? ownFace(model.appearance.text) : model.appearance.text,
           theme.fonts.sans,
         ),
-        colorScheme: theme.scheme,
+        colorScheme: theme.scheme === "light" ? "only light" : theme.scheme,
         "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
-        "--fx-glow": model.fx.glow ? `url("${model.fx.glow}")` : "none",
-        "--plate-a": `${Math.round((whole ? (prefs.surface ?? SURFACE) : PLATE) * 100)}%`,
+        "--plate-a": `${Math.round((whole ? (prefs.surface ?? (field ? FIELD_SURFACE[theme.scheme] : SURFACE)) : PLATE) * 100)}%`,
+        "--wash-a": `${FIELD_WASH * 100}%`,
+        "--soak-a": `${FIELD_SOAK * 100}%`,
         "--fx-k": String(STRENGTH[prefs.texture] * (theme.scheme === "light" ? 0.6 : 1)),
         backgroundImage: wallpaper
           ? `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")`
@@ -6161,6 +6322,12 @@ export const App = Html.component({
           // Beside a conversation in Claude the picture stays still.
           !inClaude() &&
           MovingBackdrop(h, wallpaper.video, scrim),
+        field &&
+          Field(h, scrim, {
+            fps: model.appearance.motion === false ? 0 : 12,
+            grain: FIELD_GRAIN[prefs.texture],
+            pointer: model.appearance.pointer === true,
+          }),
         // The page root and the browser's bar in this theme (the iOS status bar's strip).
         h.span
           .class("hidden")
@@ -6269,6 +6436,8 @@ export const App = Html.component({
               preset: model.creator.preset,
               lastKind: model.creator.last,
               projects: world.projects,
+              things: throneMentions(world, ""),
+              asked: model.creator.asked,
               projectsLoaded: world.projectsLoaded !== false,
               machines: [
                 {
@@ -6290,7 +6459,6 @@ export const App = Html.component({
               made: model.creator.made,
             },
             onEmit: {
-              ChoseKind: ({ kind }) => AppMessage.ChoseCreatorKind({ kind }),
               Changed: ({ change }) => AppMessage.ChangedCreatorPicks({ change }),
               Closed: () => AppMessage.ClosedCreator(),
               Created: (created) => AppMessage.CreatedAgent(created),
@@ -6437,7 +6605,7 @@ export const App = Html.component({
                     h.p
                       .class("confirm-text mt-2 text-13 wrap-anywhere")
                       .children(
-                        "It ends for good, and its folder ",
+                        "It ends and does not go to Done, and its folder ",
                         h.span
                           .class("mono font-mono text-12")
                           .children(confirming.labels["throne.checkout"] ?? confirming.cwd ?? ""),

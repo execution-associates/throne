@@ -65,6 +65,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   read_mcp_event: "open",
   // Asking a decision model is a bot's as an agent's; which there are to ask is the person's.
   decide: "open",
+  read_prompt: "admin",
   get_decision_models: "open",
   set_decision_models: "admin",
   change_decision_models: "admin",
@@ -95,6 +96,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   check_gateway_client_metadata: "admin",
   set_gateway_settings: "admin",
   list_gateway_servers: "admin",
+  detect_gateway_auth: "admin",
   set_gateway_server: "admin",
   remove_gateway_server: "admin",
   connect_gateway_server: "admin",

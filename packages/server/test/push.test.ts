@@ -705,15 +705,28 @@ test("one slow target holds up no other", async () => {
     () => now,
   )
   const { secret, source } = await make({ to: { duet: "Claude" } })
-  await call("create_push", { name: "B", from: { source: "Deploys" }, to: { bot: "ops" } })
+  const quick = await call<Made>("create_push", {
+    name: "B",
+    from: { source: "Deploys" },
+    to: { bot: "ops" },
+  })
   await post(source.id, secret, "one")
   now += burstMs + 1
   const first = delivery.tick()
-  await Bun.sleep(50)
+  // The slow one is not over until the end: what reaches the other has passed it.
+  const route = quick.source.routes.find((one) => one.id !== source.routes[0]!.id)!.id
+  const reached = async (count: number) => {
+    for (let i = 0; i < 1000; i++) {
+      if ((await states(route)).filter((one) => one === "delivered").length === count) return
+      await Bun.sleep(10)
+    }
+    throw new Error(`the other target never took ${count}`)
+  }
+  await reached(1)
   await post(source.id, secret, "two")
   now += burstMs + 1
   const second = delivery.tick()
-  await Bun.sleep(100)
+  await reached(2)
   expect(sent).toHaveLength(2)
   slow.resolve()
   await Promise.all([first, second])
@@ -1046,8 +1059,9 @@ test("a slow model on one route holds up no other route", async () => {
   for (let i = 0; i < 20; i++) await post(a.source.id, a.secret, `s${i}`)
   await post(b.source.id, b.secret, "q")
   const first = delivery.tick()
-  await Bun.sleep(100)
-  expect(await store.deliveries(b.source.routes[0]!.id)).toMatchObject([{ state: "waiting" }])
+  const quick = async () => (await store.deliveries(b.source.routes[0]!.id)).map((one) => one.state)
+  for (let i = 0; i < 1000 && (await quick())[0] !== "waiting"; i++) await Bun.sleep(10)
+  expect(await quick()).toEqual(["waiting"])
   slow.reject(new Error("too slow"))
   await first
 })

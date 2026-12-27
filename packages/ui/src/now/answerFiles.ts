@@ -2,7 +2,7 @@
 // pasted or dropped image reads "[Image 1]" in the field while it goes to the
 // asker's machine (/api/paste-file), and the answer that is sent names its
 // path there in place of the shorthand.
-import { Mount } from "@effect/ui"
+import { Mount } from "effect/ui"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { pastedFile, uploadPaste } from "../terminal/clipboard.ts"
 

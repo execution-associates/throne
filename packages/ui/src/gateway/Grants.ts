@@ -1,7 +1,7 @@
 // Access: who gets which gateway servers, tools and skills. Every agent follows
 // "agents" and every bot follows "bots" until it is given access of its own.
-import { Command, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { GatewayView, GatewayPrincipal } from "@throne/protocol"
 import { Effect, Schema as S } from "effect"
 import { Button } from "../ui/Button.ts"
@@ -491,7 +491,7 @@ export const GrantEditor = Html.component({
                                     : `${grant.tools.length} of ${Math.max(o.tools, grant.tools.length)} tools`,
                                 ariaLabel: `Choose tools for ${o.id}`,
                               })
-                                .attr("aria-expanded", String(m.open === o.id))
+                                .attr("aria-expanded", m.open === o.id ? "true" : "false")
                                 .disabled(saving)
                                 .on("click", M.OpenedTools({ id: o.id }))
                             : h.span

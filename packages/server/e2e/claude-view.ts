@@ -192,6 +192,10 @@ export async function run(s: System) {
   // Where Claude draws no panel, the agent is told how to show it all the same.
   for (const words of [open.description as string, opened.content[0]!.text])
     assert.ok(words.includes('tools: ["open_throne", "throne_app"]'))
+  // In a Claude project that comes first, and ends with a step only the person can do.
+  for (const words of [open.description as string, opened.content[0]!.text])
+    assert.match(words, /In a Claude project.*list_project_artifacts.*Custom view.*Pin artifact/)
+  assert.match(hello.instructions, /open_throne.*In a Claude project.*Custom view/)
   // Nor does a ticket reach what is not the page's to ask for.
   for (const path of ["/mcp", "/gw/x", "/api/../mcp", "/api/secrets/values"]) {
     const answer = await call("throne_app", {
@@ -349,6 +353,29 @@ export async function run(s: System) {
     )
     await view.waitForSelector("textarea[data-chat-draft]")
 
+    // An ask from a claude.ai session that gave its link: the card's title opens it there.
+    const session = "https://claude.ai/code/session_01Reef"
+    const reef = await call("ask_user", {
+      question: "Chart the reef?",
+      quiet: true,
+      session_url: session,
+    })
+    await go("/now")
+    await view.waitForSelector(`.card a.card-title-link[target="_blank"][href="${session}"]`)
+    await call("withdraw_ask", { ask_id: JSON.parse(reef.content[0]!.text).ask_id })
+    // What the person pinned has a head of its own on the Agents page, here as on throne's own.
+    await s.tool("pin_agent", { terminal: made.address, pinned: true })
+    await go("/agents")
+    const pinnedRow = '.view-list [aria-label="Pinned"]:has(.group-head) li.row a[title]'
+    await view.waitForSelector(pinnedRow)
+    const own = await s.browser.newPage()
+    await own.goto(`${s.base}/agents`)
+    await own.waitForSelector(pinnedRow)
+    await own.close()
+    await s.tool("pin_agent", { terminal: made.address, pinned: false })
+    await go(`/agent/${made.address}`)
+    await view.waitForSelector("textarea[data-chat-draft]")
+
     // A page the agent opened, which no frame here can show: its still picture, drawn where it
     // can do nothing, at an address of its own.
     let reached = 0
@@ -447,7 +474,7 @@ new Image().src = "http://127.0.0.1:${outside.port}/pixel"</script>`,
       assert.equal(await follow(raw), 403)
       assert.equal(await follow(new URL(link).pathname), 200)
       const inside = await s.until(
-        async () => elsewhere.frames().find((one) => one.url().includes("/api/pages/")),
+        async () => elsewhere.frames().find((one) => one.url().includes("/page-files/")),
         "the page in throne",
       )
       await inside.waitForFunction(() => document.body?.innerText.includes("High tide"))

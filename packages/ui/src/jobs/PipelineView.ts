@@ -2,17 +2,18 @@
 // map is the graph items follow, as throne answers it, so it is never edited
 // here: only held, released or watched. A run of a pipeline
 // draws the same map with the way that one item took.
-import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { ago, elapsed, when } from "../domain/time.ts"
 import { href, jobRoute, runRoute } from "../routes.ts"
 import { Tag } from "../ui/Badge.ts"
-import { Button } from "../ui/Button.ts"
+import { Button, type ButtonKind } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Segmented } from "../ui/Segmented.ts"
+import { Tip } from "../ui/Tip.ts"
 import {
   getPipeline,
   holdPipeline,
@@ -24,7 +25,7 @@ import {
   watchPipeline,
 } from "./client.ts"
 import { Problem } from "./parts.ts"
-import { clockWords, drawn, isEnd, kindOfPart, standing, titleOf } from "./pipeline-map.ts"
+import { drawn, isEnd, kindOfPart, standing, startWords, titleOf } from "./pipeline-map.ts"
 
 const picked = "pipeline-pick"
 /** The element the map is drawn in; `on("pipeline-pick")` hears each press on a box. */
@@ -52,6 +53,12 @@ const PipelineMap = Mount.make(
             Schema.Struct({
               id: Schema.String,
               title: Schema.String,
+              starts: Schema.NullOr(
+                Schema.Struct({
+                  by: Schema.Literals(["clock", "trigger"]),
+                  words: Schema.String,
+                }),
+              ),
               detail: Schema.String,
               tone: Tone,
               dim: Schema.Boolean,
@@ -107,6 +114,8 @@ export const PipelineMessage = UiSchema.TaggedEnum({
   PickedRevision: { revision: Schema.String },
   ClickedHold: { on: Schema.Boolean, line: Schema.NullOr(Schema.String) },
   ClickedWatch: { on: Schema.Boolean },
+  OpenedTip: { id: Schema.String },
+  ClosedTip: { id: Schema.String },
 })
 type PipelineMessage = typeof PipelineMessage.Type
 const M = PipelineMessage
@@ -154,6 +163,14 @@ const Watch = Command.make(
   ({ name, on }) => Effect.promise(async () => answer(await watchPipeline(name, on))),
 )
 const reachWords: Record<string, string> = { host: "", database: "database ", program: "runs " }
+/** What pressing each of the pipeline's buttons does, by its label. */
+const does = {
+  Hold: "New items are still collected, and wait where they are until you press Release. Nothing is lost.",
+  Release: "Every waiting item goes on, once each, oldest first.",
+  "Watch only":
+    "Every step still runs, and scripts and pipelines inside it can still send, but this pipeline itself sends nothing to Duet, a bot, a project or a webhook. What is already waiting to be sent, digest items included, is dropped and never sent.",
+  "Send for real": "Sends from now on. What passed during watch only is not sent.",
+}
 /** A database by its file's name: its folder says little and takes the room. */
 const reached = (kind: string, name: string) =>
   `${reachWords[kind] ?? ""}${kind === "database" ? name.split("/").at(-1) : name}`
@@ -175,6 +192,8 @@ export const PipelineView = Html.component({
     part: Schema.NullOr(Schema.String),
     end: Schema.NullOr(Schema.String),
     busy: Schema.Boolean,
+    /** Which button's tooltip shows. */
+    tip: Schema.NullOr(Schema.String),
   }),
   message: PipelineMessage,
   restore: false,
@@ -188,6 +207,7 @@ export const PipelineView = Html.component({
       part: null,
       end: null,
       busy: false,
+      tip: null,
     }).run(Load.make({ name: $.props.name, revision: $.props.revision }))
     return $.props.path === null ? start.run(LoadRevisions.make({ name: $.props.name })) : start
   },
@@ -211,6 +231,8 @@ export const PipelineView = Html.component({
       $.evolve({ busy: true }).run(Hold.make({ name: $.props.name, on, line })),
     ClickedWatch: ($, { on }) =>
       $.evolve({ busy: true }).run(Watch.make({ name: $.props.name, on })),
+    OpenedTip: ($, { id }) => $.evolve({ tip: id }),
+    ClosedTip: ($, { id }) => ($.model.tip === id ? $.evolve({ tip: null }) : $),
   },
   subscriptions: () => [
     Subscription.make("pipeline-view", "2 seconds", (every) =>
@@ -312,8 +334,11 @@ export const PipelineView = Html.component({
 
     const about = (part: PipelinePart) => {
       const into = lines.filter((one) => one.to === part.id && !clock(one.from))
-      const started = lines.find((one) => one.to === part.id && clock(one.from))
-      const by = started && parts.find((one) => one.id === started.from)
+      const by = lines
+        .filter((one) => one.to === part.id && clock(one.from))
+        .flatMap((line) => parts.filter((one) => one.id === line.from))
+      const starts = startWords(by)
+      const next = Math.min(...by.flatMap((one) => one.next_fire ?? []))
       const { detail } = standing(part, lines, now)
       return Panel(
         h,
@@ -337,14 +362,8 @@ export const PipelineView = Html.component({
           .class("flex flex-col gap-1")
           .children(
             fact("Now", detail),
-            by
-              ? fact(
-                  "Starts",
-                  by.next_fire
-                    ? `${clockWords(by)}, next ${when(now, by.next_fire)}`
-                    : clockWords(by),
-                )
-              : false,
+            starts !== null &&
+              fact("Starts", Number.isFinite(next) ? `${starts}, next ${when(now, next)}` : starts),
             part.reaches && part.reaches.length > 0
               ? fact("Reaches", part.reaches.map((one) => reached(one.kind, one.name)).join(", "))
               : false,
@@ -414,6 +433,26 @@ export const PipelineView = Html.component({
         ),
       )
 
+    const explained = (
+      hook: string,
+      label: keyof typeof does,
+      message: PipelineMessage,
+      kind: ButtonKind = "secondary",
+    ) =>
+      Tip(h, {
+        id: hook,
+        shown: model.tip,
+        onOpen: M.OpenedTip({ id: hook }),
+        onClose: M.ClosedTip({ id: hook }),
+        align: "end",
+        describes: true,
+        trigger: (tooltip) =>
+          tooltip
+            .trigger(Button(h, { kind, label, hook, pending: model.busy }))
+            .on("click", message),
+        content: h.span.class("max-w-menu whitespace-normal").children(does[label]),
+      })
+
     const ends = parts.filter((one) => isEnd(one))
     const held = pipeline.held_at !== null
     const waiting = lines.reduce((n, one) => n + (one.held ? (one.waiting ?? 0) : 0), 0)
@@ -439,18 +478,18 @@ export const PipelineView = Html.component({
             ),
           actions: [
             pipeline.on === true &&
-              Button(h, {
-                label: pipeline.watch ? "Send for real" : "Watch only",
-                hook: "pipeline-watch",
-                pending: model.busy,
-              }).on("click", M.ClickedWatch({ on: !(pipeline.watch ?? false) })),
+              explained(
+                "pipeline-watch",
+                pipeline.watch ? "Send for real" : "Watch only",
+                M.ClickedWatch({ on: !(pipeline.watch ?? false) }),
+              ),
             pipeline.on === true &&
-              Button(h, {
-                kind: held ? "primary" : "secondary",
-                label: held || some > 0 ? "Release" : "Hold",
-                hook: "pipeline-hold",
-                pending: model.busy,
-              }).on("click", M.ClickedHold({ on: !(held || some > 0), line: null })),
+              explained(
+                "pipeline-hold",
+                held || some > 0 ? "Release" : "Hold",
+                M.ClickedHold({ on: !(held || some > 0), line: null }),
+                held ? "primary" : "secondary",
+              ),
           ],
         },
         h.div.class("flex min-w-0 flex-wrap items-center gap-3").children(

@@ -35,7 +35,7 @@
       "name": "@throne/chat-protocol",
       "version": "0.1.0",
       "dependencies": {
-        "effect": "^4.2.1",
+        "effect": "^4.2.2",
       },
     },
     "packages/chat/server": {
@@ -45,7 +45,7 @@
         "@throne/chat-protocol": "workspace:*",
         "@throne/protocol": "workspace:*",
         "@types/pg": "8.23.1",
-        "effect": "^4.2.1",
+        "effect": "^4.2.2",
         "pg": "8.23.1",
       },
     },
@@ -70,7 +70,7 @@
     "packages/protocol": {
       "name": "@throne/protocol",
       "dependencies": {
-        "effect": "^4.2.1",
+        "effect": "^4.2.2",
       },
     },
     "packages/server": {
@@ -87,8 +87,8 @@
         "@throne/protocol": "workspace:*",
         "ajv": "8.20.0",
         "ajv-formats": "3.0.1",
-        "effect": "^4.2.1",
-        "effect-dbos": "1.1.0",
+        "effect": "^4.2.2",
+        "effect-dbos": "1.2.0",
         "ipaddr.js": "2.2.0",
         "json-canonicalize": "1.2.0",
         "quickjs-emscripten": "0.32.0",
@@ -121,8 +121,6 @@
         "@codemirror/language": "6.13.1",
         "@codemirror/state": "6.7.6",
         "@codemirror/view": "6.44.3",
-        "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0",
-        "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@f4cddd0",
         "@json-render/core": "0.24.0",
         "@lezer/highlight": "1.2.5",
         "@throne/docs": "workspace:*",
@@ -140,7 +138,7 @@
         "@xterm/addon-web-links": "0.13.0-beta.330",
         "@xterm/xterm": "6.1.0-beta.336",
         "@xyflow/react": "13.1.0",
-        "effect": "^4.2.1",
+        "effect": "^4.2.2",
         "embla-carousel": "8.6.0",
         "embla-carousel-wheel-gestures": "8.1.0",
         "lowlight": "3.3.0",
@@ -152,7 +150,7 @@
         "zod": "4.6.7",
       },
       "devDependencies": {
-        "@effect/vitest": "^4.1.7",
+        "@effect/vitest": "^4.2.2",
         "@tailwindcss/vite": "4.3.5",
         "@types/react": "19.3.4",
         "@types/react-dom": "19.3.0",
@@ -162,12 +160,6 @@
         "vitest": "^5.1.2",
       },
     },
-  },
-  "patchedDependencies": {
-    "@effect/ui-kit@https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@f4cddd0": "patches/@effect%2Fui-kit@https%3A%2F%2Fpkg.pr.new%2FEffect-TS%2Fui%2F@effect%2Fui-kit@f4cddd0.patch",
-  },
-  "overrides": {
-    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0",
   },
   "packages": {
     "@anthropic-ai/claude-agent-sdk": ["@anthropic-ai/claude-agent-sdk@0.3.332", "", { "optionalDependencies": { "@anthropic-ai/claude-agent-sdk-darwin-arm64": "0.3.332", "@anthropic-ai/claude-agent-sdk-darwin-x64": "0.3.332", "@anthropic-ai/claude-agent-sdk-linux-arm64": "0.3.332", "@anthropic-ai/claude-agent-sdk-linux-arm64-musl": "0.3.332", "@anthropic-ai/claude-agent-sdk-linux-x64": "0.3.332", "@anthropic-ai/claude-agent-sdk-linux-x64-musl": "0.3.332", "@anthropic-ai/claude-agent-sdk-win32-arm64": "0.3.332", "@anthropic-ai/claude-agent-sdk-win32-x64": "0.3.332" }, "peerDependencies": { "@anthropic-ai/sdk": ">=0.93.0", "@modelcontextprotocol/sdk": "^1.29.0", "zod": "^4.0.0" } }, "sha512-N0ejnrTLMNJYXkvhdmLEy8QSfjym2ljJCkUBCrLKesYNGgqooi8zHDHawNsi+An6zav/ImPnpi27sbRsRjfcOw=="],
@@ -232,11 +224,7 @@
 
     "@dbos-inc/dbos-sdk": ["@dbos-inc/dbos-sdk@5.3.0", "", { "dependencies": { "commander": "^12.0.0", "pg": "^8.11.3", "serialize-error": "^8.1.0", "superjson": "^1.13.3", "yaml": "^2.8.3" }, "peerDependencies": { "@dbos-inc/dbos-enterprise": "~5.3.0" }, "optionalPeers": ["@dbos-inc/dbos-enterprise"], "bin": { "dbos": "dist/src/cli/cli.js", "dbos-sdk": "dist/src/cli/cli.js" } }, "sha512-SuoJ8Rk9jU+s7KZ42nAsVsX7dHRymsb0mlnvOJxgPV8uAbaQikRYlVjkVZjSG8jKJM06TMlfDD8OtzjX0C66eg=="],
 
-    "@effect/ui": ["@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0", { "peerDependencies": { "effect": "^4.1.4" } }, "sha512-559sd/05+CaAbv1QxDUfPlcUKOaW6xD3X2zZRIuAUkXR+aUDBlZOZzrtl8YjlJDUwQSqjg5sLhk5U3+m1iC6jA=="],
-
-    "@effect/ui-kit": ["@effect/ui-kit@https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@f4cddd0", { "peerDependencies": { "@effect/ui": "^0.0.0", "effect": "^4.1.6" } }, "sha512-96vfRHVROVoC6GxZT9SYoGHM2vkQ+mdwIqJWuVCo6haVYqef9zlh+U4skCJFNgsgWhUeIuOpao56mTUSZ7jUEw=="],
-
-    "@effect/vitest": ["@effect/vitest@4.1.7", "", { "peerDependencies": { "effect": "^4.1.7", "vitest": ">=5.0.0 <6.0.0" } }, "sha512-4Rj7db3Zol7HtCkuQ2KZ26KrbIWIKAS2rpvH5s3drB1sMZh93nSaK6zXZ6EOtMtWl2CM/flz7tJ8ADaMCRHUWw=="],
+    "@effect/vitest": ["@effect/vitest@4.2.2", "", { "peerDependencies": { "effect": "^4.2.2", "vitest": ">=5.0.0 <6.0.0" } }, "sha512-AGtOutaOrjsVsRKEcx+1cn8Q+uySJNGrXS30QlHWEs0RpphJ7oWw6Z8KC0oB2frQk/Te0zwwSBBcr307nvYpzw=="],
 
     "@emnapi/runtime": ["@emnapi/runtime@1.11.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="],
 
@@ -722,9 +710,9 @@
 
     "ee-first": ["ee-first@1.1.1", "", {}, "sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow=="],
 
-    "effect": ["effect@4.2.1", "", {}, "sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw=="],
+    "effect": ["effect@4.2.2", "", {}, "sha512-iYBilUlMJY+NaRfUTB9XmljxG4Dm/q7NDTo6CP5qocYvB91+3XzcFtJnVxKHqU09HZ509TxPtQegXad6Uqnrpg=="],
 
-    "effect-dbos": ["effect-dbos@1.1.0", "", { "dependencies": { "@opentelemetry/api": "~1.9.1", "@types/pg": "^8.23.1" }, "peerDependencies": { "@dbos-inc/dbos-sdk": "5.3.0 || 5.7.0", "@electric-sql/pglite": "0.6.3", "@electric-sql/pglite-socket": "0.3.4", "effect": "^4.2.1", "pg": "^8.16.0" }, "optionalPeers": ["@electric-sql/pglite", "@electric-sql/pglite-socket", "pg"] }, "sha512-g3bsXXFbp8Vf94UHnJBbXx2LsHYG1KGAbfij0dTtmuH55V8Nisd5XGYnmuCnYh3tPsfWsfwyrY2vewB5wO4uzg=="],
+    "effect-dbos": ["effect-dbos@1.2.0", "", { "dependencies": { "@opentelemetry/api": "~1.9.1", "@types/pg": "^8.23.1" }, "peerDependencies": { "@dbos-inc/dbos-sdk": "5.3.0 || 5.7.0", "@electric-sql/pglite": "0.6.3", "@electric-sql/pglite-socket": "0.3.4", "effect": "^4.2.1", "pg": "^8.16.0" }, "optionalPeers": ["@electric-sql/pglite", "@electric-sql/pglite-socket", "pg"] }, "sha512-Z7jJKi5PknrqTmD1TsuZlfctRJufBilMqLoVDeX8/RhTXOTRMrVyN5P7Z0Md/JFQxng6JO8UbnIXhl6t1/MoDw=="],
 
     "embla-carousel": ["embla-carousel@8.6.0", "", {}, "sha512-SjWyZBHJPbqxHOzckOfo8lHisEaJWmwd23XppYFYVh10bU66/Pn5tkVkbkCMZVdbUE5eTCI2nD8OyIP4Z+uwkA=="],
 

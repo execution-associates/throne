@@ -2,7 +2,7 @@
 // list, the admin's Web Push devices, Access (the Cloudflare connection,
 // admins, session length, each bot's application) and a bot's people. Each
 // is an `/api` route and an MCP tool of the same name (`actions.ts`).
-import { keepLibraryPage, moveLibraryPage } from "./library.ts"
+import { keepLibraryPage, moveLibraryPage, rotateLibraryPage } from "./library.ts"
 import { join } from "node:path"
 import type { ClaudeTheme } from "./claude-theme.ts"
 import { textProblem } from "./text.ts"
@@ -66,8 +66,8 @@ const Appearance = S.Struct({
   whole: S.optional(S.Boolean),
   /** The backdrop moves, where it has a loop; absent is on. */
   motion: S.optional(S.Boolean),
-  /** What floats over the page (dialogs, menus, tips, notices) drawn as liquid glass; absent is on. */
-  glass: S.optional(S.Boolean),
+  /** The field backdrop bends around the pointer while it moves; absent is off. */
+  pointer: S.optional(S.Boolean),
   /** Chat and terminal text (text.ts): fonts, sizes, weights, spacing; checked in the run. */
   text: S.optional(S.Unknown),
   /**
@@ -81,6 +81,8 @@ const Appearance = S.Struct({
   keys: S.optional(S.Record(S.String, S.String)),
   /** Codex's usage windows in the footer beside Claude Code's: off when absent. */
   codexUsage: S.optional(S.Boolean),
+  /** Execution Associates' wordmark in the middle of the footer: on when absent. */
+  exaMark: S.optional(S.Boolean),
 })
 
 /** A theme of the person's own: the UI's ThemeDef, kept as the UI sent it. */
@@ -432,6 +434,7 @@ async function forgetClosed(store: Db, before: UiState, after: UiState, forget?:
     for (const id of Object.keys(pane.pages)) {
       if (left && Object.hasOwn(left, id)) continue
       revokePageToken(store, page, id)
+      work.push(rotateLibraryPage(store, page, id))
       if (left && forget) work.push(forget(page, id))
     }
   }

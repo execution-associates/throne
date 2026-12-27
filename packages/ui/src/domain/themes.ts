@@ -113,15 +113,18 @@ export const ThemeDef = Schema.Struct({
 })
 export type ThemeDef = typeof ThemeDef.Type
 
+/** The backdrop every theme can have: Spindrift's field, drawn in its own colours (spindrift/Field.ts). */
+export const FIELD = "field"
+
 /**
- * The built-ins' type: IBM Plex Sans for the interface and labels, Space
- * Grotesk for titles, JetBrains Mono for code, all loaded by throne.
+ * The built-ins' type, Spindrift's: Host Grotesk for the interface, Martian
+ * Mono for labels and small data. Code and terminals are JetBrains Mono.
  */
 const builtInFonts = {
-  sans: '"IBM Plex Sans", system-ui, sans-serif',
+  sans: '"Host Grotesk", system-ui, sans-serif',
   mono: '"JetBrains Mono", monospace',
-  label: '"IBM Plex Sans", system-ui, sans-serif',
-  display: '"Space Grotesk", "IBM Plex Sans", system-ui, sans-serif',
+  label: '"Martian Mono", "JetBrains Mono", ui-monospace, monospace',
+  display: '"Host Grotesk", system-ui, sans-serif',
 }
 
 /** The type of a theme that names none: Space Grotesk, Space Mono and JetBrains Mono. */
@@ -132,15 +135,13 @@ const throneFonts = {
   display: '"Space Grotesk", system-ui, sans-serif',
 }
 
-/** The backdrops with a loop beside their picture: `<file>.mp4`. */
-const moving = new Set(["execution-associates/01-golden-hour", "ocai/06-laguna-cliffs"])
-
+/** A picture (`<file>.webp`) with its loop beside it (`<file>.mp4`). */
 const wallpaper = (theme: string, file: string, label: string): Wallpaper => ({
   id: file,
   label,
   // Served by throne from the UI's own files, so the path is absolute: a page at /agent/x must not resolve it there.
   image: `/wallpapers/${theme}/${file}.webp`,
-  ...(moving.has(`${theme}/${file}`) ? { video: `/wallpapers/${theme}/${file}.mp4` } : {}),
+  video: `/wallpapers/${theme}/${file}.mp4`,
   thumb: thumbs[`${theme}-${file}`] ?? `/wallpapers/${theme}/${file}.webp`,
 })
 
@@ -202,12 +203,9 @@ export const executionAssociates: ThemeDef = {
     density: "regular",
   },
   texture: "subtle",
-  backdrop: "01-golden-hour",
+  backdrop: FIELD,
   dim: 0.7,
-  wallpapers: [
-    wallpaper("execution-associates", "01-golden-hour", "Golden Hour"),
-    wallpaper("execution-associates", "02-night", "Night"),
-  ],
+  wallpapers: [wallpaper("execution-associates", "01-golden-hour", "Golden Hour")],
   builtIn: true,
 }
 
@@ -273,17 +271,9 @@ export const orangeCountyAi: ThemeDef = {
     density: "regular",
   },
   texture: "subtle",
-  backdrop: "06-laguna-cliffs",
-  dim: 0.8,
-  wallpapers: [
-    wallpaper("ocai", "06-laguna-cliffs", "Laguna Cliffs"),
-    wallpaper("ocai", "01-pier", "Pier"),
-    wallpaper("ocai", "02-lifeguard-tower", "Lifeguard Tower"),
-    wallpaper("ocai", "07-pier-sunset", "Pier Sunset"),
-    wallpaper("ocai", "03-workshop", "Workshop"),
-    wallpaper("ocai", "04-community", "Community"),
-    wallpaper("ocai", "05-seal", "Seal"),
-  ],
+  backdrop: FIELD,
+  dim: 0.7,
+  wallpapers: [wallpaper("ocai", "06-laguna-cliffs", "Laguna Cliffs")],
   builtIn: true,
 }
 
@@ -384,7 +374,7 @@ export const wholeDim = (theme: ThemeDef, dim: number): number => {
       const under = mix(pixel, u.panelBg, d)
       return contrast(u.text, under) >= 4.5 && contrast(muted, under) >= 3
     })
-  for (let d = Math.round(dim * 20) / 20; d < 0.95; d += 0.05) if (reads(d)) return d
+  for (let d = dim; d < 0.95; d += 0.05) if (reads(d)) return d
   return 0.95
 }
 
@@ -424,8 +414,52 @@ export const themeVars = (theme: ThemeDef): Record<string, string> => {
     "--mono": theme.fonts.mono,
     "--label": theme.fonts.label,
     "--display": theme.fonts.display,
+    // Host Grotesk reads at a lighter weight than the other faces.
+    "--weight": theme.fonts.sans.startsWith('"Host Grotesk"') ? "450" : "500",
+    ...fieldColours(theme),
     ...shapeVars(theme),
   }
+}
+
+/**
+ * The five colours Spindrift's shaders, blooms and fills draw with, from the
+ * theme's own roles, in the order the field climbs them: paper, a tint of its
+ * cool pole, that pole, a warm one and what glows. On paper the inks are the deeper ones.
+ */
+export const fieldColours = (theme: ThemeDef): Record<string, string> => {
+  const u = theme.ui
+  const light = theme.scheme === "light"
+  const warm = light ? theme.ansi.brightRed : u.peach
+  const cool = light ? theme.ansi.brightBlue : u.blue
+  return {
+    "--fx-paper": u.panelBg,
+    "--fx-core": mix(u.panelBg, cool, light ? 0.34 : 0.28),
+    "--fx-cool": cool,
+    "--fx-warm": warm,
+    "--fx-glow": light ? mix(warm, u.panelBg, 0.6) : u.accent,
+  }
+}
+
+/** How solid the wash is under text set straight on the field: a chat, a terminal, a list (spindrift.css). */
+export const FIELD_WASH = 0.21
+/** How much of the field's ink soaks into a panel's corners (spindrift.css). */
+export const FIELD_SOAK = 0.18
+
+/**
+ * The scrim over the field: the person's dim, raised only as far as it takes for text set
+ * straight on it (a terminal's) to read at WCAG AA, body 4.5:1 and muted 3:1, through the
+ * wash and over whichever of the field's own inks is worst.
+ */
+export const fieldDim = (theme: ThemeDef, dim: number): number => {
+  const muted = legibleMuted(theme)
+  const inks = Object.values(fieldColours(theme))
+  const reads = (d: number) =>
+    inks.every((ink) => {
+      const under = mix(mix(ink, theme.ui.panelBg, d), theme.ui.panelBg, FIELD_WASH)
+      return contrast(theme.ui.text, under) >= 4.5 && contrast(muted, under) >= 3
+    })
+  for (let d = dim; d < 0.95; d += 0.02) if (reads(d)) return d
+  return 0.95
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value))
@@ -524,7 +558,7 @@ export const parseTheme = (
       ...(canonicalThemeFile(o).claude ? { claude: canonicalThemeFile(o).claude! } : {}),
       ...(canonicalThemeFile(o).shape ? { shape: canonicalThemeFile(o).shape! } : {}),
       texture: (o.texture as Texture | undefined) ?? "subtle",
-      backdrop: "none",
+      backdrop: FIELD,
       dim: 0.7,
       ...(o.wallpapersFrom === "execution-associates" || o.wallpapersFrom === "ocai"
         ? { wallpapersFrom: o.wallpapersFrom }

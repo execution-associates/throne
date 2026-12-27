@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 
 type Drawn = readonly [tag: "path" | "circle" | "rect", attrs: Readonly<Record<string, string>>]
 
@@ -185,6 +185,9 @@ const icons = {
     box(3.2, 11.2, 5.6, 5.6, 1.7),
     box(11.2, 11.2, 5.6, 5.6, 1.7),
   ],
+  clock: [ring(10, 10, 6.8), line("M10 6.2V10l2.6 1.7")],
+  // What something else sets off.
+  trigger: [line("M11.4 3 4.9 11.2h4.7L8.6 17l6.5-8.2h-4.7l1-5.8Z")],
   history: [turnBack, line("M10 6.9V10l2.3 1.4")],
   "text-style": [line("M4.4 6.2V4.6h11.2v1.6M10 4.6v10.8M7.8 15.4h4.4")],
   table: [box(2.8, 3.8, 14.4, 12.4, 2.8), line("M3 8h14M3 12.1h14M10 8v8")],
@@ -251,6 +254,7 @@ const icons = {
     ),
   ],
   tools: [wrench],
+  machine: [box(2.8, 3.6, 14.4, 9.8, 2.6), line("M10 13.6v3M6.8 16.6h6.4")],
   calendar: [box(3.2, 4.2, 13.6, 12.4, 2.8), line("M3.4 8.2h13.2M7 2.8v2.6M13 2.8v2.6")],
   ai: [
     line(
@@ -263,6 +267,9 @@ const icons = {
 } as const satisfies Record<string, ReadonlyArray<Drawn>>
 
 export type IconName = keyof typeof icons
+
+/** An icon's shapes, for what is not drawn with Html: the pipeline's map. */
+export const shapesOf = (name: IconName): ReadonlyArray<Drawn> => icons[name]
 
 /** `small`: beside 11 to 13px words, or in a control of that size. `solid`: filled, a star that is given. */
 export const Icon = <M>(

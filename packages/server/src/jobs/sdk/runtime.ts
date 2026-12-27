@@ -1,22 +1,14 @@
-// throne/jobs: what a throne job's script is written with.
-//
-//   import { job } from "throne/jobs"
-//   export default job({
-//     async run({ input, step, sleep, bot }) {
-//       const n = await step("count", () => countThings(input.where))
-//       await sleep("1h")
-//       await bot("stub", `counted ${n}`)
-//     },
-//   })
+// throne's runtime: what the library (index.ts) is made on, and what starts a
+// job's main.ts. Private: a job imports `throne`, never this file.
 //
 // A run is durable: throne keeps what each step answered, and a run that
 // sleeps, waits or was cut off (throne restarted) is started again and
 // replays its script, each finished step answering what it answered before
 // without running again. So keep what touches the world inside steps: code
 // outside them runs on every replay, and must take the same path each time.
-// Steps may run side by side (Promise.all) and share names: a replay hands the
-// script its answers in the order they first came, and knows each call by the
-// branch it is made in, so each finds its own.
+// Steps may run side by side and share names: a replay hands the script its
+// answers in the order they first came, and knows each call by the branch it
+// is made in, so each finds its own.
 // A step's own retries try that step again; a job's settings.retries runs a
 // whole failed run again, as a new run.
 //
@@ -68,6 +60,10 @@ export interface Agent {
   readonly done: (options?: { readonly timeout?: Duration }) => Promise<void>
 }
 
+/** Aborted when nobody waits for the answer any more (a race it lost): the script goes on without it. */
+interface Waited {
+  readonly signal?: AbortSignal
+}
 export interface Context<I = unknown> {
   readonly input: I
   /** This run: its id, its number among its job's runs, and its job's name. */
@@ -78,11 +74,11 @@ export interface Context<I = unknown> {
   step<T>(name: string, fn: () => T | Promise<T>): Promise<T>
   step<T>(name: string, options: StepOptions, fn: () => T | Promise<T>): Promise<T>
   /** Waits, the script stopped meanwhile: "30s", "2h", "1d" or milliseconds. */
-  sleep(duration: Duration, options?: NodeOptions): Promise<void>
+  sleep(duration: Duration, options?: NodeOptions & Waited): Promise<void>
   /** Waits for send_run_event with this topic; undefined when timeout comes first. */
   waitFor<T = unknown>(
     topic: string,
-    options: NodeOptions & { readonly timeout: Duration },
+    options: NodeOptions & Waited & { readonly timeout: Duration },
   ): Promise<T | undefined>
   /** A message in a bot's chat, sent once. */
   bot(name: string, text: string, options?: NodeOptions): Promise<void>
@@ -131,7 +127,11 @@ export interface Context<I = unknown> {
    */
   emit(item: unknown): Promise<void>
   /** Runs another job and waits for it to end, however it ends (`call` throws when it fails). */
-  run<T = unknown>(job: string, input?: unknown, options?: NodeOptions): Promise<RunResult<T>>
+  run<T = unknown>(
+    job: string,
+    input?: unknown,
+    options?: NodeOptions & Waited,
+  ): Promise<RunResult<T>>
   /**
    * Runs fn once per item, `concurrency` at a time (4), and waits for all:
    * however many there turn out to be, so read them in a step first. fn takes
@@ -242,13 +242,6 @@ export interface ServiceDefinition {
   readonly run?: (context: Context) => unknown
 }
 
-/** A job: what main.ts exports as its default. */
-export function job<I = unknown, O = unknown>(
-  definition: JobDefinition<I, O>,
-): JobDefinition<I, O> {
-  return definition
-}
-
 // ---- pipelines ---------------------------------------------------------------------
 
 /** What a condition looks at: `text`, `title`, `from`, `facts.<path>`, or a path in the item. */
@@ -335,7 +328,17 @@ export interface GraphEdge {
   readonly expect?: { readonly within_seconds?: number; readonly every_seconds?: number }
 }
 /** What a pipeline is: what throne moves items along, and what it draws. */
+/** What a part takes and gives, as JSON Schema: what throne holds a pipeline and its parts to. */
+export interface Contract {
+  readonly input?: unknown
+  readonly output?: unknown
+  readonly emits?: unknown
+}
 export interface Graph {
+  /** By the job's name, as this pipeline has them. */
+  readonly contracts?: Readonly<Record<string, Contract>>
+  /** What the pipeline itself takes and gives, when it can be called. */
+  readonly own?: Contract
   readonly nodes: ReadonlyArray<GraphNode>
   readonly edges: ReadonlyArray<GraphEdge>
 }
@@ -572,10 +575,30 @@ function graphOf(wire: (parts: PipelineParts) => void): Graph {
   return { nodes: [...nodes.values()], edges }
 }
 
+/** What throne's starter file calls: read as it is saved, run after. */
+export async function __main(
+  definition: { graph?: unknown; contract?: () => Contract; run?: unknown } | undefined,
+  kind: "script" | "service" | "pipeline",
+): Promise<void> {
+  if (kind === "pipeline") return __graph(definition as PipelineDefinition | undefined)
+  const file = process.env.THRONE_GRAPH_FILE
+  if (file !== undefined) {
+    if (typeof definition?.contract !== "function")
+      throw new Error(
+        `a ${kind}'s main.ts has \`export default ${kind === "script" ? "Script" : "Service"}...\``,
+      )
+    await Bun.write(file, JSON.stringify(definition.contract()))
+    // What it opened as it was loaded does not keep it.
+    process.exit(0)
+  }
+  if (kind === "service") await __serve(definition as ServiceDefinition)
+  else await __start(definition as JobDefinition)
+}
+
 /** What throne runs as a pipeline is saved: its graph, twice, written to the file named. */
 export async function __graph(definition: PipelineDefinition | undefined): Promise<void> {
   if (typeof definition?.graph !== "function")
-    throw new Error("a pipeline's main.ts has `export default pipeline(...)`")
+    throw new Error("a pipeline's main.ts has `export default Pipeline.make(...)`")
   const graph = JSON.stringify(definition.graph())
   if (JSON.stringify(definition.graph()) !== graph)
     throw new Error("the pipeline is wired another way each time it is read")
@@ -589,15 +612,14 @@ const suspendedExit = 75
 
 const env = (name: string): string => {
   const value = process.env[name]
-  if (value === undefined)
-    throw new Error(`throne/jobs: ${name} is not set; throne runs this script`)
+  if (value === undefined) throw new Error(`throne: ${name} is not set; throne runs this script`)
   return value
 }
 
 const ms = (duration: Duration): number => {
   if (typeof duration === "number") return duration
   const found = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)$/.exec(duration)
-  if (!found) throw new Error(`throne/jobs: ${duration} is no duration ("30s", "2h", "1d")`)
+  if (!found) throw new Error(`throne: ${duration} is no duration ("30s", "2h", "1d")`)
   const unit = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[found[2] as "ms"]
   return Number(found[1]) * unit
 }
@@ -683,6 +705,9 @@ interface Place {
 }
 const place = new AsyncLocalStorage<Place>()
 const start: Place = { id: "", near: "", nested: false, made: new Map() }
+/** For throne's library alone (index.ts): where a fiber is, which the async context does not follow. */
+export const __place = { store: place, start }
+export type __Place = Place
 const idOf = (...parts: ReadonlyArray<string | number>) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("base64url").slice(0, 16)
 
@@ -774,10 +799,13 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
   let served = 0
   // Every branch has finished or stopped to wait: the script stops here. Looked
   // at once the script has gone on from what it was just told: it may call again.
+  // A little later, as a fiber may be resumed by a timer of its own.
   const settle = () =>
-    setImmediate(() => {
-      if (suspended > 0 && inFlight === 0) process.exit(suspendedExit)
-    })
+    setTimeout(() => {
+      if (suspended > 0 && inFlight === 0 && !over) process.exit(suspendedExit)
+    }, 20)
+  /** The script has answered: what it left waiting is nobody's. */
+  let over = false
   /** Throne's own refusal: said as throne said it, and not tried again. */
   class Refused extends Error {
     constructor(
@@ -852,7 +880,7 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
     const asked = order.findIndex((key) => turns.some((turn) => turn.key === key))
     const left = order.splice(0, asked === -1 ? order.length : asked)
     console.error(
-      `throne/jobs: this replay did not ask in time for ${left.join(", ")}: code outside steps must take the same path each time`,
+      `throne: this replay did not ask in time for ${left.join(", ")}: code outside steps must take the same path each time`,
     )
     next()
   }
@@ -863,15 +891,26 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
       next()
     })
   /** A call that may say to wait: the branch then stops, and the script ends once all have. */
-  const waiting = async <T>(op: string, made: Call, body: Record<string, unknown>): Promise<T> => {
-    if (service)
-      throw new Error(`throne/jobs: a service has no ${op === "child" ? "run" : "waitFor"}`)
+  const waiting = async <T>(
+    op: string,
+    made: Call,
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<T> => {
+    if (service) throw new Error(`throne: a service has no ${op === "child" ? "run" : "waitFor"}`)
+    // The script stops while it waits, and a step is not done until its work is: it would never end.
+    if (made.nested)
+      throw new Error(
+        `throne: ${op === "sleep" ? "sleep" : op === "child" ? "a call of another job" : "waitFor"} is inside a step: put it between steps`,
+      )
     inFlight++
     try {
       const ask = () => call<{ suspend?: boolean } & T>(op, { ...made, ...body })
-      const answer = await (made.nested ? ask() : inTurn(made.key, ask))
+      const answer = await inTurn(made.key, ask)
       if (answer.suspend) {
+        if (signal?.aborted) return new Promise<T>(() => {})
         suspended++
+        signal?.addEventListener("abort", () => suspended--, { once: true })
         return new Promise<T>(() => {})
       }
       return answer
@@ -1009,7 +1048,9 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
               : error instanceof Error
                 ? (error.stack ?? error.message)
                 : String(error)
-          const last = attempt - begun.attempt + 1 >= most
+          // What the script says will not change is not tried again.
+          const last =
+            attempt - begun.attempt + 1 >= most || (error as { final?: unknown }).final === true
           const end = () =>
             call("step/end", { ...made, attempt, ok: false, error: message, final: last })
           if (last) {
@@ -1040,11 +1081,12 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
     telling.unref()
   }
   if (service) {
+    // It also keeps a service going whose run only waits.
     setInterval(() => {
       const had = [...touches.values()]
       touches.clear()
       void call("touch", { used: had }).catch(() => undefined)
-    }, 600_000).unref()
+    }, 600_000)
   }
   const input = JSON.parse(process.env.THRONE_JOB_INPUT ?? "null") as unknown
   const names = (process.env.THRONE_JOB_SECRETS ?? "").split(",").filter(Boolean)
@@ -1052,9 +1094,13 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
     Object.fromEntries(names.map((name) => [name, process.env[name] ?? ""])),
   )
   /** Another job's run, waited for: a script stops meanwhile, a service looks now and then. */
-  const child = async (jobName: string, childInput: unknown): Promise<RunResult> => {
+  const child = async (
+    jobName: string,
+    childInput: unknown,
+    signal?: AbortSignal,
+  ): Promise<RunResult> => {
     const made = claim(`run ${jobName}`)
-    if (!service) return waiting("child", made, { job: jobName, input: childInput ?? null })
+    if (!service) return waiting("child", made, { job: jobName, input: childInput ?? null }, signal)
     const { run } = await call<{ run: string }>("start", {
       job: jobName,
       input: childInput ?? null,
@@ -1075,17 +1121,19 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
     },
     secrets,
     step: step as Context["step"],
-    sleep: async (duration) => {
+    sleep: async (duration, options) => {
       if (service) return Bun.sleep(ms(duration))
       const made = claim(`sleep ${typeof duration === "number" ? `${duration}ms` : duration}`)
-      await waiting("sleep", made, { ms: ms(duration) })
+      await waiting("sleep", made, { ms: ms(duration) }, options?.signal)
     },
     waitFor: async (topic, options) => {
       const made = claim(`waitFor ${topic}`)
-      const got = await waiting<{ value?: unknown }>("wait", made, {
-        topic,
-        ms: ms(options.timeout),
-      })
+      const got = await waiting<{ value?: unknown }>(
+        "wait",
+        made,
+        { topic, ms: ms(options.timeout) },
+        options.signal,
+      )
       return got.value as never
     },
     call: (async (jobName: string, childInput?: unknown) => {
@@ -1100,8 +1148,7 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
       )
     },
     emit: async (item) => {
-      if (!service)
-        throw new Error("throne/jobs: a script returns what goes on; emit is a service's")
+      if (!service) throw new Error("throne: a script returns what goes on; emit is a service's")
       const made = claim("emit")
       await call("emit", { item: item ?? null, key: made.key })
     },
@@ -1133,7 +1180,7 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
       },
     ),
     botJob: async () => {
-      if (service) throw new Error("throne/jobs: a service has no botJob")
+      if (service) throw new Error("throne: a service has no botJob")
       // A scheduled run's input says which time it fires.
       const due = (input as { due?: unknown } | null)?.due
       type Fired = Omit<BotJobFired, "fired"> & {
@@ -1196,7 +1243,8 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
         },
       }
     },
-    run: async (jobName, childInput) => (await child(jobName, childInput)) as RunResult<never>,
+    run: async (jobName, childInput, options) =>
+      (await child(jobName, childInput, options?.signal)) as RunResult<never>,
     map: (async (
       first: string | ReadonlyArray<unknown>,
       second: ReadonlyArray<unknown> | ((item: unknown, index: number) => unknown),
@@ -1217,16 +1265,15 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
   }
   try {
     const output = await definition.run(context)
+    over = true
     await tellUse()
     await call("done", { output: output ?? null })
     process.exit(0)
   } catch (error) {
+    over = true
     // The run's error is the message; the step that threw keeps its stack.
     const message = error instanceof Error ? error.message : String(error)
     await call("fail", { error: message }).catch(() => undefined)
     process.exit(1)
   }
 }
-
-/** `import job from "throne/jobs"` works as well as the named import. */
-export default job

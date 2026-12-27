@@ -107,6 +107,28 @@
 .pipe-row[data-change="removed"] {
   box-shadow: inset 3px 0 var(--coral);
 }
+/* As wide for a dot as for an icon, so the names line up. */
+.pipe-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  /* An icon's own edge is empty: this lines it up with the words above, and leaves a name its room. */
+  margin-left: -2px;
+  color: var(--muted);
+}
+.pipe-mark svg {
+  width: 12px;
+  height: 12px;
+}
+.pipe-row[data-tone="warn"] .pipe-mark {
+  color: var(--warn);
+}
+.pipe-row[data-tone="bad"] .pipe-mark {
+  color: var(--coral);
+}
 .pipe-dot {
   width: 6px;
   height: 6px;

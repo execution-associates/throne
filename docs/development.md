@@ -81,7 +81,10 @@ granted to each caller.
     /api/agent-asks/<id>/ack`). An unacknowledged line is handed out again
     after 15 s, so a wait that is stopped and started loses nothing. `ask_user`, `get_ask`, `withdraw_ask` and
     `list_my_asks` are the mod's session tools and, asked as claude.ai, `/mcp`
-    tools too; they reach only the caller's own asks. The person's side is on
+    tools too; they reach only the caller's own asks. Throne cannot see which
+    claude.ai session calls: one that gives its link (`session_url`, `claudePage`)
+    has it as its card's title, and is told when the ask is settled
+    (`ask-cloud-delivery.ts`). The person's side is on
     `/mcp` too (`inboxAskTools`): `agent_ask_list` lists every agent's asks as the
     Inbox holds them, and `agent_ask_answer`, `agent_ask_drop` and
     `agent_ask_reopen` settle them as the Inbox does. Bots' asks are chat's
@@ -123,6 +126,20 @@ granted to each caller.
     terminal, however the terminal went (throne's own close and archive withdraw
     them at once). Another machine's asks are judged only while that machine
     has terminals in the fleet.
+  - `ask-cloud-delivery.ts`: the push to a claude.ai Code session that gave its
+    link. Within seconds of the settlement it gets a cross-session message, by
+    the route `send_to_claude_project` uses, that names the ask and never the
+    answer, which `get_ask` has. `ask_user` answers `delivery: push` only when
+    Claude's API says the session is there; else it tells the caller to schedule
+    a re-check. A failed send is tried again less and less often.
+  - `dev-servers.ts`: what an archived or deleted agent leaves serving is
+    stopped, on this machine: servers started from its terminal (by their
+    `HC_TERMINAL_ID`), the transient user services (`systemd-run --user`) that
+    run in its own worktree or scratch folder, the isb sandboxes that mount its own worktree or scratch
+    folder (stopped, not deleted, so a resumed agent brings them up again), and
+    the `tailscale serve` routes that lead only to those. No service or
+    sandbox in a folder another live terminal works in is touched, nor a sandbox on a worktree the
+    agent made by hand, which nothing ties to it. A resume waits for the cleanup.
   - `ask-delivery.ts`: the push. When an ask an agent filed with `ask_user` is
     settled, throne types one line into the terminal running the session that
     asked, through herdr-core's `terminal.send`: `[throne inbox] <ask_id>
@@ -305,6 +322,35 @@ granted to each caller.
     `throne:<provider>-<model>`, including later additions.
     `set_subagent_provider` switches a provider off (or back on). Entries in
     `models.json` win by name or model.
+  - "@" in a Chat (`packages/ui/src/domain/mentions.ts`): the draft holds
+    names, and what is sent holds tokens. A model is the harness's own mention
+    (`@agent-throne:<type>` in Claude Code, `^<provider>/<model>` in omp, read
+    from `list_omp_models`). An agent, bot, machine or Claude model is a
+    `[name](throne://<kind>/<id>)` link, which `mod/hooks/mentions.ts`
+    explains to the session, through the mod's `prompt.submit` and the omp
+    extension's `before_agent_start`.
+  - The new-agent form (`packages/ui/src/now/Creator.ts`) takes the same "@",
+    and repositories with it. The prompt decides where the agent works and what
+    runs it (`placed`). One repository named makes a Git agent, none a Scratch
+    one in a new empty folder. Several go to `create_agent` as `repos`
+    (`packages/server/src/worktrees.ts`): a scratch folder that links to a
+    worktree of each, on a branch of the agent's name. The label
+    `throne.worktrees` holds them, so they are removed and restored with it.
+    The form shows the prompt and one line saying what Create will do; every
+    setting is under Advanced. As typing pauses, `read_prompt`
+    (`packages/server/src/decisions/prompt.ts`) asks the default decision model
+    what the prompt says of them: the thinking effort, a plan first, archiving
+    when done, no worktree, and of several repositories the one most of the
+    work is in, which it then works in with a worktree of the rest beside it.
+    With no decision model, or no answer from it, the endpoint that names agents
+    is asked. Settings › Agents › Naming switches each on or off
+    (`readWithDecision`, `readWithEndpoint`), and Advanced does for one launch. Neither is needed: a setting nobody reads stays as it is, and a
+    Create pressed before the answer waits three seconds at most
+    (`StopHolding`). What is set by hand is never changed (`heard`).
+    A model named settles the harness, since each harness's models are its own,
+    and the list then holds only that harness's. One the prompt opens with runs
+    the agent; the others are helpers. A repository's name typed and not picked
+    holds Create until the person says which, or none, it is.
   - `omp-live.ts`: for local Oh My Pi agents, throne supplies an extension
     with `--extension`, without changing the person's extensions. The agent
     serves its session path and the current reply over a private Unix socket.
@@ -364,7 +410,7 @@ granted to each caller.
     `schema.ts` (throne's tables) and `db.ts` (chat's, `chat_…`) are ordered
     steps, each applied once at the owner's start; a new step is appended.
     The tests run on the Postgres `THRONE_TEST_DATABASE_URL` names
-    (`infra/verify/postgres.ts` starts one in the sandbox), each on a
+    (`infra/verify/postgres.ts` starts one in the sandbox, in memory), each on a
     database of its own copied from one template.
   - `sqlite-import.ts`: a `lasso.db` (SQLite, throne 9.42 or later) in the
     state folder is copied in once, on the owner's first start, in one
@@ -415,11 +461,19 @@ granted to each caller.
     `allow-same-origin`. An https address loads in the person's browser with
     its own origin. The UI (`PageView.ts`) never frames throne's origin that way.
   - `page-assets.ts`: the folder's version and the capability in its asset
-    URLs (`/~<token>/index.html` and its siblings). The token derives from a
+    URLs, `/page-files/<page>/<id>/~<token>/index.html` and its siblings. The frame's
+    opaque origin sends font and module requests without cookies (images and styles
+    too, in a browser that blocks third-party ones), so Cloudflare Access would
+    refuse them: `/page-files/*` needs an Access bypass, and there the Access listener
+    admits a GET or HEAD on a live token alone (`listener-entry.ts`). Without
+    the bypass those files load only over loopback or a tailnet dev server. The token derives from a
     stored HMAC key, pane and page ids and a nonce kept while the tab is open.
-    Closing and reopening the tab rotates it. After a restart the shell's
+    Closing the tab rotates it, in the Library too. After a restart the shell's
     first HEAD poll activates the same URL. Polls and asset reads renew it
-    for 30 minutes.
+    for 30 minutes, asset reads alone for a day at most. A folder serves nothing
+    hidden or secret-named (`node_modules` aside). Through Access, the token alone opens what
+    the page loads, never a document, which carries what the person saved in it
+    (`localStorage`): that needs a `CF_Authorization` cookie that verifies.
   - `page-bridge.js`: `window.throne` (`state`, `emit`, `on`, `forward`),
     injected into file and folder documents and served at `/api/pages/bridge.js`.
     The `hello` message includes `viewer.role` and an optional display-only `viewer.name`
@@ -483,9 +537,9 @@ granted to each caller.
 - `packages/chat`: chat's protocol, server library, admin CLI and
   end-to-end suite. Owner-side operations are one table of actions with a
   schema each (`server/src/actions.ts`).
-- `packages/ui`: the web UI on [Effect UI](https://github.com/Effect-TS/ui),
-  with xterm.js mounted for terminals. Effect UI is installed from a pinned
-  snapshot commit; its guide is `node_modules/@effect/ui/AGENTS.md`.
+- `packages/ui`: the web UI on Effect UI (`effect/ui` and its kit, `effect/ui/kit`),
+  with xterm.js mounted for terminals. Effect UI is part of the `effect`
+  package, and may change in its minor releases.
   `@xterm/xterm` and `@xterm/addon-image` are pinned to exact betas because
   `src/terminal/kittyPlacements.ts` and `kittyPlaceholders.ts` reach into
   their private internals (each turns itself off with a console warning when
@@ -752,20 +806,45 @@ Throne keeps the keys agents, bots, jobs and scripts need, one kind of secret (`
 
 ## Jobs
 
-A job is one of three kinds: a script, which runs and ends; a service, a program kept running; or a pipeline, which wires the other two together ([Pipelines](#pipelines)). A script is a Bun script that throne runs by hand, on a schedule, from a webhook or on one of its events, durably, and keeps the history of (`packages/server/src/jobs/`). The actions `list_jobs`, `create_job`, `update_job`, `run_job`, `get_run`, `read_run_log`, `retry_run`, `send_run_event`, `add_trigger`, `add_job_alert` and the rest are `/api` routes and MCP tools alike (`jobs/api.ts`), the person's and agents', not a bot's. As tools, `list_jobs` and `list_archived` answer in short unless asked for `full` (`short-lists.ts`, an action's `toolArgs`); their routes answer whole, for the UI.
-
-- `spec.ts`: a job is `main.ts` (`code`), any other files beside it (`files`, by path, 2 MB in all), and settings (the secrets it reads, the webhooks it pushes to, its default input, one at a time, a timeout, and run-level retries: `retries`, 0 to 10, and `retry_backoff_seconds`, 30 by default, doubled for each retry after the first).
-- A job runs unsandboxed, so it takes no npm packages: a save that names or imports one is refused (`checkSpec`). Bun's and Node's own modules are not packages, `fs` as much as `node:fs`.
-- `update_job` takes whole `files` (null removes one) or `edits`, whose `old` must occur exactly once, and the `revision` it was written against, refused with 409 when the job has a newer one. A new revision is a draft (`JobStore.draft`) until it builds, and only then live (`promote`); one that does not build is answered as `rejected` and forgotten, and the job stays as it was. The live revision is so always the newest, which a release from before drafts needs to number its next save. `check: true` builds in a folder of its own and saves nothing. `list_job_revisions` and `restore_job_revision` go back, a restore being a new revision. `read_run_log` takes a job's name for its latest run, and `tail`.
-- Shape reads literal SDK calls from the exported job without running it. Give each node a short verb phrase: `step("window", { description: "Record delivery totals" }, fn)`. Put `description` in the second argument for `step`, `sleep`, `waitFor`, the third for `bot`, `run`, `map`, or in `agent`'s options. Use an inline object and literal text. Descriptions change only what people see, never replay or retry keys. Computed names appear after a run under their recorded keys.
-- `sdk/jobs.ts`: `throne/jobs`, what a script is written with: `job({ run })`, and in `run` its `input`, `step(name, [options], fn)`, `sleep`, `waitFor`, `bot`, `botJob`, `agent`, `call`, `start`, `run`, `map`, `decide`, `hooks`, `secrets` and `log`. `call(job, input)` runs a script or a pipeline and answers what it answered, throwing when it fails; `start` does not wait; `run` answers how it ended instead of throwing. Bun's own `$` runs shell commands. The file is throne's, copied into each job's folder; it is also the starter of each part (`__start`). A folder built by another throne gets this one's SDK before its next part (`refreshSdk`), the packages it was built with kept.
-- `map(items, fn, { concurrency, max })` runs `fn` over an array whose size is known only at run time, 4 at a time unless told otherwise, the next started as one ends; `fn` takes steps and sleeps as the script does. The items come from a step, so a replay has the same ones. The first failure fails it and no more are started; more than `max` items fail it before any starts. `map(job, items)` runs another job for each instead (32 at a time at most).
-- Steps may run side by side (`Promise.all`, `map`) and share names: a script need not name them apart. A call's key is its name, numbered when the name comes again (`save#2`), and `job_run_steps.call_id` says which call it is: where the script made it, after which call and in which branch (`claim`, an `AsyncLocalStorage` that a branch keeps across its awaits), or in which item of a `map` or which step's `fn`. A replay's call has the id it had, so it gets its own answer however long the work between steps takes. The SDK also tells the script one answer at a time, throne numbers each as it is told (`ended_seq`), and a replay tells them in that order before anything new, so a race between branches goes as it went. A replay that leaves out a call, or makes one more, finds its place again at the next call it knows on that branch (`strayed`, `call_from`), so what it finished after that does not run again (a `map` after it does); an answer it does not ask for within 5 seconds is given up, and the run's log says so. A call made inside a step's `fn` has no place in the order. Place cannot tell branches apart where they share something: branches of a plain `Promise.all` of which one or more awaits something else before its first call of throne's, workers written by hand that take from one queue, a step made by whichever branch needs it first. Use `map`, whose items each have a place of their own, and make shared steps before branching. Retry from a step copies what was answered before that step began (`began_seq`), a failure the script went on from too, but not the one that ended the run.
-- To show work outside checkpoints, add a named `workflow` export alongside the default job. This diagram replaces the inferred Shape without changing execution, retries, or the run timeline. Write stages in display order with unique IDs. Omit `next` to continue to the following stage, use an ID to jump, `{}` to stop, or short labels mapped to IDs to branch or loop. Only `step` links a stage to a recorded key. A loop does not imply the branch was taken, and its timing is not inferred.
-- For a bundle starting with `// @bun`, add the workflow **before bundling** or append plain JavaScript (`export const workflow = [...];`). Bun skips transpilation for these files even when named `main.ts`. Throne rejects TypeScript syntax such as `as const`, `import type` or `satisfies Workflow` in a bundle before replacing the working revision.
+A job is one of three kinds: a script, which runs and ends; a service, a program kept running; or a pipeline, which wires the other two together ([Pipelines](#pipelines)). All three are written in TypeScript with [Effect](https://effect.website) and throne's library, the package `throne`. A script is a program that throne runs by hand, on a schedule, from a webhook or on one of its events, durably, and keeps the history of (`packages/server/src/jobs/`). The actions `list_jobs`, `create_job`, `update_job`, `save_jobs`, `run_job`, `get_run`, `read_run_log`, `retry_run`, `send_run_event`, `add_trigger`, `add_job_alert` and the rest are `/api` routes and MCP tools alike (`jobs/api.ts`), the person's and agents', not a bot's. As tools, `list_jobs` and `list_archived` answer in short unless asked for `full` (`short-lists.ts`, an action's `toolArgs`); their routes answer whole, for the UI.
 
 ```ts
-import type { Workflow } from "throne/jobs"
+import { Effect, Schema } from "effect"
+import { Script, sleep, Step, tellBot } from "throne"
+
+class Away extends Schema.TaggedError<Away>()("Away", { host: Schema.String }) {}
+
+export default Script.make("count-orders", {
+  input: Schema.Struct({ shop: Schema.String }),
+  output: Schema.Struct({ orders: Schema.Finite }),
+  run: Effect.fn(function* ({ shop }) {
+    const orders = yield* Step.run(
+      "count",
+      { description: "Count today's orders", error: Away, retries: 3 },
+      countOrders(shop), // Effect<number, Away>
+    ).pipe(Effect.catchTag("Away", () => Effect.succeed(0)))
+    yield* sleep("1 hour")
+    yield* tellBot("stub", `${shop}: ${orders} orders`)
+    return { orders }
+  }),
+})
+```
+
+- `spec.ts`: a job is `main.ts` (`code`), any other files beside it (`files`, by path, 2 MB in all), and settings (the secrets it reads, the webhooks it pushes to, its default input, one at a time, a timeout, and run-level retries: `retries`, 0 to 10, and `retry_backoff_seconds`, 30 by default, doubled for each retry after the first).
+- A job runs unsandboxed, so it takes no npm packages: a save that names or imports one is refused (`checkSpec`). Effect is there for every job, at throne's own version (`build.ts`, `tools`). Bun's and Node's own modules are not packages, `fs` as much as `node:fs`.
+- `update_job` takes whole `files` (null removes one) or `edits`, whose `old` must occur exactly once, and the `revision` it was written against, refused with 409 when the job has a newer one. A new revision is a draft (`JobStore.draft`) until it builds, and only then live (`promote`); one that does not build is answered as `rejected` and forgotten, and the job stays as it was. The live revision is so always the newest, which a release from before drafts needs to number its next save. `save_jobs` takes the `files` of up to 40 jobs and makes all of their new revisions live in one transaction, or none: each is held to what the others will be. `check: true` builds in a folder of its own and saves nothing. `list_job_revisions` and `restore_job_revision` go back, a restore being a new revision. `read_run_log` takes a job's name for its latest run, and `tail`.
+- **The library** (`sdk/index.ts`, which is the whole public API) is Effects. `Script.make(name, { input, output, run })` is a script nobody else names. `Script.define(name, { input, output })` is what it takes and gives alone, in a file its own `main.ts` (`export default resize.handler(run)`), the pipelines it is in and the scripts that call it all have; `resize.call(input)` then runs it and answers what it answered, failing with `CallError` when it did not succeed or was refused, and `resize.start(input)` does not wait. `Service` and `Pipeline` are made the same two ways. Beside them are `Step.run`, `Step.forEach`, `sleep`, `waitFor`, `secret` (a `Redacted`), `self`, `tellBot`, `push`, `ask` (a decision model), `agent`, `fireBot`, `Command.run` (a program, no shell between) and `Command.unit` (one of the user's systemd units); what throne refuses fails with `ThroneError`. `Effect.sleep` and `Effect.retry` last only while the script runs, so they belong inside a step.
+- **A contract** is a job's `input` and `output` schemas, or a service's `emits`; any JSON when it says none. A value is encoded and decoded by it on each side: a run given what its input is not fails and says where. The build writes it as JSON Schema and keeps it with the revision. A save is refused when a pipeline has a part another way than the part itself says (`Pipelines.keeps`), or when a pipeline it is in would no longer fit (`Pipelines.breaks`): `save_jobs` changes both. The scripts that call it are not looked for; a call held to a contract that is no longer the job's fails as it is made or answered. Keep definitions in one file, given to every job that names them: throne compares the schemas and not the files, and a job has only its own.
+- **A step** is work done once for the run, its answer kept as JSON. TypeScript refuses an answer that JSON would change (a `Date`, a `Map`) unless the step has its `success` schema, and a failure unless it has its `error` schema (a `Schema.TaggedError`). That failure is kept too, and is the same one in a replay, so `Effect.catchTag` takes the same way again. `retries` tries again after `backoff`, doubled each time, but for a failure `retryWhen` says no to; `timeout` ends a try. A defect (`Effect.die`, a thrown error) fails the run unless it is caught.
+- Shape (`shape.ts`) reads the library's calls from the default export, through what it uses of its own file, without running it. Give each a literal name, and a step or an agent a short verb phrase: `Step.run("window", { description: "Record delivery totals" }, work)`, an inline object with literal text. Descriptions change only what people see, never replay or retry keys. Computed names appear after a run under their recorded keys. A job called by a definition from another file is drawn by the name it is imported under.
+- `sdk/runtime.ts` is private: what the library is made on, and what throne's starter file starts (`__main`). Both files are throne's, copied into each job's folder as the package `throne`. A folder built by another throne gets this one's before its next part (`refreshSdk`), the packages it was built with kept. A folder without `.throne-sdk` was built from a script written with the modules in `former-name.ts`, and runs with the SDK it has; no save of one is taken (`formerlyWritten`).
+- `Step.forEach(items, work, { concurrency })` does `work`, with steps and sleeps of its own, for each of a list whose size is known only at run time, 4 at a time unless told otherwise, the next begun as one ends. The items come from a step, so a replay has the same ones. The first failure is its failure, and no more are begun. For another job for each: `Step.forEach(items, (item) => resize.call(item))`.
+- Steps may run side by side (`Effect.all` with a `concurrency`, `Step.forEach`) and share names: a script need not name them apart. A call's key is its name, numbered when the name comes again (`save#2`), and `job_run_steps.call_id` says which call it is: where the script made it, after which call and in which branch (`claim`), or in which item of a `forEach` or inside which step. The runtime keeps a promise's place in an `AsyncLocalStorage`; the library keeps each fiber's (`made`), a fork beginning where it was made, and gives it to the runtime at each call. A replay's call has the id it had, so it gets its own answer however long the work between steps takes. The runtime also tells the script one answer at a time, throne numbers each as it is told (`ended_seq`), and a replay tells them in that order before anything new, so a race between branches goes as it went. A replay that leaves out a call, or makes one more, finds its place again at the next call it knows on that branch (`strayed`, `call_from`), so what it finished after that does not run again (a `forEach` after it does); an answer it does not ask for within 5 seconds is given up, and the run's log says so. A call made inside a step has no place in the order. Place cannot tell branches apart where they share something: branches of an `Effect.all` of which one or more waits for something else before its first call of throne's, workers written by hand that take from one queue, a step made by whichever branch needs it first. Use `Step.forEach`, whose items each have a place of their own, and make shared steps before branching. Retry from a step copies what was answered before that step began (`began_seq`), a failure the script went on from too, but not the one that ended the run.
+- To show work outside checkpoints, add a named `workflow` export alongside the default one. This diagram replaces the inferred Shape without changing execution, retries, or the run timeline. Write stages in display order with unique IDs. Omit `next` to continue to the following stage, use an ID to jump, `{}` to stop, or short labels mapped to IDs to branch or loop. Only `step` links a stage to a recorded key. A loop does not imply the branch was taken, and its timing is not inferred.
+- For a bundle starting with `// @bun`, add the workflow **before bundling** or append plain JavaScript (`export const workflow = [...];`). Bun skips transpilation for these files even when named `main.ts`. Its types are checked as any other's: a second line `// @ts-nocheck` leaves out those a bundler took away. Throne rejects TypeScript syntax such as `as const`, `import type` or `satisfies Workflow` in a bundle before replacing the working revision.
+
+```ts
+import type { Workflow } from "throne"
 
 export const workflow = [
   { id: "read", description: "Read pending notes", next: { Ready: "send", Empty: "save" } },
@@ -774,15 +853,15 @@ export const workflow = [
 ] satisfies Workflow
 ```
 
-- `build.ts`: each revision is a folder, `<state>/jobs/<job>/r<revision>`: its files, the SDK as the package `throne`, and a `package.json`, installed by `bun install --ignore-scripts`. Throne's binary is Bun (`BUN_BE_BUN=1`), so nothing else is needed. Its first build also bundles it without running it, which finds imports that do not resolve, and keeps its `bun.lock` in `job_versions.build`; a later one (an emptied state folder) installs from that lock, so a revision always runs the same packages. A lock written when `fs` and the like were installed from npm still gets them, or it would not match. A save builds at once and answers how it went.
-- `runner.ts` and `workflow.ts`: a run is the DBOS workflow `job-run`, its id the run's. It runs the script in parts: each part is `bun .throne-start.ts` in the revision's folder, as throne's user, in its own process group killed if throne dies, and replays the script from the top. The SDK asks throne, at `POST /api/job-sdk/<op>` on the local listener with the part's own token, what each step answered before: a finished step answers it again without running. A `sleep`, a `waitFor` or a child run stops the script (exit 75); the workflow sleeps durably until the first of them is due or a `wake` message comes (an event sent, a child run ending), then runs the next part. A part cut off by a restart runs again on recovery the same way: once throne has its SIGTERM or SIGINT (`stopping`, main.ts), a part whose script ends badly is left unanswered, so DBOS checkpoints nothing and recovers the workflow on the next start. A script ended by a signal waits up to 3 seconds for throne's own, which can come second. `throne.service` has `KillMode=mixed`, so a stop signals throne alone and its scripts die with it (their pipes to it close). So a script keeps what touches the world in steps, and code outside them takes the same path every time. A step's answer is kept whole, up to 1 MB. Retry from a step makes a new run with the steps that ended before it copied over. A run that fails (not one cancelled or timed out, nor a child run) with `settings.retries` left gets `retry_at` (`job_runs`), and its workflow goes on past `end`: it sleeps durably for the backoff, `retry#N` makes the retry's row (trigger_kind `retry`, `forked_from` the failed run, `attempt` one more, one id per failed run), and it starts the retry's own `job-run`, a start DBOS checkpoints, so a restart in between neither loses the retry nor starts it twice. A one-at-a-time job's retry looks again every 10 seconds while a run is going, for up to a day; one whose job is turned off is dropped, as is one `cancel_run` is called on. A retry by hand counts its tries from 1 again. The failed-run alert waits for the last try.
-- `services.ts`: a job whose spec has `service` is a program kept running. `enabled` is what is wanted, and the supervisor makes it so, looking once a second in the throne that holds the runner lease. Each start is a row of `job_runs` with `trigger_kind` `service` and a log of its own, but no DBOS workflow; how it stands is in `job_services`. The starter calls the SDK's `__serve`: the default export's `fetch` is served on `127.0.0.1:$PORT`, its `run` gets a job's context with nothing recorded or replayed, and with neither the script just runs. It is healthy when its health path answers 2xx, or without a port once it has stayed up 10 seconds. One that ends, misses three health checks, takes over 30 seconds to become healthy, or listens beyond loopback (seen on Linux only) is started again after 1 second, doubled up to 60; five failures in ten minutes make it `failing`, told once through the failed-run alert rules. A save waits for it, and puts the revision before back, as a new one, when that ran well and this one does not (only while that request lasts: a throne that stops meanwhile leaves the new one live). In it `call` and `start` run other jobs, and `emit` hands an item to the pipelines it is in. Its data is in `STATE_DIR`, `<state>/services/<job>`, deleted with the job. Services are throne's children, in process groups that die with it: throne's own restart restarts them.
+- `build.ts`: each revision is a folder, `<state>/jobs/<job>/r<revision>`: its files, the library as the package `throne`, a `tsconfig.json` and a `package.json`, installed by `bun install --ignore-scripts`. Throne's binary is Bun (`BUN_BE_BUN=1`), so nothing else is needed. Its first build also bundles it without running it, which finds imports that do not resolve, and checks its types with `tsc`, strictly: an error refuses the save, with its file, line and column. Then `main.ts` is loaded once, its `run` not begun, for its contract or its graph (`readOf`), with no secret, token or address of throne's and no `STATE_DIR`: what a module does as it is loaded happens at a save too, so open databases and write files in `run`. Four builds go on at a time. It keeps its `bun.lock` in `job_versions.build`; a later one (an emptied state folder) installs from that lock, so a revision always runs the same packages. A lock written when `fs` and the like were installed from npm still gets them, or it would not match. A save builds at once and answers how it went.
+- `runner.ts` and `workflow.ts`: a run is the DBOS workflow `job-run`, its id the run's. It runs the script in parts: each part is `bun` on the starter file (`starterFile`, former-name.ts) in the revision's folder, as throne's user, in its own process group killed if throne dies, and replays the script from the top. The runtime asks throne, at `POST /api/job-sdk/<op>` on the local listener with the part's own token, what each step answered before: a finished step answers it again without running. A `sleep`, a `waitFor` or a child run stops the script (exit 75); the workflow sleeps durably until the first of them is due or a `wake` message comes (an event sent, a child run ending), then runs the next part. A part cut off by a restart runs again on recovery the same way: once throne has its SIGTERM or SIGINT (`stopping`, main.ts), a part whose script ends badly is left unanswered, so DBOS checkpoints nothing and recovers the workflow on the next start. A script ended by a signal waits up to 3 seconds for throne's own, which can come second. `throne.service` has `KillMode=mixed`, so a stop signals throne alone and its scripts die with it (their pipes to it close). So a script keeps what touches the world in steps, and code outside them takes the same path every time. A step's answer is kept whole, up to 1 MB. Retry from a step makes a new run with the steps that ended before it copied over. A run that fails (not one cancelled or timed out, nor a child run) with `settings.retries` left gets `retry_at` (`job_runs`), and its workflow goes on past `end`: it sleeps durably for the backoff, `retry#N` makes the retry's row (trigger_kind `retry`, `forked_from` the failed run, `attempt` one more, one id per failed run), and it starts the retry's own `job-run`, a start DBOS checkpoints, so a restart in between neither loses the retry nor starts it twice. A one-at-a-time job's retry looks again every 10 seconds while a run is going, for up to a day; one whose job is turned off is dropped, as is one `cancel_run` is called on. A retry by hand counts its tries from 1 again. The failed-run alert waits for the last try.
+- `services.ts`: a job whose spec has `service` is a program kept running. `enabled` is what is wanted, and the supervisor makes it so, looking once a second in the throne that holds the runner lease. Each start is a row of `job_runs` with `trigger_kind` `service` and a log of its own, but no DBOS workflow; how it stands is in `job_services`. `Service.make(name, { run, fetch })` has either or both: `fetch` (a Hono app's is one) is served on `127.0.0.1:$PORT`, and `run` is an Effect that keeps going, with nothing recorded or replayed: a step only runs its work, `sleep` only waits, and `waitFor` is not there. The service ends when its `run` does, so one with a `fetch` too ends in `Effect.never`; an error thrown in a callback ends it as well. `Service.define(name, { emits })` is one that is a part of pipelines, its `main.ts` `export default inbox.handler(stream)`, a `Stream` of what it finds, or `inbox.handler((emit) => effect)`, which moves its place in the source after each `emit` returns: the item is kept by then, and one with an `id` is taken once. It is healthy when its health path answers 2xx, or without a port once it has stayed up 10 seconds. One that ends, misses three health checks, takes over 30 seconds to become healthy, or listens beyond loopback (seen on Linux only) is started again after 1 second, doubled up to 60; five failures in ten minutes make it `failing`, told once through the failed-run alert rules. A save waits for it, and puts the revision before back, as a new one, when that ran well and this one does not (only while that request lasts: a throne that stops meanwhile leaves the new one live). In it `call` and `start` run other jobs. Its data is in `STATE_DIR`, `<state>/services/<job>`, deleted with the job. Services are throne's children, in process groups that die with it: throne's own restart restarts them.
 - Secrets: a job's settings name the secrets it reads; throne reads them for each part (`AgentSecrets.values`, logged as read by `job <name>`) and hands them over as environment variables, and cuts every value out (`••••`) of the log, each step's answer and error, and the run's output before keeping any of it. A missing secret fails the run by name before the script starts.
 - `store.ts`: `job_runs`, `job_run_steps` (each try of each step, with its answer), `job_run_logs` (what the script printed, by part, 1 MB a part) and `job_run_mail` (events sent to a run, each taken by one `waitFor`). Runs are kept 30 days.
 - `clock.ts`: in the owner, once a second. A schedule (`cron` in a zone, `once_at`, `every_seconds`) fires once however many thrones look: the trigger is moved past its time by one of them, and the run's id is `run_<trigger>_<due>`. One more than ten minutes late is skipped (a one-off: an hour). Events (an agent going from working to anything else, a run ending, an ask changing) wait in `job_events` until the clock has matched them against event triggers, so a restart loses none. A webhook is `POST /hooks/jobs/trg_…` with `authorization: Bearer <key>`, on the local and bots listeners, and on the Access listener without an Access assertion (an Access bypass application covers `/hooks/jobs/*`, so outside services reach it through the tunnel; `jobHookPath`, listener-entry.ts); its key is answered once and kept as its hash, and the body is the run's input. A bearer trigger can also answer an address Chat made for a bot's job (config `{legacy_path}`, `JobStore.legacyWebhook`): `/hooks/bots/<bot>/<job>`, its key as bearer or `?key=`, and `/hooks/jobs/j_…`, bearer only; a POST there starts the job (`serveBotJobHook`) before chat is asked, with no rate limit.
 - `hook.ts`: a webhook trigger, `POST /hooks/jobs/<trigger>` (on the local and bots' listeners, and on the Access listener through its bypass), starts its job with the body (JSON, else its text) as the run's input and answers `202 {run_id}`. Its `auth` says how a caller proves itself: `bearer`, its key in `authorization: Bearer` (kept as a hash); `standard`, a [Standard Webhooks](https://www.standardwebhooks.com) signature (`webhook-id`, `webhook-timestamp` within five minutes, `webhook-signature` `v1,<base64 HMAC-SHA256 of id.timestamp.body>`, several allowed) with its `whsec_` secret; or `github`, `X-Hub-Signature-256` with its secret. An HMAC kind's secret is sealed in `secrets` (`job-webhook:<trigger>`, the alerts' key) to be read back for each check; the key or secret is answered once (`add_trigger`, `update_trigger` given another `auth`, `rotate_webhook`). A signed delivery's id (`webhook-id`, `X-GitHub-Delivery`) is kept in `job_hook_deliveries` a while, and a replay answers 409; a missing or bad key or signature 401; a body over 1 MiB 413, cut off as it is read; and past `hookRate` (60 a minute, 20 at once, a trigger) 429 with `Retry-After`; a request that does not prove itself is counted apart at the same rate, so it cannot use up what the webhook's senders may send. On a throne still starting, a webhook waits up to 30 seconds for runs to start (`hookReadyMs`, `JobRunner.ready`), so a deploy's restart costs a sender that never retries nothing; past that it answers 503 with `Retry-After`. `test_webhook` (the trigger card's Send test) sends one keyed or signed through the same handler. `HookDeps.started` hears of each run a webhook starts, with its id and parsed body.
 - `ask_changed`: every change of an agent's or bot's ask (raised, revised, answered, dismissed, reopened, expired, withdrawn) is recorded in `job_events` inside the transaction in which the ask event log (`ask-event-log.ts`) takes it, the log's file switched on or off. A run's input is the change's `ask_id`, `kind`, `source` (agent or bot), `state`, `asker` and the whole `ask`, the line the log writes; a trigger matches on any of the first five.
-- `bot-target.ts`, `bot-api.ts`: a bot's jobs. A job whose spec has `bot` (`BotTarget`: the bot, the job's name, its prompt, its zone, a watch's `command` and `timeout_seconds`, and `created_by`) is owned by the bot (owner_kind `bot`, named `<bot>.<job>`), and its script is one `ctx.botJob()`, which `update_job` does not change and throne does not run: `firePart` (runner.ts) fires the bot in throne's process, in the same `job-run` workflow and under the same step names, so nothing is built or spawned. A revision that only mirrored a chat job (`ctx.botJob("j_…")`, no `spec.bot`) still runs as a script. A watch runs one at a time; a prompt job's firings run side by side and join one event, and its webhook answers 409 while the bot's channel is away, so the sender tries again. Turning a bot job off from the bot's side turns its schedule off, and the job too unless it has a webhook. Deleting a chat bot deletes its jobs. `BotTargets` fires it: a prompt is queued in chat's event queue (`Jobs.queue`: coalesced with what waits, a webhook's body folded in and fenced, the run's id in the event's meta, so its line is `[webhook <job> <run_id> …]`), and a watch's command runs in the bot's folder where the bot runs (`BotPlace.runWatch`), its result handed to chat (`Jobs.watched`) only when it printed something or failed. The run's output says what it did (`fired`, `status`, and a watch's `exit`, `ms` and `streak`); a failed command, a timeout or a bot throne does not reach (`dropped_offline`) fails the run, and a one-off waits for its bot within its hour's grace. `BotTargets` is also chat's backend for the bot's own `job_*` tools, which see only that bot's jobs; `bot-api.ts` is the owners' and the Bots page's: `list_bot_jobs`, `create_bot_job`, `update_bot_job`, `delete_bot_job`, `run_bot_job` and `preview_bot_job_schedule` (`/api/bot-jobs/…`), in chat's job shape. `migrateBotJobs` (at start, each row in a transaction of its own, recorded in `job_bot_moves`) makes each row of chat's `chat_jobs` such a job, reusing the job that mirrored it and its runs, its next time carried as its schedule's `next_fire`, its webhook key hash a bearer trigger at its old address (live even when the chat job is off), and what it had queued for its bot the new job's. A row it cannot move is put in the person's Inbox and tried again at the next start. A row already moved is moved again only when a job mirroring it exists (a script `ctx.botJob("j_…")`: see [Rolling back bots' jobs](#rolling-back-bots-jobs)). A chat job's id (`j_…`) still names its job to the bot's tools. Throne reads `chat_jobs` for nothing else, and deleting a job deletes its row.
+- `bot-target.ts`, `bot-api.ts`: a bot's jobs. A job whose spec has `bot` (`BotTarget`: the bot, the job's name, its prompt, its zone, a watch's `command` and `timeout_seconds`, and `created_by`) is owned by the bot (owner_kind `bot`, named `<bot>.<job>`), and its script is `fireBot`, which `update_job` does not change and throne does not run: `firePart` (runner.ts) fires the bot in throne's process, in the same `job-run` workflow and under the same step names, so nothing is built or spawned. A watch runs one at a time; a prompt job's firings run side by side and join one event, and its webhook answers 409 while the bot's channel is away, so the sender tries again. Turning a bot job off from the bot's side turns its schedule off, and the job too unless it has a webhook. Deleting a chat bot deletes its jobs. `BotTargets` fires it: a prompt is queued in chat's event queue (`Jobs.queue`: coalesced with what waits, a webhook's body folded in and fenced, the run's id in the event's meta, so its line is `[webhook <job> <run_id> …]`), and a watch's command runs in the bot's folder where the bot runs (`BotPlace.runWatch`), its result handed to chat (`Jobs.watched`) only when it printed something or failed. The run's output says what it did (`fired`, `status`, and a watch's `exit`, `ms` and `streak`); a failed command, a timeout or a bot throne does not reach (`dropped_offline`) fails the run, and a one-off waits for its bot within its hour's grace. `BotTargets` is also chat's backend for the bot's own `job_*` tools, which see only that bot's jobs; `bot-api.ts` is the owners' and the Bots page's: `list_bot_jobs`, `create_bot_job`, `update_bot_job`, `delete_bot_job`, `run_bot_job` and `preview_bot_job_schedule` (`/api/bot-jobs/…`), in chat's job shape. `migrateBotJobs` (at start, each row in a transaction of its own, recorded in `job_bot_moves`) makes each row of chat's `chat_jobs` such a job, reusing the job that mirrored it and its runs, its next time carried as its schedule's `next_fire`, its webhook key hash a bearer trigger at its old address (live even when the chat job is off), and what it had queued for its bot the new job's. A row it cannot move is put in the person's Inbox and tried again at the next start. A row already moved is moved again only when a job mirroring it exists (a script `ctx.botJob("j_…")`: see [Rolling back bots' jobs](#rolling-back-bots-jobs)). A chat job's id (`j_…`) still names its job to the bot's tools. Throne reads `chat_jobs` for nothing else, and deleting a job deletes its row.
 - `alerts.ts`: rules that send to the alert channels (Settings › Notifications) when a run fails, when a job has not succeeded in N hours, or when a run goes past N minutes, each once for what it is about (`job_alert_fired`). They go out through `Alerts.sendJob`, with the same retries and `alert_deliveries` rows as a bot's alerts.
 - `ui.ts` and `@throne/protocol`'s `jobui.ts`: a job's own UI tab, `spec.ui`, saved with its script as a revision and checked as it is saved (`checkJobUi`). A job that has one opens on it from its card; its Code tab edits it beside each of the job's files. `{spec}` is a [json-render](https://json-render.dev) spec drawn natively with throne's components (`packages/ui/src/jobs/JobUi.ts`, its state and actions in `jobui-state.ts`, resolving json-render's expressions and conditions with `@json-render/core`): the catalog is `jobUiComponents`, the actions `jobUiActions` (json-render's `setState`, `pushState`, `removeState`, and throne's `run`, `send_event`, `refresh`, `open`), and throne keeps `/job`, `/runs`, `/last`, `/output`, `/started` and `/error` in its state, read every 3 seconds. `{html}` is a whole document served at `/api/jobs/<name>/ui` with the page sandbox's headers, and framed without `allow-same-origin`; `ui-bridge.js` gives it `window.throne.job` (`on`, `run`, `send`, `refresh`), which the tab answers over `postMessage`. `create_job` and `update_job` take `ui` (null removes it), their descriptions carrying the catalog (`jobUiHelp`).
 
@@ -813,32 +892,55 @@ A wait without `message_id` reads and wakes on the caller's own messages only.
 A pipeline is a job with `pipeline: true` whose `main.ts` wires scripts and services together. What it wires is what throne runs and what the page draws: there is no second description of it.
 
 ```ts
-import { pipeline } from "throne/jobs"
+// parts.ts, which each part's own job has too
+import { Schema } from "effect"
+import { Script, Service } from "throne"
 
-export default pipeline(({ service, script, merge, every, duet }) => {
-  const messages = merge(
-    "messages",
-    service("collect-imessage"),
-    every("5m", script("collect-linkedin")),
-  )
-  messages.to(script("intake-messages"))
-  messages
-    .gather({ by: "facts.burst", quiet: "30s", most: "5m" })
-    .expect({ within: "10m" })
-    .to(script("message-facts"))
-    .decide(rules)
-    .on("deliver")
-    .to(duet("Claude"))
+const Facts = Schema.Struct({ burst: Schema.String, vip: Schema.Boolean })
+const Message = Schema.Struct({ id: Schema.String, text: Schema.String, facts: Facts })
+export const imessage = Service.define("collect-imessage", { emits: Message })
+export const linkedin = Script.define("collect-linkedin", { output: Schema.Array(Message) })
+export const intake = Script.define("intake-messages", { input: Message, output: Schema.Null })
+export const facts = Script.define("message-facts", {
+  input: Schema.Array(Message),
+  output: Message,
 })
 ```
 
-- **From file to graph.** A save builds the pipeline and runs its `main.ts` once (`build.ts`, `graphOf`), without secrets, a token or throne's address, to get its graph (`sdk/jobs.ts`, `Graph`): parts and lines. `graph.ts` (`badGraph`) refuses one that cannot run, such as one that leads back to itself. The graph is kept with the revision's build. `Pipelines.place` then finds each part by its name (a renamed job keeps its place until the next save), and `install` makes it live in the transaction the revision goes live in: all of it or none.
+```ts
+// main.ts
+import { Pipeline } from "throne"
+import { facts, imessage, intake, linkedin } from "./parts.ts"
+
+const messages = Pipeline.merge("messages", [
+  Pipeline.from(imessage, { title: "iMessage" }),
+  Pipeline.every("5 minutes", linkedin),
+])
+const judged = messages
+  .gather({ by: "facts.burst", quiet: "30 seconds", most: "5 minutes" })
+  .expect({ within: "10 minutes" })
+  .to(facts)
+  .decide("matters", {
+    rules: [{ item: [{ field: "facts.vip", op: "is", value: "true" }], outcome: "deliver" }],
+    otherwise: "log",
+  })
+
+export default Pipeline.make("messages", [
+  messages.to(intake),
+  judged.on("deliver").to(Pipeline.duet("Claude")),
+])
+```
+
+- **Typed lines.** A line has the type of what is on it: what a service emits, or each of what a script answers (a list one by one, null not at all). `.to(script)` takes only a script whose input that is, a condition's or `gather`'s field is a path the item has, and only something with a `text` or a `note` goes to Duet, a bot or a project. A line goes on from a value: keep it in a `const` to wire it twice. Items come from `from` (a service), `every`, `cron`, `event`, `started` and `webhook`; `botJob` only shows a bot's job, which stays its bot's.
+- **Called.** `Pipeline.define("grow", { input, output })` is one that is called and answers, as a script is, and its `main.ts` is `export default grow.wire(({ input, answer }) => [input.to(double).to(answer)])`. `grow.call(input)`, `run_job` and a line of another pipeline all run it.
+
+- **From file to graph.** A save builds the pipeline and loads its `main.ts` once (`build.ts`, `readOf`), without secrets, a token or throne's address, to get its graph (`sdk/runtime.ts`, `Graph`): parts, lines, and each part's contract as this pipeline has it. `graph.ts` (`badGraph`) refuses one that cannot run, such as one that leads back to itself. The graph is kept with the revision's build. `Pipelines.place` then finds each part by its name (a renamed job keeps its place until the next save) and holds it to its contract, and `install` makes it live in the transaction the revision goes live in: all of it or none.
 - **A line is a push route.** Each line is a row of `push_routes` with `pipeline`, `from_node` and, after a decision, `port`; the pipeline has a push source of its own that nothing else lists. A line keeps its row from one revision to the next (`lineId`), and what waits on it. A save that takes away a line with items still on it is refused. A line changes only by the pipeline's file: `update_push_route` refuses.
 - **An item's way.** An item comes in at a service (`emit`), a webhook, a script that a schedule or an event starts, a script something of its own starts (`started`: its webhook, a person, or a bot's job, which stays its bot's), or a call's `input`. One with an `id` that came before is not taken again, whichever way it came. From there it is a run of the pipeline, a row of `job_runs` without a DBOS workflow, and on each line a delivery with that run as its `journey`. `Pipelines.tick` moves deliveries on: `waiting`, `running` with a script's run, then `delivered` in the transaction that puts what the script answered on the next lines. A crash therefore leaves an item where it was. What a script returns goes on: an array one by one, nothing not at all. Decisions, digests and sending to Duet, a bot or a project are `push/deliver.ts`'s. After a decision a script's item has what was decided, as `decided`. Items gathered together go on as the first of them.
 - **Failures.** A failed script run fails its item there. Its retries (`settings.retries`), or `retry_run` by hand, take the item with them, and it goes on from there.
 - **Hold.** `hold_pipeline` and `release_pipeline` hold all of it or one line (`push_routes.paused_at`). What starts scripts goes on; what they find waits. Held items do not expire, and one alert a day says a pipeline is held. Turning a pipeline off holds it whole and stops the services only it uses; turning it on starts those, and no other that was off. `watch_pipeline` runs everything and sends nothing.
 - **Stuck.** `.expect({ within, every })` on a line files one alert in the Inbox when an item has not got through that line in time, or nothing has for so long, and takes it back once one does. Put `within` where every item passes, before a decision rather than after it.
-- **What a part reaches.** The SDK notes the host of each `fetch`, the file of each SQLite database and each program started with `Bun.spawn` (with the machine, for `ssh`), in `job_touches`, for 30 days since it was last seen. It never notes a path, an argument or what was sent. A shell line run with `$` and `node:child_process` are not seen.
+- **What a part reaches.** The runtime notes the host of each `fetch`, the file of each SQLite database and each program started with `Bun.spawn` (with the machine, for `ssh`), in `job_touches`, for 30 days since it was last seen. It never notes a path, an argument or what was sent. A shell line run with `$` and `node:child_process` are not seen.
 - **What is shown.** `get_pipeline` (`pipeline-view.ts`) answers the graph with counts and times, never an item's words, nor a decision's context. `get_run` on a pipeline's run has its `path`. The page (`packages/ui/src/jobs/PipelineView.ts`) lays it out in `pipeline-map.ts`, which adds nothing, and draws it in `pipeline-flow.ts`.
 - Going back to a throne from before pipelines: hold them, let what is being decided finish, then turn them off. That throne sends what waits for Duet, a bot or a project, and leaves the rest where it is.
 
@@ -982,7 +1084,7 @@ end-to-end tests.
 
 A job's binding (`settings.hooks`, `{"ORDERS": "shop-orders"}`) names a webhook, kept by its id, so either may
 be renamed. `create_job` and `update_job` refuse one that is not there, or make it when given as `{name, to}`.
-In the script `hooks.ORDERS.push(text or item)` is an SDK call like `bot`: kept with the run, made once
+In the script `push("ORDERS", item)` is a call of the library's like `tellBot`: kept with the run, made once
 whatever restarts, and refused for a webhook the run's revision does not bind. `delete_push_source` refuses
 while jobs are bound, unless `anyway`.
 
@@ -1014,7 +1116,7 @@ rule that needs it is reached. `accept` leaves the item `deciding`; `deliver.ts`
 three for one route, and keeps the verdict with the delivery. What the model cannot answer is delivered
 and says so. Only what `EventLog.forOutside` lets out is sent to a model: nothing an exclusion keeps out,
 and the rest without secrets, codes and card numbers. Another model behind a route, its own or the
-default, makes it watch only until it is let send, and holds what waits on it. Jobs ask with `ctx.decide`, agents and bots with `decide`.
+default, makes it watch only until it is let send, and holds what waits on it. Jobs ask with the library's `ask`, agents and bots with `decide`.
 
 ### The log
 
@@ -1298,6 +1400,7 @@ can use an upstream without a helper agent.
 | `get_gateway_settings`          | `GET settings`                        | none                                                                                  | `GatewaySettings`                                |
 | `set_gateway_settings`          | `PUT settings`                        | `{codeMode?, redirectBase?, clientMetadataUrl?, cimd?, agentsDefault?, botsDefault?}` | `GatewaySettings`                                |
 | `check_gateway_client_metadata` | `POST settings/check-client-metadata` | none                                                                                  | `{ok, status, problem}`                          |
+| `detect_gateway_auth`           | `POST detect-auth`                    | `url`                                                                                 | `{auth: "none" \| "bearer" \| "oauth" \| null}`  |
 | `set_gateway_server`            | `PUT servers/:id`                     | `GatewayInput` fields                                                                 | `{server: GatewayView}`                          |
 | `remove_gateway_server`         | `DELETE servers/:id`                  | none                                                                                  | `{ok: true}`                                     |
 | `connect_gateway_server`        | `POST servers/:id/connect`            | none                                                                                  | `{authorizationUrl: string}`                     |
@@ -1448,6 +1551,11 @@ Keep focused tests for cases such as malformed input, access rules and races.
 The server's Bun tests discover the browser journeys like any other test.
 They build the UI once and run each journey with
 a private home, Postgres database, herdr-core, Throne process and Chrome profile.
+The journeys run side by side, and the server's test files in several processes, as
+many as the machine has CPUs free when the run starts (`infra/verify/jobs.ts`). A
+journey's Chrome asks for reduced motion unless the journey is given `motion`. A test
+waits for what it asserts (`s.until`): a state shown in one place can reach
+another a moment later, and on a busy machine that moment is long.
 No model account is needed. The browser sees the same HTTP and WebSocket
 listeners as a normal session. `bun run setup` supplies Chrome and copies
 `hc` into the sandbox; have `hc` on the host's PATH before installing.
@@ -1710,7 +1818,21 @@ stamp in the checkout's git directory names that tree), then deploys it with
 hotfix takes the next turn, and the kernel drops it when its holder dies). It installs nothing older than what is installed (`NOT
 INSTALLED`; `THRONE_DEPLOY_ALLOW_DOWNGRADE=1` does anyway). `bun run plan` shows
 what a deploy would change; `bun run deploy` applies the stack with whatever
-`dist/` holds.
+`dist/` holds. `bun run deploy:release` needs no isb: it puts the published
+binary of this checkout's version in `dist/` (`infra/src/published.ts`, checked
+against the release's `checksums.txt`) and deploys that.
+
+`install.sh` is how a fresh Ubuntu or Debian machine gets there. Its shell does
+root's part: packages (incus among them when the machine has neither Docker nor
+isb), the user, and sudo without a password for that user until
+it ends (`/etc/sudoers.d/throne-install`, where it would ask for one). It checks
+out the newest release in `~/.local/share/throne-source` and runs
+`infra/install.ts` there with the pinned bun: a key for ssh to this machine,
+`~/.config/throne/deploy.env` from `deploy.env.example` when there is none, isb
+and its system service when they are needed, then
+`deploy:release`. A `THRONE_DATABASE_URL` that differs from a deployed throne's
+is refused. To try a branch on a throwaway machine, set `THRONE_REF` (and
+`THRONE_REPO_URL`); the binary is still the published one of that version.
 
 `infra/host.ts` (`bun run plan`, `deploy`, `deploy:yes`) runs Alchemy on the host, never in a sandbox, since it
 reaches the machine over ssh and does root's work with `sudo -n`. Nothing a
@@ -1722,7 +1844,8 @@ which stages every target the same way, each into a folder of its own), and an e
 deploys once it is committed. Its packages are installed there from
 `infra/bun.lock`, frozen and with no install scripts, by a pinned bun. The
 stack's state is there too, its secrets (the env file's content) encrypted with
-`ALCHEMY_STATE_PASSPHRASE`. Every run takes the host's deploy lock, plans too. Its exit status is Alchemy's; a plan with
+`ALCHEMY_STATE_PASSPHRASE` (without one, the first deploy makes it and keeps it
+in `state-passphrase` beside that folder). Every run takes the host's deploy lock, plans too. Its exit status is Alchemy's; a plan with
 changes waits for approval, and with no terminal Alchemy changes nothing and
 the task fails (status 3); `--yes`, `CI=true` or `THRONE_DEPLOY_YES=1` approves
 it up front. The stack holds:
@@ -1740,16 +1863,27 @@ it up front. The stack holds:
   environment, the tap for its own code, the gateway for its bundle or
   environment. A plan reads the machine as it is, so a file changed by hand
   shows as a change, and a deploy puts it back.
-- **The database**: throne's Postgres. With `THRONE_DB_NAME`, an isb database
-  on the host published on loopback (`Lasso.IsbDatabase`, the rest defaulting
-  to org `default`, project `throne`, database and user `throne`,
-  `127.0.0.1:5432`, each overridable as `THRONE_DB_…`): adopted when it exists,
-  refused without a change when its settings differ, created otherwise; its
-  password goes from isb into the user's `~/.pgpass` on the host, never
-  through the deploy. Without it, `THRONE_ENV_THRONE_DATABASE_URL` names a
-  Postgres anywhere, and no isb is needed. Its backups are the host's:
-  titan's nightly database dump covers isb databases.
-- **Cloudflare**: the `THRONE_DOMAIN` CNAME to your tunnel (`CLOUDFLARE_TUNNEL_ID`)
+- **herdr-core**, with `THRONE_HERDR_CORE=install` (`infra/src/herdr-core.ts`),
+  which `install.sh` sets on a machine that has no `hc`: the version throne is
+  tested with, run as the user's `hc.service`. `hc update` updates it from then
+  on, and no deploy does.
+- **The database**: throne's Postgres (`infra/src/database.ts`). A URL in
+  `THRONE_ENV_THRONE_DATABASE_URL` is a Postgres of yours, anywhere, and the
+  deploy makes none. Without one it makes `throne-db` on the host, published on
+  `127.0.0.1:5432`: an isb database (`Lasso.IsbDatabase`) where the host runs
+  isb, else a Docker container (`Throne.DockerDatabase`, its data in the volume
+  of the same name, with `sudo` where the user may not use Docker). `THRONE_DB_RUNTIME` says which; without it the host is
+  asked, a Docker database already there wins, and a Docker or isb that is
+  installed and does not answer stops the deploy, since throne's data may be in
+  it. The rest is overridable as `THRONE_DB_…` (`deploy.env.example` has the
+  defaults). One that exists is adopted, and refused without a change when its
+  settings differ. Its password goes into the user's `~/.pgpass` on the host,
+  never through the deploy. `THRONE_DB_NAME` names an isb database, as titan's
+  deploy does; beside a URL for another database the deploy stops. No deploy
+  drops a database. Backups are the host's: titan's nightly database dump
+  covers isb databases, and nothing covers a Docker one.
+- **Cloudflare**, when `THRONE_DOMAIN` is set (without it throne answers on
+  loopback only): the `THRONE_DOMAIN` CNAME to your tunnel (`CLOUDFLARE_TUNNEL_ID`)
   and the Access application in front of it, adopted when they exist
   (`THRONE_ACCESS_APP_ID`) and made otherwise, admitting `THRONE_ADMIN_EMAILS`. Only
   the app's identity is declared, plus its policy when `THRONE_ADMIN_EMAILS` is set;
@@ -2116,6 +2250,11 @@ view: a page that declares the capability
 `(await claude.use("embed")).render(element, {server: "Throne", tool: "open_throne", input: {}})`.
 The person allows it once, and gives it throne whole by that, so it stays private to them.
 
+A Claude project's chat shows no panel either. There the artifact is made by a session of
+the project, since one made outside it may not be offered to pin, and the person opens it in
+the side pane: Custom view, Pin artifact, Throne. `open_throne`'s description and answer
+(`inProject`, `app-bridge.ts`) and `/mcp`'s instructions (`base`, `mcp.ts`) tell the agent so.
+
 `packages/server/e2e/claude-view.ts` is its journey, with a stand-in for Claude.
 
 ### Sharing Pages and Docs
@@ -2185,8 +2324,19 @@ files, as do the `save_theme` and `delete_theme` tools. The rest of the
 appearance (mode, which theme each scheme uses, texture, backdrop, text) is
 kept in throne's database.
 
-A built-in backdrop may have a loop beside its still (`<file>.mp4`, named in
-`moving`, `themes.ts`), drawn over the still by `ui/MovingBackdrop.ts` unless
+The look is Spindrift's (`execution-associates/spindrift`), in the theme's own
+colours and at throne's density: `packages/ui/src/spindrift/` holds what came from
+it, each file naming the source and commit, with `spindrift.css` for its buttons,
+picks, wells and motion and `surfaces.css` for throne's surfaces. Views draw
+through `src/ui/` and never name an effect. The backdrop `field`, every theme's
+default, is one canvas under the window (`Field.ts`): Spindrift's Drift, in
+the colours `fieldColours` (`themes.ts`) makes from the theme's roles. Settings ›
+Appearance › React to the cursor bends it around the pointer; it is off by default. It moves 12 times a second, or holds one still picture on a phone,
+under reduced motion and with Moving backdrop off. All effects share one WebGL2
+context (`stage.ts`), let go once nothing moves. Anthropocentric, worn inside
+Claude, has none of it.
+
+A built-in wallpaper has a loop beside its still (`<file>.mp4`), drawn over the still by `ui/MovingBackdrop.ts` unless
 Settings › Appearance › Moving backdrop is off. A phone, a system set to less
 motion and a hidden tab hold still. To make one, generate a clip from the still
 as both its first and last frame, then

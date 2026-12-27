@@ -1,5 +1,5 @@
 import { StoredPage } from "./docs/client.ts"
-import { UiSchema } from "@effect/ui"
+import { UiSchema } from "effect/ui"
 import {
   Bot,
   Changes,
@@ -14,6 +14,7 @@ import {
 import { Schema } from "effect"
 import { AgentDefaultsChange } from "./client.ts"
 import { Ask } from "./domain/chat.ts"
+import { Mention } from "./domain/mentions.ts"
 import { PaneKept } from "./domain/pane.ts"
 import { ClaudeEfforts, OmpCatalog, TapMeta } from "./domain/session.ts"
 import { ThemeDef } from "./domain/themes.ts"
@@ -354,12 +355,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedForget: { id: Schema.Number },
   /** "+ New agent": on that project when one is named. */
   ClickedNewAgent: { path: Schema.String },
-  /** "New agent", ⌘O (Git), ⌘⇧O (Scratch), ⌘I (Terminal) or n on Now; `last` keeps the kind this browser last used. */
+  /** "New agent", ⌘⇧O (Git), ⌘⇧P (Scratch), ⌘I (Terminal) or n on Now; `last` keeps the kind this browser last used. */
   OpenedCreator: {
     kind: Schema.Literals(["git", "scratch", "terminal", "last"]),
     path: Schema.String,
   },
-  ChoseCreatorKind: { kind: Kind },
   /** What the dialog changed, Create or not: saved as throne's defaults at once. */
   ChangedCreatorPicks: { change: AgentDefaultsChange },
   ClosedCreator: {},
@@ -372,6 +372,9 @@ export const AppMessage = UiSchema.TaggedEnum({
     branch: Schema.NullOr(Schema.String),
     base: Schema.String,
     worktree: Schema.Boolean,
+    repos: Schema.Array(
+      Schema.Struct({ project: Schema.String, base: Schema.String, updateBase: Schema.Boolean }),
+    ),
     machine: Schema.String,
     profile: Schema.String,
     command: Schema.String,
@@ -511,7 +514,20 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedChild: { id: Schema.String, address: Schema.String },
   FocusedPane: { address: Schema.String },
   PressedExpand: {},
-  UpdatedDraft: { key: Schema.String, value: Schema.String },
+  UpdatedDraft: {
+    key: Schema.String,
+    value: Schema.String,
+    /** Where the edit left the caret, in a composer that takes @ mentions. */
+    caret: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  },
+  MovedCaret: { key: Schema.String, caret: Schema.NullOr(Schema.Number) },
+  LoadedMentionModels: { source: Schema.String, models: Schema.Array(Mention) },
+  /** The @ list: its highlight moved to a row, a row picked, the list put away. */
+  HighlightedMention: { index: Schema.Number },
+  PickedMention: { id: Schema.String, mention: Mention },
+  ClosedMentions: {},
+  /** Backspace right after a mention: it goes whole. */
+  ErasedMention: { id: Schema.String, start: Schema.Number, end: Schema.Number },
   /** A file pasted or dropped into a draft: starting to go, landed, or refused. */
   PastedAnswerFile: { key: Schema.String, event: AnswerFileEvent },
   /** A changed file's row in Changes: its diff unfolds beneath it, or folds again. */
@@ -571,9 +587,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedSchemeTheme: { scheme: Schema.Literals(["light", "dark"]), id: Schema.String },
   ChangedSystemDark: { dark: Schema.Boolean },
   ToggledWholeBackdrop: {},
-  ToggledGlass: {},
   ToggledBackdropMotion: {},
+  ToggledBackdropPointer: {},
   ToggledCodexUsage: {},
+  ToggledExaMark: {},
   PickedClaudeTheme: { choice: Schema.Literals(["follow", "launch"]) },
   /** How a chat's reply box sends: ⌘/Ctrl+Enter or Enter. */
   /** The shortcut whose new keys are awaited; null to stop. */
@@ -673,6 +690,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   CopiedTheme: { what: Schema.Literals(["schema", "theme"]), id: Schema.NullOr(Schema.String) },
   PickedThemeFile: { file: Schema.instanceOf(File) },
   LaterThemeFileRead: { text: Schema.String },
-  TexturesDrawn: { key: Schema.String, glow: Schema.String, grain: Schema.String },
+  TexturesDrawn: { key: Schema.String, grain: Schema.String },
 })
 export type AppMessage = typeof AppMessage.Type

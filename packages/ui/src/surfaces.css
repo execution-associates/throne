@@ -1,48 +1,31 @@
-/* A grazing light along raised edges. Keep highlights on the surfaces, never
-   over the text, and leave the theme in charge of corners and elevation. */
+/* Throne's surfaces: solid, one hairline and one shadow each, in the theme's own
+   colours. Their motion, buttons and picks are Spindrift's (spindrift.css); the
+   theme stays in charge of corners, lines and elevation. */
 .app {
-  --settle: cubic-bezier(0.18, 0.84, 0.24, 1);
-  --glint: rgb(255 255 255 / 10%);
-  --shade: color-mix(in srgb, var(--fx-ink) 22%, transparent);
-  --bevel: inset 0 1px var(--glint), inset 0 -1px var(--shade);
-  --satin: linear-gradient(165deg, var(--glint), transparent 42%);
   --surface-grain: none;
-  --selection: color-mix(in srgb, var(--peach) 14%, var(--fill));
+  --selection: color-mix(in oklab, var(--fg) 10%, transparent);
+  --raised:
+    inset 0 1px 0 color-mix(in oklab, white calc(var(--gleam) * 1%), transparent),
+    var(--lift, 0 0 transparent);
+  --gleam: 6;
 }
-
 .app[data-scheme="light"] {
-  --glint: rgb(255 255 255 / 32%);
-  --shade: color-mix(in srgb, var(--fx-ink) 14%, transparent);
+  --gleam: 34;
 }
 
 /* Anthropocentric is flat, as claude.ai is: no light along an edge, what is picked in a
    plain grey, and clay only where something needs the person. */
 .app[data-theme^="anthropocentric"] {
-  --glint: transparent;
-  --shade: transparent;
-  --bevel: 0 0 transparent;
-  --satin: none;
+  --gleam: 0;
   --selection: var(--here);
   --doc-paper: var(--ink);
 }
-.app[data-theme^="anthropocentric"] :is(.card-focused, .control-raised) {
+.app[data-theme^="anthropocentric"] .card-focused {
   background-image: none;
-  box-shadow: none;
-}
-.app[data-theme^="anthropocentric"] .rail .row-link[aria-current="page"] {
-  box-shadow: none;
-}
-.app[data-theme^="anthropocentric"] .tabbar-tabs::before {
-  background-color: var(--selection);
   box-shadow: none;
 }
 .app[data-theme^="anthropocentric"] .tabbar-tab-on .glyph {
   color: var(--white);
-}
-@media (width < 860px) {
-  .app[data-theme^="anthropocentric"] .bar {
-    box-shadow: none;
-  }
 }
 /* On a plain ground what is barely there elsewhere would not be there at all. */
 .app[data-theme^="anthropocentric"] :is(.plan-glance-add, .plan-star).text-faint {
@@ -52,37 +35,30 @@
   opacity: 0.75;
 }
 
-/* A single image behind a pair of long lists can compete with the answers.
-   Diffuse the wallpaper inside each card, leaving the gutters sharp. */
-.app[data-glass][data-backdrop="whole"] .cards-slide > .card {
-  backdrop-filter: blur(14px) saturate(1.15);
-}
-
 .app[data-fx] {
   --surface-grain: var(--fx-grain);
 }
 
 .app :is(.card, [data-panel], .list-section) {
-  background-image: var(--surface-grain), var(--satin);
-  box-shadow: var(--bevel), var(--lift, 0 0 transparent);
+  background-image: var(--surface-grain);
+  box-shadow: var(--raised);
 }
 
 /* A phone's header is a surface of its own, raised like the cards under it,
    with a soft shadow where the list scrolls beneath. Wider, it stays flat: it
-   is one with the rail beside it, and a sheen would draw a seam between them. */
+   is one with the rail beside it. */
 @media (width < 860px) {
   .app .bar {
-    background-image: var(--surface-grain), var(--satin);
+    background-image: var(--surface-grain);
     box-shadow:
-      var(--bevel),
+      inset 0 -1px var(--rule),
       0 6px 14px -8px color-mix(in srgb, var(--fx-ink) 45%, transparent);
   }
 }
 
 .app .card-focused {
   background-image:
-    var(--surface-grain), radial-gradient(ellipse at 0 0, var(--peach-tint), transparent 65%),
-    var(--satin);
+    var(--surface-grain), radial-gradient(ellipse at 0 0, var(--peach-tint), transparent 65%);
 }
 
 /* The composer, set as claude.ai sets its own: a clear box on the page, its corners those of
@@ -105,8 +81,12 @@
   --box-edge: color-mix(in srgb, var(--fg) 26%, transparent);
 }
 
+/* A field is a well: filled, with a line that comes up strong while it is typed in. */
+.field {
+  background-color: var(--well);
+}
 .field:focus-visible {
-  box-shadow: 0 0 0 3px var(--peach-tint);
+  box-shadow: inset 0 0 0 1px var(--white);
 }
 
 @media (width < 860px) {
@@ -115,38 +95,21 @@
   }
 }
 
-.control-raised {
-  background-image: linear-gradient(var(--fill), transparent);
-  box-shadow: inset 0 1px var(--fill);
-}
-
-.control-primary {
-  box-shadow:
-    var(--bevel),
-    0 2px 4px -1px var(--shade);
-}
-
-/* What is picked among a few, a segment or a pane's tab, is a small card lifted off its
-   track, with room around it: never a block that meets the bar's edges. */
+/* A pane's tab that is open is a small card lifted off its track, with room
+   around it: never a block that meets the bar's edges. */
 .app {
   --picked: var(--plate);
 }
 .app[data-scheme="dark"] {
   --picked: color-mix(in srgb, var(--fg) 17%, var(--ink));
 }
-:is(.seg-on, .pane-switch-on, .pane-tab-on) {
+:is(.pane-switch-on, .pane-tab-on) {
   background-color: var(--picked);
-  box-shadow:
-    0 0 1px color-mix(in srgb, var(--fx-ink) 40%, transparent),
-    0 1px 3px color-mix(in srgb, var(--fx-ink) 14%, transparent);
+  box-shadow: inset 0 0 0 1px var(--edge);
 }
 .rail .row-link[aria-current="page"],
 .tabbar-tabs::before {
   background-color: var(--selection);
-  background-image: var(--satin);
-  box-shadow:
-    inset 0 0 0 1px var(--peach-tint),
-    var(--bevel);
 }
 
 :is(.seg-item, .tabbar-tab, .row-link):focus-visible {
@@ -155,7 +118,7 @@
 
 /* Six equal tracks, matching TabBar's grid. The inset follows the same safe area as the links, including in standalone. */
 .tabbar-tabs::before {
-  content: "";
+  content: "" / "";
   position: absolute;
   z-index: -1;
   inset: 0 auto calc(env(safe-area-inset-bottom) * 0.25) 0;
@@ -211,7 +174,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-:is(.control-raised, .row-link, .seg-item):not(:disabled):active {
+:is(.row-link, .seg-item:not(.seg-on)):not(:disabled):active {
   background-color: var(--here);
 }
 
@@ -282,10 +245,6 @@
   flex-shrink: 0;
 }
 
-.creator-disclosure {
-  padding-inline: 0;
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .creator-advanced {
     transition:
@@ -302,7 +261,6 @@
   }
 
   :is(
-    .control,
     .seg-item,
     .pane-tab,
     .pane-switch-item,
@@ -322,7 +280,6 @@
       scale 180ms var(--settle);
   }
 
-  .control:not(:disabled):active,
   .tabbar-tab:active .tabbar-icon {
     scale: 0.96;
     transition-duration: 60ms;
@@ -330,31 +287,25 @@
 
   /* The kit keeps portals mounted until their popup settles, including on
      interrupted closes. Don't animate the positioner or disturb its anchor. */
-  :is(.modal-popup, .modal-backdrop, .menu, .picker-popup, .tip-popup) {
+  :is(.modal-popup, .modal-backdrop) {
     transition:
-      opacity 140ms ease-out,
-      transform 200ms var(--settle);
+      opacity 80ms ease-out,
+      transform 125ms var(--settle);
   }
 
   :is(.menu, .picker-popup, .tip-popup) {
     transform-origin: var(--transform-origin, center top);
   }
 
-  :is(.modal-popup, .modal-backdrop, .menu, .picker-popup, .tip-popup):is(
-    [data-starting-style],
-    [data-ending-style]
-  ) {
+  :is(.modal-popup, .modal-backdrop):is([data-starting-style], [data-ending-style]) {
     opacity: 0;
   }
 
-  :is(.modal-popup, .menu, .picker-popup, .tip-popup):is(
-    [data-starting-style],
-    [data-ending-style]
-  ) {
+  .modal-popup:is([data-starting-style], [data-ending-style]) {
     transform: scale(0.975);
   }
 
-  :is(.modal-popup, .modal-backdrop, .menu, .picker-popup, .tip-popup)[data-ending-style] {
+  :is(.modal-popup, .modal-backdrop)[data-ending-style] {
     transition-duration: 100ms;
     transition-timing-function: ease-in;
   }
@@ -367,11 +318,16 @@
   }
 }
 
-@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
-  .app[data-glass][data-backdrop="whole"] .cards-slide > .card {
-    background: var(--ink-deep);
-    backdrop-filter: none;
-  }
+/* EXA's wordmark, its own file (public/exa-wordmark.png) cut from the theme's ink: never redrawn. */
+.exa-mark {
+  width: 71px;
+  height: 22px;
+  background-color: var(--muted);
+  mask: url("/exa-wordmark.png") center / contain no-repeat;
+  transition: background-color 140ms ease-out;
+}
+.exa-mark:hover {
+  background-color: var(--white);
 }
 
 /* A tab's focus is the whole pill's, with its corners: not a box around its words. */

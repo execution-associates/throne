@@ -475,6 +475,8 @@ export const Parked = Schema.Struct({
   /** The terminal it was and that terminal's name, so an old link to its page finds it; absent for one archived before throne kept them. */
   address: Schema.optionalKey(Schema.NullOr(Schema.String)),
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Set on one deleted rather than archived: not in Done, still resumed from an old link to it. */
+  deletedMs: Schema.optionalKey(Schema.Number),
 })
 export type Parked = typeof Parked.Type
 
@@ -622,6 +624,9 @@ export const NamingSettings = Schema.Struct({
   fallback: Schema.Literals(["claude", "none"]),
   agents: Schema.Boolean,
   terminals: Schema.Boolean,
+  /** Who reads a new agent's prompt for its settings (read_prompt): the default decision model, then the endpoint. */
+  readWithDecision: Schema.optionalKey(Schema.Boolean),
+  readWithEndpoint: Schema.optionalKey(Schema.Boolean),
 })
 export type NamingSettings = typeof NamingSettings.Type
 

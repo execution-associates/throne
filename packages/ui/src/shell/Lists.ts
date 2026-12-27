@@ -1,6 +1,6 @@
 import { panelClass } from "../ui/Panel.ts"
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { runningAgents, shells } from "../domain/fleet.ts"
 import { doneItems } from "../domain/done.ts"
 import { AppMessage } from "../messages.ts"
@@ -50,7 +50,7 @@ const Section = (
   ...body: View.Children<AppMessage, never>
 ) =>
   h.section
-    .class("list-section", panelClass, "max-md:border-x-0")
+    .class("list-section clip-rows", panelClass, "max-md:border-x-0")
     .attr("aria-label", head.label)
     .children(SectionHead(h, head.label, head.count, head.extra), body)
 

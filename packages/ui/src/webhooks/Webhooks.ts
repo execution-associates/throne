@@ -1,8 +1,8 @@
 // Everything that comes in and where it goes: the list, one of them with its
 // log, and the form that makes or changes one. Jobs › Webhooks shows them all;
 // a bot's settings, what reaches that bot.
-import { Command, Router, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Router, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { ago } from "../domain/time.ts"
 import { Problem } from "../jobs/parts.ts"
@@ -1280,7 +1280,7 @@ export const Webhooks = Html.component({
         : h.div.class("flex min-w-0 items-start gap-4 max-md:flex-col").children(
             h.nav
               .class(
-                "webhooks-list w-72 flex-none overflow-hidden rounded-surface border border-line bg-plate max-md:w-full",
+                "webhooks-list clip-rows w-72 flex-none rounded-surface border border-line bg-plate max-md:w-full",
                 inOne && "max-md:hidden",
               )
               .attr("aria-label", "Webhooks")

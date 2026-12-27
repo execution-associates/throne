@@ -1,7 +1,7 @@
-import { Component, Router } from "@effect/ui"
+import { Component, Router } from "effect/ui"
 import { LoadJobRuns } from "./jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "./plan/commands.ts"
-import { Story } from "@effect/ui/testing"
+import { Story } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { App, holdMs, paletteItems, NoteLibrary } from "./App.ts"
@@ -1119,6 +1119,7 @@ describe("the app", () => {
         for (const run of s.pending.filter((one) => one.command.name === Hold.name))
           s.resolve(Hold, AppMessage.ElapsedHold({ id: (run.command.args as { id: number }).id }))
         s.resolve(CloseTerminal, AppMessage.ClosedTerminal({ title: "t5", kept: null }))
+        s.resolve(LoadParked, Component.noop)
         // Gone for good: still open, on its Files.
         assert.strictEqual(s.model.panes["t1"]?.hidden, false)
       }),
@@ -1230,6 +1231,7 @@ describe("the app", () => {
         CloseTerminal,
         AppMessage.ClosedTerminal({ title: "t1", kept: "it holds 2 commits" }),
       )
+      s.resolve(LoadParked, Component.noop)
       assert.strictEqual(s.model.notice?.text, "Worktree kept: it holds 2 commits")
     }),
   )
@@ -1266,7 +1268,7 @@ describe("the app", () => {
           fleet: fleetOf(
             terminal("t1", { labels: thrones }),
             terminal("t2", { labels: thrones }),
-            terminal("t3"),
+            terminal("t3", { program: "bash" }),
           ),
         }),
       )
@@ -1810,6 +1812,7 @@ describe("the app", () => {
         branch: "you/fix-login-ab12",
         base: "origin/main",
         worktree: true,
+        repos: [],
         machine: "devbox",
         profile: "",
         command: "",
@@ -1904,6 +1907,7 @@ describe("the app", () => {
             branch: null,
             base: "",
             worktree: false,
+            repos: [],
             machine: "",
             profile: "",
             command: "htop",
@@ -2026,21 +2030,6 @@ describe("the app", () => {
     }),
   )
 
-  it.effect("liquid glass is on until switched off, for every theme", () =>
-    Effect.gen(function* () {
-      const s = yield* story()
-      assert.notStrictEqual(s.model.appearance.glass, false)
-      s.send(AppMessage.ToggledGlass())
-      assert.strictEqual(s.model.appearance.glass, false)
-      for (const _ of s.pending.filter((one) => one.command.name === RenderTexture.name))
-        s.resolve(RenderTexture, Component.noop)
-      s.send(AppMessage.ToggledGlass())
-      assert.strictEqual(s.model.appearance.glass, true)
-      for (const _ of s.pending.filter((one) => one.command.name === RenderTexture.name))
-        s.resolve(RenderTexture, Component.noop)
-    }),
-  )
-
   it.effect("answers a bot's ask and keeps it hidden until chat says what became of it", () =>
     Effect.gen(function* () {
       const s = yield* story()
@@ -2128,7 +2117,7 @@ describe("the app", () => {
       assert.ok(draw)
       const { key } = draw.command.args as { key: string }
       s.send(AppMessage.PickedTexture({ id, texture: "off" }))
-      s.resolve(RenderTexture, AppMessage.TexturesDrawn({ key, glow: "", grain: "" }))
+      s.resolve(RenderTexture, AppMessage.TexturesDrawn({ key, grain: "" }))
       assert.strictEqual(s.model.fx.key, "")
       assert.isFalse(s.pending.some((one) => one.command.name === RenderTexture.name))
     }),

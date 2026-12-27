@@ -2,10 +2,17 @@
 // person (its grain, backdrop, the surfaces' opacity, the dimming), its
 // contrast, and its JSON. These are the person's choices per theme, kept with
 // the appearance, so throne's own themes have them too.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { themeSchemaPath } from "@throne/protocol"
-import { SURFACE } from "../domain/character.ts"
-import { contrast, exportTheme, legibleMuted, type ThemeDef } from "../domain/themes.ts"
+import { FIELD_SURFACE, SURFACE } from "../domain/character.ts"
+import {
+  contrast,
+  exportTheme,
+  FIELD,
+  fieldColours,
+  legibleMuted,
+  type ThemeDef,
+} from "../domain/themes.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, prefsOf } from "../model.ts"
 import { cx } from "../ui/cx.ts"
@@ -25,10 +32,11 @@ const ratio = (h: Html.H<AppMessage>, label: string, value: number, needs: numbe
     .class("ratio whitespace-nowrap", value < needs && "ratio-low text-bad")
     .children(`${label} ${value.toFixed(1)}:1`)
 
-/** How a theme's background is drawn: its texture, backdrop and dim, and the glass and window every theme shares. */
+/** How a theme's background is drawn: its texture, backdrop and dim. */
 export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: ThemeDef) => {
   const a = model.appearance
   const prefs = prefsOf(model, card)
+  const surface = prefs.surface ?? (prefs.backdrop === FIELD ? FIELD_SURFACE[card.scheme] : SURFACE)
   const backdrop = (on: boolean) =>
     cx(
       "backdrop flex-none rounded-control border bg-fill bg-cover bg-center text-12 text-muted cursor-pointer hover:border-outline",
@@ -50,8 +58,8 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
       Hint(
         h,
         card.scheme === "light"
-          ? "Fine paper grain with soft shading in the theme's inks."
-          : "Still film grain with soft light in the theme's colours.",
+          ? "Fine paper grain on the surfaces, and how the field's ink breaks up."
+          : "Film grain on the surfaces, and how coarse the field is.",
       ),
     ),
     FormRow(
@@ -70,6 +78,15 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
             .style(swatchSize)
             .on("click", AppMessage.PickedBackdrop({ id: card.id, backdrop: "none" }))
             .children("None"),
+          h.button
+            .class(backdrop(prefs.backdrop === FIELD), "backdrop-field")
+            .attr("type", "button")
+            .attr("role", "radio")
+            .attr("aria-checked", prefs.backdrop === FIELD ? "true" : "false")
+            .attr("aria-label", "Field")
+            .attr("title", "Field: grain in the theme's own colours")
+            .style({ ...swatchSize, ...fieldColours(card) })
+            .on("click", AppMessage.PickedBackdrop({ id: card.id, backdrop: FIELD })),
           card.wallpapers.map((wallpaper) =>
             h.button
               .key(wallpaper.id)
@@ -90,7 +107,7 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
       Switch(h, {
         on: a.whole !== false,
         label: "Backdrop across the whole window",
-        hint: "The picture runs under the sidebar, the bars and the work areas, not only at their edges. For every theme.",
+        hint: "It runs under the sidebar, the bars and the work areas, not only at their edges. For every theme.",
         message: AppMessage.ToggledWholeBackdrop(),
       }),
     ),
@@ -100,18 +117,18 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
       Switch(h, {
         on: a.motion !== false,
         label: "Moving backdrop",
-        hint: "Backdrops that have a loop move gently. Still on a phone, and where the system asks for less motion. For every theme.",
+        hint: "The field, and pictures that have a loop, move gently. Still on a phone, and where the system asks for less motion. For every theme.",
         message: AppMessage.ToggledBackdropMotion(),
       }),
     ),
     FormRow(
       h,
-      { label: "Glass", hook: "glass-row" },
+      { label: "Cursor", hook: "pointer-row" },
       Switch(h, {
-        on: a.glass !== false,
-        label: "Liquid glass",
-        hint: "Dialogs, menus, lists, tips and notices are glass that frosts and bends the page behind them. For every theme.",
-        message: AppMessage.ToggledGlass(),
+        on: a.pointer === true,
+        label: "React to the cursor",
+        hint: "The field bends around the cursor as it moves. Needs the Field backdrop and Moving backdrop. For every theme.",
+        message: AppMessage.ToggledBackdropPointer(),
       }),
     ),
     FormRow(
@@ -120,22 +137,23 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
       h.input
         .id("surface")
         .class(
-          "dim w-label max-w-full cursor-pointer accent-accent disabled:cursor-default disabled:opacity-50",
+          "dim dial w-label max-w-full cursor-pointer accent-accent disabled:cursor-default disabled:opacity-50",
         )
         .attr("type", "range")
         .attr("min", "0")
         .attr("max", "100")
-        .attr("step", "5")
-        .attr("aria-valuetext", `${Math.round((prefs.surface ?? SURFACE) * 100)}%`)
-        .value(String(Math.round((prefs.surface ?? SURFACE) * 100)))
+        .attr("step", "1")
+        .attr("aria-valuetext", `${Math.round(surface * 100)}%`)
+        .style({ "--at": `${Math.round(surface * 100)}%` })
+        .value(String(Math.round(surface * 100)))
         .disabled(prefs.backdrop === "none" || a.whole === false)
         .on("input", ({ value }) =>
           AppMessage.ChangedSurface({ id: card.id, surface: Number(value) / 100 }),
         ),
       h.span
         .class("font-mono text-12 text-strong tabular")
-        .children(`${Math.round((prefs.surface ?? SURFACE) * 100)}%`),
-      Hint(h, "How much the sidebar, bars and panels cover the picture. Terminals show it bare."),
+        .children(`${Math.round(surface * 100)}%`),
+      Hint(h, "How much panels cover the backdrop."),
     ),
     FormRow(
       h,
@@ -143,13 +161,14 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
       h.input
         .id("dim")
         .class(
-          "dim w-label max-w-full cursor-pointer accent-accent disabled:cursor-default disabled:opacity-50",
+          "dim dial w-label max-w-full cursor-pointer accent-accent disabled:cursor-default disabled:opacity-50",
         )
         .attr("type", "range")
         .attr("min", "0")
         .attr("max", "95")
-        .attr("step", "5")
+        .attr("step", "1")
         .attr("aria-valuetext", `${Math.round(prefs.dim * 100)}%`)
+        .style({ "--at": `${Math.round((prefs.dim / 0.95) * 100)}%` })
         .value(String(Math.round(prefs.dim * 100)))
         .disabled(prefs.backdrop === "none")
         .on("input", ({ value }) =>
@@ -158,7 +177,7 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
       h.span
         .class("font-mono text-12 text-strong tabular")
         .children(`${Math.round(prefs.dim * 100)}%`),
-      Hint(h, "The wash between the picture and what you read."),
+      Hint(h, "The wash between the backdrop and what you read."),
     ),
   ]
 }
@@ -171,7 +190,7 @@ export const generalTab = (h: Html.H<AppMessage>, model: AppModel, card: ThemeDe
         h,
         { label: "Contrast" },
         h.span
-          .class("contrast flex flex-wrap gap-x-4 gap-y-1 font-mono text-11 text-muted")
+          .class("contrast flex flex-wrap gap-x-4 gap-y-1 font-label text-11 text-muted")
           .children(
             ratio(h, "Text", contrast(card.ui.text, card.ui.panelBg), 4.5),
             ratio(h, "Muted", contrast(legibleMuted(card), card.ui.panelBg), 4.5),

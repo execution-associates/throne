@@ -1,5 +1,5 @@
 import { EdgeBack } from "./ui/EdgeBack.ts"
-import { PlayBackdrop } from "./ui/MovingBackdrop.ts"
+import { PaintField } from "./spindrift/Field.ts"
 import { LoadJobRuns } from "./jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "./plan/commands.ts"
 import { AddressFrame } from "./agent/PageView.ts"
@@ -13,19 +13,19 @@ import {
 import { AnswerPastes } from "./now/answerFiles.ts"
 import { ModelPickerEvents, ModelPicker } from "./ui/ModelPicker.ts"
 import { FocusAndSelect } from "./ui/HeaderBar.ts"
-import { Component, Router } from "@effect/ui"
-import { Dialog, Menu, MenuEvents } from "@effect/ui-kit"
+import { Component, Router } from "effect/ui"
+import { Dialog, Menu, MenuEvents } from "effect/ui/kit"
 import { ModPanes, PromptSlots } from "./agent/ModPanes.ts"
 import { PaintChrome } from "./shell/chrome.ts"
 import { pageMotion } from "./shell/navigation.ts"
 import { NowCarousel } from "./shell/Inbox.ts"
 import { SwipeAway } from "./ui/Swipe.ts"
 import { OrbSpin } from "./ui/Orb.ts"
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
-import { HtmlCommand } from "@effect/ui/html"
+import { HtmlCommand } from "effect/ui/html"
 import type { Bot, Meeting } from "@throne/protocol"
 import { App, MakeDoc, NoteLibrary } from "./App.ts"
 import { BotPage, BotPageEvents } from "./bot/Bot.ts"
@@ -91,11 +91,10 @@ const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
 })
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 /** Elements by one of their classes (a hook): what a role cannot single out. */
-const withClass = (hook: string): Locator.Locator => ({
-  description: hook,
-  all: (root) =>
+const withClass = (hook: string): Locator.Locator =>
+  Locator.make(hook, (root) =>
     Locator.elements(root).filter((one) => (one.attrs?.class ?? "").split(" ").includes(hook)),
-})
+  )
 
 const scene = (
   route = nowRoute,
@@ -149,7 +148,7 @@ const scene = (
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
     s.expectMount(EdgeBack())
-    s.expectMount(PlayBackdrop())
+    s.expectMount(PaintField({ fps: 12, grain: 0.45, pointer: false }))
     s.expectMount(pageMotion(route))
     return s
   })
@@ -555,7 +554,7 @@ describe("the app on screen", () => {
           s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
         // A phone opens an agent on its Chat.
         s.subscription(
-          '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+          'effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
           AppMessage.ChangedNarrow({ narrow: true }),
         )
         // Until its session is read the chat is drawn waiting, but its composer
@@ -663,7 +662,7 @@ describe("the app on screen", () => {
         if (s.pending.some((run) => run.command.name === LoadTranscript.name))
           s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
         s.subscription(
-          '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+          'effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
           AppMessage.ChangedNarrow({ narrow: true }),
         )
         s.expectMount(ModPanes({ address: "t1" }))
@@ -773,11 +772,10 @@ describe("pinned", () => {
   })
   const bots = ["ada", "bea", "cy"].map(bot)
   const botList = HtmlLocator.role("list", { name: "Bots" })
-  const hooked = (hook: string): Locator.Locator => ({
-    description: hook,
-    all: (root) =>
+  const hooked = (hook: string): Locator.Locator =>
+    Locator.make(hook, (root) =>
       Locator.elements(root).filter((one) => (one.attrs?.class ?? "").split(" ").includes(hook)),
-  })
+    )
   /** A list's rows' names, top to bottom. */
   const names = (
     s: { all: (l: Locator.Locator) => ReadonlyArray<Locator.Node> },
@@ -833,11 +831,23 @@ describe("pinned", () => {
       }),
   )
 
-  it.effect("on the Agents page, a pinned agent sits on top, marked", () =>
+  it.effect("on the Agents page, pinned agents sit on top under their own head, which folds", () =>
     Effect.gen(function* () {
       const s = yield* scene(agentsRoute, [], ["idle"])
       s.subscription('fleet:"live"', fleet())
-      s.expect(HtmlLocator.role("img", { name: "pinned" })).toExist()
+      const page = hooked("view-list")
+      const pinned = Locator.inside(page, HtmlLocator.role("region", { name: "Pinned" }))
+      const rest = Locator.inside(page, flat)
+      const head = Locator.inside(pinned, HtmlLocator.role("button", { name: "Pinned" }))
+      s.expect(head).toExist()
+      s.expect(pinned).toHaveText(/Idle one/)
+      s.expect(Locator.inside(pinned, HtmlLocator.role("img", { name: "pinned" }))).toExist()
+      // What is pinned is not listed again, and the rest are by priority on their own.
+      assert.deepStrictEqual(names(s, rest), ["Asking one", "Busy one"])
+      s.click(head).expectHas(SaveUiState)
+      s.resolve(SaveUiState, Component.noop)
+      assert.deepStrictEqual(names(s, pinned), [])
+      assert.deepStrictEqual(names(s, rest), ["Asking one", "Busy one"])
     }),
   )
 
@@ -989,11 +999,10 @@ describe("deleting a bot", () => {
   }
   const dialog = HtmlLocator.role("dialog", { name: "Delete fitty?" })
   const rows = HtmlLocator.role("list", { name: "Bots" })
-  const classed = (name: string): Locator.Locator => ({
-    description: name,
-    all: (root) =>
+  const classed = (name: string): Locator.Locator =>
+    Locator.make(name, (root) =>
       Locator.elements(root).filter((one) => (one.attrs?.class ?? "").split(" ").includes(name)),
-  })
+    )
   const row = Locator.inside(rows, Locator.attr("title", "fitty"))
   /** The rail row's right click, then Delete… in its menu (the `n`th menu opened). */
   const chooseDelete = (s: Effect.Success<ReturnType<typeof scene>>, n = 1) => {
@@ -1088,7 +1097,7 @@ const openAgentChat = (agent: Terminal, asks?: ReadonlyArray<Ask>) =>
     s.subscription('fleet:"live"', AppMessage.ChangedFleet({ fleet: fleetOf(agent) }))
     settle()
     s.subscription(
-      '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+      'effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
       AppMessage.ChangedNarrow({ narrow: true }),
     )
     settle()
@@ -1332,7 +1341,7 @@ describe("a chat whose session is not read", () => {
       Effect.gen(function* () {
         const s = yield* open(agentRoute("t1"))
         s.subscription(
-          '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+          'effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
           AppMessage.ChangedNarrow({ narrow: true }),
         )
         s.expectMount(ModPanes({ address: "t1" }))
@@ -1363,7 +1372,7 @@ describe("a chat whose session is not read", () => {
     Effect.gen(function* () {
       const s = yield* open(agentRoute("t1"))
       s.subscription(
-        '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+        'effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
         AppMessage.ChangedNarrow({ narrow: true }),
       )
       s.expectMount(ModPanes({ address: "t1" }))
@@ -1395,7 +1404,7 @@ describe("a chat whose session is not read", () => {
       Effect.gen(function* () {
         const s = yield* open(agentRoute("t1"))
         s.subscription(
-          '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+          'effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
           AppMessage.ChangedNarrow({ narrow: true }),
         )
         s.expectMount(ModPanes({ address: "t1" }))
@@ -1597,7 +1606,7 @@ describe("a chat's attachments", () => {
       if (s.pending.some((run) => run.command.name === LoadChanges.name))
         s.resolve(LoadChanges, Component.noop)
       s.subscription(
-        '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+        'effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
         AppMessage.ChangedNarrow({ narrow: true }),
       )
       s.expectMount(ModPanes({ address: "t1" }))
@@ -1749,15 +1758,14 @@ describe("forking a bot", () => {
   const running = AppMessage.ChangedFleet({ fleet: fleetOf(botTerminal("stub", "t9")) })
   const rows = HtmlLocator.role("list", { name: "Bots" })
   const row = Locator.inside(rows, Locator.attr("title", "stub"))
-  const menuItem = (label: string): Locator.Locator => ({
-    description: `menu item ${label}`,
-    all: (root) =>
+  const menuItem = (label: string): Locator.Locator =>
+    Locator.make(`menu item ${label}`, (root) =>
       Locator.elements(root).filter(
         (one) =>
           (one.attrs?.class ?? "").split(" ").includes("menu-item") &&
           Locator.textOf(one).trim() === label,
       ),
-  })
+    )
   const forked = (s: Effect.Success<ReturnType<typeof scene>>) => {
     const run = s.pending.find((one) => one.command.name === ForkAgent.name)
     assert.ok(run, "a fork is pending")
@@ -1885,6 +1893,29 @@ describe("an agent's Changes", () => {
   )
 })
 
+describe("an ask from a claude.ai session", () => {
+  it.effect("its card's name and question open that session in a tab of its own", () =>
+    Effect.gen(function* () {
+      const page = "https://claude.ai/code/session_01Ab"
+      const s = yield* scene(nowRoute, [], [], undefined, undefined, [
+        ask("a1", 0, {
+          bot: "",
+          agent: { address: "", title: "claude.ai", source: "tool", page },
+        }),
+      ])
+      s.expectMount(NowCarousel({ index: 0 }))
+      const links = s.all(Locator.attr("href", page))
+      assert.deepStrictEqual(
+        links.map((one) => [one.attrs?.target, one.attrs?.rel]),
+        [
+          ["_blank", "noopener noreferrer"],
+          ["_blank", "noopener noreferrer"],
+        ],
+      )
+    }),
+  )
+})
+
 describe("an alert of throne's own", () => {
   it.effect("reads as an alert, with Dismiss and nothing to answer", () =>
     Effect.gen(function* () {
@@ -1960,7 +1991,7 @@ describe("an ask in an agent's Chat", () => {
         }
         settle()
         s.subscription(
-          '@effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+          'effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
           AppMessage.ChangedNarrow({ narrow: true }),
         )
         settle()

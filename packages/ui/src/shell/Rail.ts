@@ -1,8 +1,8 @@
 import { GroupName, Kicker } from "../ui/Kicker.ts"
 import { ariaKeys, keyLabel, withKey, withKeyInBrackets } from "../domain/shortcuts.ts"
-import type { View } from "@effect/ui"
+import type { View } from "effect/ui"
 import { Icon, type IconName } from "../icons.ts"
-import { Html } from "@effect/ui/html"
+import { Html } from "effect/ui/html"
 import { botParentKey, nestLimit, type Bot, type Terminal, workingFor } from "@throne/protocol"
 import { type Ask, askerOf, closedWords, openAsks, undoable } from "../domain/chat.ts"
 import { doneItems, doneKey } from "../domain/done.ts"
@@ -392,40 +392,46 @@ export const AgentGroups = (
     model.pins,
   )
   const pinned = inset === "rail" ? [] : kept
-  // Most urgent first, flat: what a person switching between a few live sessions wants.
-  if (which === "agents" && model.agentOrder === "priority")
-    return [
-      h.section
-        .key("priority")
-        .class("group agents-priority")
-        .attr("aria-label", "By priority")
-        .children(
-          List(
-            h,
-            { hook: "rows" },
-            ...[...pinned, ...byPriority(listed, model.seen)].flatMap((terminal) =>
-              AgentRow(h, model, terminal, place, inset, true),
-            ),
-          ),
-        ),
-    ]
-  // Grouped, the pinned ones are a list of their own above the groups, each naming its project.
+  // Under a head of its own: without one, an order the person chose reads as the list's.
+  const pinnedFold = `pinned:${which}`
+  const pinnedOpen = model.folded[pinnedFold] !== true
   const top =
     pinned.length === 0
       ? []
       : [
           h.section
-            .key(`pinned:${which}`)
-            .class("group group-pinned", inset === "page" && "pb-1")
+            .key(pinnedFold)
+            .class("group group-pinned pb-1")
             .attr("aria-label", "Pinned")
             .children(
-              List(
-                h,
-                { hook: "rows" },
-                ...pinned.flatMap((terminal) => AgentRow(h, model, terminal, place, inset, true)),
-              ),
+              GroupHead(h, "Pinned", inset, { key: pinnedFold, open: pinnedOpen }),
+              pinnedOpen &&
+                List(
+                  h,
+                  { hook: "rows" },
+                  ...pinned.flatMap((terminal) => AgentRow(h, model, terminal, place, inset, true)),
+                ),
             ),
         ]
+  // Most urgent first, flat: what a person switching between a few live sessions wants.
+  if (which === "agents" && model.agentOrder === "priority")
+    return [
+      ...top,
+      (listed.length > 0 || pinned.length === 0) &&
+        h.section
+          .key("priority")
+          .class("group agents-priority", top.length > 0 && "border-t border-line")
+          .attr("aria-label", "By priority")
+          .children(
+            List(
+              h,
+              { hook: "rows" },
+              ...byPriority(listed, model.seen).flatMap((terminal) =>
+                AgentRow(h, model, terminal, place, inset, true),
+              ),
+            ),
+          ),
+    ]
   // This machine's groups first, named by its hostname; what asks first within each machine.
   const groups = byMachine(
     needsFirst(byArea(byProject(listed, model.world.core), model), (group) =>
@@ -492,7 +498,7 @@ export const AgentGroups = (
 export const AgentOrderToggle = (h: Html.H<AppMessage>, model: AppModel) =>
   h.button
     .class(
-      "agent-order flex-none cursor-pointer px-1 font-mono text-11 lowercase text-muted hover:text-strong",
+      "agent-order flex-none cursor-pointer px-1 font-label text-11 lowercase text-muted hover:text-strong",
     )
     .attr("type", "button")
     .attr(
@@ -538,7 +544,7 @@ const Grip = (h: Html.H<AppMessage>, key: string) =>
     .on("pointerdown", ({ button, y }) =>
       button === 0 ? AppMessage.PressedPinRow({ key, y }) : undefined,
     )
-    .children(h.span.class("row-grip-dots font-mono text-11 leading-none").children("⋮⋮"))
+    .children(h.span.class("row-grip-dots font-label text-11 leading-none").children("⋮⋮"))
 
 /**
  * A bot's row: name and state; one that asks shows its ask beneath and its mark.
@@ -771,6 +777,7 @@ export const DoneRows = (
             gutter: true,
             inset,
             hook: "row-ask-done row-done",
+            context: contextOf(`ask:${ask.id}`),
           })
         }),
       ),
@@ -880,7 +887,7 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       .children(
         h.span.class("truncate-1").children(label),
         count > 0 &&
-          h.span.class("rail-place-count font-mono text-11 tabular", tone).children(String(count)),
+          h.span.class("rail-place-count font-label text-11 tabular", tone).children(String(count)),
       )
   return h.div
     .class("rail-places flex flex-none items-center gap-1 px-2 pb-2")

@@ -1,13 +1,14 @@
 import { EdgeBack } from "../ui/EdgeBack.ts"
-import { PlayBackdrop } from "../ui/MovingBackdrop.ts"
+import { DriftGrains } from "../spindrift/Adrift.ts"
+import { PaintField } from "../spindrift/Field.ts"
 import { LoadJobRuns } from "../jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "../plan/commands.ts"
-import { Component } from "@effect/ui"
+import { Component } from "effect/ui"
 import { AnswerPastes } from "../now/answerFiles.ts"
 import { PaintChrome } from "./chrome.ts"
 import { pageMotion } from "./navigation.ts"
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { App } from "../App.ts"
@@ -33,7 +34,7 @@ import { blocked } from "../domain/fleet.fixtures.ts"
 import { ask } from "../domain/chat.fixtures.ts"
 import { AppMessage } from "../messages.ts"
 import { agentsRoute, nowRoute } from "../routes.ts"
-import { Dialog } from "@effect/ui-kit"
+import { Dialog } from "effect/ui/kit"
 import { InboxCarousel, NowCarousel } from "./Inbox.ts"
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
@@ -84,7 +85,7 @@ const scene = (asks = examples, route = nowRoute) =>
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
     s.expectMount(EdgeBack())
-    s.expectMount(PlayBackdrop())
+    s.expectMount(PaintField({ fps: 12, grain: 0.45, pointer: false }))
     s.expectMount(pageMotion(route))
     // Now's cards stand on their own carousel.
     if (asks.length > 0 && route === nowRoute) s.expectMount(NowCarousel({ index: 0 }))
@@ -268,6 +269,7 @@ describe("the Inbox", () => {
       const s = yield* scene([])
       s.click(button("Inbox · ⌘J"))
       // The asks are in, the fleet is not yet: waiting, not "nothing".
+      s.expectMount(DriftGrains())
       s.expect(Locator.text("Loading what is waiting on you…")).toExist()
       s.expect(Locator.text("Nothing is waiting on you.")).toBeAbsent()
       s.subscription(

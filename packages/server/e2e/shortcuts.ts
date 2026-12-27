@@ -1,22 +1,114 @@
 import { expect } from "bun:test"
 import type { System } from "./system.ts"
 
-/** Each built-in theme's own backdrop moves until it is switched off, and stays off after a reload. */
+/** A hash of what a canvas shows, or null while it is blank. */
+const pictureOf = (page: System["page"], selector: string) =>
+  page.evaluate((at) => {
+    const canvas = document.querySelector<HTMLCanvasElement>(at)
+    const ctx = canvas?.getContext("2d")
+    if (!canvas || !ctx || canvas.width < 2) return null
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    const seen = new Set<number>()
+    let sum = 0
+    for (let i = 0; i < data.length; i += 4 * 97) {
+      const colour = (data[i]! << 16) | (data[i + 1]! << 8) | data[i + 2]!
+      seen.add(colour)
+      sum = (sum * 31 + colour) | 0
+    }
+    return seen.size > 8 ? sum : null
+  }, selector)
+
+/**
+ * Each built-in theme stands on the field in its own colours, which drifts until
+ * motion is switched off; a wallpaper picked instead is what a fresh page shows.
+ */
 async function backdrop({ base, page, api }: System) {
+  const field = ".field-canvas[data-painted]"
+  const until = async (holds: () => Promise<boolean>, what: string) => {
+    for (let tries = 0; tries < 100; tries++) {
+      if (await holds()) return
+      await Bun.sleep(100)
+    }
+    throw new Error(`never: ${what}`)
+  }
+  const kept = async () =>
+    (
+      await api<{
+        appearance: { motion?: boolean; light: string; prefs: Record<string, { backdrop: string }> }
+      }>("appearance")
+    ).appearance
+  const drifts = async () => {
+    await page.waitForSelector(field)
+    let first: number | null = null
+    await until(async () => (first = await pictureOf(page, field)) !== null, "the field is painted")
+    // Without a GPU, as here, it may find itself too slow and settle for one still picture.
+    await until(
+      async () =>
+        (await page.evaluate(() => "fxHeld" in document.documentElement.dataset)) ||
+        (await pictureOf(page, field)) !== first,
+      "the field drifts, or holds still for a slow machine",
+    )
+  }
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }])
+  await page.goto(`${base}/settings/appearance/background`)
+  await drifts()
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }])
+  await page.waitForSelector('.app[data-scheme="dark"]')
+  await drifts()
+
+  // A pick's pill sits exactly on it, and follows it to another.
+  const pillOn = (label: string) =>
+    page.waitForFunction(
+      (label) => {
+        const on = document.querySelector<HTMLElement>('[aria-label="Texture"] > .seg-on')
+        const seg = on?.parentElement
+        return (
+          on?.textContent === label &&
+          seg?.dataset.pill !== undefined &&
+          seg.style.getPropertyValue("--pill-x") === `${on.offsetLeft}px` &&
+          seg.style.getPropertyValue("--pill-w") === `${on.offsetWidth}px`
+        )
+      },
+      {},
+      label,
+    )
+  await pillOn("Subtle")
+  await page.click('[aria-label="Texture"] > button:last-child')
+  await pillOn("Full")
+  await page.click('[aria-label="Texture"] > button:nth-child(2)')
+  await pillOn("Subtle")
+
+  // Switched off it is one still picture, and stays so after a reload.
+  await page.click(".motion-row label.switch")
+  await until(async () => (await kept()).motion === false, "motion is kept off")
+  await page.reload()
+  await page.waitForSelector(".motion-row .switch-input:not(:checked)")
+  await page.waitForSelector(field)
+  // The colour scheme is read as the page opens: let its last repaint pass.
+  await Bun.sleep(1500)
+  const still = await pictureOf(page, field)
+  expect(still).not.toBeNull()
+  await Bun.sleep(700)
+  expect(await pictureOf(page, field)).toBe(still)
+  await page.click(".motion-row label.switch")
+  await until(async () => (await kept()).motion !== false, "motion is kept on")
+
+  // A wallpaper with a loop, picked in light: it plays, and holds still on a phone on its side.
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }])
+  await page.waitForSelector('.app[data-scheme="light"]')
+  await page.click('.backdrops button[aria-label="Laguna Cliffs"]')
+  await until(
+    async () => (await kept()).prefs.ocai?.backdrop === "06-laguna-cliffs",
+    "the wallpaper is kept",
+  )
+  await page.reload()
   const playing = () =>
     page.waitForFunction(() => {
       const video = document.querySelector<HTMLVideoElement>(".moving-backdrop[data-playing] video")
       return video !== null && !video.paused && video.currentTime > 0
     })
-  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "light" }])
-  await page.goto(`${base}/settings/appearance/background`)
-  await page.waitForSelector('.moving-backdrop video[data-src$="/06-laguna-cliffs.mp4"]')
   await playing()
-  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }])
-  await page.waitForSelector('.moving-backdrop video[data-src$="/01-golden-hour.mp4"]')
-  await playing()
-
-  // A phone on its side holds still.
+  expect(await page.$(".field-canvas")).toBeNull()
   const size = page.viewport()
   await page.setViewport({ width: 852, height: 393 })
   await page.waitForFunction(
@@ -26,23 +118,151 @@ async function backdrop({ base, page, api }: System) {
   )
   await page.setViewport(size)
   await playing()
+  // The sidebar, header and footer wear the same ground over a picture as over the field.
+  const bars = () =>
+    page.evaluate(() =>
+      [".rail", ".bar", ".usage"].map((name) => {
+        const bar = document.querySelector(name)
+        if (bar === null) return `${name} is missing`
+        const { backgroundColor, backgroundImage } = getComputedStyle(bar)
+        return { name, backgroundColor, backgroundImage }
+      }),
+    )
+  // Their grain is drawn after the page opens.
+  await until(
+    async () => (await bars()).every((bar) => JSON.stringify(bar).includes("blob:")),
+    "the bars' grain over a picture",
+  )
+  const overPicture = await bars()
+  await page.click('.backdrops button[aria-label="Field"]')
+  await drifts()
+  expect(overPicture).toEqual(await bars())
+  for (const bar of overPicture)
+    expect(bar).toMatchObject({ backgroundImage: expect.stringContaining("radial-gradient") })
 
-  await page.click(".motion-row label.switch")
-  await page.waitForFunction(() => document.querySelector(".moving-backdrop") === null)
+  // Only pictures that move are offered, and a saved pick the theme does not have shows the field.
+  const offered = await page.$$eval(".backdrops button[aria-label]", (all) =>
+    all.map((one) => one.getAttribute("aria-label")),
+  )
+  expect(offered).toEqual(["Field", "Laguna Cliffs"])
+  const appearance = await kept()
+  await api(
+    "appearance",
+    {
+      appearance: {
+        ...appearance,
+        prefs: {
+          ...appearance.prefs,
+          ocai: { ...appearance.prefs.ocai, backdrop: "a-picture-it-lacks" },
+        },
+      },
+      themes: [],
+    },
+    "PUT",
+  )
+  await page.reload()
+  await drifts()
+}
+
+/** A dialog comes and goes as grain, takes the keys at once, and leaves nothing behind. */
+async function dissolve({ base, page }: System) {
+  await page.goto(`${base}/now`)
+  await (await page.waitForSelector(".inbox-button"))!.click()
+  await page.waitForFunction(() => {
+    const popup = document.querySelector(".modal-popup")
+    return popup !== null && getComputedStyle(popup).animationName === "fx-in"
+  })
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => document.querySelector(".modal-popup") === null)
+  // What is typed as a dialog opens lands in its field, not on its first button.
+  await page.keyboard.down("Control")
+  await page.keyboard.press("k")
+  await page.keyboard.up("Control")
+  await page.waitForSelector(".modal-popup input")
+  await page.keyboard.type("log")
+  await page.waitForFunction(
+    () => document.querySelector<HTMLInputElement>(".modal-popup input")?.value === "log",
+  )
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => document.querySelector(".modal-popup") === null)
+}
+
+/** EXA's wordmark stands in the footer, and Settings takes it away for good. */
+async function wordmark({ base, page, api }: System) {
+  await page.goto(`${base}/settings/appearance`)
+  const link = await page.waitForSelector('footer a[aria-label="Execution Associates"]')
+  expect(await link!.evaluate((one) => (one as HTMLAnchorElement).href)).toBe(
+    "https://execution.associates/",
+  )
+  await page.click(".exa-mark-row label.switch, label.switch:has([aria-label='Show EXA wordmark'])")
+  await page.waitForFunction(() => document.querySelector(".exa-mark") === null)
   for (let tries = 0; tries < 50; tries++) {
-    if ((await api<{ appearance: { motion?: boolean } }>("appearance")).appearance.motion === false)
-      break
+    const { appearance } = await api<{ appearance: { exaMark?: boolean } }>("appearance")
+    if (appearance.exaMark === false) break
     await Bun.sleep(100)
   }
   await page.reload()
-  await page.waitForSelector(".motion-row .switch-input:not(:checked)")
-  expect(await page.$(".moving-backdrop")).toBeNull()
+  await page.waitForSelector("footer.usage")
+  expect(await page.$(".exa-mark")).toBeNull()
+}
+
+/** One ring follows the keyboard, cut where its control is, and gone once focus is in a frame. */
+async function focusRing({ base, page }: System) {
+  await page.goto(`${base}/settings/appearance`)
+  await page.waitForSelector(".exa-mark-row, [data-setting='appearance/exa-mark']")
+  await page.focus("input[aria-label='Find a setting']")
+  const on = () =>
+    page.waitForFunction(() => {
+      const ring = document.querySelector(".focus-trace:popover-open")?.getBoundingClientRect()
+      const at = document.querySelector("[data-traced]")?.getBoundingClientRect()
+      return !!ring && !!at && Math.abs(ring.x + 3 - at.x) < 1 && Math.abs(ring.y + 3 - at.y) < 1
+    })
+  await page.keyboard.press("Tab")
+  await on()
+  await page.keyboard.press("Tab")
+  await on()
+  await page.evaluate(() => {
+    const frame = document.createElement("iframe")
+    frame.id = "elsewhere"
+    frame.srcdoc = "<button>In a frame</button>"
+    document.querySelector(".main-body")!.append(frame)
+  })
+  const frame = await (await page.waitForSelector("#elsewhere"))!.contentFrame()
+  await frame!.waitForSelector("button")
+  await page.evaluate(() => document.querySelector<HTMLIFrameElement>("#elsewhere")!.focus())
+  await page.waitForFunction(() => document.querySelector(".focus-trace:popover-open") === null)
+}
+
+/** Many long answers leave their question in view on Now, and a menu's rows fit the menu. */
+async function fits({ base, page, tool }: System) {
+  const { ask_id } = await tool<{ ask_id: string }>("ask_user", {
+    question: "Which way should the harbor lights face?",
+    why: "They were set before the pier moved. ".repeat(12),
+    options: Array.from({ length: 7 }, (_, n) => ({
+      id: `way-${n}`,
+      label: `Way ${n}: turn every second lamp toward the outer wall and leave the others as they are, then look again after the next storm`,
+    })),
+  })
+  await page.goto(`${base}/now`)
+  await page.waitForSelector(".cards-slide .card-body")
+  expect(
+    await page.$eval(".cards-slide .card-body", (one) => one.clientHeight),
+  ).toBeGreaterThanOrEqual(72)
+  await tool("withdraw_ask", { ask_id })
+  await (await page.waitForSelector(".rail .new-agent, .rail button[aria-label^='New']"))!.click()
+  await page.waitForSelector(".menu .menu-item")
+  expect(await page.$eval(".menu-scroll", (one) => one.scrollWidth - one.clientWidth)).toBe(0)
+  await page.keyboard.press("Escape")
 }
 
 /** Ctrl+E is left to text fields; a key chosen in Settings works, and stays after a reload. */
 export async function run(s: System) {
   const { base, page } = s
   await backdrop(s)
+  await dissolve(s)
+  await wordmark(s)
+  await focusRing(s)
+  await fits(s)
   await page.goto(`${base}/settings/appearance/shortcuts`)
   await page.click('button[aria-label="Change New task"]')
   await page.waitForSelector('button[aria-label="Cancel New task"]')
@@ -74,4 +294,28 @@ export async function run(s: System) {
   await page.keyboard.up("Shift")
   await page.keyboard.up("Control")
   await page.waitForSelector(".plan-capture")
+
+  // Ctrl+Shift+O opens the creator on the last repository, Ctrl+Shift+P takes it out again.
+  await s.tool("set_agent_defaults", { project: `${s.home}/projects/app` })
+  await page.goto(`${base}/`)
+  await page.waitForSelector(".app")
+  await Bun.sleep(250)
+  const chord = async (key: "O" | "P") => {
+    await page.keyboard.down("Control")
+    await page.keyboard.down("Shift")
+    await page.keyboard.press(key)
+    await page.keyboard.up("Shift")
+    await page.keyboard.up("Control")
+  }
+  await chord("O")
+  const asks = (prompt: string) =>
+    page.waitForFunction(
+      (text) =>
+        document.querySelector<HTMLTextAreaElement>(".creator .creator-prompt")?.value === text,
+      {},
+      prompt,
+    )
+  await asks("@app ")
+  await chord("P")
+  await asks("")
 }

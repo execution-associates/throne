@@ -64,7 +64,7 @@ const errorCode = (v: unknown) => (typeof v === "string" && /^[a-z_]{1,64}$/.tes
 // Postgres may cast before it filters by name, so the cast only ever sees a pending row.
 const pendingField = (field: string) =>
   `CASE WHEN name LIKE '${pendingPrefix}%' THEN value::jsonb->>'${field}' END`
-export type CallbackResult = { ok: true } | { ok: false; reason: string; id?: string }
+export type CallbackResult = { ok: true; id: string } | { ok: false; reason: string; id?: string }
 
 // Never forward an SDK exception, HTML, URLs or credential-like fields into the catalog.
 async function registrationRefusal(response: Response) {
@@ -135,7 +135,7 @@ export class Credentials {
       ? { client_id: info.client_id, client_secret: await this.resolve(id, secret) }
       : info
   }
-  // Deletes of pending sign-ins that invalidate started: a callback waits for them first.
+  // Deletes of pending sign-ins that invalidate started: a callback and a new sign-in wait for them first.
   private dropping: Promise<void> = Promise.resolve()
   // When each server (by id) and credential (by key) was last invalidated, in this process.
   private invalidated = new Map<string, number>()
@@ -267,8 +267,55 @@ export class Credentials {
       (this.invalidated.get(p.key) ?? -1) > p.started
     )
   }
+  /** What an upstream asks of a caller with no credential; null when it does not say. */
+  async detectAuth(url: string): Promise<"none" | "bearer" | "oauth" | null> {
+    const dest = this.registry.upstream(url)
+    try {
+      const probe = await this.fetchFn(dest, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "throne", version: "1" },
+          },
+        }),
+      })
+      const challenge = extractWWWAuthenticateParams(probe)
+      if (probe.ok) {
+        // Open means it answered MCP, not that some web page said 200.
+        if (probe.headers.get("content-type")?.includes("text/event-stream")) {
+          await probe.body?.cancel()
+          return "none"
+        }
+        const reply = (await probe.json()) as { jsonrpc?: unknown; result?: unknown }
+        return reply.jsonrpc === "2.0" && reply.result ? "none" : null
+      }
+      await probe.body?.cancel()
+      if (probe.status !== 401 && probe.status !== 403) return null
+      const { authorizationServerMetadata } = await discoverOAuthServerInfo(url, {
+        fetchFn: this.fetchFn,
+        ...(challenge.resourceMetadataUrl
+          ? { resourceMetadataUrl: challenge.resourceMetadataUrl }
+          : {}),
+      })
+      // A challenge that names resource metadata is OAuth, even with it unreachable.
+      return challenge.resourceMetadataUrl || authorizationServerMetadata ? "oauth" : "bearer"
+    } catch {
+      return null
+    }
+  }
   async start(s: GatewayServer, user: string) {
     if (s.auth !== "oauth" || !s.enabled) throw new ActionError("enable OAuth on this server first")
+    // A change to the server just before is still deleting its sign-ins, and would take this one.
+    await this.dropping
     const started = Date.now()
     const signal = this.generation(keyOf(s, user))
     const { options } = this.registry
@@ -571,7 +618,7 @@ export class Credentials {
     }
     this.invalidate(p.id, p.key)
     this.changed(p.id, p.key)
-    return { ok: true }
+    return { ok: true, id }
   }
   private async oauth(s: GatewayServer, user: string, key: string, raw: string, rejected?: string) {
     const data: Stored = JSON.parse(raw)

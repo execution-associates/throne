@@ -1,4 +1,4 @@
-import { Route } from "@effect/ui"
+import { Route } from "effect/ui"
 import { Schema } from "effect"
 
 export const AgentTab = Schema.Literals(["terminal", "changes"])
@@ -81,10 +81,12 @@ export const AppRoute = Route.union({
   /** Plan's Clients lens's old address, kept so its links still parse; App.ts redirects it to Plan. */
   OldPlanClients: Route.make("/plan/clients"),
   Jobs: Route.make("/jobs"),
+  JobsScripts: Route.make("/scripts"),
   JobsRuns: Route.make("/runs"),
+  /** Pipelines' other address, kept so its links still parse: it opens Jobs. */
   JobsPipelines: Route.make("/pipelines"),
   JobsServices: Route.make("/services"),
-  /** The old Triggers tab, kept so its links still parse: it opens Jobs. */
+  /** The old Triggers tab, kept so its links still parse: it opens Scripts. */
   JobsTriggers: Route.make("/triggers"),
   /** Everything that comes in, where it goes, and its log. */
   Webhooks: Route.make("/jobs/webhooks"),
@@ -154,10 +156,10 @@ export const agentsRoute: AppRoute = AppRoute.Agents()
 
 /** Jobs' tabs: pipelines, scripts ("jobs") and services as cards, every run, and what comes in from outside or from jobs. */
 export type JobsTab = "pipelines" | "jobs" | "services" | "runs" | "webhooks"
-export const jobsRoute = (tab: JobsTab = "jobs"): AppRoute =>
+export const jobsRoute = (tab: JobsTab = "pipelines"): AppRoute =>
   ({
-    pipelines: AppRoute.JobsPipelines,
-    jobs: AppRoute.Jobs,
+    pipelines: AppRoute.Jobs,
+    jobs: AppRoute.JobsScripts,
     services: AppRoute.JobsServices,
     runs: AppRoute.JobsRuns,
     webhooks: AppRoute.Webhooks,
@@ -326,11 +328,12 @@ export const placeOf = (route: AppRoute): Place => {
     case "File":
       return { kind: "file" }
     case "Jobs":
+    case "JobsPipelines":
+      return { kind: "jobs", tab: "pipelines" }
+    case "JobsScripts":
       return { kind: "jobs", tab: "jobs" }
     case "JobsRuns":
       return { kind: "jobs", tab: "runs" }
-    case "JobsPipelines":
-      return { kind: "jobs", tab: "pipelines" }
     case "JobsServices":
       return { kind: "jobs", tab: "services" }
     case "JobsTriggers":

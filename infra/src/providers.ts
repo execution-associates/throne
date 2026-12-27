@@ -2,6 +2,7 @@ import * as Provider from "alchemy/Provider"
 import { Resource } from "alchemy/Resource"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
+import { DockerDatabase, DockerDatabaseProvider } from "./DockerDatabase.ts"
 import { IsbDatabase, IsbDatabaseProvider } from "./IsbDatabase.ts"
 import { IsbSandbox, IsbSandboxProvider } from "./IsbSandbox.ts"
 import {
@@ -41,11 +42,20 @@ const RetiredReleaseProvider = () =>
 export const providers = () =>
   Layer.effect(
     Providers,
-    Provider.collection([IsbDatabase, RetiredRelease, IsbSandbox, MacApp, GitHubRelease, IosBuild]),
+    Provider.collection([
+      IsbDatabase,
+      DockerDatabase,
+      RetiredRelease,
+      IsbSandbox,
+      MacApp,
+      GitHubRelease,
+      IosBuild,
+    ]),
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
         IsbDatabaseProvider(),
+        DockerDatabaseProvider(),
         RetiredReleaseProvider(),
         IsbSandboxProvider(),
         MacAppProvider(),

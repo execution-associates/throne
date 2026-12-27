@@ -1,7 +1,7 @@
 // One searchable dialog for agent models and profile slots. Only omp reads a
 // machine-specific catalog. Claude Code uses the same pool as Settings › Models.
-import { Command, Component, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand } from "@effect/ui/html"
+import { Command, Component, UiSchema } from "effect/ui"
+import { Html, HtmlCommand } from "effect/ui/html"
 import { Provider } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import * as client from "../client.ts"
@@ -28,22 +28,51 @@ interface Row {
   readonly group: string
 }
 
-const Source = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("omp"),
-    machine: Schema.String,
-    configured: Schema.Array(Schema.String),
-    aliases: Schema.Record(Schema.String, Schema.String),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("claude"),
-    scope: Schema.Literals(["local", "gateway", "claude", "sdk", "url"]),
-    providers: Schema.Array(Provider),
-    description: Schema.String,
-    empty: Schema.String,
-  }),
-])
+const OmpSource = Schema.Struct({
+  kind: Schema.Literal("omp"),
+  machine: Schema.String,
+  configured: Schema.Array(Schema.String),
+  aliases: Schema.Record(Schema.String, Schema.String),
+})
+const ClaudeSource = Schema.Struct({
+  kind: Schema.Literal("claude"),
+  scope: Schema.Literals(["local", "gateway", "claude", "sdk", "url"]),
+  providers: Schema.Array(Provider),
+  description: Schema.String,
+  empty: Schema.String,
+})
+/** What runs a session, each with the models it offers. A value names both: `runnerValue`. */
+const AnySource = Schema.Struct({
+  kind: Schema.Literal("any"),
+  machine: Schema.String,
+  claude: ClaudeSource,
+  omp: OmpSource,
+  sdk: Schema.NullOr(ClaudeSource),
+})
+const Source = Schema.Union([OmpSource, ClaudeSource, AnySource])
 type Source = typeof Source.Type
+
+export type Harness = "claude" | "omp" | "claude-sdk"
+export const harnessName: Readonly<Record<Harness, string>> = {
+  claude: "Claude Code",
+  omp: "Oh My Pi",
+  "claude-sdk": "Claude (API credits)",
+}
+export const runnerValue = (harness: Harness, model: string): string => `${harness}|${model}`
+export const readRunner = (
+  value: string,
+): { readonly harness: Harness; readonly model: string } => {
+  const at = value.indexOf("|")
+  const harness = value.slice(0, at)
+  return {
+    harness: harness === "omp" || harness === "claude-sdk" ? harness : "claude",
+    model: value.slice(at + 1),
+  }
+}
+
+/** The omp catalog a source reads: that machine's, or null for none. */
+const catalogOf = (source: Source): string | null =>
+  source.kind === "claude" ? null : source.machine
 
 export const ModelPickerMessage = UiSchema.TaggedEnum({
   Opened: {},
@@ -168,6 +197,29 @@ export const modelRows = (
   query: string,
   allowDefault = true,
 ): ReadonlyArray<Row> => {
+  if (source.kind === "any") {
+    const each = [
+      ["claude", source.claude],
+      ["omp", source.omp],
+      ["claude-sdk", source.sdk],
+    ] as const
+    return each.flatMap(([harness, own]) => {
+      const name = harnessName[harness]
+      // Naming the harness finds its models too.
+      const words = query.trim().split(/\s+/)
+      const rest = words.filter(
+        (word) => word === "" || !name.toLowerCase().includes(word.toLowerCase()),
+      )
+      if (own === null) return []
+      const rows = modelRows(own, catalog, rest.length === words.length ? query : rest.join(" "))
+      return rows.map((row) => ({
+        ...row,
+        value: runnerValue(harness, row.value),
+        label: row.value === "" ? "default" : row.label,
+        group: row.group === "" || row.group === name ? name : `${name} · ${row.group}`,
+      }))
+    })
+  }
   const rows =
     source.kind === "omp"
       ? ompRows(source.configured, source.aliases, catalog, allowDefault)
@@ -235,12 +287,11 @@ export const ModelPicker = Html.component({
       index: 0,
       catalog: [],
       loadedFor: null,
-      loading: source.kind === "omp",
+      loading: catalogOf(source) !== null,
       error: null,
     })
-    return source.kind === "omp"
-      ? start.run(LoadOmpModels.make({ machine: source.machine, refresh: false }))
-      : start
+    const machine = catalogOf(source)
+    return machine !== null ? start.run(LoadOmpModels.make({ machine, refresh: false })) : start
   },
   update: {
     Opened: ($) => {
@@ -255,11 +306,12 @@ export const ModelPicker = Html.component({
         RevealModelRow.make({ id, index }),
       )
       // Another machine was picked since the last read.
-      return source.kind !== "omp" || $.model.loadedFor === source.machine || $.model.loading
+      const machine = catalogOf(source)
+      return machine === null || $.model.loadedFor === machine || $.model.loading
         ? opened
         : $.evolve({ open: true, query: "", index: 0, loading: true, catalog: [] }).run(
             HtmlCommand.focus(Filter, () => Component.noop),
-            LoadOmpModels.make({ machine: source.machine, refresh: false }),
+            LoadOmpModels.make({ machine, refresh: false }),
           )
     },
     Closed: ($) => $.evolve({ open: false }),
@@ -293,20 +345,18 @@ export const ModelPicker = Html.component({
     HoveredRow: ($, { index }) => ($.model.index === index ? $.model : $.evolve({ index })),
     ClickedRow: ($, { value }) =>
       $.evolve({ open: false }).emit(ModelPickerEvents.Chose({ value })),
-    ClickedRefresh: ($) =>
-      $.model.loading || $.props.source.kind !== "omp"
+    ClickedRefresh: ($) => {
+      const machine = catalogOf($.props.source)
+      return $.model.loading || machine === null
         ? $.model
-        : $.evolve({ loading: true }).run(
-            LoadOmpModels.make({ machine: $.props.source.machine, refresh: true }),
-          ),
+        : $.evolve({ loading: true }).run(LoadOmpModels.make({ machine, refresh: true }))
+    },
     Loaded: ($, { machine, models, error }) => {
-      const { source } = $.props
-      if (source.kind !== "omp") return $.model
-      return machine !== source.machine
+      const now = catalogOf($.props.source)
+      if (now === null) return $.model
+      return machine !== now
         ? // An answer for a machine since left: read the one picked now.
-          $.evolve({ loading: true }).run(
-            LoadOmpModels.make({ machine: source.machine, refresh: false }),
-          )
+          $.evolve({ loading: true }).run(LoadOmpModels.make({ machine: now, refresh: false }))
         : $.evolve({
             // A failed refresh keeps the list it had.
             catalog: error !== null && models.length === 0 ? $.model.catalog : [...models],
@@ -319,7 +369,11 @@ export const ModelPicker = Html.component({
   },
   view: (h, model) => {
     const { id, label, value, source } = h.props
-    const current = value || (source.kind === "omp" ? "default" : source.empty)
+    const runner = source.kind === "any" ? readRunner(value) : null
+    const current =
+      runner !== null
+        ? `${harnessName[runner.harness]} · ${runner.model || "default"}`
+        : value || (source.kind === "claude" ? source.empty : "default")
     const rows = model.open
       ? modelRows(source, model.catalog, model.query, h.props.allowDefault)
       : []
@@ -375,7 +429,9 @@ export const ModelPicker = Html.component({
                 .children(
                   source.kind === "omp"
                     ? `Every model omp can run on ${source.machine || "this machine"}.`
-                    : source.description,
+                    : source.kind === "any"
+                      ? "What runs the agent, and on which model."
+                      : source.description,
                 ),
             ),
           h.div.class("flex flex-none items-center gap-3 border-b border-line px-4").children(
@@ -451,12 +507,12 @@ export const ModelPicker = Html.component({
                             .children(row.label),
                           row.value === value &&
                             h.span
-                              .class("flex-none font-mono text-11 text-muted")
+                              .class("flex-none font-label text-11 text-muted")
                               .children("current"),
                         ),
                       row.detail !== "" &&
                         h.span
-                          .class("truncate-1 font-mono text-11 text-muted")
+                          .class("truncate-1 font-label text-11 text-muted")
                           .children(row.detail),
                     ),
                 ]
@@ -470,7 +526,7 @@ export const ModelPicker = Html.component({
                 .attr("role", "status")
                 .attr("title", status)
                 .children(status),
-              source.kind === "omp" &&
+              source.kind !== "claude" &&
                 Button(h, { kind: "quiet", label: "Refresh" })
                   .attr("title", "Read omp's model list again")
                   .disabled(model.loading)

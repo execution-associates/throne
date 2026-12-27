@@ -1,6 +1,6 @@
 import { Picker, PickerEvents } from "../ui/Picker.ts"
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { NamingSettings } from "./client.ts"
@@ -22,6 +22,8 @@ const naming: NamingSettings = {
   fallback: "claude",
   agents: true,
   terminals: true,
+  readWithDecision: true,
+  readWithEndpoint: true,
 }
 const none: NamingSettings = { ...naming, baseUrl: "", model: "", key: "" }
 
@@ -110,6 +112,19 @@ describe("NamingPanel", () => {
       )
         .expect(HtmlLocator.role("alert"))
         .toHaveText("the key is a reference")
+    }),
+  )
+
+  it.effect("each reader of a new agent's prompt has its own switch", () =>
+    Effect.gen(function* () {
+      const s = yield* loaded()
+      s.click(toggle("With the default decision model")).expectExact(SaveNaming)
+      const next = { ...naming, readWithDecision: false }
+      assert.deepStrictEqual(s.pending[0]?.command.args, { naming: next })
+      s.resolve(SaveNaming, NamingPanelMessage.SucceededSaveNaming({ naming: next }))
+        .emitted(NamingPanelEvents.Noticed({ text: "Saved naming." }))
+        .expect(toggle("With the model above"))
+        .toBeChecked()
     }),
   )
 

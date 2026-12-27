@@ -1,7 +1,7 @@
 // The app's requests, each a Command whose answer is a message. Reads put
 // what the server holds into the world; changes answer with a line for the
 // notice. Every one goes through client.ts.
-import { Command, Component } from "@effect/ui"
+import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { inClaude } from "./embed/marker.ts"
@@ -15,8 +15,9 @@ import {
 } from "./agent/page-bridge.ts"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
-import { drawGlow, drawGrain } from "./domain/character.ts"
+import { drawGrain } from "./domain/character.ts"
 import { openOptionLink } from "./domain/chat.ts"
+import { loadMentionModels } from "./domain/mentionModels.ts"
 import { PaneKept } from "./domain/pane.ts"
 import { ClaudeEfforts, TapMeta } from "./domain/session.ts"
 import { fileTheme, ThemeDef } from "./domain/themes.ts"
@@ -124,6 +125,16 @@ export const LoadMachines = Command.make("app/LoadMachines", {}, () =>
     const read = await client.loadMachines()
     return read.ok ? AppMessage.LoadedMachines({ machines: read.value }) : Component.noop
   }),
+)
+
+/** The models a chat's @ offers. */
+export const LoadMentionModels = Command.make(
+  "app/LoadMentionModels",
+  { args: { source: Schema.String } },
+  ({ source }) =>
+    Effect.promise(async () =>
+      AppMessage.LoadedMentionModels({ source, models: [...(await loadMentionModels(source))] }),
+    ),
 )
 
 export const LoadChanges = Command.make(
@@ -643,6 +654,9 @@ export const StartAgent = Command.make(
       /** Fast-forward the local branch it starts from to its upstream first. */
       updateBase: Schema.Boolean,
       scratch: Schema.Boolean,
+      repos: Schema.Array(
+        Schema.Struct({ project: Schema.String, base: Schema.String, updateBase: Schema.Boolean }),
+      ),
       /** What it runs, and its model and thinking effort (empty: the harness's own). */
       harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
       model: Schema.String,
@@ -674,6 +688,7 @@ export const StartAgent = Command.make(
     named,
     extraArgs,
     attachments,
+    repos,
     ...args
   }) =>
     Effect.promise(async () => {
@@ -694,6 +709,15 @@ export const StartAgent = Command.make(
         ...(archiveWhenFinished ? { archiveWhenFinished } : {}),
         ...(autoTitle === null ? {} : { autoTitle }),
         ...(extraArgs === "" ? {} : { extraArgs }),
+        ...(repos.length === 0
+          ? {}
+          : {
+              repos: repos.map(({ project, base, updateBase }) => ({
+                project,
+                ...(base === "" ? {} : { base }),
+                ...(updateBase ? { updateBase } : {}),
+              })),
+            }),
         ...(attachments.length === 0 ? {} : { attachments }),
       })
       return read.ok
@@ -886,24 +910,20 @@ export const ReopenAskNow = Command.make(
 
 // ------------------------------------------------------------ the browser
 
-/** Draws the active theme's texture: the glow pools and the grain tile, as blob URLs for CSS. */
+/** Draws the active theme's texture: the grain tile, as a blob URL for CSS. */
 export const RenderTexture = Command.make(
   "app/RenderTexture",
   {
     args: {
       key: Schema.String,
-      a: Schema.String,
-      b: Schema.String,
-      c: Schema.String,
       light: Schema.Boolean,
       k: Schema.Number,
     },
   },
-  ({ key, a, b, c, light, k }) =>
+  ({ key, light, k }) =>
     Effect.promise(async () => {
       try {
-        const [glow, grain] = await Promise.all([drawGlow(a, b, c, light, k), drawGrain(light, k)])
-        return AppMessage.TexturesDrawn({ key, glow, grain })
+        return AppMessage.TexturesDrawn({ key, grain: await drawGrain(light, k) })
       } catch {
         // No canvas here (a test's DOM): the theme stays flat.
         return Component.noop

@@ -4,7 +4,8 @@ import { join } from "node:path"
 import { mcpHeaders, modernParams } from "@throne/protocol"
 import type { FakeVaults } from "../test/fake-op.ts"
 import { fromBase32, totp } from "../src/totp.ts"
-import type { System } from "./system.ts"
+import { run as pageFiles } from "./page-files.ts"
+import { chooseMenu, ownPort, type System } from "./system.ts"
 
 /** RFC 6238's seed, in base32. */
 const seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
@@ -132,6 +133,36 @@ export async function run(s: System) {
       document.querySelector('[aria-label="This server"]')?.textContent ?? "",
     ),
   )
+  // A server is removed from its detail: the menu, then the question's own button.
+  await s.tool("set_gateway_server", {
+    id: "doomed",
+    name: "Doomed fixture",
+    description: "to be removed",
+    enabled: true,
+    auth: "none",
+    mode: "shared",
+    transport: "stdio",
+    command: process.execPath,
+    args: [join(import.meta.dir, "../test/stdio-server.ts")],
+  })
+  await page.reload()
+  await (await page.waitForSelector('button[aria-label^="Doomed fixture,"]'))!.click()
+  await chooseMenu(page, 'button[aria-label="Actions for doomed"]', "Remove…")
+  await page.waitForFunction(() => !document.querySelector(".menu-item"))
+  const yes = (await page.waitForSelector(
+    'xpath///*[@role="dialog"]//button[normalize-space(.)="Remove"]',
+  ))!
+  // The dialog is still being placed for its first frames: press once it takes it.
+  await page.waitForFunction(
+    (node) => {
+      const box = node.getBoundingClientRect()
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === node
+    },
+    {},
+    yes,
+  )
+  await yes.click()
+  await page.waitForFunction(() => !document.body.innerText.includes("Doomed fixture"))
   // A skill in Settings opens on its folder's files, SKILL.md read.
   const skills = join(s.home, "skills")
   await mkdir(join(skills, "journey"), { recursive: true })
@@ -159,11 +190,9 @@ export async function run(s: System) {
     )
     return `input[id="${await id.jsonValue()}"]`
   }
-  // Let the kernel pick an unused loopback port. Nothing is exposed outside
-  // the sandbox, and the Access verifier never sees a real Cloudflare token.
-  const reservation = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } })
-  const port = reservation.port
-  reservation.stop(true)
+  // An unused loopback port. Nothing is exposed outside the sandbox, and the
+  // Access verifier never sees a real Cloudflare token.
+  const port = ownPort()
   const access = `http://127.0.0.1:${port}`
   // A row says what it is set to, opens in place, and says it anew once saved.
   const saysOf = (path: string, text: string) =>
@@ -182,6 +211,17 @@ export async function run(s: System) {
   }
   await page.goto(`${base}/settings/server`)
   await saysOf("server/admins", "no people")
+  // A row's highlight stops at the list's round corners: the corner itself is not the row's.
+  assert.equal(
+    await page.$eval(".setting-list", (list) => {
+      ;(list as HTMLElement).style.borderRadius = "24px"
+      const { x, y } = list.getBoundingClientRect()
+      const hit = document.elementFromPoint(x + 2, y + 2)
+      ;(list as HTMLElement).style.borderRadius = ""
+      return hit?.closest(".setting-head") === null
+    }),
+    true,
+  )
   await (await page.waitForSelector('[data-setting="server/admins"] .setting-head'))!.click()
   await page.type(await field("Admins"), "tester@example.test")
   await save()
@@ -336,6 +376,7 @@ export async function run(s: System) {
   await enter("echo resumed-$((answer+1))")
   await screen("resumed-42")
   await assertAdmission()
+  await pageFiles(s, access, address)
   // The linked key is served from what was read and sealed before: listed again, never read.
   assert.equal(await served("STRIPE_KEY"), "sk-journey-0002")
   assert.equal((await vaults.read()).calls["item get"], undefined)

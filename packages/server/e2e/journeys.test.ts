@@ -12,11 +12,14 @@ import { run as jobs } from "./jobs.ts"
 import { run as log } from "./log.ts"
 import { run as mcpEvents } from "./mcp-events.ts"
 import { run as plan } from "./plan.ts"
+import { run as jobLibrary, saves } from "./job-library.ts"
 import { calls, controls as pipelineControls, run as pipelines } from "./pipelines.ts"
 import { run as push } from "./push.ts"
 import { run as formerName } from "./former-name.ts"
+import { run as gatewaySignIn } from "./gateway-signin.ts"
 
-describe("Throne through Chrome and its public listeners", () => {
+// Each has a home, database, herdr-core, ports and Chrome of its own (system.ts).
+describe.concurrent("Throne through Chrome and its public listeners", () => {
   beforeAll(async () => {
     // Journeys run side by side while one is being worked on share a build made before.
     if (process.env.THRONE_E2E_BUILT === "1") return
@@ -28,67 +31,11 @@ describe("Throne through Chrome and its public listeners", () => {
     )
   }, 180_000)
 
-  test(
-    "settings and a live terminal survive a server restart",
-    () => journey("restart", restart),
-    // The first journey, so it runs while every other job still does.
-    180_000,
-  )
-  test(
-    "an install from before throne had its name keeps its state, agents, asks, jobs and pages",
-    () => journey("former-name", formerName),
-    90_000,
-  )
-  test(
-    "throne's page inside Claude answers an ask, chats, types in a terminal and edits a Doc over the connector",
-    () => journey("claude-view", claudeView),
-    120_000,
-  )
-  test("two editors share a document and reload it", () => journey("docs", docs), 90_000)
-  test(
-    "MCP Events resume after a crash and wake an agent and a bot",
-    () => journey("events", mcpEvents),
-    200_000,
-  )
-  test(
-    "calls through the gateway are kept in the log, found, and kept out by its settings",
-    () => journey("log", log),
-    90_000,
-  )
+  // The longest first: they run side by side, and one begun late would be waited for alone.
   test(
     "a webhook reaches a bot across a crash, a Claude project and a Duet channel, and an MCP event an agent, each once",
     () => journey("push", push),
-    240_000,
-  )
-  test(
-    "Library search, layout, rename, archive, history and deletion",
-    () => journey("library", library),
-    90_000,
-  )
-  test(
-    "an agent receives its Inbox answer and resumes the same conversation",
-    () => journey("agent", agent),
-    120_000,
-  )
-  test(
-    "a bot takes its chat as typed lines, remembers the conversation after restart, keeps it when moved to omp, and its jobs fire from Jobs",
-    () => journey("bot", bot),
-    360_000,
-  )
-  test(
-    "pinned bots keep their order, and agents move under bots and agents",
-    () => journey("pins", pins),
-    90_000,
-  )
-  test(
-    "a job's run shows its log coloured, and a restart neither fails a run nor loses its retry",
-    () => journey("jobs", jobs),
-    120_000,
-  )
-  test(
-    "a pipeline moves what its services and scripts find along its own wiring, each once, and its map is that wiring",
-    () => journey("pipelines", pipelines),
-    240_000,
+    300_000,
   )
   test(
     "a pipeline held, crashed, stuck or stopped loses nothing and sends nothing twice",
@@ -96,8 +43,79 @@ describe("Throne through Chrome and its public listeners", () => {
     300_000,
   )
   test(
-    "a script and a service call scripts and pipelines, across a restart",
+    "a bot takes its chat as typed lines, remembers the conversation after restart, keeps it when moved to omp, and its jobs fire from Jobs",
+    () => journey("bot", bot),
+    360_000,
+  )
+  test(
+    "MCP Events resume after a crash and wake an agent and a bot",
+    () => journey("events", mcpEvents),
+    200_000,
+  )
+  test(
+    "a pipeline moves what its services and scripts find along its own wiring, each once, and its map is that wiring",
+    () => journey("pipelines", pipelines),
+    300_000,
+  )
+  test(
+    "an agent receives its Inbox answer and resumes the same conversation",
+    () => journey("agent", agent, { motion: true }),
+    240_000,
+  )
+  test(
+    "settings and a live terminal survive a server restart",
+    () => journey("restart", restart),
+    180_000,
+  )
+  test(
+    "a job's run shows its log coloured, and a restart neither fails a run nor loses its retry",
+    () => journey("jobs", jobs),
+    240_000,
+  )
+  test(
+    "a script and a service call scripts and pipelines, across a restart and a crash, and change only with what they fit",
     () => journey("calls", calls),
+    180_000,
+  )
+  test(
+    "a save that does not come up is put back whole, and items in flight are let through first",
+    () => journey("saves", saves),
+    180_000,
+  )
+  test(
+    "throne's page inside Claude answers an ask, chats, types in a terminal and edits a Doc over the connector",
+    () => journey("claude-view", claudeView),
+    120_000,
+  )
+  test(
+    "pinned bots keep their order, and agents move under bots and agents",
+    () => journey("pins", pins),
+    90_000,
+  )
+  test(
+    "an install from before throne had its name keeps its state, agents, asks, jobs and pages",
+    () => journey("former-name", formerName),
+    90_000,
+  )
+  test(
+    "Library search, layout, rename, archive, history and deletion",
+    () => journey("library", library, { motion: true }),
+    120_000,
+  )
+  test(
+    "what a script no longer waits for is stopped, and what it was told it is told again",
+    () => journey("job-library", jobLibrary),
+    180_000,
+  )
+  test(
+    "calls through the gateway are kept in the log, found, and kept out by its settings",
+    () => journey("log", log),
+    90_000,
+  )
+  test("two editors share a document and reload it", () => journey("docs", docs), 90_000)
+  test(
+    "a server added by its URL has its auth detected, signs in on save and shows connected",
+    () => journey("gateway-signin", gatewaySignIn),
     120_000,
   )
   test(

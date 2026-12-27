@@ -150,6 +150,9 @@ test("models are kept with references to their keys, never keys", async () => {
           decisions,
           moved: async (names) => moved.push(...names),
           wait: () => 0,
+          outside: async (text) => text,
+          readers: async () => ({ decision: true, endpoint: true }),
+          write: async () => null,
         }).find((tool) => tool.name === name)!,
         args as never,
       ),
@@ -314,4 +317,54 @@ test("a key that cannot be read is asked for once a while, and never repeated by
   expect(String(error)).not.toContain("s3cret-key")
   expect(String(error)).toContain("[key]")
   await db.close()
+})
+
+test("a prompt is read by the decision model, else the one that names agents, else by nobody", async () => {
+  const read = async (
+    answer: () => Response | Promise<Response>,
+    write: () => Promise<string | null>,
+    set = true,
+    readers = { decision: true, endpoint: true },
+  ) => {
+    const { db, decisions } = await world([answer, answer, answer])
+    if (!set) await decisions.save({ models: [], default: null })
+    const tool = decisionActions({
+      decisions,
+      moved: async () => undefined,
+      wait: () => 0,
+      outside: async (text) => text,
+      readers: async () => readers,
+      write,
+    }).find((one) => one.name === "read_prompt")!
+    const said = await gatewayContext.run(owner, () =>
+      runAction(tool, { prompt: "Think hard and fix it" } as never),
+    )
+    await db.close()
+    return said as { says: { effort: string | null } | null }
+  }
+  const named = async () => '{"effort":"high"}'
+  const refused = () => new Response("no", { status: 400 })
+  expect((await read(refused, named)).says?.effort).toBe("high")
+  expect((await read(refused, named, false)).says?.effort).toBe("high")
+  // One switched off is not asked, however ready it is.
+  const never = () => {
+    throw new Error("asked")
+  }
+  const endpointOnly = { decision: false, endpoint: true }
+  expect((await read(never, named, true, endpointOnly)).says?.effort).toBe("high")
+  let asked = 0
+  const counted = async () => {
+    asked++
+    return named()
+  }
+  expect(await read(refused, counted, true, { decision: true, endpoint: false })).toEqual({
+    says: null,
+  })
+  expect(await read(never, counted, true, { decision: false, endpoint: false })).toEqual({
+    says: null,
+  })
+  expect(asked).toBe(0)
+  // With neither, or with both failing, there is an answer all the same: that it says nothing.
+  expect(await read(refused, async () => null, false)).toEqual({ says: null })
+  expect(await read(refused, () => Promise.reject(new Error("down")))).toEqual({ says: null })
 })

@@ -434,13 +434,8 @@ fn zoom(app: &AppHandle, steps: i32) {
 }
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let switch = MenuItem::with_id(
-        app,
-        "switch",
-        "Switch Server…",
-        true,
-        Some("CmdOrCtrl+Shift+O"),
-    )?;
+    // No key: a menu's key is taken before the page sees it, and throne's UI has its own.
+    let switch = MenuItem::with_id(app, "switch", "Switch Server…", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, "reload", "Reload", true, Some("CmdOrCtrl+R"))?;
     let server = SubmenuBuilder::new(app, "Server")
         .item(&switch)

@@ -1,5 +1,5 @@
-import { Mount, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Mount, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import type { TerminalControl, TerminalNotice } from "@throne/protocol"
 import { FitAddon } from "@xterm/addon-fit"
 import { ImageAddon } from "@xterm/addon-image"
@@ -98,7 +98,7 @@ const peekHeight = 200
 
 /**
  * Keys the terminal never sees: throne's own (⌥C), and every ⌘ key,
- * which is the browser's (⌘V pastes, ⌘C copies) or throne's (⌘O, ⌘I, ⌘D).
+ * which is the browser's (⌘V pastes, ⌘C copies) or throne's (⌘I, ⌘D, ⌘⇧O).
  * With the kitty keyboard on, xterm would otherwise send a ⌘ key to the
  * program and cancel it, so neither the paste nor the shortcut happened.
  */

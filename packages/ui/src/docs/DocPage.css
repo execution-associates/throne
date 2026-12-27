@@ -293,7 +293,7 @@
   pointer-events: none;
 }
 .rich-doc .selectedCell::after {
-  content: "";
+  content: "" / "";
   position: absolute;
   inset: 0;
   background-color: var(--peach-tint);
@@ -309,7 +309,7 @@
   position: absolute;
 }
 .rich-doc .ProseMirror-gapcursor::after {
-  content: "";
+  content: "" / "";
   display: block;
   position: absolute;
   top: -2px;

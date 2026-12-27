@@ -1716,7 +1716,12 @@ test("a screen's reported scheme repaints only the omp agents it launched", asyn
 
 test("the new-agent defaults are one record, set field by field and per project", async () => {
   const { tool, http } = await world()
-  expect((await tool("get_agent_defaults")).json()).toEqual({ projects: {}, autoTitle: true })
+  expect((await tool("get_agent_defaults")).json()).toEqual({
+    projects: {},
+    autoTitle: true,
+    readWithDecision: true,
+    readWithEndpoint: true,
+  })
   const set = await tool("set_agent_defaults", {
     kind: "git",
     project: "throne",
@@ -1736,6 +1741,8 @@ test("the new-agent defaults are one record, set field by field and per project"
     project: "/p/exa/throne",
     projects: { "/p/exa/throne": { base: "origin/main" } },
     autoTitle: true,
+    readWithDecision: true,
+    readWithEndpoint: true,
   })
   expect((await tool("set_agent_defaults", { base: "main" })).text).toContain("for_project")
   expect((await tool("set_agent_defaults", { for_project: "throne", base: "a..b" })).error).toBe(
@@ -2187,6 +2194,48 @@ test("an agent marks itself done mid-turn; another agent at work waits until it 
   expect(done.status).toBe(200)
   expect(done.json.parked).toMatchObject({ title: "Stalwart upgrade", cwd: "/p/exa/throne" })
   expect((await deps.parked.list()).map((one) => one.title)).toEqual(["Stalwart upgrade"])
+  expect(calls).toContain('terminal.kill {"terminal":"t2"}')
+})
+
+test("a resume waits until the archived agent's dev servers have stopped", async () => {
+  const transcripts = { session: async () => undefined }
+  const stopped = Promise.withResolvers<void>()
+  const asked: Array<string> = []
+  const { http, runs, terminals, deps } = await world({
+    terminals: { transcripts } as any,
+    devServers: {
+      of: async () => () => stopped.promise,
+      settled: async (cwd) => {
+        asked.push(cwd)
+        await stopped.promise
+      },
+    },
+  })
+  terminals.push(terminal("t2"))
+  expect((await http("POST", "terminals/park", { terminal: "t2" })).status).toBe(200)
+  const [parked] = await deps.parked.list()
+  const resuming = http("POST", `parked/${parked!.id}/resume`, {})
+  await eventually(() => expect(asked).toEqual(["/p/exa/throne"]))
+  expect(runs).toEqual([])
+  // Still in Done meanwhile: a throne that restarts now does not lose it.
+  expect(await deps.parked.list()).toHaveLength(1)
+  stopped.resolve()
+  expect((await resuming).status).toBe(200)
+  expect(runs).toHaveLength(1)
+})
+
+test("an agent started without throne archives, and resumes as throne's agent", async () => {
+  let session: { id: string; path: string; machine: null } | undefined
+  const transcripts = { session: async () => session }
+  const { http, calls, terminals, deps } = await world({ terminals: { transcripts } as any })
+  terminals.push(terminal("t2", { labels: {} }))
+  // Without its conversation there is nothing to resume it by: it is left running.
+  expect((await http("POST", "terminals/park", { terminal: "t2" })).status).toBe(409)
+  expect(calls).not.toContain('terminal.kill {"terminal":"t2"}')
+  session = { id: "own", path: "/own.jsonl", machine: null }
+  const done = await http("POST", "terminals/park", { terminal: "t2" })
+  expect(done.status).toBe(200)
+  expect((await deps.parked.list())[0]!.labels["throne.kind"]).toBe("agent")
   expect(calls).toContain('terminal.kill {"terminal":"t2"}')
 })
 
@@ -2903,6 +2952,42 @@ test("create_agent loads no channels and has throne answer the trust dialog in i
   expect(run.labels["throne.trusted"]).toBe("/work")
   await Bun.sleep(20)
   expect(pressed).toEqual([])
+})
+
+test("a deleted agent is not in Done, and resumes with its session and its removed worktree back", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "throne-deleted-"))
+  const repo = join(dir, "repo")
+  const path = join(dir, "checkouts", "task")
+  const git = (...args: string[]) =>
+    expect(
+      Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args])
+        .exitCode,
+    ).toBe(0)
+  git("init", "-q", "-b", "main", repo)
+  git("-C", repo, "commit", "-q", "--allow-empty", "-m", "first")
+  git("-C", repo, "worktree", "add", "-q", "-b", "task", path)
+  const session = { id: "kept", path: "/kept.jsonl", machine: null }
+  const { terminals, tool, runs, deps } = await world({
+    terminals: { transcripts: { session: async () => session } } as any,
+  })
+  const labels = {
+    "throne.kind": "agent",
+    "throne.checkout": path,
+    "throne.repo": repo,
+    "throne.branch": "task",
+  }
+  terminals.push(terminal("t2", { cwd: path, labels }))
+  expect((await tool("delete_agent", { agent: "t2" })).json().checkout.removed).toBe(true)
+  expect(await Bun.file(join(path, ".git")).exists()).toBe(false)
+  expect(await deps.parked.list()).toEqual([])
+  const [deleted] = await deps.parked.deleted()
+  expect(deleted).toMatchObject({ address: "t2", session: "kept" })
+
+  expect((await tool("resume_archived", { id: String(deleted!.id) })).error).toBe(false)
+  expect(runs.at(-1)).toMatchObject({ cwd: path })
+  expect(runs.at(-1)!.argv).toContain("kept")
+  expect(await Bun.file(join(path, ".git")).exists()).toBe(true)
+  expect(await deps.parked.deleted()).toEqual([])
 })
 
 test("deleting an agent and forgetting a parked agent retire their page queues and state", async () => {

@@ -1,4 +1,4 @@
-import { Mount } from "@effect/ui"
+import { Mount } from "effect/ui"
 import { Effect, Schema, Stream } from "effect"
 import { AppRoute, type Place, placeOf } from "../routes.ts"
 

@@ -5,6 +5,7 @@
 //   bun infra/verify/jobs.ts [check|test|all]
 //
 // A job's output is shown only when it fails. Exits non-zero when any job did.
+import { availableParallelism, loadavg } from "node:os"
 import { resolve } from "node:path"
 import { ensurePostgres } from "./postgres.ts"
 
@@ -48,9 +49,23 @@ const checks = (): Array<Job> => [
 
 // The first test in a run to open a database builds the template every test's
 // database is copied from (every migration, a few seconds), and the jobs here
-// run at once: bun's 5 s per test is too short for that one. CI supplies a
+// run at once, beside whatever else the machine does: bun's 5 s per test is too
+// short, and a minute only ends a test that is stuck. CI supplies a
 // Postgres service; the sandbox starts its own. Browser journeys are ordinary
 // Bun tests under packages/server, not a separate opt-in runner.
+//
+// The journeys run side by side, and the server's test files in processes of
+// their own: one after another, either would outlast every other job here.
+// timings.json has how long each file took, so that the longest start first: one
+// begun last is waited for alone. `--update-timings` beside it writes it again.
+// As many as the CPUs nothing else is using: more only wait on each other until
+// they are out of time. On a busy machine still some, which get their share.
+const cpus = availableParallelism()
+const free = Math.max(0, cpus - loadavg()[0]!)
+const atOnce = (each: number, most: number) =>
+  Math.max(Math.min(6, Math.floor(cpus / each)), Math.min(most, Math.floor(free / each)), 2)
+const journeysAtOnce = atOnce(4 / 3, 14)
+const serverWorkers = atOnce(2, 12)
 const tests = (database: string | undefined): Array<Job> => [
   { kind: "test", name: "test-share", command: "cd packages/share && bun run test" },
   ...(database === undefined
@@ -59,21 +74,19 @@ const tests = (database: string | undefined): Array<Job> => [
         {
           kind: "test" as const,
           name: "test-server",
-          command:
-            "bun test --timeout 20000 packages/server/test packages/server/src packages/protocol",
-          env: { THRONE_TEST_DATABASE_URL: database },
+          command: `bun test --parallel=${serverWorkers} --timings=infra/verify/timings.json --timeout 60000 packages/server/test packages/server/src packages/protocol`,
+          env: { THRONE_TEST_DATABASE_URL: database, THRONE_TEST_SCHEMA_MS: "5000" },
         },
-        // The browser journeys mostly wait: beside the other server tests, not after.
         {
           kind: "test" as const,
           name: "test-journeys",
-          command: "bun test --timeout 20000 packages/server/e2e",
+          command: `bun test --max-concurrency=${journeysAtOnce} --timeout 60000 packages/server/e2e`,
           env: { THRONE_TEST_DATABASE_URL: database },
         },
         {
           kind: "test" as const,
           name: "test-chat",
-          command: "bun test --timeout 20000 packages/chat",
+          command: "bun test --timeout 60000 packages/chat",
           env: { THRONE_TEST_DATABASE_URL: database },
         },
       ]),
@@ -183,8 +196,24 @@ if (what !== "check") {
     })
   }
 }
+// Names this run's databases (packages/chat/server/src/pg.ts): its processes share their
+// template, and what a killed one left is dropped at the end.
+const run = crypto.randomUUID().slice(0, 8)
+process.env.THRONE_TEST_RUN = run
 const jobs = [...checks(), ...tests(database)].filter((job) => what === "all" || job.kind === what)
+if (what !== "check")
+  console.log(
+    `${cpus} CPUs, ${Math.round(free)} free: ${journeysAtOnce} journeys and ${serverWorkers} server test files at once`,
+  )
 const results = [...early, ...(await Promise.all(jobs.map((job) => runJob(job, cwd))))]
+
+if (database !== undefined) {
+  const sql = new Bun.SQL(database, { max: 1 })
+  const left = await sql`SELECT datname FROM pg_database WHERE datname LIKE ${`throne_t%_${run}_%`}`
+  for (const { datname } of left)
+    await sql.unsafe(`DROP DATABASE IF EXISTS ${datname} WITH (FORCE)`).catch(() => {})
+  await sql.close()
+}
 
 for (const r of results)
   console.log(`${(r.ok ? "ok" : "FAILED").padEnd(7)} ${r.name.padEnd(12)} ${r.seconds}s`)

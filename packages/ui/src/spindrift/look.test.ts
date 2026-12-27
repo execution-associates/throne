@@ -1,0 +1,84 @@
+// The look over every theme: its text holds on what it is set on, over the
+// brightest ink the field can put behind it, and its shaders get real colours.
+import { describe, expect, it } from "vitest"
+import { FIELD_SURFACE } from "../domain/character.ts"
+import {
+  builtInThemes,
+  contrast,
+  FIELD,
+  FIELD_SOAK,
+  FIELD_WASH,
+  fieldColours,
+  fieldDim,
+  legibleMuted,
+  mix,
+  paletteFrom,
+  type ThemeDef,
+} from "../domain/themes.ts"
+
+const made = (["light", "dark"] as const).flatMap((scheme) =>
+  ["#febe75", "#2b6cb0", "#7a3f62"].map((accent): ThemeDef => ({
+    ...builtInThemes[0]!,
+    id: `${scheme}-${accent}`,
+    scheme,
+    ...paletteFrom(scheme, accent),
+  })),
+)
+const themes = [...builtInThemes, ...made]
+
+describe("the look", () => {
+  it("gives the shaders five solid colours in every theme", () => {
+    for (const theme of themes) {
+      const colours = fieldColours(theme)
+      expect(Object.keys(colours)).toEqual([
+        "--fx-paper",
+        "--fx-core",
+        "--fx-cool",
+        "--fx-warm",
+        "--fx-glow",
+      ])
+      for (const one of Object.values(colours)) expect(one).toMatch(/^#[0-9a-f]{6}$/i)
+    }
+  })
+
+  it("keeps text readable on solid surfaces, and on what is picked", () => {
+    for (const theme of themes) {
+      const u = theme.ui
+      for (const ground of [u.panelBg, u.surfaceDim]) {
+        expect(contrast(u.text, ground), `${theme.id} text`).toBeGreaterThanOrEqual(7)
+        expect(contrast(legibleMuted(theme), ground), `${theme.id} muted`).toBeGreaterThanOrEqual(
+          4.5,
+        )
+      }
+    }
+  })
+
+  it("keeps muted text readable over the field: in a chat or a terminal, and on a panel", () => {
+    for (const theme of themes) {
+      const u = theme.ui
+      const dim = fieldDim(theme, theme.dim)
+      const colours = fieldColours(theme)
+      const solid = FIELD_SURFACE[theme.scheme]
+      for (const ink of Object.values(colours)) {
+        const page = mix(ink, u.panelBg, dim)
+        const washed = mix(page, u.panelBg, FIELD_WASH)
+        const says = `${theme.id} on ${ink}`
+        expect(contrast(u.text, washed), says).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(legibleMuted(theme), washed), says).toBeGreaterThanOrEqual(3)
+        for (const soaked of [colours["--fx-warm"]!, colours["--fx-cool"]!]) {
+          const panel = mix(mix(page, u.panelBg, solid), soaked, FIELD_SOAK)
+          expect(contrast(u.text, panel), says).toBeGreaterThanOrEqual(4.5)
+          expect(
+            contrast(legibleMuted(theme), panel),
+            `${says}, a panel's corner`,
+          ).toBeGreaterThanOrEqual(3)
+        }
+      }
+    }
+  })
+
+  it("is the backdrop of throne's own themes, but for the one worn inside Claude", () => {
+    for (const theme of builtInThemes)
+      expect(theme.backdrop).toBe(theme.id.startsWith("anthropocentric") ? "none" : FIELD)
+  })
+})

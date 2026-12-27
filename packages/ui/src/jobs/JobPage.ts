@@ -3,8 +3,8 @@
 // alerts and limits), its own UI, its Runs, its Triggers, its Code (each of its
 // files in an editor, its packages, secrets and default input) and its Settings.
 import { Icon } from "../icons.ts"
-import { Command, Component, Mount, Router, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { browserZone } from "../domain/schedule.ts"
 import { describeCron, elapsed, when } from "../domain/time.ts"
@@ -990,7 +990,7 @@ export const JobPage = Html.component({
     ClickedDelete: ($) => $.evolve({ deleting: true }),
     ClickedKeep: ($) => $.evolve({ deleting: false }),
     ConfirmedDelete: ($) => $.run(Delete.make({ name: $.props.name })),
-    Deleted: ($) => $.run(go(jobsRoute())),
+    Deleted: ($) => $.run(go(jobsRoute($.model.job === null ? "jobs" : tabOf($.model.job.spec)))),
     // ---- Triggers
     ToggledAdd: ($) => $.evolve({ adding: (open) => !open, error: null }),
     PickedAdd: ($, { kind }) => $.evolve({ addKind: kind }),
@@ -1178,7 +1178,7 @@ export const JobPage = Html.component({
     const deps = dependenciesOf(job)
     const depsSummary = () =>
       deps.length === 0
-        ? h.p.class("text-13 text-muted").children("Only Bun and throne/jobs.")
+        ? h.p.class("text-13 text-muted").children("Only Bun, effect and throne.")
         : h.div.class("flex flex-col gap-1").children(
             deps.map((one) =>
               h.div
@@ -1542,7 +1542,7 @@ export const JobPage = Html.component({
                       ),
                     resolved[dep] !== undefined &&
                       h.span
-                        .class("flex-none font-mono text-11 tabular text-muted")
+                        .class("flex-none font-label text-11 tabular text-muted")
                         .children(resolved[dep]),
                     Button(h, {
                       kind: "link",
@@ -1560,7 +1560,7 @@ export const JobPage = Html.component({
                       .class("min-w-0 flex-1 truncate-1 font-mono text-12 text-ink")
                       .children(dep),
                     h.span
-                      .class("flex-none font-mono text-11 tabular text-muted")
+                      .class("flex-none font-label text-11 tabular text-muted")
                       .children(resolved[dep] ?? "latest, at save"),
                     Button(h, { kind: "link", label: "Pin" }).on(
                       "click",
@@ -1598,7 +1598,7 @@ export const JobPage = Html.component({
             h,
             {
               title: "Secrets",
-              description: "secrets.NAME in the script; cut from every log",
+              description: 'secret("NAME") in the script; cut from every log',
               hook: "code-secrets",
             },
             h.div.class("flex flex-col gap-2").children(
@@ -1646,7 +1646,7 @@ export const JobPage = Html.component({
             h,
             {
               title: "Webhooks",
-              description: "hooks.NAME.push(…) in the script, with no key",
+              description: 'push("NAME", …) in the script, with no key',
               hook: "code-hooks",
             },
             h.div.class("flex flex-col gap-2").children(
@@ -1789,7 +1789,7 @@ export const JobPage = Html.component({
                     )
                     .attr("type", "button")
                     .attr("title", path === uiFile ? "Its UI tab" : path)
-                    .attr("aria-pressed", String(path === file))
+                    .attr("aria-pressed", path === file ? "true" : "false")
                     .on("click", JobPageMessage.PickedFile({ file: path }))
                     .children(
                       cut > 0 && h.span.class("text-muted").children(path.slice(0, cut)),
@@ -1847,12 +1847,12 @@ export const JobPage = Html.component({
             h.p
               .class("text-warn")
               .children(
-                "After a sleep, a waitFor or a restart the script runs again from the top, and only a finished step() is skipped: keep everything that changes the world (sending, writing, calling an API) inside a step, or it happens again.",
+                "After a sleep, a waitFor or a restart the script runs again from the top, and only a finished Step.run is skipped: keep everything that changes the world (sending, writing, calling an API) inside a step, or it happens again.",
               ),
             h.p
               .class("text-muted")
               .children(
-                "⌘S saves a new revision, its packages installed and pinned. sleep, waitFor, bot, agent, run and map come from throne/jobs; Bun's $ runs commands.",
+                "⌘S saves a new revision, its packages installed and pinned. Its types are checked as it is saved. Step, sleep, agent, Command and the rest come from throne; the work itself is Effect's.",
               ),
           ),
       )

@@ -2,9 +2,9 @@
 // components, its state the spec's own under throne's (the job, its runs, its
 // last output, read every 3 seconds); or an HTML document in a sandboxed
 // frame, told the same through window.throne.job (ui-bridge.js on the server).
-import { Command, Mount, Router, Subscription, UiSchema } from "@effect/ui"
-import type { View } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Mount, Router, Subscription, UiSchema } from "effect/ui"
+import type { View } from "effect/ui"
+import { Html } from "effect/ui/html"
 import {
   evaluateVisibility,
   resolveBindings,

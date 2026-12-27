@@ -8,8 +8,8 @@
 // <video> given the address itself holds its download open while it is paused:
 // one of the few connections a browser gives a server, and the next tab waits
 // on it before it counts as loaded.
-import { Mount } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import { Mount } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Effect, Stream } from "effect"
 
 const still = "(prefers-reduced-motion: reduce), (max-width: 859.98px)"
@@ -81,8 +81,6 @@ export const MovingBackdrop = <M>(h: Html.H<M>, src: string, scrim: string) =>
     .key(`backdrop-${src}`)
     .class("moving-backdrop")
     .attr("aria-hidden", "true")
-    // Glass paints fixed layers last, over the page: its picture keeps to the still.
-    .attr("data-glass-skip", "")
     .children(
       h.video
         .attr("data-src", src)

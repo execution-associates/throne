@@ -11,8 +11,9 @@ services:
   dev:
     container_name: "${THRONE_SANDBOX:?not set. Use `bun run`, or scripts/isb.ts in place of isb}"
     image: dev-base
-    cpus: 8
-    mem_limit: 8g
+    # No `cpus`: a number pins the sandbox to that many of the host's CPUs, which
+    # other containers are pinned to as well, and it waits there while others idle.
+    mem_limit: 24g
     idmap: auto
     labels:
       owner: throne

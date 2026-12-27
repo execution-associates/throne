@@ -154,12 +154,12 @@ test("argument mirrors compare encoded values and reject absent or extra headers
 })
 
 test("a check that does not finish is no verdict on the arguments", async () => {
-  // Every item compared with every other: far longer than a check may take.
+  // Every item compared with every other: minutes, where the suite gives a check five seconds.
   const slow: EventType = {
     ...incident,
     inputSchema: { type: "object", properties: { ids: { type: "array", uniqueItems: true } } },
   }
-  const ids = Array.from({ length: 40_000 }, (_, id) => ({ id }))
+  const ids = Array.from({ length: 200_000 }, (_, id) => ({ id }))
   const refused = validateArguments(slow, { ids })
   await expect(refused).rejects.toBeInstanceOf(SchemaCheckUnfinished)
   await expect(refused).rejects.not.toBeInstanceOf(RpcError)

@@ -1,7 +1,7 @@
 // What throne shows of a page inside Claude where it cannot be the page itself: its
 // picture, which the server draws (page-pictures.ts), or for an address, which throne
 // never opens and Claude's panel cannot load, the way to it.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 
 /** A page's picture, from the address its file is served at. */
 export const pictureOf = (src: string, size: "card" | "whole"): string =>

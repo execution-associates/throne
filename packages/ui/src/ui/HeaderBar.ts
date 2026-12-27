@@ -6,8 +6,8 @@
 // controls marked `foldClass` into its ⋯ and shows the ones marked
 // `unfoldClass`.
 import { Icon } from "../icons.ts"
-import { Mount, type View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import { Mount, type View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Effect, Stream } from "effect"
 import { cx } from "./cx.ts"
 import { NameWithAi } from "./Field.ts"

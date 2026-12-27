@@ -79,7 +79,9 @@ describe("a bot's chat under its threads name", () => {
 
 test("Jobs' addresses: tabs, a job and its tabs, a new one from a starter, a run", () => {
   const at = (path: string) => placeOf(Option.getOrThrow(AppRoute.parse(path)))
-  expect(at("/jobs")).toEqual({ kind: "jobs", tab: "jobs" })
+  expect(at("/jobs")).toEqual({ kind: "jobs", tab: "pipelines" })
+  expect(at("/pipelines")).toEqual({ kind: "jobs", tab: "pipelines" })
+  expect(at("/scripts")).toEqual({ kind: "jobs", tab: "jobs" })
   expect(at("/runs")).toEqual({ kind: "jobs", tab: "runs" })
   // The old Triggers tab and editor still open somewhere.
   expect(at("/triggers")).toEqual({ kind: "jobs", tab: "jobs" })

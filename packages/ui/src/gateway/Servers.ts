@@ -1,6 +1,6 @@
 import { inClaude } from "../embed/marker.ts"
-import { Command, Subscription, UiSchema, type View } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Command, Subscription, UiSchema, type View } from "effect/ui"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import { GatewayInput, GatewayView } from "@throne/protocol"
 import { Effect, Schema as S, Stream } from "effect"
 import { agoLong, ago } from "../domain/time.ts"
@@ -8,10 +8,11 @@ import { RowMenu, type MenuItem } from "../shell/Menu.ts"
 import { Mark, type MarkKind } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
+import { Modal } from "../ui/Modal.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Loading, Spinner } from "../ui/Loading.ts"
 import { Segmented } from "../ui/Segmented.ts"
-import { Confirm, Empty, ErrorLine } from "../settings/parts.ts"
+import { Empty, ErrorLine } from "../settings/parts.ts"
 import {
   Catalog,
   connectServer,
@@ -138,7 +139,7 @@ export const ServerDetails = Html.component({
                         "gw-entry flex w-full min-w-0 items-baseline gap-3 py-2 text-left text-12 cursor-pointer",
                       )
                       .attr("type", "button")
-                      .attr("aria-expanded", String(open))
+                      .attr("aria-expanded", open ? "true" : "false")
                       .on("click", D.ToggledEntry({ name: x.name }))
                       .children(
                         h.code.class("flex-none text-strong").children(x.name),
@@ -208,7 +209,7 @@ export const ServerMessage = UiSchema.TaggedEnum({
   PickedMenu: { id: S.String },
   ClickedEdit: { server: S.NullOr(GatewayView) },
   CancelledForm: {},
-  SavedForm: {},
+  SavedForm: { server: GatewayView },
   ClickedRemove: { id: S.String },
   Requested: Operation,
   ClickedRefreshAll: {},
@@ -479,7 +480,15 @@ export const Servers = Html.component({
     },
     ClickedEdit: ($, { server }) => $.evolve({ editing: true, server, confirming: "", error: "" }),
     CancelledForm: ($) => $.evolve({ editing: false, server: null }),
-    SavedForm: ($) => $.evolve({ editing: false, server: null, query: "" }).run(LoadServers.make()),
+    SavedForm: ($, { server }) => {
+      const saved = $.evolve({ editing: false, server: null, query: "" })
+      // Saving an OAuth server that holds no sign-in goes straight on to it.
+      if (server.auth !== "oauth" || !server.enabled || server.secretSet || $.model.busy)
+        return saved.run(LoadServers.make())
+      return saved
+        .evolve({ busy: server.id, error: "" })
+        .run(LoadServers.make(), RunAction.make({ action: "Connect", server }))
+    },
     ClickedRemove: ($, { id }) => $.evolve({ confirming: id }),
     Requested: ($, { action, server }) =>
       $.model.busy
@@ -497,7 +506,10 @@ export const Servers = Html.component({
     HtmlSubscription.onWindow("focus", () => M.Returned()),
     Subscription.make(
       "poll",
-      m.queue.length || m.servers?.some((s) => s.status === "syncing") ? "3 seconds" : "20 seconds",
+      // Short while a sign-in is out in another tab: nothing else says it finished.
+      m.queue.length || m.authorizing.length || m.servers?.some((s) => s.status === "syncing")
+        ? "3 seconds"
+        : "20 seconds",
       (every) =>
         Stream.tick(every).pipe(
           Stream.drop(1),
@@ -519,7 +531,10 @@ export const Servers = Html.component({
         { title: m.server ? `Edit ${m.server.id}` : "Add server" },
         ServerForm(h, {
           props: { server: m.server, ids: servers.map((s) => s.id), callback: m.callback },
-          onEmit: { Saved: () => M.SavedForm(), Cancelled: () => M.CancelledForm() },
+          onEmit: {
+            Saved: ({ server }) => M.SavedForm({ server }),
+            Cancelled: () => M.CancelledForm(),
+          },
         }),
       )
     const active = m.queue[0]
@@ -702,15 +717,34 @@ export const Servers = Html.component({
           ),
           server.description && h.p.class("text-13 text-muted").children(server.description),
           note(server) && ErrorLine(h, note(server) || ""),
-          m.confirming === id &&
-            Confirm(h, {
-              question: `Remove ${id}, its credentials and grants?`,
-              yes: "Remove",
-              no: "Keep",
-              confirm: M.Requested({ server, action: "Remove" }),
-              cancel: M.ClickedRemove({ id: "" }),
-            }),
           ServerDetails(h, { key: `${id}-${lastSync}`, props: { server } }),
+          // A dialog, so the question is where the eye is, not a line far from the menu.
+          Modal(h, {
+            key: "gateway-remove",
+            open: m.confirming === id,
+            onClose: M.ClickedRemove({ id: "" }),
+            popupClass: "gw-remove-dialog p-6",
+            content: (parts) =>
+              h.div
+                .class("flex flex-col gap-4")
+                .children(
+                  parts
+                    .title(h.h2.class("text-16 font-medium text-strong wrap-anywhere"))
+                    .children(`Remove ${id}, its credentials and grants?`),
+                  h.div
+                    .class("flex justify-end gap-2")
+                    .children(
+                      Button(h, { kind: "quiet", label: "Keep" }).on(
+                        "click",
+                        M.ClickedRemove({ id: "" }),
+                      ),
+                      Button(h, { kind: "primary", label: "Remove" }).on(
+                        "click",
+                        M.Requested({ server, action: "Remove" }),
+                      ),
+                    ),
+                ),
+          }),
           m.menu &&
             RowMenu(h, {
               key: `gateway-menu-${m.menus}`,

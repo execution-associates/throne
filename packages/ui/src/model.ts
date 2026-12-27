@@ -1,12 +1,13 @@
 import { Schema } from "effect"
 import { TextSettings } from "./domain/text.ts"
 import { SdkLive } from "./domain/sdk.ts"
-import { builtInThemes, Texture, ThemeDef, themeAgentTitle } from "./domain/themes.ts"
+import { builtInThemes, FIELD, Texture, ThemeDef, themeAgentTitle } from "./domain/themes.ts"
 import { World } from "./domain/world.ts"
 import { AppRoute, JobTab } from "./routes.ts"
 import { MenuAt } from "./shell/Menu.ts"
 import { DraftFile } from "./now/answerFiles.ts"
 import { Pane } from "./domain/pane.ts"
+import { DraftMentions, Mention, MentionQuery } from "./domain/mentions.ts"
 import { AgentDefaultsChange } from "./client.ts"
 import { OmpCatalog } from "./domain/session.ts"
 import { NeedsMe, PlanSnapshot } from "@throne/protocol"
@@ -74,10 +75,10 @@ export const Appearance = Schema.Struct({
   ),
   /** The backdrop under the whole window, every theme: absent is on. */
   whole: Schema.optionalKey(Schema.Boolean),
-  /** The backdrop moves, where it has a loop: absent is on. */
+  /** The backdrop moves, where it can (the field, a picture with a loop): absent is on. */
   motion: Schema.optionalKey(Schema.Boolean),
-  /** What floats over the page (dialogs, menus, tips, notices) as liquid glass: absent is on. */
-  glass: Schema.optionalKey(Schema.Boolean),
+  /** The field bends around the pointer: absent is off. */
+  pointer: Schema.optionalKey(Schema.Boolean),
   /** Chat and terminal text (domain/text.ts): absent fields are the defaults. */
   text: Schema.optionalKey(TextSettings),
   /** Claude Code's theme: follow (absent) repaints every session as throne's scheme changes; launch sets it as each starts. */
@@ -88,6 +89,8 @@ export const Appearance = Schema.Struct({
   keys: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   /** Codex's usage windows in the footer beside Claude Code's: off when absent. */
   codexUsage: Schema.optionalKey(Schema.Boolean),
+  /** Execution Associates' wordmark in the middle of the footer: absent is on. */
+  exaMark: Schema.optionalKey(Schema.Boolean),
 })
 export type Appearance = typeof Appearance.Type
 
@@ -216,6 +219,12 @@ export const AppModel = Schema.Struct({
   pinRev: Schema.Number,
   /** Unsent text, by field: `answer:<id>:<q>`, `ask:<id>`. */
   drafts: Schema.Record(Schema.String, Schema.String),
+  /** What the @ mentions in a chat's draft stand for, by the draft's key. */
+  draftMentions: Schema.Record(Schema.String, DraftMentions),
+  /** The @ word being typed in a chat, or null. */
+  mention: Schema.NullOr(MentionQuery),
+  /** The models @ offers, by where they are listed (modelSource); absent until first asked for. */
+  mentionModels: Schema.Record(Schema.String, Schema.Array(Mention)),
   /** Only one handoff per agent. A conflict keeps both drafts until the person reconciles them. */
   draftTransfers: Schema.Record(Schema.String, Schema.Literals(["pending", "conflict"])),
   /** Files pasted into a draft, by the same key: what its "[Image 1]" stands for. */
@@ -275,6 +284,8 @@ export const AppModel = Schema.Struct({
     kind: Schema.Literals(["git", "scratch", "terminal"]),
     preset: Schema.String,
     n: Schema.Number,
+    /** Counts ⌘⇧O and ⌘⇧P pressed while it is open. */
+    asked: Schema.Number,
     opened: Schema.Number,
     /** What the server said when it refused, shown in the dialog. */
     problem: Schema.NullOr(Schema.String),
@@ -388,7 +399,7 @@ export const AppModel = Schema.Struct({
     Schema.Struct({ file: Schema.String, problems: Schema.Array(Schema.String) }),
   ),
   /** The texture images for the active theme, as blob URLs, and what they were drawn for. */
-  fx: Schema.Struct({ key: Schema.String, glow: Schema.String, grain: Schema.String }),
+  fx: Schema.Struct({ key: Schema.String, grain: Schema.String }),
   /** The theme whose card Settings › Appearance has open, and the custom one being edited. */
   themeCard: Schema.String,
   editingTheme: Schema.NullOr(Schema.String),
@@ -451,6 +462,9 @@ export const AppModel = Schema.Struct({
 export type AppModel = typeof AppModel.Type
 
 export const draftOf = (model: AppModel, key: string): string => model.drafts[key] ?? ""
+/** What the mentions in a draft stand for. */
+export const mentionsOf = (model: AppModel, key: string): DraftMentions =>
+  model.draftMentions[key] ?? {}
 
 /** The files pasted into a draft. */
 export const draftFilesOf = (model: AppModel, key: string): ReadonlyArray<DraftFile> =>
@@ -473,13 +487,20 @@ export const activeTheme = (model: AppModel): ThemeDef => {
   return themeById(model, dark ? a.dark : a.light)
 }
 
-/** A theme's texture, backdrop and dim: the person's choice, else the theme's defaults. */
-export const prefsOf = (model: AppModel, theme: ThemeDef) =>
-  model.appearance.prefs[theme.id] ?? {
-    texture: theme.texture,
-    backdrop: theme.backdrop,
-    dim: theme.dim,
-  }
+/**
+ * A theme's texture, backdrop and dim: the person's choice, else the theme's defaults. A
+ * chosen picture the theme does not have gives its default backdrop.
+ */
+export const prefsOf = (model: AppModel, theme: ThemeDef) => {
+  const { texture, backdrop, dim } = theme
+  const chosen = model.appearance.prefs[theme.id]
+  if (chosen === undefined) return { texture, backdrop, dim }
+  const has =
+    chosen.backdrop === "none" ||
+    chosen.backdrop === FIELD ||
+    theme.wallpapers.some((one) => one.id === chosen.backdrop)
+  return has ? chosen : { ...chosen, backdrop }
+}
 
 /**
  * What an agent's page shows: the person's choice, else Chat for a Claude

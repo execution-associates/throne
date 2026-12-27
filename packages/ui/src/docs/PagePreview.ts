@@ -12,7 +12,7 @@
 // While nothing has loaded, the card's mark shows. A shield over the frame
 // (the card's own) takes every touch, so a swipe scrolls the Library.
 
-import { Mount } from "@effect/ui"
+import { Mount } from "effect/ui"
 import { Effect, Schema, Stream } from "effect"
 import { addressFrame } from "../agent/PageView.ts"
 import { pageDocument } from "../agent/page-bridge.ts"

@@ -1,5 +1,5 @@
-import { Html } from "@effect/ui/html"
-import type { View } from "@effect/ui"
+import { Html } from "effect/ui/html"
+import type { View } from "effect/ui"
 import type { Bot, Terminal } from "@throne/protocol"
 import { askerOf, optionLink, type Ask } from "../domain/chat.ts"
 import type { PermissionAsked } from "../domain/fleet.ts"
@@ -32,6 +32,7 @@ import {
   chipClass,
   codeClass,
   codeTextClass,
+  newTab,
 } from "../ui/Card.ts"
 import { areaClass } from "../ui/Field.ts"
 import { Prose } from "../ui/Prose.ts"
@@ -316,7 +317,7 @@ const Plan = (h: Html.H<AppMessage>, plan: string) =>
     .attr("aria-label", "Plan")
     .attr("tabindex", "0")
     .on("keydown", stay)
-    .children(Prose(h, plan))
+    .children(h.div.class("max-w-plan").children(Prose(h, plan)))
 
 /**
  * What a permission dialog would allow, in full: the person answers on it.
@@ -610,6 +611,8 @@ export const AskCard = (
     ask.options.length === 2 ? (index === 0 ? "y" : "d") : index < 9 ? String(index + 1) : undefined
   const where = agent ? (agent.source === "hook" ? "Dialog" : "Agent") : "Chat"
   const link = agent ? (agent.page ? agent.page : null) : href(askRoute(ask))
+  // Asked from claude.ai: its session is not a page here to go to.
+  const outside = link !== null && newTab(link) !== undefined
   // A plan reads as a document: it takes the width it is given, where other asks keep a dialog's.
   const inline = !linked && !isPlanAsk(ask)
   // A dialog of several questions: one card for all of them, answered with one Submit.
@@ -627,7 +630,7 @@ export const AskCard = (
   return CardShell(
     h,
     index,
-    linked && (!agent || agent.page) ? AppMessage.ClickedGo({ route: askRoute(ask) }) : null,
+    linked && link !== null && !outside ? AppMessage.ClickedGo({ route: askRoute(ask) }) : null,
   )
     .key(ask.id)
     .class(cardClass(focused, inline), "focus:outline-none")
@@ -693,11 +696,13 @@ export const AskCard = (
               ? h.a
                   .class("card-title-link text-inherit no-underline hover:text-accent")
                   .attr("href", link)
+                  .attr("target", newTab(link))
+                  .attr("rel", newTab(link) && "noopener noreferrer")
                   .attr("title", `Open ${who}`)
                   .children(ask.question)
               : ask.question,
           ),
-          ask.why ? CardProse(h, ask.why) : false,
+          ask.why ? CardProse(h, ask.why, isPlanAsk(ask)) : false,
           ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
           terminalOnly &&
             CardDetail(

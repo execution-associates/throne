@@ -27,6 +27,8 @@ export const defaultNaming: NamingSettings = {
   fallback: "claude",
   agents: true,
   terminals: true,
+  readWithDecision: true,
+  readWithEndpoint: true,
 }
 
 const namingKey = "naming"
@@ -506,11 +508,15 @@ export class Namer {
       }
       llm = { baseUrl, model, key }
     }
+    const was = await this.settings()
     const saved: NamingSettings = {
       llm,
       fallback: input.fallback,
       agents: input.agents,
       terminals: input.terminals,
+      // One that does not say leaves these as they were.
+      readWithDecision: input.readWithDecision ?? was.readWithDecision ?? true,
+      readWithEndpoint: input.readWithEndpoint ?? was.readWithEndpoint ?? true,
     }
     await this.deps.store.run(
       "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -553,6 +559,15 @@ export class Namer {
       }
     }
     throw new NamingFailed(failures.join("; "))
+  }
+
+  /**
+   * One question to the endpoint alone, for a short answer wanted soon: the CLIs take
+   * many seconds to start. Null when none is set.
+   */
+  async ask(instruction: string): Promise<string | null> {
+    const { llm } = await this.settings()
+    return llm === null || llm.model === "" ? null : this.askModel(llm, instruction)
   }
 
   nameAgent(prompt: string): Promise<Named> {
@@ -608,7 +623,7 @@ export function namingActions(namer: Namer): ReadonlyArray<ThroneAction> {
     action({
       name: "get_naming",
       description:
-        "How throne names a new agent (from its prompt) and a new terminal (from its command and folder) when no title was given: the OpenAI-compatible endpoint asked first (llm: base URL, model, key reference; or null), then (fallback: claude) the first agent CLI on this machine that answers: claude, codex, opencode, omp, pi; fallback none asks the endpoint alone. agents and terminals say whether each is named.",
+        "How throne names a new agent (from its prompt) and a new terminal (from its command and folder) when no title was given: the OpenAI-compatible endpoint asked first (llm: base URL, model, key reference; or null), then (fallback: claude) the first agent CLI on this machine that answers: claude, codex, opencode, omp, pi; fallback none asks the endpoint alone. agents and terminals say whether each is named. readWithDecision and readWithEndpoint say who reads a new agent's prompt for its settings (read_prompt): the default decision model first, then the endpoint; with both false nobody does.",
       method: "GET",
       path: "naming",
       run: () => namer.settings(),
@@ -616,7 +631,7 @@ export function namingActions(namer: Namer): ReadonlyArray<ThroneAction> {
     action({
       name: "update_naming",
       description:
-        "Replace the naming settings whole: llm (an OpenAI-compatible endpoint: baseUrl, model, and key as an op:// reference or an environment variable's name; or null), fallback (claude: then the local agent CLIs, claude, codex, opencode, omp, pi, in turn; none: the endpoint alone), agents and terminals (on or off).",
+        "Replace the naming settings whole: llm (an OpenAI-compatible endpoint: baseUrl, model, and key as an op:// reference or an environment variable's name; or null), fallback (claude: then the local agent CLIs, claude, codex, opencode, omp, pi, in turn; none: the endpoint alone), agents and terminals (on or off), readWithDecision and readWithEndpoint (who may read a new agent's prompt for its settings; left as they are when absent).",
       method: "PUT",
       path: "naming",
       input: NamingSettings,

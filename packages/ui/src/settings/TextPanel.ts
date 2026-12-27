@@ -1,7 +1,7 @@
 // Settings › Appearance › Chat text and Terminal text.
 // Each change is kept with the appearance on the server, at once; Reset goes
 // back to the defaults (domain/text.ts), set heavier than the faces' regular.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { chatSpec, chatTextOf, fontLabels, terminalSpec, terminalTextOf } from "../domain/text.ts"
 import { AppMessage } from "../messages.ts"
 import { activeTheme, type AppModel } from "../model.ts"
@@ -43,12 +43,13 @@ const slider = (
     { label: labels[key] ?? key, for: id, hook: `text-row text-${key}` },
     h.input
       .id(id)
-      .class("w-label max-w-full cursor-pointer accent-accent")
+      .class("dial w-label max-w-full cursor-pointer accent-accent")
       .attr("type", "range")
       .attr("min", String(spec.min))
       .attr("max", String(spec.max))
       .attr("step", String(spec.step))
       .attr("aria-valuetext", shown(value, spec.unit))
+      .style({ "--at": `${((value - spec.min) / (spec.max - spec.min)) * 100}%` })
       .value(String(value))
       .on("input", ({ value: next }) => AppMessage.ChangedText({ part, key, value: Number(next) })),
     h.span.class("font-mono text-12 text-strong tabular").children(shown(value, spec.unit)),
