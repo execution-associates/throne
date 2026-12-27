@@ -15,11 +15,7 @@
 import { createHash } from "node:crypto"
 import { readFileSync, realpathSync } from "node:fs"
 import { cloud, Failed, isb, isbOutput } from "./checkout.ts"
-
-const HERDR_CORE = {
-  version: "0.1.22",
-  sha256: "3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df",
-}
+import { HERDR_CORE } from "./herdr-core.ts"
 
 const SCCACHE = "0.23.0"
 

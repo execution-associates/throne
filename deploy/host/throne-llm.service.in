@@ -9,7 +9,9 @@
 [Unit]
 Description=throne llm: the model gateway throne's sessions use
 Wants=network-online.target user@@UID@.service
-After=network-online.target user@@UID@.service
+After=network-online.target user@@UID@.service docker.service isb.service
+# It exits while Postgres does not answer: tried again until it does.
+StartLimitIntervalSec=0
 
 [Service]
 User=@USER@
