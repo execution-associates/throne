@@ -1,5 +1,5 @@
 // A job's revision as a folder throne runs it in: its main.ts, throne's SDK
-// (sdk/jobs.ts, as the package `throne`), a package.json of what it imports,
+// (sdk/, as the package `throne`), a package.json of what it imports,
 // and those packages installed by Bun. The first build of a revision
 // resolves its packages and keeps the bun.lock it wrote with the revision
 // (job_versions.build); any later build of it (another machine, a state
@@ -223,9 +223,11 @@ async function buildAlone(
     }),
   )
   // One file for all three: throne only reads what main.ts says as it is saved, and runs it after.
+  // A service is not awaited: while a module waits, Bun only prints an error thrown
+  // in a callback, and the service would go on with it, not end and be started again.
   writeFileSync(
     join(dir, starterFile),
-    `import definition from "./main.ts"\nimport { __main } from "./${sdkFolder}/runtime.ts"\nawait __main(definition, ${JSON.stringify(spec.pipeline ? "pipeline" : spec.service ? "service" : "script")})\n`,
+    `import definition from "./main.ts"\nimport { __main } from "./${sdkFolder}/runtime.ts"\n${spec.service ? "void" : "await"} __main(definition, ${JSON.stringify(spec.pipeline ? "pipeline" : spec.service ? "service" : "script")})\n`,
   )
   const dependencies = dependenciesOf(spec, lock)
   writeFileSync(
