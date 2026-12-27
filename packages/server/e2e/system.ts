@@ -33,8 +33,18 @@ export async function chooseMenu(
   button: "left" | "right" = "left",
 ) {
   // A page just opened may not have drawn its menu yet.
-  await page.waitForSelector(trigger, { visible: true })
-  await page.click(trigger, { button })
+  // Nor has a list settled: one drawn anew between the look and the press takes the element away,
+  // and then nothing was pressed.
+  for (const end = Date.now() + 15_000; ;) {
+    await page.waitForSelector(trigger, { visible: true })
+    try {
+      await page.click(trigger, { button })
+      break
+    } catch (error) {
+      const gone = /not clickable|detached|No element found/.test(String(error))
+      if (!gone || Date.now() > end) throw error
+    }
+  }
   await page.waitForSelector(".menu-item", { visible: true })
   for (const item of await page.$$(".menu-item")) {
     if ((await item.evaluate((node) => node.textContent?.trim())) === label) {
@@ -56,6 +66,26 @@ export async function chooseMenu(
     }
   }
   throw new Error(`No ${label} in the open menu`)
+}
+
+const given = new Set<number>()
+/**
+ * A loopback port of this run's own, from below those the kernel hands out. An open page polls
+ * its throne while that restarts: on a port the kernel gave, it would by then reach whichever
+ * test was given the same one.
+ */
+export function ownPort(): number {
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000)
+    if (given.has(port)) continue
+    given.add(port)
+    try {
+      Bun.listen({ hostname: host, port, socket: { data() {} } }).stop(true)
+      return port
+    } catch {
+      // Something else listens there.
+    }
+  }
 }
 
 export async function installCli(home: string, kind: "agent" | "bot") {
@@ -192,8 +222,8 @@ const live = (motion: boolean) =>
         THRONE_UI_DIR: resolve(root, ".dev/e2e/ui"),
         THRONE_DEV_MOD_DIR: join(root, "mod"),
         THRONE_RUNNER: "1",
-        THRONE_PORT: "0",
-        THRONE_LISTEN_BOTS: `${host}:0`,
+        THRONE_PORT: String(ownPort()),
+        THRONE_LISTEN_BOTS: `${host}:${ownPort()}`,
       }
       // Agents start from a login shell, whose profile resets PATH.
       yield* Effect.promise(() =>

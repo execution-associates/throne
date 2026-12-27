@@ -5,7 +5,7 @@ import { mcpHeaders, modernParams } from "@throne/protocol"
 import type { FakeVaults } from "../test/fake-op.ts"
 import { fromBase32, totp } from "../src/totp.ts"
 import { run as pageFiles } from "./page-files.ts"
-import { chooseMenu, type System } from "./system.ts"
+import { chooseMenu, ownPort, type System } from "./system.ts"
 
 /** RFC 6238's seed, in base32. */
 const seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
@@ -190,11 +190,9 @@ export async function run(s: System) {
     )
     return `input[id="${await id.jsonValue()}"]`
   }
-  // Let the kernel pick an unused loopback port. Nothing is exposed outside
-  // the sandbox, and the Access verifier never sees a real Cloudflare token.
-  const reservation = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } })
-  const port = reservation.port
-  reservation.stop(true)
+  // An unused loopback port. Nothing is exposed outside the sandbox, and the
+  // Access verifier never sees a real Cloudflare token.
+  const port = ownPort()
   const access = `http://127.0.0.1:${port}`
   // A row says what it is set to, opens in place, and says it anew once saved.
   const saysOf = (path: string, text: string) =>

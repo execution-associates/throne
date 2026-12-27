@@ -171,7 +171,12 @@ export function upstream() {
         })
       if (path === "/bearer" && state.auth !== "Bearer private-typed") return bad(401)
       if (path === "/headers" && req.headers.get("x-key") !== "private-typed") return bad(401)
-      const { id, method, params, result } = await req.json()
+      // A request without a body is no MCP client's. The suite's processes share the
+      // machine's ports, so another's poll of a server that has gone can land here, and
+      // thrown, it would fail whichever test is running.
+      const body = await req.json().catch(() => undefined)
+      if (body === undefined) return bad()
+      const { id, method, params, result } = body
       if (id === "ping") {
         if (result && Object.keys(result).length === 0) state.pongs++
         return new Response(null, { status: 202 })
