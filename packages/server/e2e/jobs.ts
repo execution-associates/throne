@@ -216,6 +216,16 @@ export async function run(s: System) {
     )
   })
   await page.screenshot({ path: `${captures}/job-shape-mobile.png` })
+  // A phone's Jobs header: all six tabs across it, centred, none cut off.
+  await page.goto(`${base}/jobs`)
+  await page.waitForFunction(() => {
+    const tabs = document.querySelector(".jobs-tabs")
+    if (tabs === null || tabs.querySelectorAll("a").length !== 6) return false
+    const box = tabs.getBoundingClientRect()
+    return (
+      tabs.scrollWidth <= tabs.clientWidth && Math.abs(box.left - (innerWidth - box.right)) <= 1
+    )
+  })
   await page.setViewport(viewport)
   await page.emulateMediaFeatures([])
   await page.goto(`${base}/runs/${run.id}`)
