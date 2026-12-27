@@ -2,6 +2,7 @@
 // that keep the dates under the marks true. j/k move through the rows that can
 // be acted on, the digits act on the row as Now's cards do, `a` cancels every
 // stale todo at once, and Mark reviewed says it was read through.
+import { Icon } from "../icons.ts"
 import { Command, Router, UiSchema, type View } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { PlanSnapshot, Review, type RhythmView, type TaskView } from "@throne/protocol"
@@ -377,7 +378,7 @@ export const ReviewView = Html.component({
             .class("text-muted no-underline hover:text-strong")
             .attr("href", href(planRoute()))
             .children("Plan"),
-          h.span.attr("aria-hidden", "true").children("›"),
+          h.span.attr("aria-hidden", "true").children(Icon(h, "chevron", { small: true })),
           h.span.children("Review"),
         ),
       h.header.class("flex flex-wrap items-center gap-3 border-b border-line pb-3").children(
@@ -534,7 +535,7 @@ const Delivered = (ctx: Ctx) => {
             .key(project.id)
             .class("flex min-h-row items-center gap-2 px-3 text-13 text-ink")
             .children(
-              h.span.class("text-good").children("✓"),
+              h.span.class("text-good").children(Icon(h, "check", { small: true })),
               h.span.children(
                 `${project.client ? `${project.client} · ` : ""}${project.name}, delivered`,
               ),
@@ -551,7 +552,7 @@ const Delivered = (ctx: Ctx) => {
             .key(milestone.id)
             .class("flex min-h-row items-center gap-2 px-3 text-13 text-ink")
             .children(
-              h.span.class("text-good").children("✓"),
+              h.span.class("text-good").children(Icon(h, "check", { small: true })),
               h.span.children(`${project?.name ?? ""} › ${milestone.name}, milestone closed`),
             )
         }),

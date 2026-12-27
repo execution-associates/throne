@@ -902,9 +902,9 @@ const groupOf = (json: string): { name: string; ids: ReadonlyArray<string> } => 
   }
 }
 
-/** "Open in claude.ai" as a link item, only for a claude.ai address. */
+/** "Open in claude.ai" as a link item, only for a claude.ai address, and not where Claude is around it already. */
 const claudeLink = (url: string | null | undefined) =>
-  typeof url === "string" && url.startsWith("https://claude.ai/")
+  !inClaude() && typeof url === "string" && url.startsWith("https://claude.ai/")
     ? [
         {
           id: "remote",

@@ -2,6 +2,7 @@
 // duration, a bar per hour), then every run by day, newest first, each one
 // opening in place to its steps and the tail of its log, and a few at once
 // retried or cancelled. Every job's on the Jobs page; one job's on its own.
+import { Icon } from "../icons.ts"
 import { Command, Subscription, UiSchema } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
@@ -452,6 +453,7 @@ export const RunsList = Html.component({
                           h.span
                             .key(`${step.step}:${step.attempt}`)
                             .class(
+                              "inline-flex items-center gap-1",
                               step.status === "failed"
                                 ? "text-bad"
                                 : step.status === "waiting" || step.status === "running"
@@ -459,7 +461,16 @@ export const RunsList = Html.component({
                                   : "text-ink",
                             )
                             .children(
-                              `${step.status === "succeeded" ? "✓" : step.status === "failed" ? "✕" : "◐"} ${step.step}`,
+                              Icon(
+                                h,
+                                step.status === "succeeded"
+                                  ? "check"
+                                  : step.status === "failed"
+                                    ? "close"
+                                    : "system",
+                                { small: true },
+                              ),
+                              step.step,
                               kindWord(step.kind) !== "" && ` (${kindWord(step.kind)})`,
                               step.ended_at !== null &&
                                 h.span

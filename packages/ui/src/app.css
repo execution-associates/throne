@@ -596,21 +596,37 @@
    texture and backdrop layers.
    =================================================================== */
 
-/* A select's own caret, inset from its edge: the browser's sits flush against
-   the border whatever the padding. Drawn from the theme's muted ink, so every
-   theme colours it. Unlayered, so the px-* utility on .field cannot undo the room
-   it keeps for the caret. */
-select.field {
+/* A select's own caret, inset from its edge: the browser's sits flush against the border
+   whatever the padding, and is not of throne's icons. The icons' chevron, in two strokes of
+   the theme's muted ink, so every theme colours it. Unlayered, so the px-* utility on .field
+   cannot undo the room it keeps for the caret. */
+select:is(.field, .caret) {
   appearance: none;
   padding-right: 1.75rem;
   background-image:
-    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    linear-gradient(
+      45deg,
+      transparent calc(50% - 0.7px),
+      var(--muted) calc(50% - 0.6px) calc(50% + 0.6px),
+      transparent calc(50% + 0.7px)
+    ),
+    linear-gradient(
+      -45deg,
+      transparent calc(50% - 0.7px),
+      var(--muted) calc(50% - 0.6px) calc(50% + 0.6px),
+      transparent calc(50% + 0.7px)
+    );
   background-position:
-    calc(100% - 0.95rem) 55%,
-    calc(100% - 0.65rem) 55%;
-  background-size: 0.3rem 0.3rem;
+    right 13px top calc(50% + 0.5px),
+    right 9px top calc(50% + 0.5px);
+  background-size: 4.5px 4.5px;
   background-repeat: no-repeat;
+}
+select.caret {
+  padding-right: 1.4rem;
+  background-position:
+    right 10px top calc(50% + 0.5px),
+    right 6px top calc(50% + 0.5px);
 }
 
 @layer components {
@@ -641,46 +657,63 @@ select.field {
     --fill: var(--coral);
   }
 
-  /* A status mark: an 8px square, its colour and motion from data-kind. */
+  /* A status mark, drawn as the icons are (icons.ts) on a 12px grid: its shape says the state
+     and its colour says it again. Quiet is an open ring; what is full wants a look. */
   .mark {
+    --mark-ring: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='6' cy='6' r='3.9'/%3E%3C/svg%3E");
+    --mark-dot: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='6' cy='6' r='4' fill='%23000' stroke='none' fill-rule='evenodd'/%3E%3C/svg%3E");
+    --mark-half: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='6' cy='6' r='3.9'/%3E%3Cpath d='M6 2.1a3.9 3.9 0 0 1 0 7.8z' fill='%23000' stroke='none' fill-rule='evenodd'/%3E%3C/svg%3E");
+    --mark-busy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 1.9A4.1 4.1 0 1 1 1.9 6'/%3E%3Ccircle cx='6' cy='6' r='1.5' fill='%23000' stroke='none' fill-rule='evenodd'/%3E%3C/svg%3E");
+    --mark-ticked: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cmask id='m'%3E%3Cpath fill='%23fff' stroke='none' d='M0 0h12v12H0z'/%3E%3Cpath d='m4 6.2 1.4 1.4L8.1 4.6'/%3E%3C/mask%3E%3Ccircle mask='url(%23m)' cx='6' cy='6' r='5' fill='%23000' stroke='none'/%3E%3C/svg%3E");
+    --mark-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.8 6.3 2.2 2.2 4.3-4.8'/%3E%3C/svg%3E");
+    --mark-alarm: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cmask id='m'%3E%3Cpath fill='%23fff' stroke='none' d='M0 0h12v12H0z'/%3E%3Cpath d='M6 3.6v2.8M6 8.5v.01'/%3E%3C/mask%3E%3Ccircle mask='url(%23m)' cx='6' cy='6' r='5' fill='%23000' stroke='none'/%3E%3C/svg%3E");
+    --mark-prompt: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 3.6 2.4 2.4L3 8.4M6.8 8.6h2.4'/%3E%3C/svg%3E");
     position: relative;
     display: inline-block;
     flex: none;
-    width: 8px;
-    height: 8px;
-    /* Soft at the theme's corners (a quarter of them, 2px at most), so it
-       sits with rounded rows; square without them. A settled ask stays round. */
-    border-radius: min(calc(var(--r-control, 0px) / 4), 2px);
-    box-shadow: inset 0 0 0 1px var(--muted);
+    width: 12px;
+    height: 12px;
+    background: var(--muted);
+    mask: var(--mark-ring) center / contain no-repeat;
   }
 
   .mark[data-kind="needs-you"] {
     background: var(--peach);
-    box-shadow: none;
+    mask-image: var(--mark-dot);
   }
 
   .mark[data-kind="working"],
   .mark[data-kind="starting"] {
     background: var(--magenta);
-    box-shadow: none;
-    animation: pulse 2.4s ease-in-out infinite;
+    mask-image: var(--mark-busy);
+    animation: mark-turn 2.4s linear infinite;
   }
 
-  .mark[data-kind="done"],
+  .mark[data-kind="done"] {
+    background: var(--white);
+    mask-image: var(--mark-ticked);
+  }
+
   .mark[data-kind="running"] {
     background: var(--white);
-    box-shadow: none;
+    mask-image: var(--mark-dot);
   }
 
   .mark[data-kind="error"] {
     background: var(--coral);
-    box-shadow: none;
+    mask-image: var(--mark-alarm);
   }
 
   /* A gateway server that answers: the theme's green, where an agent's "running" is white. */
   .mark[data-kind="connected"] {
     background: var(--ansi-green);
-    box-shadow: none;
+    mask-image: var(--mark-dot);
+  }
+
+  @keyframes mark-turn {
+    to {
+      rotate: 360deg;
+    }
   }
 
   /* The gateway's servers: one line each, their columns shared down the list
@@ -797,16 +830,14 @@ select.field {
     }
   }
 
-  /* Done: an agent keeps the hollow square, a settled ask is a hollow circle. */
+  /* Done: an agent keeps the open ring, a settled ask is a tick. */
   .mark[data-kind="ask"] {
-    border-radius: 50%;
+    mask-image: var(--mark-tick);
   }
 
   .mark[data-kind="terminal"] {
-    width: 6px;
-    height: 6px;
-    margin-left: 1px;
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 50%, transparent);
+    background: color-mix(in srgb, var(--fg) 60%, transparent);
+    mask-image: var(--mark-prompt);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -815,82 +846,15 @@ select.field {
     }
   }
 
-  /* Three squares: the ⋯. */
-  .dots {
-    display: inline-block;
-    width: 3px;
-    height: 3px;
-    background: currentColor;
-    box-shadow:
-      -5px 0 0 currentColor,
-      5px 0 0 currentColor;
-  }
-
-  /* A plus, for New agent. */
-  .plus {
-    position: relative;
-    width: 12px;
-    height: 12px;
-  }
-
-  .plus::before,
-  .plus::after {
-    content: "";
-    position: absolute;
-    background: currentColor;
-  }
-
-  .plus::before {
-    inset: 5.25px 0 auto;
-    height: 1.5px;
-  }
-
-  .plus::after {
-    inset: 0 auto 0 5.25px;
-    width: 1.5px;
-  }
-
-  /* The back link's chevron. */
-  .chevron-back {
-    width: 7px;
-    height: 7px;
-    margin-left: 4px;
-    border-left: 1.5px solid currentColor;
-    border-bottom: 1.5px solid currentColor;
-    transform: rotate(45deg);
-  }
-
-  /* A setting's chevron: down while its row is open; an arrow for one with its own page. */
+  /* A setting's chevron: down while its row is open. */
   .setting-chevron {
-    width: 7px;
-    height: 7px;
     justify-self: center;
-    border-right: 1.5px solid var(--muted);
-    border-bottom: 1.5px solid var(--muted);
-    transform: rotate(-45deg);
-    transition: transform 0.12s;
+    color: var(--muted);
+    transition: rotate 0.12s;
   }
 
   .setting-head[aria-expanded="true"] .setting-chevron {
-    transform: rotate(45deg);
-  }
-
-  .setting-chevron-page {
-    position: relative;
-    width: 6px;
-    height: 6px;
-  }
-
-  .setting-chevron-page::after {
-    content: "";
-    position: absolute;
-    right: -1px;
-    bottom: -1px;
-    width: 12px;
-    height: 1.5px;
-    background: var(--muted);
-    transform: rotate(45deg);
-    transform-origin: right center;
+    rotate: 90deg;
   }
 
   /* The plate's corners, on the heads that fill them. */
@@ -925,8 +889,8 @@ select.field {
 
   /* A fold chevron turns down when open. */
   .row-fold svg {
-    width: 12px;
-    height: 12px;
+    width: 14px;
+    height: 14px;
     transition: transform 0.12s;
   }
 
@@ -939,6 +903,11 @@ select.field {
     flex: none;
     width: 18px;
     height: 18px;
+  }
+  .glyph-small {
+    width: 14px;
+    height: 14px;
+    stroke-width: 1.6;
   }
 
   /* The switch's track and knob. */
@@ -1203,9 +1172,9 @@ select.field {
   .bar .bar-back {
     font-size: 15px;
   }
-  .bar .bar-back .chevron-back {
-    width: 9px;
-    height: 9px;
+  .bar .bar-back .glyph {
+    width: 18px;
+    height: 18px;
   }
   .bar .bar-title {
     font-size: 17px;
