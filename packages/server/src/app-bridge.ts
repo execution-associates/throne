@@ -373,7 +373,7 @@ export class AppBridge {
       content: [
         {
           type: "text",
-          text: `Asked Claude to show throne's page beside this conversation. Whether it did is not known here: some places, a claude.ai project's chat among them, show no panel. If the person does not see it, ${embedding} While it is open, its own tools move it by name (go_to), scroll it (scroll) and read it (look, where_am_i): use those rather than opening it again.`,
+          text: `Asked Claude to show throne's page beside this conversation. Whether it did is not known here. ${inProject} Anywhere else, make one only if the person does not see the panel. The steps: ${embedding} While it is open, its own tools move it by name (go_to), scroll it (scroll) and read it (look, where_am_i): use those rather than opening it again.`,
         },
       ],
       _meta: {
@@ -503,6 +503,10 @@ const viewUri = "ui://throne/app.html"
 const embedding =
   'make a private artifact that embeds it and nothing else: publish it with the current runtime contract version, declare {mcp: {servers: [{server: "Throne", tools: ["open_throne", "throne_app"]}]}} with this connector\'s own name as the server, and in the page call (await claude.use("embed")).render(element, {server: "Throne", tool: "open_throne", input: {path: "/now"}}), the element about 90vh tall. Declare both tools: without throne_app the page loads and stays empty.'
 
+/** In a Claude project the artifact comes first: its chat draws no panel, and only the person can pin there. */
+const inProject =
+  "In a Claude project (its coordinator or a thread), don't count on the panel: reuse the project's Throne artifact if list_project_artifacts shows one, else make one from this session by the steps below, with claude-artifacts' publish_version and declare_capabilities (one made outside the project may not be offered to pin). Then tell the person to open the project's Custom view tab, press Pin artifact and choose Throne: you cannot do that step for them."
+
 /** The page itself, which any reader may have: without a ticket it does nothing. */
 export const appView = (html: () => Promise<string>): View => ({
   uri: viewUri,
@@ -531,7 +535,7 @@ export const pagePath = (path: unknown): string | undefined => {
 export const appTools = (bridge: AppBridge, email: string): ReadonlyArray<Tool> => [
   {
     name: "open_throne",
-    description: `Show the person throne itself, its Inbox, agents, bots, Plan and jobs, in a panel beside this conversation. Use it when they ask to open or see throne, or something in it. It shows them the page and answers nothing about what is on it: read that with the other tools. When it is already open, move it with the page's own go_to tool, if this conversation can call it. If no panel appears, or they want throne in a page of its own, ${embedding}`,
+    description: `Show the person throne itself, its Inbox, agents, bots, Plan and jobs, in a panel beside this conversation. Use it when they ask to open or see throne, or something in it. ${inProject} This tool shows them the page and answers nothing about what is on it: read that with the other tools. When it is already open, move it with the page's own go_to tool, if this conversation can call it. The steps, also for any other place where no panel appears, or when they want throne in a page of its own: ${embedding}`,
     inputSchema: {
       type: "object",
       properties: {
