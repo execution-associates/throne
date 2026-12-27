@@ -24,7 +24,7 @@ const times: Partial<ServiceTimes> = {
   probeMs: 200,
   probeTimeoutMs: 400,
   startMs: 6000,
-  steadyMs: 500,
+  steadyMs: 2000,
   firstBackoffMs: 50,
   mostBackoffMs: 400,
   stopMs: 1000,
@@ -106,28 +106,46 @@ const gone = (pid: number) => {
   }
 }
 
+/** What a service is, said short: what it does as it starts, then going on. */
+const program = (name: string, does: string, head = "") => `import { Effect } from "effect"
+import { Service } from "throne"
+${head}
+export default Service.make(${JSON.stringify(name)}, { run: Effect.andThen(Effect.sync(() => {
+${does}
+}), Effect.never) })
+`
+
 const web = `import { Database } from "bun:sqlite"
-import { word } from "./word.ts"
-const db = new Database(process.env.STATE_DIR + "/notes.db")
-db.exec("create table if not exists notes (text)")
+import { Effect } from "effect"
+import { Service } from "throne"
+import { ready, word } from "./word.ts"
+let db: Database
 let ill = false
-export default {
-  async fetch(request: Request) {
+export default Service.make("notes", {
+  run: Effect.andThen(Effect.sync(() => {
+    ready()
+    db = new Database(process.env.STATE_DIR + "/notes.db")
+    db.exec("create table if not exists notes (text)")
+  }), Effect.never),
+  async fetch(request) {
     const { pathname } = new URL(request.url)
-    if (pathname === "/healthz") return ill ? new Response("ill", { status: 500 }) : new Response("ok")
+    if (pathname === "/healthz") return ill || !db ? new Response("ill", { status: 500 }) : new Response("ok")
     if (pathname === "/crash") { setTimeout(() => { throw new Error("it broke " + process.env.KEY) }); return new Response("bye") }
     if (pathname === "/hang") { ill = true; return new Response("hung") }
     if (pathname === "/pid") return new Response(String(process.pid))
     if (request.method === "POST") db.run("insert into notes values (?)", [await request.text()])
     return Response.json({ word, notes: db.query("select text from notes").all() })
   },
-}
+})
+`
+const words = `export const word: string = "one"
+export const ready = (): void => {}
 `
 
 test("a service is served, keeps its data, and comes back from a crash and a hang", async () => {
   const made = await act("create_job", {
     name: "notes",
-    files: { "main.ts": web, "word.ts": 'export const word = "one"\n' },
+    files: { "main.ts": web, "word.ts": words },
     service: { port: "auto" },
     settings: { secrets: ["KEY"] },
   })
@@ -161,7 +179,7 @@ test("a service is served, keeps its data, and comes back from a crash and a han
   expect((await view("notes")).last_exit).toContain("/healthz answered 500")
 
   // An update that comes up, and one that builds but does not: the one before is back.
-  const better = { file: "word.ts", old: "one", new: "two" }
+  const better = { file: "word.ts", old: '"one"', new: '"two"' }
   const updated = await act("update_job", { job: "notes", edits: [better] })
   expect(updated.job).toMatchObject({ revision: 2, service: { state: "healthy", port } })
   expect(await ask("/")).toContain('"word":"two"')
@@ -183,7 +201,7 @@ test("a service is served, keeps its data, and comes back from a crash and a han
   }
   const bad = await act("update_job", {
     job: "notes",
-    files: { "word.ts": 'throw new Error("no word today")\nexport const word = ""\n' },
+    edits: [{ file: "word.ts", old: "{}", new: '{ throw new Error("no word today") }' }],
   })
   services.settled = settled
   expect(bad.rolled_back).toMatchObject({ revision: 3, to: 2 })
@@ -223,17 +241,21 @@ test("a job's loop runs on as a service, its steps and pushes with it, and takes
   const out = join(h.dir, "loop.txt")
   const made = await act("create_job", {
     name: "loop",
-    code: `import { job } from "throne/jobs"
-export default job({
-  async run({ input, step, sleep, hooks, secrets, self }) {
+    code: `import { Effect, Redacted } from "effect"
+import { push, Run, secret, self, Service, sleep, Step } from "throne"
+export default Service.make("loop", {
+  run: Effect.gen(function* () {
+    const { out } = (yield* Run).input as { out: string }
+    const key = Redacted.value(yield* secret("KEY"))
+    const { job } = yield* self
     const child = Bun.spawn(["sleep", "600"])
     for (let n = 0; ; n++) {
-      const kept = await step("same name", () => n)
-      if (kept < 3) await hooks.OUT.push("tick " + kept)
-      await Bun.write((input as any).out, [kept, child.pid, process.pid, secrets.KEY.length, self.job].join(" "))
-      await sleep("20ms")
+      const kept = yield* Step.run("same name", Effect.succeed(n))
+      if (kept < 3) yield* push("OUT", { text: "tick " + kept })
+      yield* Effect.promise(() => Bun.write(out, [kept, child.pid, process.pid, key.length, job].join(" ")))
+      yield* sleep("20 millis")
     }
-  },
+  }),
 })
 `,
     service: {},
@@ -288,10 +310,11 @@ test("one that keeps failing waits longer, is told of once, and recovers when me
   told.length = 0
   const made = await act("create_job", {
     name: "flaky",
-    code: `import { existsSync } from "node:fs"
-if (!existsSync(${JSON.stringify(flag)})) throw new Error("not yet")
-setInterval(() => {}, 1000)
-`,
+    code: program(
+      "flaky",
+      `if (!existsSync(${JSON.stringify(flag)})) throw new Error("not yet")`,
+      'import { existsSync } from "node:fs"',
+    ),
     service: {},
   })
   expect(made.unhealthy.error).toContain("not yet")
@@ -304,7 +327,7 @@ setInterval(() => {}, 1000)
 
   const lost = await act("create_job", {
     name: "keyless",
-    code: "setInterval(() => {}, 1000)",
+    code: program("keyless", ""),
     service: {},
     settings: { secrets: ["NOPE"] },
   })
@@ -316,12 +339,13 @@ test("a lease lost during a start, a child that leaves its group, and a start th
   const mark = join(h.dir, "started")
   await act("create_job", {
     name: "slow",
-    code: `import { appendFileSync } from "node:fs"
-appendFileSync(${JSON.stringify(mark)}, process.pid + "\\n")
+    code: program(
+      "slow",
+      `appendFileSync(${JSON.stringify(mark)}, process.pid + "\\n")
 // It keeps this one's output open, in a session of its own.
-Bun.spawn(["setsid", "sleep", "15"], { stdout: "inherit", stderr: "inherit" }).unref()
-setInterval(() => {}, 1000)
-`,
+Bun.spawn(["setsid", "sleep", "15"], { stdout: "inherit", stderr: "inherit" }).unref()`,
+      'import { appendFileSync } from "node:fs"',
+    ),
     service: {},
   })
   const pids = () => readFileSync(mark, "utf8").trim().split("\n").map(Number)
@@ -375,7 +399,10 @@ test("one that listens beyond this machine is stopped, and restart: never is kep
   if (process.platform === "linux") {
     const made = await act("create_job", {
       name: "wide",
-      code: `Bun.serve({ hostname: "0.0.0.0", port: Number(process.env.PORT), fetch: () => new Response("ok") })`,
+      code: program(
+        "wide",
+        `Bun.serve({ hostname: "0.0.0.0", port: Number(process.env.PORT), fetch: () => new Response("ok") })`,
+      ),
       service: { port: "auto" },
     })
     expect(made.unhealthy.error).toContain("beyond this machine")
@@ -383,7 +410,9 @@ test("one that listens beyond this machine is stopped, and restart: never is kep
   }
   await act("create_job", {
     name: "once",
-    code: "await Bun.sleep(700)",
+    code: `import { Effect } from "effect"
+import { Service } from "throne"
+export default Service.make("once", { run: Effect.sleep(700) })`,
     service: { restart: "never" },
   })
   await until("its end", async () => (await view("once")).state === "stopped")
