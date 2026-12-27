@@ -15,11 +15,13 @@ import {
   LoadBranchStatus,
   LoadDraft,
   LoadHarnesses,
+  LoadModels,
   SaveDraft,
   AttachPicker,
   PromptPaste,
 } from "./Creator.ts"
 import { ModelPicker, ModelPickerEvents } from "../ui/ModelPicker.ts"
+import { ScrollsWithField } from "../ui/Mentions.ts"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 
 const projects = [
@@ -32,6 +34,8 @@ const props = {
   preset: "",
   lastKind: true,
   projects,
+  things: [],
+  asked: 0,
   machines: [
     { name: "devbox", label: "devbox (this machine)", ready: true },
     { name: "laptop", label: "laptop", ready: true },
@@ -82,9 +86,11 @@ const settled = <
     const run = s.pending.find(
       (one) =>
         one.command.name === HtmlCommand.Focus.name ||
+        one.command.name === HtmlCommand.Select.name ||
         one.command.name === LoadBranches.name ||
         one.command.name === LoadBranchStatus.name ||
         one.command.name === LoadDraft.name ||
+        one.command.name === LoadModels.name ||
         one.command.name === SaveDraft.name ||
         one.command.name === LoadHarnesses.name,
     )
@@ -99,9 +105,19 @@ const settled = <
           // Not on screen, or on the other machine.
         }
       }
+      // So are the chips under it.
+      try {
+        ;(s as unknown as { expectMount: (mount: unknown) => void }).expectMount(ScrollsWithField())
+      } catch {
+        // No chip in the prompt.
+      }
       return s
     }
     if (run.command.name === HtmlCommand.Focus.name) s.resolve(HtmlCommand.Focus, { found: true })
+    else if (run.command.name === HtmlCommand.Select.name)
+      s.resolve(HtmlCommand.Select, { found: true })
+    else if (run.command.name === LoadModels.name)
+      s.resolve(LoadModels, CreatorMessage.LoadedModels({ source: "claude", models: [] }))
     else if (run.command.name === LoadDraft.name)
       s.resolve(LoadDraft, CreatorMessage.LoadedDraft({ draft: "" }))
     else if (run.command.name === SaveDraft.name) s.resolve(SaveDraft, Component.noop)
@@ -222,7 +238,7 @@ describe("the new-agent dialog", () => {
       s.click(HtmlLocator.role("button", { name: "Advanced" })).expectMount(
         AttachPicker({ machine: "laptop" }),
       )
-      settled(s.click(HtmlLocator.role("switch", { name: /new worktree/ })))
+      settled(s.change(HtmlLocator.role("combobox", { name: "Checkout" }), "none"))
       s.expect(create).toBeDisabled(false)
       s.expect(HtmlLocator.role("switch", { name: "Archive when finished" })).toBeAbsent()
     }),
@@ -267,7 +283,7 @@ describe("the new-agent dialog", () => {
         // Said as soon as it is known, with the offer to bring it up to date.
         s.expect(HtmlLocator.role("button", { name: "Update main and create" })).toExist()
         s.expect(HtmlLocator.role("alert")).toHaveCount(0)
-        s.type(field("Prompt (optional)"), "Say hi")
+        s.type(field("Prompt (optional)"), "@throne Say hi")
         // Create asks first: nothing goes until one of the two is picked.
         settled(s.click(HtmlLocator.role("button", { name: "Create agent" })), 2)
         s.expect(HtmlLocator.role("alert")).toHaveText(/main is 2 commits behind/)
@@ -275,12 +291,13 @@ describe("the new-agent dialog", () => {
           CreatorEvents.Created({
             kind: "git",
             title: "Say hi",
-            prompt: "Say hi",
+            prompt: "throne: Say hi",
             project: "throne",
             cwd: "/w/throne",
             branch: "you/say-hi-0001",
             base: "",
             worktree: true,
+            also: [],
             machine: "devbox",
             profile: "",
             command: "",
@@ -312,18 +329,19 @@ describe("the new-agent dialog", () => {
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
       s.expect(HtmlLocator.role("switch", { name: "Go to agent" })).toBeChecked()
       s.click(HtmlLocator.role("switch", { name: "Go to agent" }))
-      s.type(field("Prompt (optional)"), "Say hi")
+      s.type(field("Prompt (optional)"), "@throne Say hi")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
           title: "Say hi",
-          prompt: "Say hi",
+          prompt: "throne: Say hi",
           project: "throne",
           cwd: "/w/throne",
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
+          also: [],
           machine: "devbox",
           profile: "",
           command: "",
@@ -347,21 +365,22 @@ describe("the new-agent dialog", () => {
       s.props({ ...props, made: 1, opened: 2 })
       const made = s.subscriptions.find((key) => key.startsWith("made"))!
       settled(s.subscription(made, CreatorMessage.Made()))
-      s.expect(field("Prompt (optional)")).toHaveValue("")
+      s.expect(field("Prompt (optional)")).toHaveValue("@throne ")
       s.expect(HtmlLocator.role("switch", { name: "Go to agent" })).toBeChecked(false)
       // The next one goes to the same project and machine, its name on the new suffix.
-      s.type(field("Prompt (optional)"), "Say bye")
+      s.type(field("Prompt (optional)"), "@throne Say bye")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
           title: "Say bye",
-          prompt: "Say bye",
+          prompt: "throne: Say bye",
           project: "throne",
           cwd: "/w/throne",
           branch: "you/say-bye-0002",
           base: "origin/main",
           worktree: true,
+          also: [],
           machine: "devbox",
           profile: "",
           command: "",
@@ -406,18 +425,19 @@ describe("the new-agent dialog", () => {
       s.expect(HtmlLocator.role("combobox", { name: "Model preset" })).toHaveValue("")
       s.change(HtmlLocator.role("combobox", { name: "Model preset" }), "cyber")
       s.expect(HtmlLocator.role("combobox", { name: "Model preset" })).toHaveValue("cyber")
-      s.type(field("Prompt (optional)"), "Say hi")
+      s.type(field("Prompt (optional)"), "@throne Say hi")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
           title: "Say hi",
-          prompt: "Say hi",
+          prompt: "throne: Say hi",
           project: "throne",
           cwd: "/w/throne",
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
+          also: [],
           machine: "devbox",
           profile: "",
           command: "",
@@ -455,18 +475,19 @@ describe("the new-agent dialog", () => {
       // Presets are omp's: Claude Code has none to offer.
       s.expect(HtmlLocator.role("combobox", { name: "Model preset" })).toBeAbsent()
       s.change(HtmlLocator.role("combobox", { name: "Thinking effort" }), "xhigh")
-      s.type(field("Prompt (optional)"), "Say hi")
+      s.type(field("Prompt (optional)"), "@throne Say hi")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
           title: "Say hi",
-          prompt: "Say hi",
+          prompt: "throne: Say hi",
           project: "throne",
           cwd: "/w/throne",
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
+          also: [],
           machine: "devbox",
           profile: "",
           command: "",
@@ -500,18 +521,19 @@ describe("the new-agent dialog", () => {
       )
       s.childEmit(ModelPicker, "claude", ModelPickerEvents.Chose({ value: "codex/gpt-6.3-astra" }))
       s.expect(Locator.text("Claude.ai connectors won’t load", { exact: false })).toExist()
-      s.type(field("Prompt (optional)"), "Say hi")
+      s.type(field("Prompt (optional)"), "@throne Say hi")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
           title: "Say hi",
-          prompt: "Say hi",
+          prompt: "throne: Say hi",
           project: "throne",
           cwd: "/w/throne",
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
+          also: [],
           machine: "devbox",
           profile: "",
           command: "",
@@ -538,18 +560,85 @@ describe("the new-agent dialog", () => {
     Effect.gen(function* () {
       const s = yield* open()
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
-      s.type(field("Prompt (optional)"), "Fix login")
+      s.type(field("Prompt (optional)"), "@throne Fix login")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
           title: "Fix login",
-          prompt: "Fix login",
+          prompt: "throne: Fix login",
           project: "throne",
           cwd: "/w/throne",
           branch: "you/fix-login-0001",
           base: "origin/main",
           worktree: true,
+          also: [],
+          machine: "devbox",
+          profile: "",
+          command: "",
+          prefix: "you",
+          pickedProfile: "",
+          harness: "claude",
+          model: "",
+          effort: "",
+          preset: "",
+          planMode: false,
+          archiveWhenFinished: false,
+          autoTitle: null,
+          named: false,
+          extraArgs: "",
+          attachments: [],
+          openAfter: true,
+          updateBase: false,
+        }),
+      )
+    }),
+  )
+
+  it.effect("the last kind Scratch opens on an empty prompt and a new folder", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      settled(
+        s.resolve(
+          LoadAgentDefaults,
+          CreatorMessage.LoadedDefaults({ defaults: { ...defaults, kind: "scratch" } }),
+        ),
+      )
+      s.expect(field("Prompt (optional)")).toHaveValue("")
+      s.expect(HtmlLocator.role("combobox", { name: "Checkout" })).toBeAbsent()
+    }),
+  )
+
+  it.effect("of two repositories the first is home, until the other is; the rest come along", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      s.resolve(
+        LoadDraft,
+        CreatorMessage.LoadedDraft({
+          draft:
+            "Port the retry from [api](throne://repo/w/api) into [throne](throne://repo/w/throne)",
+        }),
+      )
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      s.expect(field("Prompt (optional)")).toHaveValue("Port the retry from @api into @throne")
+      const role = HtmlLocator.role("combobox", { name: "What it does with throne" })
+      s.expect(role).toHaveValue("reference")
+      settled(s.click(HtmlLocator.role("button", { name: "Work in throne" })))
+      const api = HtmlLocator.role("combobox", { name: "What it does with api" })
+      s.change(api, "worktree")
+      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "git",
+          title: "Port the retry from api into throne",
+          // Its home goes by name: a link would lead it out of its own worktree.
+          prompt: "Port the retry from [api](throne://repo/w/api) into throne",
+          project: "throne",
+          cwd: "/w/throne",
+          branch: "you/port-the-retry-from-0001",
+          base: "origin/main",
+          worktree: true,
+          also: [{ project: "/w/api", worktree: true }],
           machine: "devbox",
           profile: "",
           command: "",
@@ -573,15 +662,25 @@ describe("the new-agent dialog", () => {
   )
 
   it.effect(
-    "a default kind other than the one it opened on is asked for, when it opened on the last",
+    "a repository's name that was typed, not picked, holds Create until it is settled",
     () =>
       Effect.gen(function* () {
-        const s = yield* open()
-        s.resolve(
-          LoadAgentDefaults,
-          CreatorMessage.LoadedDefaults({ defaults: { ...defaults, kind: "scratch" } }),
-        ).emitted(CreatorEvents.ChoseKind({ kind: "scratch" }))
-        settled(s)
+        const s = yield* HtmlScene.make(Creator, {
+          ...props,
+          kind: "scratch",
+          lastKind: false,
+          projects: [
+            { name: "infra", path: "/w/infra" },
+            { name: "old/infra", path: "/w/old/infra" },
+          ],
+        })
+        settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+        s.type(field("Prompt (optional)"), "Add the unit to @infra, then stop")
+        s.click(HtmlLocator.role("button", { name: "Create agent" }))
+        s.expect(HtmlLocator.role("alert")).toHaveText(/2 repositories\. Which one\?/)
+        settled(s.click(HtmlLocator.role("button", { name: "/w/old/infra" })))
+        s.expect(field("Prompt (optional)")).toHaveValue("Add the unit to @old/infra, then stop")
+        s.expect(HtmlLocator.role("combobox", { name: "Checkout" })).toHaveValue("worktree")
       }),
   )
 
@@ -589,25 +688,26 @@ describe("the new-agent dialog", () => {
     Effect.gen(function* () {
       const s = yield* open()
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
-      s.childEmit(PickerField, "repository", PickerEvents.Chose({ value: "/w/api" }))
+      s.childEmit(PickerField, "home", PickerEvents.Chose({ value: "/w/api" }))
       settled(s)
       s.click(HtmlLocator.role("button", { name: "Advanced" })).expectMount(
         AttachPicker({ machine: "" }),
       )
       s.expect(field("Branch prefix")).toHaveValue("api")
       settled(s.childEmit(PickerField, "base", PickerEvents.Chose({ value: "origin/release-2" })))
-      s.type(field("Prompt (optional)"), "Fix login")
+      s.type(field("Prompt (optional)"), "@api Fix login")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(
         CreatorEvents.Created({
           kind: "git",
           title: "Fix login",
-          prompt: "Fix login",
+          prompt: "api: Fix login",
           project: "api",
           cwd: "/w/api",
           branch: "api/fix-login-0001",
           base: "origin/release-2",
           worktree: true,
+          also: [],
           machine: "devbox",
           profile: "",
           command: "",
@@ -650,18 +750,19 @@ describe("the new-agent dialog", () => {
         s.mounted(AttachPicker, { state: "landed", text: "/u/a.png\n/u/b.txt" })
         s.expect(HtmlLocator.role("list", { name: "Attachments" })).toHaveText(/a\.png.*b\.txt/s)
         s.click(HtmlLocator.role("button", { name: "Remove b.txt" }))
-        s.type(field("Prompt (optional)"), "Look")
+        s.type(field("Prompt (optional)"), "@throne Look")
         s.click(HtmlLocator.role("button", { name: "Create agent" }))
         s.emitted(
           CreatorEvents.Created({
             kind: "git",
             title: "Look",
-            prompt: "Look",
+            prompt: "throne: Look",
             project: "throne",
             cwd: "/w/throne",
             branch: "you/look-0001",
             base: "origin/main",
             worktree: true,
+            also: [],
             machine: "devbox",
             profile: "",
             command: "",

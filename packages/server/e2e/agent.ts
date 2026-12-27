@@ -16,6 +16,8 @@ import {
 export async function run(s: System) {
   await installCli(s.home, "agent")
   await installThrone(s.home)
+  // Before throne first lists the repositories: it keeps that list a while.
+  await makeRepositories(s)
   const { page, base } = s
   const shown = (text: string) =>
     page.waitForFunction((needle) => document.body.innerText.includes(needle), {}, text)
@@ -57,14 +59,9 @@ export async function run(s: System) {
 
   await page.goto(`${base}/agents`)
   await press('button[aria-label="New agent"]')
-  // The dialog focuses the prompt as its defaults arrive. A separate focus
-  // and Enter can send Enter to the prompt instead of selecting Scratch.
+  // A prompt that names no repository starts a Scratch agent, in a new folder.
   const create = 'form[aria-label="New agent"] button[type="submit"]:not([disabled])'
   await page.waitForSelector(create, { visible: true })
-  await page.click('xpath///button[contains(@class,"creator-kind") and contains(.,"Scratch")]')
-  await page.waitForSelector(
-    'xpath///button[contains(@class,"creator-kind-on") and contains(.,"Scratch")]',
-  )
   await page.type('textarea[aria-label="Prompt (optional)"]', "Survey the harbor")
   await page.click(create)
   await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
@@ -905,4 +902,75 @@ export async function run(s: System) {
   )
   await page.keyboard.type("X")
   await promptRow("first Xrow")
+
+  await repositories(s)
+}
+
+/** Two repositories of one name, beside the app. */
+async function makeRepositories(s: System) {
+  const git = async (cwd: string, ...argv: Array<string>) => {
+    const child = Bun.spawn(
+      ["git", "-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid", ...argv],
+      { cwd, stdout: "ignore", stderr: "inherit" },
+    )
+    assert.equal(await child.exited, 0)
+  }
+  for (const name of ["lib", "old/lib"]) {
+    const at = `${s.home}/projects/${name}`
+    await mkdir(at, { recursive: true })
+    await git(at, "init", "-q")
+    await git(at, "commit", "-q", "--allow-empty", "-m", "start")
+  }
+}
+
+/** New agent, by the repositories its prompt names: where it works, and what comes with it. */
+async function repositories(s: System) {
+  const { page, base } = s
+  const prompt = 'textarea[aria-label="Prompt (optional)"]'
+  const written = () => page.$eval(prompt, (node) => (node as HTMLTextAreaElement).value)
+  await page.goto(`${base}/agents`)
+  await page.waitForSelector('button[aria-label="New agent"]', { visible: true })
+  await page.click('button[aria-label="New agent"]')
+  await page.waitForSelector(prompt, { visible: true })
+  await page.type(prompt, "Port the retry from @lib")
+  await page.waitForSelector('.creator .mention-item::-p-text("old/lib")')
+  // Escape puts the list away and leaves the form; the bare name is then asked about.
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => !document.querySelector(".creator .mention-list"))
+  await page.waitForSelector('.creator-loose::-p-text("2 repositories")')
+  await page.click('xpath///div[contains(@class,"creator-loose")]//button[contains(.,"/old/lib")]')
+  await page.waitForSelector('.creator .compose-chips .mention::-p-text("old/lib")')
+  await page.keyboard.type("into @ap")
+  await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(app)')
+  await page.keyboard.press("Enter")
+  assert.equal(await written(), "Port the retry from @old/lib into @app ")
+  // The chips lie on the field's own words: the same box, wrapped the same.
+  const boxes = await page.evaluate(() =>
+    [".creator-words textarea", ".creator-words .compose-chips"].map((one) => {
+      const node = document.querySelector<HTMLElement>(one)!
+      const style = getComputedStyle(node)
+      const { x, y, width } = node.getBoundingClientRect()
+      return [x, y, width, style.font, style.paddingLeft, style.paddingTop, style.borderLeftWidth]
+    }),
+  )
+  assert.deepEqual(boxes[1], boxes[0])
+  // The first named was home; now the app is, and the library gets a worktree beside it.
+  await page.click('button[aria-label="Work in app"]')
+  await page.select('select[aria-label="What it does with old/lib"]', "worktree")
+  await page.click('form[aria-label="New agent"] button[type="submit"]:not([disabled])')
+  await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
+  const address = new URL(page.url()).pathname.split("/")[2]!
+  const made = async (repo: string) =>
+    (await readdir(`${s.home}/checkouts/${repo}`).catch(() => [])) as Array<string>
+  assert.equal((await made("lib")).length, 1)
+  assert.deepEqual(await made("app"), await made("lib"))
+  await page.waitForSelector('.chat-user .mention::-p-text("old/lib")')
+  await page.waitForFunction(
+    (path) => document.body.innerText.includes(`${path}: your own worktree of`),
+    {},
+    `${s.home}/checkouts/lib/${(await made("lib"))[0]}`,
+  )
+  // Both go with the agent, holding nothing.
+  await s.tool("delete_agent", { agent: address })
+  assert.deepEqual([await made("app"), await made("lib")], [[], []])
 }

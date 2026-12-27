@@ -344,6 +344,11 @@ export const startAgent = (body: {
   /** Fast-forward the local branch it starts from to its upstream first. */
   readonly updateBase?: boolean
   readonly scratch?: boolean
+  /** The other repositories it is told of: to read, or with a worktree of its own in each. */
+  readonly also?: ReadonlyArray<{
+    readonly project: string
+    readonly checkout: "none" | "worktree"
+  }>
   /** What it runs: claude (absent) or omp, with omp's model and thinking level. */
   readonly harness?: "claude" | "omp" | "claude-sdk"
   readonly model?: string

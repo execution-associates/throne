@@ -360,7 +360,6 @@ export const AppMessage = UiSchema.TaggedEnum({
     kind: Schema.Literals(["git", "scratch", "terminal", "last"]),
     path: Schema.String,
   },
-  ChoseCreatorKind: { kind: Kind },
   /** What the dialog changed, Create or not: saved as throne's defaults at once. */
   ChangedCreatorPicks: { change: AgentDefaultsChange },
   ClosedCreator: {},
@@ -373,6 +372,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     branch: Schema.NullOr(Schema.String),
     base: Schema.String,
     worktree: Schema.Boolean,
+    also: Schema.Array(Schema.Struct({ project: Schema.String, worktree: Schema.Boolean })),
     machine: Schema.String,
     profile: Schema.String,
     command: Schema.String,

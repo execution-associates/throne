@@ -1,5 +1,5 @@
-// "@" in a chat's composer: the models, agents, bots and machines a message can
-// name. The draft holds what the person reads ("@gpt-6.2-astra"), and what is
+// "@" in a chat's composer and the new-agent form: the models, agents, bots,
+// machines and (in the form) repositories a message can name. The draft holds what the person reads ("@gpt-6.2-astra"), and what is
 // sent holds a token the session acts on:
 //
 // - A model, to Claude Code: its own agent mention, `@agent-throne:<type>`, of
@@ -13,7 +13,7 @@ import { Schema } from "effect"
 import { runningAgents, titleOf } from "./fleet.ts"
 import type { World } from "./world.ts"
 
-export const mentionKinds = ["model", "agent", "bot", "machine"] as const
+export const mentionKinds = ["repo", "model", "agent", "bot", "machine"] as const
 export type MentionKind = (typeof mentionKinds)[number]
 
 export const Mention = Schema.Struct({
@@ -100,6 +100,121 @@ export const throneMentions = (world: World, self: string): ReadonlyArray<Mentio
     .map((one) => linked("machine", one.name, one.name, "Machine")),
 ]
 
+/**
+ * The repositories the new-agent form can name: one for each path, by its
+ * folder's name, or by as much of its path as tells it from others of that name.
+ */
+export const repoMentions = (
+  projects: ReadonlyArray<{ readonly name: string; readonly path: string }>,
+): ReadonlyArray<Mention> => {
+  const home =
+    projects.find((one) => one.name === "~")?.path ??
+    projects
+      .map((one) => /^(?:\/home\/[^/]+|\/Users\/[^/]+|\/root)(?=\/)/.exec(one.path)?.[0])
+      .find((one) => one !== undefined)
+  const paths = [...new Set(projects.filter((one) => one.name !== "~").map((one) => one.path))]
+  const parts = new Map(
+    paths.map((path) => [
+      path,
+      home !== undefined && path.startsWith(`${home}/`)
+        ? ["~", ...path.slice(home.length + 1).split("/")]
+        : path.split("/").filter((part) => part !== ""),
+    ]),
+  )
+  const named = new Map<string, number>()
+  const tail = (path: string, depth: number) => parts.get(path)!.slice(-depth).join("/")
+  for (const path of paths)
+    for (let depth = 1; depth <= parts.get(path)!.length; depth++)
+      named.set(tail(path, depth), (named.get(tail(path, depth)) ?? 0) + 1)
+  return paths.map((path) => {
+    const deepest = parts.get(path)!.length
+    let depth = 1
+    while (depth < deepest && named.get(tail(path, depth))! > 1) depth++
+    return {
+      kind: "repo",
+      label: tail(path, depth).replace(/[[\]()\s@]+/g, "-"),
+      detail: parts
+        .get(path)!
+        .join("/")
+        .replace(/^(?!~)/, "/"),
+      token: repoToken(tail(path, depth).replace(/[[\]()\s@]+/g, "-"), path),
+    }
+  })
+}
+
+const repoToken = (label: string, path: string) =>
+  `[${label}](throne://repo${encodeURI(path).replaceAll("(", "%28").replaceAll(")", "%29")})`
+
+/** The path a repository's token stands for, or undefined for any other mention. */
+export const repoPath = (token: string): string | undefined => {
+  const path = /\]\(throne:\/\/repo(\/[^)\s]+)\)$/.exec(token)?.[1]
+  return path === undefined ? undefined : decodeURI(path)
+}
+
+/** The repositories a draft names, by path, in the order they come. */
+export const reposIn = (draft: string, mentions: DraftMentions): ReadonlyArray<string> => [
+  ...new Set(
+    draftSegments(draft, mentions).flatMap((one) => {
+      const path = typeof one === "string" ? undefined : repoPath(one.token)
+      return path === undefined ? [] : [path]
+    }),
+  ),
+]
+
+/** A draft with each mention rewritten, or taken out (undefined) with the space after it. */
+export const mapMentions = (
+  draft: string,
+  mentions: DraftMentions,
+  to: (one: Exclude<Segment, string>) => string | undefined,
+): string => {
+  let out = ""
+  let dropped = false
+  for (const one of draftSegments(draft, mentions)) {
+    if (typeof one === "string") {
+      out += dropped && (out === "" || /\s$/.test(out)) ? one.replace(/^ /, "") : one
+      dropped = false
+      continue
+    }
+    const next = to(one)
+    dropped = next === undefined
+    out += next ?? ""
+  }
+  return out
+}
+
+/**
+ * A repository's name written with its @ but not picked from the list, and the
+ * repositories of that name: the first such word in the draft.
+ */
+export const unpickedRepo = (
+  draft: string,
+  mentions: DraftMentions,
+  repos: ReadonlyArray<Mention>,
+  ignored: ReadonlyArray<string>,
+):
+  | { readonly word: string; readonly start: number; readonly repos: ReadonlyArray<Mention> }
+  | undefined => {
+  let offset = 0
+  for (const one of draftSegments(draft, mentions)) {
+    if (typeof one !== "string") {
+      offset = one.at + one.label.length + 1
+      continue
+    }
+    for (const match of one.matchAll(/(?<=^|[\s([{"'])@([^\s@]*[^\s@.,:;!?)\]}"'])/g)) {
+      const word = match[1]!
+      if (ignored.includes(word)) continue
+      const name = word.toLowerCase()
+      const found = repos.filter(
+        (repo) =>
+          repo.label.toLowerCase() === name || repo.detail.toLowerCase().endsWith(`/${name}`),
+      )
+      if (found.length > 0) return { word, start: offset + match.index, repos: found }
+    }
+    offset += one.length
+  }
+  return undefined
+}
+
 /** The @ word the caret is in or right after, or undefined. */
 export const mentionAt = (
   draft: string,
@@ -172,7 +287,7 @@ export const insertMention = (
   const after = draft.slice(end)
   const head = `${draft.slice(0, at.start)}@${label}`
   return {
-    draft: `${head}${after.startsWith(" ") ? "" : " "}${after}`,
+    draft: `${head}${/^[\s.,:;!?)\]}"']/.test(after) ? "" : " "}${after}`,
     caret: head.length + 1,
     mentions: { ...held, [label]: { ...mention, label } },
   }
@@ -221,9 +336,9 @@ export const toSent = (draft: string, mentions: DraftMentions): string => {
 }
 
 const claudeTokens =
-  /(?<=^|\s)@agent-throne:([a-z0-9][a-z0-9-]*)|\[([^\]\n]+)\]\(throne:\/\/(model|agent|bot|machine)\/([^)\s]+)\)/g
+  /(?<=^|\s)@agent-throne:([a-z0-9][a-z0-9-]*)|\[([^\]\n]+)\]\(throne:\/\/(repo|model|agent|bot|machine)\/([^)\s]+)\)/g
 const ompTokens =
-  /(?<=^|\s)\^([\w.-]+\/[\w./:@-]*[\w@])|\[([^\]\n]+)\]\(throne:\/\/(model|agent|bot|machine)\/([^)\s]+)\)/g
+  /(?<=^|\s)\^([\w.-]+\/[\w./:@-]*[\w@])|\[([^\]\n]+)\]\(throne:\/\/(repo|model|agent|bot|machine)\/([^)\s]+)\)/g
 
 /** A sent message's words and the mentions in it; `known` names a model as the picker does. */
 export const sentSegments = (
@@ -243,7 +358,7 @@ export const sentSegments = (
 
 /** A reply that quotes a throne:// link, with the name alone: the scheme opens nothing. */
 export const withoutLinks = (text: string): string =>
-  text.replace(/\[([^\]\n]+)\]\(throne:\/\/(?:model|agent|bot|machine)\/[^)\s]+\)/g, "$1")
+  text.replace(/\[([^\]\n]+)\]\(throne:\/\/(?:repo|model|agent|bot|machine)\/[^)\s]+\)/g, "$1")
 
 /** A sent message on one line of plain text: each mention by its name alone. */
 export const namesOnly = (text: string): string =>

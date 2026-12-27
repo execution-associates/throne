@@ -324,7 +324,7 @@ export default function throne(pi) {
   // What the throne:// links the chat writes for "@" are (mod/hooks/mentions.ts).
   pi.on("before_agent_start", (event, ctx) => {
     if (ctx.agent.kind !== "main") return
-    if (!/\]\(throne:\/\/(?:model|agent|bot|machine)\//.test(event.prompt ?? "")) return
+    if (!/\]\(throne:\/\/(?:repo|model|agent|bot|machine)\//.test(event.prompt ?? "")) return
     return { message: { customType: "throne-mentions", content: MENTION_NOTE, display: false } }
   })
 

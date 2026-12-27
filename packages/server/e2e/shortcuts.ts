@@ -290,7 +290,8 @@ export async function run(s: System) {
   await page.keyboard.up("Control")
   await page.waitForSelector(".plan-capture")
 
-  // Ctrl+Shift+O opens the creator for a Git agent, Ctrl+Shift+P switches it to Scratch.
+  // Ctrl+Shift+O opens the creator on the last repository, Ctrl+Shift+P takes it out again.
+  await s.tool("set_agent_defaults", { project: `${s.home}/projects/app` })
   await page.goto(`${base}/`)
   await page.waitForSelector(".app")
   await Bun.sleep(250)
@@ -302,7 +303,14 @@ export async function run(s: System) {
     await page.keyboard.up("Control")
   }
   await chord("O")
-  await page.waitForSelector('.creator-kinds button[aria-pressed="true"]::-p-text(Git)')
+  const asks = (prompt: string) =>
+    page.waitForFunction(
+      (text) =>
+        document.querySelector<HTMLTextAreaElement>(".creator .creator-prompt")?.value === text,
+      {},
+      prompt,
+    )
+  await asks("@app ")
   await chord("P")
-  await page.waitForSelector('.creator-kinds button[aria-pressed="true"]::-p-text(Scratch)')
+  await asks("")
 }

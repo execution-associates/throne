@@ -76,7 +76,6 @@ import {
   LoadChanges,
   LoadMachines,
   LoadMentionModels,
-  RevealMention,
   LoadModels,
   LoadParked,
   LoadProjects,
@@ -263,7 +262,15 @@ import {
   revealSteps,
   textLength,
 } from "./domain/sdk.ts"
-import { insertMention, mentionAt, modelSource, toDraft, toSent } from "./domain/mentions.ts"
+import {
+  insertMention,
+  mentionAt,
+  modelSource,
+  throneMentions,
+  toDraft,
+  toSent,
+} from "./domain/mentions.ts"
+import { RevealMention } from "./ui/Mentions.ts"
 import { chatOfRecords, shouldQueueChat, withNewer } from "./domain/transcript.ts"
 import { sessionSettingCommand } from "./domain/session.ts"
 import { turnsOf } from "./domain/turns.ts"
@@ -1274,6 +1281,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
     kind: "git",
     preset: "",
     n: 0,
+    asked: 0,
     opened: now,
     problem: null,
     busy: false,
@@ -2061,7 +2069,7 @@ export const App = Html.component({
     const reopenAsk = (base: AppModel, askId: string) =>
       $.set({ ...base, notice: null, lastDrop: null }).run(ReopenAskNow.make({ id: askId }))
 
-    /** Opens the creator, or, open already, switches its kind as ⌘⇧O and ⌘⇧P do. */
+    /** Opens the creator, or, open already, asks it for a kind as ⌘⇧O and ⌘⇧P do. */
     const openCreator = (
       base: AppModel,
       kind: "git" | "scratch" | "terminal" | "last",
@@ -2073,7 +2081,13 @@ export const App = Html.component({
           return $.set(base)
         return $.set({
           ...base,
-          creator: { ...base.creator, kind: chosen, last: kind === "last", problem: null },
+          creator: {
+            ...base.creator,
+            kind: chosen,
+            last: kind === "last",
+            problem: null,
+            asked: base.creator.asked + 1,
+          },
         })
       }
       return $.set({
@@ -2087,6 +2101,7 @@ export const App = Html.component({
           kind: path !== "" && kind !== "terminal" ? "git" : chosen,
           preset: path,
           n: base.creator.n + 1,
+          asked: 0,
           opened: now,
           problem: null,
           busy: false,
@@ -3950,8 +3965,6 @@ export const App = Html.component({
         return openCreator(model, "last", message.path)
       case "OpenedCreator":
         return openCreator(model, message.kind, message.path)
-      case "ChoseCreatorKind":
-        return $.set({ ...model, creator: { ...model.creator, kind: message.kind, problem: null } })
       case "ChangedCreatorPicks":
         return $.set({
           ...model,
@@ -4012,6 +4025,7 @@ export const App = Html.component({
             base: message.base === "" ? null : message.base,
             updateBase: message.updateBase,
             scratch: message.kind === "scratch",
+            also: message.also,
             harness: message.harness,
             model: message.model,
             effort: message.effort,
@@ -6420,6 +6434,8 @@ export const App = Html.component({
               preset: model.creator.preset,
               lastKind: model.creator.last,
               projects: world.projects,
+              things: throneMentions(world, ""),
+              asked: model.creator.asked,
               projectsLoaded: world.projectsLoaded !== false,
               machines: [
                 {
@@ -6441,7 +6457,6 @@ export const App = Html.component({
               made: model.creator.made,
             },
             onEmit: {
-              ChoseKind: ({ kind }) => AppMessage.ChoseCreatorKind({ kind }),
               Changed: ({ change }) => AppMessage.ChangedCreatorPicks({ change }),
               Closed: () => AppMessage.ClosedCreator(),
               Created: (created) => AppMessage.CreatedAgent(created),

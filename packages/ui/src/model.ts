@@ -284,6 +284,8 @@ export const AppModel = Schema.Struct({
     kind: Schema.Literals(["git", "scratch", "terminal"]),
     preset: Schema.String,
     n: Schema.Number,
+    /** Counts ⌘⇧O and ⌘⇧P pressed while it is open. */
+    asked: Schema.Number,
     opened: Schema.Number,
     /** What the server said when it refused, shown in the dialog. */
     problem: Schema.NullOr(Schema.String),

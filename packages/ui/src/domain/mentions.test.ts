@@ -8,10 +8,14 @@ import {
   mentionAt,
   mentionBefore,
   ompModel,
+  repoMentions,
+  repoPath,
+  reposIn,
   sentSegments,
   subagentModel,
   toDraft,
   toSent,
+  unpickedRepo,
 } from "./mentions.ts"
 
 const astra = subagentModel({
@@ -109,5 +113,44 @@ describe("a sent message", () => {
 
   it("has no chips without mentions", () => {
     expect(draftSegments("mail me@home", {})).toEqual(["mail me@home"])
+  })
+})
+
+describe("repositories", () => {
+  const home = { name: "~", path: "/h/me" }
+  const repos = repoMentions([
+    home,
+    { name: "exa/throne", path: "/h/me/projects/exa/throne" },
+    { name: "infra", path: "/h/me/infra" },
+    { name: "projects/infra", path: "/h/me/projects/infra" },
+    { name: "infra", path: "/h/me/projects/infra" },
+    { name: "odd", path: "/srv/a (b)/odd one" },
+  ])
+
+  it("lists each path once, by as little of it as tells it from its namesakes", () => {
+    expect(repos.map((one) => [one.label, one.detail])).toEqual([
+      ["throne", "~/projects/exa/throne"],
+      ["~/infra", "~/infra"],
+      ["projects/infra", "~/projects/infra"],
+      ["odd-one", "/srv/a (b)/odd one"],
+    ])
+    expect(repoPath(repos[3]!.token)).toBe("/srv/a (b)/odd one")
+  })
+
+  it("reads a draft's repositories in order, and through what is kept of it", () => {
+    const [throne, infra] = [repos[0]!, repos[1]!]
+    const mentions = { [throne.label]: throne, [infra.label]: infra }
+    const draft = "From @~/infra into @throne, then @~/infra"
+    expect(reposIn(draft, mentions)).toEqual(["/h/me/infra", "/h/me/projects/exa/throne"])
+    const again = toDraft(toSent(draft, mentions), false, [])
+    expect(again.draft).toBe(draft)
+    expect(reposIn(again.draft, again.mentions)).toEqual(reposIn(draft, mentions))
+  })
+
+  it("finds a name that was typed and not picked, and every repository it could be", () => {
+    const found = unpickedRepo("Fix it in @infra.", {}, repos, [])
+    expect([found?.word, found?.start, found?.repos.length]).toEqual(["infra", 10, 2])
+    expect(unpickedRepo("Fix it in @infra.", {}, repos, ["infra"])).toBeUndefined()
+    expect(unpickedRepo("Ask @someone", {}, repos, [])).toBeUndefined()
   })
 })

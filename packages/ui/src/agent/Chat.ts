@@ -33,10 +33,8 @@ import {
   matchMentions,
   type Mention,
   mentionBefore,
-  type MentionKind,
   modelSource,
   namesOnly,
-  type Segment,
   sentSegments,
   throneMentions,
   withoutLinks,
@@ -59,6 +57,7 @@ import { Icon, type IconName } from "../icons.ts"
 import { Plus } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
+import { MentionList, mentionListId, ScrollsWithField, Words } from "../ui/Mentions.ts"
 import { livePrompt, onScreen, type ShownBlock, type SdkLive } from "../domain/sdk.ts"
 import {
   effortLevels,
@@ -1676,36 +1675,6 @@ const OmpWindows = Mount.makeStream(
     ),
 )
 
-const mentionIcon: Readonly<Record<MentionKind, IconName>> = {
-  model: "ai",
-  agent: "prompt",
-  bot: "bots",
-  machine: "machine",
-}
-const mentionGroup: Readonly<Record<MentionKind, string>> = {
-  model: "Models",
-  agent: "Agents",
-  bot: "Bots",
-  machine: "Machines",
-}
-
-/** Words with their mentions as chips. The @ keeps its width under the icon, so a chip lies exactly over the field's own text. */
-const Words = (h: Html.H<AppMessage>, segments: ReadonlyArray<Segment>) =>
-  segments.map((one, index) =>
-    typeof one === "string"
-      ? one
-      : h.span
-          .key(`m${index}`)
-          .class("mention")
-          .attr("data-mention", one.token)
-          .children(
-            h.span
-              .class("mention-at")
-              .children(Icon(h, mentionIcon[one.kind], { small: true }), "@"),
-            one.label,
-          ),
-  )
-
 /** A sent message's words, its tokens drawn as the chips they were picked as. */
 const SentWords = (
   h: Html.H<AppMessage>,
@@ -1728,80 +1697,6 @@ const mentionRows = (model: AppModel, terminal: Terminal, key: string): Readonly
     at.query,
   )
 }
-
-const mentionListId = (id: string) => `mentions-${id.replaceAll(/[^A-Za-z0-9_-]/g, "-")}`
-
-/** The @ list over the composer: each kind's rows under its name. */
-const MentionList = (
-  h: Html.H<AppMessage>,
-  id: string,
-  rows: ReadonlyArray<Mention>,
-  index: number,
-) =>
-  h.div
-    .key("mentions")
-    .class(
-      "mention-list absolute right-4 bottom-full left-4 z-20 overflow-y-auto rounded-surface border border-faint bg-surface-deep py-1 shadow-float",
-    )
-    .attr("id", mentionListId(id))
-    .attr("role", "listbox")
-    .attr("aria-label", "Mention")
-    .children(
-      rows.flatMap((one, at) => [
-        one.kind !== rows[at - 1]?.kind &&
-          h.div
-            .key(`group-${one.kind}`)
-            .class("px-3 pt-2 pb-1 text-11 text-muted")
-            .attr("role", "presentation")
-            .children(mentionGroup[one.kind]),
-        h.button
-          .key(one.token)
-          .class(
-            cx(
-              "mention-item flex h-menu-item w-full cursor-pointer items-center gap-3 px-3 text-left text-13 text-strong",
-              at === index && "bg-accent-tint",
-            ),
-          )
-          .attr("id", `${mentionListId(id)}-${at}`)
-          .attr("type", "button")
-          .attr("tabindex", "-1")
-          .attr("role", "option")
-          .attr("aria-selected", at === index ? "true" : "false")
-          .on("pointermove", () =>
-            at === index ? undefined : AppMessage.HighlightedMention({ index: at }),
-          )
-          .on("click", AppMessage.PickedMention({ id, mention: one }))
-          .children(
-            h.span
-              .class("flex flex-none text-muted")
-              .children(Icon(h, mentionIcon[one.kind], { small: true })),
-            h.span.class("mention-name truncate-1 min-w-0").children(one.label),
-            h.span
-              .class("mention-detail truncate-1 ml-auto min-w-0 text-12 text-muted")
-              .children(one.detail),
-          ),
-      ]),
-    )
-
-/** The chips under the field scroll with it once it is taller than it may grow. */
-const ScrollsWithField = Mount.makeStream("ChatScrollsWithField", {}, (node: HTMLElement) =>
-  EffectStream.callback<never>(
-    Effect.fnUntraced(function* () {
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const field = node.parentElement?.querySelector("textarea")
-          const follow = () => {
-            node.scrollTop = field?.scrollTop ?? 0
-          }
-          follow()
-          field?.addEventListener("scroll", follow, { passive: true })
-          return () => field?.removeEventListener("scroll", follow)
-        }),
-        (stop) => Effect.sync(stop),
-      )
-    }),
-  ),
-)
 
 /** A session's model and effort, each switchable, and how full its context is. */
 /** The most characters a narrow composer keeps in one row with its buttons. */
@@ -2222,7 +2117,15 @@ export const ChatView = (
                   ),
                 ),
               ),
-          mentions.length > 0 && MentionList(h, id, mentions, picked),
+          mentions.length > 0 &&
+            MentionList(h, {
+              id,
+              rows: mentions,
+              index: picked,
+              place: "absolute right-4 bottom-full left-4 z-20",
+              onHighlight: (index) => AppMessage.HighlightedMention({ index }),
+              onPick: (mention) => AppMessage.PickedMention({ id, mention }),
+            }),
           files.length > 0 && ChatFiles(h, id, machine, files),
           // What is queued for the agent and not yet taken: each can be pulled
           // back into the box to edit, or removed, until the agent's next step.
