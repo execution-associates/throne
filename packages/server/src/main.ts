@@ -151,6 +151,7 @@ import { AppBridge, appTools, appView, type Connection, paced, type Peer } from 
 import { AppTickets } from "./app-tickets.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
+import { DevServers } from "./dev-servers.ts"
 import { botPrefixes, Chat } from "./chat.ts"
 import { Projects } from "./projects.ts"
 import { Apns, apnsTransport } from "./apns.ts"
@@ -1607,6 +1608,10 @@ const deps: ApiDeps = {
   log: eventLog,
   replies,
   asks: agentAsks,
+  devServers: new DevServers({
+    terminals: () => fleet.snapshot().terminals,
+    log: (line) => console.log(line),
+  }),
   fleet: () => fleet.snapshot(),
   call,
   runProgram,
