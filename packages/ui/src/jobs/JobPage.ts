@@ -990,7 +990,7 @@ export const JobPage = Html.component({
     ClickedDelete: ($) => $.evolve({ deleting: true }),
     ClickedKeep: ($) => $.evolve({ deleting: false }),
     ConfirmedDelete: ($) => $.run(Delete.make({ name: $.props.name })),
-    Deleted: ($) => $.run(go(jobsRoute())),
+    Deleted: ($) => $.run(go(jobsRoute($.model.job === null ? "jobs" : tabOf($.model.job.spec)))),
     // ---- Triggers
     ToggledAdd: ($) => $.evolve({ adding: (open) => !open, error: null }),
     PickedAdd: ($, { kind }) => $.evolve({ addKind: kind }),
