@@ -33,8 +33,18 @@ export async function chooseMenu(
   button: "left" | "right" = "left",
 ) {
   // A page just opened may not have drawn its menu yet.
-  await page.waitForSelector(trigger, { visible: true })
-  await page.click(trigger, { button })
+  // Nor has a list settled: one drawn anew between the look and the press takes the element away,
+  // and then nothing was pressed.
+  for (const end = Date.now() + 15_000; ;) {
+    await page.waitForSelector(trigger, { visible: true })
+    try {
+      await page.click(trigger, { button })
+      break
+    } catch (error) {
+      const gone = /not clickable|detached|No element found/.test(String(error))
+      if (!gone || Date.now() > end) throw error
+    }
+  }
   await page.waitForSelector(".menu-item", { visible: true })
   for (const item of await page.$$(".menu-item")) {
     if ((await item.evaluate((node) => node.textContent?.trim())) === label) {

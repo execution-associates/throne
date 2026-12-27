@@ -362,12 +362,15 @@ Bun.spawn(["setsid", "sleep", "15"], { stdout: "inherit", stderr: "inherit" }).u
     ),
     service: {},
   })
-  const pids = () => readFileSync(mark, "utf8").trim().split("\n").map(Number)
+  const pids = () =>
+    existsSync(mark) ? readFileSync(mark, "utf8").trim().split("\n").map(Number) : []
   const live = () => pids().filter((pid) => !gone(pid))
   // Stopped in good time, whatever still holds its output.
   const asked = Date.now()
   await act("restart_service", { job: "slow" })
   expect(Date.now() - asked).toBeLessThan(8000)
+  // A service counts as started before its script has said so.
+  await until("the restarted one to say so", () => live().length > 0)
   expect(live()).toHaveLength(1)
 
   // The lease goes while a start is held up, and comes back: one runs, not two.
