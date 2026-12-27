@@ -335,6 +335,7 @@ export default Pipeline.define("harbor", { input: Schema.Json, output: Schema.Js
     // Many places items come from are listed, each by what the pipeline calls it, and each pressed for itself.
     await script("tide", "return null")
     await script("gull", "return null")
+    await s.tool("add_trigger", { job: "tide", kind: "schedule", config: { every_seconds: 3600 } })
     await s.tool("update_job", {
       job: "harbor",
       files: wiring({
@@ -365,7 +366,7 @@ export default Pipeline.define("harbor", { input: Schema.Json, output: Schema.Js
         ["Harbor log", "dot", ""],
         ["gull", "trigger", "By hand"],
         ["poll", "clock", "Every 10 seconds"],
-        ["tide", "trigger", "By hand"],
+        ["tide", "clock", "Every hour"],
       ],
     )
     assert.ok(

@@ -91,13 +91,13 @@ export const describeCron = (cron: string): string => {
   if (weekday === "*" && hour === "*") {
     if (minute === "*") return "Every minute"
     const step = /^\*\/(\d{1,2})$/.exec(minute)
-    if (step) return `Every ${step[1]} minutes`
+    if (step) return describeEvery(Number(step[1]) * 60)
   }
   // Only in some hours of the day: "*/10 8-21" last runs at 21:50.
   const often = /^\*\/(\d{1,2})$/.exec(minute)
   const hours = /^(\d{1,2})-(\d{1,2})$/.exec(hour)
   if (weekday === "*" && often && hours)
-    return `Every ${often[1]} minutes, ${pad(Number(hours[1]))}:00 to ${pad(Number(hours[2]))}:59`
+    return `${describeEvery(Number(often[1]) * 60)}, ${pad(Number(hours[1]))}:00 to ${pad(Number(hours[2]))}:59`
   if (weekday === "*" && minute === "0") {
     if (hour === "*") return "Every hour"
     const step = /^\*\/(\d{1,2})$/.exec(hour)

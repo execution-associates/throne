@@ -263,6 +263,44 @@ describe("a pipeline's map", () => {
     expect(at(view, "script:sweep").word).toBe("Every 2 minutes")
   })
 
+  test("what starts a script is said whole, with its zone, and as it is now beside another revision", () => {
+    const listed = (starts: PipelinePart[], from: string[], revision = 1): PipelineShown =>
+      shown(
+        [...starts, part("script:poll", { on: true })],
+        [...from.map((id) => line(id, "script:poll")), line("script:poll", "merge:messages")],
+        revision,
+      )
+    const startsOf = (view: ReturnType<typeof drawn>) =>
+      at(view, "from:merge:messages").rows.find((row) => row.title === "poll")!.starts
+    const often = part("schedule:poll", { name: "every 300000ms", config: { every_seconds: 300 } })
+    const ended = part("event:poll", { name: "run_ended" })
+    const own = part("started:poll")
+
+    const both = { by: "clock", words: "Every 5 minutes; When a run ends" }
+    expect(startsOf(drawn(listed([often, ended], [often.id, ended.id]), { now }))).toEqual(both)
+    expect(startsOf(drawn(listed([ended, often], [ended.id, often.id]), { now }))).toEqual({
+      by: "clock",
+      words: "When a run ends; Every 5 minutes",
+    })
+    const daily = part("schedule:poll", {
+      name: "*/10 8-21 * * *",
+      config: { cron: "*/10 8-21 * * *", time_zone: "UTC" },
+    })
+    expect(startsOf(drawn(listed([daily], [daily.id]), { now }))!.words).toBe(
+      "Every 10 minutes, 08:00 to 21:59, UTC",
+    )
+    // Another revision does not tell what starts the script itself: that is not "by hand".
+    const before = listed([own], [own.id])
+    expect(startsOf(drawn(before, { now }))!.words).toBe("By its own schedule or trigger")
+    const next = listed([often], [often.id], 2)
+    expect(startsOf(drawn(next, { now, against: before }))).toEqual({
+      by: "clock",
+      words: "Every 5 minutes",
+    })
+    // One that is gone keeps what started it.
+    expect(startsOf(drawn(shown([], [], 3), { now, against: next }))!.words).toBe("Every 5 minutes")
+  })
+
   test("no wire runs through a box, across or down", () => {
     const extra = shown(
       [part("script:asks"), part("script:keep")],

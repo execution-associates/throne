@@ -80,24 +80,30 @@ const eventWords: Record<string, string> = {
   run_ended: "when a run ends",
   ask_changed: "when a question changes",
 }
-const everySeconds = (config: unknown): number | null => {
-  const every = (config as { readonly every_seconds?: unknown } | null | undefined)?.every_seconds
-  return typeof every === "number" ? every : null
+interface Clock {
+  readonly every_seconds?: unknown
+  readonly time_zone?: unknown
 }
+const cronWords = (cron: string, zone: unknown): string =>
+  typeof zone === "string" ? `${describeCron(cron)}, ${zone}` : describeCron(cron)
 /** What starts a script, in words. */
-export const clockWords = (part: PipelinePart): string =>
-  part.kind === "started"
-    ? (part.starts ?? []).map(triggerLine).join("; ") || "By hand"
-    : part.kind === "event"
-      ? (eventWords[part.name] ?? part.name)
-      : everySeconds(part.config) !== null
-        ? describeEvery(everySeconds(part.config)!)
-        : part.name.startsWith("every ")
-          ? part.name
-          : describeCron(part.name)
+export const clockWords = (part: PipelinePart): string => {
+  // Another revision is only its wiring: what starts the script itself is not told there.
+  if (part.kind === "started")
+    return part.starts
+      ? part.starts.map(triggerLine).join("; ") || "By hand"
+      : "By its own schedule or trigger"
+  if (part.kind === "event") return eventWords[part.name] ?? part.name
+  const config = (part.config ?? {}) as Clock
+  if (typeof config.every_seconds === "number") return describeEvery(config.every_seconds)
+  return part.name.startsWith("every ") ? part.name : cronWords(part.name, config.time_zone)
+}
 const byClock = (part: PipelinePart): boolean =>
   part.kind === "schedule" ||
   (part.kind === "started" && (part.starts ?? []).some((one) => one.kind === "schedule"))
+/** All that starts it, in words; null for what nothing of its own does. */
+export const startWords = (by: ReadonlyArray<PipelinePart>): string | null =>
+  by.length === 0 ? null : by.map((one) => capital(clockWords(one))).join("; ")
 const capital = (text: string) => text.slice(0, 1).toUpperCase() + text.slice(1)
 
 const stateTone: Record<string, Tone> = {
@@ -202,11 +208,13 @@ export function drawn(
     took ? took.has(line.id) : led ? led.has(line.from) && led.has(line.to) : true
 
   // What starts a script is said on it: a schedule is no place an item passes.
-  const clocks = new Map<string, PipelinePart>()
+  // More than one thing can. Beside another revision, what does now; only for one that is gone, what did.
+  const clocks = new Map<string, PipelinePart[]>()
   const byId = new Map(parts.map((one) => [one.id, one]))
   for (const line of lines) {
     const from = byId.get(line.from)
-    if (from && isClock(from)) clocks.set(line.to, from)
+    if (from && isClock(from) && (hasLine.has(line.id) || !hasPart.has(line.to)))
+      clocks.set(line.to, [...(clocks.get(line.to) ?? []), from])
   }
   const flows = lines.filter((line) => !isClock(byId.get(line.from)!))
   const places = parts.filter((one) => !isClock(one))
@@ -250,12 +258,11 @@ export function drawn(
     const id = boxOf.get(part.id)!
     if (id !== part.id) continue
     const { tone, detail } = standing(part, lines, now)
-    const clock = clocks.get(part.id)
     boxes.push({
       id,
       kind: part.kind,
       title: titleOf(part),
-      word: clock ? capital(clockWords(clock)) : kindOfPart(part.kind),
+      word: startWords(clocks.get(part.id) ?? []) ?? kindOfPart(part.kind),
       detail: shown.pipeline.live && !took ? detail : "",
       tone: shown.pipeline.live && !took ? tone : "quiet",
       dim: picks && !lit.has(id),
@@ -278,7 +285,7 @@ export function drawn(
         const { tone, detail } = standing(one, lines, now)
         const held = flows.some((line) => line.from === one.id && line.held)
         const words = detail.split(" · ")
-        const clock = clocks.get(one.id)
+        const by = clocks.get(one.id) ?? []
         // There is room for one word: what is wrong, else when it last had something.
         // That it only ran is left to its own panel: the name matters more.
         const word =
@@ -295,8 +302,8 @@ export function drawn(
           starts:
             one.kind === "script"
               ? {
-                  by: clock && byClock(clock) ? "clock" : "trigger",
-                  words: clock ? capital(clockWords(clock)) : "By hand",
+                  by: by.some(byClock) ? "clock" : "trigger",
+                  words: startWords(by) ?? "By hand",
                 }
               : null,
           detail: live ? word : "",
