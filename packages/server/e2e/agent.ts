@@ -651,6 +651,20 @@ export async function run(s: System) {
   }
   await page.emulateMediaFeatures([])
 
+  // Put away, the pane's button has a number for open asks alone: the pages'
+  // tabs still there are none.
+  const toggle = async () =>
+    page.$eval(".pane-toggle", (one) => [one.getAttribute("aria-label"), one.textContent?.trim()])
+  await press(".pane-toggle[aria-pressed=true]")
+  await page.waitForSelector(".pane-toggle[aria-pressed=false]")
+  assert.deepEqual(await toggle(), ["Show the pane", ""])
+  await ask("Should I dredge the channel?")
+  await page.waitForSelector('.pane-toggle[aria-label="Show the pane, 1 open ask"]')
+  assert.deepEqual(await toggle(), ["Show the pane, 1 open ask", "1"])
+  await answer("y")
+  await page.waitForSelector('.pane-toggle[aria-label="Show the pane"]')
+  assert.deepEqual(await toggle(), ["Show the pane", ""])
+
   await chooseMenu(page, ".header-menu", "Archive")
   const parked = await s.until(async () => {
     const archived = await s.api<{ parked: Parked[] }>("parked")

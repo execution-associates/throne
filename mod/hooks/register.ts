@@ -6,7 +6,7 @@
 // - A throne on this machine: the address throne gave the session it started
 //   (THRONE_URL), else throne's loopback, asked once at session start. Such a
 //   session has the asks' tools, /asks, archive_self, delete_self, open_file, open_page, Docs and the pane mirror.
-// - Anywhere else: the person's throne connector (`claude.ai throne`), called with
+// - Anywhere else: the person's throne connector (`claude.ai Throne`), called with
 //   the engine's own connection when a dialog comes up, and never before. Such
 //   a session's dialogs are asks in throne's Inbox; its tools are the connector's.
 //
@@ -66,7 +66,7 @@ import { API_TOOLS, apiRequest } from "./api-tools"
 import { DOC_TOOLS, docRequest } from "./docs"
 import { draftBridge } from "./draft"
 import { routeModel, subagents, type Threads, throughConnector } from "./subagents"
-import { FORMER_CONNECTORS, INBOX_MARK, NAMES } from "./former-name.ts"
+import { INBOX_MARK, NAMES } from "./former-name.ts"
 
 const workers = subagents()
 const gatewayHere = () =>
@@ -597,7 +597,7 @@ const here = ($: EngineInterface): Door => ({
 
 /**
  * The person's throne connector as this session has it, or null: `claude.ai
- * throne` in Claude Code, `throne` in a cloud session. The mod's own tools are a
+ * Throne` in Claude Code, `Throne` in a cloud session, or either in lowercase. The mod's own tools are a
  * server named `throne` too, so that name counts only once it answers as throne.
  */
 async function findConnector($: EngineInterface, dial = false): Promise<string | null> {
@@ -620,7 +620,7 @@ async function findConnector($: EngineInterface, dial = false): Promise<string |
       return connectorName
     }
     note(`${name}: connected`)
-    if (name !== CONNECTOR && name !== FORMER_CONNECTORS[0] && name !== connectorName) {
+    if (!name.startsWith("claude.ai ") && name !== connectorName) {
       // The mod's own server is asked once a minute at most.
       if (Date.now() - notThroneAt < 60_000) continue
       const got = await $.mcp.call(found.server, "list_subagents", {}).catch(() => null)
@@ -1235,7 +1235,7 @@ async function onArchiveSelf($: EngineInterface) {
 }
 
 /** throne's create_agent, through the person's connector or a throne server of the session's own. */
-const CREATE_AGENT = new RegExp(`^mcp__(?:[a-z0-9_-]+_)?${NAMES}__create_agent$`)
+const CREATE_AGENT = new RegExp(`^mcp__(?:[a-z0-9_-]+_)?${NAMES}__create_agent$`, "i")
 
 /**
  * An agent in one of throne's terminals that starts another is its parent: the
@@ -1579,10 +1579,12 @@ const ASK_NAMES = ASK_TOOLS.map((tool) => tool.name).join("|")
 /**
  * A tool of the person's throne connector that the mod has too. The asks' tools
  * also match on a plain `throne` server (the connector in a cloud session); the
- * others do not, for there `mcp__throne__*` is the mod's own.
+ * others do not, for there `mcp__throne__*` is the mod's own. In any case: the
+ * connector's name is the person's to type (`mcp__claude_ai_Throne__ask_user`).
  */
 const CONNECTOR_COPY = new RegExp(
   `^mcp__(?:claude_ai_${NAMES}__(${OWN_NAMES}|${ASK_NAMES})|${NAMES}__(${ASK_NAMES}))$`,
+  "i",
 )
 const copied = (tool: unknown): string => {
   const found = CONNECTOR_COPY.exec(String(tool))

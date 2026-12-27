@@ -23,9 +23,13 @@
 import { FORMER_CONNECTORS, INBOX_MARK } from "./former-name.ts"
 
 /** The person's throne connector, as /mcp lists it. */
-export const CONNECTOR = "claude.ai throne"
-/** The names the person's throne connector goes by: Claude Code's own, and a cloud session's. */
-export const CONNECTORS = [CONNECTOR, "throne", ...FORMER_CONNECTORS]
+export const CONNECTOR = "claude.ai Throne"
+/**
+ * The names the person's throne connector goes by: Claude Code's own, and a
+ * cloud session's. The person types the name when they add it on claude.ai and
+ * the engine looks a server up by its exact name, so either capital is tried.
+ */
+export const CONNECTORS = [CONNECTOR, "claude.ai throne", "Throne", "throne", ...FORMER_CONNECTORS]
 
 /** What a card calls a session outside throne's terminals: its folder, and its machine when known. */
 export function sessionTitle(cwd: string, host: string): string {

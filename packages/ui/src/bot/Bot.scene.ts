@@ -39,7 +39,7 @@ const props = (fields: Partial<Props> = {}): Props => ({
   folded: [],
   pictureRev: 0,
   paneShown: false,
-  paneTabs: 0,
+  paneAsks: 0,
   paneBeside: true,
   now: epoch,
   profiles: ["fast", "careful"],
@@ -106,23 +106,23 @@ describe("BotPage", () => {
     }),
   )
 
-  it.effect("its pane button shows its pane (its Files when it has no tabs), or hides it", () =>
+  it.effect("its pane button shows its pane, or hides it", () =>
     Effect.gen(function* () {
       const s = yield* page()
-      s.click(button("Show the pane: its Files")).emitted(BotPageEvents.ToggledPane())
-      s.props(props({ paneShown: true, paneTabs: 1 }))
+      s.click(button("Show the pane")).emitted(BotPageEvents.ToggledPane())
+      s.props(props({ paneShown: true, paneAsks: 1 }))
         .expect(button("Hide the pane"))
         .toExist()
-      // Put away with tabs, it says how many wait there.
-      s.props(props({ paneShown: false, paneTabs: 2 }))
-        .expect(button("Show the pane, 2 tabs"))
+      // Put away with asks open, it says how many.
+      s.props(props({ paneShown: false, paneAsks: 2 }))
+        .expect(button("Show the pane, 2 open asks"))
         .toExist()
       // A phone has none: the switch under its header shows the pane's tabs.
       const phone = yield* page({ narrow: true })
-      phone.expect(button("Show the pane: its Files")).toBeAbsent()
+      phone.expect(button("Show the pane")).toBeAbsent()
       // A stopped bot's Terminal has no pane.
       const stopped = yield* page({ tab: "terminal", state: "stopped", terminal: null })
-      stopped.expect(button("Show the pane: its Files")).toBeAbsent()
+      stopped.expect(button("Show the pane")).toBeAbsent()
     }),
   )
 
