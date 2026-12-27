@@ -47,7 +47,7 @@ export interface Asker {
   readonly title: string
   /** The Claude Code session, when the mod sent it. */
   readonly session?: string | undefined
-  /** The agent's page in the UI, when it has one. */
+  /** The agent's page in the UI, or a claude.ai session's own (https), when it has one. */
   readonly page?: string | undefined
 }
 

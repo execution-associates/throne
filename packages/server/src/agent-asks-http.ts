@@ -475,6 +475,19 @@ export function mcpAsker(args: Record<string, unknown>, caller: Asker): Asker {
   return { address: `session:${session}`, title: given || "A Claude Code session", session }
 }
 
+/** A session's own page on claude.ai, as it names it: nothing else may be what a card's title opens. */
+export function claudePage(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null || raw === "") return undefined
+  const url = typeof raw === "string" ? URL.parse(raw.trim()) : null
+  if (
+    url?.origin !== "https://claude.ai" ||
+    !/^\/(code|chat)\/[A-Za-z0-9_-]{1,100}$/.test(url.pathname)
+  ) {
+    throw new AskError("session_url is your own page, such as https://claude.ai/code/session_…")
+  }
+  return url.origin + url.pathname
+}
+
 /** How long a new ask waits for throne to find the terminal running its session. */
 const FIND_MS = 5000
 
@@ -557,6 +570,11 @@ export const askUserSchema = {
       description: "Optional: the ask expires unanswered after this long.",
     },
     quiet: { type: "boolean", description: "File it without a push notification to their phone." },
+    session_url: {
+      type: "string",
+      description:
+        "If you run on claude.ai and know your own link (https://claude.ai/code/session_…), pass it: the card's title opens it.",
+    },
     session: sessionSchema,
     dialog: {
       type: "string",
@@ -599,9 +617,13 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
         if (dialog !== undefined && dialog !== "question" && dialog !== "permission") {
           throw new AskError("dialog is question or permission")
         }
+        const page = claudePage(args.session_url)
         const named = mcpAsker(args, caller())
+        const asker =
+          dialog === undefined ? await withSession(await withTerminal(named, deps), deps) : named
         const made = await deps.asks.create(
-          dialog === undefined ? await withSession(await withTerminal(named, deps), deps) : named,
+          // An agent in one of throne's terminals has its page here.
+          page !== undefined && asker.page === undefined ? { ...asker, page } : asker,
           {
             ...newAskOf(args),
             ...(dialog === undefined

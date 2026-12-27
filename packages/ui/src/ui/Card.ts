@@ -17,6 +17,10 @@ export const cardClass = (focused: boolean, inline = false) =>
     inline && "card-inline max-w-dialog",
   )
 
+/** The tab a card's link opens in: a page outside throne (a claude.ai session's) gets its own. */
+export const newTab = (link: string): "_blank" | undefined =>
+  link.startsWith("https:") ? "_blank" : undefined
+
 export const CardHead = <M>(
   h: Html.H<M>,
   options: {
@@ -50,6 +54,8 @@ export const CardHead = <M>(
                 "card-who group/who flex min-w-0 flex-1 items-baseline gap-2 no-underline whitespace-nowrap",
               )
               .attr("href", options.link)
+              .attr("target", newTab(options.link))
+              .attr("rel", newTab(options.link) && "noopener noreferrer")
               .attr("title", `${options.who} · ${options.where}`)
               .children(
                 h.span

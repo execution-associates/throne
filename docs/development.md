@@ -81,7 +81,9 @@ granted to each caller.
     /api/agent-asks/<id>/ack`). An unacknowledged line is handed out again
     after 15 s, so a wait that is stopped and started loses nothing. `ask_user`, `get_ask`, `withdraw_ask` and
     `list_my_asks` are the mod's session tools and, asked as claude.ai, `/mcp`
-    tools too; they reach only the caller's own asks. The person's side is on
+    tools too; they reach only the caller's own asks. Throne cannot see which
+    claude.ai session calls: one that gives its link (`session_url`, `claudePage`)
+    has it as its card's title. The person's side is on
     `/mcp` too (`inboxAskTools`): `agent_ask_list` lists every agent's asks as the
     Inbox holds them, and `agent_ask_answer`, `agent_ask_drop` and
     `agent_ask_reopen` settle them as the Inbox does. Bots' asks are chat's

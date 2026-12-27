@@ -353,6 +353,11 @@ export async function run(s: System) {
     )
     await view.waitForSelector("textarea[data-chat-draft]")
 
+    // An ask from a claude.ai session that gave its link: the card's title opens it there.
+    const session = "https://claude.ai/code/session_01Reef"
+    await call("ask_user", { question: "Chart the reef?", quiet: true, session_url: session })
+    await go("/now")
+    await view.waitForSelector(`.card a.card-title-link[target="_blank"][href="${session}"]`)
     // What the person pinned has a head of its own on the Agents page, here as on throne's own.
     await s.tool("pin_agent", { terminal: made.address, pinned: true })
     await go("/agents")
