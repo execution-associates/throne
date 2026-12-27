@@ -10,6 +10,7 @@ import { type TapReader, tapEnv } from "./tap-client.ts"
 import type { Db } from "@throne/chat-server/pg"
 import { basename, isAbsolute } from "node:path"
 import {
+  archivableAgent,
   attention,
   botParentKey,
   botOwnerOf,
@@ -2837,8 +2838,12 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         const session = await deps.terminals.transcripts
           .session(found.address)
           .catch(() => undefined)
+        // Without its session, one throne did not start could only `--continue` whatever ran last there.
+        if (!session && archivableAgent(found) && found.labels["throne.kind"] === undefined) {
+          throw new ActionError("its conversation was not found, so it could not be resumed", 409)
+        }
         const parked = await deps.parked.park(found, session, capture(found.address))
-        if (!parked) throw new ActionError("only an agent throne started can be archived")
+        if (!parked) throw new ActionError("only an agent can be archived")
         try {
           await call("terminal.kill", { terminal: found.address })
           await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
