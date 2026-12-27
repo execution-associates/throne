@@ -475,6 +475,12 @@ new Image().src = "http://127.0.0.1:${outside.port}/pixel"</script>`,
       })
       assert.match(saved[0]!, /^attachment; filename="buoy.svg"/)
       assert.match(saved[1]!, /<circle/)
+      // Taken out of the Library with its tab still open, the page is still there to open.
+      const [, , , owner, id] = new URL(link).pathname.split("/")
+      await s.api(`library/pages/${owner}/${id}`, undefined, "DELETE")
+      assert.equal(await follow(new URL(link).pathname), 200)
+      await elsewhere.waitForSelector("iframe.page-frame")
+      await s.tool("open_page", { path: tides, title: "Tide map", terminal: made.address })
     } finally {
       await elsewhere.close()
     }

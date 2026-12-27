@@ -8,7 +8,7 @@ import { PageView, type PageSaid } from "../agent/PageView.ts"
 import { AccessPageState, PostPageEvent } from "../commands.ts"
 import { docsRoute, href } from "../routes.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
-import { listLibraryPages, StoredPage } from "./client.ts"
+import { listLibraryPages, openPage, StoredPage } from "./client.ts"
 
 const Message = UiSchema.TaggedEnum({
   Found: { page: Schema.NullOr(StoredPage) },
@@ -35,11 +35,13 @@ const FindPage = Command.make(
   ({ owner, id }) =>
     Effect.promise(async () => {
       const got = await listLibraryPages()
-      return got.ok
-        ? Message.Found({
-            page: got.value.find((one) => one.page === owner && one.id === id) ?? null,
-          })
-        : Message.Failed({ reason: got.reason })
+      if (!got.ok) return Message.Failed({ reason: got.reason })
+      return Message.Found({
+        page:
+          got.value.find((one) => one.page === owner && one.id === id) ??
+          // Taken out of the Library with its tab still open, it is served all the same.
+          (await openPage(owner, id)),
+      })
     }),
 )
 
