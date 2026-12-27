@@ -6,18 +6,15 @@
 // - The message names the ask and how it was settled, never the answer: a
 //   cross-session message is not the person's word. get_ask has that.
 // - What is owed is in the database, so a pass after a restart goes on with it.
-//   An ask read first (get_ask) is delivered, and nothing is sent.
+//   An ask read first (get_ask) is delivered, and nothing is sent. One settled
+//   while get_ask waited is told all the same: that call may have been cut off.
 // - The event's id is made from the settlement. A session keeps one of each, so
 //   a send whose outcome is unknown is repeated without arriving twice.
 // - A failed send is tried again less and less often, and never holds up the
 //   answer, which get_ask reads all along.
 import { createHash } from "node:crypto"
-import type { AgentAsks, CloudAsk } from "./agent-asks.ts"
+import { type AgentAsks, type CloudAsk, cloudSession } from "./agent-asks.ts"
 import { type ClaudeSessions, envelope } from "./claude-sessions.ts"
-
-/** A cloud session's id in its claude.ai link, or undefined for any other page. */
-export const cloudSession = (page: string | undefined): string | undefined =>
-  /^https:\/\/claude\.ai\/code\/(session_[A-Za-z0-9]{1,100})$/.exec(page ?? "")?.[1]
 
 /** The settlement's own event id, the same however often it is sent. */
 const eventOf = (ask: CloudAsk): string => {
@@ -49,7 +46,7 @@ export interface AskCloudDeliveryDeps {
 
 const maxAgeMs = 7 * 86_400_000
 const retryMs = 15_000
-const retryMax = 600_000
+const retryMax = 3_600_000
 
 export class AskCloudDelivery {
   private readonly now: () => number

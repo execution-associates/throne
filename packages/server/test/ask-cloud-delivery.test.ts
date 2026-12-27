@@ -120,3 +120,63 @@ test("a failed push is tried again later as the same event; a session that is go
   await delivery.pass()
   expect(world.posts).toHaveLength(3)
 })
+
+test("a session that asks as itself, through throne's mod, is told too, unless it has read the answer", async () => {
+  const { asks, world, cloud, call } = await setup()
+  const file = () =>
+    call("ask_user", {
+      question: "Merge?",
+      quiet: true,
+      session_url: link("session_here"),
+      session: { id: "aaaaaaaa-1111-2222-3333-444444444444" },
+    })
+  const first = await file()
+  expect(first.delivery).toBe("push")
+  await asks.answer(first.ask_id, { other: "yes" })
+  await call("get_ask", { ask_id: first.ask_id })
+  await cloud().pass()
+  expect(world.posts).toEqual([])
+  const second = await file()
+  await asks.answer(second.ask_id, { other: "yes" })
+  await cloud().pass()
+  expect(world.posts).toHaveLength(1)
+})
+
+test("under one key the latest session to ask is told, and one with no link is promised nothing", async () => {
+  const { asks, world, cloud, call } = await setup()
+  const file = (session?: string) =>
+    call("ask_user", {
+      question: "Merge?",
+      quiet: true,
+      dedupe_key: "merge",
+      ...(session ? { session_url: link(session) } : {}),
+    })
+  const first = await file("session_first")
+  const second = await file("session_second")
+  expect(second).toMatchObject({ ask_id: first.ask_id, delivery: "push" })
+  expect((await file()).delivery).toBe("pull")
+  await asks.answer(first.ask_id, { other: "yes" })
+  await cloud().pass()
+  expect(world.posts.map((one) => one.session)).toEqual(["session_second"])
+})
+
+test("another caller's list, or a wait that may have been cut off, does not stand in for telling it", async () => {
+  const { asks, world, cloud, call, ask } = await setup()
+  const listed = (await ask(link("session_here"))).ask_id
+  await asks.answer(listed, { other: "yes" })
+  await call("list_my_asks", {})
+  const waited = (await ask(link("session_here"))).ask_id
+  const waiting = call("get_ask", { ask_id: waited, wait_seconds: 5 })
+  await asks.answer(waited, { other: "yes" })
+  expect((await waiting).state).toBe("answered")
+  await cloud().pass()
+  expect(world.posts).toHaveLength(2)
+})
+
+test("a dismissal is told once it can no longer be undone", async () => {
+  const { asks, world, cloud, ask } = await setup()
+  const { ask_id } = await ask(link("session_here"))
+  await asks.drop(ask_id)
+  await cloud().pass()
+  expect(world.posts[0]!.text).toContain("(dismissed)")
+})

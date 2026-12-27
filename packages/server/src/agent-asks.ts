@@ -158,6 +158,17 @@ export interface CloudAsk {
   readonly settle_seq: number
 }
 
+/** A Code session's id in its claude.ai link, or undefined for any other page. */
+export const cloudSession = (page: string | null | undefined): string | undefined =>
+  /^https:\/\/claude\.ai\/code\/(session_[A-Za-z0-9]{1,100})$/.exec(page ?? "")?.[1]
+
+/**
+ * The claude.ai session an ask's answer is sent word to: its asker gave its
+ * link and is in none of throne's terminals (no address, or `session:<id>`).
+ */
+export const cloudAsker = (address: string, page: string | null | undefined): string | undefined =>
+  address === "" || address.startsWith("session:") ? cloudSession(page) : undefined
+
 /** The answer as stored: an option, or the person's own words. */
 interface Answer {
   readonly choice?: string
@@ -656,7 +667,8 @@ export class AgentAsks {
       await this.db.all<Row>(
         `SELECT * FROM agent_asks
          WHERE settle_seq IS NOT NULL AND delivered_ms IS NULL AND state <> 'withdrawn'
-           AND source = 'tool' AND terminal = '' AND page LIKE 'https://claude.ai/code/session!_%' ESCAPE '!'
+           AND source = 'tool' AND (terminal = '' OR terminal LIKE 'session:%')
+           AND page LIKE 'https://claude.ai/code/session!_%' ESCAPE '!'
            AND (held_until_ms IS NULL OR held_until_ms <= ?) AND updated_ms >= ?
          ORDER BY settle_seq`,
         now,
@@ -733,6 +745,12 @@ export class AgentAsks {
               already.id,
             )
           }
+          // Callers with no address share their keys: the link follows the latest too.
+          if (cloudAsker(asker.address, asker.page) && asker.page !== already.page) {
+            const page = asker.page as string
+            await this.db.run("UPDATE agent_asks SET page = ? WHERE id = ?", page, already.id)
+            return { ...already, page }
+          }
           return already
         }
       }
@@ -779,11 +797,18 @@ export class AgentAsks {
     return (await this.row(id))?.quiet === 1
   }
 
-  /** The agent reads its ask; a settled one has then reached it. */
-  async statusOf(asker: Asker, id: string): Promise<AgentAskStatus> {
+  /**
+   * The agent reads its ask; a settled one has then reached it. `waited`: at the
+   * end of a wait, whose caller may have gone, so a claude.ai session is still told.
+   */
+  async statusOf(asker: Asker, id: string, waited = false): Promise<AgentAskStatus> {
     await this.sweep()
     const row = await this.mine(asker, id)
-    if (this.hears(asker, row) && this.settled(row)) await this.delivered(row.id, "read")
+    // One that asked as its session reads through the connector, which names none.
+    const heard = cloudAsker(row.terminal, row.page)
+      ? !waited && (asker.address === "" || this.hears(asker, row))
+      : this.hears(asker, row)
+    if (heard && this.settled(row)) await this.delivered(row.id, "read")
     return this.statusFor(asker, row)
   }
 
@@ -810,9 +835,14 @@ export class AgentAsks {
       .filter((row) => this.owns(asker, row) || this.awaits(asker, row))
       .map((row) => ({ row, status: this.statusFor(asker, row) }))
       .filter((one) => filter.state === undefined || one.status.state === filter.state)
-    // What the agent is shown settled has reached it.
+    // What the agent is shown settled has reached it. Not a claude.ai session's:
+    // every caller with no address is shown those.
     for (const one of shown)
-      if (this.hears(asker, one.row) && this.settled(one.row))
+      if (
+        this.hears(asker, one.row) &&
+        this.settled(one.row) &&
+        !cloudAsker(one.row.terminal, one.row.page)
+      )
         await this.delivered(one.row.id, "read")
     return shown.map((one) => one.status)
   }
@@ -1224,7 +1254,7 @@ export class AgentAsks {
       if (status.state !== "open") {
         // Asked for by its id, it is answered whoever else was handed it.
         if (options.acks) await this.hold(id, this.ackMs)
-        else await this.delivered(id, "pull")
+        else if (!cloudAsker(row.terminal, row.page)) await this.delivered(id, "pull")
         return status
       }
       const left = until - this.now()

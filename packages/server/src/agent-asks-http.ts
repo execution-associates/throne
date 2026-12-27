@@ -17,9 +17,9 @@
 // several questions, answered at once) are the person's (the UI).
 // None of this is an action: the asker comes from the request, which an
 // action never reads (actions.ts `notActions`).
-import { cloudSession } from "./ask-cloud-delivery.ts"
 import type { Terminal } from "@throne/protocol"
 import {
+  cloudAsker,
   AgentAsks,
   AskError,
   lineOf,
@@ -489,11 +489,8 @@ const recheck =
 const REACH_MS = 5000
 
 /** Whether the ask's claude.ai session will be sent word; one throne cannot be sure of is told to look. */
-async function toldInCloud(
-  asker: Pick<Asker, "address" | "page">,
-  deps: AgentAskDeps,
-): Promise<boolean> {
-  const session = asker.address === "" ? cloudSession(asker.page) : undefined
+async function toldInCloud(asker: Asker, deps: AgentAskDeps): Promise<boolean> {
+  const session = cloudAsker(asker.address, asker.page)
   if (session === undefined || !deps.reaches || !deps.pushes?.()) return false
   return Promise.race([
     deps.reaches(session).catch(() => false),
@@ -662,7 +659,7 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
           false,
           deps.pushes?.() ?? false,
         )
-        if (delivery === "pull" && (await toldInCloud(made.ask.agent, deps)))
+        if (delivery === "pull" && (await toldInCloud(asker, deps)))
           return text({ ...result, delivery: "push", answer: cloudNote })
         return text({
           ...result,
@@ -694,7 +691,7 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
         const asker = mcpAsker(args, caller())
         const wait = seconds(String(args.wait_seconds ?? 0), 0)
         if (wait > 0) await deps.asks.waitOne(id, wait * 1000)
-        return text(await deps.asks.statusOf(asker, id))
+        return text(await deps.asks.statusOf(asker, id, wait > 0))
       },
     },
     {
