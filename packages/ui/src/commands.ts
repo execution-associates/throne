@@ -17,8 +17,9 @@ import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { drawGrain } from "./domain/character.ts"
 import { openOptionLink } from "./domain/chat.ts"
+import { claudeModel, ompModel, subagentModel } from "./domain/mentions.ts"
 import { PaneKept } from "./domain/pane.ts"
-import { ClaudeEfforts, TapMeta } from "./domain/session.ts"
+import { ClaudeEfforts, modelAliases, TapMeta } from "./domain/session.ts"
 import { fileTheme, ThemeDef } from "./domain/themes.ts"
 import { AppMessage } from "./messages.ts"
 import { Appearance } from "./model.ts"
@@ -124,6 +125,46 @@ export const LoadMachines = Command.make("app/LoadMachines", {}, () =>
     const read = await client.loadMachines()
     return read.ok ? AppMessage.LoadedMachines({ machines: read.value }) : Component.noop
   }),
+)
+
+/** The models a chat's @ offers: throne's pool for Claude Code, the machine's own omp list for omp. */
+export const LoadMentionModels = Command.make(
+  "app/LoadMentionModels",
+  { args: { source: Schema.String } },
+  ({ source }) =>
+    Effect.promise(async () => {
+      const machine = source.startsWith("omp:") ? source.slice("omp:".length) : null
+      if (machine === null) {
+        const read = await client.loadSubagents()
+        return AppMessage.LoadedMentionModels({
+          source,
+          models: [
+            ...(read.ok ? read.value.map(subagentModel) : []),
+            ...modelAliases.map(claudeModel),
+          ],
+        })
+      }
+      const read = await client.loadOmpModels(machine, false)
+      return AppMessage.LoadedMentionModels({
+        source,
+        models: read.ok ? read.value.models.map((one) => ompModel(one.selector, one.name)) : [],
+      })
+    }),
+)
+
+/** Brings the @ list's highlighted row into view once it is drawn. */
+export const RevealMention = Command.make("app/RevealMention", {}, () =>
+  Effect.promise(
+    () =>
+      new Promise<typeof Component.noop>((done) =>
+        requestAnimationFrame(() => {
+          document
+            .querySelector('.mention-list [aria-selected="true"]')
+            ?.scrollIntoView({ block: "nearest" })
+          done(Component.noop)
+        }),
+      ),
+  ),
 )
 
 export const LoadChanges = Command.make(

@@ -322,6 +322,13 @@ granted to each caller.
     `throne:<provider>-<model>`, including later additions.
     `set_subagent_provider` switches a provider off (or back on). Entries in
     `models.json` win by name or model.
+  - "@" in a Chat (`packages/ui/src/domain/mentions.ts`): the draft holds
+    names, and what is sent holds tokens. A model is the harness's own mention
+    (`@agent-throne:<type>` in Claude Code, `^<provider>/<model>` in omp, read
+    from `list_omp_models`). An agent, bot, machine or Claude model is a
+    `[name](throne://<kind>/<id>)` link, which `mod/hooks/mentions.ts`
+    explains to the session, through the mod's `prompt.submit` and the omp
+    extension's `before_agent_start`.
   - `omp-live.ts`: for local Oh My Pi agents, throne supplies an extension
     with `--extension`, without changing the person's extensions. The agent
     serves its session path and the current reply over a private Unix socket.

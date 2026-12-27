@@ -1,4 +1,4 @@
-import { isSessionCommand } from "./agent/Chat.ts"
+import { chatInput, isSessionCommand } from "./agent/Chat.ts"
 import {
   comboOf,
   holdShortcuts,
@@ -75,6 +75,8 @@ import {
   SavePin,
   LoadChanges,
   LoadMachines,
+  LoadMentionModels,
+  RevealMention,
   LoadModels,
   LoadParked,
   LoadProjects,
@@ -236,6 +238,7 @@ import {
   themeAgentOf,
   defaultAppearance,
   draftOf,
+  mentionsOf,
   draftFilesOf,
   type Held,
   prefsOf,
@@ -260,6 +263,7 @@ import {
   revealSteps,
   textLength,
 } from "./domain/sdk.ts"
+import { insertMention, mentionAt, modelSource, toDraft, toSent } from "./domain/mentions.ts"
 import { chatOfRecords, shouldQueueChat, withNewer } from "./domain/transcript.ts"
 import { sessionSettingCommand } from "./domain/session.ts"
 import { turnsOf } from "./domain/turns.ts"
@@ -526,6 +530,13 @@ const chatCommand = (
   return transcript && !shouldQueueChat(terminal, transcript.records)
     ? SendToTerminal.make({ ...args, after: transcript.cursor })
     : QueueToTerminal.make(args)
+}
+
+/** A sent message as this terminal's draft again, its tokens the names the person picked. */
+const draftAgain = (model: AppModel, terminal: Terminal | undefined, key: string, text: string) => {
+  const omp = terminal !== undefined && isOmpAgent(terminal)
+  const known = model.mentionModels[modelSource(omp, machineOf(terminal?.address ?? ""))] ?? []
+  return toDraft(text, omp, known, mentionsOf(model, key))
 }
 
 /** The bot whose session is on screen: its Chat tab. */
@@ -1232,6 +1243,9 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   pins: [],
   pinRev: 0,
   drafts: {},
+  draftMentions: {},
+  mention: null,
+  mentionModels: {},
   draftTransfers: {},
   draftFiles: {},
   agentView: {},
@@ -1840,11 +1854,28 @@ export const App = Html.component({
         ? saved.run(FocusLanding.make({ key: id, pane: null, composer: true }))
         : saved
     }
+    /** The @ word at the caret as a chat is typed in; the first one of a kind of session reads its models. */
+    const typedMention = (next: AppModel, key: string, draft: string, caret: number | null) => {
+      const id = key.replace(/^chat:/, "")
+      const terminal = chatTerminal(world, id)
+      const at = caret === null ? undefined : mentionAt(draft, caret)
+      if (!at || !terminal)
+        return next.mention === null ? $.set(next) : $.set({ ...next, mention: null })
+      const was = next.mention?.key === key && next.mention.start === at.start ? next.mention : null
+      if (was?.query === at.query) return $.set(next)
+      const set = $.set({
+        ...next,
+        mention: { key, ...at, index: 0, closed: was?.closed ?? false },
+      })
+      const source = modelSource(isOmpAgent(terminal), machineOf(terminal.address))
+      // Read at each new @, so a model or a machine just added is there; what was read shows meanwhile.
+      return was ? set : set.run(LoadMentionModels.make({ source })).run(LoadMachines.make())
+    }
     const keepView = (id: string, view: "chat" | "terminal") => {
       if (chatOnly(model) || model.draftTransfers[id] === "pending") return $.set(model)
       if (model.chatSending[id]) return saveView(model, id, view)
       const terminal = agentById(world, id)
-      const original = draftOf(model, `chat:${id}`)
+      const original = toSent(draftOf(model, `chat:${id}`), mentionsOf(model, `chat:${id}`))
       if (
         !terminal ||
         !terminal.live ||
@@ -4189,7 +4220,7 @@ export const App = Html.component({
       case "ExchangedDraft": {
         const { id, terminal, action, original, text, cursor, status } = message
         const key = `chat:${id}`
-        const current = draftOf(model, key)
+        const current = toSent(draftOf(model, key), mentionsOf(model, key))
         const { [id]: _, ...draftTransfers } = model.draftTransfers
         const done = { ...model, draftTransfers }
         const conflict = () =>
@@ -4234,9 +4265,12 @@ export const App = Html.component({
         if (status !== "ok" || (text && current && text !== current)) return $.set(conflict())
         if (!text) return $.set(done)
         // Copy first. Only release the terminal's copy if it still matches exactly.
-        return $.set({ ...model, drafts: { ...model.drafts, [key]: text } }).run(
-          ExchangeDraft.make({ id, terminal, action: "clear", original: text, cursor }),
-        )
+        const again = draftAgain(model, agentById(world, id), key, text)
+        return $.set({
+          ...model,
+          drafts: { ...model.drafts, [key]: again.draft },
+          draftMentions: { ...model.draftMentions, [key]: again.mentions },
+        }).run(ExchangeDraft.make({ id, terminal, action: "clear", original: text, cursor }))
       }
       case "SavedAgentView": {
         const { [message.id]: _, ...rest } = model.agentViewSaving
@@ -4280,7 +4314,7 @@ export const App = Html.component({
         const files = model.chatFiles[message.id] ?? []
         if (files.some((one) => one.state === "sending")) return model
         const typed = draftOf(model, key)
-        const words = typed.trim()
+        const words = toSent(typed, mentionsOf(model, key)).trim()
         const paths = files.flatMap((one) => (one.state === "landed" && one.path ? [one.path] : []))
         // A file with no words gets some: Claude Code takes a paste that is one
         // image's path alone as an [Image #1] and drops the Enter that follows,
@@ -4292,6 +4326,7 @@ export const App = Html.component({
           ...model,
           drafts: { ...model.drafts, [key]: "" },
           chatFiles: { ...model.chatFiles, [message.id]: [] },
+          mention: null,
         }
         if (message.id.startsWith("parked:")) {
           const parked = world.parked.find((one) => parkedAddress(one.id) === message.id)
@@ -4356,8 +4391,13 @@ export const App = Html.component({
         // Back in the box, before whatever is being written there now.
         const key = `chat:${message.id}`
         const draft = draftOf(model, key)
-        const value = draft.trim() === "" ? message.text : `${message.text}\n\n${draft}`
-        return $.set({ ...model, drafts: { ...model.drafts, [key]: value } })
+        const again = draftAgain(model, chatTerminal(world, message.id), key, message.text)
+        const value = draft.trim() === "" ? again.draft : `${again.draft}\n\n${draft}`
+        return $.set({
+          ...model,
+          drafts: { ...model.drafts, [key]: value },
+          draftMentions: { ...model.draftMentions, [key]: again.mentions },
+        })
       }
       case "AcceptedChat": {
         const { [message.id]: _, ...chatSending } = model.chatSending
@@ -4765,8 +4805,59 @@ export const App = Html.component({
           ? run
           : run.run(FocusLanding.make({ key: message.id, pane: message.address }))
       }
-      case "UpdatedDraft":
-        return $.set({ ...model, drafts: { ...model.drafts, [message.key]: message.value } })
+      case "UpdatedDraft": {
+        const next = { ...model, drafts: { ...model.drafts, [message.key]: message.value } }
+        return message.caret === undefined
+          ? $.set(next)
+          : typedMention(next, message.key, message.value, message.caret)
+      }
+      case "MovedCaret":
+        return typedMention(model, message.key, draftOf(model, message.key), message.caret)
+      case "LoadedMentionModels":
+        return $.set({
+          ...model,
+          mentionModels: { ...model.mentionModels, [message.source]: message.models },
+        })
+      case "HighlightedMention":
+        return model.mention
+          ? $.set({ ...model, mention: { ...model.mention, index: message.index } }).run(
+              RevealMention.make(),
+            )
+          : model
+      case "ClosedMentions":
+        return model.mention
+          ? $.set({ ...model, mention: { ...model.mention, closed: true } })
+          : model
+      case "PickedMention": {
+        const key = `chat:${message.id}`
+        const at = model.mention
+        if (!at || at.key !== key) return model
+        const made = insertMention(draftOf(model, key), at, message.mention, mentionsOf(model, key))
+        return $.set({
+          ...model,
+          mention: null,
+          drafts: { ...model.drafts, [key]: made.draft },
+          draftMentions: { ...model.draftMentions, [key]: made.mentions },
+        })
+          .run(HtmlCommand.focus(chatInput(message.id), () => Component.noop))
+          .run(
+            HtmlCommand.select(chatInput(message.id), () => Component.noop, { start: made.caret }),
+          )
+      }
+      case "ErasedMention": {
+        const key = `chat:${message.id}`
+        const draft = draftOf(model, key)
+        return $.set({
+          ...model,
+          mention: null,
+          drafts: {
+            ...model.drafts,
+            [key]: draft.slice(0, message.start) + draft.slice(message.end),
+          },
+        }).run(
+          HtmlCommand.select(chatInput(message.id), () => Component.noop, { start: message.start }),
+        )
+      }
       case "PastedAnswerFile": {
         const { key, event } = message
         const files = draftFilesOf(model, key)

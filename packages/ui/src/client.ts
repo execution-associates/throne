@@ -195,6 +195,21 @@ export const loadOmpModels = (machine: string, refresh: boolean) => {
   return read(ompModelsOf)("GET", query === "" ? "/api/omp-models" : `/api/omp-models?${query}`)
 }
 
+const subagentsOf = Schema.decodeUnknownSync(
+  Schema.Struct({
+    subagents: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        model: Schema.String,
+        provider: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  }),
+)
+/** The subagent types the throne mod offers Claude Code: the pool's models, and those named by hand. */
+export const loadSubagents = () =>
+  read((body) => subagentsOf(body).subagents)("GET", "/api/subagents")
+
 export const loadProjects = () => read((body) => projectsOf(body).projects)("GET", "/api/projects")
 
 export const loadModels = () => read(Schema.decodeUnknownSync(ModelSettings))("GET", "/api/models")

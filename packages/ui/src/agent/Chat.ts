@@ -28,7 +28,20 @@ import {
   workLine,
 } from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, type ChatFile, draftOf } from "../model.ts"
+import {
+  draftSegments,
+  matchMentions,
+  type Mention,
+  mentionBefore,
+  type MentionKind,
+  modelSource,
+  namesOnly,
+  type Segment,
+  sentSegments,
+  throneMentions,
+  withoutLinks,
+} from "../domain/mentions.ts"
+import { type AppModel, type ChatFile, draftOf, mentionsOf } from "../model.ts"
 import { loadHarnesses, loadOmpModels } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
 import { PromptSlots } from "./ModPanes.ts"
@@ -491,7 +504,8 @@ const ChatFiles = (
     )
 
 /** A reply as Markdown, in claude.ai's chat layout. */
-const Rich = (h: Html.H<AppMessage>, text: string) => Prose(h, text, { figures: true })
+const Rich = (h: Html.H<AppMessage>, text: string) =>
+  Prose(h, withoutLinks(text), { figures: true })
 
 /** The slash commands the composer offers: Claude Code's own. */
 export const slashCommands: ReadonlyArray<{ readonly name: string; readonly what: string }> = [
@@ -975,9 +989,7 @@ const Stream = (
       .attr("data-end", next ? String(next.index) : "")
       .class("chat-turn flex min-w-0 flex-col gap-3", at > 0 && "mt-8", live && "chat-turn-live")
       .children(
-        turn.prompt
-          ? Prompt(h, model, id, turn.prompt, turn.index, machineOf(terminal.address))
-          : false,
+        turn.prompt ? Prompt(h, model, id, turn.prompt, turn.index, terminal) : false,
         turn.lead.map(({ event, index }) =>
           h.div
             .key(`l${index}`)
@@ -1100,8 +1112,9 @@ const Prompt = (
   id: string,
   event: ChatEvent,
   index: number,
-  machine: string | null,
+  terminal: Terminal,
 ) => {
+  const machine = machineOf(terminal.address)
   // A dropped or pasted picture reaches Claude Code as its path in the text:
   // the bubble shows the picture in its place.
   const paths = event.kind === "user" ? imagePaths(event.text ?? "") : []
@@ -1145,7 +1158,7 @@ const Prompt = (
             words !== ""
               ? h.p
                   .class("chat-user-text font-medium text-strong whitespace-pre-wrap wrap-anywhere")
-                  .children(words)
+                  .children(SentWords(h, model, terminal, words))
               : false,
           )
       : false
@@ -1224,7 +1237,9 @@ export const lastPrompt = (events: ReadonlyArray<ChatEvent>) => {
   const images = (last.images?.length ?? 0) + paths.length
   const inbox = images > 0 ? undefined : inboxLines(last.text ?? "")
   const text = (
-    inbox ? inbox.map(inboxSummary).join(" · ") : spokenOf(withoutImagePaths(last.text ?? ""))
+    inbox
+      ? inbox.map(inboxSummary).join(" · ")
+      : namesOnly(spokenOf(withoutImagePaths(last.text ?? "")))
   )
     .replace(/\s+/g, " ")
     .trim()
@@ -1661,6 +1676,133 @@ const OmpWindows = Mount.makeStream(
     ),
 )
 
+const mentionIcon: Readonly<Record<MentionKind, IconName>> = {
+  model: "ai",
+  agent: "prompt",
+  bot: "bots",
+  machine: "machine",
+}
+const mentionGroup: Readonly<Record<MentionKind, string>> = {
+  model: "Models",
+  agent: "Agents",
+  bot: "Bots",
+  machine: "Machines",
+}
+
+/** Words with their mentions as chips. The @ keeps its width under the icon, so a chip lies exactly over the field's own text. */
+const Words = (h: Html.H<AppMessage>, segments: ReadonlyArray<Segment>) =>
+  segments.map((one, index) =>
+    typeof one === "string"
+      ? one
+      : h.span
+          .key(`m${index}`)
+          .class("mention")
+          .attr("data-mention", one.token)
+          .children(
+            h.span
+              .class("mention-at")
+              .children(Icon(h, mentionIcon[one.kind], { small: true }), "@"),
+            one.label,
+          ),
+  )
+
+/** A sent message's words, its tokens drawn as the chips they were picked as. */
+const SentWords = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  terminal: Terminal | undefined,
+  text: string,
+) => {
+  const omp = terminal !== undefined && isOmpAgent(terminal)
+  const source = modelSource(omp, machineOf(terminal?.address ?? ""))
+  return Words(h, sentSegments(text, omp, model.mentionModels[source]))
+}
+
+/** What the @ word being typed in this chat can become. */
+const mentionRows = (model: AppModel, terminal: Terminal, key: string): ReadonlyArray<Mention> => {
+  const at = model.mention
+  if (!at || at.key !== key || at.closed) return []
+  const source = modelSource(isOmpAgent(terminal), machineOf(terminal.address))
+  return matchMentions(
+    [...(model.mentionModels[source] ?? []), ...throneMentions(model.world, terminal.address)],
+    at.query,
+  )
+}
+
+const mentionListId = (id: string) => `mentions-${id.replaceAll(/[^A-Za-z0-9_-]/g, "-")}`
+
+/** The @ list over the composer: each kind's rows under its name. */
+const MentionList = (
+  h: Html.H<AppMessage>,
+  id: string,
+  rows: ReadonlyArray<Mention>,
+  index: number,
+) =>
+  h.div
+    .key("mentions")
+    .class(
+      "mention-list absolute right-4 bottom-full left-4 z-20 overflow-y-auto rounded-surface border border-faint bg-surface-deep py-1 shadow-float",
+    )
+    .attr("id", mentionListId(id))
+    .attr("role", "listbox")
+    .attr("aria-label", "Mention")
+    .children(
+      rows.flatMap((one, at) => [
+        one.kind !== rows[at - 1]?.kind &&
+          h.div
+            .key(`group-${one.kind}`)
+            .class("px-3 pt-2 pb-1 text-11 text-muted")
+            .attr("role", "presentation")
+            .children(mentionGroup[one.kind]),
+        h.button
+          .key(one.token)
+          .class(
+            cx(
+              "mention-item flex h-menu-item w-full cursor-pointer items-center gap-3 px-3 text-left text-13 text-strong",
+              at === index && "bg-accent-tint",
+            ),
+          )
+          .attr("id", `${mentionListId(id)}-${at}`)
+          .attr("type", "button")
+          .attr("tabindex", "-1")
+          .attr("role", "option")
+          .attr("aria-selected", at === index ? "true" : "false")
+          .on("pointermove", () =>
+            at === index ? undefined : AppMessage.HighlightedMention({ index: at }),
+          )
+          .on("click", AppMessage.PickedMention({ id, mention: one }))
+          .children(
+            h.span
+              .class("flex flex-none text-muted")
+              .children(Icon(h, mentionIcon[one.kind], { small: true })),
+            h.span.class("mention-name truncate-1 min-w-0").children(one.label),
+            h.span
+              .class("mention-detail truncate-1 ml-auto min-w-0 text-12 text-muted")
+              .children(one.detail),
+          ),
+      ]),
+    )
+
+/** The chips under the field scroll with it once it is taller than it may grow. */
+const ScrollsWithField = Mount.makeStream("ChatScrollsWithField", {}, (node: HTMLElement) =>
+  EffectStream.callback<never>(
+    Effect.fnUntraced(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const field = node.parentElement?.querySelector("textarea")
+          const follow = () => {
+            node.scrollTop = field?.scrollTop ?? 0
+          }
+          follow()
+          field?.addEventListener("scroll", follow, { passive: true })
+          return () => field?.removeEventListener("scroll", follow)
+        }),
+        (stop) => Effect.sync(stop),
+      )
+    }),
+  ),
+)
+
 /** A session's model and effort, each switchable, and how full its context is. */
 /** The most characters a narrow composer keeps in one row with its buttons. */
 const oneRow = 34
@@ -1816,6 +1958,28 @@ export const ChatView = (
         .filter((command) => command.name.startsWith(draft))
         .slice(0, 50)
     : []
+  const drawn = draftSegments(draft, mentionsOf(model, key))
+  const chips = drawn.some((one) => typeof one !== "string")
+  const mentions = mentionRows(model, terminal, key)
+  const picked = Math.min(model.mention?.index ?? 0, mentions.length - 1)
+  /** What a key does while the @ list is up, or at a chip's end. */
+  const mentionKey = (press: Html.KeyPayload): AppMessage | undefined => {
+    if (press.composing || press.alt || press.ctrl || press.meta) return undefined
+    if (mentions.length > 0) {
+      const by = press.key === "ArrowDown" ? 1 : press.key === "ArrowUp" ? -1 : 0
+      if (by !== 0)
+        return AppMessage.HighlightedMention({
+          index: (picked + by + mentions.length) % mentions.length,
+        })
+      if ((press.key === "Enter" || press.key === "Tab") && !press.shift)
+        return AppMessage.PickedMention({ id, mention: mentions[picked]! })
+      if (press.key === "Escape") return AppMessage.ClosedMentions()
+    }
+    if (press.key !== "Backspace" || press.selectionStart === null) return undefined
+    if (press.selectionStart !== press.selectionEnd) return undefined
+    const whole = mentionBefore(draft, mentionsOf(model, key), press.selectionStart)
+    return whole && AppMessage.ErasedMention({ id, ...whole })
+  }
   const files = model.chatFiles[id] ?? []
   const machine = machineOf(terminal.address)
   const uploading = files.some((file) => file.state === "sending")
@@ -1929,14 +2093,7 @@ export const ChatView = (
                 : false,
               Stream(h, model, terminal, events, Boolean(transcript?.older), transcript?.base ?? 0),
               liveWords !== undefined
-                ? Prompt(
-                    h,
-                    model,
-                    id,
-                    { kind: "user", text: liveWords },
-                    events.length,
-                    machineOf(terminal.address),
-                  )
+                ? Prompt(h, model, id, { kind: "user", text: liveWords }, events.length, terminal)
                 : false,
               reply,
               planAsk !== undefined
@@ -2014,7 +2171,7 @@ export const ChatView = (
             h.p
               .class("mb-2 truncate text-13 text-muted")
               .attr("role", "status")
-              .children(`Sending… ${sending.text}`),
+              .children("Sending… ", SentWords(h, model, terminal, sending.text)),
           transfer === "conflict" &&
             h.p
               .class("mb-2 text-13 text-strong")
@@ -2043,7 +2200,7 @@ export const ChatView = (
           slash.length > 0 &&
             h.ul
               .class(
-                "slash-list absolute right-4 bottom-full left-4 z-20 max-h-80 overflow-y-auto rounded-surface border border-faint bg-surface-deep py-1 shadow-float",
+                "slash-list absolute right-4 bottom-full left-4 z-20 overflow-y-auto rounded-surface border border-faint bg-surface-deep py-1 shadow-float",
               )
               .attr("role", "listbox")
               .attr("aria-label", "Slash commands")
@@ -2065,6 +2222,7 @@ export const ChatView = (
                   ),
                 ),
               ),
+          mentions.length > 0 && MentionList(h, id, mentions, picked),
           files.length > 0 && ChatFiles(h, id, machine, files),
           // What is queued for the agent and not yet taken: each can be pulled
           // back into the box to edit, or removed, until the agent's next step.
@@ -2087,7 +2245,7 @@ export const ChatView = (
                         .class(
                           "chat-queued-text min-w-0 flex-1 line-clamp-2 whitespace-pre-wrap wrap-anywhere text-ink",
                         )
-                        .children(one.text),
+                        .children(SentWords(h, model, terminal, one.text)),
                       Button(h, {
                         kind: "link",
                         hook: "link-button queued-edit",
@@ -2124,41 +2282,78 @@ export const ChatView = (
                 // ChatAttach opens the system's picker on its click.
                 .attr("data-chat-attach", "")
                 .disabled(blocked),
-              h.textarea
-                .ref(chatInput(id))
-                .attr("data-chat-draft", id)
-                .attr("aria-busy", transfer === "pending" ? "true" : "false")
-                .class(
-                  "compose-field min-h-child min-w-0 flex-1 resize-none border-0 bg-transparent py-1 text-14 text-strong placeholder:text-muted focus:outline-none",
-                )
-                .attr("rows", "1")
-                .attr("aria-label", `Message ${terminal.title}`)
-                .attr(
-                  "placeholder",
-                  blocked
-                    ? "Answer the card above first"
-                    : shouldQueueChat(terminal, transcript?.records)
-                      ? "Queue a message · Esc interrupts"
-                      : terminal.address.startsWith("parked:")
-                        ? withSendHint("Message it to resume it")
-                        : withSendHint(
-                            `Message ${botOf(terminal) ?? "the agent"} · / for commands`,
-                          ),
-                )
-                .attr("enterkeyhint", enterKeyHint())
-                .disabled(blocked)
-                .value(draft)
-                .on("input", ({ value }) => AppMessage.UpdatedDraft({ key, value }))
-                .on(
-                  "keydown",
-                  ({ key: pressed, shift, meta, ctrl, composing }) =>
-                    sends({ key: pressed, shift, meta, ctrl, composing })
-                      ? AppMessage.SentChat({ id })
-                      : pressed === "Escape" && kind === "working"
-                        ? AppMessage.InterruptedAgent({ id })
-                        : undefined,
-                  { preventDefault: true },
-                ),
+              h.div.class("compose-words relative flex min-w-0 flex-1").children(
+                chips &&
+                  h.div
+                    .key("chips")
+                    .class("compose-chips text-14 text-strong")
+                    .attr("aria-hidden", "true")
+                    .onMount(ScrollsWithField())
+                    .children(Words(h, drawn), draft.endsWith("\n") && " "),
+                h.textarea
+                  .key("field")
+                  .ref(chatInput(id))
+                  .attr("data-chat-draft", id)
+                  .attr("aria-busy", transfer === "pending" ? "true" : "false")
+                  .class(
+                    cx(
+                      "compose-field min-h-child min-w-0 flex-1 resize-none border-0 bg-transparent py-1 text-14 text-strong placeholder:text-muted focus:outline-none",
+                      chips && "compose-field-chips",
+                    ),
+                  )
+                  .attr("aria-autocomplete", "list")
+                  .attrs(
+                    mentions.length > 0
+                      ? {
+                          "aria-controls": mentionListId(id),
+                          "aria-activedescendant": `${mentionListId(id)}-${picked}`,
+                        }
+                      : {},
+                  )
+                  .attr("rows", "1")
+                  .attr("aria-label", `Message ${terminal.title}`)
+                  .attr(
+                    "placeholder",
+                    blocked
+                      ? "Answer the card above first"
+                      : shouldQueueChat(terminal, transcript?.records)
+                        ? "Queue a message · Esc interrupts"
+                        : terminal.address.startsWith("parked:")
+                          ? withSendHint("Message it to resume it")
+                          : withSendHint(
+                              `Message ${botOf(terminal) ?? "the agent"} · / for commands, @ to mention`,
+                            ),
+                  )
+                  .attr("enterkeyhint", enterKeyHint())
+                  .disabled(blocked)
+                  .value(draft)
+                  .on("input", ({ value, selectionStart }) =>
+                    AppMessage.UpdatedDraft({ key, value, caret: selectionStart }),
+                  )
+                  .on("selectionchange", ({ selectionStart, selectionEnd }) =>
+                    draft.includes("@")
+                      ? AppMessage.MovedCaret({
+                          key,
+                          caret: selectionStart === selectionEnd ? selectionStart : null,
+                        })
+                      : undefined,
+                  )
+                  .on(
+                    "keydown",
+                    (press) => {
+                      const { key: pressed, shift, meta, ctrl, composing } = press
+                      return (
+                        mentionKey(press) ??
+                        (sends({ key: pressed, shift, meta, ctrl, composing })
+                          ? AppMessage.SentChat({ id })
+                          : pressed === "Escape" && kind === "working"
+                            ? AppMessage.InterruptedAgent({ id })
+                            : undefined)
+                      )
+                    },
+                    { preventDefault: true },
+                  ),
+              ),
               // Shown once there is something to send (app.css).
               Button(h, {
                 kind: "primary",

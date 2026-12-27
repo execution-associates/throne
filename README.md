@@ -43,7 +43,10 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
   between Chat and Terminal moves unsent text with you when the Claude Code
   mod or Oh My Pi extension supports it. Attachments stay in their original
   view. If both have different drafts, Throne keeps both instead of overwriting
-  either. Files and changes sit beside the conversation.
+  either. Files and changes sit beside the conversation. Type `@` to name a
+  model, agent, bot or machine: "Have @gpt-6.2-astra review it and build it on
+  @minime". A model runs as the session's own subagent, from Throne's providers
+  in Claude Code and from omp's in Oh My Pi.
 - **Forks keep the context straight.** A bot has one conversation with you.
   To take a topic aside, **Fork** the bot from its chat: a new agent starts
   from everything the bot knows so far, nested under it, and the bot's own

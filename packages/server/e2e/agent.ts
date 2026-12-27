@@ -141,6 +141,39 @@ export async function run(s: System) {
   await pet(null)
   await page.waitForFunction(() => !document.body.innerText.includes("Pebble is watching"))
 
+  // "@" offers what a message can name, filtered as it is typed. The box shows names;
+  // the session gets Claude Code's own agent mention for a model and a link for the rest.
+  await s.tool("set_subagent", { name: "tide-reader", model: "harbor/tide-1" })
+  const field = "textarea[data-chat-draft]"
+  const { core } = await s.api<{ core: string }>("fleet")
+  const drafted = () => page.$eval(field, (node) => (node as HTMLTextAreaElement).value)
+  await page.type(field, "Have @tide")
+  await page.waitForSelector('.mention-item[aria-selected="true"]::-p-text(tide-reader)')
+  await page.keyboard.press("Enter")
+  await page.waitForFunction(() => !document.querySelector(".mention-list"))
+  assert.equal(await drafted(), "Have @tide-reader ")
+  // The chip lies on the field's own words: both wrap and measure alike.
+  await page.waitForSelector(".compose-chips .mention::-p-text(tide-reader)")
+  // One Backspace at its end takes the whole mention; put away, the list leaves Enter alone.
+  await page.keyboard.press("Backspace")
+  await page.keyboard.press("Backspace")
+  await page.waitForFunction(
+    (at) => document.querySelector<HTMLTextAreaElement>(at)!.value === "Have ",
+    {},
+    field,
+  )
+  await page.keyboard.type("@tide")
+  await page.waitForSelector(".mention-item")
+  await page.keyboard.press("Tab")
+  await page.keyboard.type(`review it on @${core}`)
+  await page.click(`xpath///button[@role="option" and contains(.,"This machine")]`)
+  assert.equal(await drafted(), `Have @tide-reader review it on @${core} `)
+  await press(".compose-send:not([disabled])")
+  await page.waitForSelector(".chat-user .mention::-p-text(tide-reader)")
+  await page.waitForSelector(`.chat-user .mention::-p-text(${core})`)
+  await shown(`Echo Have @agent-throne:tide-reader review it on ${core}`)
+  await s.tool("delete_subagent", { name: "tide-reader" })
+
   // The link a tool gives is at the public host name, and its path is this agent's page.
   const publicName = (value: string) =>
     s.api("server-settings/access", { settings: { THRONE_PUBLIC_HOSTNAME: value } }, "PUT")
