@@ -1334,10 +1334,11 @@ select.caret {
   overscroll-behavior-y: contain;
 }
 
-/* A card on Now is no taller than about half the screen, so one long card
-   never pushes what follows out of sight: its body scrolls under its head. */
+/* A card on Now is about as tall as a usual ask, so one long card neither pushes what
+   follows out of sight nor leaves a gap under the short ones beside it (the carousel is
+   as tall as its tallest): its body scrolls under its head. The Inbox shows it whole. */
 .cards-slide > * {
-  max-height: 60dvh;
+  max-height: min(60dvh, 320px);
   /* If the answers alone fill the slide, keep them reachable. */
   overflow-y: auto;
 }
