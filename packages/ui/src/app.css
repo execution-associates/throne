@@ -373,6 +373,11 @@
   max-height: min(50dvh, 420px);
 }
 
+/* A plan's text in a wide pane: wider than prose, still a line the eye can follow. */
+@utility max-w-plan {
+  max-width: 90ch;
+}
+
 /* Now's Only you list: eight rows and its padding, then it scrolls under its head. */
 @utility max-h-only-you {
   max-height: calc(8 * var(--row-h, 30px) + 8px);
@@ -1180,6 +1185,36 @@ select.caret {
   }
   .bar .bar-title {
     font-size: 17px;
+  }
+}
+
+/* A phone's Jobs header is its tabs alone, the tab bar below already naming
+   the view: across the width and centred, scrolling only where six don't fit. */
+@media (max-width: 859.98px) {
+  .bar:has(.jobs-tabs) {
+    padding-inline: 8px;
+  }
+  .bar:has(.jobs-tabs) :is(.bar-title, .bar-meta, .bar-title + span) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .bar:has(.jobs-tabs) .bar-controls {
+    min-width: 0;
+    flex: 1;
+  }
+  .bar .jobs-tabs {
+    min-width: 0;
+    flex: 1;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .bar .jobs-tabs .seg-item {
+    flex: 1 0 auto;
+    justify-content: center;
+    padding-inline: 4px;
   }
 }
 
