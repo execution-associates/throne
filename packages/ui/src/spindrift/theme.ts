@@ -5,8 +5,6 @@
 
 export type Rgb = readonly [number, number, number]
 
-export type FieldKind = "pigment" | "drift"
-
 export interface FxTheme {
   readonly paper: Rgb
   readonly core: Rgb
@@ -14,8 +12,6 @@ export interface FxTheme {
   readonly warm: Rgb
   readonly glow: Rgb
   readonly dark: boolean
-  /** Ink settling on paper for a light theme, a current at night for a dark one. */
-  readonly field: FieldKind
 }
 
 let probe: CanvasRenderingContext2D | null = null
@@ -54,7 +50,6 @@ export const readTheme = (node: Element): FxTheme => {
     warm: c("--fx-warm"),
     glow: c("--fx-glow"),
     dark,
-    field: dark ? "drift" : "pigment",
   }
 }
 

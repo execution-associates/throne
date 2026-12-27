@@ -52,6 +52,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Texture",
     "Backdrop",
     "Moving backdrop",
+    "React to the cursor",
     "Surface opacity",
     "Dimming",
   ]),
@@ -61,6 +62,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   row("appearance", "shortcuts", "Keyboard shortcuts", ["Change, Remove, Reset"]),
   row("appearance", "claude-theme", "Claude Code theme", ["Follow throne, Set at launch"]),
   row("appearance", "codex-usage", "Show Codex usage", ["Footer"]),
+  row("appearance", "exa-mark", "Show EXA wordmark", ["Footer", "Execution Associates"]),
 
   row("agents", "new", "New agents", ["Default machine", "Default view"]),
   row("agents", "repos", "Repo folders", ["Git repos directories"]),

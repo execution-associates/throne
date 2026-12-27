@@ -16,6 +16,12 @@ export const PLATE = 0.95
  */
 export const SURFACE = 1
 
+/**
+ * Over the field, panels, cards and the composer are frosted sheets: how solid by default,
+ * a little less on paper, where the ink behind is softer. The sidebar and bars stay solid.
+ */
+export const FIELD_SURFACE = { light: 0.49, dark: 0.55 } as const
+
 /** How grainy the field is drawn at each texture setting. */
 export const FIELD_GRAIN: Record<Texture, number> = { off: 0, subtle: 0.45, full: 0.8 }
 

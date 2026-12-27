@@ -76,6 +76,8 @@ export const Appearance = Schema.Struct({
   whole: Schema.optionalKey(Schema.Boolean),
   /** The backdrop moves, where it can (the field, a picture with a loop): absent is on. */
   motion: Schema.optionalKey(Schema.Boolean),
+  /** The field bends around the pointer: absent is off. */
+  pointer: Schema.optionalKey(Schema.Boolean),
   /** Chat and terminal text (domain/text.ts): absent fields are the defaults. */
   text: Schema.optionalKey(TextSettings),
   /** Claude Code's theme: follow (absent) repaints every session as throne's scheme changes; launch sets it as each starts. */
@@ -86,6 +88,8 @@ export const Appearance = Schema.Struct({
   keys: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   /** Codex's usage windows in the footer beside Claude Code's: off when absent. */
   codexUsage: Schema.optionalKey(Schema.Boolean),
+  /** Execution Associates' wordmark in the middle of the footer: absent is on. */
+  exaMark: Schema.optionalKey(Schema.Boolean),
 })
 export type Appearance = typeof Appearance.Type
 

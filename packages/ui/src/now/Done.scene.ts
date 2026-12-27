@@ -98,7 +98,7 @@ const scene = () =>
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))
     s.expectMount(AnswerPastes({}))
     s.expectMount(EdgeBack())
-    s.expectMount(PaintField({ fps: 12, grain: 0.45 }))
+    s.expectMount(PaintField({ fps: 12, grain: 0.45, pointer: false }))
     s.expectMount(pageMotion(nowRoute))
     return s
   })

@@ -5,6 +5,8 @@
    - Effects belong to arrival, change and touch. Nothing being read moves.
    - Grain never crosses a label. Small controls move cleanly; big surfaces dissolve.
    - A press stays inside what was pressed.
+   - A drawn ::before or ::after says it is only decoration (content: "" / ""): inside a
+     button, Chrome otherwise lists it to a screen reader.
    - What a status means is its own colour, never the spectrum's.
 
    Anthropocentric, the theme throne wears inside Claude, is flat: it takes the
@@ -84,16 +86,48 @@
   width: 100%;
   height: 100%;
 }
-/* Text set straight on the field (a terminal, a diff, the Plan's lists) gets a deeper wash
-   than the gaps between cards, so its faintest words hold over the brightest ink. */
+/* One picture under everything. Text set straight on it (a chat, a terminal, the Plan's
+   lists) has a wash of the page's own colour; panels, cards and the composer are lightly frosted
+   sheets with some of its ink soaked into their corners; the sidebar and bars are solid
+   and soaked alike. A panel inside another is only a line on it. */
 .app[data-field] {
-  --wash: color-mix(in srgb, var(--ink) 66%, transparent);
+  --wash: color-mix(in srgb, var(--ink) var(--wash-a), transparent);
+  --soak:
+    radial-gradient(
+      70% 130% at 100% 100%,
+      color-mix(in srgb, var(--fx-warm) var(--soak-a), transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      80% 140% at 0 100%,
+      color-mix(in srgb, var(--fx-cool) var(--soak-a), transparent),
+      transparent 74%
+    );
 }
 .app[data-field][data-backdrop="whole"] .main {
   --stage: var(--wash);
 }
-.app[data-field] .view-plan {
+.app[data-field] :is(.view-plan, .chat-view) {
   background-color: var(--wash);
+}
+.app[data-field][data-backdrop="whole"]
+  :is(.rail, .rail-strip, .bar, .usage, .tabbar, .pane-tabs, .pane-switch) {
+  background-color: var(--ink-deep);
+  background-image: var(--surface-grain), var(--soak);
+}
+.app[data-field] :is(.card, [data-panel], .list-section, .runs-tile, .runs-chart, .compose-box) {
+  background-image: var(--surface-grain), var(--soak);
+  backdrop-filter: blur(3px);
+}
+.app[data-field] .card-focused {
+  background-image:
+    var(--surface-grain), radial-gradient(ellipse at 0 0, var(--peach-tint), transparent 65%),
+    var(--soak);
+}
+.app[data-field] :is(.card, [data-panel], .list-section) :is(.card, [data-panel], .list-section),
+.app[data-field] .modal-popup :is(.card, [data-panel], .list-section) {
+  background-image: none;
+  backdrop-filter: none;
 }
 /* Its swatch in Settings: the same colours, still. */
 .backdrop-field {
@@ -138,7 +172,7 @@
   box-shadow: inset 0 0 0 1.5px var(--white);
 }
 .app input[type="checkbox"]:not(.switch-input)::before {
-  content: "";
+  content: "" / "";
   grid-area: 1 / 1;
   width: 100%;
   height: 100%;
@@ -152,7 +186,7 @@
   opacity: 1;
 }
 .app input[type="checkbox"]:not(.switch-input):is(:checked, :indeterminate)::after {
-  content: "";
+  content: "" / "";
   grid-area: 1 / 1;
   z-index: 1;
   width: 10px;
@@ -199,7 +233,7 @@
 }
 .control-fill::before,
 .control-fill::after {
-  content: "";
+  content: "" / "";
   position: absolute;
   inset: 0;
   z-index: -1;
@@ -271,8 +305,8 @@
 
 /* ------------------------------------------------------- one of a few */
 
-/* The pick sits on a pill that travels to it: anchored to the picked segment,
-   so it needs no script. Without anchors the segment is filled in place. */
+/* The pick sits on a pill that travels to it (atmosphere.ts places it); until it is placed,
+   and where that does not run, the segment is filled in place. */
 @layer components {
   .seg {
     position: relative;
@@ -294,26 +328,20 @@
   background-color: color-mix(in srgb, currentColor 16%, transparent);
   color: inherit;
 }
-@supports (anchor-scope: --picked) {
-  .seg {
-    anchor-scope: --picked;
-  }
-  .seg-on {
-    anchor-name: --picked;
-    background-color: transparent;
-  }
-  .seg:has(> .seg-on)::before {
-    content: "";
-    position: absolute;
-    position-anchor: --picked;
-    z-index: -1;
-    top: anchor(top);
-    left: anchor(left);
-    width: anchor-size(width);
-    height: anchor-size(height);
-    border-radius: var(--r-pill);
-    background-color: var(--pick);
-  }
+.seg[data-pill] > .seg-on {
+  background-color: transparent;
+}
+.seg[data-pill]::before {
+  content: "" / "";
+  position: absolute;
+  z-index: -1;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  width: var(--pill-w);
+  translate: var(--pill-x) 0;
+  border-radius: var(--r-pill);
+  background-color: var(--pick);
 }
 
 /* ------------------------------------------------- what a list is on */
@@ -464,9 +492,9 @@
   .control-fill:not(:disabled):active::after {
     transition-duration: 60ms;
   }
-  .seg:has(> .seg-on)::before {
+  .seg[data-pill="moves"]::before {
     transition:
-      left 380ms var(--settle),
+      translate 380ms var(--settle),
       width 380ms var(--settle);
   }
 

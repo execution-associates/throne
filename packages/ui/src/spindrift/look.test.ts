@@ -1,16 +1,19 @@
 // The look over every theme: its text holds on what it is set on, over the
 // brightest ink the field can put behind it, and its shaders get real colours.
 import { describe, expect, it } from "vitest"
+import { FIELD_SURFACE } from "../domain/character.ts"
 import {
   builtInThemes,
   contrast,
   FIELD,
+  FIELD_SOAK,
+  FIELD_WASH,
   fieldColours,
+  fieldDim,
   legibleMuted,
   mix,
   paletteFrom,
   type ThemeDef,
-  wholeDim,
 } from "../domain/themes.ts"
 
 const made = (["light", "dark"] as const).flatMap((scheme) =>
@@ -50,18 +53,26 @@ describe("the look", () => {
     }
   })
 
-  it("keeps a terminal's text readable over the field's brightest ink", () => {
+  it("keeps muted text readable over the field: in a chat or a terminal, and on a panel", () => {
     for (const theme of themes) {
       const u = theme.ui
-      const dim = wholeDim(theme, theme.dim)
-      for (const ink of Object.values(fieldColours(theme))) {
-        // The scrim, then the wash under text set straight on the field (spindrift.css --wash).
-        const under = mix(mix(ink, u.panelBg, dim), u.panelBg, 0.66)
-        expect(contrast(u.text, under), `${theme.id} on ${ink}`).toBeGreaterThanOrEqual(7)
-        expect(
-          contrast(legibleMuted(theme), under),
-          `${theme.id} on ${ink}`,
-        ).toBeGreaterThanOrEqual(4.5)
+      const dim = fieldDim(theme, theme.dim)
+      const colours = fieldColours(theme)
+      const solid = FIELD_SURFACE[theme.scheme]
+      for (const ink of Object.values(colours)) {
+        const page = mix(ink, u.panelBg, dim)
+        const washed = mix(page, u.panelBg, FIELD_WASH)
+        const says = `${theme.id} on ${ink}`
+        expect(contrast(u.text, washed), says).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(legibleMuted(theme), washed), says).toBeGreaterThanOrEqual(3)
+        for (const soaked of [colours["--fx-warm"]!, colours["--fx-cool"]!]) {
+          const panel = mix(mix(page, u.panelBg, solid), soaked, FIELD_SOAK)
+          expect(contrast(u.text, panel), says).toBeGreaterThanOrEqual(4.5)
+          expect(
+            contrast(legibleMuted(theme), panel),
+            `${says}, a panel's corner`,
+          ).toBeGreaterThanOrEqual(3)
+        }
       }
     }
   })

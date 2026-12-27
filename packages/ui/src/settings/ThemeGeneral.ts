@@ -4,7 +4,7 @@
 // the appearance, so throne's own themes have them too.
 import type { Html } from "effect/ui/html"
 import { themeSchemaPath } from "@throne/protocol"
-import { SURFACE } from "../domain/character.ts"
+import { FIELD_SURFACE, SURFACE } from "../domain/character.ts"
 import {
   contrast,
   exportTheme,
@@ -36,6 +36,7 @@ const ratio = (h: Html.H<AppMessage>, label: string, value: number, needs: numbe
 export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: ThemeDef) => {
   const a = model.appearance
   const prefs = prefsOf(model, card)
+  const surface = prefs.surface ?? (prefs.backdrop === FIELD ? FIELD_SURFACE[card.scheme] : SURFACE)
   const backdrop = (on: boolean) =>
     cx(
       "backdrop flex-none rounded-control border bg-fill bg-cover bg-center text-12 text-muted cursor-pointer hover:border-outline",
@@ -122,6 +123,16 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
     ),
     FormRow(
       h,
+      { label: "Cursor", hook: "pointer-row" },
+      Switch(h, {
+        on: a.pointer === true,
+        label: "React to the cursor",
+        hint: "The field bends around the cursor as it moves. Needs the Field backdrop and Moving backdrop. For every theme.",
+        message: AppMessage.ToggledBackdropPointer(),
+      }),
+    ),
+    FormRow(
+      h,
       { label: "Surface opacity", for: "surface", hook: "surface-row" },
       h.input
         .id("surface")
@@ -131,18 +142,18 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
         .attr("type", "range")
         .attr("min", "0")
         .attr("max", "100")
-        .attr("step", "5")
-        .attr("aria-valuetext", `${Math.round((prefs.surface ?? SURFACE) * 100)}%`)
-        .style({ "--at": `${Math.round((prefs.surface ?? SURFACE) * 100)}%` })
-        .value(String(Math.round((prefs.surface ?? SURFACE) * 100)))
+        .attr("step", "1")
+        .attr("aria-valuetext", `${Math.round(surface * 100)}%`)
+        .style({ "--at": `${Math.round(surface * 100)}%` })
+        .value(String(Math.round(surface * 100)))
         .disabled(prefs.backdrop === "none" || a.whole === false)
         .on("input", ({ value }) =>
           AppMessage.ChangedSurface({ id: card.id, surface: Number(value) / 100 }),
         ),
       h.span
         .class("font-mono text-12 text-strong tabular")
-        .children(`${Math.round((prefs.surface ?? SURFACE) * 100)}%`),
-      Hint(h, "How much the sidebar, bars and panels cover the backdrop. Terminals show it bare."),
+        .children(`${Math.round(surface * 100)}%`),
+      Hint(h, "How much panels cover the backdrop; over a picture, the sidebar and bars too."),
     ),
     FormRow(
       h,
@@ -155,7 +166,7 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
         .attr("type", "range")
         .attr("min", "0")
         .attr("max", "95")
-        .attr("step", "5")
+        .attr("step", "1")
         .attr("aria-valuetext", `${Math.round(prefs.dim * 100)}%`)
         .style({ "--at": `${Math.round((prefs.dim / 0.95) * 100)}%` })
         .value(String(Math.round(prefs.dim * 100)))

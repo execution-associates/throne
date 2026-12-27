@@ -19,7 +19,8 @@ const dark = () => {
     document.documentElement.style.colorScheme ||
     getComputedStyle(document.documentElement).colorScheme
   return (
-    scheme === "dark" || (scheme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)
+    scheme === "dark" ||
+    (!scheme.includes("light") && matchMedia("(prefers-color-scheme: dark)").matches)
   )
 }
 

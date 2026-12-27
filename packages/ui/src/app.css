@@ -760,7 +760,7 @@ select.caret {
   .gw-open::after {
     position: absolute;
     inset: 0;
-    content: "";
+    content: "" / "";
   }
 
   .gw-end {
@@ -941,7 +941,7 @@ select.caret {
   }
 
   .switch-track::before {
-    content: "";
+    content: "" / "";
     position: absolute;
     inset: 0;
     z-index: -1;
@@ -955,7 +955,7 @@ select.caret {
   }
 
   .switch-track::after {
-    content: "";
+    content: "" / "";
     position: absolute;
     top: 3px;
     left: 3px;
@@ -1038,7 +1038,7 @@ select.caret {
   opacity: 0;
 }
 .job-shape:not([data-ready])::before {
-  content: "";
+  content: "" / "";
   position: absolute;
   top: 20px;
   left: 50%;
@@ -1396,7 +1396,7 @@ select.caret {
 }
 
 .app[data-fx] .ground::before {
-  content: "";
+  content: "" / "";
   position: absolute;
   inset: 0;
   z-index: -1;

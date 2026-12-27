@@ -1,7 +1,6 @@
 // From Spindrift (github.com/execution-associates/spindrift, src/spindrift/fx/glsl.ts at 8e430d7): the shaders throne draws with.
-// The field shaders. They share one contract: five colors (paper, core,
-// cool, warm, glow), four dials (density, grain, cell, angle), a shape, an
-// entrance and a pointer. That is why an atmosphere can swap one for another.
+// The field's shader takes five colours (paper, core, cool, warm, glow), its dials
+// (density, grain, cell, angle), a shape, an entrance and a pointer.
 
 const head = `#version 300 es
 precision highp float;
@@ -17,78 +16,6 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
 float fbm(vec2 p){ float a = .5, s = 0.; for (int i=0;i<4;i++){ s += a*vn(p); p = p*2.03 + 17.1; a *= .5; } return s; }
 mat2 rot(float a){ float c = cos(a), s = sin(a); return mat2(c,-s,s,c); }
 `
-
-// Pigment: dye settling into paper. A cool pole and a warm pole meet over a
-// dark core, and the edge is never a gradient: it is a threshold, so it breaks
-// into grains (or a halftone screen) the way ink does.
-export const pigment =
-  head +
-  `
-void main(){
-  vec2 px = gl_FragCoord.xy;
-  float m = min(uRes.x, uRes.y);
-  vec2 p = (px - .5*uRes) / m;
-  vec2 q = (px - uPtr.xy) / m;
-  p -= normalize(q + 1e-4) * exp(-dot(q,q)*22.) * .055 * uPtr.z;
-  float ax = uRes.x / m;
-  float t = uT * .22;
-  float n = fbm(p*2.3 + vec2(t*.6, -t*.35)), n2 = fbm(p*4.1 - vec2(t*.4, t*.2) + 9.);
-  float d = 0., hue = 0., core = 0., streak = 0.;
-
-  if (uShape == 0) {                       // horizon: a tide line across the sheet
-    float x = p.x / ax;
-    float base = -.16 + .15*sin(p.x*2.2 + t*1.7) + .07*sin(p.x*5.1 - t*2.3) + .42*x*x*sign(x) + uAngle*.2*p.x;
-    float s = p.y - base + (n - .5)*.20;
-    float up = exp(-pow(max(s,0.)/(.20 + .20*n2), 1.5)), dn = exp(-pow(max(-s,0.)/(.17 + .12*n2), 1.35));
-    float env = smoothstep(.62, .18, abs(x + .06*sin(t))) * (.55 + .75*fbm(vec2(p.x*1.7 - t*.5, t*.3)));
-    d = (s > 0. ? up : dn) * env * 1.25;
-    hue = smoothstep(.055, -.055, s + (n2-.5)*.07);
-    float lump = smoothstep(.45, .8, fbm(vec2(p.x*2.4 + t*.3, 4.)));
-    core = exp(-pow((s-.075)/.085, 2.)) * (.45 + lump);
-  } else if (uShape == 1) {                // orb: a body lit from one side
-    vec2 c = p - vec2(.05*sin(t), .03*cos(t*1.3));
-    float r = length(c*vec2(1.,.92)) + (n-.5)*.16;
-    d = smoothstep(.52, .16, r) * 1.2;
-    hue = smoothstep(-.10, .22, c.x*.75 - c.y*.62 + (n2-.5)*.18);
-    core = smoothstep(.36, .02, r + .1*(c.y+c.x*.4)) * 1.15;
-  } else if (uShape == 2) {                // columns: standing matter evaporating upward
-    float N = 46.*ax; float cid = floor(p.x*N/ax*1.6); float cx = fract(p.x*N/ax*1.6);
-    float hgt = h21(vec2(cid, 3.));
-    streak = smoothstep(.5,.12,abs(cx-.5));
-    float body = smoothstep(ax*.40, ax*.34, abs(p.x));
-    float top = p.y - (.02 + .05*sin(p.x*3.+t)), rise = exp(-max(top,0.)/(.09 + .24*hgt*hgt));
-    float bottom = exp(-pow(max(-top,0.)/(.25 + .08*hgt), 2.4));
-    d = body * (top > 0. ? rise*.95 : bottom) * mix(.55, 1.15, streak);
-    float drift = fract(p.y*1.4 - t*(.35+.6*hgt) + hgt*7.);
-    d *= top > 0. ? .55 + .7*smoothstep(.6,.0,abs(drift-.5)) : 1.;
-    hue = smoothstep(.10, -.16, top + (hgt-.5)*.12);
-    core = exp(-pow((top+.02)/.06, 2.)) * 1.1;
-  } else {                                 // wash: a soft corner bleed, for panels
-    vec2 c = p - vec2(ax*.32, -.34);
-    float r = length(c*vec2(.62,1.)) + (n-.5)*.34;
-    d = smoothstep(.78, .05, r);
-    hue = smoothstep(.12, -.14, c.y + .25*c.x + (n2-.5)*.3);
-    core = smoothstep(.3, .0, r)*.7;
-  }
-
-  d = clamp(d * uDensity, 0., 1.);
-  d *= smoothstep(0., 1., uEnter*1.7 - (1.-d)*.7);
-  float g = h21(floor(px / max(1., uDpr*.8)) + .5);
-  float cell = max(2., uCell*uDpr);
-  vec2 hp = rot(.62) * px / cell; vec2 hq = fract(hp) - .5;
-  float dotR = .72*sqrt(clamp(d*1.05,0.,1.));
-  float screen = smoothstep(.09, -.09, length(hq) - dotR);
-  float ht = uCell > 2.5 ? smoothstep(.75, .35, d) : 0.;
-  float stip = mix(step(g, d*1.02), screen, ht*.85);
-  float a = mix(d*d*(3.-2.*d), stip, clamp(uGrain + .25*(1.-d), 0., 1.));
-
-  vec3 c = mix(uCool, uWarm, hue);
-  c = mix(c, uGlow, hue * smoothstep(.62, .12, d));
-  c = mix(c, uCore, clamp(core,0.,1.) * smoothstep(.35, .95, d) * .92);
-  c = mix(c, uPaper, .45 * step(.985, h21(floor(px/uDpr/1.5)+7.)) * step(.2,d));   // stray unpainted fibre
-  c += (g - .5) * .10 * uGrain;
-  o = vec4(mix(uPaper, c, a), 1.);
-}`
 
 // Drift: a current seen through an ordered dither. The flow can slant, coil or
 // roll, so the ground behind a chart moves the way the chart is built.

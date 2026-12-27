@@ -315,7 +315,7 @@ const Host = (h: Html.H<AppMessage>, host: HostStats) =>
       }),
     )
 
-/** Desktop footer: AI usage on the left, the server's CPU, RAM and disk on the right. */
+/** Desktop footer: AI usage on the left, EXA's wordmark in the middle where there is room, the server's CPU, RAM and disk on the right. */
 export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
   h.footer
     .class(
@@ -327,14 +327,22 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
       h.div
         // Where the two sides do not both fit, the quotas scroll and the server's figures stay.
         .class(
-          "usage-metrics flex min-w-0 items-center gap-6 self-stretch overflow-x-auto px-1 scrollbar-none max-lg:gap-4",
+          "usage-metrics flex min-w-0 flex-1 items-center gap-6 self-stretch overflow-x-auto px-1 scrollbar-none max-lg:gap-4",
         )
         .children(
           // Claude Code's quotas, and Codex's when on; one the server cannot read shows a dash.
           ...providers(model).map((one) => Provider(h, one, model.now, model.tip)),
         ),
+      model.appearance.exaMark !== false &&
+        h.a
+          .class("exa-mark flex-none max-lg:hidden")
+          .attr("href", "https://execution.associates")
+          .attr("target", "_blank")
+          .attr("rel", "noopener")
+          .attr("aria-label", "Execution Associates")
+          .attr("title", "Execution Associates"),
       h.div
-        .class("usage-end flex flex-none items-center justify-end gap-4")
+        .class("usage-end flex flex-none items-center justify-end gap-4 lg:flex-1")
         .children(
           model.world.fleetLoaded &&
             !model.world.connected &&

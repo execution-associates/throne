@@ -118,7 +118,7 @@
 
 /* Six equal tracks, matching TabBar's grid. The inset follows the same safe area as the links, including in standalone. */
 .tabbar-tabs::before {
-  content: "";
+  content: "" / "";
   position: absolute;
   z-index: -1;
   inset: 0 auto calc(env(safe-area-inset-bottom) * 0.25) 0;
@@ -320,6 +320,18 @@
       transform: translateY(32px);
     }
   }
+}
+
+/* EXA's wordmark, its own file (public/exa-wordmark.png) cut from the theme's ink: never redrawn. */
+.exa-mark {
+  width: 71px;
+  height: 22px;
+  background-color: var(--muted);
+  mask: url("/exa-wordmark.png") center / contain no-repeat;
+  transition: background-color 140ms ease-out;
+}
+.exa-mark:hover {
+  background-color: var(--white);
 }
 
 /* A tab's focus is the whole pill's, with its corners: not a box around its words. */

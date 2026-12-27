@@ -442,5 +442,20 @@ export const Appearance = (h: Html.H<AppMessage>, model: AppModel, open: string 
         message: AppMessage.ToggledCodexUsage(),
       }),
     ),
+    SettingControl(
+      h,
+      {
+        section,
+        row: "exa-mark",
+        open,
+        hook: "exa-mark-row",
+        hint: "In the middle of the footer on a wide window: Execution Associates' wordmark, a link to execution.associates.",
+      },
+      SwitchBare(h, {
+        on: a.exaMark !== false,
+        label: "Show EXA wordmark",
+        message: AppMessage.ToggledExaMark(),
+      }),
+    ),
   )
 }

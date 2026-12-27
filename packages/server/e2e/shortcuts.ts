@@ -50,6 +50,28 @@ async function backdrop({ base, page, api }: System) {
   await page.waitForSelector('.app[data-scheme="dark"]')
   await drifts()
 
+  // A pick's pill sits exactly on it, and follows it to another.
+  const pillOn = (label: string) =>
+    page.waitForFunction(
+      (label) => {
+        const on = document.querySelector<HTMLElement>('[aria-label="Texture"] > .seg-on')
+        const seg = on?.parentElement
+        return (
+          on?.textContent === label &&
+          seg?.dataset.pill !== undefined &&
+          seg.style.getPropertyValue("--pill-x") === `${on.offsetLeft}px` &&
+          seg.style.getPropertyValue("--pill-w") === `${on.offsetWidth}px`
+        )
+      },
+      {},
+      label,
+    )
+  await pillOn("Subtle")
+  await page.click('[aria-label="Texture"] > button:last-child')
+  await pillOn("Full")
+  await page.click('[aria-label="Texture"] > button:nth-child(2)')
+  await pillOn("Subtle")
+
   // Switched off it is one still picture, and stays so after a reload.
   await page.click(".motion-row label.switch")
   await until(async () => (await kept()).motion === false, "motion is kept off")
@@ -117,11 +139,31 @@ async function dissolve({ base, page }: System) {
   await page.waitForFunction(() => document.querySelector(".modal-popup") === null)
 }
 
+/** EXA's wordmark stands in the footer, and Settings takes it away for good. */
+async function wordmark({ base, page, api }: System) {
+  await page.goto(`${base}/settings/appearance`)
+  const link = await page.waitForSelector('footer a[aria-label="Execution Associates"]')
+  expect(await link!.evaluate((one) => (one as HTMLAnchorElement).href)).toBe(
+    "https://execution.associates/",
+  )
+  await page.click(".exa-mark-row label.switch, label.switch:has([aria-label='Show EXA wordmark'])")
+  await page.waitForFunction(() => document.querySelector(".exa-mark") === null)
+  for (let tries = 0; tries < 50; tries++) {
+    const { appearance } = await api<{ appearance: { exaMark?: boolean } }>("appearance")
+    if (appearance.exaMark === false) break
+    await Bun.sleep(100)
+  }
+  await page.reload()
+  await page.waitForSelector("footer.usage")
+  expect(await page.$(".exa-mark")).toBeNull()
+}
+
 /** Ctrl+E is left to text fields; a key chosen in Settings works, and stays after a reload. */
 export async function run(s: System) {
   const { base, page } = s
   await backdrop(s)
   await dissolve(s)
+  await wordmark(s)
   await page.goto(`${base}/settings/appearance/shortcuts`)
   await page.click('button[aria-label="Change New task"]')
   await page.waitForSelector('button[aria-label="Cancel New task"]')

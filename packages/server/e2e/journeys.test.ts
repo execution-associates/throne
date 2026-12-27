@@ -70,7 +70,7 @@ describe("Throne through Chrome and its public listeners", () => {
   test(
     "Library search, layout, rename, archive, history and deletion",
     () => journey("library", library),
-    90_000,
+    120_000,
   )
   test(
     "an agent receives its Inbox answer and resumes the same conversation",

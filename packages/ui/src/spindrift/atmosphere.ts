@@ -1,6 +1,6 @@
 // What answers a person, after Spindrift's src/spindrift/fx/gestures.ts at
 // 8e430d7: a button takes the light from where the pointer is, keyboard focus
-// travels from one control to the next, and big surfaces come and go as grain.
+// travels from one control to the next, a pick's pill slides to it, and big surfaces come and go as grain.
 // Started once with the page (main.ts); the looks are in spindrift.css.
 
 // --- Bloom: where the pointer is over a button ----------------------------
@@ -111,6 +111,53 @@ const followFocus = () => {
   )
 }
 
+// --- Picks: the pill under the picked one of a few -------------------------
+
+const followPicks = () => {
+  const segs = document.getElementsByClassName("seg")
+  const sized = new WeakSet<Element>()
+  let asked = false
+  const place = () => {
+    asked = false
+    for (const seg of segs) {
+      if (!(seg instanceof HTMLElement)) continue
+      if (!sized.has(seg)) {
+        sized.add(seg)
+        resized.observe(seg)
+      }
+      const on = seg.querySelector<HTMLElement>(":scope > .seg-on")
+      if (!on || on.offsetWidth === 0) {
+        delete seg.dataset.pill
+        continue
+      }
+      const x = `${on.offsetLeft}px`
+      const w = `${on.offsetWidth}px`
+      if (
+        seg.style.getPropertyValue("--pill-x") === x &&
+        seg.style.getPropertyValue("--pill-w") === w
+      )
+        continue
+      // The first placement is not a move.
+      seg.dataset.pill = seg.dataset.pill === undefined ? "placed" : "moves"
+      seg.style.setProperty("--pill-x", x)
+      seg.style.setProperty("--pill-w", w)
+    }
+  }
+  const ask = () => {
+    if (asked) return
+    asked = true
+    requestAnimationFrame(place)
+  }
+  const resized = new ResizeObserver(ask)
+  new MutationObserver(ask).observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["aria-checked", "aria-current", "aria-pressed"],
+  })
+  ask()
+}
+
 // --- Dissolve: nine thresholds of one even noise tile, as CSS masks -------
 
 const STEPS = 9
@@ -176,4 +223,5 @@ export const atmosphere = () => {
   document.addEventListener("pointermove", bloom, { passive: true })
   document.addEventListener("pointerdown", bloom, { passive: true, capture: true })
   followFocus()
+  followPicks()
 }

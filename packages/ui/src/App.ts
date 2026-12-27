@@ -132,7 +132,7 @@ import {
   CopyText,
 } from "./commands.ts"
 import { remembered } from "./storage.ts"
-import { FIELD_GRAIN, PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
+import { FIELD_GRAIN, FIELD_SURFACE, PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
 import {
   agentById,
   botPin,
@@ -215,6 +215,9 @@ import {
   themeKey,
   exportTheme,
   FIELD,
+  FIELD_SOAK,
+  FIELD_WASH,
+  fieldDim,
   fixContrast,
   paletteFrom,
   parseTheme,
@@ -5059,6 +5062,16 @@ export const App = Html.component({
           ...model,
           appearance: { ...model.appearance, motion: model.appearance.motion === false },
         })
+      case "ToggledBackdropPointer":
+        return restyle({
+          ...model,
+          appearance: { ...model.appearance, pointer: model.appearance.pointer !== true },
+        })
+      case "ToggledExaMark":
+        return restyle({
+          ...model,
+          appearance: { ...model.appearance, exaMark: model.appearance.exaMark === false },
+        })
       case "ToggledCodexUsage": {
         const { codexUsage: was, ...rest } = model.appearance
         const next = { ...model, appearance: was === true ? rest : { ...rest, codexUsage: true } }
@@ -6110,7 +6123,7 @@ export const App = Html.component({
     const field = prefs.backdrop === FIELD && !inClaude()
     // The backdrop across the whole window: work areas see-through, the scrim raised as text needs.
     const whole = (wallpaper !== undefined || field) && model.appearance.whole !== false
-    const dim = whole ? wholeDim(theme, prefs.dim) : prefs.dim
+    const dim = field ? fieldDim(theme, prefs.dim) : whole ? wholeDim(theme, prefs.dim) : prefs.dim
     const scrim = `color-mix(in srgb, ${theme.ui.panelBg} ${Math.round(dim * 100)}%, transparent)`
     const opened = model.notice?.open
     const openTerminal = opened
@@ -6135,9 +6148,11 @@ export const App = Html.component({
           inClaude() ? ownFace(model.appearance.text) : model.appearance.text,
           theme.fonts.sans,
         ),
-        colorScheme: theme.scheme,
+        colorScheme: theme.scheme === "light" ? "only light" : theme.scheme,
         "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
-        "--plate-a": `${Math.round((whole ? (prefs.surface ?? SURFACE) : PLATE) * 100)}%`,
+        "--plate-a": `${Math.round((whole ? (prefs.surface ?? (field ? FIELD_SURFACE[theme.scheme] : SURFACE)) : PLATE) * 100)}%`,
+        "--wash-a": `${FIELD_WASH * 100}%`,
+        "--soak-a": `${FIELD_SOAK * 100}%`,
         "--fx-k": String(STRENGTH[prefs.texture] * (theme.scheme === "light" ? 0.6 : 1)),
         backgroundImage: wallpaper
           ? `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")`
@@ -6153,6 +6168,7 @@ export const App = Html.component({
           Field(h, scrim, {
             fps: model.appearance.motion === false ? 0 : 12,
             grain: FIELD_GRAIN[prefs.texture],
+            pointer: model.appearance.pointer === true,
           }),
         // The page root and the browser's bar in this theme (the iOS status bar's strip).
         h.span

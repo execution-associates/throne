@@ -572,7 +572,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedSystemDark: { dark: Schema.Boolean },
   ToggledWholeBackdrop: {},
   ToggledBackdropMotion: {},
+  ToggledBackdropPointer: {},
   ToggledCodexUsage: {},
+  ToggledExaMark: {},
   PickedClaudeTheme: { choice: Schema.Literals(["follow", "launch"]) },
   /** How a chat's reply box sends: ⌘/Ctrl+Enter or Enter. */
   /** The shortcut whose new keys are awaited; null to stop. */

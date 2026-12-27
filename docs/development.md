@@ -2239,9 +2239,9 @@ colours and at throne's density: `packages/ui/src/spindrift/` holds what came fr
 it, each file naming the source and commit, with `spindrift.css` for its buttons,
 picks, wells and motion and `surfaces.css` for throne's surfaces. Views draw
 through `src/ui/` and never name an effect. The backdrop `field`, every theme's
-default, is one canvas under the window (`Field.ts`): Drift on a dark theme,
-Pigment on a light one, with the colours `fieldColours` (`themes.ts`) makes from the
-theme's roles. It moves 12 times a second, or holds one still picture on a phone,
+default, is one canvas under the window (`Field.ts`): Spindrift's Drift, in
+the colours `fieldColours` (`themes.ts`) makes from the theme's roles. Settings ›
+Appearance › React to the cursor bends it around the pointer; it is off by default. It moves 12 times a second, or holds one still picture on a phone,
 under reduced motion and with Moving backdrop off. All effects share one WebGL2
 context (`stage.ts`), let go once nothing moves. Anthropocentric, worn inside
 Claude, has none of it.

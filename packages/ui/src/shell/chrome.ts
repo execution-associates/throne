@@ -22,7 +22,8 @@ if (kept === null) remember(screenKey, screenId)
 const paint = (color: string, scheme: string) => {
   const root = document.documentElement
   root.style.backgroundColor = color
-  root.style.colorScheme = scheme
+  // `only`: a browser set to darken light pages leaves a light theme its own colours.
+  root.style.colorScheme = scheme === "light" ? "only light" : scheme
   document.body.style.backgroundColor = color
   // The server's page carries one theme-color per scheme (server chrome.ts);
   // the theme on screen now is the one to show, whatever the scheme.
