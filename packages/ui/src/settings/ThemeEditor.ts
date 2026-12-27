@@ -1,3 +1,4 @@
+import { Icon } from "../icons.ts"
 import type { Html } from "@effect/ui/html"
 import { claudeColourKeys, claudeColourRoles, throneThemeFonts } from "@throne/protocol"
 import {
@@ -96,7 +97,7 @@ const Swatch = (
           ratio !== undefined &&
             h.span
               .class(
-                "swatch-ratio whitespace-nowrap font-mono text-11 tabular",
+                "swatch-ratio inline-flex items-center gap-1 whitespace-nowrap font-mono text-11 tabular",
                 ratio < options.needs! ? "text-bad" : "text-muted",
               )
               .attr(
@@ -104,7 +105,10 @@ const Swatch = (
                 `${ratio.toFixed(1)}:1 on the background; it needs ${options.needs}:1 to read`,
               )
               .children(
-                `${ratio.toFixed(1)}:1 ${ratio < options.needs! ? `⚠ needs ${options.needs}` : "✓"}`,
+                `${ratio.toFixed(1)}:1`,
+                ratio < options.needs!
+                  ? ` needs ${options.needs}`
+                  : Icon(h, "check", { small: true }),
               ),
         ),
       h.input

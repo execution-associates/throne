@@ -421,7 +421,9 @@ const MeLine = (h: Html.H<AppMessage>, model: AppModel, task: TaskView) => {
             boxSelection(picks, order, task.id, { shift, meta: false, ctrl: false }),
           ),
         )
-        .children(h.span.attr("aria-hidden", "true").children(picked ? "✓" : "")),
+        .children(
+          h.span.attr("aria-hidden", "true").children(picked && Icon(h, "check", { small: true })),
+        ),
       StatusRing(h, task, leaving, AppMessage.CompletedTask({ id: task.id })),
       h.button
         .class(
@@ -432,7 +434,7 @@ const MeLine = (h: Html.H<AppMessage>, model: AppModel, task: TaskView) => {
         .attr("aria-pressed", task.starred ? "true" : "false")
         .attr("aria-label", task.starred ? `Unstar ${task.title}` : `Star ${task.title}`)
         .on("click", AppMessage.ChangedTask({ id: task.id, change: { starred: !task.starred } }))
-        .children(task.starred ? "★" : "☆"),
+        .children(Icon(h, "star", { small: true, solid: task.starred })),
       h.button
         .class(
           "min-w-0 cursor-pointer truncate-1 text-left text-13 hover:underline",
@@ -488,7 +490,7 @@ const RhythmsToday = (h: Html.H<AppMessage>, rhythms: ReadonlyArray<RhythmView>)
                   h.span
                     .class("plan-rhythm-dot text-muted group-hover:text-accent")
                     .attr("aria-hidden", "true")
-                    .children("○"),
+                    .children(Icon(h, "open")),
                   h.span.class("text-strong").children(rhythm.name),
                   words !== "" && h.span.class("text-12 text-muted").children(words),
                 ),
@@ -572,7 +574,7 @@ const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
             h.a
               .class("now-plan-link", buttonClass("quiet"), "no-underline")
               .attr("href", href(planRoute()))
-              .children("Plan →"),
+              .children("Plan", Icon(h, "onward", { small: true })),
           ),
         needs.slipping.length > 0 &&
           h.ul.class("flex flex-col py-1").children(

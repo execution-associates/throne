@@ -3,6 +3,7 @@
 // (/settings/<section>/<row>), so a row can be linked and Back closes it. What
 // is too big for that is a row that leads to its own page; what is one choice
 // has its control on the row.
+import { Icon } from "../icons.ts"
 import type { View } from "@effect/ui"
 import type { Html } from "@effect/ui/html"
 import { Schema } from "effect"
@@ -53,8 +54,9 @@ const Head = <M>(
         )
         .children(options.summary ?? ""),
       h.span
-        .class("setting-chevron", options.open === null && "setting-chevron-page")
-        .attr("aria-hidden", "true"),
+        .class("setting-chevron grid")
+        .attr("aria-hidden", "true")
+        .children(Icon(h, options.open === null ? "onward" : "chevron", { small: true })),
     )
 }
 

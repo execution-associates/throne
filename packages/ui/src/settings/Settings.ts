@@ -1,3 +1,4 @@
+import { Icon } from "../icons.ts"
 import type { Html } from "@effect/ui/html"
 import { machineOf, ownAgents, isTerminal } from "../domain/fleet.ts"
 import { GatewaySection } from "../gateway/GatewaySection.ts"
@@ -146,7 +147,7 @@ const Back = (h: Html.H<AppMessage>, to: AppRoute, label: string, phoneOnly: boo
       phoneOnly && "md:hidden",
     )
     .attr("href", href(to))
-    .children(h.span.class("chevron-back").attr("aria-hidden", "true"), label)
+    .children(Icon(h, "left", { small: true }), label)
 
 /**
  * Settings: six sections down the side, the open one's settings as rows, each

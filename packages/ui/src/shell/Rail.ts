@@ -810,7 +810,7 @@ const SectionHead = (
   )
 }
 
-/** The rail's toggle: a drawn sidebar, 28px. */
+/** The rail's toggle, 28px. */
 const RailToggle = (h: Html.H<AppMessage>, open: boolean) =>
   h.button
     .class("icon rail-toggle", buttonClass("icon"))
@@ -818,11 +818,7 @@ const RailToggle = (h: Html.H<AppMessage>, open: boolean) =>
     .attr("aria-label", open ? "Hide the sidebar" : "Show the sidebar")
     .attr("title", withKeyInBrackets(open ? "Hide the sidebar" : "Show the sidebar", "sidebar"))
     .on("click", AppMessage.ToggledRail())
-    .children(
-      h.span
-        .class("rail-toggle-bars block h-3 w-3 rounded-none border border-l-4 border-current")
-        .attr("aria-hidden", "true"),
-    )
+    .children(Icon(h, "rail"))
 
 /**
  * Now, throne's home, as an icon at the top of the folded strip (in the rail,

@@ -492,7 +492,10 @@ export const BotPage = Html.component({
               beside: h.props.paneBeside,
               message: BotPageMessage.ClickedPaneToggle(),
             }),
-          h.props.remote !== null && !folded.includes("remote") && RemoteLink(h, h.props.remote),
+          h.props.remote !== null &&
+            !inClaude() &&
+            !folded.includes("remote") &&
+            RemoteLink(h, h.props.remote),
           // A new agent that goes on from its conversation so far, nested under it.
           running &&
             h.props.terminal !== null &&
