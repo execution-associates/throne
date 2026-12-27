@@ -7,7 +7,7 @@ import { checkJobUi, FORMER_NAME, type JobUi } from "@throne/protocol"
 import { Schema } from "effect"
 import { isBuiltin } from "node:module"
 import { envNameRule } from "../fnox.ts"
-import { sdkPackage } from "./former-name.ts"
+import { formerlyWritten, sdkPackage } from "./former-name.ts"
 import { shapeOf } from "./shape.ts"
 
 const S = Schema
@@ -305,7 +305,8 @@ export function checkSpec(spec: JobSpec): JobSpec {
   ]
   if (packages.length > 0) {
     throw new SpecError(
-      `it runs unsandboxed, so it takes no npm packages: ${[...new Set(packages)].join(", ")}`,
+      formerlyWritten(filesOf(spec)) ??
+        `it runs unsandboxed, so it takes no npm packages: ${[...new Set(packages)].join(", ")}`,
     )
   }
   for (const secret of spec.settings?.secrets ?? []) {

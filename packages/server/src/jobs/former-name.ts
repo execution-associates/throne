@@ -9,4 +9,10 @@ export const sdkFolder = ".throne-sdk"
 export const starterFile = ".lasso-start.ts"
 export const builtMark = ".lasso-built"
 /** What scripts were written with before: refused as a job is saved. */
-export const formerModules: ReadonlyArray<string> = ["throne/jobs", "lasso/jobs"]
+const formerModules = ["throne/jobs", "lasso/jobs"]
+export function formerlyWritten(files: Readonly<Record<string, string>>): string | undefined {
+  const old = Object.entries(files).find(([, text]) =>
+    formerModules.some((name) => text.includes(`"${name}"`) || text.includes(`'${name}'`)),
+  )
+  return old && `${old[0]}: jobs are written with Effect: import { Script, Step } from "throne"`
+}

@@ -73,7 +73,10 @@ const made = <A>(call: (run: Runtime) => Promise<A>): Effect.Effect<A, unknown, 
         try: () =>
           __place.store.run(places.get(fiber) ?? here.place, () => {
             const answer = call(run)
-            places.set(fiber, __place.store.getStore() ?? here.place)
+            const place = __place.store.getStore() ?? here.place
+            places.set(fiber, place)
+            // What is forked from here begins from here, not from where the run does.
+            fiber.setContext(Context.add(fiber.context, Here, { place }))
             return answer
           }),
         catch: (error) => error,

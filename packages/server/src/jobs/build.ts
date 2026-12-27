@@ -16,7 +16,7 @@ import libraryModule from "./sdk/index.ts" with { type: "text" }
 import { filesOf, importNames, type JobSpec } from "./spec.ts"
 import { badGraph } from "./graph.ts"
 import type { Contract, Graph } from "./sdk/runtime.ts"
-import { builtMark, formerModules, sdkFolder, sdkPackage, starterFile } from "./former-name.ts"
+import { builtMark, formerlyWritten, sdkFolder, sdkPackage, starterFile } from "./former-name.ts"
 
 /** Bun imports the SDK's source as its text (with { type: "text" }). */
 const sdkSource = sdkModule as unknown as string
@@ -199,13 +199,8 @@ async function buildAlone(
   const at = Date.now()
   const wrong = syntaxError(spec.code)
   if (wrong) return { ok: false, at, error: `main.ts: ${wrong}` }
-  for (const [path, text] of Object.entries(filesOf(spec)))
-    if (formerModules.some((name) => text.includes(`"${name}"`) || text.includes(`'${name}'`)))
-      return {
-        ok: false,
-        at,
-        error: `${path}: jobs are written with Effect: import { Script, Step } from "throne"`,
-      }
+  const former = formerlyWritten(filesOf(spec))
+  if (former !== undefined) return { ok: false, at, error: former }
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(join(dir, sdkFolder), { recursive: true })
   for (const [path, text] of Object.entries(filesOf(spec))) {
@@ -223,11 +218,13 @@ async function buildAlone(
     }),
   )
   // One file for all three: throne only reads what main.ts says as it is saved, and runs it after.
+  // The runtime is imported as the library imports it: one of its own would know nothing
+  // of where the library's fibers are.
   // A service is not awaited: while a module waits, Bun only prints an error thrown
   // in a callback, and the service would go on with it, not end and be started again.
   writeFileSync(
     join(dir, starterFile),
-    `import definition from "./main.ts"\nimport { __main } from "./${sdkFolder}/runtime.ts"\n${spec.service ? "void" : "await"} __main(definition, ${JSON.stringify(spec.pipeline ? "pipeline" : spec.service ? "service" : "script")})\n`,
+    `import definition from "./main.ts"\nimport { __main } from "${sdkPackage}/runtime"\n${spec.service ? "void" : "await"} __main(definition, ${JSON.stringify(spec.pipeline ? "pipeline" : spec.service ? "service" : "script")})\n`,
   )
   const dependencies = dependenciesOf(spec, lock)
   writeFileSync(
