@@ -94,10 +94,13 @@
 }
 /* One picture under everything. Text set straight on it (a chat, a terminal, the Plan's
    lists) has a wash of the page's own colour; panels, cards and the composer are lightly frosted
-   sheets with some of its ink soaked into their corners; the sidebar and bars are solid
-   and soaked alike. A panel inside another is only a line on it. */
+   sheets with some of its ink soaked into their corners. A panel inside another is only
+   a line on it. The sidebar and bars are solid and soaked over any whole-window backdrop,
+   the field or a picture. */
 .app[data-field] {
   --wash: color-mix(in srgb, var(--ink) var(--wash-a), transparent);
+}
+.app[data-backdrop="whole"] {
   --soak:
     radial-gradient(
       70% 130% at 100% 100%,
@@ -116,7 +119,7 @@
 .app[data-field] :is(.view-plan, .chat-view) {
   background-color: var(--wash);
 }
-.app[data-field][data-backdrop="whole"]
+.app[data-backdrop="whole"]
   :is(.rail, .rail-strip, .bar, .usage, .tabbar, .pane-tabs, .pane-switch) {
   background-color: var(--ink-deep);
   background-image: var(--surface-grain), var(--soak);
