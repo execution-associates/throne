@@ -420,7 +420,7 @@ export const AgentGroups = (
       (listed.length > 0 || pinned.length === 0) &&
         h.section
           .key("priority")
-          .class("group agents-priority not-first:border-t not-first:border-line")
+          .class("group agents-priority", top.length > 0 && "border-t border-line")
           .attr("aria-label", "By priority")
           .children(
             List(
