@@ -364,7 +364,7 @@ granted to each caller.
     `schema.ts` (throne's tables) and `db.ts` (chat's, `chat_…`) are ordered
     steps, each applied once at the owner's start; a new step is appended.
     The tests run on the Postgres `THRONE_TEST_DATABASE_URL` names
-    (`infra/verify/postgres.ts` starts one in the sandbox), each on a
+    (`infra/verify/postgres.ts` starts one in the sandbox, in memory), each on a
     database of its own copied from one template.
   - `sqlite-import.ts`: a `lasso.db` (SQLite, throne 9.42 or later) in the
     state folder is copied in once, on the owner's first start, in one

@@ -55,8 +55,12 @@ test("a page's byte budget spans all viewers and excludes the replaced value", a
 })
 
 test("5,000 keys allow updates and refuse a new key until another is deleted", async () => {
-  const state = new PageState(await database())
-  for (let i = 0; i < 5000; i++) await state.set(shared, String(i), 0, "owner")
+  const db = await database()
+  await db.exec(`INSERT INTO page_state(page,page_id,scope,viewer,key,value,rev,at,"by")
+    SELECT 'agent','app','shared','',i::text,'0',i+1,0,'owner' FROM generate_series(0,4998) i;
+    INSERT INTO page_state_revisions VALUES ('agent','app',4999)`)
+  const state = new PageState(db)
+  expect(await state.set(shared, "4999", 0, "owner")).toBe(5000)
   await expect(state.set(mine, "extra", 0, "owner")).rejects.toThrow(/5,000/)
   expect(await state.set(shared, "0", 1, "owner")).toBe(5001)
   expect(await state.delete(shared, "1")).toBe(5002)

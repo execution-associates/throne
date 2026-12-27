@@ -325,7 +325,9 @@ const templates = new Map<(db: Db) => Promise<void>, Promise<string>>()
 
 /**
  * A database of its own on the Postgres server at `base` (tests): a copy of
- * one made by `setup` once per process, dropped when the Db closes.
+ * one made by `setup`, dropped when the Db closes. In a run of the suite
+ * (`THRONE_TEST_RUN`, infra/verify/jobs.ts) a named `setup` makes its template
+ * once for every process, else once per process.
  */
 async function serverScratch(
   base: string,
@@ -345,31 +347,47 @@ async function serverScratch(
       await client.end()
     }
   }
+  const run = process.env.THRONE_TEST_RUN
+  const fill = async (name: string) => {
+    await admin((c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`))
+    await admin((c) => c.query(`CREATE DATABASE ${name}`))
+    const db = urlDb(named(name), 2)
+    await setup(db)
+    await db.close()
+  }
   let template = templates.get(setup)
   if (!template) {
-    template = (async () => {
-      const name = `throne_tpl_${process.pid}_${templates.size}`
-      await admin((c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`))
-      await admin((c) => c.query(`CREATE DATABASE ${name}`))
-      const db = urlDb(named(name), 2)
-      await setup(db)
-      await db.close()
-      return name
-    })()
+    template =
+      run && setup.name
+        ? admin(async (c) => {
+            const name = `throne_tpl_${run}_${setup.name.toLowerCase()}`
+            // One process makes it; the others wait here, and find it whole: it
+            // is given its name only once it is.
+            await c.query("SELECT pg_advisory_lock(hashtext($1))", [name])
+            const had = await c.query("SELECT 1 FROM pg_database WHERE datname = $1", [name])
+            if (had.rows.length === 0) {
+              await fill(`${name}_new`)
+              await c.query(`ALTER DATABASE ${name}_new RENAME TO ${name}`)
+            }
+            return name
+          })
+        : (async () => {
+            const name = `throne_tpl_${run ?? "x"}_${process.pid}_${crypto.randomUUID().slice(0, 8)}`
+            await fill(name)
+            return name
+          })()
     templates.set(setup, template)
   }
   const tpl = await template
-  const name = `throne_t_${process.pid}_${crypto.randomUUID().slice(0, 8)}`
-  // One copy of a template at a time: Postgres refuses a second while the first is made.
-  copying = copying.then(() => admin((c) => c.query(`CREATE DATABASE ${name} TEMPLATE ${tpl}`)))
-  await copying
+  const name = `throne_t_${run ?? "x"}_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`
+  // A copy of its files, not of each page through the log: a fifth of the time.
+  await admin((c) => c.query(`CREATE DATABASE ${name} TEMPLATE ${tpl} STRATEGY FILE_COPY`))
   const address = named(name)
   const db = urlDb(address, 10, async () => {
     await admin((c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)).catch(() => {})
   })
   return { db, address }
 }
-let copying: Promise<unknown> = Promise.resolve()
 
 /**
  * A database for a test, made by `setup` (its schema), on the Postgres server

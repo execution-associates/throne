@@ -55,9 +55,11 @@ const checks = (): Array<Job> => [
 //
 // The journeys run side by side, and the server's test files in processes of
 // their own: one after another, either would outlast every other job here.
+// timings.json has how long each file took, so that the longest start first: one
+// begun last is waited for alone. `--update-timings` beside it writes it again.
 const cpus = availableParallelism()
-const journeysAtOnce = Math.min(8, Math.max(2, Math.floor(cpus * 0.75)))
-const serverWorkers = Math.min(8, Math.max(2, Math.floor(cpus / 2)))
+const journeysAtOnce = Math.min(14, Math.max(2, Math.floor(cpus * 0.75)))
+const serverWorkers = Math.min(12, Math.max(2, Math.floor(cpus / 2)))
 const tests = (database: string | undefined): Array<Job> => [
   { kind: "test", name: "test-share", command: "cd packages/share && bun run test" },
   ...(database === undefined
@@ -66,7 +68,7 @@ const tests = (database: string | undefined): Array<Job> => [
         {
           kind: "test" as const,
           name: "test-server",
-          command: `bun test --parallel=${serverWorkers} --timeout 20000 packages/server/test packages/server/src packages/protocol`,
+          command: `bun test --parallel=${serverWorkers} --timings=infra/verify/timings.json --timeout 20000 packages/server/test packages/server/src packages/protocol`,
           env: { THRONE_TEST_DATABASE_URL: database },
         },
         {
@@ -188,8 +190,20 @@ if (what !== "check") {
     })
   }
 }
+// Names this run's databases (packages/chat/server/src/pg.ts): its processes share their
+// template, and what a killed one left is dropped at the end.
+const run = crypto.randomUUID().slice(0, 8)
+process.env.THRONE_TEST_RUN = run
 const jobs = [...checks(), ...tests(database)].filter((job) => what === "all" || job.kind === what)
 const results = [...early, ...(await Promise.all(jobs.map((job) => runJob(job, cwd))))]
+
+if (database !== undefined) {
+  const sql = new Bun.SQL(database, { max: 1 })
+  const left = await sql`SELECT datname FROM pg_database WHERE datname LIKE ${`throne_t%_${run}_%`}`
+  for (const { datname } of left)
+    await sql.unsafe(`DROP DATABASE IF EXISTS ${datname} WITH (FORCE)`).catch(() => {})
+  await sql.close()
+}
 
 for (const r of results)
   console.log(`${(r.ok ? "ok" : "FAILED").padEnd(7)} ${r.name.padEnd(12)} ${r.seconds}s`)
