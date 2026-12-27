@@ -434,11 +434,54 @@ export async function controls(s: System) {
   const one = await harbor(s)
   await seen(one, async () => {
     const { claude, kept, add, heard, times, shown, line } = one
+    const captures = join(import.meta.dir, "../../../.dev/e2e")
     await s.tool("create_job", { name: "harbor", files: wiring(), pipeline: true })
     // Held from its page, through a crash: collecting goes on, nothing leaves, and all of it goes once after.
     await s.page.goto(`${s.base}/jobs/harbor`)
     await s.page.waitForSelector(".pipeline-hold")
+    // Each button says what pressing it does, under the pointer and on keyboard focus, and to a screen reader.
+    const says = async (hook: string, label: string, words: RegExp, by: "pointer" | "keyboard") => {
+      await s.page.waitForFunction(
+        (at, text) => {
+          const button = document.querySelector<HTMLButtonElement>(at)
+          return button?.textContent === text && !button.disabled
+        },
+        {},
+        `.${hook}`,
+        label,
+      )
+      await s.page.mouse.move(0, 0)
+      await s.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await s.page.waitForFunction(() => !document.querySelector(".tip-popup[data-open]"))
+      if (by === "pointer") await s.page.hover(`.${hook}`)
+      else {
+        // A key first, so the focus is a keyboard's.
+        await s.page.keyboard.press("Shift")
+        await s.page.focus(`.${hook}`)
+      }
+      const open = `.tip-anchor:has(.${hook}) .tip-popup[data-open]`
+      await s.page.waitForSelector(open, { visible: true })
+      const tip = await s.page.$eval(open, (el) => ({
+        id: el.id,
+        role: el.getAttribute("role"),
+        text: el.textContent ?? "",
+      }))
+      assert.match(tip.text, words)
+      assert.equal(tip.role, "tooltip")
+      assert.equal(
+        await s.page.$eval(`.${hook}`, (el) => el.getAttribute("aria-describedby")),
+        tip.id,
+      )
+    }
+    await says("pipeline-watch", "Watch only", /nothing is sent.*dropped and never sent/, "pointer")
+    await s.page.screenshot({ path: `${captures}/pipeline-watch-tip.png` })
+    await s.page.click(".pipeline-watch")
+    await says("pipeline-watch", "Send for real", /from now on.*is not sent/, "pointer")
+    await s.page.click(".pipeline-watch")
+    await says("pipeline-watch", "Watch only", /dropped and never sent/, "keyboard")
+    await says("pipeline-hold", "Hold", /Nothing is lost/, "keyboard")
     await s.page.click(".pipeline-hold")
+    await says("pipeline-hold", "Release", /once each and in order/, "pointer")
     await s.page.waitForFunction(() => document.body.textContent!.includes("Held, 0 waiting"))
     await add({ id: "c1", text: "curlew urgent" }, { id: "c2", text: "dunlin urgent" })
     await s.until(
