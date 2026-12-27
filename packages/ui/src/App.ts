@@ -153,6 +153,7 @@ import {
   parkable,
   forkable,
   archivable,
+  restartable,
   permissionOf,
   projectOf,
   questionOf,
@@ -1044,7 +1045,7 @@ const menuItemsOf = (
               { id: "rename", label: "Rename…", danger: false },
               // A new agent that goes on from its conversation so far, nested under it.
               ...(forkable(terminal) ? [{ id: "fork", label: "Fork", danger: false }] : []),
-              ...(archivable(terminal) && forkable(terminal)
+              ...(restartable(terminal)
                 ? [{ id: "restart", label: "Restart", danger: false }]
                 : []),
               ...(parkable(terminal)

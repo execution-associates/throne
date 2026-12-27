@@ -2190,6 +2190,21 @@ test("an agent marks itself done mid-turn; another agent at work waits until it 
   expect(calls).toContain('terminal.kill {"terminal":"t2"}')
 })
 
+test("an agent started without throne archives, and resumes as throne's agent", async () => {
+  let session: { id: string; path: string; machine: null } | undefined
+  const transcripts = { session: async () => session }
+  const { http, calls, terminals, deps } = await world({ terminals: { transcripts } as any })
+  terminals.push(terminal("t2", { labels: {} }))
+  // Without its conversation there is nothing to resume it by: it is left running.
+  expect((await http("POST", "terminals/park", { terminal: "t2" })).status).toBe(409)
+  expect(calls).not.toContain('terminal.kill {"terminal":"t2"}')
+  session = { id: "own", path: "/own.jsonl", machine: null }
+  const done = await http("POST", "terminals/park", { terminal: "t2" })
+  expect(done.status).toBe(200)
+  expect((await deps.parked.list())[0]!.labels["throne.kind"]).toBe("agent")
+  expect(calls).toContain('terminal.kill {"terminal":"t2"}')
+})
+
 test("create_agent takes host, repo and type scratch, and names a scratch folder itself", async () => {
   const { tool, runs } = await world()
   const was = process.env.HOME
