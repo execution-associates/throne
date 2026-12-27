@@ -14,6 +14,10 @@ export const jobHookPath = /^\/hooks\/jobs\/(trg_[A-Za-z0-9]+)$/
 export { pushHookPath } from "./push/hook.ts"
 export const eventHookPath = /^\/hooks\/mcp-events\/([A-Za-z0-9_-]{43})$/
 
+/** Access's cookie, which reaches throne on a path Access bypasses, where it adds no assertion. */
+const accessCookie = (request: Request) =>
+  /(?:^|;\s*)CF_Authorization=([^;\s]+)/.exec(request.headers.get("cookie") ?? "")?.[1] ?? null
+
 /** The role comes from the listener, never from a request header. A Doc
  * upgrade can only be returned after the same checks as an API request. */
 export async function listenerEntry(
@@ -41,13 +45,14 @@ export async function listenerEntry(
     return { caller: undefined }
   }
   // A page's own files, which its frame asks for without Access's cookie: the token in the path
-  // opens them, and only a GET or HEAD of that page's files (page-assets.ts).
+  // opens them, and only a GET or HEAD of that page's files (page-assets.ts). A caller is named
+  // only when the request proves one: what the person saved in the page needs it (main.ts).
   if (
     role === "access" &&
     url.pathname.startsWith(pageFilesPath) &&
     deps.assetTokens?.asset(request)
   )
-    return { caller: undefined }
+    return { caller: await deps.verify(request.headers.get(accessHeader) ?? accessCookie(request)) }
   if (role === "access") {
     const gated = await gateAccess(
       request,

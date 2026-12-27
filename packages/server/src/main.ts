@@ -2596,9 +2596,19 @@ function routesFor(role: Role) {
         caller?.email || "owner",
       ),
     ),
-    // Its frame's files, by their token: who asks is not known here.
-    route(`${pageFilesPath}*`, ({ request }) =>
-      pageRoute(request, { store, call, messages: pageMessages, state: pageState }, "owner"),
+    // Its frame's files, by their token. That token alone never opens what the person saved in the
+    // page: through Access, the document carries it only for a caller who is signed in.
+    route(`${pageFilesPath}*`, ({ request, caller }) =>
+      pageRoute(
+        request,
+        {
+          store,
+          call,
+          messages: pageMessages,
+          ...(local || caller ? { state: pageState } : {}),
+        },
+        caller?.email || "owner",
+      ),
     ),
     route("/api/bots/:name/avatar", async ({ request }, { name }) => {
       const bot = (await bots.list()).find((one) => one.name === name)

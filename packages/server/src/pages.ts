@@ -25,7 +25,13 @@ import { shareErrors } from "@throne/protocol"
 // proxies to hand the agent's HTML over as it wrote it.
 import { bridge, inject, pageHeaders, isDocument } from "./page-document.ts"
 import { eventName } from "./page-event-types.ts"
-import { besideFile, folderVersion, pageFilesPath, pageTokens } from "./page-assets.ts"
+import {
+  besideFile,
+  folderVersion,
+  insideFolder,
+  pageFilesPath,
+  pageTokens,
+} from "./page-assets.ts"
 import type { PageEventSink, PageEventsConfig } from "./page-event-types.ts"
 import type { PageEvents } from "./page-events.ts"
 import { stateViewer, storageLimit, type PageState, type StateAddress } from "./page-state.ts"
@@ -532,7 +538,9 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<ThroneAction> {
   ]
 }
 
-const missing = () => new Response("no such page", { status: 404 })
+// Never kept: Cloudflare would hold a missing image for minutes after the agent has written it.
+const uncached = { "Cache-Control": "no-store" }
+const missing = () => new Response("no such page", { status: 404, headers: uncached })
 
 export async function servePage(
   request: Request,
@@ -561,7 +569,8 @@ export async function servePage(
   )
     return missing()
   const { pathname } = new URL(request.url)
-  if (!asset && pathname.split("/").length !== 5) return missing()
+  if (!asset && (pathname.startsWith(pageFilesPath) || pathname.split("/").length !== 5))
+    return missing()
   const host = opened.host ?? null
   // A folder's page starts at its index, a file's at the file, by its own name.
   const entry = opened.folder ? "index.html" : posix.basename(opened.path)
@@ -587,14 +596,17 @@ export async function servePage(
   const file = await openBytes(call, host, path, root).catch(() => undefined)
   if (!file) return missing()
   // The name asked for and the file it leads to, a link followed, must both be ones
-  // a single file's page may load, from the folder where it really is.
-  if (!opened.folder && !isEntry) {
+  // the page may load, from the folder where it really is.
+  if (!isEntry) {
     const { root: real, resolved } = file
     if (!real || !resolved) return missing()
     const names = [asset.relative, posix.relative(real, resolved)]
-    if (!names.every((name) => besideFile(host, real, name))) return missing()
+    const allowed = (name: string) =>
+      opened.folder ? insideFolder(name) : besideFile(host, real, name)
+    if (!names.every(allowed)) return missing()
   }
-  if (file.size > pageLimit) return new Response("the page is too large", { status: 413 })
+  if (file.size > pageLimit)
+    return new Response("the page is too large", { status: 413, headers: uncached })
   const html = isEntry || /\.html?$/i.test(path)
   const stamp =
     opened.folder && file.root && !asset

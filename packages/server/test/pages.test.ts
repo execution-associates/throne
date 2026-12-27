@@ -689,6 +689,75 @@ test("only a live agent or bot owning the pane receives its page events", () => 
   expect(pageAddress([first, split], "one", "t5")).toBe("t1")
 })
 
+test("a folder's page serves nothing hidden or secret, and an answer without a file is never kept", async () => {
+  const { store, dir, open, get, messages } = await setup()
+  mkdirSync(join(dir, ".git"))
+  mkdirSync(join(dir, "node_modules"))
+  for (const name of [".env", ".git/config", "id_rsa", "client_secret_1.json", "state.sqlite"])
+    writeFileSync(join(dir, name), "private")
+  writeFileSync(join(dir, "node_modules/lib.js"), "library")
+  writeFileSync(join(dir, "index.html"), "home")
+  symlinkSync(".env", join(dir, "plain.txt"))
+  await open.run({ path: dir, terminal: "t1" })
+  const id = pageIdOf(null, dir)
+  const frame = (await get("agent-one", id, {}, "HEAD")).headers.get("throne-page-frame")!
+  const serve = (path: string) =>
+    pageRoute(new Request(`http://localhost${path}`), { store, call, messages }, "owner")
+  const beside = (name: string) => serve(frame.replace("index.html", name))
+  expect(await (await beside("node_modules/lib.js")).text()).toBe("library")
+  for (const name of [
+    ".env",
+    ".git/config",
+    "id_rsa",
+    "client_secret_1.json",
+    "state.sqlite",
+    "plain.txt",
+    "absent.png",
+  ]) {
+    const answer = await beside(name)
+    expect(answer.status).toBe(404)
+    expect(answer.headers.get("cache-control")).toBe("no-store")
+  }
+  // Without a live token this path neither shows the page nor makes a token.
+  expect((await serve(`/page-files/agent-one/${id}/~x`)).status).toBe(404)
+})
+
+test("an address handed out before its tab closed stays closed when the Library shows the page", async () => {
+  const { store, dir, open, get, messages } = await setup()
+  writeFileSync(join(dir, "index.html"), "home")
+  await open.run({ path: dir, terminal: "t1" })
+  const id = pageIdOf(null, dir)
+  const address = async () =>
+    (await get("agent-one", id, {}, "HEAD")).headers.get("throne-page-frame")!
+  const status = async (path: string) =>
+    (await pageRoute(new Request(`http://localhost${path}`), { store, call, messages }, "owner"))
+      .status
+  const before = await address()
+  expect(await status(before)).toBe(200)
+  await settingsActions({ store } as SettingsDeps)
+    .find((a) => a.name === "update_ui_state")!
+    .run({ panes: { "agent-one": null } } as never)
+  const kept = await address()
+  expect(await status(kept)).toBe(200)
+  expect(await status(before)).toBe(404)
+  const reopen = libraryActions(store).find((a) => a.name === "reopen_page")!
+  await reopen.run({ page: "agent-one", id } as never)
+  expect(await address()).toBe(kept)
+  expect(await status(before)).toBe(404)
+})
+
+test("asset reads alone keep a token alive for a day at most", async () => {
+  const tokens = await PageTokens.open((await setup()).store)
+  const start = Date.now()
+  const token = tokens.mint("agent", "aa", "", start)
+  const read = (at: number) =>
+    tokens.asset(new Request(`http://localhost/page-files/agent/aa/~${token}/a.js`), at)
+  const step = 20 * 60 * 1000
+  const day = 24 * 60 * 60 * 1000
+  for (let at = start; at < start + day; at += step) expect(read(at)).toBeDefined()
+  expect(read(start + day)).toBeUndefined()
+})
+
 test("a restart preserves each folder URL but requires a fresh shell poll", async () => {
   const { store } = await setup()
   const [first, concurrent] = await Promise.all([PageTokens.open(store), PageTokens.open(store)])

@@ -105,6 +105,17 @@ export async function keepLibraryPage(
   )
 }
 
+/** Gives a page whose tab closed a new token, so an address handed out before stays closed when the
+ * Library shows the page again. */
+export async function rotateLibraryPage(store: Db, page: string, id: string) {
+  await store.run(
+    "UPDATE library_pages SET nonce=? WHERE page=? AND page_id=? AND path IS NOT NULL",
+    crypto.randomUUID(),
+    page,
+    id,
+  )
+}
+
 /** A page that moved to another pane (a share's takeover) is listed under it. */
 export async function moveLibraryPage(store: Db, from: string, page: string, id: string) {
   if (from === page) return
