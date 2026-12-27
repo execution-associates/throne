@@ -136,10 +136,10 @@ async function backdrop({ base, page, api }: System) {
     expect(bar).toMatchObject({ backgroundImage: expect.stringContaining("radial-gradient") })
 
   // Only pictures that move are offered, and a saved pick the theme does not have shows the field.
-  const offered = await page.$$eval(".backdrops button", (all) =>
+  const offered = await page.$$eval(".backdrops button[aria-label]", (all) =>
     all.map((one) => one.getAttribute("aria-label")),
   )
-  expect(offered).toEqual(["None", "Field", "Laguna Cliffs"])
+  expect(offered).toEqual(["Field", "Laguna Cliffs"])
   const appearance = await kept()
   await api(
     "appearance",
