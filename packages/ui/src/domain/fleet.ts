@@ -13,6 +13,7 @@ import {
   isBot,
   isTerminal,
   kindLabel,
+  archivableAgent,
   parentOf,
   parseQuestion,
   permissionCall,
@@ -353,8 +354,8 @@ export const permissionAsked = (terminal: Terminal): PermissionAsked | undefined
 }
 
 /**
- * Whether the terminal can be parked: an agent throne started, and not in the
- * middle of a turn. A bot is kept running, and a foreign terminal is not throne's to end.
+ * Whether the terminal can be parked: an agent, and not in the middle of a
+ * turn. A bot is kept running, and a shell has no conversation to keep.
  */
 export const parkable = (terminal: Terminal): boolean =>
   archivable(terminal) && attention(terminal) !== "working"
@@ -367,9 +368,12 @@ export const parkable = (terminal: Terminal): boolean =>
 export const forkable = (terminal: Terminal): boolean =>
   terminal.live && !isTerminal(terminal) && terminal.labels["throne.harness"] !== "claude-sdk"
 
-/** Whether the terminal can be archived at all: an agent throne started, working or not (its header's Archive interrupts a turn). */
-export const archivable = (terminal: Terminal): boolean =>
-  terminal.live && terminal.labels[kindLabel] === "agent"
+/** Whether the terminal can be archived at all, working or not (its header's Archive interrupts a turn). */
+export const archivable = (terminal: Terminal): boolean => archivableAgent(terminal)
+
+/** Whether it can be restarted: only an agent throne started, whose launch it knows. */
+export const restartable = (terminal: Terminal): boolean =>
+  terminal.labels[kindLabel] === "agent" && forkable(terminal)
 
 /** How ending it reads: an agent is deleted (Archive keeps one), a shell is closed. */
 export const endLabel = (terminal: Terminal): "Delete" | "Close" =>

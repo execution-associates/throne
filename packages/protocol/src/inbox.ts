@@ -79,6 +79,18 @@ export const becameAgent = (terminal: Terminal): boolean =>
   terminal.program !== null &&
   agentPrograms.has(terminal.program)
 
+/**
+ * Whether a running terminal can be archived: an agent throne started, or
+ * Claude Code or omp started without it (`hc run claude`), which carries no
+ * kind label. Never a shell or a bot.
+ */
+export const archivableAgent = (terminal: Terminal): boolean =>
+  terminal.live &&
+  (terminal.labels[kindLabel] === "agent" ||
+    (terminal.labels[kindLabel] === undefined &&
+      terminal.program !== null &&
+      agentPrograms.has(terminal.program)))
+
 /** What a terminal is, by the rule every view lists by. */
 export const terminalKind = (terminal: Terminal): "bot" | "agent" | "terminal" =>
   isBot(terminal) ? "bot" : isTerminal(terminal) ? "terminal" : "agent"
