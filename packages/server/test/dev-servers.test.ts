@@ -45,7 +45,12 @@ const web = (port: number, ...targets: Array<string>) => ({
 async function archived(
   who: Terminal,
   boxes: ReadonlyArray<Sandbox>,
-  { others = [] as Array<Terminal>, listening = [] as Array<number>, routes = [5001, 5002] } = {},
+  {
+    others = [] as Array<Terminal>,
+    listening = [] as Array<number>,
+    routes = [5001, 5002],
+    services = "",
+  } = {},
 ) {
   const did: Array<string> = []
   const servers = new DevServers({
@@ -54,6 +59,7 @@ async function archived(
     exec: async (argv) => {
       const line = argv.join(" ")
       if (line === "isb ls --json") return { code: 0, stdout: JSON.stringify(boxes) }
+      if (line.startsWith("systemctl --user show")) return { code: 0, stdout: services }
       if (argv[0] === "ss")
         return {
           code: 0,
@@ -101,6 +107,28 @@ test("nothing in a folder another live terminal works in is touched", async () =
     devices: { ...boxes[0]!.devices, more: { type: "disk", source: "/w/lib" } },
   }
   expect(await archived(agent(), [shared], { others: [terminal("t2", "/w/lib")] })).toEqual([])
+})
+
+test("a transient service in the folder stops before the sandbox it would start again", async () => {
+  const unit = (id: string, cwd: string, transient = "yes", state = "active") =>
+    `Id=${id}\nWorkingDirectory=${cwd}\nTransient=${transient}\nActiveState=${state}`
+  const services = [
+    unit("preview.service", "/w/app/site"),
+    unit("waiting.service", "/w/app", "yes", "activating"),
+    unit("installed.service", "/w/app", "no"),
+    unit("over.service", "/w/app", "yes", "failed"),
+    unit("beside.service", "/w/app-2"),
+    unit("nowhere.service", ""),
+  ].join("\n\n")
+  const boxes = [box("dev", "/w/app", 5001)]
+  expect(await archived(agent(), boxes, { services })).toEqual([
+    "systemctl --user stop preview.service",
+    "systemctl --user stop waiting.service",
+    "tailscale serve --https=5001 off",
+    "isb -q stop dev",
+  ])
+  const others = [terminal("t2", "/w/app")]
+  expect(await archived(agent(), boxes, { services, others })).toEqual([])
 })
 
 test("an agent in the repository itself, or on another machine, has no sandbox of its own", async () => {

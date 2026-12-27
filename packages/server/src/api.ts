@@ -2842,7 +2842,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "archive_agent",
       description:
-        "Archive an agent, as throne's Archive does: its terminal ends, it goes to the top of Done in throne's sidebar, and its conversation stays in its folder to be resumed from there (resume_archived). The dev servers it left go too: servers started from its terminal, the isb sandboxes on its own worktree or scratch folder (stopped, not deleted), and the tailscale serve routes to them. This is what marking an agent done, or telling it it is done, means. An agent archiving itself passes its own $HC_TERMINAL_ID as agent and self: true.",
+        "Archive an agent, as throne's Archive does: its terminal ends, it goes to the top of Done in throne's sidebar, and its conversation stays in its folder to be resumed from there (resume_archived). The dev servers it left go too: servers started from its terminal, the transient user services (systemd-run) and isb sandboxes on its own worktree or scratch folder (sandboxes are stopped, not deleted), and the tailscale serve routes to them. This is what marking an agent done, or telling it it is done, means. An agent archiving itself passes its own $HC_TERMINAL_ID as agent and self: true.",
       method: "POST",
       path: "terminals/park",
       input: S.Struct({

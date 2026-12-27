@@ -125,7 +125,8 @@ granted to each caller.
     has terminals in the fleet.
   - `dev-servers.ts`: what an archived or deleted agent leaves serving is
     stopped, on this machine: servers started from its terminal (by their
-    `HC_TERMINAL_ID`), the isb sandboxes that mount its own worktree or scratch
+    `HC_TERMINAL_ID`), the transient user services (`systemd-run --user`) that
+    run in its own worktree or scratch folder, the isb sandboxes that mount its own worktree or scratch
     folder (stopped, not deleted, so a resumed agent brings them up again), and
     the `tailscale serve` routes that lead only to those. Nothing in a folder
     another live terminal works in is touched, nor a sandbox on a worktree the

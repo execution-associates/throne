@@ -1,12 +1,14 @@
 // What an agent leaves serving when it is archived or deleted. Its terminal
 // takes the processes under it along, but not an isb sandbox its dev server
-// runs in, a server that left the terminal's session, or a `tailscale serve
+// runs in, a `systemd-run --user` service, which starts that sandbox again when
+// it stops, a server that left the terminal's session, or a `tailscale serve
 // --bg` route, which tailscaled keeps across restarts.
 //
 // Only what is surely the agent's own is stopped: servers started from its
-// terminal, and sandboxes that mount the worktree or scratch folder throne made
-// for it, while no other live terminal works in there. A sandbox is stopped,
-// never deleted, so a resumed agent brings it up again as it was.
+// terminal, and the transient services in, and sandboxes that mount, the
+// worktree or scratch folder throne made for it, while no other live terminal
+// works in there. An installed service is someone's decision and stays. A
+// sandbox is stopped, never deleted, so a resumed agent brings it up as it was.
 import { readFile, readlink, realpath } from "node:fs/promises"
 import type { Terminal } from "@throne/protocol"
 
@@ -19,7 +21,7 @@ const exec: Exec = async (argv) => {
       stdin: "ignore",
       stdout: "pipe",
       stderr: "ignore",
-      timeout: 60_000,
+      timeout: 120_000,
     })
     const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
     return { code, stdout }
@@ -78,6 +80,17 @@ export const listeners = (text: string): Map<number, Array<number>> => {
   }
   return found
 }
+
+/**
+ * The running transient services with a working directory, from `systemctl show`: blank-line separated blocks of `Key=value`.
+ */
+const transientServices = (text: string): ReadonlyArray<{ id: string; cwd: string }> =>
+  text.split(/\n\s*\n/).flatMap((block) => {
+    const value = (key: string) => new RegExp(`^${key}=(.*)$`, "m").exec(block)?.[1] ?? ""
+    const [id, cwd] = [value("Id"), value("WorkingDirectory").replace(/^!/, "")]
+    const running = ["active", "activating", "reloading"].includes(value("ActiveState"))
+    return id && cwd.startsWith("/") && running && value("Transient") === "yes" ? [{ id, cwd }] : []
+  })
 
 interface ServeConfig {
   readonly TCP?: Record<string, { HTTPS?: boolean; HTTP?: boolean; TCPForward?: string } | null>
@@ -152,14 +165,26 @@ export class DevServers {
     started: Map<number, Array<number>>,
   ): Promise<void> {
     const ports = new Set(started.keys())
-    const boxes = folder ? await this.sandboxes(agent, folder) : []
-    const listening = listeners((await this.exec(["ss", "-ltnH"])).stdout)
+    const others = await this.others(agent)
+    const own = folder && !others.some((cwd) => within(folder, cwd)) ? folder : undefined
+    const services = own ? await this.services(own) : []
+    const boxes = own ? await this.sandboxes(own, others) : []
+    const listening = listeners((await this.exec(["ss", "-ltnpH"])).stdout)
+    for (const [port, pids] of listening)
+      for (const pid of pids) if (await runsIn(pid, services)) ports.add(port)
     for (const box of boxes)
       for (const port of published(box))
         // A stopped sandbox keeps its ports in its config; by now one can be another server's.
         if (box.status === "Running" || !listening.has(port)) ports.add(port)
 
     const did: Array<string> = []
+    // First: a service that restarts would bring back what is stopped under it.
+    await Promise.all(
+      services.map(async (one) => {
+        const stopped = await this.exec(["systemctl", "--user", "stop", one])
+        did.push(`${stopped.code === 0 ? "stopped" : "could not stop"} ${one}`)
+      }),
+    )
     if (ports.size > 0) {
       const config = await this.exec(["tailscale", "serve", "status", "--json"])
       for (const flag of routesTo(json<ServeConfig>(config.stdout, {}), ports)) {
@@ -181,9 +206,9 @@ export class DevServers {
     if (did.length > 0) this.deps.log(`dev servers of ${agent.address}: ${did.join(", ")}`)
   }
 
-  /** The sandboxes that are the agent's: they mount its folder, and no one else works in them. */
-  private async sandboxes(agent: Terminal, folder: string): Promise<ReadonlyArray<Sandbox>> {
-    const others = await Promise.all(
+  /** Where the other live terminals on this machine work; the agent's own splits end with it. */
+  private others(agent: Terminal): Promise<ReadonlyArray<string>> {
+    return Promise.all(
       this.deps
         .terminals()
         .filter(
@@ -196,7 +221,28 @@ export class DevServers {
         )
         .map((one) => realpath(one.cwd!).catch(() => one.cwd!)),
     )
-    if (others.some((cwd) => within(folder, cwd))) return []
+  }
+
+  /** The transient services that run in the agent's folder. */
+  private async services(folder: string): Promise<ReadonlyArray<string>> {
+    const shown = await this.exec([
+      "systemctl",
+      "--user",
+      "show",
+      "*.service",
+      "--property=Id,ActiveState,Transient,WorkingDirectory",
+    ])
+    const own: Array<string> = []
+    for (const { id, cwd } of transientServices(shown.stdout))
+      if (within(folder, await realpath(cwd).catch(() => cwd))) own.push(id)
+    return own
+  }
+
+  /** The sandboxes that mount the agent's folder, and nothing another terminal works in. */
+  private async sandboxes(
+    folder: string,
+    others: ReadonlyArray<string>,
+  ): Promise<ReadonlyArray<Sandbox>> {
     const listed = json<ReadonlyArray<Sandbox>>(
       (await this.exec(["isb", "ls", "--json"])).stdout,
       [],
@@ -244,4 +290,11 @@ async function startedIn(pid: number, address: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/** Whether a process is in one of these services: its control group ends in the service's name. */
+async function runsIn(pid: number, services: ReadonlyArray<string>): Promise<boolean> {
+  if (services.length === 0) return false
+  const group = await readFile(`/proc/${pid}/cgroup`, "utf8").catch(() => "")
+  return services.some((one) => group.trim().split("/").includes(one))
 }
