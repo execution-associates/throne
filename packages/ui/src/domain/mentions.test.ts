@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  besideName,
   claudeModel,
   draftSegments,
   insertMention,
@@ -7,6 +8,7 @@ import {
   type Mention,
   mentionAt,
   mentionBefore,
+  nameParts,
   ompModel,
   repoMentions,
   repoPath,
@@ -152,5 +154,35 @@ describe("repositories", () => {
     expect([found?.word, found?.start, found?.repos.length]).toEqual(["infra", 10, 2])
     expect(unpickedRepo("Fix it in @infra.", {}, repos, ["infra"])).toBeUndefined()
     expect(unpickedRepo("Ask @someone", {}, repos, [])).toBeUndefined()
+  })
+})
+
+describe("a row of the list", () => {
+  const model = (name: string) =>
+    subagentModel({ name: "x", model: `refuseless/${name}`, provider: "refuseless" })
+
+  it("says beside a name only what the name does not", () => {
+    expect(besideName(model("glm-5.4-abliterated"))).toBe("refuseless")
+    expect(besideName(minimax)).toBe("refuseless")
+    expect(besideName(subagentModel({ name: "astra", model: "codex/gpt-6.3-astra" }))).toBe(
+      "codex/gpt-6.3-astra",
+    )
+    const [throne, infra] = repoMentions([
+      { name: "~", path: "/h/me" },
+      { name: "throne", path: "/h/me/projects/exa/throne" },
+      { name: "infra", path: "/h/me/infra" },
+      { name: "infra", path: "/h/me/projects/infra" },
+    ])
+    expect([besideName(throne!), besideName(infra!)]).toEqual(["~/projects/exa", ""])
+    expect(besideName(minime)).toBe("Machine")
+  })
+
+  it("keeps the end of a long name, where its family differs", () => {
+    expect(nameParts(model("deepseek-v4.1-flash-abliterated-fast"))).toEqual([
+      "deepseek-v4.1-flash-",
+      "abliterated-fast",
+    ])
+    expect(nameParts(model("deepseek-v4.1-flash-abliterated"))[1]).toBe("flash-abliterated")
+    expect(nameParts(model("glm-5.4"))).toEqual(["glm-5.4", ""])
   })
 })

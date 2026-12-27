@@ -1481,6 +1481,11 @@ select.caret {
   max-height: min(20rem, 45vh);
 }
 
+/* Short of room, what stands beside a name gives way before the name does. */
+.mention-detail {
+  flex-shrink: 1000;
+}
+
 /* A mention is a chip. It takes no room of its own (its edge is a shadow), and its
    icon stands over an @ that keeps its width, so the chips drawn under the field
    lie exactly where the field's own words are. */

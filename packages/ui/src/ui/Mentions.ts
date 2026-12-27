@@ -4,7 +4,13 @@ import { Command, Component, Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Effect, Stream } from "effect"
 import { Icon, type IconName } from "../icons.ts"
-import type { Mention, MentionKind, Segment } from "../domain/mentions.ts"
+import {
+  besideName,
+  type Mention,
+  type MentionKind,
+  nameParts,
+  type Segment,
+} from "../domain/mentions.ts"
 import { cx } from "./cx.ts"
 import { Tip } from "./Tip.ts"
 
@@ -105,6 +111,7 @@ export const MentionList = <M>(
               .attr("type", "button")
               .attr("tabindex", "-1")
               .attr("role", "option")
+              .attr("aria-label", [one.label, besideName(one)].filter(Boolean).join(", "))
               .attr("aria-selected", at === index ? "true" : "false")
               .on("pointermove", () => (at === index ? undefined : onHighlight(at)))
               .on("click", onPick(one))
@@ -112,10 +119,15 @@ export const MentionList = <M>(
                 h.span
                   .class("flex flex-none text-muted")
                   .children(Icon(h, mentionIcon[one.kind], { small: true })),
-                h.span.class("mention-name truncate-1 min-w-0").children(one.label),
+                h.span
+                  .class("mention-name flex min-w-0")
+                  .children(
+                    h.span.class("truncate-1 min-w-0").children(nameParts(one)[0]),
+                    h.span.class("flex-none").children(nameParts(one)[1]),
+                  ),
                 h.span
                   .class("mention-detail truncate-1 ml-auto min-w-0 text-12 text-muted")
-                  .children(one.detail),
+                  .children(besideName(one)),
               ),
         }),
       ]),

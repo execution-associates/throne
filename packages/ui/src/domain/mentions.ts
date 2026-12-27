@@ -215,6 +215,31 @@ export const unpickedRepo = (
   return undefined
 }
 
+/**
+ * What stands beside a name in the list: only what the name does not say. A
+ * model's provider, the folder a repository is in, and any other detail whole.
+ */
+export const besideName = (mention: Mention): string => {
+  const { kind, label, detail } = mention
+  if (kind !== "model" && kind !== "repo") return detail
+  if (detail === label) return ""
+  if (!detail.endsWith(`/${label}`)) return detail
+  const rest = detail.slice(0, -label.length - 1)
+  // omp's detail starts with the model's own name, which the label already gives.
+  return kind === "model" ? rest.slice(rest.lastIndexOf(" · ") + 1).replace(/^· /, "") : rest
+}
+
+/**
+ * A long name in two parts, the second never cut: models and repositories of one
+ * family differ at the end ("…-abliterated-fast"), so a cut goes in the middle.
+ */
+export const nameParts = ({ kind, label }: Mention): readonly [string, string] => {
+  if ((kind !== "model" && kind !== "repo") || label.length <= 20) return [label, ""]
+  const words = /[^-_./]+[-_./][^-_./]+$/.exec(label)?.[0] ?? ""
+  const kept = words !== "" && words.length <= 18 ? words.length : 10
+  return [label.slice(0, -kept), label.slice(-kept)]
+}
+
 /** The @ word the caret is in or right after, or undefined. */
 export const mentionAt = (
   draft: string,
