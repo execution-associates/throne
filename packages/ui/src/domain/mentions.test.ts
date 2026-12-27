@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest"
+import { usedFirst } from "./mentionModels.ts"
 import {
   besideName,
   claudeModel,
   draftSegments,
+  groupOf,
   insertMention,
+  leadingModel,
   matchMentions,
   type Mention,
   mentionAt,
   mentionBefore,
+  modelValue,
   nameParts,
   ompModel,
   repoMentions,
@@ -184,5 +188,41 @@ describe("a row of the list", () => {
     ])
     expect(nameParts(model("deepseek-v4.1-flash-abliterated"))[1]).toBe("flash-abliterated")
     expect(nameParts(model("glm-5.4"))).toEqual(["glm-5.4", ""])
+  })
+})
+
+describe("models and their harness", () => {
+  const sonnet = claudeModel("sonnet")
+  const mentions = { [astra.label]: astra, [minimax.label]: minimax, sonnet }
+
+  it("a model opens a prompt with nothing but repositories before it", () => {
+    const [throne] = repoMentions([{ name: "throne", path: "/w/throne" }])
+    const all = { ...mentions, throne: throne! }
+    expect(leadingModel("@throne @sonnet fix it", all)).toBe(sonnet)
+    expect(leadingModel("Have @sonnet fix it", all)).toBeUndefined()
+    expect(leadingModel("fix it", all)).toBeUndefined()
+  })
+
+  it("gives the Model field's value for each kind of token", () => {
+    expect([astra, minimax, sonnet].map(modelValue)).toEqual([
+      "codex/gpt-6.2-astra",
+      "refuseless/minimax-m3.1-flash",
+      "sonnet",
+    ])
+    expect(modelValue({ ...astra, detail: "" })).toBeUndefined()
+  })
+
+  it("lists each harness's models apart", () => {
+    const both = [ompModel("codex/gpt-6.2-astra", ""), astra]
+    expect(matchMentions(both, "astra").map(groupOf)).toEqual(["model:claude", "model:omp"])
+  })
+
+  it("puts the models omp's config names before the rest of its catalog", () => {
+    const catalog = ["big/a", "mine/b", "mine/c"].map((selector) => ({ selector }))
+    expect(usedFirst(catalog, ["@slow", "mine/c"]).map((one) => one.selector)).toEqual([
+      "mine/c",
+      "mine/b",
+      "big/a",
+    ])
   })
 })

@@ -330,15 +330,16 @@ granted to each caller.
     explains to the session, through the mod's `prompt.submit` and the omp
     extension's `before_agent_start`.
   - The new-agent form (`packages/ui/src/now/Creator.ts`) takes the same "@",
-    and repositories with it. The prompt decides the kind: a repository named
-    makes a Git agent, none a Scratch one in a new empty folder. The first
-    named is where it works, unless "Works in" or "Work here" says another.
-    The others go to `create_agent` as `also` (`packages/server/src/also.ts`):
-    for reference, which the prompt asks for and nothing enforces, or with a
-    worktree of their own on a branch of the same name. The label
-    `throne.also` holds those worktrees, so they are removed and restored with
-    the agent's own. A name typed and not picked holds Create until the person
-    says which repository, or none, it is.
+    and repositories with it. The prompt decides where the agent works and what
+    runs it (`placed`). One repository named makes a Git agent, none a Scratch
+    one in a new empty folder. Several go to `create_agent` as `repos`
+    (`packages/server/src/worktrees.ts`): a scratch folder that links to a
+    worktree of each, on a branch of the agent's name. The label
+    `throne.worktrees` holds them, so they are removed and restored with it.
+    A model named settles the harness, since each harness's models are its own,
+    and the list then holds only that harness's. One the prompt opens with runs
+    the agent; the others are helpers. A repository's name typed and not picked
+    holds Create until the person says which, or none, it is.
   - `omp-live.ts`: for local Oh My Pi agents, throne supplies an extension
     with `--extension`, without changing the person's extensions. The agent
     serves its session path and the current reply over a private Unix socket.

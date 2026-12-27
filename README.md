@@ -34,8 +34,9 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
   to Curtis" opens Messages with the text written and answers the ask.
 - **Agents that don't collide.** Start one from a prompt, and name the repository
   in it with `@`. Each gets its own git worktree and branch, on the machine you
-  choose; with no repository named it gets a new empty folder. Claude Code and
-  Oh My Pi both run here.
+  choose. Name several repositories and it gets a worktree in each; name none
+  and it gets a new empty folder. Claude Code and Oh My Pi both run here, and
+  naming a model picks which.
 - **The real terminal, plus a readable chat.** An agent's page is its actual
   terminal. Switch to Chat to read the same session as a conversation, its
   reply coming in word by word as it is written. Above the composer, expand

@@ -20,7 +20,8 @@ import {
   AttachPicker,
   PromptPaste,
 } from "./Creator.ts"
-import { ModelPicker, ModelPickerEvents } from "../ui/ModelPicker.ts"
+import { ModelPicker, ModelPickerEvents, runnerValue } from "../ui/ModelPicker.ts"
+import { claudeModel, ompModel, subagentModel } from "../domain/mentions.ts"
 import { ScrollsWithField } from "../ui/Mentions.ts"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 
@@ -69,6 +70,16 @@ const defaults = {
 
 const open = () => HtmlScene.make(Creator, props)
 
+/** What "@" offers of each harness. */
+const pool = [
+  subagentModel({ name: "codex-astra", model: "codex/gpt-6.3-astra", provider: "codex" }),
+  claudeModel("opus"),
+]
+const ompPool = [ompModel("openai-codex/gpt-6.3-astra", ""), ompModel("zai/glm-5.4", "")]
+const astraToken = "@agent-throne:codex-astra"
+/** Oh My Pi's own field, there only while it is what runs the agent. */
+const preset = HtmlLocator.role("combobox", { name: "Model preset" })
+
 /**
  * Settles each focus move the dialog makes, as the browser would, and answers
  * its branch reads: the start's branch is main, `behind` its upstream.
@@ -116,9 +127,13 @@ const settled = <
     if (run.command.name === HtmlCommand.Focus.name) s.resolve(HtmlCommand.Focus, { found: true })
     else if (run.command.name === HtmlCommand.Select.name)
       s.resolve(HtmlCommand.Select, { found: true })
-    else if (run.command.name === LoadModels.name)
-      s.resolve(LoadModels, CreatorMessage.LoadedModels({ source: "claude", models: [] }))
-    else if (run.command.name === LoadDraft.name)
+    else if (run.command.name === LoadModels.name) {
+      const { source } = run.command.args as { source: string }
+      s.resolve(
+        LoadModels,
+        CreatorMessage.LoadedModels({ source, models: source === "claude" ? pool : ompPool }),
+      )
+    } else if (run.command.name === LoadDraft.name)
       s.resolve(LoadDraft, CreatorMessage.LoadedDraft({ draft: "" }))
     else if (run.command.name === SaveDraft.name) s.resolve(SaveDraft, Component.noop)
     else if (run.command.name === LoadBranchStatus.name) {
@@ -297,7 +312,7 @@ describe("the new-agent dialog", () => {
             branch: "you/say-hi-0001",
             base: "",
             worktree: true,
-            also: [],
+            repos: [],
             machine: "devbox",
             profile: "",
             command: "",
@@ -341,7 +356,7 @@ describe("the new-agent dialog", () => {
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
-          also: [],
+          repos: [],
           machine: "devbox",
           profile: "",
           command: "",
@@ -380,7 +395,7 @@ describe("the new-agent dialog", () => {
           branch: "you/say-bye-0002",
           base: "origin/main",
           worktree: true,
-          also: [],
+          repos: [],
           machine: "devbox",
           profile: "",
           command: "",
@@ -414,8 +429,11 @@ describe("the new-agent dialog", () => {
           }),
         ),
       )
-      s.expect(HtmlLocator.role("combobox", { name: "AI agent" })).toHaveValue("omp")
-      s.childEmit(ModelPicker, "omp", ModelPickerEvents.Chose({ value: "@slow" }))
+      s.childEmit(
+        ModelPicker,
+        "runner",
+        ModelPickerEvents.Chose({ value: runnerValue("omp", "@slow") }),
+      )
       // The model and effort hold for this opening only: never kept as throne's defaults.
       s.expect(HtmlLocator.role("combobox", { name: "Thinking effort" })).toHaveValue("high")
       // No model profile for omp: it brings its own providers.
@@ -437,7 +455,7 @@ describe("the new-agent dialog", () => {
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
-          also: [],
+          repos: [],
           machine: "devbox",
           profile: "",
           command: "",
@@ -471,7 +489,6 @@ describe("the new-agent dialog", () => {
           }),
         ),
       )
-      s.expect(HtmlLocator.role("combobox", { name: "AI agent" })).toHaveValue("claude")
       // Presets are omp's: Claude Code has none to offer.
       s.expect(HtmlLocator.role("combobox", { name: "Model preset" })).toBeAbsent()
       s.change(HtmlLocator.role("combobox", { name: "Thinking effort" }), "xhigh")
@@ -487,7 +504,7 @@ describe("the new-agent dialog", () => {
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
-          also: [],
+          repos: [],
           machine: "devbox",
           profile: "",
           command: "",
@@ -519,7 +536,11 @@ describe("the new-agent dialog", () => {
           CreatorMessage.LoadedDefaults({ defaults: { ...defaults, machine: "devbox" } }),
         ),
       )
-      s.childEmit(ModelPicker, "claude", ModelPickerEvents.Chose({ value: "codex/gpt-6.3-astra" }))
+      s.childEmit(
+        ModelPicker,
+        "runner",
+        ModelPickerEvents.Chose({ value: runnerValue("claude", "codex/gpt-6.3-astra") }),
+      )
       s.expect(Locator.text("Claude.ai connectors won’t load", { exact: false })).toExist()
       s.type(field("Prompt (optional)"), "@throne Say hi")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
@@ -533,7 +554,7 @@ describe("the new-agent dialog", () => {
           branch: "you/say-hi-0001",
           base: "origin/main",
           worktree: true,
-          also: [],
+          repos: [],
           machine: "devbox",
           profile: "",
           command: "",
@@ -572,7 +593,7 @@ describe("the new-agent dialog", () => {
           branch: "you/fix-login-0001",
           base: "origin/main",
           worktree: true,
-          also: [],
+          repos: [],
           machine: "devbox",
           profile: "",
           command: "",
@@ -609,7 +630,7 @@ describe("the new-agent dialog", () => {
     }),
   )
 
-  it.effect("of two repositories the first is home, until the other is; the rest come along", () =>
+  it.effect("two repositories get a worktree each, in a scratch agent's folder", () =>
     Effect.gen(function* () {
       const s = yield* open()
       s.resolve(
@@ -621,28 +642,29 @@ describe("the new-agent dialog", () => {
       )
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
       s.expect(field("Prompt (optional)")).toHaveValue("Port the retry from @api into @throne")
-      const role = HtmlLocator.role("combobox", { name: "What it does with throne" })
-      s.expect(role).toHaveValue("reference")
-      settled(s.click(HtmlLocator.role("button", { name: "Work in throne" })))
-      const api = HtmlLocator.role("combobox", { name: "What it does with api" })
-      s.change(api, "worktree")
+      s.expect(Locator.text("with a worktree of each", { exact: false })).toExist()
+      settled(
+        s.childEmit(PickerField, "base:/w/api", PickerEvents.Chose({ value: "origin/release" })),
+      )
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(
         CreatorEvents.Created({
-          kind: "git",
+          kind: "scratch",
           title: "Port the retry from api into throne",
-          // Its home goes by name: a link would lead it out of its own worktree.
-          prompt: "Port the retry from [api](throne://repo/w/api) into throne",
-          project: "throne",
-          cwd: "/w/throne",
-          branch: "you/port-the-retry-from-0001",
-          base: "origin/main",
-          worktree: true,
-          also: [{ project: "/w/api", worktree: true }],
+          prompt: "Port the retry from api into throne",
+          project: "scratch",
+          cwd: "port-the-retry-from-0001",
+          branch: null,
+          base: "",
+          worktree: false,
+          repos: [
+            { project: "/w/api", base: "origin/release", updateBase: false },
+            { project: "/w/throne", base: "origin/main", updateBase: false },
+          ],
           machine: "devbox",
           profile: "",
           command: "",
-          prefix: "you",
+          prefix: "",
           pickedProfile: "",
           harness: "claude",
           model: "",
@@ -658,6 +680,119 @@ describe("the new-agent dialog", () => {
           updateBase: false,
         }),
       )
+      // With one taken out it is a Git agent in the other.
+      settled(s.click(HtmlLocator.role("button", { name: "Remove api" })))
+      s.expect(field("Prompt (optional)")).toHaveValue("Port the retry from into @throne")
+      s.expect(HtmlLocator.role("combobox", { name: "Checkout" })).toHaveValue("worktree")
+    }),
+  )
+
+  it.effect("several repositories behind their upstreams are asked about at once", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      s.resolve(
+        LoadDraft,
+        CreatorMessage.LoadedDraft({
+          draft: "[api](throne://repo/w/api) and [throne](throne://repo/w/throne)",
+        }),
+      )
+      settled(
+        s.resolve(
+          LoadAgentDefaults,
+          CreatorMessage.LoadedDefaults({ defaults: { ...defaults, projects: {} } }),
+        ),
+        2,
+      )
+      s.click(HtmlLocator.role("button", { name: "Create agent" }))
+      settled(s, 2)
+      s.expect(HtmlLocator.role("alert")).toHaveText(
+        /api: main is 2 commits behind.*throne: main is 2 commits behind/s,
+      )
+      s.expect(HtmlLocator.role("button", { name: "Update and create" })).toExist()
+    }),
+  )
+
+  it.effect(
+    "a model the prompt opens with runs it, on its own harness; one named later helps",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open()
+        const token = "^openai-codex/gpt-6.3-astra"
+        s.resolve(
+          LoadDraft,
+          CreatorMessage.LoadedDraft({ draft: `${token} what uses the RAM? Ask ^zai/glm-5.4 too` }),
+        )
+        settled(
+          s.resolve(
+            LoadAgentDefaults,
+            CreatorMessage.LoadedDefaults({ defaults: { ...defaults, kind: "scratch" } }),
+          ),
+        )
+        s.expect(preset).toExist()
+        s.expect(Locator.text("Helpers: glm-5.4")).toExist()
+        s.click(HtmlLocator.role("button", { name: "Create agent" }))
+        s.emitted(
+          CreatorEvents.Created({
+            kind: "scratch",
+            title: "what uses the RAM? Ask glm-5.4 too",
+            prompt: "what uses the RAM? Ask ^zai/glm-5.4 too",
+            project: "scratch",
+            cwd: "what-uses-the-ram-0001",
+            branch: null,
+            base: "",
+            worktree: false,
+            repos: [],
+            machine: "devbox",
+            profile: "",
+            command: "",
+            prefix: "",
+            pickedProfile: "",
+            harness: "omp",
+            model: "openai-codex/gpt-6.3-astra",
+            effort: "",
+            preset: "",
+            planMode: false,
+            archiveWhenFinished: false,
+            autoTitle: null,
+            named: false,
+            extraArgs: "",
+            attachments: [],
+            openAfter: true,
+            updateBase: false,
+          }),
+        )
+        // Without them the form's own choice is back.
+        settled(s.type(field("Prompt (optional)"), "what uses the RAM?"))
+        s.expect(preset).toBeAbsent()
+      }),
+  )
+
+  it.effect("a provider's model runs Claude Code; picking the other harness makes it words", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      s.resolve(
+        LoadDraft,
+        CreatorMessage.LoadedDraft({ draft: `Fix it. Have ${astraToken} review it` }),
+      )
+      settled(
+        s.resolve(
+          LoadAgentDefaults,
+          CreatorMessage.LoadedDefaults({
+            defaults: { ...defaults, kind: "scratch", harness: "omp" },
+          }),
+        ),
+      )
+      // Named later it only helps, but it still settles the harness.
+      s.expect(preset).toBeAbsent()
+      s.expect(field("Prompt (optional)")).toHaveValue("Fix it. Have @gpt-6.3-astra review it")
+      s.childEmit(
+        ModelPicker,
+        "runner",
+        ModelPickerEvents.Chose({ value: runnerValue("omp", "zai/glm-5.4") }),
+      )
+      s.emitted(CreatorEvents.Changed({ change: { harness: "omp" } }))
+      s.expect(preset).toExist()
+      s.expect(Locator.text("Only words now", { exact: false })).toExist()
     }),
   )
 
@@ -707,7 +842,7 @@ describe("the new-agent dialog", () => {
           branch: "api/fix-login-0001",
           base: "origin/release-2",
           worktree: true,
-          also: [],
+          repos: [],
           machine: "devbox",
           profile: "",
           command: "",
@@ -762,7 +897,7 @@ describe("the new-agent dialog", () => {
             branch: "you/look-0001",
             base: "origin/main",
             worktree: true,
-            also: [],
+            repos: [],
             machine: "devbox",
             profile: "",
             command: "",
@@ -884,7 +1019,11 @@ describe("a refused Create", () => {
           CreatorMessage.LoadedDefaults({ defaults: { ...defaults, claudeModel: "opus" } }),
         ),
       )
-      s.childEmit(ModelPicker, "claude", ModelPickerEvents.Chose({ value: "sonnet" }))
+      s.childEmit(
+        ModelPicker,
+        "runner",
+        ModelPickerEvents.Chose({ value: runnerValue("claude", "sonnet") }),
+      )
       s.click(HtmlLocator.role("button", { name: /Advanced/ })).expectMount(
         AttachPicker({ machine: "" }),
       )

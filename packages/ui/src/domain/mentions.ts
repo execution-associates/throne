@@ -251,6 +251,45 @@ export const mentionAt = (
 
 const bare = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")
 
+/** What runs a model: Claude Code, from throne's providers, or omp, from its own. */
+export type ModelHarness = "claude" | "omp"
+export const harnessOf = (token: string): ModelHarness => (token.startsWith("^") ? "omp" : "claude")
+
+/** The Model field's value for a mentioned model; undefined until its list has said which it is. */
+export const modelValue = ({ token, detail }: Mention): string | undefined =>
+  token.startsWith("^")
+    ? token.slice(1)
+    : (/\(throne:\/\/model\/claude\/([^)]+)\)$/.exec(token)?.[1] ??
+      (detail === "" ? undefined : detail))
+
+/** The models a draft names, in order. */
+export const modelsIn = (draft: string, mentions: DraftMentions): ReadonlyArray<Mention> =>
+  draftSegments(draft, mentions).flatMap((one) =>
+    typeof one !== "string" && one.kind === "model" ? [mentions[one.label]!] : [],
+  )
+
+/** The model a prompt opens with, which runs it: only repositories may come before. */
+export const leadingModel = (draft: string, mentions: DraftMentions): Mention | undefined => {
+  for (const one of draftSegments(draft, mentions)) {
+    if (typeof one === "string" ? one.trim() === "" : one.kind === "repo") continue
+    return typeof one !== "string" && one.kind === "model" ? mentions[one.label] : undefined
+  }
+  return undefined
+}
+
+/** The list's groups: each kind's, and each harness's models apart. */
+export const mentionGroups = [
+  "repo",
+  "model:claude",
+  "model:omp",
+  "agent",
+  "bot",
+  "machine",
+] as const
+export type MentionGroup = (typeof mentionGroups)[number]
+export const groupOf = ({ kind, token }: Pick<Mention, "kind" | "token">): MentionGroup =>
+  kind === "model" ? `model:${harnessOf(token)}` : kind
+
 /** How well a mention fits what was typed: lower is better, undefined not at all. */
 const fit = (mention: Mention, query: string): number | undefined => {
   const label = bare(mention.label)
@@ -279,10 +318,10 @@ export const matchMentions = (
 ): ReadonlyArray<Mention> => {
   const query = bare(typed)
   if (query === "" && typed !== "") return []
-  return mentionKinds
-    .map((kind) =>
+  return mentionGroups
+    .map((group) =>
       all
-        .filter((one) => one.kind === kind)
+        .filter((one) => groupOf(one) === group)
         .flatMap((one) => {
           const rank = fit(one, query)
           return rank === undefined ? [] : [{ one, rank }]

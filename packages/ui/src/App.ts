@@ -4026,7 +4026,7 @@ export const App = Html.component({
             base: message.base === "" ? null : message.base,
             updateBase: message.updateBase,
             scratch: message.kind === "scratch",
-            also: message.also,
+            repos: message.repos,
             harness: message.harness,
             model: message.model,
             effort: message.effort,

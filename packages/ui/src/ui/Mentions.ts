@@ -6,7 +6,9 @@ import { Effect, Stream } from "effect"
 import { Icon, type IconName } from "../icons.ts"
 import {
   besideName,
+  groupOf,
   type Mention,
+  type MentionGroup,
   type MentionKind,
   nameParts,
   type Segment,
@@ -21,9 +23,10 @@ const mentionIcon: Readonly<Record<MentionKind, IconName>> = {
   bot: "bots",
   machine: "machine",
 }
-const mentionGroup: Readonly<Record<MentionKind, string>> = {
+const groupName: Readonly<Record<MentionGroup, string>> = {
   repo: "Repositories",
-  model: "Models",
+  "model:claude": "Claude Code",
+  "model:omp": "Oh My Pi",
   agent: "Agents",
   bot: "Bots",
   machine: "Machines",
@@ -62,6 +65,10 @@ export const MentionList = <M>(
     readonly rows: ReadonlyArray<Mention>
     readonly index: number
     readonly place: string
+    /** Each harness's models under its own name, where the prompt still chooses one. */
+    readonly byHarness?: boolean
+    /** Said under the rows. */
+    readonly note?: string | undefined
     /** The row whose tip shows, and what shows or hides one: a row cuts a long name short. */
     readonly tip: string | null
     readonly onTip: (id: string | null) => M
@@ -69,7 +76,7 @@ export const MentionList = <M>(
     readonly onPick: (mention: Mention) => M
   },
 ) => {
-  const { id, rows, index, place, tip, onTip, onHighlight, onPick } = options
+  const { id, rows, index, byHarness, note, place, tip, onTip, onHighlight, onPick } = options
   return h.div
     .key("mentions")
     .class(
@@ -83,12 +90,12 @@ export const MentionList = <M>(
     .attr("aria-label", "Mention")
     .children(
       rows.flatMap((one, at) => [
-        one.kind !== rows[at - 1]?.kind &&
+        (at === 0 || groupOf(one) !== groupOf(rows[at - 1]!)) &&
           h.div
-            .key(`group-${one.kind}`)
+            .key(`group-${groupOf(one)}`)
             .class("px-3 pt-2 pb-1 text-11 text-muted")
             .attr("role", "presentation")
-            .children(mentionGroup[one.kind]),
+            .children(one.kind === "model" && !byHarness ? "Models" : groupName[groupOf(one)]),
         Tip(h, {
           id: tipOf(one),
           shown: tip,
@@ -131,6 +138,8 @@ export const MentionList = <M>(
               ),
         }),
       ]),
+      note !== undefined &&
+        h.p.key("note").class("mention-note px-3 pt-1 pb-2 text-12 text-muted").children(note),
     )
 }
 

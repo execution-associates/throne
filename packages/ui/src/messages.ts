@@ -372,7 +372,9 @@ export const AppMessage = UiSchema.TaggedEnum({
     branch: Schema.NullOr(Schema.String),
     base: Schema.String,
     worktree: Schema.Boolean,
-    also: Schema.Array(Schema.Struct({ project: Schema.String, worktree: Schema.Boolean })),
+    repos: Schema.Array(
+      Schema.Struct({ project: Schema.String, base: Schema.String, updateBase: Schema.Boolean }),
+    ),
     machine: Schema.String,
     profile: Schema.String,
     command: Schema.String,

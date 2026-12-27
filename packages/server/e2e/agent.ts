@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises"
 import { expect } from "bun:test"
 import { mcpHeaders, modernParams, type Parked } from "@throne/protocol"
 import type { AgentAskView } from "../src/agent-asks.ts"
@@ -972,25 +972,25 @@ async function repositories(s: System) {
     }),
   )
   assert.deepEqual(boxes[1], boxes[0])
-  // The first named was home; now the app is, and the library gets a worktree beside it.
-  await page.click('button[aria-label="Work in app"]')
-  await page.select('select[aria-label="What it does with old/lib"]', "worktree")
+  // Two repositories: it works in a new folder that links to its own worktree of each.
+  await page.waitForSelector(".creator-places")
   await page.click('form[aria-label="New agent"] button[type="submit"]:not([disabled])')
   await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
   const address = new URL(page.url()).pathname.split("/")[2]!
   const made = async (repo: string) =>
     (await readdir(`${s.home}/checkouts/${repo}`).catch(() => [])) as Array<string>
-  assert.equal((await made("lib")).length, 1)
-  assert.deepEqual(await made("app"), await made("lib"))
-  await page.waitForSelector(
-    'xpath///*[contains(@class,"chat-user")]//*[contains(concat(" ",@class," ")," mention ") and contains(.,"old/lib")]',
-  )
+  const [name] = await made("lib")
+  assert.ok(name)
+  assert.deepEqual([await made("app"), await made("lib")], [[name], [name]])
+  const folder = `${s.home}/scratch/${name}`
+  assert.deepEqual((await readdir(folder)).toSorted(), ["app", "lib"])
+  assert.equal(await readlink(`${folder}/lib`), `${s.home}/checkouts/lib/${name}`)
   await page.waitForFunction(
-    (path) => document.body.innerText.includes(`${path}: your own worktree of`),
+    (text) => document.body.innerText.includes(text),
     {},
-    `${s.home}/checkouts/lib/${(await made("lib"))[0]}`,
+    `./lib: ${s.home}/checkouts/lib/${name}, a worktree of ${s.home}/projects/old/lib`,
   )
   // Both go with the agent, holding nothing.
   await s.tool("delete_agent", { agent: address })
-  assert.deepEqual([await made("app"), await made("lib")], [[], []])
+  assert.deepEqual([await made("app"), await made("lib"), await readdir(folder)], [[], [], []])
 }

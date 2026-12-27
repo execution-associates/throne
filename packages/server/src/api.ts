@@ -105,7 +105,16 @@ import {
   updateBranch,
   removeCheckout,
 } from "./checkouts.ts"
-import { alsoLabel, alsoOf, type AlsoPlace, alsoText } from "./also.ts"
+import {
+  linkIn,
+  linkNames,
+  linkWorktree,
+  unlinkWorktree,
+  type Worktree,
+  worktreesLabel,
+  worktreesOf,
+  worktreesText,
+} from "./worktrees.ts"
 import { codexName, codexProvider } from "./llm/codex.ts"
 import { FallbackError, FallbackState, writeFallbacks } from "./llm/fallbacks.ts"
 import { listedProviders, subscriptionProvider } from "./llm/gateway.ts"
@@ -1152,15 +1161,16 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     // all); otherwise it stays and the answer says what it still holds.
     const path = found.labels["throne.checkout"]
     const repo = found.labels["throne.repo"]
-    const also = []
-    for (const one of alsoOf(found.labels)) {
+    const worktrees = []
+    for (const one of worktreesOf(found.labels)) {
       const gone = await removeCheckout(one, undefined, force).catch((error: unknown) => ({
         removed: false,
         reason: error instanceof Error ? error.message : "could not check the checkout",
       }))
-      also.push({ path: one.path, ...gone })
+      if (gone.removed) await unlinkWorktree(one).catch(() => undefined)
+      worktrees.push({ path: one.path, ...gone })
     }
-    const others = also.length > 0 ? { also } : {}
+    const others = worktrees.length > 0 ? { worktrees } : {}
     if (!path || !repo) return { ok: true, ...others }
     const checkout = await removeCheckout(
       { path, repo, branch: found.labels["throne.branch"] ?? null },
@@ -1617,22 +1627,25 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
               "Start it in a new folder ~/scratch/<cwd> on its machine, not a repository; with no cwd the folder is named from its title or prompt.",
           }),
         ),
-        also: optional(
+        repos: optional(
           S.Array(
             S.Struct({
               project: S.String.annotate({
                 description: "A project's name from list_projects, or an absolute path.",
               }),
-              checkout: optional(
-                S.Literals(["worktree", "none"]).annotate({
+              base: optional(
+                S.String.annotate({
                   description:
-                    "none (the default): it is told the path and asked only to read there. worktree: a worktree of its own there too, on a branch of the same name, that it may change.",
+                    "What its worktree starts from; the project's own default when absent.",
                 }),
+              ),
+              updateBase: optional(
+                S.Boolean.annotate({ description: "As updateBase, for this repository." }),
               ),
             }),
           ).annotate({
             description:
-              "Further repositories the work is about, beside the project it works in. The prompt's end tells it where each is and what it may do there. A worktree is made on this machine only.",
+              "For work across several repositories, in place of project: it starts in a new scratch folder (named by cwd, else from its title or prompt) that links to a worktree of its own for each, on a branch of one name. The prompt's end tells it where they are. This machine only.",
           }),
         ),
         gatewayServers: optional(
@@ -1777,7 +1790,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         }
         // With no folder given, the parent's own; a worktree of its repository when asked for one.
         const own =
-          !given.project && !given.cwd && given.scratch !== true && given.type !== "scratch"
+          !given.project &&
+          !given.cwd &&
+          given.scratch !== true &&
+          given.type !== "scratch" &&
+          !given.repos?.length
         if (source && own && !source.cwd) throw new ActionError("fork: its parent has no folder")
         const sourceFolder =
           source && own
@@ -2041,13 +2058,13 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         // so the forked history stays cached.
         // Always a first turn for a fork, prompt or not: until one, Claude Code has
         // written no session of the fork's own, and a resume would find the parent's.
-        // The other repositories, once where each is is known (below, before the launch).
-        let alsoNote = ""
+        // Where its worktrees are, for an agent of several repositories: known just before the launch.
+        let placesNote = ""
         const toldNow = () =>
           [
-            source ? forkNote(source, handedPrompt !== "" || alsoNote !== "") : "",
+            source ? forkNote(source, handedPrompt !== "" || placesNote !== "") : "",
             handedPrompt,
-            alsoNote,
+            placesNote,
           ]
             .filter(Boolean)
             .join("\n\n")
@@ -2152,23 +2169,49 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           return address
         }
 
-        const also = args.also ?? []
-        if (also.length > 0 && args.scratch)
-          throw new ActionError("also is for an agent in a repository: give project too")
-        if (also.length > 8) throw new ActionError("also: at most 8 repositories")
-        if (machine !== null && also.some((one) => one.checkout === "worktree"))
-          throw new ActionError("a worktree is made on this machine only")
-        if (machine !== null && also.some((one) => !isAbsolute(one.project)))
-          throw new ActionError("also: on another machine, give absolute paths")
-        const alsoPaths = await Promise.all(
-          also.map(async (one) =>
-            isAbsolute(one.project) ? one.project : await projectPath(one.project),
-          ),
-        )
-        if (alsoPaths.some((one) => /[\r\n\0]/.test(one) || one.length > 1024))
-          throw new ActionError("also: a repository's name or absolute path")
+        const repos = args.repos ?? []
+        if (repos.length > 0) {
+          if (args.project) throw new ActionError("repos is in place of project")
+          if (repos.length > 8) throw new ActionError("repos: at most 8")
+          if (machine !== null) throw new ActionError("a worktree is made on this machine only")
+        }
+        // A branch the agent's own name, under each project's own prefix.
+        const worktreesFor = async (name: string, folder: string): Promise<Array<Worktree>> => {
+          const paths = await Promise.all(
+            repos.map(({ project }) => (isAbsolute(project) ? project : projectPath(project))),
+          )
+          if (new Set(paths).size !== paths.length)
+            throw new ActionError("repos: each repository once")
+          const names = linkNames(paths)
+          const made: Array<Worktree> = []
+          try {
+            for (const [at, repo] of paths.entries()) {
+              const saved = await agentDefaults.forProject(repo)
+              const prefix = (saved.prefix ?? "").replace(/\/+$/, "")
+              const branch = prefix ? `${prefix}/${name}` : name
+              const base = repos[at]!.base?.trim() || saved.base
+              if (repos[at]!.updateBase === true) await updateBranch(repo, base)
+              const one = await createCheckout("worktree", repo, branch, undefined, undefined, base)
+              made.push({
+                repo: one.repo,
+                path: one.path,
+                branch: one.branch,
+                link: linkIn(folder, names[at]!),
+              })
+              await linkWorktree(made.at(-1)!)
+            }
+          } catch (error) {
+            // Half of what was asked for is no start: what was made for it goes again.
+            for (const one of made) {
+              await removeCheckout(one).catch(() => undefined)
+              await unlinkWorktree(one).catch(() => undefined)
+            }
+            throw error instanceof CheckoutError ? new ActionError(error.message) : error
+          }
+          return made
+        }
 
-        if (args.scratch) {
+        if (args.scratch || repos.length > 0) {
           const name = (args.cwd ?? args.project ?? "").trim() || scratchName(title || prompt)
           if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
             throw new ActionError("a scratch folder is named with letters, digits and ._-")
@@ -2191,8 +2234,18 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           }
           labels["throne.project"] = "scratch"
           labels["throne.scratch"] = folder
+          const worktrees = repos.length > 0 ? await worktreesFor(name, folder) : []
+          if (worktrees.length > 0) {
+            placesNote = worktreesText(worktrees)
+            labels[worktreesLabel] = JSON.stringify(worktrees)
+          }
           const address = await launch(folder)
-          return { address, ...linkToNew(address), checkout: folder }
+          return {
+            address,
+            ...linkToNew(address),
+            checkout: folder,
+            ...(worktrees.length > 0 ? { worktrees: worktrees.map((one) => one.path) } : {}),
+          }
         }
 
         const project = (args.project ?? args.cwd ?? "").trim()
@@ -2212,7 +2265,6 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             throw new ActionError("a worktree is made on this machine only; start it in the folder")
           }
           labels["throne.project"] = basename(cwd)
-          alsoNote = alsoText(alsoPaths.map((repo) => ({ repo })))
           const address = await launch(cwd)
           return { address, ...linkToNew(address), checkout: cwd }
         }
@@ -2233,50 +2285,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             labels["throne.checkout"] = checkout.path
             if (checkout.branch) labels["throne.branch"] = checkout.branch
           }
-          // A second worktree goes by the first one's branch, so the work is found by one name.
-          const places: Array<AlsoPlace> = []
-          const undo = async () => {
-            for (const made of places)
-              if (made.path !== undefined)
-                await removeCheckout({
-                  path: made.path,
-                  repo: made.repo,
-                  branch: made.branch ?? null,
-                }).catch(() => undefined)
-            if (checkout.kind === "worktree") await removeCheckout(checkout).catch(() => undefined)
-          }
-          try {
-            for (const [index, repo] of alsoPaths.entries()) {
-              if (also[index]?.checkout !== "worktree") {
-                places.push({ repo })
-                continue
-              }
-              const its = await agentDefaults.forProject(repo)
-              const second = await createCheckout(
-                "worktree",
-                repo,
-                name,
-                undefined,
-                undefined,
-                its.base,
-              )
-              places.push({ repo: second.repo, path: second.path, branch: name })
-            }
-          } catch (error) {
-            // Half of what was asked for is no start: what was made for it goes again.
-            await undo()
-            throw error
-          }
-          alsoNote = alsoText(places)
-          const own = places.filter((one) => one.path !== undefined)
-          if (own.length > 0) labels[alsoLabel] = JSON.stringify(own)
           const address = await launch(checkout.path)
-          return {
-            address,
-            ...linkToNew(address),
-            checkout: checkout.path,
-            ...(own.length > 0 ? { also: own.map((one) => one.path) } : {}),
-          }
+          return { address, ...linkToNew(address), checkout: checkout.path }
         } catch (error) {
           if (error instanceof CheckoutError) throw new ActionError(error.message)
           throw error
@@ -2743,8 +2753,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           if (!session) return undefined
           const path = found.labels["throne.checkout"]
           const at = path ? await checkoutPosition(path) : undefined
-          const also = await Promise.all(
-            alsoOf(found.labels).map(async (one) => {
+          const worktrees = await Promise.all(
+            worktreesOf(found.labels).map(async (one) => {
               const stands = await checkoutPosition(one.path)
               return {
                 ...one,
@@ -2754,7 +2764,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           )
           const labels = {
             ...found.labels,
-            ...(also.length > 0 ? { [alsoLabel]: JSON.stringify(also) } : {}),
+            ...(worktrees.length > 0 ? { [worktreesLabel]: JSON.stringify(worktrees) } : {}),
             ...(at ? { [headLabel]: at.head } : {}),
             ...(at?.branch ? { "throne.branch": at.branch } : {}),
           }
@@ -3155,7 +3165,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           delete labels[headLabel]
           if (machine === null && path && repo)
             await restoreCheckout({ path, repo, branch: labels["throne.branch"] ?? null, head })
-          if (machine === null) for (const one of alsoOf(labels)) await restoreCheckout(one)
+          if (machine === null)
+            for (const one of worktreesOf(labels)) {
+              await restoreCheckout(one)
+              await linkWorktree(one).catch(() => undefined)
+            }
           const handed = await handAgent(
             machine,
             labels["throne.harness"],

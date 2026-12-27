@@ -1,12 +1,11 @@
 // What a throne:// link in the person's message is, for the session that reads it.
 // Throne's chat writes one for each agent, bot, machine or Claude model the person
-// picks with "@", and its new-agent form for each further repository (packages/ui/src/domain/mentions.ts). A model of another provider
+// picks with "@" (packages/ui/src/domain/mentions.ts). A model of another provider
 // needs no word here: it is Claude Code's own agent mention, or omp's `^` one.
 // The omp extension is given the same note (packages/server/src/omp-live.ts).
 
 export const MENTION_NOTE = [
   "The person picked something of throne's by name in this message; each is a throne:// link.",
-  "- throne://repo/<path>: a git repository, at the absolute path /<path> on this machine. Read it there and do not edit it, unless the message gives you a worktree of it: then work in that.",
   "- throne://machine/<name>: a machine. Have that work done there: start an agent on it with throne's `create_agent` (`host`: the name), or run it there yourself over ssh.",
   "- throne://agent/<address>: a running agent. Hand it its part with `send_agent` (`agent`: the address).",
   "- throne://bot/<name>: a bot. Hand it its part with `send_bot` (`name`).",
@@ -16,7 +15,7 @@ export const MENTION_NOTE = [
 
 /** The note for a prompt that names something of throne's, or none. */
 export function mentionContext(text: unknown): string[] {
-  return typeof text === "string" && /\]\(throne:\/\/(?:repo|model|agent|bot|machine)\//.test(text)
+  return typeof text === "string" && /\]\(throne:\/\/(?:model|agent|bot|machine)\//.test(text)
     ? [MENTION_NOTE]
     : []
 }
