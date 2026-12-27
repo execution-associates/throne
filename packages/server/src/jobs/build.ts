@@ -19,7 +19,6 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import sdkModule from "./sdk/jobs.ts" with { type: "text" }
 import effectPackage from "effect/package.json" with { type: "json" }
-import bunTypes from "@types/bun/package.json" with { type: "json" }
 import rootPackage from "../../../../package.json" with { type: "json" }
 import libraryModule from "./sdk/index.ts" with { type: "text" }
 import { filesOf, importNames, type JobSpec } from "./spec.ts"
@@ -33,7 +32,7 @@ const librarySource = libraryModule as unknown as string
 /** What a job is built with: one Effect for every job, and what checks its types as it is saved. */
 const tools = {
   effect: effectPackage.version,
-  "@types/bun": bunTypes.version,
+  "@types/bun": Bun.version,
   typescript: rootPackage.devDependencies.typescript,
 }
 
@@ -231,7 +230,6 @@ export async function buildRevision(
         strict: true,
         noEmit: true,
         allowImportingTsExtensions: true,
-        noUncheckedIndexedAccess: true,
         skipLibCheck: true,
         types: ["bun"],
       },

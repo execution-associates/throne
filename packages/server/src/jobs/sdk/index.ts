@@ -200,7 +200,7 @@ function runStep(
         async () => {
           const exit = await inPlace(effect, services as Context.Context<unknown>)
           if (Exit.isSuccess(exit))
-            return success ? Schema.encodeUnknownSync(success)(exit.value) : exit.value
+            return success ? Schema.encodeUnknownSync(success)(plain(exit.value)) : exit.value
           const failed = Cause.findErrorOption(exit.cause)
           if (Option.isNone(failed) || !error) throw Cause.squash(exit.cause)
           throw new StepFailed(
@@ -315,6 +315,22 @@ export const agent = (options: { repo: string; prompt: string; title?: string })
 /** Any schema whose values can be written and read as JSON without help. */
 type Codec<T, E> = Schema.Codec<T, E>
 
+/** A key with no value is no key, as it is once written as JSON. */
+const plain = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(plain)
+    : typeof value === "object" &&
+        value !== null &&
+        [Object.prototype, null].includes(Object.getPrototypeOf(value))
+      ? Object.fromEntries(
+          Object.entries(value).flatMap(([key, one]) =>
+            one === undefined ? [] : [[key, plain(one)]],
+          ),
+        )
+      : value
+const encode = <T, E>(schema: Codec<T, E>, value: T) =>
+  Schema.encodeUnknownEffect(schema)(plain(value))
+
 const document = (schema: Schema.Top | undefined): unknown =>
   schema === undefined ? undefined : Schema.toJsonSchemaDocument(schema)
 
@@ -363,7 +379,7 @@ const define = <I, O, IE, OE>(
     output,
     call: (given) =>
       Effect.gen(function* () {
-        const encoded = yield* Schema.encodeUnknownEffect(input)(given)
+        const encoded = yield* encode(input, given)
         const ended = yield* sure((run) => run.run(name, encoded))
         if (ended.status !== "succeeded")
           return yield* new CallError({
@@ -374,9 +390,7 @@ const define = <I, O, IE, OE>(
         return yield* Schema.decodeUnknownEffect(output)(ended.output)
       }),
     start: (given) =>
-      Effect.flatMap(Schema.encodeUnknownEffect(input)(given), (encoded) =>
-        asked((run) => run.start(name, encoded)),
-      ),
+      Effect.flatMap(encode(input, given), (encoded) => asked((run) => run.start(name, encoded))),
     handler: (run) => ({
       name,
       contract: () => ({ input: document(input), output: document(output) }),
@@ -384,7 +398,7 @@ const define = <I, O, IE, OE>(
         finish(
           Effect.gen(function* () {
             const given = yield* Schema.decodeUnknownEffect(input)(runtime.input)
-            return yield* Schema.encodeUnknownEffect(output)(yield* run(given))
+            return yield* encode(output, yield* run(given))
           }),
           runtime,
         ),
@@ -428,9 +442,7 @@ export interface Service<A, AE> {
 export const Service = {
   define: <A, AE>(name: string, shape: { readonly emits: Codec<A, AE> }): Service<A, AE> => {
     const emit = (item: A) =>
-      Effect.flatMap(Schema.encodeUnknownEffect(shape.emits)(item), (encoded) =>
-        asked((run) => run.emit(encoded)),
-      )
+      Effect.flatMap(encode(shape.emits, item), (encoded) => asked((run) => run.emit(encoded)))
     return {
       kind: "service",
       name,
