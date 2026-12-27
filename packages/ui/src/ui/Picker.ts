@@ -104,7 +104,8 @@ export const Picker = Html.component({
       custom && typed !== "" && !items.some((item) => item.value === typed)
         ? [{ value: typed, label: typed, note: "use as typed" }]
         : []
-    const listed = [...extra, ...shown]
+    // A value listed twice (one repository under two roots) is one row: rows are keyed by it.
+    const listed = [...new Map([...extra, ...shown].map((item) => [item.value, item])).values()]
     const current = items.find((item) => item.value === value)
     return Combobox(h, {
       props: {

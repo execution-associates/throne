@@ -286,6 +286,10 @@
   background-color: var(--pick);
   color: var(--pick-ink);
 }
+.seg-on kbd {
+  border-color: color-mix(in srgb, currentColor 35%, transparent);
+  color: inherit;
+}
 .seg-on .badge {
   background-color: color-mix(in srgb, currentColor 16%, transparent);
   color: inherit;
