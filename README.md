@@ -130,28 +130,64 @@ https://github.com/user-attachments/assets/10d69605-0164-46ba-8205-3feec87b45c9
 
 ## Install
 
+On Linux, deploy it as a service. The deploy sets up its Postgres too:
+
+```sh
+git clone https://github.com/execution-associates/throne && cd throne
+cp deploy.env.example deploy.env   # works as it is
+bun run deploy:release             # then open http://127.0.0.1:8290
+```
+
+It is an [Alchemy](https://alchemy.run) program that installs this version's
+published release, makes a Postgres in Docker (or in isb, where the machine has
+it), and runs throne under systemd. Running it again changes only what differs.
+To update, `git pull` and run it again.
+
+- **What it needs:** [Bun](https://bun.sh), git, rsync, systemd, Docker that
+  your user can run, `sudo` without a password, and an ssh server, since it
+  reaches even its own machine over ssh. Make it a key once:
+
+  ```sh
+  mkdir -p ~/.ssh && chmod 700 ~/.ssh
+  ssh-keygen -t ed25519 -N '' -f ~/.ssh/alchemy_localhost
+  echo "from=\"127.0.0.1,::1\" $(cat ~/.ssh/alchemy_localhost.pub)" >> ~/.ssh/authorized_keys
+  chmod 600 ~/.ssh/authorized_keys
+  ssh -i ~/.ssh/alchemy_localhost 127.0.0.1 true   # answer yes, once
+  ```
+
+- **Your own Postgres** (16 or later): put its URL in
+  `THRONE_ENV_THRONE_DATABASE_URL` in `deploy.env`, and its password in
+  `~/.pgpass` (mode 600) rather than in the URL. The deploy then makes none.
+- **Backups are yours either way.** The Docker database's data is in the volume
+  `throne-db`: `docker exec throne-db pg_dump -U throne throne > throne.sql`.
+- **A hostname of your own**, behind Cloudflare Access, is optional: see
+  [Deploying](docs/development.md#deploying).
+
+### Only the program
+
+On a Mac, or to run throne yourself on a Postgres you have:
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/execution-associates/throne/main/install.sh | sh
 export THRONE_DATABASE_URL=postgresql://throne@127.0.0.1:5432/throne   # your Postgres
 throne                        # then open http://127.0.0.1:8290
 ```
 
-Throne keeps its state in a Postgres server (16 or later) that you give it in
-`THRONE_DATABASE_URL`; put the password in `~/.pgpass` (mode 600) rather than in
-the URL. It makes its own tables on first start.
+Throne makes its own tables there on first start.
 
-It installs the newest release for Linux (x64, arm64) or macOS (Apple
+This installs the newest release for Linux (x64, arm64) or macOS (Apple
 silicon): `throne`, one program, and the Claude Code mod in
 `~/.local/share/throne`, with `throne`, `throne-ask` and `throne-ask-wait` linked
 into `~/.local/bin` (an agent's `throne ask` and `throne ask wait`, by the names
 agents know them by). `throne --version` says which release runs.
+
+### What throne needs beside it
 
 Throne needs [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`) on the
 same machine: it is what keeps every terminal alive and reports what each agent
 is doing. Agents are your own Claude Code, on your own login.
 
 Throne listens on loopback only, and that listener trusts whoever reaches it.
-To run it as a service, see [Deploying](docs/development.md#deploying).
 For streaming Claude Code replies, run `throne tap` beside it ([below](#streaming-chat-the-tap)).
 
 Oh My Pi agents started or resumed on the same machine stream directly into

@@ -31,7 +31,8 @@
     "plan": "bun infra/host.ts plan",
     "deploy": "bun infra/host.ts deploy",
     "deploy:yes": "bun infra/host.ts deploy --yes",
-    "deploy:script": "bun infra/deploy.ts"
+    "deploy:script": "bun infra/deploy.ts",
+    "deploy:release": "bun infra/deploy.ts --release"
   },
   "devDependencies": {
     "@types/bun": "latest",

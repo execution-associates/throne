@@ -1,0 +1,24 @@
+# herdr-core for throne's user, on a machine the deploy installed it on
+# (THRONE_HERDR_CORE=install). Without a unit hc starts its core on first use with
+# the calling shell's whole environment, and nothing brings it back after a reboot.
+[Unit]
+Description=herdr-core (hc): terminals for coding agents
+
+[Service]
+Type=exec
+WorkingDirectory=%h
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+UnsetEnvironment=SSH_CONNECTION SSH_CLIENT SSH_TTY
+# `hc update` and `hc server restart` leave a core of their own running: this one takes its place.
+ExecStartPre=-/usr/bin/systemctl --user stop hc-serve-*.service
+ExecStart=%h/.local/bin/herdr-core serve
+# Terminals run in hc's own holder processes, and outlive a restart of the core.
+KillMode=process
+OOMPolicy=continue
+Restart=always
+RestartSec=2
+StandardOutput=null
+StandardError=append:%h/.local/state/herdr-core/default/core.log
+
+[Install]
+WantedBy=default.target

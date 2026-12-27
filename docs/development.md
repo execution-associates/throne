@@ -1767,7 +1767,9 @@ stamp in the checkout's git directory names that tree), then deploys it with
 hotfix takes the next turn, and the kernel drops it when its holder dies). It installs nothing older than what is installed (`NOT
 INSTALLED`; `THRONE_DEPLOY_ALLOW_DOWNGRADE=1` does anyway). `bun run plan` shows
 what a deploy would change; `bun run deploy` applies the stack with whatever
-`dist/` holds.
+`dist/` holds. `bun run deploy:release` needs no isb: it puts the published
+binary of this checkout's version in `dist/` (`infra/src/published.ts`, checked
+against the release's `checksums.txt`) and deploys that.
 
 `infra/host.ts` (`bun run plan`, `deploy`, `deploy:yes`) runs Alchemy on the host, never in a sandbox, since it
 reaches the machine over ssh and does root's work with `sudo -n`. Nothing a
@@ -1779,7 +1781,8 @@ which stages every target the same way, each into a folder of its own), and an e
 deploys once it is committed. Its packages are installed there from
 `infra/bun.lock`, frozen and with no install scripts, by a pinned bun. The
 stack's state is there too, its secrets (the env file's content) encrypted with
-`ALCHEMY_STATE_PASSPHRASE`. Every run takes the host's deploy lock, plans too. Its exit status is Alchemy's; a plan with
+`ALCHEMY_STATE_PASSPHRASE` (without one, the first deploy makes it and keeps it
+in `state-passphrase` beside that folder). Every run takes the host's deploy lock, plans too. Its exit status is Alchemy's; a plan with
 changes waits for approval, and with no terminal Alchemy changes nothing and
 the task fails (status 3); `--yes`, `CI=true` or `THRONE_DEPLOY_YES=1` approves
 it up front. The stack holds:
@@ -1797,16 +1800,23 @@ it up front. The stack holds:
   environment, the tap for its own code, the gateway for its bundle or
   environment. A plan reads the machine as it is, so a file changed by hand
   shows as a change, and a deploy puts it back.
-- **The database**: throne's Postgres. With `THRONE_DB_NAME`, an isb database
-  on the host published on loopback (`Lasso.IsbDatabase`, the rest defaulting
-  to org `default`, project `throne`, database and user `throne`,
-  `127.0.0.1:5432`, each overridable as `THRONE_DB_…`): adopted when it exists,
-  refused without a change when its settings differ, created otherwise; its
-  password goes from isb into the user's `~/.pgpass` on the host, never
-  through the deploy. Without it, `THRONE_ENV_THRONE_DATABASE_URL` names a
-  Postgres anywhere, and no isb is needed. Its backups are the host's:
-  titan's nightly database dump covers isb databases.
-- **Cloudflare**: the `THRONE_DOMAIN` CNAME to your tunnel (`CLOUDFLARE_TUNNEL_ID`)
+- **The database**: throne's Postgres (`infra/src/database.ts`). A URL in
+  `THRONE_ENV_THRONE_DATABASE_URL` is a Postgres of yours, anywhere, and the
+  deploy makes none. Without one it makes `throne-db` on the host, published on
+  `127.0.0.1:5432`: an isb database (`Lasso.IsbDatabase`) where the host runs
+  isb, else a Docker container (`Throne.DockerDatabase`, its data in the volume
+  of the same name). `THRONE_DB_RUNTIME` says which; without it the host is
+  asked, a Docker database already there wins, and a Docker or isb that is
+  installed and does not answer stops the deploy, since throne's data may be in
+  it. The rest is overridable as `THRONE_DB_…` (`deploy.env.example` has the
+  defaults). One that exists is adopted, and refused without a change when its
+  settings differ. Its password goes into the user's `~/.pgpass` on the host,
+  never through the deploy. `THRONE_DB_NAME` names an isb database, as titan's
+  deploy does; beside a URL for another database the deploy stops. No deploy
+  drops a database. Backups are the host's: titan's nightly database dump
+  covers isb databases, and nothing covers a Docker one.
+- **Cloudflare**, when `THRONE_DOMAIN` is set (without it throne answers on
+  loopback only): the `THRONE_DOMAIN` CNAME to your tunnel (`CLOUDFLARE_TUNNEL_ID`)
   and the Access application in front of it, adopted when they exist
   (`THRONE_ACCESS_APP_ID`) and made otherwise, admitting `THRONE_ADMIN_EMAILS`. Only
   the app's identity is declared, plus its policy when `THRONE_ADMIN_EMAILS` is set;

@@ -1,0 +1,78 @@
+// What install.sh runs on the machine it installs throne on, as the user throne
+// runs as, from the checkout it made: what a deploy needs once (a key for ssh to
+// this machine, deploy.env), then the deploy (infra/deploy.ts --release). Every
+// step keeps what is there, so running it again updates throne.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fail, main, must, root } from "./src/checkout.ts"
+import { deployEnvFile, loadDeployEnv } from "./src/deploy-env.ts"
+import { firstDeployEnv } from "./src/first-deploy-env.ts"
+
+const home = process.env.HOME ?? fail("install: HOME is not set")
+
+/** Adds a line to a file only this user may read, unless it is there. */
+const ensureLine = (path: string, line: string): void => {
+  const text = existsSync(path) ? readFileSync(path, "utf8") : ""
+  if (text.split("\n").includes(line)) return
+  appendFileSync(path, `${text === "" || text.endsWith("\n") ? "" : "\n"}${line}\n`, {
+    mode: 0o600,
+  })
+}
+
+/** Alchemy reaches this machine over ssh too: a key only the machine itself may use. */
+const sshToSelf = async (): Promise<void> => {
+  const ssh = join(home, ".ssh")
+  mkdirSync(ssh, { recursive: true, mode: 0o700 })
+  const key = join(ssh, "alchemy_localhost")
+  if (!existsSync(key))
+    await must(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "throne deploys", "-f", key])
+  const publicKey = readFileSync(`${key}.pub`, "utf8").trim()
+  ensureLine(join(ssh, "authorized_keys"), `from="127.0.0.1,::1" ${publicKey}`)
+  // Read from the machine's own file, so there is nothing to confirm.
+  const [type, value] = readFileSync("/etc/ssh/ssh_host_ed25519_key.pub", "utf8").split(" ")
+  ensureLine(join(ssh, "known_hosts"), `127.0.0.1 ${type} ${value?.trim()}`)
+}
+
+const deployEnv = (): void => {
+  const file = deployEnvFile()
+  const url = process.env.THRONE_DATABASE_URL || undefined
+  if (existsSync(file)) {
+    if (url !== undefined)
+      console.error(`install: ${file} is there already, so the database it says is used`)
+    return
+  }
+  const to = join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "throne/deploy.env")
+  mkdirSync(dirname(to), { recursive: true })
+  const example = readFileSync(join(root, "deploy.env.example"), "utf8")
+  const hasHc = Bun.which("hc") !== null || existsSync(join(home, ".local/bin/herdr-core"))
+  writeFileSync(to, firstDeployEnv(example, { url, herdrCore: !hasHc }), { mode: 0o600 })
+  console.error(`install: this machine's settings are in ${to}`)
+}
+
+const answers = async (url: string): Promise<boolean> => {
+  for (let tries = 0; tries < 60; tries++) {
+    const ok = await fetch(`${url}/healthz`).then(
+      (response) => response.ok,
+      () => false,
+    )
+    if (ok) return true
+    await Bun.sleep(500)
+  }
+  return false
+}
+
+main(async () => {
+  await sshToSelf()
+  deployEnv()
+  await must([process.execPath, "infra/deploy.ts", "--release"])
+  loadDeployEnv()
+  const url = `http://127.0.0.1:${process.env.THRONE_ENV_THRONE_PORT || "8290"}`
+  if (!(await answers(url)))
+    return fail(`install: throne does not answer on ${url}: journalctl -u throne says why`)
+  console.log(`
+throne runs on ${url}, on this machine only. From another one:
+  ssh -L 8290:${url.slice("http://".length)} ${process.env.USER ?? "you"}@this-machine   # then open http://127.0.0.1:8290
+Its agents are your own Claude Code, installed and signed in as ${process.env.USER ?? "this user"}:
+  curl -fsSL https://claude.ai/install.sh | bash && claude
+Run the same installer again to update throne.`)
+})
