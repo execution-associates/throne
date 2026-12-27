@@ -102,11 +102,15 @@ export async function run(s: System) {
     await page.waitForSelector("::-p-aria(Orchard, connected: details for orchard)", {
       timeout: 30_000,
     })
-    const { servers } = await s.tool<{
-      servers: Array<{ id: string; auth: string; status: string; toolCount: number }>
-    }>("list_gateway_servers", {})
-    const saved = servers.find((one) => one.id === "orchard")
-    assert.deepEqual([saved?.auth, saved?.status, saved?.toolCount], ["oauth", "connected", 1])
+    // A second sync can still be running: wait for the server's settled state.
+    const saved = await s.until(async () => {
+      const { servers } = await s.tool<{
+        servers: Array<{ id: string; auth: string; status: string; toolCount: number }>
+      }>("list_gateway_servers", {})
+      const one = servers.find((server) => server.id === "orchard")
+      return one?.status === "connected" && one
+    }, "orchard connected")
+    assert.deepEqual([saved.auth, saved.toolCount], ["oauth", 1])
   } finally {
     await fake.stop()
   }
