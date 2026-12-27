@@ -1,5 +1,5 @@
 // A count or a short label beside something: the rail's badge, everywhere.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { cx } from "./cx.ts"
 
 export type BadgeTone = "neutral" | "accent" | "outline"

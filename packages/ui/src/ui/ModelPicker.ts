@@ -1,7 +1,7 @@
 // One searchable dialog for agent models and profile slots. Only omp reads a
 // machine-specific catalog. Claude Code uses the same pool as Settings › Models.
-import { Command, Component, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand } from "@effect/ui/html"
+import { Command, Component, UiSchema } from "effect/ui"
+import { Html, HtmlCommand } from "effect/ui/html"
 import { Provider } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import * as client from "../client.ts"

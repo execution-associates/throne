@@ -1,5 +1,5 @@
-import { Command, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { type KindDef, notifyKinds } from "../domain/notify.ts"
 import type { Kinds } from "@throne/protocol"

@@ -1,5 +1,5 @@
 // The segmented control: a 28px track, the selected item a card on it (surfaces.css).
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "../icons.ts"
 import { Badge } from "./Badge.ts"
 import { cx } from "./cx.ts"

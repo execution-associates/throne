@@ -5,8 +5,8 @@
 // agent on it in its place's repo; Escape closes it.
 import { Icon } from "../icons.ts"
 import { keyLabel, mac } from "../domain/shortcuts.ts"
-import { Command, UiSchema, type View } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Command, UiSchema, type View } from "effect/ui"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import { leadYou, PlanSnapshot, Project } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { Modal } from "../ui/Modal.ts"

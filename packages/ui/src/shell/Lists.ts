@@ -1,6 +1,6 @@
 import { panelClass } from "../ui/Panel.ts"
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { runningAgents, shells } from "../domain/fleet.ts"
 import { doneItems } from "../domain/done.ts"
 import { AppMessage } from "../messages.ts"

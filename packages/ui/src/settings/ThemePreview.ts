@@ -6,7 +6,7 @@
 // screens keeps them inert and turns a click into a pick: the colour under the
 // pointer, found among the theme's roles, opens in the editor.
 import { Icon } from "../icons.ts"
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { DiffTable } from "../agent/Chat.ts"
 import { claudeSampleColours, legibleMuted, themeVars, type ThemeDef } from "../domain/themes.ts"
 import { AppMessage } from "../messages.ts"

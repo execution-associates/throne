@@ -1,8 +1,8 @@
 // The parts of a bot's Setup that live in its folder and its Access app:
 // people, MCP servers, skills and environment. Each reads its own endpoint,
 // and says "not available yet" while the server answers 404.
-import { Command, Component, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Component, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { agoLong } from "../domain/time.ts"
 import { botRoute, href } from "../routes.ts"

@@ -1,7 +1,7 @@
 // Settings › Appearance › Chat text and Terminal text.
 // Each change is kept with the appearance on the server, at once; Reset goes
 // back to the defaults (domain/text.ts), set heavier than the faces' regular.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { chatSpec, chatTextOf, fontLabels, terminalSpec, terminalTextOf } from "../domain/text.ts"
 import { AppMessage } from "../messages.ts"
 import { activeTheme, type AppModel } from "../model.ts"

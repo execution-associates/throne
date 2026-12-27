@@ -1,5 +1,5 @@
-import { Command, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Machine } from "@throne/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { addMachine, loadMachines, removeMachine } from "../client.ts"

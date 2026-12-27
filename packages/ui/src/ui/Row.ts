@@ -9,8 +9,8 @@
 // not at the rail's edge, so a nested row lights only its own content; any
 // rail row's tint starts at its mark, past the gutter that lines up with the
 // section's caret.
-import type { Renderer, View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { Renderer, View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { cx } from "./cx.ts"
 
 export interface RowOptions<M> {

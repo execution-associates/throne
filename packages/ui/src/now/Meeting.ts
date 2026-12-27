@@ -1,7 +1,7 @@
 // The next meeting on Now: a line in its bar (a phone's app bar, the desktop's
 // sentence row) saying when and what, which opens its details: the link to
 // join it, where, and what the invitation says.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import type { Meeting } from "@throne/protocol"
 import {
   isSoon,

@@ -1,5 +1,5 @@
-import { Command, Subscription, UiSchema, type View } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Subscription, UiSchema, type View } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { Button } from "../ui/Button.ts"

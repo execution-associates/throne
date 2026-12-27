@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import type { HostStats, UsageLimit, UsageProvider } from "../domain/world.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"

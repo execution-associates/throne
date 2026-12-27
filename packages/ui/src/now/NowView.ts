@@ -1,6 +1,6 @@
-import { Mount, type View } from "@effect/ui"
+import { Mount, type View } from "effect/ui"
 import { keyLabel } from "../domain/shortcuts.ts"
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import type { Terminal } from "@throne/protocol"
 import {
   attention,

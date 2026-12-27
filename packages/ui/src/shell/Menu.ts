@@ -10,9 +10,9 @@
 // A page that changes its height (a menu's "Log a past day…") is a new
 // opening, placed again. A page can be a calendar's days instead of rows
 // (`MenuGrid`), walked with the arrow keys.
-import { Mount } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
-import { Menu, Positioning } from "@effect/ui-kit"
+import { Mount } from "effect/ui"
+import type { Html } from "effect/ui/html"
+import { Menu, Positioning } from "effect/ui/kit"
 import { Effect, Schema, Stream } from "effect"
 import { Icon, type IconName } from "../icons.ts"
 import { Glass } from "../ui/Glass.ts"

@@ -2,8 +2,8 @@
 // padding), hairlines between rows, one line per cell (a long value
 // truncates with its text in a title; a `wrap` column is prose), numbers
 // at the right.
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { cx } from "./cx.ts"
 
 export interface Column {

@@ -2,8 +2,8 @@
 // 12px inset, a head line (mark, kind, who and where, the wait), the
 // question, its detail, and a row of choices 8px apart. The focused card has
 // an accent border.
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Tag } from "./Badge.ts"
 import { buttonClass } from "./Button.ts"
 import { cx } from "./cx.ts"

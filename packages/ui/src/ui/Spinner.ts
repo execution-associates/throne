@@ -1,6 +1,6 @@
 // The small ring that turns while something is read or sent, in the text's
 // own colour; it holds still under reduced motion.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { cx } from "./cx.ts"
 
 export const Spinner = <M>(h: Html.H<M>, size: "sm" | "md" = "sm") =>

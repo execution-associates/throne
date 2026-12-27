@@ -4,8 +4,8 @@
 // (the App sends it); there is no Save. The task drawn is the snapshot's, so a
 // bot's change shows here the moment the Plan's revision moves.
 import { Icon } from "../icons.ts"
-import { Command, UiSchema, type View } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, UiSchema, type View } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { leadYou, PlanSnapshot, type TaskView } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { areaRoute, href, projectRoute } from "../routes.ts"

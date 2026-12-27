@@ -8,8 +8,8 @@
 // a path (~ is the home folder there) to go to a folder or open a file. A
 // folder's right click shows that folder in the tree; a file's opens or
 // downloads it.
-import { Command, Component, Subscription, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand } from "@effect/ui/html"
+import { Command, Component, Subscription, UiSchema } from "effect/ui"
+import { Html, HtmlCommand } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { Icon } from "../icons.ts"

@@ -1,5 +1,5 @@
 import { StoredPage } from "./docs/client.ts"
-import { UiSchema } from "@effect/ui"
+import { UiSchema } from "effect/ui"
 import {
   Bot,
   Changes,

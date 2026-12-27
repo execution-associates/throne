@@ -3,8 +3,8 @@
 // be acted on, the digits act on the row as Now's cards do, `a` cancels every
 // stale todo at once, and Mark reviewed says it was read through.
 import { Icon } from "../icons.ts"
-import { Command, Router, UiSchema, type View } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Command, Router, UiSchema, type View } from "effect/ui"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import { PlanSnapshot, Review, type RhythmView, type TaskView } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { AppRoute, href, planRoute, projectRoute } from "../routes.ts"
@@ -603,7 +603,7 @@ const TaskList = (
               const key = `${section}:${task.id}`
               return h.li
                 .key(task.id)
-                .on("mouseleave", ReviewMessage.LeftRow({ key }))
+                .on("pointerleave", ReviewMessage.LeftRow({ key }))
                 .children(
                   h.div
                     .class(
@@ -761,7 +761,7 @@ const Updates = (ctx: Ctx) => {
               const project = plan.projects.find((one) => one.id === update.projectId)
               return h.li
                 .key(update.id)
-                .on("mouseleave", ReviewMessage.LeftRow({ key }))
+                .on("pointerleave", ReviewMessage.LeftRow({ key }))
                 .children(
                   h.a
                     .class(
@@ -807,7 +807,7 @@ const NextWeek = (ctx: Ctx) => {
               const key = `nextWeek:${one.kind}:${one.id}:${one.day}`
               return h.li
                 .key(key)
-                .on("mouseleave", ReviewMessage.LeftRow({ key }))
+                .on("pointerleave", ReviewMessage.LeftRow({ key }))
                 .children(
                   h.div
                     .class(

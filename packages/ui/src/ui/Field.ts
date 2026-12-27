@@ -1,5 +1,5 @@
 // Inputs, selects and text areas: 28px (an area grows), 2px radius, one border.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { Icon } from "../icons.ts"
 import { cx } from "./cx.ts"
 

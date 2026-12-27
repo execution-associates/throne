@@ -1,5 +1,5 @@
 import { Icon } from "../icons.ts"
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { claudeColourKeys, claudeColourRoles, throneThemeFonts } from "@throne/protocol"
 import {
   ansiPairs,

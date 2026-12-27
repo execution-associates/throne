@@ -3,9 +3,9 @@
 // Android's back each ask to close, focus moves in on open and back to where
 // it was on close, and Tab stays inside. The caller owns whether it is open,
 // and gets one message for every way of asking to close.
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
-import { Dialog } from "@effect/ui-kit"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
+import { Dialog } from "effect/ui/kit"
 import { cx } from "./cx.ts"
 import { Glass } from "./Glass.ts"
 
@@ -53,7 +53,7 @@ export const Modal = <Msg>(h: Html.H<Msg>, options: ModalOptions<Msg>) =>
     // A box of no layout of its own, so a closed modal leaves nothing behind.
     view: (dialog) =>
       h.div.class("modal contents").children(
-        dialog.portal(h.dialog)?.children(
+        dialog.portal(h.div)?.children(
           dialog.backdrop(h.div.class("modal-backdrop fixed inset-0 bg-surface-deep/70")),
           dialog
             .viewport(

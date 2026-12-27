@@ -4,9 +4,9 @@
 // the popup owns the keys, the highlight, focus and closing on a press
 // outside. With `custom`, what is typed can be taken as it is, such as a
 // branch the list does not hold (origin/release-2).
-import { Mount, UiSchema, type View } from "@effect/ui"
-import { Html } from "@effect/ui/html"
-import { Combobox } from "@effect/ui-kit"
+import { Mount, UiSchema, type View } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Combobox } from "effect/ui/kit"
 import { Effect, Schema, Stream } from "effect"
 import { Icon } from "../icons.ts"
 import { fieldClass } from "./Field.ts"

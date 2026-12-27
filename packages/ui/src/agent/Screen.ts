@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import type { Terminal } from "@throne/protocol"
 import { xtermTheme } from "../domain/themes.ts"
 import type { AppMessage } from "../messages.ts"

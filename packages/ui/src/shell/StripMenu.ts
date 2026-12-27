@@ -1,8 +1,8 @@
 // The folded rail's menus: one icon for related things, whose menu of them
 // opens under the pointer (or on a press or Enter). Which one
 // is open is the App's one `tip` field, so a menu and a tooltip never both show.
-import type { Html } from "@effect/ui/html"
-import { Menu } from "@effect/ui-kit"
+import type { Html } from "effect/ui/html"
+import { Menu } from "effect/ui/kit"
 import { Icon, type IconName } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"

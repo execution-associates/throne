@@ -4,8 +4,8 @@
 // move one hand along the ladder: j/k, → peeks, Enter opens, ← and Esc step
 // back up, v the board, b only what is blocked, [ and ] the status.
 import { keyLabel, withKey } from "../domain/shortcuts.ts"
-import { Command, Component, Subscription, UiSchema, type View } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Command, Component, Subscription, UiSchema, type View } from "effect/ui"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import {
   type AreaView,
   leadYou,
@@ -19,7 +19,7 @@ import {
   type TaskView,
 } from "@throne/protocol"
 import { Effect, Schema, Stream } from "effect"
-import { Router } from "@effect/ui"
+import { Router } from "effect/ui"
 import { Availability } from "../domain/world.ts"
 import { Icon } from "../icons.ts"
 import {

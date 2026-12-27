@@ -2,7 +2,7 @@
 // turns' worth of skeleton (a prompt on its accent rule, an answer's lines) and
 // one status line where the newest turn will land. Shared by a chat that has
 // no terminal yet and one whose composer already works.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { cx } from "../ui/cx.ts"
 import { Spinner } from "../ui/Spinner.ts"
 

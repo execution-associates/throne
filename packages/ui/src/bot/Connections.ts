@@ -6,8 +6,8 @@
 // type and the wrench. Which servers are channels is the bot's launch (its
 // `channels`), a draft of the settings page until saved; a server whose
 // source declares claude/channel but is not launched as one says so.
-import { Command, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { Icon } from "../icons.ts"
 import { Button } from "../ui/Button.ts"

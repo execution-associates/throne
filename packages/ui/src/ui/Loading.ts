@@ -5,8 +5,8 @@
 // app.css), so an answer that comes at once never flashes it. An empty state
 // is drawn only once the read has answered; a failure keeps its own line and
 // Retry (`Failed`). A button waiting on its answer is `Button({ pending })`.
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Button } from "./Button.ts"
 import { cx } from "./cx.ts"
 import { Spinner } from "./Spinner.ts"

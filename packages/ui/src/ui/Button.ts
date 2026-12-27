@@ -1,7 +1,7 @@
 // Every button: one height (28px), one border family, a badge slot. Callers
 // chain what they need after it: .on("click", …), .disabled(…), .attr(…).
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "../icons.ts"
 import { Badge, type BadgeTone } from "./Badge.ts"
 import { cx } from "./cx.ts"

@@ -3,7 +3,7 @@
 // of its pane while that shows. Any other raises a toast at the corner of the
 // screen, whose Open shows the ask in the Inbox's carousel, on that agent's
 // asks alone when an agent asked it.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { type Ask, askerOf } from "../domain/chat.ts"
 import { askPage, paneShown } from "../agent/Pane.ts"
 import { agentById } from "../domain/fleet.ts"

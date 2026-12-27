@@ -1,5 +1,5 @@
-import { Html } from "@effect/ui/html"
-import type { View } from "@effect/ui"
+import { Html } from "effect/ui/html"
+import type { View } from "effect/ui"
 import type { Bot, Terminal } from "@throne/protocol"
 import { askerOf, optionLink, type Ask } from "../domain/chat.ts"
 import type { PermissionAsked } from "../domain/fleet.ts"

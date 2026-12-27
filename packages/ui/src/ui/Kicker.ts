@@ -2,7 +2,7 @@
 // Bots and Agents) and names a group: the label face, 11px, tracked, muted,
 // so the rows under it carry the weight. A count sits beside it in the same
 // face.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 
 export const kickerClass = "font-label text-11 font-bold uppercase tracking-label text-muted"
 

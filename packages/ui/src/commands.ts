@@ -1,7 +1,7 @@
 // The app's requests, each a Command whose answer is a message. Reads put
 // what the server holds into the world; changes answer with a line for the
 // notice. Every one goes through client.ts.
-import { Command, Component } from "@effect/ui"
+import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { inClaude } from "./embed/marker.ts"

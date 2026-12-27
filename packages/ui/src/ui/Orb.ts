@@ -6,8 +6,8 @@
 // light one, read each frame from the root's color-scheme (shell/chrome.ts
 // sets it), so an appearance change repaints it. It parks while off screen
 // or in a hidden tab, and holds one still frame under reduced motion.
-import { Mount } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import { Mount } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Effect, Stream } from "effect"
 import { MODE_FRAMES, paintFrame, resolvePreset } from "thinking-orbs/engine"
 import { cx } from "./cx.ts"

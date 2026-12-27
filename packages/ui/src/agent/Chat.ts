@@ -1,5 +1,5 @@
-import { Mount } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Mount } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { isOmpAgent, type Terminal } from "@throne/protocol"
 import { Effect, Queue, Schema, Stream as EffectStream } from "effect"
 import {

@@ -483,9 +483,9 @@ granted to each caller.
 - `packages/chat`: chat's protocol, server library, admin CLI and
   end-to-end suite. Owner-side operations are one table of actions with a
   schema each (`server/src/actions.ts`).
-- `packages/ui`: the web UI on [Effect UI](https://github.com/Effect-TS/ui),
-  with xterm.js mounted for terminals. Effect UI is installed from a pinned
-  snapshot commit; its guide is `node_modules/@effect/ui/AGENTS.md`.
+- `packages/ui`: the web UI on Effect UI (`effect/ui` and its kit, `effect/ui/kit`),
+  with xterm.js mounted for terminals. Effect UI is part of the `effect`
+  package, and may change in its minor releases.
   `@xterm/xterm` and `@xterm/addon-image` are pinned to exact betas because
   `src/terminal/kittyPlacements.ts` and `kittyPlaceholders.ts` reach into
   their private internals (each turns itself off with a console warning when

@@ -8,8 +8,8 @@
 // <video> given the address itself holds its download open while it is paused:
 // one of the few connections a browser gives a server, and the next tab waits
 // on it before it counts as loaded.
-import { Mount } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import { Mount } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Effect, Stream } from "effect"
 
 const still = "(prefers-reduced-motion: reduce), (max-width: 859.98px)"

@@ -1,5 +1,5 @@
-import { Component, UiSchema } from "@effect/ui"
-import { Html, HtmlCommand } from "@effect/ui/html"
+import { Component, UiSchema } from "effect/ui"
+import { Html, HtmlCommand } from "effect/ui/html"
 import { Icon } from "../icons.ts"
 import { Schema } from "effect"
 import { Mark, type MarkKind } from "../ui.ts"

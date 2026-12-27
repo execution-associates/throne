@@ -3,7 +3,7 @@
 // throne is on the home screen, and past the ends of an overscroll) and the
 // `theme-color` a browser tints its bar with. The theme's colours are set on
 // `.app`, which the root cannot read, so this mirrors them up.
-import { Mount } from "@effect/ui"
+import { Mount } from "effect/ui"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../client.ts"
 import { inClaude } from "../embed/marker.ts"

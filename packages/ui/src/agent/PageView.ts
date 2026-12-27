@@ -23,8 +23,8 @@
 // once they block it, it never loads: so a frame that hasn't loaded after a
 // moment says why under the strip, and loads again when the permission comes.
 
-import { Mount } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import { Mount } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Effect, Schema, Stream, Queue } from "effect"
 import { PageStill, pictureOf } from "../docs/PagePicture.ts"
 import { inClaude } from "../embed/marker.ts"

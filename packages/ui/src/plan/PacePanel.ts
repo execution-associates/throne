@@ -2,8 +2,8 @@
 // as a line over done as bars, the weeks ahead at this pace drawn hollow;
 // beside it the numbers the projection rests on. Then its written updates.
 // Drawn for any message type, so the project page and the review share it.
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import type { ProjectUpdate, ProjectView } from "@throne/protocol"
 import { addDays, dayOf, daysBetween, longDate, shortDate } from "./days.ts"
 import { againstTarget, byWords, ifGrowsWords, markWords, sparkline, trendWord } from "./lens.ts"

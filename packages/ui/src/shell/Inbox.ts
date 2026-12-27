@@ -9,8 +9,8 @@
 // brings the next one into its place. The ui-kit's Dialog closes it on
 // Escape, a press outside it or the close button.
 import { ariaKeys, keyLabel, withKey } from "../domain/shortcuts.ts"
-import { Mount } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import { Mount } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import EmblaCarousel from "embla-carousel"
 import { WheelGesturesPlugin } from "embla-carousel-wheel-gestures"
 import { Effect, Queue, Schema, Stream } from "effect"

@@ -1,4 +1,4 @@
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { keyLabel } from "../domain/shortcuts.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"

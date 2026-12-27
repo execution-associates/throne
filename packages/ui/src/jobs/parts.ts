@@ -1,7 +1,7 @@
 // What every Jobs page draws the same way: a run's mark and state, a run's
 // row, the page's frame.
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { ago } from "../domain/time.ts"
 import { href, jobRoute, runRoute } from "../routes.ts"
 import { Mark } from "../ui.ts"

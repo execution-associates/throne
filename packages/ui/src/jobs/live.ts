@@ -1,6 +1,6 @@
 // The rail's view of Jobs: the runs going or waiting, and how many failed in
 // the last day. Read every few seconds while the page is in view (App.ts).
-import { Command, Component } from "@effect/ui"
+import { Command, Component } from "effect/ui"
 import { Effect } from "effect"
 import { AppMessage } from "../messages.ts"
 import { listRuns } from "./client.ts"

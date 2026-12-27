@@ -1,7 +1,7 @@
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
-import { Menu, MenuEvents } from "@effect/ui-kit"
+import { Menu, MenuEvents } from "effect/ui/kit"
 import { Effect } from "effect"
 import { afterEach, vi } from "vitest"
 import {

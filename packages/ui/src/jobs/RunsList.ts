@@ -3,8 +3,8 @@
 // opening in place to its steps and the tail of its log, and a few at once
 // retried or cancelled. Every job's on the Jobs page; one job's on its own.
 import { Icon } from "../icons.ts"
-import { Command, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { clock, when } from "../domain/time.ts"
 import { href, runRoute } from "../routes.ts"

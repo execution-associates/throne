@@ -1,5 +1,5 @@
-import { Command, Mount, Router, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Mount, Router, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { ago } from "../domain/time.ts"
 import { Icon } from "../icons.ts"

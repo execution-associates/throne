@@ -4,7 +4,7 @@
 // glass into it while liquid glass is on (Appearance), and the surface keeps
 // its own plate otherwise. `panel` frosts deep, for text over a page of text;
 // `chip` is for something small.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import type { GlassKind } from "../glass/layer.ts"
 
 export const Glass = <M>(h: Html.H<M>, kind: GlassKind = "panel") =>

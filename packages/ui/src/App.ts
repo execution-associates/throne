@@ -8,13 +8,13 @@ import {
   withShortcut,
   type ShortcutId,
 } from "./domain/shortcuts.ts"
-import { Command, Component, Mount, Router, Subscription } from "@effect/ui"
+import { Command, Component, Mount, Router, Subscription } from "effect/ui"
 import { addFiles, AnswerPastes, dropFile, resolveFiles } from "./now/answerFiles.ts"
 import { ChatFont, chatSpec, chatVars, ownFace, TerminalFont, terminalSpec } from "./domain/text.ts"
 import { PaintChrome, screenId } from "./shell/chrome.ts"
 import { pageMotion } from "./shell/navigation.ts"
-import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html"
-import type { View } from "@effect/ui"
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
+import type { View } from "effect/ui"
 import {
   askGroupId,
   groupArrived,

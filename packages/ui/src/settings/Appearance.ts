@@ -1,5 +1,5 @@
 import { inClaude } from "../embed/marker.ts"
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { keyLabel } from "../domain/shortcuts.ts"
 import { ShortcutsRow } from "./ShortcutsRow.ts"
 import { themeJsonSchema } from "@throne/protocol"
