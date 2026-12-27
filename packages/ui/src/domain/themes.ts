@@ -135,15 +135,13 @@ const throneFonts = {
   display: '"Space Grotesk", system-ui, sans-serif',
 }
 
-/** The backdrops with a loop beside their picture: `<file>.mp4`. */
-const moving = new Set(["execution-associates/01-golden-hour", "ocai/06-laguna-cliffs"])
-
+/** A picture (`<file>.webp`) with its loop beside it (`<file>.mp4`). */
 const wallpaper = (theme: string, file: string, label: string): Wallpaper => ({
   id: file,
   label,
   // Served by throne from the UI's own files, so the path is absolute: a page at /agent/x must not resolve it there.
   image: `/wallpapers/${theme}/${file}.webp`,
-  ...(moving.has(`${theme}/${file}`) ? { video: `/wallpapers/${theme}/${file}.mp4` } : {}),
+  video: `/wallpapers/${theme}/${file}.mp4`,
   thumb: thumbs[`${theme}-${file}`] ?? `/wallpapers/${theme}/${file}.webp`,
 })
 
@@ -207,10 +205,7 @@ export const executionAssociates: ThemeDef = {
   texture: "subtle",
   backdrop: FIELD,
   dim: 0.7,
-  wallpapers: [
-    wallpaper("execution-associates", "01-golden-hour", "Golden Hour"),
-    wallpaper("execution-associates", "02-night", "Night"),
-  ],
+  wallpapers: [wallpaper("execution-associates", "01-golden-hour", "Golden Hour")],
   builtIn: true,
 }
 
@@ -278,15 +273,7 @@ export const orangeCountyAi: ThemeDef = {
   texture: "subtle",
   backdrop: FIELD,
   dim: 0.7,
-  wallpapers: [
-    wallpaper("ocai", "06-laguna-cliffs", "Laguna Cliffs"),
-    wallpaper("ocai", "01-pier", "Pier"),
-    wallpaper("ocai", "02-lifeguard-tower", "Lifeguard Tower"),
-    wallpaper("ocai", "07-pier-sunset", "Pier Sunset"),
-    wallpaper("ocai", "03-workshop", "Workshop"),
-    wallpaper("ocai", "04-community", "Community"),
-    wallpaper("ocai", "05-seal", "Seal"),
-  ],
+  wallpapers: [wallpaper("ocai", "06-laguna-cliffs", "Laguna Cliffs")],
   builtIn: true,
 }
 

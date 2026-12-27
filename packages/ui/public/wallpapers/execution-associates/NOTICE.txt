@@ -10,7 +10,6 @@ Owner  : Execution Associates; vendored at the owner's request as the
 FILE MAPPING (original -> vendored output)
 --------------------------------------------------
 01-golden-hour "Golden Hour"   <- day-full.webp (2352x1008) -> 1600x1000
-02-night       "Night"         <- night.webp    (2352x1008) -> 1600x1000
 
 TRANSFORMATIONS APPLIED
   The same 16:10 crop on the sun side as throne's scripts/ea-wallpapers.sh
