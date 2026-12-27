@@ -215,7 +215,9 @@ export async function run(s: System) {
     const tabs = document.querySelector(".jobs-tabs")
     if (tabs === null || tabs.querySelectorAll("a").length !== 6) return false
     const box = tabs.getBoundingClientRect()
-    return tabs.scrollWidth <= tabs.clientWidth && Math.abs(box.left - (innerWidth - box.right)) <= 1
+    return (
+      tabs.scrollWidth <= tabs.clientWidth && Math.abs(box.left - (innerWidth - box.right)) <= 1
+    )
   })
   await page.setViewport(viewport)
   await page.emulateMediaFeatures([])
