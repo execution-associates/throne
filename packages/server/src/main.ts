@@ -191,7 +191,7 @@ import { readUiState, sharedPage, type PaneKeptPage } from "./api-settings.ts"
 import { EventDelivery } from "./event-delivery.ts"
 import { HumanInput } from "./human-input.ts"
 import { PageEvents, pageEventProvider } from "./page-events.ts"
-import { pageTokens } from "./page-assets.ts"
+import { pageFilesPath, pageTokens } from "./page-assets.ts"
 import { pageAddress, pageOwnerAt, botOfTerminal } from "./page-owner.ts"
 import { pageActions, pageEventsConfig, pageRoute, servePage } from "./pages.ts"
 import { PagePictures } from "./page-pictures.ts"
@@ -2593,6 +2593,21 @@ function routesFor(role: Role) {
       pageRoute(
         request,
         { store, call, messages: pageMessages, sink: pageEvents, state: pageState },
+        caller?.email || "owner",
+      ),
+    ),
+    // Its frame's files, by their token. Through Access the token alone opens what the page loads,
+    // never the document, which carries what the person saved in it.
+    route(`${pageFilesPath}*`, ({ request, caller }) =>
+      pageRoute(
+        request,
+        {
+          store,
+          call,
+          messages: pageMessages,
+          state: pageState,
+          anonymous: !local && !caller,
+        },
         caller?.email || "owner",
       ),
     ),

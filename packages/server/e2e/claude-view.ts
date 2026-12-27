@@ -447,7 +447,7 @@ new Image().src = "http://127.0.0.1:${outside.port}/pixel"</script>`,
       assert.equal(await follow(raw), 403)
       assert.equal(await follow(new URL(link).pathname), 200)
       const inside = await s.until(
-        async () => elsewhere.frames().find((one) => one.url().includes("/api/pages/")),
+        async () => elsewhere.frames().find((one) => one.url().includes("/page-files/")),
         "the page in throne",
       )
       await inside.waitForFunction(() => document.body?.innerText.includes("High tide"))
