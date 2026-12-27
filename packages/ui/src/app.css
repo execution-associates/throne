@@ -1844,11 +1844,19 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
 .compose-field:placeholder-shown ~ .compose-send:disabled {
   display: none;
 }
+/* With no Send beside it, the hint ends as far from the box's edge as attach's plus begins. */
+.compose-field:placeholder-shown:has(~ .compose-send:disabled) {
+  margin-inline-end: 0.5rem;
+}
 /* A hint too long for the row ends in an ellipsis. */
 .compose-field:placeholder-shown {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Browsers draw no ellipsis in a focused field: there the hint fades out at its edge. */
+.compose-field:placeholder-shown:focus {
+  mask-image: linear-gradient(to left, transparent, #000 1.25rem);
 }
 
 /* A new ask's toast: a column at the corner, wide enough for two lines of a question. */
