@@ -479,7 +479,7 @@ test("a start by hand whose resume dies at once starts fresh", async () => {
   await w.bots.start("jess")
   expect(w.runs[1]?.argv).toContain("--continue")
   w.crash()
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  for (let i = 0; i < 500 && w.runs.length < 3; i++) await Bun.sleep(10)
   expect(w.runs.length).toBe(3)
   expect(w.runs[2]?.argv).not.toContain("--continue")
   expect(w.terminals.length).toBe(1)

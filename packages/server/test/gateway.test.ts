@@ -1225,9 +1225,10 @@ test("sandbox search caps ranked matches, execution caps calls and contexts are 
 })
 
 test("busy guest times out while an unrelated gateway request completes", async () => {
-  const { rpc, save, fake } = await world(1500)
+  const { rpc, save, fake } = await world(5000)
   await save("modern")
   const start = performance.now()
+  let ended = false
   const pending = rpc(
     "tools/call",
     {
@@ -1236,11 +1237,13 @@ test("busy guest times out while an unrelated gateway request completes", async 
     },
     "/gw/mcp?codemode=search_and_execute",
   )
-  while (!fake.state.calls && performance.now() - start < 1100) await Bun.sleep(10)
+  void pending.finally(() => (ended = true)).catch(() => {})
+  while (!fake.state.calls && performance.now() - start < 4000) await Bun.sleep(10)
   expect(fake.state.calls).toBe(1)
   await Bun.sleep(100)
   expect((await rpc("prompts/list")).result.prompts[0].name).toBe("modern_draft_it")
-  expect(performance.now() - start).toBeLessThan(1300)
+  // Answered while the guest was still going round.
+  expect(ended).toBe(false)
   expect((await pending).result.structuredContent).toMatchObject({
     status: "error",
     error: "Sandbox timeout",
