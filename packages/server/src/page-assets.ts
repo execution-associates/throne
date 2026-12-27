@@ -35,9 +35,12 @@ export function besideFile(host: string | null, root: string, relative: string) 
 /** Whether a folder's page may load `relative`. Its frame reaches these files without a login, and
  * so do the scripts it takes from elsewhere: a repository's .env and .git are not part of its page. */
 export const insideFolder = (relative: string) =>
-  !relative
-    .split("/")
-    .some((part) => part !== "node_modules" && (excluded(part) || secretData.test(part)))
+  !relative.split("/").some((part, at, parts) => {
+    if (part === "node_modules") return false
+    // Where pnpm and bun keep the packages node_modules links to.
+    if ((part === ".pnpm" || part === ".bun") && parts[at - 1] === "node_modules") return false
+    return excluded(part) || secretData.test(part)
+  })
 
 /**
  * Where a page's frame loads it and its files from. The frame has an opaque origin, so a browser

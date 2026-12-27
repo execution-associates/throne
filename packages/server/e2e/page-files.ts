@@ -48,7 +48,8 @@ async function writeSite(folder: string, entry: string) {
 
 /**
  * Cloudflare Access as a browser meets it: a request without its cookie is refused before throne
- * sees it, but on the exempt path, which goes on to the Access listener with no assertion.
+ * sees it, but on the exempt path, which goes on to the Access listener with nothing to prove who
+ * asks. One with the cookie reaches throne as the person.
  */
 function accessDoor(s: System, access: string) {
   const refused: string[] = []
@@ -58,15 +59,15 @@ function accessDoor(s: System, access: string) {
     idleTimeout: 0,
     async fetch(request) {
       const { pathname, search } = new URL(request.url)
-      const exempt = pathname.startsWith("/page-files/")
-      if (!exempt && !request.headers.get("cookie")?.includes("CF_Authorization=person")) {
+      const person = request.headers.get("cookie")?.includes("CF_Authorization=person") === true
+      if (!person && !pathname.startsWith("/page-files/")) {
         refused.push(pathname)
         return new Response("sign in", { status: 401 })
       }
       const headers = new Headers(request.headers)
       headers.delete("cookie")
       headers.set("accept-encoding", "identity")
-      return fetch((exempt ? access : s.base) + pathname + search, {
+      return fetch((person ? s.base : access) + pathname + search, {
         method: request.method,
         headers,
         redirect: "manual",
@@ -127,7 +128,8 @@ export async function run(s: System, access: string, address: string) {
     assert.equal(await status(`${folder}/buoy.svg`, { method: "POST" }), 403)
     assert.equal(await status(`${folder}/missing.svg`), 404)
     assert.equal(await status(`${folder}/.env`), 404)
-    // What the person saved in the page stays theirs: a sign-in shows it, the token alone does not.
+    // What the person saved in the page stays theirs: the token alone opens no document, which
+    // carries it, and a page shown without it could save over it.
     await s.api(`pages/${owner}/${id}/state`, {
       op: "set",
       scope: "mine",
@@ -136,9 +138,8 @@ export async function run(s: System, access: string, address: string) {
     })
     const shown = async (base: string) => (await fetch(`${base}${folder}/index.html`)).text()
     assert.match(await shown(s.base), /kept-draft/)
-    const anonymous = await shown(access)
-    assert.match(anonymous, /<h1>Waiting/)
-    assert.doesNotMatch(anonymous, /kept-draft/)
+    assert.equal(await status(`${folder}/index.html`), 403)
+    assert.doesNotMatch(await shown(access), /kept-draft|__throne/)
     assert.equal(await status(`${folder}/..%2ftide-files%2fbuoy.svg`), 403)
     assert.equal(await status(`/page-files/${owner}/${id}/~${"0".repeat(64)}/buoy.svg`), 403)
     assert.equal(await status(`/page-files/${owner}/ffffffffffff/${token}/buoy.svg`), 403)

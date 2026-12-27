@@ -46,7 +46,7 @@ export async function listenerEntry(
   }
   // A page's own files, which its frame asks for without Access's cookie: the token in the path
   // opens them, and only a GET or HEAD of that page's files (page-assets.ts). A caller is named
-  // only when the request proves one: what the person saved in the page needs it (main.ts).
+  // only when the request proves one: the page's document needs it (main.ts).
   if (
     role === "access" &&
     url.pathname.startsWith(pageFilesPath) &&

@@ -549,6 +549,8 @@ export async function servePage(
   page: string,
   id: string,
   state?: PageState,
+  /** Nothing but the token in the path says who asks (Access's bypass). */
+  anonymous = false,
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD")
     return new Response("not allowed", { status: 405 })
@@ -654,6 +656,10 @@ export async function servePage(
     : new Uint8Array()
   if (!body || body.length !== file.size) return missing()
   if (!html || !isDocument(request)) return new Response(body as BodyInit, { headers })
+  // The document carries what the person saved in it. Shown without that instead, it would start
+  // empty and save over it, so it needs the sign-in Access asks for everywhere else.
+  if (anonymous)
+    return new Response("Sign in to throne to see this page.", { status: 403, headers: uncached })
   const entries = state
     ? await state.entries({ page, id, scope: "mine", viewer: stateViewer }, "ls:", storageLimit)
     : { entries: [], omitted: [] }
@@ -662,6 +668,8 @@ export async function servePage(
 
 export interface PageRouteDeps {
   readonly state?: PageState
+  /** See servePage. */
+  readonly anonymous?: boolean
   readonly store: Db
   readonly call: Call
   readonly messages: PageMessages
@@ -717,7 +725,7 @@ export async function pageRoute(
   const id = match[2]!
   const op = match[3]
   if (!op || op.startsWith("~"))
-    return servePage(request, deps.store, deps.call, page, id, deps.state)
+    return servePage(request, deps.store, deps.call, page, id, deps.state, deps.anonymous)
   if (request.method !== "POST") return new Response("not allowed", { status: 405 })
   // The sink limits data to 8 KiB. Leave room for the event name and JSON.
   const body = await pageBody(request, (op === "state" ? 300 : 9) * 1024)

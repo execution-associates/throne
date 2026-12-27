@@ -2596,8 +2596,8 @@ function routesFor(role: Role) {
         caller?.email || "owner",
       ),
     ),
-    // Its frame's files, by their token. That token alone never opens what the person saved in the
-    // page: through Access, the document carries it only for a caller who is signed in.
+    // Its frame's files, by their token. Through Access the token alone opens what the page loads,
+    // never the document, which carries what the person saved in it.
     route(`${pageFilesPath}*`, ({ request, caller }) =>
       pageRoute(
         request,
@@ -2605,7 +2605,8 @@ function routesFor(role: Role) {
           store,
           call,
           messages: pageMessages,
-          ...(local || caller ? { state: pageState } : {}),
+          state: pageState,
+          anonymous: !local && !caller,
         },
         caller?.email || "owner",
       ),

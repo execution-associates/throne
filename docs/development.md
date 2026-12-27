@@ -425,9 +425,9 @@ granted to each caller.
     Closing the tab rotates it, in the Library too. After a restart the shell's
     first HEAD poll activates the same URL. Polls and asset reads renew it
     for 30 minutes, asset reads alone for a day at most. A folder serves nothing
-    hidden or secret-named (`node_modules` aside). Through Access, the token alone opens the
-    files but not what the person saved in the page (`localStorage`): the document carries that
-    only when the request's `CF_Authorization` cookie verifies.
+    hidden or secret-named (`node_modules` aside). Through Access, the token alone opens what
+    the page loads, never a document, which carries what the person saved in it
+    (`localStorage`): that needs a `CF_Authorization` cookie that verifies.
   - `page-bridge.js`: `window.throne` (`state`, `emit`, `on`, `forward`),
     injected into file and folder documents and served at `/api/pages/bridge.js`.
     The `hello` message includes `viewer.role` and an optional display-only `viewer.name`

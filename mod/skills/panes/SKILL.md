@@ -381,7 +381,7 @@ Files and folders run in a sandbox with an opaque origin. The page can't read th
 call its tools. Opening a single file lets it load the web files beside it (images, fonts, styles,
 scripts, JSON), but no hidden or secret-named ones, and nothing when it sits right in a home folder.
 A folder's page loads the files inside it, but no hidden or secret-named ones (`.env`, `.git`, keys,
-databases). A folder's relative links use a prefix that survives server restarts and rotates after closing and
+`.db` and `.sqlite` files, `tokens.json`, `secrets.*`, a `token/` or `credentials/` folder). A folder's relative links use a prefix that survives server restarts and rotates after closing and
 reopening the tab. Behind Cloudflare Access, images, fonts and scripts beside a page need Access to
 let `/page-files/*` through. If they don't load there, put them inline in the HTML.
 Fetching HTML as a resource gives you the file without the bridge. An artifact's connectors and

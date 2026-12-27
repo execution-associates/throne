@@ -718,6 +718,13 @@ test("a folder's page serves nothing hidden or secret, and an answer without a f
     expect(answer.status).toBe(404)
     expect(answer.headers.get("cache-control")).toBe("no-store")
   }
+  // Packages pnpm keeps in a hidden folder load, and nothing else hidden there does.
+  mkdirSync(join(dir, "node_modules/.pnpm/three@1"), { recursive: true })
+  writeFileSync(join(dir, "node_modules/.pnpm/three@1/three.js"), "three")
+  writeFileSync(join(dir, "node_modules/.pnpm/three@1/.env"), "private")
+  symlinkSync(".pnpm/three@1", join(dir, "node_modules/three"))
+  expect(await (await beside("node_modules/three/three.js")).text()).toBe("three")
+  expect((await beside("node_modules/three/.env")).status).toBe(404)
   // Without a live token this path neither shows the page nor makes a token.
   expect((await serve(`/page-files/agent-one/${id}/~x`)).status).toBe(404)
 })
