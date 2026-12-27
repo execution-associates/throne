@@ -934,13 +934,16 @@ async function repositories(s: System) {
   await page.waitForSelector(prompt, { visible: true })
   await page.type(prompt, "Port the retry from @lib")
   await page.waitForSelector('.creator .mention-item::-p-text("old/lib")')
-  // A row cut short tells all of it on hover.
-  await page.hover('.creator .mention-item::-p-text("old/lib")')
-  await page.waitForFunction(() =>
-    [...document.querySelectorAll<HTMLElement>(".tip-popup")].some(
-      (tip) => tip.checkVisibility() && tip.innerText.endsWith("/projects/old/lib"),
-    ),
-  )
+  // A row cut short tells all of it on hover. The form may still be sliding into
+  // place under the pointer, so it is put back on the row until the tip is up.
+  await s.until(async () => {
+    await page.hover('.creator .mention-item::-p-text("old/lib")')
+    return page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>(".tip-popup")].some(
+        (tip) => tip.checkVisibility() && tip.innerText.endsWith("/projects/old/lib"),
+      ),
+    )
+  }, "the hovered row's whole name")
   // Escape puts the list away and leaves the form; the bare name is then asked about.
   await page.keyboard.press("Escape")
   await page.waitForFunction(() => !document.querySelector(".creator .mention-list"))
