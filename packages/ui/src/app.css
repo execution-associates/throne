@@ -1186,6 +1186,36 @@ select.caret {
   }
 }
 
+/* A phone's Jobs header is its tabs alone, the tab bar below already naming
+   the view: across the width and centred, scrolling only where six don't fit. */
+@media (max-width: 859.98px) {
+  .bar:has(.jobs-tabs) {
+    padding-inline: 8px;
+  }
+  .bar:has(.jobs-tabs) :is(.bar-title, .bar-meta, .bar-title + span) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .bar:has(.jobs-tabs) .bar-controls {
+    min-width: 0;
+    flex: 1;
+  }
+  .bar .jobs-tabs {
+    min-width: 0;
+    flex: 1;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .bar .jobs-tabs .seg-item {
+    flex: 1 0 auto;
+    justify-content: center;
+    padding-inline: 4px;
+  }
+}
+
 /* A thumb's size only where there is a thumb: a narrow window under a mouse keeps 28px. */
 @media (max-width: 859.98px) and (pointer: coarse) {
   .bar {
