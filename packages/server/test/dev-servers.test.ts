@@ -1,6 +1,9 @@
 // The boundaries of what archiving stops, which the agent journey (e2e/agent.ts)
 // does not reach: shared folders, stale ports, other kinds of route.
 import { expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { Terminal } from "@throne/protocol"
 import { DevServers, routesTo, type Sandbox } from "../src/dev-servers.ts"
 
@@ -56,6 +59,7 @@ async function archived(
   const servers = new DevServers({
     terminals: () => [who, ...others],
     log: () => {},
+    graceMs: 100,
     exec: async (argv) => {
       const line = argv.join(" ")
       if (line === "isb ls --json") return { code: 0, stdout: JSON.stringify(boxes) }
@@ -94,9 +98,10 @@ test("nothing in a folder another live terminal works in is touched", async () =
   const boxes = [box("dev", "/w/app", 5001)]
   const other = terminal("t2", "/w/app/web")
   expect(await archived(agent(), boxes, { others: [other] })).toEqual([])
-  // Its own split ends with it, a finished terminal works nowhere, and another machine's folder is not this one.
+  // One started to outlive it is still there: it works on.
+  expect(await archived(agent(), boxes, { others: [{ ...other, parent: "t1" }] })).toEqual([])
+  // A finished terminal works nowhere, and another machine's folder is not this one.
   const gone = [
-    { ...other, parent: "t1" },
     { ...other, address: "t3", live: false },
     { ...other, address: "mini/t2" },
   ]
@@ -141,6 +146,78 @@ test("a stopped sandbox's dead route goes, but not one its old port now leads el
   const boxes = [box("dev", "/w/app", 5001, "Stopped")]
   expect(await archived(agent(), boxes)).toEqual(["tailscale serve --https=5001 off"])
   expect(await archived(agent(), boxes, { listening: [5001] })).toEqual([])
+})
+
+test("a stopped sandbox's old port that another sandbox publishes too keeps its route", async () => {
+  const boxes = [box("dev", "/w/app", 5001, "Stopped"), box("other", "/w/lib", 5001, "Stopped")]
+  expect(await archived(agent(), boxes)).toEqual([])
+})
+
+test("a deleted worktree's services and sandboxes are found by a path through a link", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "throne-dev-servers-")))
+  try {
+    mkdirSync(join(dir, "real/app"), { recursive: true })
+    symlinkSync("real", join(dir, "link"))
+    const path = join(dir, "link/app")
+    const did: Array<string> = []
+    const servers = new DevServers({
+      terminals: () => [],
+      log: () => {},
+      exec: async (argv) => {
+        const line = argv.join(" ")
+        if (line.startsWith("systemctl --user show"))
+          return {
+            code: 0,
+            stdout: `Id=dev.service\nWorkingDirectory=${path}\nTransient=yes\nActiveState=active\n`,
+          }
+        if (line === "isb ls --json")
+          return { code: 0, stdout: JSON.stringify([box("dev", path, 5001)]) }
+        if (/ stop /.test(line)) did.push(line)
+        return { code: 0, stdout: "" }
+      },
+    })
+    const stop = await servers.of(terminal("t1", path, { labels: { "throne.checkout": path } }))
+    rmSync(join(dir, "real/app"), { recursive: true })
+    await stop()
+    expect(did).toEqual(["systemctl --user stop dev.service", "isb -q stop dev"])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("an agent coming back waits for its cleanup, and one already back keeps what is left", async () => {
+  const terminals: Array<Terminal> = []
+  const did: Array<string> = []
+  const stopping = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const servers = new DevServers({
+    terminals: () => terminals,
+    log: () => {},
+    exec: async (argv) => {
+      const line = argv.join(" ")
+      if (line === "isb ls --json")
+        return { code: 0, stdout: JSON.stringify([box("dev", "/w/app", 5001)]) }
+      if (line === "tailscale serve status --json") {
+        stopping.resolve()
+        await release.promise
+        return { code: 0, stdout: JSON.stringify(web(5001, "http://127.0.0.1:5001")) }
+      }
+      if (argv[0] !== "ss" && !line.startsWith("systemctl")) did.push(line)
+      return { code: 0, stdout: "" }
+    },
+  })
+  const over = (await servers.of(agent()))()
+  await stopping.promise
+  let back = false
+  const waiting = servers.settled("/w/app/web").then(() => (back = true))
+  await servers.settled("/w/app-2")
+  expect(back).toBe(false)
+  // Something else starts in the folder meanwhile, without waiting.
+  terminals.push(terminal("t2", "/w/app"))
+  release.resolve()
+  await Promise.all([over, waiting])
+  expect(back).toBe(true)
+  expect(did).toEqual([])
 })
 
 test("a route goes only when all of it leads to the agent's ports, by its own kind of flag", () => {

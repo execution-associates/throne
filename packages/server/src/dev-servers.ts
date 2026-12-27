@@ -5,11 +5,13 @@
 // --bg` route, which tailscaled keeps across restarts.
 //
 // Only what is surely the agent's own is stopped: servers started from its
-// terminal, and the transient services in, and sandboxes that mount, the
-// worktree or scratch folder throne made for it, while no other live terminal
-// works in there. An installed service is someone's decision and stays. A
+// terminal in its folder, and the transient services in, and sandboxes that
+// mount, the worktree or scratch folder throne made for it. All of it only
+// while no other live terminal works in there, asked again before each stop:
+// a sandbox takes its time, and the agent can be back by then. An installed service is someone's decision and stays. A
 // sandbox is stopped, never deleted, so a resumed agent brings it up as it was.
 import { readFile, readlink, realpath } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 import type { Terminal } from "@throne/protocol"
 
 export type Exec = (argv: ReadonlyArray<string>) => Promise<{ code: number; stdout: string }>
@@ -46,6 +48,16 @@ export interface Sandbox {
 /** Whether `path` is `folder` or in it. */
 export const within = (folder: string, path: string): boolean =>
   path === folder || path.startsWith(`${folder.replace(/\/+$/, "")}/`)
+
+/** A path with its links followed, also once its last folders are gone, as a deleted worktree's are. */
+const resolved = async (path: string): Promise<string> => {
+  try {
+    return await realpath(path)
+  } catch {
+    const parent = dirname(path)
+    return parent === path ? path : join(await resolved(parent), basename(path))
+  }
+}
 
 const json = <A>(text: string, otherwise: A): A => {
   try {
@@ -123,14 +135,24 @@ export interface DevServersDeps {
   readonly terminals: () => ReadonlyArray<Terminal>
   readonly log: (line: string) => void
   readonly exec?: Exec
-  /** How long a server has to end on SIGTERM. */
+  /** How long a server has to end on SIGTERM, and the agent's splits to leave the fleet. */
   readonly graceMs?: number
 }
 
 export class DevServers {
   private readonly exec: Exec
+  /** The folders being cleaned up, so that an agent coming back to one waits. */
+  private readonly pending = new Map<Promise<void>, string>()
   constructor(private readonly deps: DevServersDeps) {
     this.exec = deps.exec ?? exec
+  }
+
+  /** Resolves once no cleanup of a folder at, in or around `cwd` is under way. */
+  async settled(cwd: string): Promise<void> {
+    const at = await resolved(cwd)
+    await Promise.all(
+      [...this.pending].filter(([, one]) => within(one, at) || within(at, one)).map(([did]) => did),
+    )
   }
 
   /**
@@ -141,19 +163,33 @@ export class DevServers {
   async of(agent: Terminal): Promise<() => Promise<void>> {
     // Another machine's sandboxes and routes are not this one's to stop.
     if (agent.address.includes("/")) return async () => {}
-    const own = agent.labels["throne.checkout"] || agent.labels["throne.scratch"]
-    // `~/.throne` can be a link, and a sandbox names its mounts either way.
-    const folder = own ? await realpath(own).catch(() => own) : undefined
-    const started = await this.startedBy(agent.address)
-    return () => this.stop(agent, folder, started)
+    const made = agent.labels["throne.checkout"] || agent.labels["throne.scratch"]
+    const at = made || agent.cwd
+    if (!at) return async () => {}
+    const folder = await resolved(at)
+    const started = await this.startedBy(agent.address, folder)
+    return () => {
+      const did = this.stop(agent, folder, Boolean(made), started)
+      const over = did.catch(() => {}).finally(() => this.pending.delete(over))
+      this.pending.set(over, folder)
+      return did
+    }
   }
 
-  /** The servers started from a terminal: their ports, and the processes that hold them. */
-  private async startedBy(address: string): Promise<Map<number, Array<number>>> {
+  /**
+   * The servers started from a terminal, in its folder: their ports, and the
+   * processes that hold them. The folder counts because the environment alone
+   * can be inherited: a tmux server or a daemon hands on its first user's.
+   */
+  private async startedBy(address: string, folder: string): Promise<Map<number, Array<number>>> {
     const found = new Map<number, Array<number>>()
     for (const [port, pids] of listeners((await this.exec(["ss", "-ltnpH"])).stdout)) {
       const own = []
-      for (const pid of pids) if (await startedIn(pid, address)) own.push(pid)
+      for (const pid of pids) {
+        if (!(await startedIn(pid, address))) continue
+        const cwd = await readlink(`/proc/${pid}/cwd`).catch(() => undefined)
+        if (cwd && within(folder, cwd)) own.push(pid)
+      }
       if (own.length > 0) found.set(port, own)
     }
     return found
@@ -161,65 +197,84 @@ export class DevServers {
 
   private async stop(
     agent: Terminal,
-    folder: string | undefined,
+    folder: string,
+    /** Whether throne made the folder for this agent, so what runs on it is the agent's. */
+    made: boolean,
     started: Map<number, Array<number>>,
   ): Promise<void> {
+    await this.splitsGone(agent)
+    const free = async () => !(await this.others(agent)).some((cwd) => within(folder, cwd))
+    if (!(await free())) return
     const ports = new Set(started.keys())
-    const others = await this.others(agent)
-    const own = folder && !others.some((cwd) => within(folder, cwd)) ? folder : undefined
-    const services = own ? await this.services(own) : []
-    const boxes = own ? await this.sandboxes(own, others) : []
+    const services = made ? await this.services(folder) : []
+    const { own: boxes, rest } = made
+      ? await this.sandboxes(folder, await this.others(agent))
+      : { own: [], rest: [] }
     const listening = listeners((await this.exec(["ss", "-ltnpH"])).stdout)
     for (const [port, pids] of listening)
       for (const pid of pids) if (await runsIn(pid, services)) ports.add(port)
+    // A stopped sandbox keeps its ports in its config; by now one can be another's.
+    const elsewhere = new Set([...listening.keys(), ...rest.flatMap(published)])
     for (const box of boxes)
       for (const port of published(box))
-        // A stopped sandbox keeps its ports in its config; by now one can be another server's.
-        if (box.status === "Running" || !listening.has(port)) ports.add(port)
+        if (box.status === "Running" || !elsewhere.has(port)) ports.add(port)
 
     const did: Array<string> = []
+    const run = async (what: string, argv: ReadonlyArray<string>) => {
+      if (!(await free())) return
+      const { code } = await this.exec(argv)
+      did.push(code === 0 ? what : `failed: ${argv.join(" ")}`)
+    }
     // First: a service that restarts would bring back what is stopped under it.
     await Promise.all(
-      services.map(async (one) => {
-        const stopped = await this.exec(["systemctl", "--user", "stop", one])
-        did.push(`${stopped.code === 0 ? "stopped" : "could not stop"} ${one}`)
-      }),
+      services.map((one) => run(`stopped ${one}`, ["systemctl", "--user", "stop", one])),
     )
     if (ports.size > 0) {
       const config = await this.exec(["tailscale", "serve", "status", "--json"])
-      for (const flag of routesTo(json<ServeConfig>(config.stdout, {}), ports)) {
-        const off = await this.exec(["tailscale", "serve", flag, "off"])
-        did.push(`${off.code === 0 ? "took down" : "could not take down"} tailscale serve ${flag}`)
-      }
+      for (const flag of routesTo(json<ServeConfig>(config.stdout, {}), ports))
+        await run(`took down tailscale serve ${flag}`, ["tailscale", "serve", flag, "off"])
     }
+    // Started from a terminal that is gone, these are no one else's, whoever is back.
     const pids = [...new Set([...started.values()].flat())]
     const ended = await Promise.all(pids.map((pid) => this.end(pid, agent.address)))
     for (const [at, one] of ended.entries()) if (one) did.push(`ended process ${pids[at]}`)
     await Promise.all(
       boxes
         .filter((box) => box.status === "Running")
-        .map(async (box) => {
-          const stopped = await this.exec(["isb", "-q", "stop", box.name])
-          did.push(`${stopped.code === 0 ? "stopped" : "could not stop"} sandbox ${box.name}`)
-        }),
+        .map((box) => run(`stopped sandbox ${box.name}`, ["isb", "-q", "stop", box.name])),
     )
     if (did.length > 0) this.deps.log(`dev servers of ${agent.address}: ${did.join(", ")}`)
   }
 
-  /** Where the other live terminals on this machine work; the agent's own splits end with it. */
+  /**
+   * Waits for the agent's splits to leave the fleet, which lags their end. One
+   * still there after that was started to outlive it, and works on.
+   */
+  private async splitsGone(agent: Terminal): Promise<void> {
+    const until = Date.now() + (this.deps.graceMs ?? 5000)
+    const live = () => {
+      const terminals = this.deps.terminals().filter((one) => one.live)
+      const under = new Set([agent.address])
+      // A split's own splits too, in whatever order they are listed.
+      for (let size = 0; size !== under.size;) {
+        size = under.size
+        for (const one of terminals) if (one.parent && under.has(one.parent)) under.add(one.address)
+      }
+      return under.size > 1
+    }
+    while (live() && Date.now() < until) await Bun.sleep(50)
+  }
+
+  /** Where the other live terminals on this machine work. */
   private others(agent: Terminal): Promise<ReadonlyArray<string>> {
     return Promise.all(
       this.deps
         .terminals()
         .filter(
           (one) =>
-            one.live &&
-            one.cwd &&
-            !one.address.includes("/") &&
-            one.address !== agent.address &&
-            one.parent !== agent.address,
+            one.live && one.cwd && !one.address.includes("/") && one.address !== agent.address,
         )
-        .map((one) => realpath(one.cwd!).catch(() => one.cwd!)),
+        .map((one) => resolved(one.cwd!)),
     )
   }
 
@@ -234,27 +289,28 @@ export class DevServers {
     ])
     const own: Array<string> = []
     for (const { id, cwd } of transientServices(shown.stdout))
-      if (within(folder, await realpath(cwd).catch(() => cwd))) own.push(id)
+      if (within(folder, await resolved(cwd))) own.push(id)
     return own
   }
 
-  /** The sandboxes that mount the agent's folder, and nothing another terminal works in. */
+  /** The sandboxes that mount the agent's folder, and nothing another terminal works in; and the rest. */
   private async sandboxes(
     folder: string,
     others: ReadonlyArray<string>,
-  ): Promise<ReadonlyArray<Sandbox>> {
+  ): Promise<{ own: ReadonlyArray<Sandbox>; rest: ReadonlyArray<Sandbox> }> {
     const listed = json<ReadonlyArray<Sandbox>>(
       (await this.exec(["isb", "ls", "--json"])).stdout,
       [],
     )
     const own: Array<Sandbox> = []
+    const rest: Array<Sandbox> = []
     for (const box of listed) {
-      const paths = await Promise.all(mounts(box).map((one) => realpath(one).catch(() => one)))
-      if (!paths.some((path) => within(folder, path))) continue
-      if (others.some((cwd) => paths.some((path) => within(path, cwd)))) continue
-      own.push(box)
+      const paths = await Promise.all(mounts(box).map(resolved))
+      const shared = others.some((cwd) => paths.some((path) => within(path, cwd)))
+      const mine = !shared && paths.some((path) => within(folder, path))
+      ;(mine ? own : rest).push(box)
     }
-    return own
+    return { own, rest }
   }
 
   /** Ends a server the terminal did not take along; false when it had already gone. */

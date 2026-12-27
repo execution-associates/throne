@@ -2190,6 +2190,31 @@ test("an agent marks itself done mid-turn; another agent at work waits until it 
   expect(calls).toContain('terminal.kill {"terminal":"t2"}')
 })
 
+test("a resume waits until the archived agent's dev servers have stopped", async () => {
+  const transcripts = { session: async () => undefined }
+  const stopped = Promise.withResolvers<void>()
+  const asked: Array<string> = []
+  const { http, runs, terminals, deps } = await world({
+    terminals: { transcripts } as any,
+    devServers: {
+      of: async () => () => stopped.promise,
+      settled: async (cwd) => {
+        asked.push(cwd)
+        await stopped.promise
+      },
+    },
+  })
+  terminals.push(terminal("t2"))
+  expect((await http("POST", "terminals/park", { terminal: "t2" })).status).toBe(200)
+  const [parked] = await deps.parked.list()
+  const resuming = http("POST", `parked/${parked!.id}/resume`, {})
+  await eventually(() => expect(asked).toEqual(["/p/exa/throne"]))
+  expect(runs).toEqual([])
+  stopped.resolve()
+  expect((await resuming).status).toBe(200)
+  expect(runs).toHaveLength(1)
+})
+
 test("an agent started without throne archives, and resumes as throne's agent", async () => {
   let session: { id: string; path: string; machine: null } | undefined
   const transcripts = { session: async () => session }

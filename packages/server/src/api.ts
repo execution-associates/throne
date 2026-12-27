@@ -222,7 +222,7 @@ export interface ApiDeps {
   /** Agents' asks: a closed or archived agent's open ones leave the Inbox. None in tests that need none. */
   readonly asks?: Pick<AgentAsks, "withdrawTerminal">
   /** Stops what an archived or deleted agent leaves serving. None in tests that need none. */
-  readonly devServers?: Pick<DevServers, "of">
+  readonly devServers?: Pick<DevServers, "of" | "settled">
 }
 
 const S = Schema
@@ -3024,6 +3024,9 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         const taken = await deps.parked.take(Number(id), message?.trim() || undefined)
         if (!taken) throw new ActionError("not found", 404)
         try {
+          // Just archived, its dev servers may still be stopping: not what it starts again.
+          if (taken.parked.machine === null && taken.parked.cwd)
+            await deps.devServers?.settled(taken.parked.cwd)
           const selected =
             taken.row.gateway === null
               ? taken.parked.address
