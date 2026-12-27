@@ -192,6 +192,13 @@ const slugify = (text: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
 
+/**
+ * ⌘Enter creates, from anywhere in the form. A press goes to the innermost element
+ * that listens and no further, so a field with keys of its own asks this too.
+ */
+const submitKey = ({ key, meta, ctrl }: Html.KeyPayload) =>
+  key === "Enter" && (meta || ctrl) ? CreatorMessage.Submitted() : undefined
+
 /** The prompt's first line, which titles the agent: as `promptTitle` does today. */
 export const promptTitle = (text: string): string =>
   text
@@ -1648,11 +1655,11 @@ export const Creator = Html.component({
             .on("input", ({ value }) => CreatorMessage.UpdatedFilter({ value }))
             .on(
               "keydown",
-              ({ key }) =>
-                model.picking &&
-                (key === "ArrowDown" || key === "ArrowUp" || key === "Enter" || key === "Escape")
-                  ? CreatorMessage.PressedProjectKey({ key })
-                  : undefined,
+              (press) =>
+                submitKey(press) ??
+                (model.picking && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(press.key)
+                  ? CreatorMessage.PressedProjectKey({ key: press.key })
+                  : undefined),
               { preventDefault: true },
             ),
           model.picking &&
@@ -2169,7 +2176,7 @@ export const Creator = Html.component({
     const picked = Math.min(model.mention?.index ?? 0, rows.length - 1)
     /** What a key does while the @ list is up, or at a chip's end. */
     const mentionKey = (press: Html.KeyPayload): typeof CreatorMessage.Type | undefined => {
-      if (press.composing || press.alt || press.ctrl || press.meta) return undefined
+      if (press.composing || press.alt || press.ctrl || press.meta) return submitKey(press)
       if (rows.length > 0) {
         const by = press.key === "ArrowDown" ? 1 : press.key === "ArrowUp" ? -1 : 0
         if (by !== 0)
@@ -2426,12 +2433,7 @@ export const Creator = Html.component({
           .attr("aria-label", terminal ? "New terminal" : "New agent")
           .class("creator-form flex min-h-0 flex-1 flex-col")
           .on("submit", CreatorMessage.Submitted(), { preventDefault: true })
-          .on(
-            "keydown",
-            ({ key, meta, ctrl }) =>
-              key === "Enter" && (meta || ctrl) ? CreatorMessage.Submitted() : undefined,
-            { preventDefault: true },
-          )
+          .on("keydown", submitKey, { preventDefault: true })
           .children(
             h.header
               .class("creator-head flex flex-none items-start gap-3 border-b border-line px-4 py-3")

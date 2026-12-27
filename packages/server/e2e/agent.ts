@@ -63,7 +63,11 @@ export async function run(s: System) {
   const create = 'form[aria-label="New agent"] button[type="submit"]:not([disabled])'
   await page.waitForSelector(create, { visible: true })
   await page.type('textarea[aria-label="Prompt (optional)"]', "Survey the harbor")
-  await page.click(create)
+  await page.waitForSelector(create)
+  // Ctrl+Enter creates from the prompt, which has keys of its own for "@".
+  await page.keyboard.down("Control")
+  await page.keyboard.press("Enter")
+  await page.keyboard.up("Control")
   await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
   await shown("Echo Survey the harbor")
   const address = new URL(page.url()).pathname.split("/")[2]!
