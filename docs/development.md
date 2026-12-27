@@ -81,7 +81,10 @@ granted to each caller.
     /api/agent-asks/<id>/ack`). An unacknowledged line is handed out again
     after 15 s, so a wait that is stopped and started loses nothing. `ask_user`, `get_ask`, `withdraw_ask` and
     `list_my_asks` are the mod's session tools and, asked as claude.ai, `/mcp`
-    tools too; they reach only the caller's own asks. The person's side is on
+    tools too; they reach only the caller's own asks. Throne cannot see which
+    claude.ai session calls: one that gives its link (`session_url`, `claudePage`)
+    has it as its card's title, and is told when the ask is settled
+    (`ask-cloud-delivery.ts`). The person's side is on
     `/mcp` too (`inboxAskTools`): `agent_ask_list` lists every agent's asks as the
     Inbox holds them, and `agent_ask_answer`, `agent_ask_drop` and
     `agent_ask_reopen` settle them as the Inbox does. Bots' asks are chat's
@@ -123,6 +126,20 @@ granted to each caller.
     terminal, however the terminal went (throne's own close and archive withdraw
     them at once). Another machine's asks are judged only while that machine
     has terminals in the fleet.
+  - `ask-cloud-delivery.ts`: the push to a claude.ai Code session that gave its
+    link. Within seconds of the settlement it gets a cross-session message, by
+    the route `send_to_claude_project` uses, that names the ask and never the
+    answer, which `get_ask` has. `ask_user` answers `delivery: push` only when
+    Claude's API says the session is there; else it tells the caller to schedule
+    a re-check. A failed send is tried again less and less often.
+  - `dev-servers.ts`: what an archived or deleted agent leaves serving is
+    stopped, on this machine: servers started from its terminal (by their
+    `HC_TERMINAL_ID`), the transient user services (`systemd-run --user`) that
+    run in its own worktree or scratch folder, the isb sandboxes that mount its own worktree or scratch
+    folder (stopped, not deleted, so a resumed agent brings them up again), and
+    the `tailscale serve` routes that lead only to those. No service or
+    sandbox in a folder another live terminal works in is touched, nor a sandbox on a worktree the
+    agent made by hand, which nothing ties to it. A resume waits for the cleanup.
   - `ask-delivery.ts`: the push. When an ask an agent filed with `ask_user` is
     settled, throne types one line into the terminal running the session that
     asked, through herdr-core's `terminal.send`: `[throne inbox] <ask_id>

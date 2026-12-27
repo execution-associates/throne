@@ -668,7 +668,66 @@ export async function run(s: System) {
   await page.waitForSelector('.pane-toggle[aria-label="Show the pane"]')
   assert.deepEqual(await toggle(), ["Show the pane", ""])
 
+  // Archived, it leaves nothing serving: not a server out of its terminal's
+  // session, not its sandbox, not the tailnet routes to them. Another's stay.
+  // isb and tailscale are stood in for: the journey has no incus and no tailnet.
+  const folder = (
+    await s.api<{ terminals: Array<{ address: string; cwd: string }> }>("fleet")
+  ).terminals.find((one) => one.address === address)!.cwd
+  const server = Bun.spawn(
+    [
+      "setsid",
+      process.execPath,
+      "-e",
+      "console.log(Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('tide') }).port)",
+    ],
+    { cwd: folder, env: { ...s.env, HC_TERMINAL_ID: address }, stdout: "pipe" },
+  )
+  const printed = await server.stdout.getReader().read()
+  const port = Number(new TextDecoder().decode(printed.value))
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}`)).text(), "tide")
+  const box = (name: string, source: string, listen: number) => ({
+    name,
+    status: "Running",
+    devices: {
+      src: { type: "disk", source },
+      web: { type: "proxy", bind: "host", listen: `tcp:127.0.0.1:${listen}` },
+    },
+  })
+  const sandboxes = [box("harbor-dev", folder, 24001), box("other-dev", `${folder}-2`, 24002)]
+  const ports = [port, 24001, 24002]
+  const serve = {
+    TCP: Object.fromEntries(ports.map((one) => [one, { HTTPS: true }])),
+    Web: Object.fromEntries(
+      ports.map((one) => [
+        `titan.example.ts.net:${one}`,
+        { Handlers: { "/": { Proxy: `http://127.0.0.1:${one}` } } },
+      ]),
+    ),
+  }
+  const calls = `${s.home}/dev-server-calls`
+  for (const [name, reads, answer] of [
+    ["isb", "ls --json", sandboxes],
+    ["tailscale", "serve status --json", serve],
+  ] as const) {
+    await writeFile(`${s.home}/${name}.json`, JSON.stringify(answer))
+    await writeFile(
+      `${s.home}/bin/${name}`,
+      `#!/bin/sh\nif [ "$*" = "${reads}" ]; then cat "${s.home}/${name}.json"; else echo "${name} $*" >> "${calls}"; fi\n`,
+      { mode: 0o755 },
+    )
+  }
+
   await chooseMenu(page, ".header-menu", "Archive")
+  await server.exited
+  await s.until(
+    async () => (await readFile(calls, "utf8").catch(() => "")).includes("isb"),
+    "the archived agent's sandbox stopped",
+  )
+  assert.deepEqual((await readFile(calls, "utf8")).trim().split("\n").toSorted(), [
+    "isb -q stop harbor-dev",
+    ...[`tailscale serve --https=${port} off`, "tailscale serve --https=24001 off"].toSorted(),
+  ])
   const parked = await s.until(async () => {
     const archived = await s.api<{ parked: Parked[] }>("parked")
     return archived.parked.find((one) => one.address === address && one.session)
