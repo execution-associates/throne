@@ -9,7 +9,7 @@ export const sdkFolder = ".throne-sdk"
 export const starterFile = ".lasso-start.ts"
 export const builtMark = ".lasso-built"
 /** What scripts were written with before: refused as a job is saved. */
-const formerModules = ["throne/jobs", "lasso/jobs"]
+export const formerModules = ["throne/jobs", "lasso/jobs"]
 export function formerlyWritten(files: Readonly<Record<string, string>>): string | undefined {
   const old = Object.entries(files).find(([, text]) =>
     formerModules.some((name) => text.includes(`"${name}"`) || text.includes(`'${name}'`)),

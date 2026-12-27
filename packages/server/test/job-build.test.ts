@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { buildRevision, dependenciesOf } from "../src/jobs/build.ts"
+import { formerModules } from "../src/jobs/former-name.ts"
 
 const root = mkdtempSync(join(tmpdir(), "throne-build-"))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -95,7 +96,7 @@ void [Effect, Away, till, sum, Step, Pipeline]
 test("a main.ts with no contract, or written with the modules from before, is refused", async () => {
   const bare = await buildRevision(join(root, "bare"), { code: "export default { run: () => 1 }" })
   expect(bare.error).toContain("export default Script")
-  for (const name of ["throne/jobs", "lasso/jobs"]) { // former-name
+  for (const name of formerModules) {
     const files = { "lib/old.ts": `import { job } from "${name}"\nexport const old = job\n` }
     const built = await buildRevision(join(root, "former"), {
       code: `import "./lib/old.ts"`,
