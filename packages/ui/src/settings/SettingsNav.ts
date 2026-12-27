@@ -53,7 +53,15 @@ export const SettingsNav = Html.component({
     Ticked: ($) => $.run(CountWaiting.make()),
     Counted: ($, { waiting }) => $.evolve({ waiting }),
   },
-  subscriptions: () => [every30s(() => N.Ticked())],
+  subscriptions: ({ model }) => [
+    // Short while the dot is lit, so it goes out soon after the sign-in that clears it.
+    Subscription.make("refresh", model.waiting ? "3 seconds" : "30 seconds", (every) =>
+      Stream.tick(every).pipe(
+        Stream.drop(1),
+        Stream.map(() => N.Ticked()),
+      ),
+    ),
+  ],
   view: (h, model) => {
     const { section } = h.props
     return h.nav

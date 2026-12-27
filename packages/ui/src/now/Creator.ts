@@ -1342,7 +1342,7 @@ export const Creator = Html.component({
           model.picking &&
             h.ul
               .class(
-                "composer-list absolute top-full left-0 z-20 mt-1 w-full rounded-surface border border-faint bg-surface-deep py-1 shadow-float",
+                "composer-list clip-rows absolute top-full left-0 z-20 mt-1 w-full rounded-surface border border-faint bg-surface-deep py-1 shadow-float",
               )
               .id(h.id("projects"))
               .attr("role", "listbox")

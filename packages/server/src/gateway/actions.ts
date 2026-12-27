@@ -158,6 +158,18 @@ export function gatewayActions(gateway: Gateway) {
       },
     }),
     action({
+      name: "detect_gateway_auth",
+      method: "POST",
+      path: "gateway/detect-auth",
+      input: S.Struct({ url: S.String }),
+      description:
+        "Ask an MCP server URL, without credentials, which authentication it wants: none, oauth or bearer; null when it does not say. Use it for auth before set_gateway_server.",
+      run: async ({ url }) => {
+        admin()
+        return { auth: await gateway.credentials.detectAuth(url) }
+      },
+    }),
+    action({
       name: "set_gateway_server",
       method: "PUT",
       path,

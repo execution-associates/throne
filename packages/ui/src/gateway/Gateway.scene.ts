@@ -23,7 +23,7 @@ import {
   ApplyGrant,
 } from "./Grants.ts"
 import { GatewaySkills, SkillMessage, LoadSkills, LoadWho } from "./Skills.ts"
-import { FormMessage, ServerForm, SaveServer } from "./ServerForm.ts"
+import { DetectAuth, FormMessage, Resubmit, ServerForm, SaveServer } from "./ServerForm.ts"
 import {
   Callback,
   Details,
@@ -422,12 +422,59 @@ describe("Settings › Connections › MCP gateway", () => {
         .toHaveText("Refused")
     }),
   )
+  it.effect("detects auth as the URL is typed, and saves what it found", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ServerForm, { server: null, ids: [], callback })
+      s.type(field("Server ID"), "docs")
+        .type(field("Name"), "Documents")
+        .type(field("Server URL"), server.url)
+        .expectExact(DetectAuth)
+      s.submit(field("Name"))
+      s.resolve(DetectAuth, FormMessage.Detected({ url: server.url, auth: "oauth" }))
+      s.expect(Locator.text("Detected: OAuth.")).toExist()
+      s.expect(Locator.text(callback)).toExist()
+      s.resolve(Resubmit, FormMessage.Submitted()).expectExact(SaveServer)
+      assert.strictEqual(
+        (s.pending[0]!.command.args as { input: { auth: string } }).input.auth,
+        "oauth",
+      )
+      s.resolve(SaveServer, FormMessage.Failed({ reason: "Refused" }))
+    }),
+  )
+  it.effect("leaves a chosen auth alone when the URL changes", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ServerForm, { server: null, ids: [], callback })
+      s.change(combo("Authentication"), "bearer").type(field("Server URL"), server.url)
+      assert.strictEqual(s.pending.length, 0)
+    }),
+  )
+  it.effect("starts detection over when the transport is switched back", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ServerForm, { server: null, ids: [], callback })
+      s.type(field("Server URL"), server.url)
+      s.change(combo("Runs as"), "stdio")
+      s.resolve(DetectAuth, FormMessage.Detected({ url: server.url, auth: "oauth" }))
+      s.change(combo("Runs as"), "http").expectExact(DetectAuth)
+      s.resolve(DetectAuth, FormMessage.Detected({ url: server.url, auth: "oauth" }))
+      s.expect(Locator.text("Detected: OAuth.")).toExist()
+    }),
+  )
+  it.effect("asks for a saved token again when the URL changes", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ServerForm, { server, ids: [server.id], callback })
+      s.type(field("Server URL"), "https://other.example.org/mcp")
+      s.submit(HtmlLocator.role("form", { name: "Edit server" }))
+      s.expect(Locator.text("This server needs a token.")).toExist()
+      assert.strictEqual(s.pending.length, 0)
+    }),
+  )
   it.effect("only submits credentials for the selected auth method", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ServerForm, { server: null, ids: [], callback })
       s.type(field("Server ID"), "docs")
         .type(field("Name"), "Documents")
         .type(field("Server URL"), server.url)
+      s.resolve(DetectAuth, FormMessage.Detected({ url: server.url, auth: null }))
       s.change(combo("Authentication"), "bearer")
         .type(HtmlLocator.label("Bearer token"), "env:EXAMPLE")
         .change(combo("Authentication"), "oauth")
@@ -449,7 +496,11 @@ describe("Settings › Connections › MCP gateway", () => {
           scopes: ["read", "write"],
         },
       })
-      s.resolve(SaveServer, FormMessage.Saved()).emitted({ _tag: "Saved" })
+      const saved = { ...server, auth: "oauth" as const }
+      s.resolve(SaveServer, FormMessage.Saved({ server: saved })).emitted({
+        _tag: "Saved",
+        server: saved,
+      })
     }),
   )
   it.effect("ticks one tool of a large catalog for one bot, saved at once", () =>

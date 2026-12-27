@@ -362,7 +362,7 @@ test("gateway actions over /api and throne's own MCP redact credentials, refuse 
       ).json(),
     )
   expect((await call("tools/call", { name: "own" })).result.content[0].text).toBe("original")
-  expect((await call("tools/list")).result.tools).toHaveLength(23)
+  expect((await call("tools/list")).result.tools).toHaveLength(24)
   expect(JSON.stringify(await call("tools/call", { name: "list_gateway_servers" }))).not.toContain(
     "private-",
   )
@@ -1554,6 +1554,33 @@ test("OAuth honors Cloudflare challenges, slash and segment boundaries, and regi
   await expect(save("oauth", { auth: "oauth", authParams: { state: "override" } })).rejects.toThrow(
     "reserved",
   )
+})
+test("auth detection tells OAuth, a typed credential and an open server apart", async () => {
+  const { gateway, fake } = await world()
+  // A server that refuses everything and publishes no OAuth metadata takes a typed credential.
+  const locked = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req) =>
+      new Response(null, { status: new URL(req.url).pathname === "/mcp" ? 401 : 404 }),
+  })
+  clean.push(() => {
+    void locked.stop(true)
+  })
+  const detect = (url: string) => gateway.credentials.detectAuth(url)
+  expect(await detect(fake.url + "/oauth")).toBe("oauth")
+  expect(await detect(fake.url + "/json")).toBe("none")
+  expect(await detect(`http://127.0.0.1:${locked.port}/mcp`)).toBe("bearer")
+  expect(await detect(fake.url + "/down")).toBeNull()
+  const page = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => new Response("<html></html>", { headers: { "content-type": "text/html" } }),
+  })
+  clean.push(() => {
+    void page.stop(true)
+  })
+  expect(await detect(`http://127.0.0.1:${page.port}/`)).toBeNull()
 })
 test("OAuth explains unavailable registration over HTTP and on the server row", async () => {
   const { save, gateway, fake } = await world()

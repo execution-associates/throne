@@ -6,7 +6,7 @@ import { Button } from "../ui/Button.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
 import { ErrorLine } from "../settings/parts.ts"
-import { saveServer } from "./client.ts"
+import { detectAuth, saveServer } from "./client.ts"
 
 const Field = S.Literals([
   "id",
@@ -29,6 +29,8 @@ const Header = S.Struct({ name: S.String, value: S.String })
 const emptyHeader = { name: "", value: "" }
 const Draft = S.Struct({
   ...GatewayInput.fields,
+  /** auto: what the server at url says it wants. */
+  auth: S.Literals(["auto", ...GatewayInput.fields.auth.literals]),
   headers: S.Array(Header),
   clientId: S.String,
   clientSecret: S.String,
@@ -48,8 +50,13 @@ const Draft = S.Struct({
   host: S.String,
 })
 const lines = (text: string) => text.split("\n").filter((line) => line.trim())
-export function inputOf(d: typeof Draft.Type): GatewayInput {
-  const { id, name, description, url, enabled, mode, auth } = d
+type Auth = GatewayInput["auth"]
+/** The auth a draft means: the one picked, or on auto the one detected. */
+const authOf = (d: typeof Draft.Type, detected: Auth | null): Auth | null =>
+  d.auth === "auto" ? detected : d.auth
+export function inputOf(d: typeof Draft.Type, detected: Auth | null = null): GatewayInput {
+  const { id, name, description, url, enabled, mode } = d
+  const auth = authOf(d, detected) ?? "none"
   if (d.transport === "stdio") {
     const args = lines(d.args)
     const env = Object.fromEntries(
@@ -107,6 +114,7 @@ export function inputOf(d: typeof Draft.Type): GatewayInput {
 export const FormMessage = UiSchema.TaggedEnum({
   Edited: { field: Field, value: S.String },
   PickedAuth: { auth: Draft.fields.auth },
+  Detected: { url: S.String, auth: S.NullOr(GatewayInput.fields.auth) },
   PickedMode: { mode: Draft.fields.mode },
   PickedTransport: { transport: Draft.fields.transport },
   ToggledEnabled: {},
@@ -115,26 +123,53 @@ export const FormMessage = UiSchema.TaggedEnum({
   EditedHeader: { index: S.Number, field: S.Literals(["name", "value"]), value: S.String },
   Submitted: {},
   ClickedCancel: {},
-  Saved: {},
+  Saved: { server: GatewayView },
   Failed: { reason: S.String },
 })
 const M = FormMessage
-const Events = UiSchema.TaggedEnum({ Saved: {}, Cancelled: {} })
+const Events = UiSchema.TaggedEnum({ Saved: { server: GatewayView }, Cancelled: {} })
 export const SaveServer = Command.make(
   "gateway/SaveServer",
   { args: { input: GatewayInput } },
   ({ input }) =>
     Effect.promise(async () => {
       const result = await saveServer(input)
-      return result.ok ? M.Saved() : M.Failed({ reason: result.reason })
+      return result.ok
+        ? M.Saved({ server: result.value.server })
+        : M.Failed({ reason: result.reason })
     }),
 )
+export const DetectAuth = Command.make(
+  "gateway/DetectAuth",
+  // switch: the next keystroke interrupts the wait, so only a settled URL is asked.
+  { args: { url: S.String }, mode: "switch" },
+  ({ url }) =>
+    Effect.gen(function* () {
+      yield* Effect.sleep("500 millis")
+      const result = yield* Effect.promise(() => detectAuth(url))
+      return M.Detected({ url, auth: result.ok ? result.value.auth : null })
+    }),
+)
+export const Resubmit = Command.make("gateway/Resubmit", {}, () => Effect.succeed(M.Submitted()))
+const askable = (url: string) =>
+  /^https?:\/\/[^/\s]+\.[^\s]+$|^https?:\/\/(localhost|127\.)/.test(url)
+const authName = { none: "None", bearer: "Bearer token", headers: "Headers", oauth: "OAuth" }
 const reference =
   "Typed values work anywhere. References like op://vault/item/field or env:NAME only work when you open throne locally."
 export const ServerForm = Html.component({
   name: "GatewayServerForm",
   props: S.Struct({ server: S.NullOr(GatewayView), ids: S.Array(S.String), callback: S.String }),
-  model: S.Struct({ draft: Draft, error: S.String, saving: S.Boolean }),
+  model: S.Struct({
+    draft: Draft,
+    error: S.String,
+    saving: S.Boolean,
+    /** The person chose an auth, so a new URL keeps it. */
+    picked: S.Boolean,
+    detecting: S.Boolean,
+    detected: S.NullOr(GatewayInput.fields.auth),
+    /** Save was pressed while detection was still out. */
+    submitting: S.Boolean,
+  }),
   message: M,
   events: Events,
   restore: false,
@@ -148,7 +183,7 @@ export const ServerForm = Html.component({
         description: s?.description ?? "",
         url: s?.url ?? "",
         mode: s?.mode ?? "shared",
-        auth: s?.auth ?? "none",
+        auth: s?.auth ?? "auto",
         enabled: s?.enabled ?? true,
         clientId: s?.clientId ?? "",
         authParams: new URLSearchParams(s?.authParams ?? {}).toString(),
@@ -168,22 +203,74 @@ export const ServerForm = Html.component({
       },
       error: "",
       saving: false,
+      picked: false,
+      detecting: false,
+      detected: null,
+      submitting: false,
     })
   },
   update: {
-    Edited: ($, { field, value }) => $.evolve({ draft: (d) => ({ ...d, [field]: value }) }),
-    PickedAuth: ($, { auth }) =>
-      $.evolve({
+    Edited: ($, { field, value }) => {
+      const draft = { ...$.model.draft, [field]: value }
+      if (field !== "url" || $.model.picked) return $.evolve({ draft: () => draft })
+      // A saved server keeps its auth until its URL changes. A typed credential
+      // can't be detected, so a server that takes one keeps it through the change.
+      const saved = $.props.server
+      const keeps =
+        draft.url === saved?.url || saved?.auth === "bearer" || saved?.auth === "headers"
+      const auth = saved && keeps ? saved.auth : "auto"
+      const url = value.trim()
+      const ask = auth === "auto" && draft.transport === "http" && askable(url)
+      const next = $.evolve({
+        draft: () => ({ ...draft, auth }),
+        detected: null,
+        detecting: ask,
+        submitting: false,
+        error: "",
+      })
+      return ask ? next.run(DetectAuth.make({ url })) : next
+    },
+    PickedAuth: ($, { auth }) => {
+      const url = $.model.draft.url.trim()
+      const ask = auth === "auto" && askable(url)
+      const next = $.evolve({
         draft: (d) => ({ ...d, auth, bearer: "", clientSecret: "", headers: [emptyHeader] }),
-      }),
+        picked: auth !== "auto",
+        detecting: ask,
+        detected: null,
+        submitting: false,
+        error: "",
+      })
+      return ask ? next.run(DetectAuth.make({ url })) : next
+    },
+    Detected: ($, { url, auth }) => {
+      const d = $.model.draft
+      if (d.auth !== "auto" || url !== d.url.trim()) return $.model
+      const next = $.evolve({ detecting: false, detected: auth })
+      // Save was pressed while this was out: send it now.
+      return $.model.submitting
+        ? next.evolve({ submitting: false, saving: false }).run(Resubmit.make())
+        : next
+    },
     PickedMode: ($, { mode }) => $.evolve({ draft: (d) => ({ ...d, mode }) }),
-    PickedTransport: ($, { transport }) =>
-      $.evolve({
+    PickedTransport: ($, { transport }) => {
+      const saved = $.props.server,
+        url = $.model.draft.url.trim()
+      const auth = saved && $.model.draft.url === saved.url ? saved.auth : "auto"
+      const ask = transport === "http" && auth === "auto" && askable(url)
+      // Whatever was being asked is moot: start over for the transport picked.
+      const next = $.evolve({
         draft: (d) =>
           transport === "stdio"
             ? { ...d, transport, auth: "none", mode: "shared", bearer: "", clientSecret: "" }
-            : { ...d, transport },
-      }),
+            : { ...d, transport, auth },
+        picked: false,
+        detecting: ask,
+        detected: null,
+        submitting: false,
+      })
+      return ask ? next.run(DetectAuth.make({ url })) : next
+    },
     ToggledEnabled: ($) => $.evolve({ draft: (d) => ({ ...d, enabled: !d.enabled }) }),
     AddedHeader: ($) =>
       $.evolve({ draft: (d) => ({ ...d, headers: [...d.headers, emptyHeader] }) }),
@@ -200,7 +287,8 @@ export const ServerForm = Html.component({
     Submitted: ($) => {
       if ($.model.saving) return $.model
       const d = $.model.draft,
-        input = inputOf(d)
+        auth = authOf(d, $.model.detected),
+        input = inputOf(d, $.model.detected)
       if (!$.props.server && $.props.ids.includes(input.id))
         return $.evolve({ error: "That server ID is already in use." })
       if (
@@ -214,7 +302,18 @@ export const ServerForm = Html.component({
               ? "Enter a valid ID, name and command."
               : "Enter a valid ID, name and server URL.",
         })
-      if (d.auth === "headers") {
+      if (d.transport === "http" && !auth) {
+        if ($.model.detecting) return $.evolve({ submitting: true, saving: true, error: "" })
+        return $.evolve({ error: "Authentication wasn’t detected. Check the URL or pick one." })
+      }
+      // A new URL drops the saved credential, so it has to be typed again.
+      const saved = $.props.server
+      const held = saved?.secretSet && saved.auth === auth && input.url === saved.url
+      if (auth === "bearer" && !held && !d.bearer && (saved || d.auth === "auto"))
+        return $.evolve({ error: "This server needs a token." })
+      if (auth === "headers" && !held && saved && !input.headers)
+        return $.evolve({ error: "Enter this server’s headers again." })
+      if (auth === "headers") {
         const names = d.headers.map((x) => x.name.trim().toLowerCase()).filter(Boolean)
         if (
           d.headers.some((x) => !!x.name.trim() !== !!x.value) ||
@@ -224,12 +323,13 @@ export const ServerForm = Html.component({
       }
       return $.evolve({ saving: true, error: "" }).run(SaveServer.make({ input }))
     },
-    Saved: ($) => $.emit(Events.Saved()),
+    Saved: ($, { server }) => $.emit(Events.Saved({ server })),
     Failed: ($, { reason }) => $.evolve({ error: reason, saving: false }),
   },
   view: (h, m) => {
     const d = m.draft,
-      s = h.props.server
+      s = h.props.server,
+      auth = authOf(d, m.detected)
     const hasReference = [d.bearer, d.clientSecret, ...d.headers.map((x) => x.value)].some(
       (value) => /^(op:\/\/|env:)/.test(value.trim()),
     )
@@ -267,7 +367,7 @@ export const ServerForm = Html.component({
       )
     const stdio = d.transport === "stdio"
     const keep =
-      s?.auth === d.auth && s.secretSet ? "Set. Leave blank to keep or enter a replacement. " : ""
+      s?.auth === auth && s.secretSet ? "Set. Leave blank to keep or enter a replacement. " : ""
     return h.form
       .class("flex min-w-0 flex-col gap-3")
       .attr("aria-label", s ? "Edit server" : "Add server")
@@ -348,6 +448,7 @@ export const ServerForm = Html.component({
                     )
                     .children(
                       Object.entries({
+                        auto: "Auto",
                         none: "None",
                         bearer: "Bearer token",
                         headers: "Headers",
@@ -356,9 +457,21 @@ export const ServerForm = Html.component({
                         h.option.key(key).attr("value", key).children(label),
                       ),
                     ),
+                  d.auth === "auto" &&
+                    Hint(
+                      h,
+                      m.detecting
+                        ? "Checking the server…"
+                        : auth
+                          ? `Detected: ${authName[auth]}.`
+                          : askable(d.url.trim())
+                            ? "Couldn’t detect it. Check the URL or pick one."
+                            : "Detected from the server URL.",
+                    ),
                 ),
               !stdio &&
-                d.auth !== "none" &&
+                !!auth &&
+                auth !== "none" &&
                 FormRow(
                   h,
                   { label: "Credentials", for: h.id("mode") },
@@ -374,8 +487,8 @@ export const ServerForm = Html.component({
                       h.option.attr("value", "per_user").children("Per user"),
                     ),
                 ),
-              d.auth === "bearer" && field("bearer", "Bearer token", keep + reference, true),
-              d.auth === "headers" &&
+              auth === "bearer" && field("bearer", "Bearer token", keep + reference, true),
+              auth === "headers" &&
                 FormRow(
                   h,
                   { label: "Headers" },
@@ -414,9 +527,9 @@ export const ServerForm = Html.component({
                   Hint(h, keep + reference + " Replacing headers replaces the whole set."),
                   inlineError,
                 ),
-              d.auth === "oauth" &&
+              auth === "oauth" &&
                 field("clientId", "Client ID", "Leave blank for automatic client registration."),
-              d.auth === "oauth" &&
+              auth === "oauth" &&
                 !!d.clientId.trim() &&
                 field(
                   "clientSecret",
@@ -428,14 +541,14 @@ export const ServerForm = Html.component({
                     reference,
                   true,
                 ),
-              d.auth === "oauth" &&
+              auth === "oauth" &&
                 field(
                   "authParams",
                   "Extra authorization parameters",
                   "Public query parameters, e.g. access_type=offline&prompt=consent. Never enter secrets.",
                 ),
-              d.auth === "oauth" && field("scopes", "Scopes", "Optional, separated by spaces."),
-              d.auth === "oauth" &&
+              auth === "oauth" && field("scopes", "Scopes", "Optional, separated by spaces."),
+              auth === "oauth" &&
                 FormRow(
                   h,
                   { label: "Redirect URI" },
