@@ -123,6 +123,13 @@ granted to each caller.
     terminal, however the terminal went (throne's own close and archive withdraw
     them at once). Another machine's asks are judged only while that machine
     has terminals in the fleet.
+  - `dev-servers.ts`: what an archived or deleted agent leaves serving is
+    stopped, on this machine: servers started from its terminal (by their
+    `HC_TERMINAL_ID`), the isb sandboxes that mount its own worktree or scratch
+    folder (stopped, not deleted, so a resumed agent brings them up again), and
+    the `tailscale serve` routes that lead only to those. Nothing in a folder
+    another live terminal works in is touched, nor a sandbox on a worktree the
+    agent made by hand, which nothing ties to it.
   - `ask-delivery.ts`: the push. When an ask an agent filed with `ask_user` is
     settled, throne types one line into the terminal running the session that
     asked, through herdr-core's `terminal.send`: `[throne inbox] <ask_id>

@@ -93,6 +93,7 @@ import { settleMs, withVerdicts, type ChannelCheck, type ChannelWatch } from "./
 import { type BotFolder, localFolder, remoteFolder } from "./folder.ts"
 import { botLabel, type Bots } from "./bots.ts"
 import { readChanges } from "./changes.ts"
+import type { DevServers } from "./dev-servers.ts"
 import {
   branchName,
   CheckoutError,
@@ -220,6 +221,8 @@ export interface ApiDeps {
   readonly replies?: ReplyInbox
   /** Agents' asks: a closed or archived agent's open ones leave the Inbox. None in tests that need none. */
   readonly asks?: Pick<AgentAsks, "withdrawTerminal">
+  /** Stops what an archived or deleted agent leaves serving. None in tests that need none. */
+  readonly devServers?: Pick<DevServers, "of">
 }
 
 const S = Schema
@@ -1117,6 +1120,19 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       )
     }
     return found[0]?.path ?? project
+  }
+
+  /**
+   * Read before an agent's terminal ends; the answer then stops what it left
+   * serving, in the background: a sandbox can take half a minute to stop.
+   */
+  const devServersOf = async (found: Terminal): Promise<() => void> => {
+    const stop = await deps.devServers?.of(found).catch(() => undefined)
+    return () => {
+      void stop?.().catch((error: unknown) =>
+        console.warn(`dev servers of ${found.address} not stopped:`, error),
+      )
+    }
   }
 
   const close = async (found: Terminal, force = false) => {
@@ -2639,7 +2655,9 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           return { session, labels, granted: capture(found.address) }
         }
         const kept = await read().catch(() => undefined)
+        const stopServers = await devServersOf(found)
         const closed = await close(found, folder === "delete")
+        stopServers()
         // Only once it has ended and its folder is settled, so no resume meets the delete halfway.
         if (kept)
           await deps.parked
@@ -2824,7 +2842,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "archive_agent",
       description:
-        "Archive an agent, as throne's Archive does: its terminal ends, it goes to the top of Done in throne's sidebar, and its conversation stays in its folder to be resumed from there (resume_archived). This is what marking an agent done, or telling it it is done, means. An agent archiving itself passes its own $HC_TERMINAL_ID as agent and self: true.",
+        "Archive an agent, as throne's Archive does: its terminal ends, it goes to the top of Done in throne's sidebar, and its conversation stays in its folder to be resumed from there (resume_archived). The dev servers it left go too: servers started from its terminal, the isb sandboxes on its own worktree or scratch folder (stopped, not deleted), and the tailscale serve routes to them. This is what marking an agent done, or telling it it is done, means. An agent archiving itself passes its own $HC_TERMINAL_ID as agent and self: true.",
       method: "POST",
       path: "terminals/park",
       input: S.Struct({
@@ -2868,7 +2886,9 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         const parked = await deps.parked.park(found, session, capture(found.address))
         if (!parked) throw new ActionError("only an agent can be archived")
         try {
+          const stopServers = await devServersOf(found)
           await call("terminal.kill", { terminal: found.address })
+          stopServers()
           await call("terminal.rm", { terminal: found.address }).catch(() => undefined)
           await deps.asks?.withdrawTerminal(found.address)
           await projects.release(found.address)
