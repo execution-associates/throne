@@ -9,8 +9,8 @@ export const mac = (): boolean =>
 
 export const shortcutActions = [
   { id: "palette", title: "Jump to an agent, a bot or a setting", keys: "mod+k" },
-  { id: "git-agent", title: "New Git agent", keys: "mod+o" },
-  { id: "scratch-agent", title: "New Scratch agent", keys: "mod+shift+o" },
+  { id: "git-agent", title: "New Git agent", keys: "mod+shift+o" },
+  { id: "scratch-agent", title: "New Scratch agent", keys: "mod+shift+p" },
   { id: "terminal", title: "New terminal", keys: "mod+i" },
   { id: "pane-terminal", title: "A new terminal, a tab beside the agent", keys: "mod+d" },
   { id: "turn-tabs", title: "The agent's tabs: beside it or below it", keys: "mod+shift+d" },

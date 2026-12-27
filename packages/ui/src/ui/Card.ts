@@ -97,9 +97,13 @@ export const CardDetail = <M>(h: Html.H<M>, ...text: View.Children<M, never>) =>
  * the bot's own Markdown, so `[#91](…)` is a link "#91", `**this**` bold and
  * `code` a chip, while plain text reads exactly as written.
  */
-export const CardProse = <M>(h: Html.H<M>, text: string) =>
+/** A card's Markdown, at a reading width: a plan, a document of its own, gets more of it. */
+export const CardProse = <M>(h: Html.H<M>, text: string, plan = false) =>
   h.div
-    .class("card-detail min-w-0 max-w-prose text-13 leading-relaxed text-ink")
+    .class(
+      "card-detail min-w-0 text-13 leading-relaxed text-ink",
+      plan ? "max-w-plan" : "max-w-prose",
+    )
     .children(Prose(h, text))
 
 // A bare https link in plain text, up to whitespace; closing punctuation stays text.

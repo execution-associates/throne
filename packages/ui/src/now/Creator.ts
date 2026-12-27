@@ -358,7 +358,7 @@ export const CreatorMessage = UiSchema.TaggedEnum({
 })
 
 export const CreatorEvents = UiSchema.TaggedEnum({
-  /** The person asked for the other kind: the opener holds the kind, as ⌘O and ⌘⇧O set it too. */
+  /** The person asked for the other kind: the opener holds the kind, as ⌘⇧O and ⌘⇧P set it too. */
   ChoseKind: { kind: AgentKind },
   /** What the person changed in this opening, to keep as throne's defaults. */
   Changed: { change: client.AgentDefaultsChange },
