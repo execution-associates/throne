@@ -242,13 +242,6 @@ export interface ServiceDefinition {
   readonly run?: (context: Context) => unknown
 }
 
-/** A job: what main.ts exports as its default. */
-export function job<I = unknown, O = unknown>(
-  definition: JobDefinition<I, O>,
-): JobDefinition<I, O> {
-  return definition
-}
-
 // ---- pipelines ---------------------------------------------------------------------
 
 /** What a condition looks at: `text`, `title`, `from`, `facts.<path>`, or a path in the item. */
@@ -344,6 +337,8 @@ export interface Contract {
 export interface Graph {
   /** By the job's name, as this pipeline has them. */
   readonly contracts?: Readonly<Record<string, Contract>>
+  /** What the pipeline itself takes and gives, when it can be called. */
+  readonly own?: Contract
   readonly nodes: ReadonlyArray<GraphNode>
   readonly edges: ReadonlyArray<GraphEdge>
 }
@@ -1260,6 +1255,3 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
     process.exit(1)
   }
 }
-
-/** `import job from "throne/jobs"` works as well as the named import. */
-export default job

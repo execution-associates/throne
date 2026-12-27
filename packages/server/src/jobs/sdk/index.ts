@@ -3,7 +3,7 @@
 // read it without running it. Each has a contract, the schemas of what it takes
 // and gives: TypeScript checks the wiring by it as the file is saved, throne
 // checks that every job still keeps it, and values are checked by it as they
-// come and go. Copied into each job's folder, beside the runtime (jobs.ts).
+// come and go. Copied into each job's folder, beside the runtime (runtime.ts), which only this file may use.
 import {
   Cause,
   Context,
@@ -31,9 +31,11 @@ import {
   type PushItem,
   type Question,
   type Stream as Line,
-} from "./jobs.ts"
+} from "./runtime.ts"
 
-export type { Outcome, Question }
+export type { Outcome, PushItem, Question }
+/** For `export const workflow = [...] satisfies Workflow`: the stages the job's page draws. */
+export type { Workflow } from "./runtime.ts"
 
 // ---- the run -----------------------------------------------------------------------
 
@@ -303,12 +305,117 @@ export const self = Effect.map(Run, (run) => run.self)
 export const tellBot = (name: string, text: string) => asked((run) => run.bot(name, text))
 /** An item to a webhook this job's settings bind, by the name given there; once. */
 export const push = (hook: string, item: PushItem) => asked((run) => run.hooks[hook]!.push(item))
+/** Fires the bot this job is for: all a bot's job does. */
+export const fireBot = asked((run) => run.botJob())
 /** Asks a decision model typed questions. */
 export const ask = (input: DecideInput): Effect.Effect<Answers, ThroneError, Run> =>
   asked((run) => run.decide(input))
-/** Starts an agent with a prompt; `done` waits for it to be idle. */
-export const agent = (options: { repo: string; prompt: string; title?: string }) =>
-  asked((run) => run.agent(options))
+/** Starts an agent with a prompt, in a repo or "scratch"; `done` waits until it has stopped working. */
+export const agent = (options: {
+  readonly repo: string
+  readonly prompt: string
+  readonly title?: string
+  readonly description?: string
+}) =>
+  Effect.map(
+    asked((run) => run.agent(options)),
+    ({ address, done }) => ({
+      address,
+      done: (wait: { readonly timeout: Duration.Input }) =>
+        asked(() => done({ timeout: Duration.toMillis(wait.timeout) })),
+    }),
+  )
+
+// ---- programs ----------------------------------------------------------------------
+
+/** A program that ended badly, with the end of what it said. */
+export class CommandFailed extends Schema.TaggedError<CommandFailed>()("CommandFailed", {
+  command: Schema.String,
+  code: Schema.Finite,
+  message: Schema.String,
+}) {}
+
+interface CommandOptions {
+  readonly cwd?: string
+  readonly env?: Readonly<Record<string, string | undefined>>
+  readonly stdin?: string
+}
+/** Runs a program with its arguments, no shell between, and has what it said; it is stopped with the run. */
+const command = (
+  argv: ReadonlyArray<string>,
+  options: CommandOptions = {},
+): Effect.Effect<{ readonly out: string; readonly err: string }, CommandFailed> =>
+  Effect.gen(function* () {
+    const failed = (code: number, message: string) =>
+      new CommandFailed({ command: argv[0] ?? "", code, message: message.trim().slice(-2000) })
+    const { out, err, code } = yield* Effect.callback<
+      { out: string; err: string; code: number },
+      CommandFailed
+    >((resume) => {
+      try {
+        const proc = Bun.spawn([...argv], {
+          stdin: options.stdin === undefined ? "ignore" : new Blob([options.stdin]),
+          stdout: "pipe",
+          stderr: "pipe",
+          env: { ...process.env, ...options.env },
+          ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+        })
+        void Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+          proc.exited,
+        ]).then(([out, err, code]) => resume(Effect.succeed({ out, err, code })))
+        return Effect.sync(() => proc.kill())
+      } catch (error) {
+        resume(Effect.fail(failed(127, said(error))))
+        return undefined
+      }
+    })
+    if (code !== 0) return yield* failed(code, err.trim() || out)
+    return { out, err }
+  })
+
+/**
+ * Starts one of this user's systemd units and waits until it stops: the unit
+ * keeps its command, environment and limits. What it wrote is in the run's log.
+ */
+const unit = (name: string) =>
+  runStep(
+    `run ${name}`,
+    { error: CommandFailed },
+    Effect.gen(function* () {
+      const runtime = `/run/user/${process.getuid?.() ?? 1000}`
+      const env = {
+        XDG_RUNTIME_DIR: runtime,
+        DBUS_SESSION_BUS_ADDRESS: `unix:path=${runtime}/bus`,
+      }
+      const since = Math.floor(Date.now() / 1000) - 1
+      const ended = yield* Effect.exit(
+        command(["systemctl", "--user", "start", "--wait", name], { env }),
+      )
+      const shown = yield* command(
+        ["systemctl", "--user", "show", name, "-p", "Result", "-p", "ExecMainStatus", "--value"],
+        { env },
+      )
+      const [result = "", status = ""] = shown.out.trim().split("\n")
+      const journal = yield* command(
+        [
+          ...["journalctl", "--user", "--user-unit", name, "--since", `@${since}`],
+          ...["-o", "cat", "--no-pager", "-n", "2000"],
+        ],
+        { env },
+      )
+      if (journal.out.trim() !== "") console.log(journal.out.trimEnd())
+      if (Exit.isFailure(ended))
+        return yield* new CommandFailed({
+          command: name,
+          code: Number(status) || 1,
+          message: `${name}: ${result || "failed"} (exit ${status || "unknown"})`,
+        })
+      return { result, status: Number(status) }
+    }),
+  )
+export const Command = { run: command, unit }
 
 // ---- contracts ---------------------------------------------------------------------
 
@@ -334,8 +441,8 @@ const encode = <T, E>(schema: Codec<T, E>, value: T) =>
 const document = (schema: Schema.Top | undefined): unknown =>
   schema === undefined ? undefined : Schema.toJsonSchemaDocument(schema)
 
-export interface Script<I, O, IE, OE> {
-  readonly kind: "script"
+/** A job that is called and answers: a script, or a pipeline with an input. */
+export interface Callable<I, O, IE, OE> {
   readonly name: string
   readonly input: Codec<I, IE>
   readonly output: Codec<O, OE>
@@ -345,6 +452,9 @@ export interface Script<I, O, IE, OE> {
   readonly start: (
     input: I,
   ) => Effect.Effect<{ readonly run: string }, ThroneError | Schema.SchemaError, Run>
+}
+export interface Script<I, O, IE, OE> extends Callable<I, O, IE, OE> {
+  readonly kind: "script"
   /** What the job of this name has as its main.ts's default export. */
   readonly handler: (run: (input: I) => Effect.Effect<O, unknown, Run>) => Definition
 }
@@ -352,7 +462,8 @@ export interface Script<I, O, IE, OE> {
 export interface Definition {
   readonly name: string
   readonly contract: () => Contract
-  readonly run: (run: Runtime) => Promise<unknown>
+  readonly run?: (run: Runtime) => Promise<unknown>
+  readonly fetch?: (request: Request) => Response | Promise<Response>
 }
 
 const finish = async (effect: Effect.Effect<unknown, unknown, Run>, run: Runtime) => {
@@ -367,30 +478,41 @@ const finish = async (effect: Effect.Effect<unknown, unknown, Run>, run: Runtime
   throw new Error(why(exit.cause))
 }
 
-const define = <I, O, IE, OE>(
+const callable = <I, O, IE, OE>(
   name: string,
-  shape: { readonly input: Codec<I, IE>; readonly output: Codec<O, OE> },
+  input: Codec<I, IE>,
+  output: Codec<O, OE>,
+): Callable<I, O, IE, OE> => ({
+  name,
+  input,
+  output,
+  call: (given) =>
+    Effect.gen(function* () {
+      const encoded = yield* encode(input, given)
+      const ended = yield* sure((run) => run.run(name, encoded))
+      if (ended.status !== "succeeded")
+        return yield* new CallError({
+          job: name,
+          status: ended.status,
+          message: `${name} ${ended.status}: ${ended.error ?? "no reason"}`,
+        })
+      return yield* Schema.decodeUnknownEffect(output)(ended.output)
+    }),
+  start: (given) =>
+    Effect.flatMap(encode(input, given), (encoded) => asked((run) => run.start(name, encoded))),
+})
+
+/** What is not said is any JSON. */
+type Shape<I, O, IE, OE> = { readonly input?: Codec<I, IE>; readonly output?: Codec<O, OE> }
+const define = <I = Schema.Json, O = Schema.Json, IE = I, OE = O>(
+  name: string,
+  shape: Shape<I, O, IE, OE> = {},
 ): Script<I, O, IE, OE> => {
-  const { input, output } = shape
+  const input = (shape.input ?? Schema.Json) as Codec<I, IE>
+  const output = (shape.output ?? Schema.Json) as Codec<O, OE>
   return {
+    ...callable(name, input, output),
     kind: "script",
-    name,
-    input,
-    output,
-    call: (given) =>
-      Effect.gen(function* () {
-        const encoded = yield* encode(input, given)
-        const ended = yield* sure((run) => run.run(name, encoded))
-        if (ended.status !== "succeeded")
-          return yield* new CallError({
-            job: name,
-            status: ended.status,
-            message: `${name} ${ended.status}: ${ended.error ?? "no reason"}`,
-          })
-        return yield* Schema.decodeUnknownEffect(output)(ended.output)
-      }),
-    start: (given) =>
-      Effect.flatMap(encode(input, given), (encoded) => asked((run) => run.start(name, encoded))),
     handler: (run) => ({
       name,
       contract: () => ({ input: document(input), output: document(output) }),
@@ -413,14 +535,12 @@ const define = <I, O, IE, OE>(
  */
 export const Script = {
   define,
-  make: <I, O, IE, OE>(
+  make: <I = Schema.Json, O = Schema.Json, IE = I, OE = O>(
     name: string,
-    shape: {
-      readonly input: Codec<I, IE>
-      readonly output: Codec<O, OE>
+    shape: Shape<I, O, IE, OE> & {
       readonly run: (input: I) => Effect.Effect<O, unknown, Run>
     },
-  ): Definition => define(name, shape).handler(shape.run),
+  ): Definition => define<I, O, IE, OE>(name, shape).handler(shape.run),
 }
 
 export interface Service<A, AE> {
@@ -437,9 +557,13 @@ export interface Service<A, AE> {
       | ((
           emit: (item: A) => Effect.Effect<void, ThroneError | Schema.SchemaError, Run>,
         ) => Effect.Effect<unknown, unknown, Run>),
+    options?: { readonly fetch?: Fetch },
   ) => Definition
 }
+/** Answers requests on the service's port, on this machine alone. A Hono app's `fetch` is one. */
+type Fetch = (request: Request) => Response | Promise<Response>
 export const Service = {
+  /** One that is a part of pipelines: what it emits. */
   define: <A, AE>(name: string, shape: { readonly emits: Codec<A, AE> }): Service<A, AE> => {
     const emit = (item: A) =>
       Effect.flatMap(encode(shape.emits, item), (encoded) => asked((run) => run.emit(encoded)))
@@ -447,14 +571,30 @@ export const Service = {
       kind: "service",
       name,
       emits: shape.emits,
-      handler: (run) => ({
+      handler: (run, options) => ({
         name,
         contract: () => ({ emits: document(shape.emits) }),
         run: (runtime) =>
           finish(typeof run === "function" ? run(emit) : Stream.runForEach(run, emit), runtime),
+        ...options,
       }),
     }
   },
+  /** One that only keeps going, or only answers requests, or both. */
+  make: (
+    name: string,
+    does: { readonly run?: Effect.Effect<unknown, unknown, Run>; readonly fetch?: Fetch },
+  ): Definition => ({
+    name,
+    contract: () => ({}),
+    ...(does.fetch === undefined ? {} : { fetch: does.fetch }),
+    ...(does.run === undefined
+      ? {}
+      : {
+          run: (runtime: Runtime) =>
+            finish(does.run as Effect.Effect<unknown, unknown, Run>, runtime),
+        }),
+  }),
 }
 
 // ---- pipelines ---------------------------------------------------------------------
@@ -514,6 +654,9 @@ export type Told =
     }
   | { readonly note: string }
 
+/** A script, or a pipeline that can be called. */
+type Part<I, O> = Callable<any, any, I, O> & { readonly kind: "script" | "pipeline" }
+
 export interface End {
   readonly kind: "end"
   readonly part: (parts: PipelineParts) => Line
@@ -523,7 +666,8 @@ type Each<O> = O extends null | undefined | void ? never : O extends ReadonlyArr
 
 /** Items on their way: `A` is each as JSON, as throne moves it and the next part is given it. */
 export interface Flow<A> {
-  /** On to where items end up. */
+  /** On to what the pipeline answers, or to where items end up. */
+  to<O>(end: Answer<O> & Takes<A, O>): Wire
   to(end: End & Sendable<A>): Wire
   /** On to a script; what it answers goes on from it. */
   to<I, O>(part: Script<any, any, I, O> & Takes<A, I>, options?: PartOptions): Flow<Each<O>>
@@ -569,9 +713,9 @@ class Flowing {
   private then(next: (line: Line, wiring: Wiring) => Line) {
     return new Flowing((wiring) => next(wiring.line(this), wiring))
   }
-  to(part: Script<any, any, any, any> | End, options?: PartOptions) {
+  to(part: Part<any, any> | End, options?: PartOptions) {
     return this.then((line, wiring) =>
-      line.to(part.kind === "end" ? part.part(wiring.parts) : wiring.script(part, options)),
+      line.to(part.kind === "end" ? part.part(wiring.parts) : wiring.part(part, options)),
     )
   }
   where(...conditions: ReadonlyArray<Condition>) {
@@ -629,7 +773,7 @@ class Wiring {
     this.lines.set(flow, made)
     return made
   }
-  note(part: Script<any, any, any, any> | Service<any, any>) {
+  note(part: Part<any, any> | Service<any, any>) {
     this.contracts[part.name] =
       part.kind === "service"
         ? { emits: document(part.emits) }
@@ -639,8 +783,9 @@ class Wiring {
     if (options) this.given.set(id, options)
     return this.given.get(id) ?? {}
   }
-  script(part: Script<any, any, any, any>, options?: PartOptions): Line {
+  part(part: Part<any, any>, options?: PartOptions): Line {
     this.note(part)
+    if (part.kind === "pipeline") return this.parts.pipeline(part.name)
     const { title, atOnce } = this.options(`script ${part.name}`, options)
     return this.parts.script(part.name, {
       ...(title === undefined ? {} : { title }),
@@ -657,37 +802,96 @@ class Wiring {
 const flow = <A>(make: (wiring: Wiring) => Line) => new Flowing(make) as unknown as Flow<A>
 const end = (part: (parts: PipelineParts) => Line): End => ({ kind: "end", part })
 
+const wire = (
+  name: string,
+  wires: ReadonlyArray<Wire | Flow<any>>,
+  own?: () => Contract,
+): PipelineDefinition => {
+  const contracts: Record<string, Contract> = {}
+  const { graph } = wired((parts) => {
+    const wiring = new Wiring(parts)
+    for (const one of wires) wiring.line(one as unknown as Flowing)
+    Object.assign(contracts, wiring.contracts)
+  })
+  return {
+    name,
+    graph: () => ({ ...graph(), contracts, ...(own === undefined ? {} : { own: own() }) }),
+  }
+}
+export interface PipelineDefinition {
+  readonly name: string
+  readonly graph: () => Graph
+}
+/** A pipeline that is called with an input and answers, as a script is, or is a part of another. */
+export interface CallablePipeline<I, O, IE, OE> extends Callable<I, O, IE, OE> {
+  readonly kind: "pipeline"
+  /** What its main.ts exports: from what it is called with, to `answer`. */
+  readonly wire: (
+    wires: (parts: {
+      readonly input: Flow<IE>
+      readonly answer: Answer<OE>
+    }) => ReadonlyArray<Wire | Flow<any>>,
+  ) => PipelineDefinition
+}
+interface Answer<OE> extends End {
+  readonly answers: OE
+}
+
 /** A pipeline: what flows where. Throne reads it as it is saved, and moves items along just that. */
 export const Pipeline = {
-  make: (name: string, wires: ReadonlyArray<Wire | Flow<any>>) => {
-    const contracts: Record<string, Contract> = {}
-    const { graph } = wired((parts) => {
-      const wiring = new Wiring(parts)
-      for (const one of wires) wiring.line(one as unknown as Flowing)
-      Object.assign(contracts, wiring.contracts)
-    })
-    return { name, graph: (): Graph => ({ ...graph(), contracts }) }
-  },
+  make: (name: string, wires: ReadonlyArray<Wire | Flow<any>>): PipelineDefinition =>
+    wire(name, wires),
+  define: <I, O, IE, OE>(
+    name: string,
+    shape: { readonly input: Codec<I, IE>; readonly output: Codec<O, OE> },
+  ): CallablePipeline<I, O, IE, OE> => ({
+    ...callable(name, shape.input, shape.output),
+    kind: "pipeline",
+    wire: (wires) =>
+      wire(
+        name,
+        wires({
+          input: flow<IE>((wiring) => wiring.parts.input),
+          answer: end((parts) => parts.output) as Answer<OE>,
+        }),
+        () => ({ input: document(shape.input), output: document(shape.output) }),
+      ),
+  }),
   /** What a service emits. */
   from: <AE>(service: Service<any, AE>, options?: PartOptions): Flow<AE> =>
     flow((wiring) => wiring.service(service, options)),
   /** What a script answers whenever something of its own starts it: its webhook, its schedule, a person. */
   started: <O>(script: Script<any, any, any, O>, options?: PartOptions): Flow<Each<O>> =>
-    flow((wiring) => wiring.parts.started(wiring.script(script, options))),
+    flow((wiring) => wiring.parts.started(wiring.part(script, options))),
   /** What a script answers, run so often; it is given nothing. */
   every: <O>(
     duration: Duration.Input,
     script: Script<any, any, any, O>,
     options?: PartOptions,
   ): Flow<Each<O>> =>
-    flow((wiring) => wiring.parts.every(span(duration), wiring.script(script, options))),
+    flow((wiring) => wiring.parts.every(span(duration), wiring.part(script, options))),
   cron: <O>(
     expression: string,
     zone: string,
     script: Script<any, any, any, O>,
     options?: PartOptions,
   ): Flow<Each<O>> =>
-    flow((wiring) => wiring.parts.cron(expression, zone, wiring.script(script, options))),
+    flow((wiring) => wiring.parts.cron(expression, zone, wiring.part(script, options))),
+  /** What a script answers, run at each of throne's events that match; it is given the event. */
+  event: <O>(
+    event: "ask_changed" | "run_ended" | "agent_idle",
+    match: Readonly<Record<string, string>>,
+    script: Script<any, any, any, O>,
+    options?: PartOptions,
+  ): Flow<Each<O>> =>
+    flow((wiring) => wiring.parts.event(event, match, wiring.part(script, options))),
+  /** A bot's job: its bot stays in charge of it, and it is only shown here. */
+  botJob: (name: string, options?: PartOptions): Wire =>
+    flow((wiring) =>
+      wiring.parts.started(
+        wiring.parts.script(name, options?.title === undefined ? {} : { title: options.title }),
+      ),
+    ) as unknown as Wire,
   /** What comes to a webhook that is there already. */
   webhook: <AE>(name: string, schema: Codec<any, AE>): Flow<AE> => {
     void schema

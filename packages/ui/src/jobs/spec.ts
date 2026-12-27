@@ -595,39 +595,40 @@ export interface Starter {
   readonly spec: JobSpec
 }
 
-const header = 'import { job } from "throne/jobs"\n'
-
-/** The scripts a new job starts from (sdk/jobs.ts is what they are written with). */
+/** The scripts a new job starts from (packages/server's sdk/index.ts is what they are written with). */
 export const starters: Record<JobStarter, Starter> = {
   blank: {
     label: "Blank script",
     blurb: "A step that answers, and a log line.",
     name: "new-job",
     spec: {
-      code: `${header}
-export default job({
-  async run({ input, step, log }) {
-    const now = await step("hello", () => new Date().toISOString())
-    log("hello at", now, "with", input)
+      code: `import { Effect } from "effect"
+import { Script, Step } from "throne"
+
+export default Script.make("new-job", {
+  run: Effect.fn(function* (input) {
+    const now = yield* Step.run("hello", Effect.sync(() => new Date().toISOString()))
+    yield* Effect.log("hello at", now, "with", input)
     return { now }
-  },
+  }),
 })
 `,
     },
   },
   command: {
     label: "Run a command",
-    blurb: "A shell command with Bun's $, its output kept.",
+    blurb: "A program, its output kept.",
     name: "run-a-command",
     spec: {
-      code: `${header}import { $ } from "bun"
+      code: `import { Effect } from "effect"
+import { Command, CommandFailed, Script, Step } from "throne"
 
-export default job({
-  async run({ step, log }) {
-    const disk = await step("disk", () => $\`df -h /\`.text())
-    log(disk)
-    return { disk }
-  },
+export default Script.make("run-a-command", {
+  run: Effect.fn(function* () {
+    const { out } = yield* Step.run("disk", { error: CommandFailed }, Command.run(["df", "-h", "/"]))
+    yield* Effect.log(out)
+    return { disk: out }
+  }),
 })
 `,
     },
@@ -637,12 +638,13 @@ export default job({
     blurb: "Sends a bot a message, once a run.",
     name: "message-a-bot",
     spec: {
-      code: `${header}
-export default job({
-  async run({ input, bot }) {
-    const name = (input as { bot?: string } | null)?.bot ?? "stub"
-    await bot(name, "Hello from a throne job.")
-  },
+      code: `import { Effect, Schema } from "effect"
+import { Script, tellBot } from "throne"
+
+export default Script.make("message-a-bot", {
+  input: Schema.Struct({ bot: Schema.String }),
+  output: Schema.Null,
+  run: ({ bot }) => Effect.as(tellBot(bot, "Hello from a throne job."), null),
 })
 `,
       settings: { input: { bot: "stub" } },
@@ -653,17 +655,20 @@ export default job({
     blurb: "Starts an agent with a prompt and waits until it is done.",
     name: "start-an-agent",
     spec: {
-      code: `${header}
-export default job({
-  async run({ agent, log }) {
-    const started = await agent({
+      code: `import { Effect } from "effect"
+import { agent, Script } from "throne"
+
+export default Script.make("start-an-agent", {
+  run: Effect.fn(function* () {
+    const started = yield* agent({
       repo: "scratch",
       prompt: "Say hello, then stop.",
       title: "Hello from a job",
     })
-    log("started", started.address)
-    await started.done({ timeout: "1h" })
-  },
+    yield* Effect.log("started", started.address)
+    yield* started.done({ timeout: "1 hour" })
+    return { agent: started.address }
+  }),
 })
 `,
     },

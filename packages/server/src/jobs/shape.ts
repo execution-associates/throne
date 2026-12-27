@@ -1,6 +1,6 @@
 import { parse } from "@babel/parser"
 import { traverseFast, type Node } from "@babel/types"
-import { jobsModules } from "./former-name.ts"
+import { sdkPackage } from "./former-name.ts"
 
 export interface ShapeStep {
   kind: string
@@ -73,19 +73,22 @@ function workflowOf(value: Node | null | undefined): ShapeStep[] {
   return stages
 }
 
-const optionsIndex: Record<string, number> = {
-  step: 1,
-  sleep: 1,
-  waitFor: 1,
-  bot: 2,
-  agent: 0,
-  run: 2,
-  map: 2,
-  push: 1,
+/** What of the library a run does that is drawn, and where each has its options. */
+const drawnCalls: Record<string, { readonly kind: string; readonly options: number }> = {
+  "Step.run": { kind: "step", options: 1 },
+  sleep: { kind: "sleep", options: 1 },
+  waitFor: { kind: "waitFor", options: 1 },
+  tellBot: { kind: "bot", options: 2 },
+  agent: { kind: "agent", options: 0 },
+  push: { kind: "push", options: 2 },
+  "Command.unit": { kind: "step", options: 1 },
 }
 
-// Follow only the default export. A bundled script can contain other complete jobs,
-// and a database's run(sql) is not the job context's run(child).
+/**
+ * The steps a script names, in the order they are written: from its default
+ * export through what it uses of its own file. Only what is imported from
+ * `throne` counts, so a database's `run` is no step.
+ */
 export function shapeOf(
   code: string,
   invalid?: (message: string) => never,
@@ -104,162 +107,87 @@ export function shapeOf(
     if (bundled) invalid?.(`main.ts: // @bun requires plain JavaScript. ${error.message}`)
     return []
   }
-  const bindings = new Map<string, Node>()
-  const constructors = new Set<string>()
+  /** What this file has at its top, by name. */
+  const own = new Map<string, Node>()
+  /** The library's names, by what they are called here. */
+  const library = new Map<string, string>()
   let entry: Node | undefined
   for (const statement of body) {
-    if (
-      statement.type === "ExportNamedDeclaration" &&
-      statement.declaration?.type === "VariableDeclaration"
-    ) {
-      for (const decl of statement.declaration.declarations) {
-        if (decl.id.type !== "Identifier" || decl.id.name !== "workflow") continue
-        try {
-          return workflowOf(decl.init)
-        } catch (error) {
-          if (!(error instanceof SyntaxError)) throw error
-          // Older revisions with invalid metadata must still open for editing.
-          invalid?.(error.message)
-        }
-      }
-    }
     const declaration =
       statement.type === "ExportNamedDeclaration" ? statement.declaration : statement
-    if (statement.type === "ImportDeclaration" && jobsModules.includes(statement.source.value)) {
-      for (const spec of statement.specifiers) constructors.add(spec.local.name)
+    if (statement.type === "ImportDeclaration") {
+      if (statement.source.value !== sdkPackage) continue
+      for (const one of statement.specifiers)
+        if (one.type === "ImportSpecifier")
+          library.set(
+            one.local.name,
+            one.imported.type === "Identifier" ? one.imported.name : one.imported.value,
+          )
     } else if (declaration?.type === "VariableDeclaration") {
-      for (const decl of declaration.declarations) {
-        if (decl.id.type === "Identifier" && decl.init) bindings.set(decl.id.name, decl.init)
+      for (const one of declaration.declarations) {
+        if (one.id.type !== "Identifier" || !one.init) continue
+        if (statement.type === "ExportNamedDeclaration" && one.id.name === "workflow")
+          try {
+            return workflowOf(one.init)
+          } catch (error) {
+            if (!(error instanceof SyntaxError)) throw error
+            // Older revisions with invalid metadata must still open for editing.
+            invalid?.(error.message)
+          }
+        own.set(one.id.name, one.init)
       }
-    } else if (declaration?.type === "FunctionDeclaration" && declaration.id) {
-      bindings.set(declaration.id.name, declaration)
-    } else if (statement.type === "ExportDefaultDeclaration") entry = statement.declaration
-    else if (statement.type === "ExportNamedDeclaration") {
-      for (const spec of statement.specifiers) {
-        if (
-          spec.type === "ExportSpecifier" &&
-          spec.exported.type === "Identifier" &&
-          spec.exported.name === "default"
-        )
-          entry = spec.local
-      }
-    }
-  }
-  const resolve = (node: Node | undefined) => {
-    const seen = new Set<Node>()
-    while (node?.type === "Identifier" && bindings.has(node.name)) {
-      if (seen.has(node)) return undefined
-      seen.add(node)
-      node = bindings.get(node.name)
-    }
-    return node
+    } else if (declaration?.type === "FunctionDeclaration" && declaration.id)
+      own.set(declaration.id.name, declaration)
+    else if (statement.type === "ExportDefaultDeclaration") entry = statement.declaration
   }
   const out: ShapeStep[] = []
-  const visited = new Set<Node>()
-  function visit(target: Node | undefined) {
-    const root = resolve(target)
-    if (!root || visited.has(root)) return
-    visited.add(root)
-    const factory =
-      root?.type === "CallExpression" &&
-      root.callee.type === "Identifier" &&
-      !constructors.has(root.callee.name)
-        ? resolve(root.callee)
-        : root
-    traverseFast(factory, (node) => {
-      if (
-        node.type !== "CallExpression" ||
-        node.callee.type !== "Identifier" ||
-        !constructors.has(node.callee.name)
-      )
-        return
-      visitRun(resolve(property(resolve(node.arguments[0]), "run")), 0)
-      return traverseFast.skip
-    })
+  const seen = new Set<Node>()
+  const nameOf = (callee: Node): string | undefined => {
+    if (callee.type === "Identifier") return library.get(callee.name)
+    if (callee.type !== "MemberExpression" || callee.computed) return undefined
+    const { object, property: member } = callee
+    if (member.type !== "Identifier" || object.type !== "Identifier") return undefined
+    const of = library.get(object.name)
+    return of === undefined ? undefined : `${of}.${member.name}`
   }
-  function visitRun(run: Node | undefined, position: number) {
-    if (!run || !("params" in run) || !("body" in run)) return
-    const context = run.params[position]
-    if (!context || visited.has(context)) return
-    visited.add(context)
-    const methods = new Map<string, string>()
-    if (context?.type === "ObjectPattern") {
-      for (const p of context.properties) {
-        if (
-          p.type === "ObjectProperty" &&
-          p.key.type === "Identifier" &&
-          p.value.type === "Identifier"
-        )
-          methods.set(p.value.name, p.key.name)
-      }
-    }
-    traverseFast(run.body, (call) => {
-      if (call.type !== "CallExpression") return
-      const fn = call.callee
-      let kind
-      let hook: string | undefined
-      if (fn.type === "Identifier") {
-        kind = methods.get(fn.name)
-        if (!kind && context.type === "Identifier" && bindings.has(fn.name)) {
-          const index = call.arguments.findIndex(
-            (arg) => arg.type === "Identifier" && arg.name === context.name,
-          )
-          if (index >= 0) visitRun(resolve(fn), index)
-        }
+  const visit = (root: Node | undefined) => {
+    if (!root || seen.has(root)) return
+    seen.add(root)
+    traverseFast(root, (node) => {
+      if (node.type === "Identifier") visit(own.get(node.name))
+      if (node.type !== "CallExpression") return
+      const { callee } = node
+      const [first] = node.arguments
+      const called = nameOf(callee)
+      const drawn = called === undefined ? undefined : drawnCalls[called]
+      if (drawn) {
+        const { kind } = drawn
+        const given =
+          kind === "agent"
+            ? literal(property(first, "title") ?? property(first, "repo"))
+            : kind === "sleep" && first?.type === "NumericLiteral"
+              ? `${first.value}ms`
+              : literal(first)
+        const name = called === "Command.unit" && given ? `run ${given}` : given
+        if (!name) return
+        const description = literal(property(node.arguments[drawn.options], "description"))?.trim()
+        out.push(description ? { kind, name, description } : { kind, name })
       } else if (
-        fn.type === "MemberExpression" &&
-        !fn.computed &&
-        fn.object.type === "Identifier" &&
-        context?.type === "Identifier" &&
-        fn.property.type === "Identifier"
+        // Another job, by its definition: resize.call(…)
+        callee.type === "MemberExpression" &&
+        callee.property.type === "Identifier" &&
+        (callee.property.name === "call" || callee.property.name === "start") &&
+        callee.object.type === "Identifier"
       ) {
-        if (fn.object.name === context.name) kind = fn.property.name
-        else if (
-          fn.property.name === "run" &&
-          call.arguments[0]?.type === "Identifier" &&
-          call.arguments[0].name === context.name
-        ) {
-          // A wrapper can guard the run and delegate to another job with the same context.
-          visit(fn.object)
-        }
+        const defined = own.get(callee.object.name)
+        const made = defined?.type === "CallExpression" ? nameOf(defined.callee) : undefined
+        const name =
+          defined?.type === "CallExpression" && made?.endsWith(".define")
+            ? literal(defined.arguments[0])
+            : callee.object.name
+        if (name && (made !== undefined || !own.has(callee.object.name)) && first !== undefined)
+          out.push({ kind: "run", name })
       }
-      // hooks.ORDERS.push(…), or context.hooks.ORDERS.push(…)
-      if (
-        fn.type === "MemberExpression" &&
-        fn.property.type === "Identifier" &&
-        fn.property.name === "push" &&
-        fn.object.type === "MemberExpression" &&
-        !fn.object.computed &&
-        fn.object.property.type === "Identifier"
-      ) {
-        const from = fn.object.object
-        const hooks =
-          from.type === "Identifier"
-            ? methods.get(from.name) === "hooks"
-            : from.type === "MemberExpression" &&
-              from.object.type === "Identifier" &&
-              context.type === "Identifier" &&
-              from.object.name === context.name &&
-              from.property.type === "Identifier" &&
-              from.property.name === "hooks"
-        if (hooks) {
-          kind = "push"
-          hook = fn.object.property.name
-        }
-      } else if (kind === "push") return
-      if (!kind || !Object.hasOwn(optionsIndex, kind)) return
-      const [first] = call.arguments
-      const name =
-        hook ??
-        (kind === "agent"
-          ? literal(property(first, "title") ?? property(first, "repo"))
-          : kind === "sleep" && first?.type === "NumericLiteral"
-            ? `${first.value}ms`
-            : literal(first))
-      if (!name) return
-      const options = call.arguments[optionsIndex[kind]!]
-      const description = literal(property(options, "description"))?.trim()
-      out.push(description ? { kind, name, description } : { kind, name })
     })
   }
   visit(entry)

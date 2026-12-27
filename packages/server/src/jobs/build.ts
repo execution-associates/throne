@@ -5,30 +5,27 @@
 // (job_versions.build); any later build of it (another machine, a state
 // folder emptied) installs from that lock, so a revision's runs all run the
 // same packages.
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { isBuiltin } from "node:module"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
-import sdkModule from "./sdk/jobs.ts" with { type: "text" }
+import sdkModule from "./sdk/runtime.ts" with { type: "text" }
 import effectPackage from "effect/package.json" with { type: "json" }
 import rootPackage from "../../../../package.json" with { type: "json" }
 import libraryModule from "./sdk/index.ts" with { type: "text" }
 import { filesOf, importNames, type JobSpec } from "./spec.ts"
 import { badGraph } from "./graph.ts"
-import type { Contract, Graph } from "./sdk/jobs.ts"
-import { builtMark, sdkFolder, sdkNames, sdkPackage, starterFile } from "./former-name.ts"
+import type { Contract, Graph } from "./sdk/runtime.ts"
+import { builtMark, formerModules, sdkFolder, sdkPackage, starterFile } from "./former-name.ts"
 
 /** Bun imports the SDK's source as its text (with { type: "text" }). */
 const sdkSource = sdkModule as unknown as string
 const librarySource = libraryModule as unknown as string
+/** The library, and the runtime it is on. */
+const sources = [
+  ["index.ts", librarySource],
+  ["runtime.ts", sdkSource],
+] as const
 /** What a job is built with: one Effect for every job, and what checks its types as it is saved. */
 const tools = {
   effect: effectPackage.version,
@@ -92,16 +89,16 @@ export const built = (dir: string, lock: string | undefined): boolean =>
  * speak to each other, so it is throne's version that counts, not the revision's.
  */
 export function refreshSdk(dir: string): void {
-  for (const file of [
-    join(dir, sdkFolder, "jobs.ts"),
-    join(dir, "node_modules", sdkPackage, "jobs.ts"),
-  ]) {
-    if (existsSync(file) && readFileSync(file, "utf8") === sdkSource) continue
-    // Renamed into place: another run of the revision may be reading it.
-    const next = `${file}.${process.pid}`
-    writeFileSync(next, sdkSource)
-    renameSync(next, file)
-  }
+  // One from before the library runs with the SDK it has.
+  if (!existsSync(join(dir, sdkFolder))) return
+  for (const [name, source] of sources)
+    for (const file of [join(dir, sdkFolder, name), join(dir, "node_modules", sdkPackage, name)]) {
+      if (existsSync(file) && readFileSync(file, "utf8") === source) continue
+      // Renamed into place: another run of the revision may be reading it.
+      const next = `${file}.${process.pid}`
+      writeFileSync(next, source)
+      renameSync(next, file)
+    }
 }
 
 /**
@@ -175,7 +172,25 @@ async function unresolved(dir: string, timeoutMs: number): Promise<string | unde
  * Makes `dir` the revision's folder. With `lock` (the revision was built
  * before) its packages are installed from it and nothing else.
  */
-export async function buildRevision(
+export const buildRevision = (...given: Parameters<typeof buildAlone>): Promise<Build> => {
+  // A few at a time: each checks its types, and many at once would starve what runs.
+  return limited(() => buildAlone(...given))
+}
+const most = 4
+let going = 0
+const queue: Array<() => void> = []
+async function limited<T>(work: () => Promise<T>): Promise<T> {
+  if (going >= most) await new Promise<void>((resolve) => queue.push(resolve))
+  else going++
+  try {
+    return await work()
+  } finally {
+    const next = queue.shift()
+    if (next) next()
+    else going--
+  }
+}
+async function buildAlone(
   dir: string,
   spec: JobSpec,
   lock?: string,
@@ -184,27 +199,33 @@ export async function buildRevision(
   const at = Date.now()
   const wrong = syntaxError(spec.code)
   if (wrong) return { ok: false, at, error: `main.ts: ${wrong}` }
+  for (const [path, text] of Object.entries(filesOf(spec)))
+    if (formerModules.some((name) => text.includes(`"${name}"`) || text.includes(`'${name}'`)))
+      return {
+        ok: false,
+        at,
+        error: `${path}: jobs are written with Effect: import { Script, Step } from "throne"`,
+      }
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(join(dir, sdkFolder), { recursive: true })
   for (const [path, text] of Object.entries(filesOf(spec))) {
     mkdirSync(dirname(join(dir, path)), { recursive: true })
     writeFileSync(join(dir, path), text)
   }
-  writeFileSync(join(dir, sdkFolder, "jobs.ts"), sdkSource)
-  writeFileSync(join(dir, sdkFolder, "index.ts"), librarySource)
+  for (const [name, source] of sources) writeFileSync(join(dir, sdkFolder, name), source)
   writeFileSync(
     join(dir, sdkFolder, "package.json"),
     JSON.stringify({
       name: sdkPackage,
       private: true,
       type: "module",
-      exports: { ".": "./index.ts", "./jobs": "./jobs.ts" },
+      exports: { ".": "./index.ts", "./runtime": "./runtime.ts" },
     }),
   )
   // One file for all three: throne only reads what main.ts says as it is saved, and runs it after.
   writeFileSync(
     join(dir, starterFile),
-    `import definition from "./main.ts"\nimport { __main } from "${sdkPackage}/jobs"\nawait __main(definition, ${JSON.stringify(spec.pipeline ? "pipeline" : spec.service ? "service" : "script")})\n`,
+    `import definition from "./main.ts"\nimport { __main } from "./${sdkFolder}/runtime.ts"\nawait __main(definition, ${JSON.stringify(spec.pipeline ? "pipeline" : spec.service ? "service" : "script")})\n`,
   )
   const dependencies = dependenciesOf(spec, lock)
   writeFileSync(
@@ -270,11 +291,6 @@ export async function buildRevision(
       at,
       error: `bun install: ${(err || out).trim().slice(-4000) || `exited ${code}`}`,
     }
-  }
-  // The names a script may import the SDK by that the lock does not have.
-  for (const name of sdkNames) {
-    const at = join(dir, "node_modules", name)
-    if (!existsSync(at)) symlinkSync(join("..", sdkFolder), at)
   }
   if (lock === undefined) {
     const missing = await unresolved(dir, timeoutMs)

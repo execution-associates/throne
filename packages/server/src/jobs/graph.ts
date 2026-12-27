@@ -2,7 +2,7 @@
 // graph itself is what the pipeline's main.ts wires (sdk/jobs.ts, `pipeline`).
 import { badDecision, type Decision } from "../decisions/rules.ts"
 import { badCondition } from "../push/match.ts"
-import type { Contract, Graph, GraphEdge, GraphNode } from "./sdk/jobs.ts"
+import type { Contract, Graph, GraphEdge, GraphNode } from "./sdk/runtime.ts"
 
 export type { Contract, Graph, GraphEdge, GraphNode }
 

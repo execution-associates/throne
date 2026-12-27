@@ -33,7 +33,12 @@ import {
 } from "./graph.ts"
 import type { EventConfig, ScheduleConfig } from "./spec.ts"
 import { kindOf } from "./spec.ts"
+import type { Build } from "./build.ts"
 import { type Job, JobError, type JobStore, nextOf, type RunSummary } from "./store.ts"
+
+/** What a job takes and gives, as it was built. */
+export const contractOf = (build: Build | undefined): Contract | undefined =>
+  build?.contract ?? build?.graph?.own
 
 /** A graph whose parts are found: `ref` is the job, webhook, bot or project each is. */
 export type Placed = GraphNode & { readonly ref?: string }
@@ -221,7 +226,12 @@ export class Pipelines {
   }
 
   /** Finds each part of a graph; throws, saying which is not there. */
-  async place(job: Pick<Job, "id" | "name">, graph: Graph): Promise<Wiring> {
+  async place(
+    job: Pick<Job, "id" | "name">,
+    graph: Graph,
+    /** What is saved with it, by the job's id: held to that, not to what is live. */
+    along: ReadonlyMap<string, Contract | undefined> = new Map(),
+  ): Promise<Wiring> {
     const nodes: Placed[] = []
     for (const node of graph.nodes) {
       if (isJob(node)) {
@@ -236,7 +246,7 @@ export class Pipelines {
             422,
           )
         if (node.kind === "pipeline") await this.nests(job, found)
-        await this.keeps(found, node.name, graph.contracts?.[node.name])
+        await this.keeps(found, node.name, graph.contracts?.[node.name], along)
         nodes.push({ ...node, ref: found.id })
       } else if (node.kind === "webhook") {
         const source = await this.deps.push.source(node.name)
@@ -271,9 +281,16 @@ export class Pipelines {
   }
 
   /** Refuses a part this pipeline has another way than the job itself says it is. */
-  private async keeps(part: Job, name: string, has: Contract | undefined): Promise<void> {
+  private async keeps(
+    part: Job,
+    name: string,
+    has: Contract | undefined,
+    along: ReadonlyMap<string, Contract | undefined>,
+  ): Promise<void> {
     if (has === undefined) return
-    const own = (await this.deps.jobs.buildOf(part.id, part.revision))?.contract
+    const own = along.has(part.id)
+      ? along.get(part.id)
+      : contractOf(await this.deps.jobs.buildOf(part.id, part.revision))
     const differs = own === undefined ? "a contract" : differing(has, own)
     if (differs === undefined) return
     throw new JobError(
@@ -285,15 +302,21 @@ export class Pipelines {
   }
 
   /** Why a job's new revision would break a pipeline it is in: undefined when it would not. */
-  async breaks(job: Pick<Job, "id">, next: Contract | undefined): Promise<string | undefined> {
+  async breaks(
+    job: Pick<Job, "id">,
+    next: Contract | undefined,
+    /** Pipelines saved with it: each is held to it as it is placed. */
+    along: ReadonlyMap<string, Contract | undefined> = new Map(),
+  ): Promise<string | undefined> {
     if (next === undefined) return undefined
     for (const row of await this.using(job.id)) {
+      if (along.has(row.job_id)) continue
       // By the name it was wired by: it may have another since.
       const name = row.graph.nodes.find((one) => one.ref === job.id)?.name ?? ""
       const has = row.graph.contracts?.[name]
       const differs = has === undefined ? undefined : differing(has, next)
       if (differs !== undefined)
-        return `${row.name} has ${name} as a part, and its ${differs} would no longer be what is wired there`
+        return `${row.name} has ${name} as a part, and its ${differs} would no longer be what is wired there: save both together (save_jobs)`
     }
     return undefined
   }

@@ -1177,7 +1177,7 @@ export const JobPage = Html.component({
     const deps = dependenciesOf(job)
     const depsSummary = () =>
       deps.length === 0
-        ? h.p.class("text-13 text-muted").children("Only Bun and throne/jobs.")
+        ? h.p.class("text-13 text-muted").children("Only Bun, effect and throne.")
         : h.div.class("flex flex-col gap-1").children(
             deps.map((one) =>
               h.div
@@ -1850,7 +1850,7 @@ export const JobPage = Html.component({
             h.p
               .class("text-muted")
               .children(
-                "⌘S saves a new revision, its packages installed and pinned. sleep, waitFor, bot, agent, run and map come from throne/jobs; Bun's $ runs commands.",
+                "⌘S saves a new revision, its packages installed and pinned. Its types are checked as it is saved. Step, sleep, agent, Command and the rest come from throne; the work itself is Effect's.",
               ),
           ),
       )
