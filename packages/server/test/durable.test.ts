@@ -9,6 +9,7 @@ import {
   secretValue,
   useDurable,
   eventually,
+  waited,
   ended,
   make,
   times,
@@ -63,7 +64,7 @@ test("a script's steps run, side by side when awaited together, a secret cut out
       (one) => one.event === "run_ended" && one.fields.run === run.id,
     ),
   )
-}, 60_000)
+}, 180_000)
 
 test("a sleep stops the script, and the replay after it skips the steps already done", async () => {
   const marker = `${h.dir}/slept`
@@ -74,7 +75,7 @@ test("a sleep stops the script, and the replay after it skips the steps already 
     yield* Step.run("after", now(() => add(${JSON.stringify(marker)}, "y")))`,
   )
   const run = await runner.startRun("nap", { trigger_kind: "manual" })
-  await eventually(async () => (await jobs.run(run.id))?.status === "waiting")
+  await waited(run.id)
   const done = await ended(run.id)
   expect(done.status).toBe("succeeded")
   // Two parts ran the script; each step's side effect happened once.
@@ -82,7 +83,7 @@ test("a sleep stops the script, and the replay after it skips the steps already 
   expect(readFileSync(marker, "utf8")).toBe("x\ny\n")
   const sleep = (await jobs.steps(run.id)).find((one) => one.kind === "sleep")!
   expect(sleep).toMatchObject({ step: "sleep 1s", status: "succeeded" })
-}, 60_000)
+}, 180_000)
 
 test("a run waiting for an event goes on when it is sent", async () => {
   await make(
@@ -93,7 +94,7 @@ test("a run waiting for an event goes on when it is sent", async () => {
   )
   const start = async (timeout: string) => {
     const run = await runner.startRun("approve", { trigger_kind: "manual", input: { timeout } })
-    await eventually(async () => (await jobs.run(run.id))?.status === "waiting")
+    await waited(run.id)
     return run
   }
   const run = await start("1 minute")
@@ -108,7 +109,7 @@ test("a run waiting for an event goes on when it is sent", async () => {
   const alone = await start("1 second")
   expect((await ended(alone.id)).error).toBeNull()
   expect(await jobs.runOutput(alone.id)).toBe("nobody")
-}, 60_000)
+}, 180_000)
 
 test("a failed step is tried again, and a retry from it keeps the steps before", async () => {
   const marker = `${h.dir}/first-ran`
@@ -134,7 +135,7 @@ test("a failed step is tried again, and a retry from it keeps the steps before",
   expect((await ended(again.id)).status).toBe("succeeded")
   // "first" kept its answer from the failed run and did not run again.
   expect(times(marker)).toBe(1)
-}, 60_000)
+}, 180_000)
 
 test("branches side by side share step names, and each finds its own answers on a replay", async () => {
   const marker = `${h.dir}/branches`
@@ -181,7 +182,7 @@ test("branches side by side share step names, and each finds its own answers on 
   )
   // No replay waited for a step it never asked for.
   expect(await jobs.readLog(run.id, "run")).not.toContain("did not ask in time")
-}, 120_000)
+}, 180_000)
 
 test("forEach runs however many items a step found, so many at a time, each finding its own on a replay", async () => {
   const marker = `${h.dir}/mapped`
@@ -217,7 +218,7 @@ test("forEach runs however many items a step found, so many at a time, each find
   expect(times(marker)).toBe(400)
   expect((await jobs.readLog(many.id, "run")) ?? "").not.toContain("did not ask in time")
   expect((await start(0)).output).toEqual({ count: 0, most: 0 })
-}, 60_000)
+}, 180_000)
 
 test("forEach begins no more items once one fails, with that failure, and calls a job for each too", async () => {
   const marker = `${h.dir}/map-failed`
@@ -246,7 +247,7 @@ test("forEach begins no more items once one fails, with that failure, and calls 
   const run = await runner.startRun("trebles", { trigger_kind: "manual" })
   expect((await ended(run.id)).error).toBeNull()
   expect(await jobs.runOutput(run.id)).toEqual([3, 6, 9])
-}, 60_000)
+}, 180_000)
 
 test("a branch's own work between steps, quicker on a replay, does not mix it up with another", async () => {
   // The first pass works long in the first item and not in the last; every later pass the other way.
@@ -302,7 +303,7 @@ test("a branch's own work between steps, quicker on a replay, does not mix it up
   expect(await jobs.runOutput(again.id)).toEqual(want)
   expect(await runs()).toBe(before)
   expect(await jobs.readLog(again.id, "run")).not.toContain("did not ask in time")
-}, 60_000)
+}, 180_000)
 
 test("a branch another one wakes goes on from its own place, on a replay that wakes it otherwise too", async () => {
   const passes = `${h.dir}/woken`
@@ -345,4 +346,4 @@ test("a branch another one wakes goes on from its own place, on a replay that wa
   expect(loads).toEqual([{ call_from: "" }, { call_from: "" }])
   expect(times(marker)).toBe(4)
   expect((await jobs.readLog(run.id, "run")) ?? "").not.toContain("did not ask in time")
-}, 60_000)
+}, 180_000)

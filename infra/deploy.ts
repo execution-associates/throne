@@ -5,12 +5,15 @@
 //
 //   bun infra/deploy.ts            build, then deploy      (bun run deploy:script)
 //   bun infra/deploy.ts --plan     build, then show what a deploy would change
+//   bun infra/deploy.ts --release  deploy this version as published, with no isb (bun run deploy:release)
 //   bun infra/deploy.ts --hotfix   priority install after targeted checks (wrap skill)
 //
 // The checks and tests run first, in the sandbox, unless `bun run verify`
 // already passed on this very tree (its stamp).
-import { fail, main, mustIsb, notInCloud, tree, verified } from "./src/checkout.ts"
+import { fail, main, mustIsb, notInCloud, root, tree, verified } from "./src/checkout.ts"
+import { loadDeployEnv } from "./src/deploy-env.ts"
 import { deployLock } from "./src/lock.ts"
+import { fetchPublished } from "./src/published.ts"
 import { host } from "./host.ts"
 
 // In the sandbox: the checks unless skipped, the UI, the binary with the UI in
@@ -35,9 +38,18 @@ const build = `
 main(async () => {
   notInCloud("deploy:script", "ssh to the machine throne runs on and its secrets")
   const flag = process.argv.slice(2).join(" ")
-  const action =
-    flag === "" ? "deploy" : flag === "--plan" ? "plan" : flag === "--hotfix" ? "hotfix" : undefined
-  if (action === undefined) fail("usage: bun infra/deploy.ts [--plan|--hotfix]", 2)
+  const action = (
+    { "": "deploy", "--plan": "plan", "--hotfix": "hotfix", "--release": "release" } as const
+  )[flag]
+  if (action === undefined) fail("usage: bun infra/deploy.ts [--plan|--hotfix|--release]", 2)
+
+  if (action === "release") {
+    loadDeployEnv()
+    deployLock()
+    await fetchPublished(root)
+    process.env.THRONE_DEPLOY_YES = "1"
+    return host("deploy")
+  }
 
   let skip = false
   if (action === "hotfix") {
