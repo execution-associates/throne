@@ -60,6 +60,10 @@ export interface Agent {
   readonly done: (options?: { readonly timeout?: Duration }) => Promise<void>
 }
 
+/** Aborted when nobody waits for the answer any more (a race it lost): the script goes on without it. */
+interface Waited {
+  readonly signal?: AbortSignal
+}
 export interface Context<I = unknown> {
   readonly input: I
   /** This run: its id, its number among its job's runs, and its job's name. */
@@ -70,11 +74,11 @@ export interface Context<I = unknown> {
   step<T>(name: string, fn: () => T | Promise<T>): Promise<T>
   step<T>(name: string, options: StepOptions, fn: () => T | Promise<T>): Promise<T>
   /** Waits, the script stopped meanwhile: "30s", "2h", "1d" or milliseconds. */
-  sleep(duration: Duration, options?: NodeOptions): Promise<void>
+  sleep(duration: Duration, options?: NodeOptions & Waited): Promise<void>
   /** Waits for send_run_event with this topic; undefined when timeout comes first. */
   waitFor<T = unknown>(
     topic: string,
-    options: NodeOptions & { readonly timeout: Duration },
+    options: NodeOptions & Waited & { readonly timeout: Duration },
   ): Promise<T | undefined>
   /** A message in a bot's chat, sent once. */
   bot(name: string, text: string, options?: NodeOptions): Promise<void>
@@ -123,7 +127,11 @@ export interface Context<I = unknown> {
    */
   emit(item: unknown): Promise<void>
   /** Runs another job and waits for it to end, however it ends (`call` throws when it fails). */
-  run<T = unknown>(job: string, input?: unknown, options?: NodeOptions): Promise<RunResult<T>>
+  run<T = unknown>(
+    job: string,
+    input?: unknown,
+    options?: NodeOptions & Waited,
+  ): Promise<RunResult<T>>
   /**
    * Runs fn once per item, `concurrency` at a time (4), and waits for all:
    * however many there turn out to be, so read them in a step first. fn takes
@@ -791,10 +799,13 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
   let served = 0
   // Every branch has finished or stopped to wait: the script stops here. Looked
   // at once the script has gone on from what it was just told: it may call again.
+  // A little later, as a fiber may be resumed by a timer of its own.
   const settle = () =>
-    setImmediate(() => {
-      if (suspended > 0 && inFlight === 0) process.exit(suspendedExit)
-    })
+    setTimeout(() => {
+      if (suspended > 0 && inFlight === 0 && !over) process.exit(suspendedExit)
+    }, 20)
+  /** The script has answered: what it left waiting is nobody's. */
+  let over = false
   /** Throne's own refusal: said as throne said it, and not tried again. */
   class Refused extends Error {
     constructor(
@@ -880,14 +891,26 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
       next()
     })
   /** A call that may say to wait: the branch then stops, and the script ends once all have. */
-  const waiting = async <T>(op: string, made: Call, body: Record<string, unknown>): Promise<T> => {
+  const waiting = async <T>(
+    op: string,
+    made: Call,
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<T> => {
     if (service) throw new Error(`throne: a service has no ${op === "child" ? "run" : "waitFor"}`)
+    // The script stops while it waits, and a step is not done until its work is: it would never end.
+    if (made.nested)
+      throw new Error(
+        `throne: ${op === "sleep" ? "sleep" : op === "child" ? "a call of another job" : "waitFor"} is inside a step: put it between steps`,
+      )
     inFlight++
     try {
       const ask = () => call<{ suspend?: boolean } & T>(op, { ...made, ...body })
-      const answer = await (made.nested ? ask() : inTurn(made.key, ask))
+      const answer = await inTurn(made.key, ask)
       if (answer.suspend) {
+        if (signal?.aborted) return new Promise<T>(() => {})
         suspended++
+        signal?.addEventListener("abort", () => suspended--, { once: true })
         return new Promise<T>(() => {})
       }
       return answer
@@ -1071,9 +1094,13 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
     Object.fromEntries(names.map((name) => [name, process.env[name] ?? ""])),
   )
   /** Another job's run, waited for: a script stops meanwhile, a service looks now and then. */
-  const child = async (jobName: string, childInput: unknown): Promise<RunResult> => {
+  const child = async (
+    jobName: string,
+    childInput: unknown,
+    signal?: AbortSignal,
+  ): Promise<RunResult> => {
     const made = claim(`run ${jobName}`)
-    if (!service) return waiting("child", made, { job: jobName, input: childInput ?? null })
+    if (!service) return waiting("child", made, { job: jobName, input: childInput ?? null }, signal)
     const { run } = await call<{ run: string }>("start", {
       job: jobName,
       input: childInput ?? null,
@@ -1094,17 +1121,19 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
     },
     secrets,
     step: step as Context["step"],
-    sleep: async (duration) => {
+    sleep: async (duration, options) => {
       if (service) return Bun.sleep(ms(duration))
       const made = claim(`sleep ${typeof duration === "number" ? `${duration}ms` : duration}`)
-      await waiting("sleep", made, { ms: ms(duration) })
+      await waiting("sleep", made, { ms: ms(duration) }, options?.signal)
     },
     waitFor: async (topic, options) => {
       const made = claim(`waitFor ${topic}`)
-      const got = await waiting<{ value?: unknown }>("wait", made, {
-        topic,
-        ms: ms(options.timeout),
-      })
+      const got = await waiting<{ value?: unknown }>(
+        "wait",
+        made,
+        { topic, ms: ms(options.timeout) },
+        options.signal,
+      )
       return got.value as never
     },
     call: (async (jobName: string, childInput?: unknown) => {
@@ -1214,7 +1243,8 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
         },
       }
     },
-    run: async (jobName, childInput) => (await child(jobName, childInput)) as RunResult<never>,
+    run: async (jobName, childInput, options) =>
+      (await child(jobName, childInput, options?.signal)) as RunResult<never>,
     map: (async (
       first: string | ReadonlyArray<unknown>,
       second: ReadonlyArray<unknown> | ((item: unknown, index: number) => unknown),
@@ -1235,10 +1265,12 @@ async function begin(definition: JobDefinition, service: boolean): Promise<never
   }
   try {
     const output = await definition.run(context)
+    over = true
     await tellUse()
     await call("done", { output: output ?? null })
     process.exit(0)
   } catch (error) {
+    over = true
     // The run's error is the message; the step that threw keeps its stack.
     const message = error instanceof Error ? error.message : String(error)
     await call("fail", { error: message }).catch(() => undefined)

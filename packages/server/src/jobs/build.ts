@@ -112,10 +112,12 @@ async function readOf(
 ): Promise<{ graph: Graph } | { contract: Contract } | { error: string }> {
   const runner = bun()
   const file = join(dir, ".graph.json")
+  const said = join(dir, ".said")
   const proc = Bun.spawn([...runner.command, starterFile], {
     cwd: dir,
     stdout: "ignore",
-    stderr: "pipe",
+    // To a file: what it leaves running may keep a pipe open for ever.
+    stderr: Bun.file(said),
     timeout: 20_000,
     env: {
       HOME: homedir(),
@@ -124,7 +126,8 @@ async function readOf(
       ...runner.env,
     },
   })
-  const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
+  const code = await proc.exited
+  const err = await Bun.file(said).text()
   const what = pipeline ? "its wiring" : "its contract"
   if (code !== 0) return { error: `${what}: ${err.trim().slice(-4000) || `exited ${code}`}` }
   const read = JSON.parse(readFileSync(file, "utf8")) as Graph & Contract
@@ -136,12 +139,19 @@ async function readOf(
 
 /** What its types say is wrong, file and line first; undefined when nothing is. */
 async function mistyped(dir: string, timeoutMs: number): Promise<string | undefined> {
-  const proc = Bun.spawn([join(dir, "node_modules", ".bin", "tsc"), "--noEmit", "-p", "."], {
+  // With Bun, as everything here: a host need have no node.
+  const runner = bun()
+  const tsc = join(dir, "node_modules", "typescript", "bin", "tsc")
+  const proc = Bun.spawn([...runner.command, tsc, "--noEmit", "-p", "."], {
     cwd: dir,
     stdout: "pipe",
     stderr: "pipe",
     timeout: timeoutMs,
-    env: { HOME: homedir(), PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}` },
+    env: {
+      HOME: homedir(),
+      PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}`,
+      ...runner.env,
+    },
   })
   const [out, err, code] = await Promise.all([
     new Response(proc.stdout).text(),

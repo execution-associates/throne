@@ -13,6 +13,7 @@ import {
   Fiber,
   Option,
   Redacted,
+  Schedule,
   Schema,
   Stream,
 } from "effect"
@@ -64,15 +65,17 @@ const Here = Context.Reference<{ place: __Place }>("throne/Here", {
 const places = new WeakMap<Fiber.Fiber<unknown, unknown>, __Place>()
 
 /** A call of the runtime's, made from this fiber's place, which it moves on. */
-const made = <A>(call: (run: Runtime) => Promise<A>): Effect.Effect<A, unknown, Run> =>
+const made = <A>(
+  call: (run: Runtime, signal: AbortSignal) => Promise<A>,
+): Effect.Effect<A, unknown, Run> =>
   Effect.gen(function* () {
     const run = yield* Run
     const here = yield* Here
     return yield* Effect.withFiber<A, unknown>((fiber) =>
       Effect.tryPromise({
-        try: () =>
+        try: (signal) =>
           __place.store.run(places.get(fiber) ?? here.place, () => {
-            const answer = call(run)
+            const answer = call(run, signal)
             const place = __place.store.getStore() ?? here.place
             places.set(fiber, place)
             // What is forked from here begins from here, not from where the run does.
@@ -83,10 +86,13 @@ const made = <A>(call: (run: Runtime) => Promise<A>): Effect.Effect<A, unknown, 
       }),
     )
   })
-const asked = <A>(call: (run: Runtime) => Promise<A>): Effect.Effect<A, ThroneError, Run> =>
+const asked = <A>(
+  call: (run: Runtime, signal: AbortSignal) => Promise<A>,
+): Effect.Effect<A, ThroneError, Run> =>
   made(call).pipe(Effect.mapError((error) => new ThroneError({ message: said(error) })))
-const sure = <A>(call: (run: Runtime) => Promise<A>): Effect.Effect<A, never, Run> =>
-  Effect.orDie(made(call))
+const sure = <A>(
+  call: (run: Runtime, signal: AbortSignal) => Promise<A>,
+): Effect.Effect<A, never, Run> => Effect.orDie(made(call))
 
 const said = (error: unknown): string =>
   error instanceof Error
@@ -102,9 +108,14 @@ const why = (cause: Cause.Cause<unknown>): string => {
 }
 
 /** Runs an effect as a promise, in a place of its own: a step's inside, an item of a list. */
-const inPlace = <A, E, R>(effect: Effect.Effect<A, E, R>, services: Context.Context<R>) =>
+const inPlace = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  services: Context.Context<R>,
+  signal?: AbortSignal,
+) =>
   Effect.runPromiseExitWith(services)(
     Effect.provideService(effect, Here, { place: __place.store.getStore() ?? __place.start }),
+    signal === undefined ? undefined : { signal },
   )
 
 // ---- steps -------------------------------------------------------------------------
@@ -129,6 +140,12 @@ export interface StepOptions {
   readonly timeout?: Duration.Input
 }
 
+class Interrupted extends Error {
+  readonly final = true
+  constructor() {
+    super("interrupted")
+  }
+}
 const failedWith = "\n[failed with] "
 class StepFailed extends Error {
   readonly error: unknown
@@ -138,7 +155,7 @@ class StepFailed extends Error {
     this.error = error
     this.final = final
     // Kept as the step's error, and read again from there in a replay.
-    this.stack = `${said(error)}${failedWith}${JSON.stringify(encoded)}`
+    this.stack = `${said(error).slice(0, 4000)}${failedWith}${JSON.stringify(encoded)}`
   }
 }
 
@@ -186,10 +203,19 @@ function runStep(
     readonly error?: Schema.Codec<unknown, unknown>
     readonly retryWhen?: (error: unknown) => boolean
   }
-  const { success, error, retryWhen } = options
+  const { success, error, retryWhen, timeout } = options
+  // Out of time, the work is interrupted before it is tried again.
+  const work =
+    timeout === undefined
+      ? effect
+      : Effect.timeoutOrElse(effect, {
+          duration: timeout,
+          orElse: () =>
+            Effect.die(new Error(`timed out after ${Duration.toMillis(timeout) / 1000} seconds`)),
+        })
   return Effect.gen(function* () {
     const services = yield* Effect.context<unknown>()
-    const kept = yield* made((run) =>
+    const kept = yield* made((run, signal) =>
       run.step(
         name,
         {
@@ -198,12 +224,12 @@ function runStep(
           ...(options.backoff === undefined
             ? {}
             : { backoff_seconds: Duration.toMillis(options.backoff) / 1000 }),
-          ...(options.timeout === undefined
-            ? {}
-            : { timeout_seconds: Duration.toMillis(options.timeout) / 1000 }),
         },
         async () => {
-          const exit = await inPlace(effect, services as Context.Context<unknown>)
+          if (signal.aborted) throw new Interrupted()
+          const exit = await inPlace(work, services as Context.Context<unknown>, signal)
+          // Nobody waits for it any more (a race it lost): it has stopped, and is not tried again.
+          if (signal.aborted && Exit.isFailure(exit)) throw new Interrupted()
           if (Exit.isSuccess(exit))
             return success ? Schema.encodeUnknownSync(success)(plain(exit.value)) : exit.value
           const failed = Cause.findErrorOption(exit.cause)
@@ -279,7 +305,7 @@ class Stopped extends Error {
 
 /** Waits, through restarts: the script is stopped meanwhile. `Effect.sleep` waits only while it runs. */
 export const sleep = (duration: Duration.Input): Effect.Effect<void, never, Run> =>
-  sure((run) => run.sleep(briefly(duration)))
+  sure((run, signal) => run.sleep(briefly(duration), { signal }))
 const units = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000, ms: 1 } as const
 /** "2 hours" as "2h", by which its run and its Shape (shape.ts) both name a wait. */
 const briefly = (duration: Duration.Input) => {
@@ -293,7 +319,9 @@ export const waitFor = <A>(
   topic: string,
   options: { readonly schema: Schema.Codec<A, unknown>; readonly timeout: Duration.Input },
 ): Effect.Effect<Option.Option<A>, Schema.SchemaError, Run> =>
-  sure((run) => run.waitFor(topic, { timeout: Duration.toMillis(options.timeout) })).pipe(
+  sure((run, signal) =>
+    run.waitFor(topic, { timeout: Duration.toMillis(options.timeout), signal }),
+  ).pipe(
     Effect.flatMap((got) =>
       got === undefined
         ? Effect.succeed(Option.none<A>())
@@ -605,6 +633,19 @@ export interface Service<A, AE> {
 }
 /** Answers requests on the service's port, on this machine alone. A Hono app's `fetch` is one. */
 type Fetch = (request: Request) => Response | Promise<Response>
+/** While no pipeline takes it (it is off, say), an item waits, and the stream behind it. */
+const patiently =
+  <A>(emit: (item: A) => Effect.Effect<void, ThroneError | Schema.SchemaError, Run>) =>
+  (item: A) =>
+    emit(item).pipe(
+      Effect.tapErrorTag("ThroneError", (error) =>
+        Effect.logWarning(`not taken yet: ${error.message}`),
+      ),
+      Effect.retry({
+        while: (error) => error._tag === "ThroneError",
+        schedule: Schedule.spaced("10 seconds"),
+      }),
+    )
 export const Service = {
   /** One that is a part of pipelines: what it emits. */
   define: <A, AE>(name: string, shape: { readonly emits: Codec<A, AE> }): Service<A, AE> => {
@@ -618,7 +659,10 @@ export const Service = {
         name,
         contract: () => ({ emits: document(shape.emits) }),
         run: (runtime) =>
-          finish(typeof run === "function" ? run(emit) : Stream.runForEach(run, emit), runtime),
+          finish(
+            typeof run === "function" ? run(emit) : Stream.runForEach(run, patiently(emit)),
+            runtime,
+          ),
         ...options,
       }),
     }
@@ -713,7 +757,7 @@ export interface Flow<A> {
   to<O>(end: Answer<O> & Takes<A, O>): Wire
   to(end: End & Sendable<A>): Wire
   /** On to a script; what it answers goes on from it. */
-  to<I, O>(part: Script<any, any, I, O> & Takes<A, I>, options?: PartOptions): Flow<Each<O>>
+  to<I, O>(part: Part<I, O> & Takes<A, I>, options?: PartOptions): Flow<Each<O>>
   where(...conditions: ReadonlyArray<When<A>>): Flow<A>
   /** Several as one list, before a script: those with the same `by`, until it has been quiet. */
   gather(options: {
@@ -734,6 +778,10 @@ type Takes<A, I> = [A] extends [I]
   ? unknown
   : { readonly "this script does not take what comes to it": { comes: A; takes: I } }
 type Sendable<A> = [A] extends [Told] ? unknown : { readonly "this has no text or note to send": A }
+/** What a schedule gives the script it runs. */
+interface Due {
+  readonly due: string
+}
 export interface PartOptions {
   readonly title?: string
   readonly atOnce?: number
@@ -906,17 +954,17 @@ export const Pipeline = {
   /** What a script answers whenever something of its own starts it: its webhook, its schedule, a person. */
   started: <O>(script: Script<any, any, any, O>, options?: PartOptions): Flow<Each<O>> =>
     flow((wiring) => wiring.parts.started(wiring.part(script, options))),
-  /** What a script answers, run so often; it is given nothing. */
-  every: <O>(
+  /** What a script answers, run so often; it is given the time it was due. */
+  every: <I, O>(
     duration: Duration.Input,
-    script: Script<any, any, any, O>,
+    script: Script<any, any, I, O> & Takes<Due, I>,
     options?: PartOptions,
   ): Flow<Each<O>> =>
     flow((wiring) => wiring.parts.every(span(duration), wiring.part(script, options))),
-  cron: <O>(
+  cron: <I, O>(
     expression: string,
     zone: string,
-    script: Script<any, any, any, O>,
+    script: Script<any, any, I, O> & Takes<Due, I>,
     options?: PartOptions,
   ): Flow<Each<O>> =>
     flow((wiring) => wiring.parts.cron(expression, zone, wiring.part(script, options))),

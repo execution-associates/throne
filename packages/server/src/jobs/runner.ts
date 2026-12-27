@@ -16,7 +16,7 @@ import type { Questions } from "../decisions/model.ts"
 import type { Pipelines } from "./pipeline.ts"
 import type { PushItem } from "../push/model.ts"
 import { createHash, randomBytes } from "node:crypto"
-import { rmSync } from "node:fs"
+import { cpSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { supervise } from "../commands.ts"
@@ -508,6 +508,29 @@ export class JobRunner implements JobWorkService {
       const done = await buildRevision(dir, spec)
       await this.deps.store.setBuild(jobId, revision, done)
       return done
+    })
+  }
+
+  /**
+   * Makes a revision ready from one that was built before, as it was built: no
+   * package is fetched and nothing checked again. Undefined when its folder is gone.
+   */
+  async reuse(jobId: string, from: number, revision: number): Promise<Build | undefined> {
+    const kept = await this.deps.store.buildOf(jobId, from)
+    const had = join(this.deps.root, jobId, `r${from}`)
+    if (!kept?.ok || !built(had, kept.lock)) return undefined
+    const dir = join(this.deps.root, jobId, `r${revision}`)
+    return this.once(dir, async () => {
+      rmSync(dir, { recursive: true, force: true })
+      // Linked, not copied: a file in a revision's folder is only ever replaced whole.
+      const done = Bun.spawnSync(["cp", "-al", had, dir], { stderr: "ignore" })
+      if (done.exitCode !== 0) {
+        rmSync(dir, { recursive: true, force: true })
+        cpSync(had, dir, { recursive: true, verbatimSymlinks: true })
+      }
+      const build = { ...kept, at: Date.now() }
+      await this.deps.store.setBuild(jobId, revision, build)
+      return build
     })
   }
 
@@ -1036,7 +1059,7 @@ export class JobRunner implements JobWorkService {
           await ended(attempt, {
             status: "failed",
             output: { final: body.final === true },
-            error: redact(String(body.error ?? "failed"), part.values).slice(0, 16_000),
+            error: redact(String(body.error ?? "failed"), part.values).slice(0, 256_000),
           })
         }
         return {}
@@ -1057,7 +1080,10 @@ export class JobRunner implements JobWorkService {
       case "wait": {
         const topic = String(body.topic ?? "")
         let last = await store.lastTry(run, key)
-        if (last?.status === "succeeded") return { value: last.output ?? undefined }
+        // None came: said apart from an event whose value is null.
+        const none = { timed_out: true }
+        if (last?.status === "succeeded")
+          return JSON.stringify(last.output) === JSON.stringify(none) ? {} : { value: last.output }
         if (!last) {
           await started(1, "wait", "waiting", now + (Number(body.ms) || 0))
           last = await store.lastTry(run, key)
@@ -1068,8 +1094,8 @@ export class JobRunner implements JobWorkService {
           return { value: mail.value }
         }
         if (last?.wake_at !== null && last?.wake_at !== undefined && now >= last.wake_at) {
-          await ended(1, { status: "succeeded", output: null })
-          return { value: undefined }
+          await ended(1, { status: "succeeded", output: none })
+          return {}
         }
         return { suspend: true }
       }

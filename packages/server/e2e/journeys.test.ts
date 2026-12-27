@@ -12,6 +12,7 @@ import { run as jobs } from "./jobs.ts"
 import { run as log } from "./log.ts"
 import { run as mcpEvents } from "./mcp-events.ts"
 import { run as plan } from "./plan.ts"
+import { run as jobLibrary, saves } from "./library.ts"
 import { calls, controls as pipelineControls, run as pipelines } from "./pipelines.ts"
 import { run as push } from "./push.ts"
 import { run as formerName } from "./former-name.ts"
@@ -98,6 +99,16 @@ describe("Throne through Chrome and its public listeners", () => {
   test(
     "a script and a service call scripts and pipelines, across a restart and a crash, and change only with what they fit",
     () => journey("calls", calls),
+    180_000,
+  )
+  test(
+    "what a script no longer waits for is stopped, and what it was told it is told again",
+    () => journey("job-library", jobLibrary),
+    180_000,
+  )
+  test(
+    "a save that does not come up is put back whole, and items in flight are let through first",
+    () => journey("saves", saves),
     180_000,
   )
   test(
