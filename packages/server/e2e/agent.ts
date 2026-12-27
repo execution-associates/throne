@@ -47,7 +47,7 @@ export async function run(s: System) {
   // A job that starts on every change of an agent's ask, and answers what it was given.
   await s.tool("create_job", {
     name: "ask watcher",
-    code: `import { job } from "throne/jobs"\nexport default job({ async run({ input }) { return input } })\n`,
+    code: `import { Effect } from "effect"\nimport { Script } from "throne"\nexport default Script.make("ask watcher", { run: Effect.succeed })\n`,
   })
   await s.tool("add_trigger", {
     job: "ask watcher",

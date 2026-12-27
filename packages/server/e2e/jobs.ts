@@ -16,75 +16,75 @@ interface Run {
   forked_from: string | null
   attempt: number
   retry_at: number | null
+  error: string | null
 }
 
 // A step a restart cuts off: its first try writes the script's process group
 // and sleeps, so the test can signal that group as systemd's control-group
 // stop does, together with throne. Its second try (after the restart) answers.
-const cutOff = `import { job } from "throne/jobs"
+const cutOff = `import { Effect, Schema } from "effect"
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
+import { Script, Step } from "throne"
 
-export default job({
-  async run({ input, step, map }) {
-    const dir = (input as { dir: string }).dir
-    await step("before", () => {
+export default Script.make("cut off", {
+  input: Schema.Struct({ dir: Schema.String }),
+  run: Effect.fn(function* ({ dir }) {
+    yield* Step.run("before", Effect.sync(() => {
       appendFileSync(dir + "/before", "x")
       return "kept"
-    })
+    }))
     // Side by side under the same names, the last written first to finish.
-    const waits = await step("list", () => [120, 60, 5])
-    const branches = await map(waits, async (ms, i) => {
-      const loaded = await step("load", () => Bun.sleep(ms).then(() => i))
-      return await step("save", () => loaded * 10)
-    })
-    const tries = await step("cut", async () => {
+    const waits = yield* Step.run("list", Effect.succeed([120, 60, 5]))
+    const branches = yield* Step.forEach(waits, Effect.fn(function* (ms, i) {
+      const loaded = yield* Step.run("load", Effect.delay(Effect.succeed(i), ms))
+      return yield* Step.run("save", Effect.succeed(loaded * 10))
+    }))
+    const tries = yield* Step.run("cut", Effect.gen(function* () {
       appendFileSync(dir + "/cut", "x")
       const n = readFileSync(dir + "/cut", "utf8").length
       if (n === 1) {
         const stat = readFileSync("/proc/self/stat", "utf8")
         writeFileSync(dir + "/pgid", stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]!)
-        await Bun.sleep(120_000)
+        yield* Effect.sleep("2 minutes")
       }
       return n
-    })
+    }))
     return { tries, branches }
-  },
+  }),
 })
 `
 
 // Fails its first two runs, then succeeds: settings.retries runs it again.
-const flaky = `import { job } from "throne/jobs"
+const flaky = `import { Effect, Schema } from "effect"
 import { appendFileSync, readFileSync } from "node:fs"
+import { Script } from "throne"
 
-export default job({
-  async run({ input }) {
-    const dir = (input as { dir: string }).dir
+export default Script.make("flaky", {
+  input: Schema.Struct({ dir: Schema.String }),
+  run: ({ dir }) => Effect.suspend(() => {
     appendFileSync(dir + "/tries", "x")
     const n = readFileSync(dir + "/tries", "utf8").length
-    if (n < 3) throw new Error("try " + n + " fails")
-    return { n }
-  },
+    return n < 3 ? Effect.fail(new Error("try " + n + " fails")) : Effect.succeed({ n })
+  }),
 })
 `
 
-const code = `import { job } from "throne/jobs"
+const code = `import { Effect } from "effect"
+import { Script, Step } from "throne"
 
-export default job({
-  async run({ step }) {
-    await step("window", { description: "Read the indoor temperature from the upstairs thermostat and record its timestamp" }, () => 72.08)
-    await Promise.all([
-      step("indoor", () => Bun.sleep(150)),
-      step("outdoor", () => Bun.sleep(150)),
-    ])
-    await Promise.all([
-      step("daily mean", () => Bun.sleep(150)),
-      step("weekly mean", () => Bun.sleep(150)),
-    ])
-    await step("report", { description: "Publish the readings" }, () => true)
+const side = { concurrency: 2 }
+const pause = Effect.sleep(150)
+export default Script.make("coloured log", {
+  run: Effect.fn(function* () {
+    yield* Step.run("window", { description: "Read the indoor temperature from the upstairs thermostat and record its timestamp" }, Effect.succeed(72.08))
+    yield* Effect.all([Step.run("indoor", pause), Step.run("outdoor", pause)], side)
+    yield* Effect.all([Step.run("daily mean", pause), Step.run("weekly mean", pause)], side)
+    yield* Step.run("report", { description: "Publish the readings" }, Effect.succeed(true))
     console.log("2026-12-19T04:39:58Z indoor=72.08F")
     console.error("TypeError: failed to fetch")
     console.log("\\x1b[32mpassed\\x1b[0m")
-  },
+    return null
+  }),
 })
 `
 
@@ -113,6 +113,13 @@ export async function run(s: System) {
     }),
     /plain JavaScript/,
   )
+  // And so must one whose types are wrong, which is told where.
+  const { rejected } = await s.tool<{ rejected?: { error: string } }>("update_job", {
+    job: "coloured log",
+    edits: [{ old: "Effect.succeed(true)", new: "Effect.succeed(tru)" }],
+  })
+  const line = bundle.split("\n").findIndex((one) => one.includes('"report"')) + 1
+  assert.match(rejected?.error ?? "", new RegExp(`main\\.ts\\(${line},\\d+\\): error .*'tru'`))
   const saved = await s.tool<{ job: { revision: number; spec: { code: string } } }>("get_job", {
     job: "coloured log",
   })
@@ -166,7 +173,7 @@ export async function run(s: System) {
     const got = (await s.tool<{ run: Run }>("get_run", { run: run.id })).run
     return got.status === "succeeded" || got.status === "failed" ? got : undefined
   }, "the run to end")
-  assert.equal(ended.status, "succeeded")
+  assert.equal(ended.status, "succeeded", ended.error ?? "")
   await page.goto(`${base}/jobs/coloured%20log`)
   await page.waitForFunction(
     () =>
@@ -241,18 +248,19 @@ export async function run(s: System) {
   assert.match(kind("TypeError"), /text-ansi-red/)
   assert.match(kind("passed"), /text-ansi-green/)
 
-  const loop = `import { job, type Workflow } from "throne/jobs"
+  const loop = `import { Effect } from "effect"
+    import { Script, Step, type Workflow } from "throne"
     export const workflow = [
       {id:"window", description:"Read pending notes", next:{"Ready":"send","Empty":"record"}},
       {id:"send", description:"Deliver a batch", next:{"More":"window","Done":"record"}},
       {id:"record", description:"Record delivery totals", step:"window"}
     ] satisfies Workflow
-    export default job({ async run({ step }) {
+    export default Script.make("batch", { run: Effect.fn(function* () {
       const notes = ["one", "two"]
       let sent = 0
       while (notes.length) { notes.shift(); sent++ }
-      return step("window", () => sent)
-    } })`
+      return yield* Step.run("window", Effect.succeed(sent))
+    }) })`
   await s.tool("create_job", { name: "batch", code: loop })
   await page.goto(`${base}/jobs/batch`)
   await page.waitForFunction(
@@ -303,10 +311,16 @@ async function restartKeepsRuns(s: System) {
   const getRun = async (id: string) =>
     await s.tool<{ run: Run; output: unknown }>("get_run", { run: id })
   // A service, with a page of its own and data to keep.
-  const greet = `import { existsSync, readFileSync, writeFileSync } from "node:fs"
+  const greet = `import { Effect } from "effect"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { Service } from "throne"
 const kept = process.env.STATE_DIR + "/starts"
-writeFileSync(kept, (existsSync(kept) ? readFileSync(kept, "utf8") : "") + "x")
-export default { fetch: () => Response.json({ pid: process.pid, starts: readFileSync(kept, "utf8") }) }
+const starts = () => existsSync(kept) ? readFileSync(kept, "utf8") : ""
+let up = false
+export default Service.make("greet", {
+  run: Effect.andThen(Effect.sync(() => { writeFileSync(kept, starts() + "x"); up = true }), Effect.never),
+  fetch: () => up ? Response.json({ pid: process.pid, starts: starts() }) : new Response("starting", { status: 503 }),
+})
 `
   type Up = { job: { service: { state: string; port: number } } }
   const up = (
@@ -435,13 +449,13 @@ export default { fetch: () => Response.json({ pid: process.pid, starts: readFile
   await jobUi(s)
 }
 
-const greeter = `import { job } from "throne/jobs"
+const greeter = `import { Effect, Schema } from "effect"
+import { Script } from "throne"
 
-export default job({
-  async run({ input }) {
-    const { name } = (input ?? {}) as { name?: string }
-    return { greeting: "Hello " + (name ?? "nobody") }
-  },
+export default Script.make("greeter", {
+  input: Schema.NullOr(Schema.Struct({ name: Schema.optionalKey(Schema.String) })),
+  output: Schema.Struct({ greeting: Schema.String }),
+  run: (input) => Effect.succeed({ greeting: "Hello " + (input?.name ?? "nobody") }),
 })
 `
 

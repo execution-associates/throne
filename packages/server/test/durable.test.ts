@@ -140,7 +140,7 @@ test("a run whose row was made as throne stopped begins when it is started again
   const job = await jobs.create({
     name: "cut off",
     spec: {
-      code: `import { job } from "throne/jobs"\nexport default job({ run: ({ input }) => input })`,
+      code: `import { Effect } from "effect"\nimport { Script } from "throne"\nexport default Script.make("cut off", { run: (input) => Effect.succeed(input) })`,
     },
     owner_kind: "person",
     owner: "you",
@@ -282,7 +282,7 @@ test("bots' chat jobs move to Jobs once: schedules, one-offs, watches and webhoo
   const hash = (key: string) => new Bun.CryptoHasher("sha256").update(key).digest("hex")
   const later = Date.now() + 3600_000
   const once = Date.now() + 2 * 3600_000
-  // The Job that mirrored one of them, with a run of its own.
+  // The Job that mirrored one of them, as that release wrote it, with a run of its own.
   const mirror = await jobs.create({
     name: "jess.nightly",
     spec: {
@@ -592,9 +592,13 @@ test("an agent writes a job in files, edits it, and a change that does not build
   const actions = jobActions({ store: jobs, runner })
   const act = async <T = any>(name: string, args: Record<string, unknown>): Promise<T> =>
     (await (actions.find((one) => one.name === name)!.run as (args: unknown) => unknown)(args)) as T
-  const main = `import { job } from "throne/jobs"
+  const main = `import { Effect, Schema } from "effect"
+import { Script } from "throne"
 import { greet } from "./lib/greet.ts"
-export default job({ run: () => { console.log("one\\ntwo\\n" + greet("Ada")) } })
+export default Script.make("files", {
+  output: Schema.Void,
+  run: () => Effect.sync(() => console.log("one\\ntwo\\n" + greet("Ada"))),
+})
 `
   const greet = 'export const greet = (name: string) => "Hello " + name\n'
   const files = { "main.ts": main, "lib/greet.ts": greet }
@@ -637,6 +641,12 @@ export default job({ run: () => { console.log("one\\ntwo\\n" + greet("Ada")) } }
   expect(broken.rejected.error).toContain("greet")
   expect(broken.job).toMatchObject({ revision: 2, enabled: true })
   expect(await said()).toBe("Bye $& Ada")
+
+  // Nor does one whose types are wrong, said by its file and line.
+  const wrong = { file: "lib/greet.ts", old: "+ name", new: "+ name.length()" }
+  const mistyped = await act("update_job", { job: "files", edits: [wrong] })
+  expect(mistyped.rejected.error).toContain("lib/greet.ts(1,")
+  expect(mistyped.job.revision).toBe(2)
 
   const restored = await act("restore_job_revision", { job: "files", revision: 1 })
   expect(restored.job.revision).toBe(3)
@@ -914,14 +924,18 @@ const ended = async (id: string) => {
   return (await jobs.run(id))!
 }
 
-const script = (body: string) => `import { job } from "throne/jobs"
-import { appendFileSync, existsSync } from "node:fs"
-export default job({
-  async run(ctx) {
-    const { input, step, sleep, waitFor, bot, run, secrets, log } = ctx
+/** A script that is given any JSON and answers any, `body` its generator's. */
+const script = (body: string) => `import { Deferred, Effect, Redacted, Schema } from "effect"
+import { appendFileSync, existsSync, readFileSync } from "node:fs"
+import { Script, secret, sleep, Step, tellBot, waitFor } from "throne"
+const wide = { concurrency: "unbounded" } as const
+/** Another job, by its name. */
+const job = (name: string) => Script.define(name, { input: Schema.Any, output: Schema.Any })
+const now = <A>(work: () => A) => Effect.sync(work)
+const add = (file: string, line: unknown) => appendFileSync(file, line + "\\n")
+export default job("any").handler(Effect.fn(function* (input) {
 ${body}
-  },
-})
+}))
 `
 
 const make = (name: string, body: string, settings: Record<string, unknown> = {}) =>
@@ -939,13 +953,14 @@ const times = (file: string) => {
 test("a script's steps run, side by side when awaited together, a secret cut out of what throne keeps", async () => {
   await make(
     "deploy",
-    `    const built = await step("build", () => ({ artifact: input.branch + ".tgz", key: secrets.DEPLOY_KEY }))
-    log("key is", secrets.DEPLOY_KEY)
-    const [a, b] = await Promise.all([
-      step("lint", async () => { await Bun.sleep(300); return "lint ok" }),
-      step("unit", async () => { await Bun.sleep(300); return "unit ok" }),
-    ])
-    await bot("jess", "built " + built.artifact)
+    `    const key = yield* secret("DEPLOY_KEY")
+    const built = yield* Step.run("build", Effect.succeed({ artifact: input.branch + ".tgz", key: Redacted.value(key) }))
+    yield* now(() => console.log("key is", Redacted.value(key)))
+    const [a, b] = yield* Effect.all([
+      Step.run("lint", Effect.delay(Effect.succeed("lint ok"), 300)),
+      Step.run("unit", Effect.delay(Effect.succeed("unit ok"), 300)),
+    ], wide)
+    yield* tellBot("jess", "built " + built.artifact)
     return { a, b }`,
     { secrets: ["DEPLOY_KEY"] },
   )
@@ -988,9 +1003,9 @@ test("a sleep stops the script, and the replay after it skips the steps already 
   const marker = `${h.dir}/slept`
   await make(
     "nap",
-    `    await step("before", () => appendFileSync(${JSON.stringify(marker)}, "x\\n"))
-    await sleep("1s")
-    await step("after", () => appendFileSync(${JSON.stringify(marker)}, "y\\n"))`,
+    `    yield* Step.run("before", now(() => add(${JSON.stringify(marker)}, "x")))
+    yield* sleep("1 second")
+    yield* Step.run("after", now(() => add(${JSON.stringify(marker)}, "y")))`,
   )
   const run = await runner.startRun("nap", { trigger_kind: "manual" })
   await eventually(async () => (await jobs.run(run.id))?.status === "waiting")
@@ -1000,21 +1015,33 @@ test("a sleep stops the script, and the replay after it skips the steps already 
   expect(times(marker)).toBe(2)
   expect(readFileSync(marker, "utf8")).toBe("x\ny\n")
   const sleep = (await jobs.steps(run.id)).find((one) => one.kind === "sleep")!
-  expect(sleep.status).toBe("succeeded")
+  expect(sleep).toMatchObject({ step: "sleep 1s", status: "succeeded" })
 }, 60_000)
 
 test("a run waiting for an event goes on when it is sent", async () => {
   await make(
     "approve",
-    `    const answer = await waitFor("go", { timeout: "1m" })
-    return await step("after", () => "got " + JSON.stringify(answer))`,
+    `    const answer = yield* waitFor("go", { schema: Schema.Struct({ ok: Schema.String }), timeout: input.timeout })
+    if (answer._tag === "None") return "nobody"
+    return yield* Step.run("after", Effect.succeed("got " + JSON.stringify(answer.value)))`,
   )
-  const run = await runner.startRun("approve", { trigger_kind: "manual" })
-  await eventually(async () => (await jobs.run(run.id))?.status === "waiting")
+  const start = async (timeout: string) => {
+    const run = await runner.startRun("approve", { trigger_kind: "manual", input: { timeout } })
+    await eventually(async () => (await jobs.run(run.id))?.status === "waiting")
+    return run
+  }
+  const run = await start("1 minute")
   await runner.send(run.id, "go", { ok: "yes" })
   const done = await ended(run.id)
   expect(done.status).toBe("succeeded")
   expect(await jobs.runOutput(run.id)).toBe('got {"ok":"yes"}')
+  // What is sent is held to its schema, and nobody sending is an answer too.
+  const wrong = await start("1 minute")
+  await runner.send(wrong.id, "go", { ok: 1 })
+  expect((await ended(wrong.id)).error).toMatch(/Expected string.*ok/s)
+  const alone = await start("1 second")
+  expect((await ended(alone.id)).error).toBeNull()
+  expect(await jobs.runOutput(alone.id)).toBe("nobody")
 }, 60_000)
 
 test("a failed step is tried again, and a retry from it keeps the steps before", async () => {
@@ -1022,11 +1049,11 @@ test("a failed step is tried again, and a retry from it keeps the steps before",
   const flag = `${h.dir}/second-ok`
   await make(
     "flaky",
-    `    await step("first", () => appendFileSync(${JSON.stringify(marker)}, "x\\n"))
-    await step("second", { retries: 1, backoff_seconds: 0.1 }, () => {
+    `    yield* Step.run("first", now(() => add(${JSON.stringify(marker)}, "x")))
+    yield* Step.run("second", { retries: 1, backoff: "100 millis" }, now(() => {
       if (!existsSync(${JSON.stringify(flag)})) throw new Error("not yet")
       return "ok"
-    })`,
+    }))`,
   )
   const run = await runner.startRun("flaky", { trigger_kind: "manual" })
   const failed = await ended(run.id)
@@ -1051,20 +1078,20 @@ test("branches side by side share step names, and each finds its own answers on 
   await make(
     "branches",
     `    const wait = { a: [250, 10, 120], b: [10, 200, 20], c: [120, 60, 10] }
-    const branch = async (id) => {
-      const got = []
+    const branch = Effect.fn(function* (id: "a" | "b" | "c") {
+      const got: string[] = []
       for (let i = 0; i < 3; i++) {
-        const loaded = await step("load", async () => {
-          appendFileSync(${JSON.stringify(marker)}, id + i + "\\n")
-          await Bun.sleep(wait[id][i])
+        const loaded = yield* Step.run("load", Effect.gen(function* () {
+          add(${JSON.stringify(marker)}, id + i)
+          yield* Effect.sleep(wait[id][i]!)
           return id + i
-        })
-        got.push(await step("save", () => loaded + "!"))
-        if (i === 1) await sleep("1s")
+        }))
+        got.push(yield* Step.run("save", Effect.succeed(loaded + "!")))
+        if (i === 1) yield* sleep("1 second")
       }
       return got.join(" ")
-    }
-    return await Promise.all(["a", "b", "c"].map(branch))`,
+    })
+    return yield* Effect.all((["a", "b", "c"] as const).map(branch), wide)`,
   )
   const run = await runner.startRun("branches", { trigger_kind: "manual" })
   const done = await ended(run.id)
@@ -1090,27 +1117,27 @@ test("branches side by side share step names, and each finds its own answers on 
   expect(await jobs.readLog(run.id, "run")).not.toContain("did not ask in time")
 }, 120_000)
 
-test("map runs however many items a step found, so many at a time, each finding its own on a replay", async () => {
+test("forEach runs however many items a step found, so many at a time, each finding its own on a replay", async () => {
   const marker = `${h.dir}/mapped`
   await make(
     "fan-out",
-    `    const found = await step("list", () => Array.from({ length: input.count }, (_, i) => i))
+    `    const found = yield* Step.run("list", now(() => Array.from({ length: input.count }, (_, i) => i)))
     let going = 0
     let most = 0
-    const out = await ctx.map(found, async (item, index) => {
+    const out = yield* Step.forEach(found, Effect.fn(function* (item, index) {
       most = Math.max(most, ++going)
-      const got = await step("fetch", async () => {
-        appendFileSync(${JSON.stringify(marker)}, item + "\\n")
-        await Bun.sleep((item * 7) % 5)
+      const got = yield* Step.run("fetch", Effect.gen(function* () {
+        add(${JSON.stringify(marker)}, item)
+        yield* Effect.sleep((item * 7) % 5)
         return item
-      })
-      const saved = await step("save", () => got * 2)
+      }))
+      const saved = yield* Step.run("save", Effect.succeed(got * 2))
       going--
-      if (index === 0) await sleep("1s")
+      if (index === 0) yield* sleep("1 second")
       return saved
-    }, { concurrency: 25, max: 1000 })
-    if (out.some((one, i) => one !== i * 2)) throw new Error("an item got another's answer")
-    await sleep("1s")
+    }), { concurrency: 25 })
+    if (out.some((one, i) => one !== i * 2)) return yield* Effect.die(new Error("an item got another's answer"))
+    yield* sleep("1 second")
     return { count: out.length, most }`,
   )
   const start = async (count: number) => {
@@ -1124,26 +1151,31 @@ test("map runs however many items a step found, so many at a time, each finding 
   expect(times(marker)).toBe(400)
   expect((await jobs.readLog(many.id, "run")) ?? "").not.toContain("did not ask in time")
   expect((await start(0)).output).toEqual({ count: 0, most: 0 })
-  expect((await start(1001)).error).toBe("map: 1001 items, more than its max of 1000")
-  expect(times(marker)).toBe(400)
 }, 60_000)
 
-test("map stops starting items once one fails, and maps a job over items too", async () => {
+test("forEach begins no more items once one fails, with that failure, and calls a job for each too", async () => {
   const marker = `${h.dir}/map-failed`
   await make(
     "fails-third",
-    `    await ctx.map([0, 1, 2, 3, 4, 5], (i) => step("one", () => {
-      appendFileSync(${JSON.stringify(marker)}, i + "\\n")
-      if (i === 2) throw new Error("no third")
-    }), { concurrency: 1 })`,
+    `    class Missing extends Schema.TaggedError<Missing>()("Missing", { n: Schema.Finite }) {}
+    const each = Step.forEach([0, 1, 2, 3, 4, 5], (i) => Step.run("one", { error: Missing }, Effect.gen(function* () {
+      add(${JSON.stringify(marker)}, i)
+      if (i === 2) return yield* new Missing({ n: i })
+    })), { concurrency: 1 })
+    if (input === "caught") return yield* each.pipe(Effect.as(-1), Effect.catchTag("Missing", (e) => Effect.succeed(e.n)))
+    yield* each`,
   )
+  const caught = await runner.startRun("fails-third", { trigger_kind: "manual", input: "caught" })
+  expect((await ended(caught.id)).error).toBeNull()
+  expect(await jobs.runOutput(caught.id)).toBe(2)
+  rmSync(marker)
   const failed = await runner.startRun("fails-third", { trigger_kind: "manual" })
-  expect((await ended(failed.id)).error).toBe("no third")
+  expect((await ended(failed.id)).error).toMatch(/^Missing/)
   expect(times(marker)).toBe(3)
-  await make("treble", `    return await step("thrice", () => input * 3)`)
+  await make("treble", `    return yield* Step.run("thrice", Effect.succeed(input * 3))`)
   await make(
     "trebles",
-    `    return (await ctx.map("treble", [1, 2, 3], { concurrency: 2 })).map((one) => one.output)`,
+    `    return yield* Step.forEach([1, 2, 3], job("treble").call, { concurrency: 2 })`,
   )
   const run = await runner.startRun("trebles", { trigger_kind: "manual" })
   expect((await ended(run.id)).error).toBeNull()
@@ -1155,36 +1187,42 @@ test("a branch's own work between steps, quicker on a replay, does not mix it up
   const passes = `${h.dir}/passes`
   await make(
     "own-work",
-    `    appendFileSync(${JSON.stringify(passes)}, "x\\n")
+    `    add(${JSON.stringify(passes)}, "x")
     const again = readFileSync(${JSON.stringify(passes)}, "utf8").length > 2
-    const work = (i) => Bun.sleep((again ? i : 3 - i) * 25)
-    const both = async (i) => {
-      const loaded = await step("load", () => i)
-      await work(i)
-      const saved = await step("save", () => loaded * 10)
-      await work(i)
-      return [saved, (await run("tenfold", saved)).output]
-    }
-    const all = await Promise.all([0, 1, 2, 3].map(both))
-    const mapped = await ctx.map([0, 1, 2, 3], async (i) => {
-      await work(i)
-      return await both(i)
-    }, { concurrency: 3 })
-    const inside = await step("inside", () => ctx.map([0, 1, 2], async (i) => {
-      await work(i)
-      return await step("load", () => i)
-    }))
-    await sleep("1s")
-    return { all, mapped, inside, after: await step("load", () => "after") }`.replace(
-      "appendFileSync(",
-      'const { readFileSync } = await import("node:fs"); appendFileSync(',
-    ),
+    const work = (i: number) => Effect.sleep((again ? i : 3 - i) * 25)
+    const both = Effect.fn(function* (i: number) {
+      const loaded = yield* Step.run("load", Effect.succeed(i))
+      yield* work(i)
+      const saved = yield* Step.run("save", Effect.succeed(loaded * 10))
+      yield* work(i)
+      return [saved, yield* job("tenfold").call(saved)]
+    })
+    const all = yield* Effect.all([0, 1, 2, 3].map(both), wide)
+    const mapped = yield* Step.forEach([0, 1, 2, 3], (i) => Effect.andThen(work(i), both(i)), { concurrency: 3 })
+    const inside = yield* Step.run("inside", Step.forEach([0, 1, 2], (i) =>
+      Effect.andThen(work(i), Step.run("load", Effect.succeed(i)))))
+    // Branches of a branch are after what it did, not after the script's start.
+    const seen = existsSync(${JSON.stringify(`${passes}-forked`)})
+    add(${JSON.stringify(`${passes}-forked`)}, "x")
+    const forked = yield* Effect.all([0, 1, 2].map(Effect.fn(function* (i) {
+      const loaded = yield* Step.run("load", Effect.succeed(i))
+      yield* Effect.sleep((seen ? i : 3 - i) * 25)
+      return yield* Effect.all([1, 2].map((n) => Step.run("load", Effect.succeed(loaded * 10 + n))), wide)
+    })), wide)
+    yield* sleep("1 second")
+    return { all, mapped, inside, forked, after: yield* Step.run("load", Effect.succeed("after")) }`,
   )
-  await make("tenfold", `    return await step("times", () => input * 10)`)
+  await make("tenfold", `    return yield* Step.run("times", Effect.succeed(input * 10))`)
   const first = await runner.startRun("own-work", { trigger_kind: "manual" })
   expect((await ended(first.id)).error).toBeNull()
   const each = [0, 1, 2, 3].map((i) => [i * 10, i * 100])
-  const want = { all: each, mapped: each, inside: [0, 1, 2], after: "after" }
+  const want = {
+    all: each,
+    mapped: each,
+    inside: [0, 1, 2],
+    forked: [0, 1, 2].map((i) => [i * 10 + 1, i * 10 + 2]),
+    after: "after",
+  }
   expect(await jobs.runOutput(first.id)).toEqual(want)
   const steps = await jobs.steps(first.id)
   expect(steps.filter((one) => one.step.startsWith("save")).length).toBe(8)
@@ -1200,16 +1238,59 @@ test("a branch's own work between steps, quicker on a replay, does not mix it up
   expect(await jobs.readLog(again.id, "run")).not.toContain("did not ask in time")
 }, 60_000)
 
+test("a branch another one wakes goes on from its own place, on a replay that wakes it otherwise too", async () => {
+  const passes = `${h.dir}/woken`
+  const marker = `${h.dir}/woken-saves`
+  await make(
+    "woken",
+    `    const again = existsSync(${JSON.stringify(passes)})
+    add(${JSON.stringify(passes)}, "x")
+    const save = (name: string) => Step.run("save", now(() => { add(${JSON.stringify(marker)}, name); return name }))
+    const ready = yield* Deferred.make<void>()
+    // The first waits for the second, and is resumed by it; on the replay it finds it done.
+    const out = yield* Effect.all([
+      Effect.gen(function* () {
+        yield* Step.run("load", Effect.succeed(1))
+        if (again) yield* Effect.sleep(150)
+        yield* Deferred.await(ready)
+        return [yield* save("a"), yield* save("a2")]
+      }),
+      Effect.gen(function* () {
+        yield* Step.run("load", Effect.succeed(2))
+        yield* Effect.sleep(50)
+        yield* Deferred.succeed(ready, undefined)
+        return [yield* save("b"), yield* save("b2")]
+      }),
+    ], wide)
+    yield* sleep("1 second")
+    return out`,
+  )
+  const run = await runner.startRun("woken", { trigger_kind: "manual" })
+  expect((await ended(run.id)).error).toBeNull()
+  expect(await jobs.runOutput(run.id)).toEqual([
+    ["a", "a2"],
+    ["b", "b2"],
+  ])
+  // Each branch is its own from the first call on: neither's is after the other's.
+  const loads = await h.store.db.all(
+    "SELECT call_from FROM job_run_steps WHERE run_id = ? AND step LIKE 'load%'",
+    run.id,
+  )
+  expect(loads).toEqual([{ call_from: "" }, { call_from: "" }])
+  expect(times(marker)).toBe(4)
+  expect((await jobs.readLog(run.id, "run")) ?? "").not.toContain("did not ask in time")
+}, 60_000)
+
 test("a run begun before throne kept its calls' order and places goes on after", async () => {
   const marker = `${h.dir}/upgraded`
   await make(
     "upgraded",
-    `    const mark = (name) => step(name, () => { appendFileSync(${JSON.stringify(marker)}, name + "\\n"); return name })
-    const before = [await mark("one"), await mark("one"), ...(await Promise.all([mark("a"), mark("b")]))]
-    await sleep("2s")
-    const between = await mark("one")
-    await sleep("1s")
-    return [...before, between, await mark("one")]`,
+    `    const mark = (name: string) => Step.run(name, now(() => { add(${JSON.stringify(marker)}, name); return name }))
+    const before = [yield* mark("one"), yield* mark("one"), ...(yield* Effect.all([mark("a"), mark("b")], wide))]
+    yield* sleep("2 seconds")
+    const between = yield* mark("one")
+    yield* sleep("1 second")
+    return [...before, between, yield* mark("one")]`,
   )
   const run = await runner.startRun("upgraded", { trigger_kind: "manual" })
   await eventually(async () => (await jobs.run(run.id))?.status === "waiting")
@@ -1229,11 +1310,11 @@ test("a retry gives a branch that had no answer yet its own, not its neighbour's
   await make(
     "pages",
     `    const ok = existsSync(${JSON.stringify(flag)})
-    return await Promise.all([0, 1].map(async (i) => {
-      const one = await step("page", async () => { if (i === 1 && !ok) await Bun.sleep(5000); return "b" + i + "p1" })
-      const two = await step("page", () => "b" + i + "p2")
-      return await step("save " + i, () => { if (!ok) throw new Error("not yet"); return one + two })
-    }))`,
+    return yield* Effect.all([0, 1].map(Effect.fn(function* (i) {
+      const one = yield* Step.run("page", Effect.delay(Effect.succeed("b" + i + "p1"), i === 1 && !ok ? 5000 : 0))
+      const two = yield* Step.run("page", Effect.succeed("b" + i + "p2"))
+      return yield* Step.run("save " + i, now(() => { if (!ok) throw new Error("not yet"); return one + two }))
+    })), wide)`,
   )
   const run = await runner.startRun("pages", { trigger_kind: "manual" })
   expect((await ended(run.id)).error).toBe("not yet")
@@ -1247,13 +1328,13 @@ test("a retried run whose steps answer otherwise runs each of its steps once", a
   const marker = `${h.dir}/fresh`
   await make(
     "stale-then-fresh",
-    `    const fresh = await step("check", () => existsSync(${JSON.stringify(marker)}))
-    if (!fresh) await step("refresh", () => 0)
-    const page = (n) => step("page", () => { appendFileSync(${JSON.stringify(marker)}, n + "\\n"); return n })
-    const one = await page(1)
-    if (fresh) await sleep("1s")
-    const two = await page(2)
-    await step("save", () => { if (!fresh) throw new Error("stale") })
+    `    const fresh = yield* Step.run("check", now(() => existsSync(${JSON.stringify(marker)})))
+    if (!fresh) yield* Step.run("refresh", Effect.succeed(0))
+    const page = (n: number) => Step.run("page", now(() => { add(${JSON.stringify(marker)}, n); return n }))
+    const one = yield* page(1)
+    if (fresh) yield* sleep("1 second")
+    const two = yield* page(2)
+    yield* Step.run("save", now(() => { if (!fresh) throw new Error("stale") }))
     return [one, two]`,
   )
   const run = await runner.startRun("stale-then-fresh", { trigger_kind: "manual" })
@@ -1271,18 +1352,18 @@ test("a retry keeps caught failures that read the same as the one that ended the
   const flag = `${h.dir}/same-words-ok`
   await make(
     "same-words",
-    `    for (let tries = 1; ; tries++) {
-      try {
-        return await step("fetch", () => {
-          appendFileSync(${JSON.stringify(marker)}, "x\\n")
-          if (!existsSync(${JSON.stringify(flag)})) throw new Error("HTTP 500")
-          return tries
-        })
-      } catch (error) { if (tries === 3) throw error }
+    `    class Http extends Schema.TaggedError<Http>()("Http", { status: Schema.Finite }) {}
+    for (let tries = 1; ; tries++) {
+      const got = yield* Step.run("fetch", { error: Http }, Effect.gen(function* () {
+        add(${JSON.stringify(marker)}, "x")
+        if (!existsSync(${JSON.stringify(flag)})) return yield* new Http({ status: 500 })
+        return tries
+      })).pipe(Effect.catchTag("Http", (error) => tries === 3 ? Effect.fail(error) : Effect.succeed(null)))
+      if (got !== null) return got
     }`,
   )
   const run = await runner.startRun("same-words", { trigger_kind: "manual" })
-  expect((await ended(run.id)).error).toBe("HTTP 500")
+  expect((await ended(run.id)).error).toMatch(/^Http/)
   await Bun.write(flag, "")
   const again = await runner.retry(run.id, "fetch#3")
   expect((await ended(again.id)).error).toBeNull()
@@ -1295,12 +1376,13 @@ test("a retry from a step keeps a failure the script went on from, not the one t
   const flag = `${h.dir}/fixed`
   await make(
     "went-on",
-    `    const caught = await step("caught", () => {
-      appendFileSync(${JSON.stringify(marker)}, "x\\n")
-      throw new Error("went on from")
-    }).catch(() => "caught")
-    await step("next", () => 1)
-    await step("ends it", () => { if (!existsSync(${JSON.stringify(flag)})) throw new Error("ended it") })
+    `    class Away extends Schema.TaggedError<Away>()("Away", { host: Schema.String, since: Schema.DateFromString }) {}
+    const caught = yield* Step.run("caught", { error: Away }, Effect.gen(function* () {
+      add(${JSON.stringify(marker)}, "x")
+      return yield* new Away({ host: "crm", since: new Date(0) })
+    })).pipe(Effect.catchTag("Away", (e) => Effect.succeed([e.host, e.since.getTime(), e instanceof Away])))
+    yield* Step.run("next", Effect.succeed(1))
+    yield* Step.run("ends it", now(() => { if (!existsSync(${JSON.stringify(flag)})) throw new Error("ended it") }))
     return caught`,
   )
   const run = await runner.startRun("went-on", { trigger_kind: "manual" })
@@ -1308,17 +1390,18 @@ test("a retry from a step keeps a failure the script went on from, not the one t
   await Bun.write(flag, "")
   const again = await runner.retry(run.id, "ends it")
   expect((await ended(again.id)).error).toBeNull()
-  expect(await jobs.runOutput(again.id)).toBe("caught")
+  // The very failure it was, with all it says.
+  expect(await jobs.runOutput(again.id)).toEqual(["crm", 0, true])
   expect(times(marker)).toBe(1)
 }, 60_000)
 
 test("a branch goes on with its steps while another sleeps", async () => {
   await make(
     "one-sleeps",
-    `    await Promise.all([
-      sleep("3s"),
-      (async () => { for (let i = 0; i < 4; i++) await step("tick", () => i) })(),
-    ])`,
+    `    yield* Effect.all([
+      sleep("3 seconds"),
+      Effect.gen(function* () { for (let i = 0; i < 4; i++) yield* Step.run("tick", Effect.succeed(i)) }),
+    ], wide)`,
   )
   const run = await runner.startRun("one-sleeps", { trigger_kind: "manual" })
   expect((await ended(run.id)).status).toBe("succeeded")
@@ -1333,25 +1416,26 @@ test("a name said twice, inside a step, or after a caught failure still finds it
   await make(
     "names",
     `    const long = "x".repeat(250)
+    const give = (name: string, n: number) => Step.run(name, Effect.succeed(n))
     const got = [
-      await step("save", () => 1),
-      await step("save#2", () => 2),
-      await step("save", () => 3),
-      await step(long, () => 4),
-      await step(long, () => 5),
-      await step("outer", () => step("inner", () => 6)),
-      await step("inner", () => 7),
-      await run("no such job").catch((error) => error.message),
-      await step("save", () => { throw new Error("eight") }).catch((error) => String(error.message).includes("eight")),
-      await step("save", () => 9),
+      yield* give("save", 1),
+      yield* give("save#2", 2),
+      yield* give("save", 3),
+      yield* give(long, 4),
+      yield* give(long, 5),
+      yield* Step.run("outer", give("inner", 6)),
+      yield* give("inner", 7),
+      yield* job("no such job").call(null).pipe(Effect.catchTag("CallError", (error) => Effect.succeed(error.status + ": " + error.message))),
+      yield* Step.run("save", now(() => { throw new Error("eight") })).pipe(Effect.catchDefect((error) => Effect.succeed(String(error).includes("eight")))),
+      yield* give("save", 9),
     ]
-    await sleep("1s")
-    return [...got, await step("save", () => 10)]`,
+    yield* sleep("1 second")
+    return [...got, yield* give("save", 10)]`,
   )
   const run = await runner.startRun("names", { trigger_kind: "manual" })
   expect((await ended(run.id)).error).toBeNull()
   const output = (await jobs.runOutput(run.id)) as unknown[]
-  expect(output[7]).toContain("no such job")
+  expect(output[7]).toMatch(/^refused: .*no such job/)
   expect(output.toSpliced(7, 1)).toEqual([1, 2, 3, 4, 5, 6, 7, true, 9, 10])
   expect(await jobs.readLog(run.id, "run")).not.toContain("did not ask in time")
 }, 60_000)
@@ -1361,14 +1445,14 @@ test("a replay that takes another path says so, and runs nothing again", async (
   // One call left out on the replays, one made only on them, and branches after both.
   await make(
     "wanders",
-    `    const mark = (name) => step(name, () => { appendFileSync(${JSON.stringify(marker)}, name + "\\n"); return name })
+    `    const mark = (name: string) => Step.run(name, now(() => { add(${JSON.stringify(marker)}, name); return name }))
     const first = !existsSync(${JSON.stringify(marker)})
-    if (first) await mark("only first")
-    const kept = [await mark("kept")]
-    if (!first) await mark("only later")
-    kept.push(await mark("then"), await mark("kept"))
-    kept.push(...await Promise.all(["a", "b"].map(async (i) => (await mark("load")) + await mark(i))))
-    await sleep("1s")
+    if (first) yield* mark("only first")
+    const kept = [yield* mark("kept")]
+    if (!first) yield* mark("only later")
+    kept.push(yield* mark("then"), yield* mark("kept"))
+    kept.push(...(yield* Effect.all(["a", "b"].map(Effect.fn(function* (i) { return (yield* mark("load")) + (yield* mark(i)) })), wide)))
+    yield* sleep("1 second")
     return kept`,
   )
   const run = await runner.startRun("wanders", { trigger_kind: "manual" })
@@ -1392,13 +1476,13 @@ test("a branch cut off before a step does not take another branch's answer for i
   // As a restart leaves them: every other branch has saved, and one has not.
   await make(
     "one-behind",
-    `    const each = async (i) => {
-      const loaded = await step("load", () => i)
-      await Bun.sleep((3 - i) * 20)
-      return await step("save", () => loaded * 10)
-    }
-    const all = await Promise.all([0, 1, 2, 3].map(each))
-    await sleep("1500ms")
+    `    const each = Effect.fn(function* (i: number) {
+      const loaded = yield* Step.run("load", Effect.succeed(i))
+      yield* Effect.sleep((3 - i) * 20)
+      return yield* Step.run("save", Effect.succeed(loaded * 10))
+    })
+    const all = yield* Effect.all([0, 1, 2, 3].map(each), wide)
+    yield* sleep("1500 millis")
     return all`,
   )
   for (const behind of [0, 10, 30]) {
@@ -1414,43 +1498,47 @@ test("a branch cut off before a step does not take another branch's answer for i
   }
 }, 60_000)
 
-test("a job built by an older throne runs on this one's SDK", async () => {
-  const job = await make("older", `    return await step("one", () => 1)`)
+test("a job built by an older throne runs on this one's library", async () => {
+  const job = await make("older", `    return yield* Step.run("one", Effect.succeed(1))`)
   expect((await runner.build(job.id, job.revision)).ok).toBe(true)
   const folder = join(h.dir, "jobs", job.id, `r${job.revision}`)
-  const files = [`${sdkFolder}/jobs.ts`, `node_modules/${sdkPackage}/jobs.ts`].map((at) =>
-    join(folder, at),
+  const files = [sdkFolder, `node_modules/${sdkPackage}`].flatMap((at) =>
+    ["index.ts", "runtime.ts"].map((name) => join(folder, at, name)),
   )
+  const current = files.map((file) => readFileSync(file, "utf8"))
   for (const file of files) {
     rmSync(file)
-    await Bun.write(
-      file,
-      "export const job = (it) => it\nexport const __start = () => process.exit(9)\n",
-    )
+    await Bun.write(file, "export const __main = () => process.exit(9)\n")
   }
   const run = await runner.startRun("older", { trigger_kind: "manual" })
   expect((await ended(run.id)).error).toBeNull()
-  for (const file of files) expect(readFileSync(file, "utf8")).toContain("inTurn")
+  expect(await jobs.runOutput(run.id)).toBe(1)
+  expect(files.map((file) => readFileSync(file, "utf8")).join("") === current.join("")).toBe(true)
 }, 60_000)
 
 test("a run starts another job and waits for its answer", async () => {
-  await make("double", `    return await step("twice", () => input.n * 2)`)
+  await make("double", `    return yield* Step.run("twice", Effect.succeed(input.n * 2))`)
   await make(
     "parent",
-    `    const child = await run("double", { n: 21 })
-    return await step("tell", () => child.status + " " + child.output)`,
+    `    const answer = yield* job("double").call({ n: 21 })
+    const { run } = yield* job("double").start({ n: 1 })
+    return yield* Step.run("tell", Effect.succeed([answer, run]))`,
   )
   const parent = await runner.startRun("parent", { trigger_kind: "manual" })
   const done = await ended(parent.id)
   expect(done.status).toBe("succeeded")
-  expect(await jobs.runOutput(parent.id)).toBe("succeeded 42")
+  const [answer, started] = (await jobs.runOutput(parent.id)) as [number, string]
+  expect(answer).toBe(42)
   const children = await jobs.children(parent.id)
   expect(children.map((one) => `${one.job}:${one.status}`)).toEqual(["double:succeeded"])
+  // The other was only started: it is a run of its own.
+  expect((await ended(started)).status).toBe("succeeded")
+  expect(await jobs.runOutput(started)).toBe(2)
 }, 60_000)
 
 test("a missing secret fails the run by name before the script runs", async () => {
   const marker = `${h.dir}/needs-secret`
-  await make("needs-secret", `    appendFileSync(${JSON.stringify(marker)}, "ran\\n")`, {
+  await make("needs-secret", `    add(${JSON.stringify(marker)}, "ran")`, {
     secrets: ["NOPE"],
   })
   const run = await runner.startRun("needs-secret", { trigger_kind: "manual" })
@@ -1465,7 +1553,7 @@ test("a script that does not parse fails its build, and says where", async () =>
     name: "broken",
     owner_kind: "person",
     owner: "you",
-    spec: { code: "export default job({ run( {" },
+    spec: { code: "export default Script.make({ run( {" },
   })
   const build = await runner.build(job.id, job.revision)
   expect(build.ok).toBe(false)
@@ -1478,8 +1566,8 @@ test("cancel stops a run's script where it is", async () => {
   const marker = `${h.dir}/never`
   await make(
     "long",
-    `    await step("wait", () => Bun.sleep(30_000))
-    appendFileSync(${JSON.stringify(marker)}, "x\\n")`,
+    `    yield* Step.run("wait", Effect.sleep("30 seconds"))
+    add(${JSON.stringify(marker)}, "x")`,
   )
   const run = await runner.startRun("long", { trigger_kind: "manual" })
   await eventually(async () => (await jobs.steps(run.id)).some((one) => one.step === "wait"))
@@ -1490,9 +1578,13 @@ test("cancel stops a run's script where it is", async () => {
 }, 60_000)
 
 test("a schedule fires once however many clocks look", async () => {
-  await make("tick", `    return await step("say", () => "tick " + JSON.stringify(input))`, {
-    one_at_a_time: true,
-  })
+  await make(
+    "tick",
+    `    return yield* Step.run("say", Effect.succeed("tick " + JSON.stringify(input)))`,
+    {
+      one_at_a_time: true,
+    },
+  )
   const { trigger } = await jobs.addTrigger("tick", "schedule", { every_seconds: 3600 })
   const due = Date.now() - 1000
   await h.store.db.run("UPDATE job_triggers SET next_fire = ? WHERE id = ?", due, trigger.id)
@@ -1509,7 +1601,9 @@ test("a schedule fires once however many clocks look", async () => {
 }, 60_000)
 
 test("a run past its job's timeout is stopped as timed out", async () => {
-  await make("slow", `    await step("forever", () => Bun.sleep(60_000))`, { timeout_seconds: 1 })
+  await make("slow", `    yield* Step.run("forever", Effect.sleep("1 minute"))`, {
+    timeout_seconds: 1,
+  })
   const run = await runner.startRun("slow", { trigger_kind: "manual" })
   await eventually(async () => (await jobs.steps(run.id)).some((one) => one.step === "forever"))
   await Bun.sleep(1200)
@@ -1520,11 +1614,11 @@ test("a run past its job's timeout is stopped as timed out", async () => {
 }, 30_000)
 
 test("a cancelled child wakes the run that waits on it", async () => {
-  await make("hang", `    await step("forever", () => Bun.sleep(60_000))`)
+  await make("hang", `    yield* Step.run("forever", Effect.sleep("1 minute"))`)
   await make(
     "waits-on-hang",
-    `    const child = await run("hang", {})
-    return await step("tell", () => child.status)`,
+    `    const status = yield* job("hang").call({}).pipe(Effect.catchTag("CallError", (error) => Effect.succeed(error.status)))
+    return yield* Step.run("tell", Effect.succeed(status))`,
   )
   const parent = await runner.startRun("waits-on-hang", { trigger_kind: "manual" })
   await eventually(async () => (await jobs.children(parent.id)).length === 1)
@@ -1537,7 +1631,9 @@ test("a cancelled child wakes the run that waits on it", async () => {
 }, 60_000)
 
 test("one at a time holds when starts come at once", async () => {
-  await make("single", `    await step("hold", () => Bun.sleep(60_000))`, { one_at_a_time: true })
+  await make("single", `    yield* Step.run("hold", Effect.sleep("1 minute"))`, {
+    one_at_a_time: true,
+  })
   const tries = await Promise.allSettled(
     [1, 2, 3].map(() => runner.startRun("single", { trigger_kind: "webhook" })),
   )
@@ -1554,9 +1650,9 @@ test("a run_ended trigger never fires on its own job's runs", async () => {
   const clock = new JobClock(jobs, runner, (line) => lines.push(line))
   // Earlier tests' run ends, taken before the trigger is there to see them.
   await clock.tick()
-  await make("after-any", `    return await step("note", () => input.job)`)
+  await make("after-any", `    return yield* Step.run("note", Effect.succeed(input.job))`)
   await jobs.addTrigger("after-any", "event", { event: "run_ended" })
-  await make("plain", `    return await step("x", () => 1)`)
+  await make("plain", `    return yield* Step.run("x", Effect.succeed(1))`)
   const first = await runner.startRun("plain", { trigger_kind: "manual" })
   await ended(first.id)
   // Looked for again and again, as the clock does: a run's end is kept just

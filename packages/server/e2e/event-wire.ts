@@ -125,8 +125,9 @@ export async function wireJourney(s: System, address: string, block: () => Promi
 
   const { job } = await s.tool<{ job: { id: string } }>("create_job", {
     name: "event source",
-    code: `import { job } from "throne/jobs"
-export default job({ async run() { return { privateOutput: "not event metadata" } } })`,
+    code: `import { Effect } from "effect"
+import { Script } from "throne"
+export default Script.make("event source", { run: () => Effect.succeed({ privateOutput: "not event metadata" }) })`,
   })
   const filter = { jobId: job.id }
   const start = await poll(jobStatus, filter, null)

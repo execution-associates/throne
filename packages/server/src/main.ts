@@ -984,7 +984,7 @@ const pipelines: Pipelines = new Pipelines({
   push: pushStore,
   start: (job, how) => jobRunner.startRun(job, how),
   cancel: (run, why) => jobRunner.cancel(run, why),
-  wake: async (run) => jobRunner.control?.wake(run),
+  wake: (run) => jobRunner.wake(run),
   // A script that failed has its own alert; a run of the pipeline is one item's way through it.
   ended: (run) =>
     jobStore.emit("run_ended", {
