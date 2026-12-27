@@ -369,9 +369,10 @@ export default Pipeline.define("harbor", { input: Schema.Json, output: Schema.Js
         ["tide", "clock", "Every hour"],
       ],
     )
-    assert.ok(
-      (await page.$$eval(".pipe-label", (all) => all.map((one) => one.textContent))).includes(
-        "deliver, digest",
+    // The map draws its lines' words a render after its boxes.
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll(".pipe-label")].some(
+        (one) => one.textContent === "deliver, digest",
       ),
     )
     await page.click('[data-part="service:collect"]')

@@ -362,9 +362,13 @@ describe("the channel, end to end", () => {
       "pb_not-a-real-token",
     )
     expect(refused.status).toBe(401)
-    const history = await h.call(w.annToken, "GET", `/v1/bots/jess/messages`)
-    expect(history.json.messages.filter((m: any) => m.role === "bot")).toEqual([])
-    expect(history.json.messages.find((m: any) => m.id === sent.id).state).toBe("delivered")
+    const messages = async () =>
+      (await h.call(w.annToken, "GET", `/v1/bots/jess/messages`)).json.messages
+    // It is marked once its typing is confirmed, just after the bot has it.
+    await until(
+      async () => (await messages()).find((m: any) => m.id === sent.id).state === "delivered",
+    )
+    expect((await messages()).filter((m: any) => m.role === "bot")).toEqual([])
   })
 
   test("a body of several lines is saved in the inbox, and a forged mark at its start is stripped", async () => {

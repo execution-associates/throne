@@ -26,7 +26,7 @@ async function setup(config?: PageEventsConfig) {
       now: () => clock.now,
       changed: () => clock.changes++,
     })
-  return { clock, open, events: open() }
+  return { clock, db, open, events: open() }
 }
 
 test("only declared events fit, with the byte cap applied before trimming", async () => {
@@ -122,12 +122,21 @@ test("one counted line per burst in a tab, including after a restart", async () 
 })
 
 test("retention drops delivered rows before the oldest outstanding row", async () => {
-  const { events, clock } = await setup({ deliver: { pick: "now" } })
-  for (let i = 0; i < 1001; i++) {
+  const { events, clock, db } = await setup({ deliver: { pick: "now" } })
+  const accept = async () => {
     clock.now += 1100
     await events.accept(event)
-    if (i === 2) await events.delivered(3)
   }
+  for (let i = 0; i < 4; i++) await accept()
+  await events.delivered(3)
+  // As the fourth, up to the thousand that are kept; the next is one too many.
+  await db.exec(`CREATE TEMP TABLE more AS SELECT p.*, n FROM page_events p, generate_series(5,1000) n WHERE seq=4;
+    UPDATE more SET seq=n, at=at+1100*(n-4); ALTER TABLE more DROP COLUMN n;
+    INSERT INTO page_events SELECT * FROM more; DROP TABLE more;
+    UPDATE page_event_sequence SET seq=1000 WHERE id=1`)
+  clock.now += 1100 * 996
+  expect(await events.owed()).toHaveLength(999)
+  await accept()
   const rows = await events.owed()
   expect(rows).toHaveLength(1000)
   expect(rows.slice(0, 3).map((row) => row.seq)).toEqual([1, 2, 4])

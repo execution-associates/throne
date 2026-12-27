@@ -156,211 +156,222 @@ const App = Context.Service<System>("throne/e2e/System")
 // The application runs as its own process so a restart is a genuine cold start.
 // Only the database and core outlive it. The owning scope also cleans up a
 // partially started journey (Chrome failure, failed assertion or server exit).
-const live = Layer.effect(
-  App,
-  Effect.gen(function* () {
-    const home = yield* Effect.acquireRelease(
-      Effect.promise(() => mkdtemp(join(homedir(), "throne-e2e-"))),
-      (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
-    )
-    const { address } = yield* Effect.acquireRelease(
-      Effect.promise(() => scratchDb(migrateAll)),
-      ({ db }) => Effect.promise(() => db.close()),
-    )
-    const project = join(home, "projects/app")
-    for (const dir of ["bin", "bots", "state", "projects/app"]) {
-      yield* Effect.promise(() => mkdir(join(home, dir), { recursive: true }))
-    }
-    const env: Record<string, string> = {
-      HOME: home,
-      XDG_RUNTIME_DIR: home,
-      SHELL: "/bin/bash",
-      LANG: "C.UTF-8",
-      PATH: [
-        join(home, "bin"),
-        dirname(process.execPath),
-        join(homedir(), ".local/bin"),
-        "/usr/bin",
-        "/bin",
-      ].join(":"),
-      THRONE_HC_SOCKET: join(home, "herdr-core/default.sock"),
-      THRONE_STATE_DIR: join(home, "state"),
-      THRONE_CHECKOUTS_DIR: join(home, "checkouts"),
-      THRONE_PROJECT_ROOTS: join(home, "projects"),
-      THRONE_TAP: "0",
-      THRONE_UI_DIR: resolve(root, ".dev/e2e/ui"),
-      THRONE_DEV_MOD_DIR: join(root, "mod"),
-      THRONE_RUNNER: "1",
-      THRONE_PORT: "0",
-      THRONE_LISTEN_BOTS: `${host}:0`,
-    }
-    // Agents start from a login shell, whose profile resets PATH.
-    yield* Effect.promise(() =>
-      writeFile(join(home, ".bash_profile"), `export PATH='${env.PATH}'\nPS1='$ '\n`),
-    )
-    command(env, "git", "init", "-q", project)
-    command(
-      env,
-      "git",
-      "-C",
-      project,
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.test",
-      "commit",
-      "--allow-empty",
-      "-qm",
-      "Initial",
-    )
-    yield* Effect.acquireRelease(
-      Effect.sync(() => command(env, "hc", "server", "start")),
-      () => Effect.sync(() => command(env, "hc", "server", "stop")),
-    )
-    const log = join(home, "server.log")
-    let processHandle: Bun.Subprocess | undefined
-    async function stop() {
-      const child = processHandle
-      if (!child) return
-      child.kill("SIGTERM")
-      const kill = setTimeout(() => child.kill("SIGKILL"), 18000)
-      try {
-        const code = await child.exited
-        if (code !== 0) throw new Error(`Server exited ${code} (${child.signalCode})`)
-      } finally {
-        clearTimeout(kill)
-        processHandle = undefined
-      }
-    }
-    yield* Effect.addFinalizer(() => Effect.promise(stop))
-    async function start() {
-      // The previous process announced these same ports; never use its readiness.
-      await Bun.write(log, "")
-      const child = Bun.spawn([process.execPath, join(root, "packages/server/src/main.ts")], {
-        env: { ...env, THRONE_DATABASE_URL: address },
-        cwd: root,
-        stdout: Bun.file(log),
-        stderr: "inherit",
-      })
-      processHandle = child
-      const listeners = await until(
-        async () => {
-          const text = await readFile(log, "utf8")
-          if (child.exitCode !== null) throw new Error(`Throne exited during startup: ${text}`)
-          const base = /throne listening on (http:\/\/127\.0\.0\.1:\d+)\n/.exec(text)?.[1]
-          const bots = /listening for bots on (http:\/\/127\.0\.0\.1:\d+)\n/.exec(text)?.[1]
-          if (base && bots) return { base, bots }
-          // Starting is mostly CPU, and the first journey starts beside every other job.
-        },
-        "Throne listeners",
-        45_000,
+const live = (motion: boolean) =>
+  Layer.effect(
+    App,
+    Effect.gen(function* () {
+      const home = yield* Effect.acquireRelease(
+        Effect.promise(() => mkdtemp(join(homedir(), "throne-e2e-"))),
+        (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
       )
-      env.THRONE_PORT = new URL(listeners.base).port
-      env.THRONE_LISTEN_BOTS = new URL(listeners.bots).host
-      await until(async () => {
-        const response = await fetch(`${listeners.base}/api/fleet`, {
-          signal: AbortSignal.timeout(5000),
-        })
-        const fleet = (await response.json()) as { connected: boolean }
-        return fleet.connected
-      }, "herdr-core subscription")
-      return listeners
-    }
-    const { base, bots } = yield* Effect.promise(start)
-    const [executablePath] = new Bun.Glob(
-      "chrome-headless-shell/*/*/chrome-headless-shell",
-    ).scanSync({ cwd: join(homedir(), "browsers"), absolute: true })
-    if (!executablePath) throw new Error("Missing sandbox Chrome; run bun run setup")
-    const browser = yield* Effect.acquireRelease(
-      Effect.promise(() =>
-        puppeteer.launch({
-          executablePath,
-          headless: "shell",
-          userDataDir: join(home, "chrome"),
-          defaultViewport: { width: 1360, height: 900 },
-          args: [
-            "--no-sandbox",
-            "--disable-gpu",
-            // WebGL2 in software: the field and the grains draw as they do on a real screen.
-            "--use-angle=swiftshader",
-            "--enable-unsafe-swiftshader",
-            // The gateway journey's own upstream: nothing but loopback resolves here.
-            "--ignore-certificate-errors",
-            "--disable-background-networking",
-            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-          ],
-        }),
-      ),
-      (instance) => Effect.promise(() => instance.close()),
-    )
-    const page = yield* Effect.promise(() => browser.newPage())
-    page.setDefaultTimeout(15000)
-    yield* Effect.promise(async () => {
-      await page.goto(`${base}/now`, { waitUntil: "domcontentloaded" })
-      await page.waitForSelector("#app button")
-    })
-    return App.of({
-      home,
-      env,
-      database: address,
-      base,
-      bots,
-      browser,
-      page,
-      until,
-      async restart(mode) {
-        if (mode === "crash" && processHandle) {
-          processHandle.kill("SIGKILL")
-          await processHandle.exited
+      const { address } = yield* Effect.acquireRelease(
+        Effect.promise(() => scratchDb(migrateAll)),
+        ({ db }) => Effect.promise(() => db.close()),
+      )
+      const project = join(home, "projects/app")
+      for (const dir of ["bin", "bots", "state", "projects/app"]) {
+        yield* Effect.promise(() => mkdir(join(home, dir), { recursive: true }))
+      }
+      const env: Record<string, string> = {
+        HOME: home,
+        XDG_RUNTIME_DIR: home,
+        SHELL: "/bin/bash",
+        LANG: "C.UTF-8",
+        PATH: [
+          join(home, "bin"),
+          dirname(process.execPath),
+          join(homedir(), ".local/bin"),
+          "/usr/bin",
+          "/bin",
+        ].join(":"),
+        THRONE_HC_SOCKET: join(home, "herdr-core/default.sock"),
+        THRONE_STATE_DIR: join(home, "state"),
+        THRONE_CHECKOUTS_DIR: join(home, "checkouts"),
+        THRONE_PROJECT_ROOTS: join(home, "projects"),
+        THRONE_TAP: "0",
+        THRONE_UI_DIR: resolve(root, ".dev/e2e/ui"),
+        THRONE_DEV_MOD_DIR: join(root, "mod"),
+        THRONE_RUNNER: "1",
+        THRONE_PORT: "0",
+        THRONE_LISTEN_BOTS: `${host}:0`,
+      }
+      // Agents start from a login shell, whose profile resets PATH.
+      yield* Effect.promise(() =>
+        writeFile(join(home, ".bash_profile"), `export PATH='${env.PATH}'\nPS1='$ '\n`),
+      )
+      command(env, "git", "init", "-q", project)
+      command(
+        env,
+        "git",
+        "-C",
+        project,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.test",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "Initial",
+      )
+      yield* Effect.acquireRelease(
+        Effect.sync(() => command(env, "hc", "server", "start")),
+        () => Effect.sync(() => command(env, "hc", "server", "stop")),
+      )
+      const log = join(home, "server.log")
+      let processHandle: Bun.Subprocess | undefined
+      async function stop() {
+        const child = processHandle
+        if (!child) return
+        child.kill("SIGTERM")
+        const kill = setTimeout(() => child.kill("SIGKILL"), 18000)
+        try {
+          const code = await child.exited
+          if (code !== 0) throw new Error(`Server exited ${code} (${child.signalCode})`)
+        } finally {
+          clearTimeout(kill)
           processHandle = undefined
-        } else await stop()
-        await start()
-      },
-      async tool<T>(
-        name: string,
-        args: Record<string, unknown>,
-        headers: Record<string, string> = {},
-      ) {
-        const params = modernParams({ name, arguments: args }, { name: "throne-e2e", version: "1" })
-        const response = await fetch(`${base}/mcp`, {
-          method: "POST",
-          headers: [...new Headers(mcpHeaders("tools/call", params)), ...Object.entries(headers)],
-          body: JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params,
-          }),
-          // A job's save installs, bundles and type-checks it: seconds, on a busy machine.
-          signal: AbortSignal.timeout(30_000),
-        })
-        if (!response.ok) throw new Error(`${name}: MCP returned ${response.status}`)
-        const reply = (await response.json()) as {
-          error?: { message: string }
-          result?: { isError?: boolean; content: Array<{ text: string }> }
         }
-        const text = reply.result?.content[0]?.text
-        if (!text || reply.result?.isError)
-          throw new Error(`${name}: ${reply.error?.message ?? text}`)
-        return JSON.parse(text) as T
-      },
-      async api<T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST") {
-        const response = await fetch(`${base}/api/${path}`, {
-          method,
-          signal: AbortSignal.timeout(10000),
-          ...(body === undefined
-            ? {}
-            : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
+      }
+      yield* Effect.addFinalizer(() => Effect.promise(stop))
+      async function start() {
+        // The previous process announced these same ports; never use its readiness.
+        await Bun.write(log, "")
+        const child = Bun.spawn([process.execPath, join(root, "packages/server/src/main.ts")], {
+          env: { ...env, THRONE_DATABASE_URL: address },
+          cwd: root,
+          stdout: Bun.file(log),
+          stderr: "inherit",
         })
-        if (!response.ok)
-          throw new Error(`${method} ${path}: ${response.status} ${await response.text()}`)
-        return (await response.json()) as T
-      },
-    })
-  }),
-)
+        processHandle = child
+        const listeners = await until(
+          async () => {
+            const text = await readFile(log, "utf8")
+            if (child.exitCode !== null) throw new Error(`Throne exited during startup: ${text}`)
+            const base = /throne listening on (http:\/\/127\.0\.0\.1:\d+)\n/.exec(text)?.[1]
+            const bots = /listening for bots on (http:\/\/127\.0\.0\.1:\d+)\n/.exec(text)?.[1]
+            if (base && bots) return { base, bots }
+            // Starting is mostly CPU, and the first journey starts beside every other job.
+          },
+          "Throne listeners",
+          45_000,
+        )
+        env.THRONE_PORT = new URL(listeners.base).port
+        env.THRONE_LISTEN_BOTS = new URL(listeners.bots).host
+        await until(async () => {
+          const response = await fetch(`${listeners.base}/api/fleet`, {
+            signal: AbortSignal.timeout(5000),
+          })
+          const fleet = (await response.json()) as { connected: boolean }
+          return fleet.connected
+        }, "herdr-core subscription")
+        return listeners
+      }
+      const { base, bots } = yield* Effect.promise(start)
+      const [executablePath] = new Bun.Glob(
+        "chrome-headless-shell/*/*/chrome-headless-shell",
+      ).scanSync({ cwd: join(homedir(), "browsers"), absolute: true })
+      if (!executablePath) throw new Error("Missing sandbox Chrome; run bun run setup")
+      const browser = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          puppeteer.launch({
+            executablePath,
+            headless: "shell",
+            userDataDir: join(home, "chrome"),
+            defaultViewport: { width: 1360, height: 900 },
+            args: [
+              "--no-sandbox",
+              "--disable-gpu",
+              // WebGL2 in software: the field and the grains draw as they do on a real screen.
+              "--use-angle=swiftshader",
+              "--enable-unsafe-swiftshader",
+              // The gateway journey's own upstream: nothing but loopback resolves here.
+              "--ignore-certificate-errors",
+              "--disable-background-networking",
+              // Drawing what moves takes most of a CPU here, and a page's waits look once a frame.
+              ...(motion ? [] : ["--force-prefers-reduced-motion"]),
+              "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+            ],
+          }),
+        ),
+        (instance) => Effect.promise(() => instance.close()),
+      )
+      const page = yield* Effect.promise(() => browser.newPage())
+      page.setDefaultTimeout(15000)
+      yield* Effect.promise(async () => {
+        await page.goto(`${base}/now`, { waitUntil: "domcontentloaded" })
+        await page.waitForSelector("#app button")
+      })
+      return App.of({
+        home,
+        env,
+        database: address,
+        base,
+        bots,
+        browser,
+        page,
+        until,
+        async restart(mode) {
+          if (mode === "crash" && processHandle) {
+            processHandle.kill("SIGKILL")
+            await processHandle.exited
+            processHandle = undefined
+          } else await stop()
+          await start()
+        },
+        async tool<T>(
+          name: string,
+          args: Record<string, unknown>,
+          headers: Record<string, string> = {},
+        ) {
+          const params = modernParams(
+            { name, arguments: args },
+            { name: "throne-e2e", version: "1" },
+          )
+          const response = await fetch(`${base}/mcp`, {
+            method: "POST",
+            headers: [...new Headers(mcpHeaders("tools/call", params)), ...Object.entries(headers)],
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params,
+            }),
+            // A job's save installs, bundles and type-checks it: seconds, on a busy machine.
+            signal: AbortSignal.timeout(30_000),
+          })
+          if (!response.ok) throw new Error(`${name}: MCP returned ${response.status}`)
+          const reply = (await response.json()) as {
+            error?: { message: string }
+            result?: { isError?: boolean; content: Array<{ text: string }> }
+          }
+          const text = reply.result?.content[0]?.text
+          if (!text || reply.result?.isError)
+            throw new Error(`${name}: ${reply.error?.message ?? text}`)
+          return JSON.parse(text) as T
+        },
+        async api<T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST") {
+          const response = await fetch(`${base}/api/${path}`, {
+            method,
+            signal: AbortSignal.timeout(10000),
+            ...(body === undefined
+              ? {}
+              : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
+          })
+          if (!response.ok)
+            throw new Error(`${method} ${path}: ${response.status} ${await response.text()}`)
+          return (await response.json()) as T
+        },
+      })
+    }),
+  )
 
-export function journey(name: string, run: (system: System) => Promise<void>) {
+/** Runs a journey on a system of its own. With `motion` its Chrome draws what moves; else it asks for less. */
+export function journey(
+  name: string,
+  run: (system: System) => Promise<void>,
+  { motion = false }: { motion?: boolean } = {},
+) {
   return Effect.runPromise(
     Effect.provide(
       Effect.gen(function* () {
@@ -411,7 +422,7 @@ export function journey(name: string, run: (system: System) => Promise<void>) {
           await system.page.screenshot({ path: `${root}/.dev/e2e/${name}.png` })
         })
       }),
-      live,
+      live(motion),
     ),
   )
 }

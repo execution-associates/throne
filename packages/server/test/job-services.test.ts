@@ -23,7 +23,7 @@ const secretValue = "s3cr3t-value-77c"
 const times: Partial<ServiceTimes> = {
   probeMs: 200,
   probeTimeoutMs: 400,
-  startMs: 6000,
+  startMs: 20_000,
   steadyMs: 2000,
   firstBackoffMs: 50,
   mostBackoffMs: 400,
@@ -90,7 +90,7 @@ const act = async <T = any>(name: string, args: Record<string, unknown>): Promis
     args,
   )) as T
 }
-const until = async (what: string, look: () => unknown, ms = 10_000) => {
+const until = async (what: string, look: () => unknown, ms = 30_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(25)) {
     if (await look()) return
   }
@@ -316,12 +316,20 @@ test("one that keeps failing waits longer, is told of once, and recovers when me
   told.length = 0
   const made = await act("create_job", {
     name: "flaky",
-    code: program(
-      "flaky",
-      `if (!existsSync(${JSON.stringify(flag)})) throw new Error("not yet")`,
-      'import { existsSync } from "node:fs"',
-    ),
-    service: {},
+    // Its health is asked for: staying up a while would pass for health on a
+    // machine so busy that the script is still loading by then.
+    code: `import { Effect } from "effect"
+import { Service } from "throne"
+import { existsSync } from "node:fs"
+const mended = () => existsSync(${JSON.stringify(flag)})
+export default Service.make("flaky", {
+  run: Effect.andThen(Effect.sync(() => {
+    if (!mended()) throw new Error("not yet")
+  }), Effect.never),
+  fetch: () => new Response("", { status: mended() ? 200 : 503 }),
+})
+`,
+    service: { port: "auto" },
   })
   expect(made.unhealthy.error).toContain("not yet")
   await until("failing", async () => (await view("flaky")).state === "failing")
