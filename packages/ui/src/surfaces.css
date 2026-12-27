@@ -245,10 +245,6 @@
   flex-shrink: 0;
 }
 
-.creator-disclosure {
-  padding-inline: 0;
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .creator-advanced {
     transition:
