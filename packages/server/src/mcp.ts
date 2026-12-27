@@ -8,6 +8,7 @@ import { Cause, Context, Effect, Layer, Schema } from "effect"
 import { McpProtocol, McpSchema, McpServer } from "effect/ai"
 import { HttpRouter } from "effect/http"
 import type { AccessIdentity } from "./access.ts"
+import { mark } from "./mark.ts"
 import { throneVersion } from "./version.ts"
 
 export interface Tool {
@@ -42,6 +43,13 @@ export interface View {
 }
 
 /** What a client calls MCP Apps, and the type a page has to have to be shown as one. */
+/** Throne's mark, for a client that shows one: whole in the answer, since its address needs a login. */
+const throneIcon = {
+  src: `data:image/png;base64,${mark}`,
+  mimeType: "image/png",
+  sizes: ["64x64"],
+}
+
 const appsExtension = "io.modelcontextprotocol/ui"
 const viewType = "text/html;profile=mcp-app"
 
@@ -167,7 +175,7 @@ async function legacyPost(
             ? { resources: { listChanged: false }, extensions: { [appsExtension]: {} } }
             : {}),
         },
-        serverInfo: { name: "throne", version: throneVersion },
+        serverInfo: { name: "throne", version: throneVersion, icons: [throneIcon] },
         instructions: base + (more ? await more() : ""),
       },
     })

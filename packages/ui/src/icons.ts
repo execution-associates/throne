@@ -1,201 +1,279 @@
 import type { Html } from "@effect/ui/html"
 
-import {
-  Archive,
-  LibraryBig,
-  House,
-  ArrowDown,
-  ArrowUp,
-  Download,
-  LocateFixed,
-  Bot,
-  Calendar,
-  FileDiff,
-  Play,
-  Plus,
-  Power,
-  RotateCcw,
-  Square,
-  SquareSplitHorizontal,
-  Check,
-  Copy,
-  Files,
-  File,
-  Folder,
-  FolderOpen,
-  ChevronLeft,
-  ChevronRight,
-  ChartNoAxesGantt,
-  SquareKanban,
-  Star,
-  Columns2,
-  ExternalLink,
-  FilePen,
-  FilePlus,
-  FileText,
-  FolderSearch,
-  GitFork,
-  Globe,
-  Inbox,
-  Keyboard,
-  Mail,
-  MessageCircleQuestionMark,
-  MessageSquare,
-  ListTodo,
-  List,
-  LayoutGrid,
-  History,
-  Type,
-  Table,
-  ListChecks,
-  Ellipsis,
-  PenLine,
-  Eye,
-  TableOfContents,
-  Maximize2,
-  Menu,
-  Minimize2,
-  Moon,
-  PanelRight,
-  Phone,
-  Pin,
-  Plug,
-  Radio,
-  Rows2,
-  Search,
-  Settings,
-  SlidersHorizontal,
-  Sparkles,
-  SquareTerminal,
-  Sun,
-  SunMoon,
-  Terminal,
-  Video,
-  Wrench,
-  X,
-  PanelBottom,
-  Workflow,
-} from "lucide"
+type Drawn = readonly [tag: "path" | "circle" | "rect", attrs: Readonly<Record<string, string>>]
+
+const line = (d: string): Drawn => ["path", { d }]
+const ring = (cx: number, cy: number, r: number): Drawn => [
+  "circle",
+  { cx: `${cx}`, cy: `${cy}`, r: `${r}` },
+]
+const dot = (cx: number, cy: number, r = 1): Drawn => [
+  "circle",
+  { cx: `${cx}`, cy: `${cy}`, r: `${r}`, fill: "currentColor", stroke: "none" },
+]
+const box = (x: number, y: number, width: number, height: number, rx: number): Drawn => [
+  "rect",
+  { x: `${x}`, y: `${y}`, width: `${width}`, height: `${height}`, rx: `${rx}` },
+]
+
+// Shapes several icons are made from.
+const screen = box(2.8, 3.8, 14.4, 12.4, 3)
+const bubble = line(
+  "M10 3.6c-3.9 0-7 2.7-7 6 0 1.9 1 3.5 2.5 4.6l-.4 2.4 2.7-1.3c.7.2 1.4.3 2.2.3 3.9 0 7-2.7 7-6s-3.1-6-7-6Z",
+)
+const sheet = [
+  line(
+    "M11.4 3H6.6a2.2 2.2 0 0 0-2.2 2.2v9.6A2.2 2.2 0 0 0 6.6 17h6.8a2.2 2.2 0 0 0 2.2-2.2V7.2L11.4 3Z",
+  ),
+  line("M11.2 3.2v2.6c0 .9.7 1.6 1.6 1.6h2.6"),
+]
+const written = [...sheet, line("M7.4 10.6h5.2M7.4 13.6h3.4")]
+const turnBack = line("M4.2 10a5.8 5.8 0 1 0 1.9-4.3L4.2 7.4M4.2 3.9v3.5h3.5")
+const sliders = [
+  line("M3.2 6.6h6.6M14 6.6h2.8M3.2 13.4H6M10.2 13.4h6.6"),
+  ring(11.9, 6.6, 2),
+  ring(8.1, 13.4, 2),
+]
+const shell = [screen, line("m6.2 8 2.2 2-2.2 2M10.6 12.2h3.2")]
+const robot = [
+  box(3.3, 6.6, 13.4, 9.8, 3.4),
+  line("M10 6.4V4.6M7.6 10.6v1.6M12.4 10.6v1.6"),
+  dot(10, 3.6, 1.1),
+]
+const wrench = line(
+  "M12.9 3.5a4.3 4.3 0 0 0-5 5.7l-4.3 4.3a2.05 2.05 0 0 0 2.9 2.9l4.3-4.3a4.3 4.3 0 0 0 5.7-5l-2.4 2.4-2.5-.7-.7-2.5 2-2.8Z",
+)
 
 /**
- * Throne's icons: Lucide's, drawn inline at 16px in the text colour. Lucide
- * gives each as a list of SVG elements, which are built here as virtual
- * nodes so they take part in the view like any other markup.
+ * Throne's icons, its own: lines of one weight on a 20-unit grid, ends round, corners as
+ * soft as the controls they sit in, 2.8 units clear at each side. Drawn inline in the text
+ * colour, as virtual nodes, so they take part in the view like any other markup.
  */
 const icons = {
-  sun: Sun,
-  moon: Moon,
-  system: SunMoon,
-  check: Check,
-  settings: SlidersHorizontal,
-  chevron: ChevronRight,
-  left: ChevronLeft,
-  prompt: Terminal,
-  chat: MessageSquare,
-  terminal: SquareTerminal,
-  inbox: Inbox,
+  sun: [
+    ring(10, 10, 3.2),
+    line(
+      "M10 2.8v1.4M10 15.8v1.4M2.8 10h1.4M15.8 10h1.4M4.9 4.9l1 1M14.1 14.1l1 1M4.9 15.1l1-1M14.1 5.9l1-1",
+    ),
+  ],
+  moon: [line("M16.6 11.4A6.8 6.8 0 1 1 8.6 3.4a5.4 5.4 0 0 0 8 8Z")],
+  system: [
+    ring(10, 10, 6.6),
+    ["path", { d: "M10 3.4a6.6 6.6 0 0 1 0 13.2Z", fill: "currentColor", stroke: "none" }],
+  ],
+  check: [line("m4.6 10.6 3.5 3.5 7.3-8")],
+  settings: sliders,
+  chevron: [line("m8 5.4 4.6 4.6L8 14.6")],
+  left: [line("M12 5.4 7.4 10l4.6 4.6")],
+  prompt: [line("m4.6 5.6 4.4 4.4-4.4 4.4M10.8 14.4h5")],
+  chat: [bubble],
+  terminal: shell,
+  inbox: [
+    line(
+      "m3 11.2 1.9-5.4a2 2 0 0 1 1.9-1.4h6.4a2 2 0 0 1 1.9 1.4L17 11.2v2.6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2.6Z",
+    ),
+    line("M3.2 11.2h3.1c.5 0 .8.3 1 .7.4.9 1.4 1.5 2.7 1.5s2.3-.6 2.7-1.5c.2-.4.5-.7 1-.7h3.1"),
+  ],
   // Now, throne's home: what needs the person.
-  now: House,
-  bots: Bot,
+  now: [
+    line("M3.4 9.1 8.9 4.2a1.7 1.7 0 0 1 2.2 0l5.5 4.9"),
+    line("M4.9 8v6.6a2 2 0 0 0 2 2h6.2a2 2 0 0 0 2-2V8M10 16.4v-3.2"),
+  ],
+  bots: robot,
   // Jobs: steps that run in order, on a schedule or a trigger.
-  jobs: Workflow,
-  asks: MessageCircleQuestionMark,
-  gear: Settings,
-  external: ExternalLink,
-  expand: Maximize2,
-  restore: Minimize2,
-  close: X,
-  beside: Columns2,
-  below: Rows2,
+  jobs: [
+    box(3, 3, 5.6, 5.6, 1.8),
+    box(11.4, 11.4, 5.6, 5.6, 1.8),
+    line("M5.8 8.8v2.6a2.8 2.8 0 0 0 2.8 2.8h2.6"),
+  ],
+  asks: [bubble, line("M8.2 7.9a1.85 1.85 0 1 1 2.7 1.7c-.6.3-.9.6-.9 1.1"), dot(10, 12.5, 0.85)],
+  gear: sliders,
+  external: [
+    line("M11.6 3.6h4.8v4.8M16.2 3.8 9.4 10.6"),
+    line(
+      "M8.6 4.6H5.8a2.2 2.2 0 0 0-2.2 2.2v7.4a2.2 2.2 0 0 0 2.2 2.2h7.4a2.2 2.2 0 0 0 2.2-2.2v-2.8",
+    ),
+  ],
+  expand: [line("M11.8 3.6h4.6v4.6M8.2 16.4H3.6v-4.6M16.2 3.8l-4.8 4.8M3.8 16.2l4.8-4.8")],
+  restore: [line("M16 8.4h-4.4V4M4 11.6h4.4V16M11.8 8.2l4.6-4.6M8.2 11.8l-4.6 4.6")],
+  close: [line("m5.2 5.2 9.6 9.6M14.8 5.2l-9.6 9.6")],
+  beside: [screen, line("M10 4v12")],
+  below: [screen, line("M3 10h14")],
   // An agent's or a bot's header: its pane shown or put away, the side area where it sits.
-  "pane-beside": PanelRight,
-  "pane-below": PanelBottom,
-  search: Search,
-  keys: Keyboard,
+  "pane-beside": [screen, line("M12.6 4v12")],
+  "pane-below": [screen, line("M3 12h14")],
+  search: [ring(9, 9, 5.3), line("m13 13 3.6 3.6")],
+  keys: [
+    box(2.4, 5.2, 15.2, 9.6, 2.6),
+    line("M5.8 8.5h.01M8.6 8.5h.01M11.4 8.5h.01M14.2 8.5h.01M7.2 11.7h5.6"),
+  ],
   // The headers' actions, one glyph each (their words are in the tooltip and the ⋯).
-  plus: Plus,
-  down: ArrowDown,
-  up: ArrowUp,
-  locate: LocateFixed,
-  download: Download,
-  split: SquareSplitHorizontal,
-  changes: FileDiff,
-  start: Play,
-  stop: Square,
-  restart: RotateCcw,
-  park: Archive,
-  fork: GitFork,
-  pin: Pin,
-  "close-agent": Power,
+  plus: [line("M10 4v12M4 10h12")],
+  down: [line("M10 4v12M5.2 11.2 10 16l4.8-4.8")],
+  up: [line("M10 16V4M5.2 8.8 10 4l4.8 4.8")],
+  locate: [ring(10, 10, 5), dot(10, 10, 1.5), line("M10 2.6V5M10 15v2.4M2.6 10H5M15 10h2.4")],
+  download: [
+    line("M10 3.4v8.8M6.2 8.6l3.8 3.8 3.8-3.8"),
+    line("M3.6 13.4v.8A2.4 2.4 0 0 0 6 16.6h8a2.4 2.4 0 0 0 2.4-2.4v-.8"),
+  ],
+  split: [box(2.8, 4, 6, 12, 2), box(11.2, 4, 6, 12, 2)],
+  changes: [...sheet, line("M10 9v3.4M8.3 10.7h3.4M8.3 14.4h3.4")],
+  start: [line("M6.4 5.1c0-1 1.1-1.6 2-1.1l7.4 4.9c.8.5.8 1.7 0 2.2L8.4 16c-.9.5-2-.1-2-1.1V5.1Z")],
+  stop: [box(4.8, 4.8, 10.4, 10.4, 2.6)],
+  restart: [turnBack],
+  park: [
+    box(2.8, 3.8, 14.4, 3.8, 1.4),
+    line("M4.2 7.8v6.4a2.2 2.2 0 0 0 2.2 2.2h7.2a2.2 2.2 0 0 0 2.2-2.2V7.8M8.2 11h3.6"),
+  ],
+  fork: [
+    ring(5.6, 4.9, 1.7),
+    ring(14.4, 4.9, 1.7),
+    ring(10, 15.1, 1.7),
+    line("M5.6 6.8v.6A2.4 2.4 0 0 0 8 9.8h4a2.4 2.4 0 0 0 2.4-2.4v-.6M10 9.8v3.4"),
+  ],
+  pin: [
+    line(
+      "M7.4 3.4h5.2M8 3.6v4.6l-2.2 2.6c-.5.6-.1 1.5.7 1.5h7c.8 0 1.2-.9.7-1.5L12 8.2V3.6M10 12.4v4.4",
+    ),
+  ],
+  "close-agent": [line("M10 3.2v6M14 5.4a6.2 6.2 0 1 1-8 0")],
   // An agent or bot header's menu: every action that is not its view.
-  menu: Menu,
+  menu: [line("M3.8 5.8h12.4M3.8 10h12.4M3.8 14.2h12.4")],
   // A chat's code block copy button, and the mark claude.ai puts on an artifact link.
-  copy: Copy,
-  artifact: Files,
+  copy: [
+    box(7, 7, 9.6, 9.6, 2.4),
+    line("M13 4.6a2 2 0 0 0-1.6-1.2H5.6a2.2 2.2 0 0 0-2.2 2.2v5.8A2 2 0 0 0 4.6 13"),
+  ],
+  artifact: [
+    line("M12.4 3H9a2 2 0 0 0-2 2v6.6a2 2 0 0 0 2 2h5a2 2 0 0 0 2-2V6.6L12.4 3Z"),
+    line("M12.2 3.2v2c0 .9.6 1.5 1.4 1.5h2.2M4 6.8v7.6A2.6 2.6 0 0 0 6.6 17h5.6"),
+  ],
   // A chat's app links (sms:, tel:, mailto:, facetime:), one glyph per app.
-  "link-sms": MessageSquare,
-  "link-tel": Phone,
-  "link-mailto": Mail,
-  "link-facetime": Video,
-  file: File,
-  docs: FileText,
-  library: LibraryBig,
-  plan: ChartNoAxesGantt,
-  board: SquareKanban,
-  star: Star,
-  list: List,
-  grid: LayoutGrid,
-  history: History,
-  "text-style": Type,
-  table: Table,
-  checklist: ListChecks,
-  more: Ellipsis,
-  pen: PenLine,
-  eye: Eye,
-  outline: TableOfContents,
-  folder: Folder,
-  "folder-open": FolderOpen,
-  // A chat's tool calls, one glyph per kind (as orca's native chat draws them).
-  "tool-command": SquareTerminal,
-  "tool-read": FileText,
-  "tool-edit": FilePen,
-  "tool-write": FilePlus,
-  "tool-list": FolderSearch,
-  "tool-web": Globe,
-  "tool-subagent": Bot,
-  "tool-todos": ListTodo,
-  "tool-mcp": Plug,
-  "tool-other": Wrench,
-  channel: Radio,
-  tools: Wrench,
-  calendar: Calendar,
-  ai: Sparkles,
-} as const
+  "link-sms": [bubble],
+  "link-tel": [
+    line(
+      "M6.9 3.4H5a1.8 1.8 0 0 0-1.8 1.9c.4 6.2 5.3 11.1 11.5 11.5a1.8 1.8 0 0 0 1.9-1.8v-1.9c0-.7-.4-1.3-1.1-1.5l-2-.6c-.6-.2-1.3 0-1.7.5l-.6.7a10.4 10.4 0 0 1-3.4-3.4l.7-.6c.5-.4.7-1.1.5-1.7l-.6-2a1.6 1.6 0 0 0-1.5-1.1Z",
+    ),
+  ],
+  "link-mailto": [box(2.8, 4.4, 14.4, 11.2, 2.8), line("m3.6 6.4 5.2 4a2 2 0 0 0 2.4 0l5.2-4")],
+  "link-facetime": [
+    box(2.6, 5.2, 10.2, 9.6, 2.6),
+    line("m12.8 9 3.2-2.1c.6-.4 1.4 0 1.4.7v4.8c0 .7-.8 1.1-1.4.7L12.8 11"),
+  ],
+  file: sheet,
+  docs: written,
+  library: [line("M4 4.4v11.2M7.4 4.4v11.2M10.8 4.4v11.2M13.6 5l2.9 10.4")],
+  plan: [line("M3.6 5.6h7.6M6.6 10h8M4.8 14.4h5.6"), ring(14.6, 5.6, 1.3), ring(14, 14.4, 1.3)],
+  board: [box(2.8, 3.4, 14.4, 13.2, 3), line("M6.8 7v5.6M10 7v3M13.2 7v6.4")],
+  star: [line("m10 3.3 1.9 4.1 4.5.6-3.3 3.1.8 4.4-3.9-2.2-3.9 2.2.8-4.4L3.6 8l4.5-.6L10 3.3Z")],
+  list: [
+    line("M7.6 5.6h8.8M7.6 10h8.8M7.6 14.4h8.8"),
+    dot(4.2, 5.6, 0.9),
+    dot(4.2, 10, 0.9),
+    dot(4.2, 14.4, 0.9),
+  ],
+  grid: [
+    box(3.2, 3.2, 5.6, 5.6, 1.7),
+    box(11.2, 3.2, 5.6, 5.6, 1.7),
+    box(3.2, 11.2, 5.6, 5.6, 1.7),
+    box(11.2, 11.2, 5.6, 5.6, 1.7),
+  ],
+  history: [turnBack, line("M10 6.9V10l2.3 1.4")],
+  "text-style": [line("M4.4 6.2V4.6h11.2v1.6M10 4.6v10.8M7.8 15.4h4.4")],
+  table: [box(2.8, 3.8, 14.4, 12.4, 2.8), line("M3 8h14M3 12.1h14M10 8v8")],
+  checklist: [line("m3.4 6 1.2 1.2 2.2-2.4M3.4 13.4l1.2 1.2 2.2-2.4M9.8 6.2h6.8M9.8 13.6h6.8")],
+  more: [dot(4.6, 10, 1.15), dot(10, 10, 1.15), dot(15.4, 10, 1.15)],
+  pen: [line("m12.6 4.5-7.9 7.9-1.1 4 4-1.1 7.9-7.9a2.05 2.05 0 0 0-2.9-2.9ZM11.2 5.9l2.9 2.9")],
+  eye: [
+    line("M2.6 10c1.5-3.1 4.3-5 7.4-5s5.9 1.9 7.4 5c-1.5 3.1-4.3 5-7.4 5s-5.9-1.9-7.4-5Z"),
+    ring(10, 10, 2.3),
+  ],
+  outline: [
+    line("M3.6 5.6h8.8M3.6 10h8.8M3.6 14.4h8.8"),
+    dot(15.8, 5.6, 0.9),
+    dot(15.8, 10, 0.9),
+    dot(15.8, 14.4, 0.9),
+  ],
+  folder: [
+    line(
+      "M3 6.4a2 2 0 0 1 2-2h2.7c.5 0 1 .2 1.4.6l.9.9c.4.4.9.6 1.4.6H15a2 2 0 0 1 2 2v5.1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6.4Z",
+    ),
+  ],
+  "folder-open": [
+    line(
+      "M4.6 15.6A1.6 1.6 0 0 1 3 14V6.4a2 2 0 0 1 2-2h2.7c.5 0 1 .2 1.4.6l.9.9c.4.4.9.6 1.4.6H14a2 2 0 0 1 2 2V9",
+    ),
+    line(
+      "M4.6 15.6h9.3a2 2 0 0 0 1.9-1.4l1.3-3.6A1.2 1.2 0 0 0 16 9H7.4a2 2 0 0 0-1.9 1.4l-1.7 4.8",
+    ),
+  ],
+  // A chat's tool calls, one glyph per kind.
+  "tool-command": shell,
+  "tool-read": written,
+  "tool-edit": [
+    line("M8.4 17H6.6a2.2 2.2 0 0 1-2.2-2.2V5.2A2.2 2.2 0 0 1 6.6 3h4.8l3.4 3.4"),
+    line("m15.7 9.6-4.6 4.6-.6 2.4 2.4-.6 4.6-4.6a1.27 1.27 0 0 0-1.8-1.8Z"),
+  ],
+  "tool-write": [...sheet, line("M10 9.4v4.8M7.6 11.8h4.8")],
+  "tool-list": [
+    line(
+      "M8.2 15.5H5a2 2 0 0 1-2-2V6.4a2 2 0 0 1 2-2h2.7c.5 0 1 .2 1.4.6l.9.9c.4.4.9.6 1.4.6H15a2 2 0 0 1 2 2v.7",
+    ),
+    ring(12.8, 12.8, 2.5),
+    line("m14.7 14.7 2 2"),
+  ],
+  "tool-web": [
+    ring(10, 10, 6.7),
+    line(
+      "M3.4 10h13.2M10 3.4c1.8 1.9 2.7 4.1 2.7 6.6s-.9 4.7-2.7 6.6c-1.8-1.9-2.7-4.1-2.7-6.6S8.2 5.3 10 3.4Z",
+    ),
+  ],
+  "tool-subagent": robot,
+  "tool-todos": [
+    box(3.2, 3.8, 4.4, 4.4, 1.4),
+    line("m3.4 13.6 1.3 1.3 2.5-2.7M10.4 6h6.2M10.4 13.6h6.2"),
+  ],
+  "tool-mcp": [
+    line("M7.4 3.2v3.4M12.6 3.2v3.4M10 14.2V17M5.2 6.8h9.6v2.4a4.8 4.8 0 0 1-9.6 0V6.8Z"),
+  ],
+  "tool-other": [wrench],
+  channel: [
+    dot(10, 10, 1.4),
+    line(
+      "M7.2 12.8a4 4 0 0 1 0-5.6M12.8 7.2a4 4 0 0 1 0 5.6M4.9 15.1a7.2 7.2 0 0 1 0-10.2M15.1 4.9a7.2 7.2 0 0 1 0 10.2",
+    ),
+  ],
+  tools: [wrench],
+  calendar: [box(3.2, 4.2, 13.6, 12.4, 2.8), line("M3.4 8.2h13.2M7 2.8v2.6M13 2.8v2.6")],
+  ai: [
+    line(
+      "M8.8 3.6c.5 3.4 2 4.9 5.4 5.4-3.4.5-4.9 2-5.4 5.4-.5-3.4-2-4.9-5.4-5.4 3.4-.5 4.9-2 5.4-5.4Z",
+    ),
+    line(
+      "M15 12.4c.2 1.5.9 2.2 2.4 2.4-1.5.2-2.2.9-2.4 2.4-.2-1.5-.9-2.2-2.4-2.4 1.5-.2 2.2-.9 2.4-2.4Z",
+    ),
+  ],
+} as const satisfies Record<string, ReadonlyArray<Drawn>>
 
 export type IconName = keyof typeof icons
-
-type Shape = "path" | "circle" | "rect" | "line" | "polyline" | "polygon" | "ellipse"
 
 export const Icon = <M>(h: Html.H<M>, name: IconName) =>
   h.svg
     .class("glyph", `glyph-${name}`)
     .attrs({
-      viewBox: "0 0 24 24",
-      width: "16",
-      height: "16",
+      viewBox: "0 0 20 20",
+      width: "18",
+      height: "18",
       fill: "none",
       stroke: "currentColor",
-      "stroke-width": "2",
+      "stroke-width": "1.4",
       "stroke-linecap": "round",
       "stroke-linejoin": "round",
       "aria-hidden": "true",
     })
     .children(
-      ...(icons[name] as ReadonlyArray<readonly [string, Record<string, string | number>]>).map(
-        ([tag, attrs]) =>
-          (h[tag as Shape] as Html.H<M>["path"]).attrs(
-            Object.fromEntries(Object.entries(attrs).map(([key, value]) => [key, String(value)])),
-          ),
+      ...(icons[name] as ReadonlyArray<Drawn>).map(([tag, attrs]) =>
+        (h[tag] as Html.H<M>["path"]).attrs({ ...attrs }),
       ),
     )
 

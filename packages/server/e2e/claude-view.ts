@@ -165,6 +165,9 @@ export async function run(s: System) {
   const call = async (name: string, args: object) =>
     (await rpc("tools/call", { name, arguments: args })).result as Answer
 
+  // Throne's own mark goes with its name, for Claude to show in place of its domain's.
+  const { result: hello } = await rpc("initialize", { protocolVersion: "2025-06-18" })
+  assert.match(hello.serverInfo.icons[0].src, /^data:image\/png;base64,/)
   const { result: listed } = await rpc("tools/list", {})
   const open = listed.tools.find((one: { name: string }) => one.name === "open_throne")
   const uri = open._meta.ui.resourceUri as string

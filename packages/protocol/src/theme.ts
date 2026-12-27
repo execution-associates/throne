@@ -513,7 +513,7 @@ export const ocaiTheme: ThemeFile = {
 const plainShape = {
   controls: 8,
   surfaces: 12,
-  chips: "rounded",
+  chips: "pill",
   lines: 0.8,
   shadow: "soft",
   focusRing: 2,
