@@ -26,10 +26,15 @@ export interface System {
 const root = resolve(import.meta.dir, "../../..")
 const host = "127.0.0.1"
 
-export async function chooseMenu(page: Page, trigger: string, label: string) {
+export async function chooseMenu(
+  page: Page,
+  trigger: string,
+  label: string,
+  button: "left" | "right" = "left",
+) {
   // A page just opened may not have drawn its menu yet.
   await page.waitForSelector(trigger, { visible: true })
-  await page.click(trigger)
+  await page.click(trigger, { button })
   await page.waitForSelector(".menu-item", { visible: true })
   for (const item of await page.$$(".menu-item")) {
     if ((await item.evaluate((node) => node.textContent?.trim())) === label) {

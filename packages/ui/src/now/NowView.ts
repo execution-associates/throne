@@ -234,9 +234,10 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
     secondTone: "muted",
     second: second(closedWords(ask)),
     meta: [h.span.class("line-time max-md:hidden pointer-coarse:hidden").children(time)],
-    actions: [back],
+    actions: [back, MoreButton(h, `More for ${ask.question}`, menuAt(`ask:${ask.id}`), "row-more")],
     inset: "page",
     wide: true,
+    context: menuAt(`ask:${ask.id}`),
   })
 }
 

@@ -1119,6 +1119,7 @@ describe("the app", () => {
         for (const run of s.pending.filter((one) => one.command.name === Hold.name))
           s.resolve(Hold, AppMessage.ElapsedHold({ id: (run.command.args as { id: number }).id }))
         s.resolve(CloseTerminal, AppMessage.ClosedTerminal({ title: "t5", kept: null }))
+        s.resolve(LoadParked, Component.noop)
         // Gone for good: still open, on its Files.
         assert.strictEqual(s.model.panes["t1"]?.hidden, false)
       }),
@@ -1230,6 +1231,7 @@ describe("the app", () => {
         CloseTerminal,
         AppMessage.ClosedTerminal({ title: "t1", kept: "it holds 2 commits" }),
       )
+      s.resolve(LoadParked, Component.noop)
       assert.strictEqual(s.model.notice?.text, "Worktree kept: it holds 2 commits")
     }),
   )

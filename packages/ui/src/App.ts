@@ -199,6 +199,7 @@ import {
   askerOf,
   closedMs,
   openAsks,
+  undoable,
   withAsk,
   withClosedAsk,
   withOpenAsks,
@@ -450,6 +451,22 @@ const hitLogged = (model: AppModel, id: string, on: boolean, day?: string): AppM
               : model.needsMe.rhythmsToday,
           },
   }
+}
+
+/** What resumes the agent that asked: its archived or deleted record, or its finished terminal. */
+const resumeOfAsk = (world: World, ask: Ask): Parked | Terminal | undefined => {
+  if (ask.agent === undefined) return undefined
+  const id = ask.agent.address.replaceAll("/", "~")
+  if (agentById(world, id)) return undefined
+  const ended = endedById(world, id)
+  // Addresses are reused: one started after the question did not ask it.
+  if (ended?.labels["throne.kind"] === "agent" && ended.createdMs <= Date.parse(ask.created_at))
+    return ended
+  // Its session decides when known; it also finds one that was resumed since, in another terminal.
+  const session = ask.agent.session
+  return session === undefined
+    ? parkedByAgentId(world.parked, id)
+    : world.parked.find((one) => one.session === session)
 }
 
 const archivedOnScreen = (model: AppModel): Parked | undefined => {
@@ -1069,6 +1086,26 @@ const menuItemsOf = (
             { id: "close", label: `Close ${titleOf(child)}`, danger: true, apart: true },
           ]
         : [],
+    }
+  }
+  // A settled ask under Done: the way to who asked, back to life when it has ended.
+  if (kind === "ask") {
+    const item = doneItems(model.world).find((one) => one.kind === "ask" && one.ask.id === id)
+    if (item?.kind !== "ask") return { label: id, items: [] }
+    const ask = item.ask
+    return {
+      label: ask.question,
+      items: [
+        {
+          id: "open",
+          label: ask.agent === undefined ? "Open chat" : "Open agent",
+          danger: false,
+        },
+        ...(resumeOfAsk(model.world, ask) === undefined
+          ? []
+          : [{ id: "resume", label: "Resume agent", danger: false }]),
+        ...(undoable(ask, model.now) ? [{ id: "undo", label: "Undo", danger: false }] : []),
+      ],
     }
   }
   if (kind === "parked") {
@@ -2710,6 +2747,18 @@ export const App = Html.component({
             })
           return $.set({ ...model, menu: null })
         }
+        if (kind === "ask") {
+          const item = doneItems(world).find((one) => one.kind === "ask" && one.ask.id === id)
+          const closed = { ...model, menu: null }
+          if (item?.kind !== "ask") return $.set(closed)
+          if (message.id === "undo") return reopenAsk(closed, id)
+          if (message.id !== "resume") return $.set(closed).run(go(doneAskRoute(item.ask)))
+          const from = resumeOfAsk(world, item.ask)
+          if (from === undefined) return $.set(closed)
+          return "id" in from
+            ? $.set(closed).run(ResumeParked.make({ id: from.id, title: from.title, message: "" }))
+            : $.set(closed).run(ResumeAgent.make({ address: from.address, title: titleOf(from) }))
+        }
         if (kind === "parked") {
           const parked = world.parked.find((one) => String(one.id) === id)
           if (!parked) return $.set(model)
@@ -3819,9 +3868,10 @@ export const App = Html.component({
           ),
         )
         const next = { ...model, held }
-        return message.kept === null
-          ? $.set(next)
-          : $.set(notice(next, `Worktree kept: ${message.kept}`))
+        // Its record, which its old link and its asks resume it by.
+        return $.set(
+          message.kept === null ? next : notice(next, `Worktree kept: ${message.kept}`),
+        ).run(LoadParked.make())
       }
       case "ParkedTerminal": {
         const live = new Set(world.terminals.filter((one) => one.live).map((one) => one.address))
@@ -6447,7 +6497,7 @@ export const App = Html.component({
                     h.p
                       .class("confirm-text mt-2 text-13 wrap-anywhere")
                       .children(
-                        "It ends for good, and its folder ",
+                        "It ends and does not go to Done, and its folder ",
                         h.span
                           .class("mono font-mono text-12")
                           .children(confirming.labels["throne.checkout"] ?? confirming.cwd ?? ""),

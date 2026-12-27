@@ -771,6 +771,7 @@ export const DoneRows = (
             gutter: true,
             inset,
             hook: "row-ask-done row-done",
+            context: contextOf(`ask:${ask.id}`),
           })
         }),
       ),

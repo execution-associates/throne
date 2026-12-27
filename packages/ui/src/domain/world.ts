@@ -123,6 +123,7 @@ export const World = Schema.Struct({
   /** Asks settled lately, bots' and agents', newest first: Done's. */
   closedAsks: Schema.Array(Ask),
   chat: Availability,
+  /** The archived agents, and the deleted ones (`deletedMs`), which Done leaves out. */
   parked: Schema.Array(Parked),
   models: Schema.NullOr(ModelSettings),
   providers: Schema.Array(Provider),

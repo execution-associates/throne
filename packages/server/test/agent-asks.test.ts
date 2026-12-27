@@ -104,6 +104,7 @@ test("an agent's ask is filed as its terminal, with its title and page, and read
     address: "t7",
     title: "Sweep old agents",
     page: "/agent/t7",
+    session: "11111111-2222",
     source: "tool",
   })
   expect(ask.options).toEqual([
