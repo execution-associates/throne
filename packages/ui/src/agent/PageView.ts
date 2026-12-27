@@ -23,8 +23,8 @@
 // once they block it, it never loads: so a frame that hasn't loaded after a
 // moment says why under the strip, and loads again when the permission comes.
 
-import { Mount } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import { Mount } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import { Effect, Schema, Stream, Queue } from "effect"
 import { PageStill, pictureOf } from "../docs/PagePicture.ts"
 import { inClaude } from "../embed/marker.ts"
@@ -368,7 +368,7 @@ export const PageView = (h: Html.H<PageSaid>, page: string, id: string, opened: 
                 "page-address flex h-6 flex-none items-center gap-2 border-b border-line bg-surface-deep px-2 text-12 text-muted",
               )
               .children(
-                h.span.class("min-w-0 flex-1 truncate-1 font-mono text-11").children(opened.url),
+                h.span.class("min-w-0 flex-1 truncate-1 font-label text-11").children(opened.url),
                 h.a
                   .class("page-open grid size-5 flex-none place-items-center hover:text-accent")
                   .attr("href", opened.url)

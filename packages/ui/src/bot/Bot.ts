@@ -1,5 +1,5 @@
-import { Command, Router, Subscription, UiSchema, type View } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Router, Subscription, UiSchema, type View } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Bot, BotSpec, Terminal } from "@throne/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { inClaude } from "../embed/marker.ts"

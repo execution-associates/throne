@@ -2,8 +2,8 @@
 // the reading column with the skeleton turns and its status, and the composer
 // in its place, disabled, saying what it waits for, since there is nothing to
 // type into. Never a blank box with a word in it.
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 import type { Terminal } from "@throne/protocol"
 import type { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"

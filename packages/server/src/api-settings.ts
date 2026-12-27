@@ -66,8 +66,8 @@ const Appearance = S.Struct({
   whole: S.optional(S.Boolean),
   /** The backdrop moves, where it has a loop; absent is on. */
   motion: S.optional(S.Boolean),
-  /** What floats over the page (dialogs, menus, tips, notices) drawn as liquid glass; absent is on. */
-  glass: S.optional(S.Boolean),
+  /** The field backdrop bends around the pointer while it moves; absent is off. */
+  pointer: S.optional(S.Boolean),
   /** Chat and terminal text (text.ts): fonts, sizes, weights, spacing; checked in the run. */
   text: S.optional(S.Unknown),
   /**
@@ -81,6 +81,8 @@ const Appearance = S.Struct({
   keys: S.optional(S.Record(S.String, S.String)),
   /** Codex's usage windows in the footer beside Claude Code's: off when absent. */
   codexUsage: S.optional(S.Boolean),
+  /** Execution Associates' wordmark in the middle of the footer: on when absent. */
+  exaMark: S.optional(S.Boolean),
 })
 
 /** A theme of the person's own: the UI's ThemeDef, kept as the UI sent it. */

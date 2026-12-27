@@ -483,9 +483,9 @@ granted to each caller.
 - `packages/chat`: chat's protocol, server library, admin CLI and
   end-to-end suite. Owner-side operations are one table of actions with a
   schema each (`server/src/actions.ts`).
-- `packages/ui`: the web UI on [Effect UI](https://github.com/Effect-TS/ui),
-  with xterm.js mounted for terminals. Effect UI is installed from a pinned
-  snapshot commit; its guide is `node_modules/@effect/ui/AGENTS.md`.
+- `packages/ui`: the web UI on Effect UI (`effect/ui` and its kit, `effect/ui/kit`),
+  with xterm.js mounted for terminals. Effect UI is part of the `effect`
+  package, and may change in its minor releases.
   `@xterm/xterm` and `@xterm/addon-image` are pinned to exact betas because
   `src/terminal/kittyPlacements.ts` and `kittyPlaceholders.ts` reach into
   their private internals (each turns itself off with a console warning when
@@ -2234,7 +2234,19 @@ files, as do the `save_theme` and `delete_theme` tools. The rest of the
 appearance (mode, which theme each scheme uses, texture, backdrop, text) is
 kept in throne's database.
 
-A built-in backdrop may have a loop beside its still (`<file>.mp4`, named in
+The look is Spindrift's (`execution-associates/spindrift`), in the theme's own
+colours and at throne's density: `packages/ui/src/spindrift/` holds what came from
+it, each file naming the source and commit, with `spindrift.css` for its buttons,
+picks, wells and motion and `surfaces.css` for throne's surfaces. Views draw
+through `src/ui/` and never name an effect. The backdrop `field`, every theme's
+default, is one canvas under the window (`Field.ts`): Spindrift's Drift, in
+the colours `fieldColours` (`themes.ts`) makes from the theme's roles. Settings ›
+Appearance › React to the cursor bends it around the pointer; it is off by default. It moves 12 times a second, or holds one still picture on a phone,
+under reduced motion and with Moving backdrop off. All effects share one WebGL2
+context (`stage.ts`), let go once nothing moves. Anthropocentric, worn inside
+Claude, has none of it.
+
+A built-in wallpaper may have a loop beside its still (`<file>.mp4`, named in
 `moving`, `themes.ts`), drawn over the still by `ui/MovingBackdrop.ts` unless
 Settings › Appearance › Moving backdrop is off. A phone, a system set to less
 motion and a hidden tab hold still. To make one, generate a clip from the still

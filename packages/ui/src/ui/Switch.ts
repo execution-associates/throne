@@ -1,6 +1,6 @@
 // A switch: a checkbox drawn as a track (the track is in app.css, a drawn
 // glyph), its label and an optional hint beside it.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 
 export const Switch = <M>(
   h: Html.H<M>,

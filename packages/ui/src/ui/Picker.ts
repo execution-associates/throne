@@ -4,13 +4,12 @@
 // the popup owns the keys, the highlight, focus and closing on a press
 // outside. With `custom`, what is typed can be taken as it is, such as a
 // branch the list does not hold (origin/release-2).
-import { Mount, UiSchema, type View } from "@effect/ui"
-import { Html } from "@effect/ui/html"
-import { Combobox } from "@effect/ui-kit"
+import { Mount, UiSchema, type View } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Combobox } from "effect/ui/kit"
 import { Effect, Schema, Stream } from "effect"
 import { Icon } from "../icons.ts"
 import { fieldClass } from "./Field.ts"
-import { Glass } from "./Glass.ts"
 
 const PickerItem = Schema.Struct({
   value: Schema.String,
@@ -105,7 +104,8 @@ export const Picker = Html.component({
       custom && typed !== "" && !items.some((item) => item.value === typed)
         ? [{ value: typed, label: typed, note: "use as typed" }]
         : []
-    const listed = [...extra, ...shown]
+    // A value listed twice (one repository under two roots) is one row: rows are keyed by it.
+    const listed = [...new Map([...extra, ...shown].map((item) => [item.value, item])).values()]
     const current = items.find((item) => item.value === value)
     return Combobox(h, {
       props: {
@@ -168,7 +168,6 @@ export const Picker = Html.component({
                   ),
                 )
                 .children(
-                  Glass(h),
                   combobox
                     .input(
                       h.input.class(
@@ -187,7 +186,6 @@ export const Picker = Html.component({
                               .key(item.value)
                               .class(
                                 "picker-item flex cursor-pointer items-baseline gap-3 px-3 py-1 text-13 text-strong",
-                                "data-highlighted:bg-accent-tint data-highlighted:text-accent",
                               ),
                             value: item.value,
                           })
@@ -198,7 +196,7 @@ export const Picker = Html.component({
                             h.span.class("min-w-0 flex-1 truncate-1").children(item.label),
                             item.note !== undefined &&
                               h.span
-                                .class("picker-note flex-none font-mono text-11 text-muted")
+                                .class("picker-note flex-none font-label text-11 text-muted")
                                 .children(item.note),
                           ),
                       ),

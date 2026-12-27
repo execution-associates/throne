@@ -2,8 +2,8 @@
 // map is the graph items follow, as throne answers it, so it is never edited
 // here: only held, released or watched. A run of a pipeline
 // draws the same map with the way that one item took.
-import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { ago, elapsed, when } from "../domain/time.ts"
 import { href, jobRoute, runRoute } from "../routes.ts"

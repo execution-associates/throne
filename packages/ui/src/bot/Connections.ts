@@ -6,8 +6,8 @@
 // type and the wrench. Which servers are channels is the bot's launch (its
 // `channels`), a draft of the settings page until saved; a server whose
 // source declares claude/channel but is not launched as one says so.
-import { Command, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { Icon } from "../icons.ts"
 import { Button } from "../ui/Button.ts"
@@ -130,7 +130,7 @@ export const BotConnections = Html.component({
             )
             .attr("aria-hidden", "true"),
           h.span
-            .class("w-24 flex-none font-mono text-11 uppercase tracking-label text-muted")
+            .class("w-24 flex-none font-label text-11 uppercase tracking-label text-muted")
             .children(kind),
           h.span.class("flex-none font-mono", on ? "text-strong" : "text-muted").children(name),
           h.span.class("min-w-0 truncate-1 text-muted").children(detail),
@@ -163,12 +163,12 @@ export const BotConnections = Html.component({
         : h.props.connected && chatOn
           ? h.span
               .class(
-                "tag inline-block rounded-chip border border-good px-1 font-mono text-11 uppercase tracking-label text-good",
+                "tag inline-block rounded-chip border border-good px-1 font-label text-11 uppercase tracking-label text-good",
               )
               .children("on")
           : h.span
               .class(
-                "tag inline-block rounded-chip border border-faint px-1 font-mono text-11 uppercase tracking-label text-muted",
+                "tag inline-block rounded-chip border border-faint px-1 font-label text-11 uppercase tracking-label text-muted",
               )
               .children("not connected")
     const throneChannel = h.section
@@ -272,7 +272,7 @@ export const BotConnections = Html.component({
                   .attr("title", "Unsaved: reaches the bot at its next start"),
               h.span
                 .class(
-                  "connection-kind ml-auto flex-none rounded-chip border px-1 font-mono text-11 uppercase tracking-label",
+                  "connection-kind ml-auto flex-none rounded-chip border px-1 font-label text-11 uppercase tracking-label",
                   on ? "border-accent text-accent" : "border-faint text-muted",
                 )
                 .children(on ? "channel" : channel ? "channel · off" : (s?.kind ?? "tools")),

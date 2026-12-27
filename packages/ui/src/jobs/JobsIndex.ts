@@ -1,5 +1,5 @@
-import { Command, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { when } from "../domain/time.ts"
 import { href, jobRoute, jobsRoute, logRoute, type JobsTab } from "../routes.ts"

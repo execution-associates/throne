@@ -1,11 +1,11 @@
 // The panel as a picture, for Claude to see what the person sees. No script can
-// photograph its own page, so this paints it again on a canvas, as the glass does for
-// what is behind it (glass/vendor/dom-snapshot.ts). It goes back in the tool's
+// photograph its own page, so this paints it again on a canvas from what the
+// page is made of (vendor/dom-snapshot.ts). It goes back in the tool's
 // answer and is kept nowhere.
 //
 // What a field holds is never painted, and a secret shown on the page
 // (`data-secret`) is left out and covered.
-import { drawDom } from "../glass/vendor/dom-snapshot.ts"
+import { drawDom } from "./vendor/dom-snapshot.ts"
 
 const hidden = "input[type=password],[data-secret]"
 /** The widest a picture is, in pixels: enough to read by, small enough to send. */

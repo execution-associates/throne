@@ -276,6 +276,9 @@ const live = Layer.effect(
           args: [
             "--no-sandbox",
             "--disable-gpu",
+            // WebGL2 in software: the field and the grains draw as they do on a real screen.
+            "--use-angle=swiftshader",
+            "--enable-unsafe-swiftshader",
             // The gateway journey's own upstream: nothing but loopback resolves here.
             "--ignore-certificate-errors",
             "--disable-background-networking",

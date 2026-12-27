@@ -180,6 +180,8 @@ for (const [width, height] of sizes) {
     deviceScaleFactor: 1,
     mobile: width < 600,
   })
+  // A phone's sizes are for a finger: (pointer: coarse).
+  await send("Emulation.setTouchEmulationEnabled", { enabled: width < 860 })
   for (const path of paths) {
     await send("Page.navigate", { url: `${base}${path}` })
     await Bun.sleep(wait)

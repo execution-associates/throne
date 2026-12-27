@@ -1,5 +1,5 @@
 import { Icon } from "../icons.ts"
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { claudeColourKeys, claudeColourRoles, throneThemeFonts } from "@throne/protocol"
 import {
   ansiPairs,
@@ -97,7 +97,7 @@ const Swatch = (
           ratio !== undefined &&
             h.span
               .class(
-                "swatch-ratio inline-flex items-center gap-1 whitespace-nowrap font-mono text-11 tabular",
+                "swatch-ratio inline-flex items-center gap-1 whitespace-nowrap font-label text-11 tabular",
                 ratio < options.needs! ? "text-bad" : "text-muted",
               )
               .attr(
@@ -330,12 +330,13 @@ const Range = (
   h.span.class("flex items-center gap-3").children(
     h.input
       .id(o.id)
-      .class("w-label max-w-full cursor-pointer accent-accent")
+      .class("dial w-label max-w-full cursor-pointer accent-accent")
       .attr("type", "range")
       .attr("min", String(o.min))
       .attr("max", String(o.max))
       .attr("step", String(o.step))
       .attr("aria-valuetext", o.shown)
+      .style({ "--at": `${((o.value - o.min) / (o.max - o.min)) * 100}%` })
       .value(String(o.value))
       .on("input", ({ value }) => o.message(value)),
     h.span.class("font-mono text-12 text-strong tabular").children(o.shown),
@@ -727,7 +728,7 @@ export const ThemeEditor = (h: H, model: AppModel, theme: ThemeDef) => {
         agent !== undefined &&
           h.span
             .class(
-              "font-mono text-11",
+              "font-label text-11",
               agent.status?.state === "working" ? "text-working" : "text-muted",
             )
             .children(`${agent.address} · ${agent.status?.state ?? "starting"}`),

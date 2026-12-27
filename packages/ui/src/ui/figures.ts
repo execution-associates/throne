@@ -2,8 +2,8 @@
 // chart omp's auto-graph plans under a numeric Markdown table, and an SVG
 // fenced block drawn inline as an image. The chart planner and renderer are
 // vendored from omp (chart/vendor, MIT).
-import { Component, Mount } from "@effect/ui"
-import type { Html, Markdown } from "@effect/ui/html"
+import { Component, Mount } from "effect/ui"
+import type { Html, Markdown } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { buildChart, planChart } from "./chart/vendor/chart-plan.ts"
 import { renderChartSvg } from "./chart/vendor/chart-svg.ts"
@@ -276,6 +276,8 @@ const inlineMarkdown = (inline: ReadonlyArray<Markdown.Inline>): string =>
           return `[${inlineMarkdown(part.content)}](${part.url})`
         case "Image":
           return `![${part.alt}](${part.url})`
+        case "InlineIsland":
+          return inlineMarkdown(part.content)
       }
     })
     .join("")

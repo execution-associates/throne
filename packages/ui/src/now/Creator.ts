@@ -1,12 +1,12 @@
-import { Command, Component, Mount, Subscription, UiSchema, type View } from "@effect/ui"
+import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui"
 import { keyLabel } from "../domain/shortcuts.ts"
-import { Html, HtmlCommand } from "@effect/ui/html"
+import { Html, HtmlCommand } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Icon } from "../icons.ts"
 import { ModelProfile, Project, Provider } from "@throne/protocol"
 import { request } from "../api.ts"
 import * as client from "../client.ts"
-import { ToggleGroup } from "@effect/ui-kit"
+import { ToggleGroup } from "effect/ui/kit"
 import { Switch } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
@@ -1382,7 +1382,9 @@ export const Creator = Html.component({
                               .children(project.name),
                             // Cut from the left, where paths agree; the mark keeps the slashes in place.
                             h.span
-                              .class("composer-option-path truncate-1 font-mono text-11 text-muted")
+                              .class(
+                                "composer-option-path truncate-1 font-label text-11 text-muted",
+                              )
                               .attr("dir", "rtl")
                               .children(`\u200e${project.path}`),
                           ),
@@ -1948,8 +1950,8 @@ export const Creator = Html.component({
           ]
     const segment = (selected: boolean) =>
       cx(
-        "creator-kind inline-flex min-w-0 cursor-pointer items-center justify-center gap-2 px-3 text-12 font-medium not-first:border-l not-first:border-faint",
-        selected ? "creator-kind-on bg-here text-strong" : "text-muted hover:text-strong",
+        "creator-kind inline-flex min-w-0 cursor-pointer items-center justify-center gap-2 rounded-pill px-3 text-12 font-medium",
+        selected ? "creator-kind-on seg-on" : "text-muted hover:text-strong",
       )
     return Modal(h, {
       key: "creator",
@@ -2000,7 +2002,7 @@ export const Creator = Html.component({
                       toggle
                         .root(
                           h.div.class(
-                            "creator-kinds grid grid-cols-2 h-control flex-none overflow-hidden rounded-control border border-faint",
+                            "creator-kinds seg grid grid-cols-2 h-control flex-none rounded-pill",
                           ),
                         )
                         .attr("aria-label", "Kind")

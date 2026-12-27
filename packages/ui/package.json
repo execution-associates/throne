@@ -14,8 +14,6 @@
     "@codemirror/language": "6.13.1",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.3",
-    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0",
-    "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@f4cddd0",
     "@json-render/core": "0.24.0",
     "@lezer/highlight": "1.2.5",
     "@throne/docs": "workspace:*",
@@ -33,7 +31,7 @@
     "@xterm/addon-web-links": "0.13.0-beta.330",
     "@xterm/xterm": "6.1.0-beta.336",
     "@xyflow/react": "13.1.0",
-    "effect": "^4.2.1",
+    "effect": "^4.2.2",
     "embla-carousel": "8.6.0",
     "embla-carousel-wheel-gestures": "8.1.0",
     "lowlight": "3.3.0",
@@ -45,7 +43,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@effect/vitest": "^4.1.7",
+    "@effect/vitest": "^4.2.2",
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",

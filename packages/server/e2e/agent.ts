@@ -638,7 +638,7 @@ export async function run(s: System) {
     for (const scheme of ["dark", "light"]) {
       await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }])
       await page.waitForFunction(
-        (one) => document.documentElement.style.colorScheme === one,
+        (one) => document.documentElement.style.colorScheme.includes(one),
         {},
         scheme,
       )

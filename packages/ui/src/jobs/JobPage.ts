@@ -3,8 +3,8 @@
 // alerts and limits), its own UI, its Runs, its Triggers, its Code (each of its
 // files in an editor, its packages, secrets and default input) and its Settings.
 import { Icon } from "../icons.ts"
-import { Command, Component, Mount, Router, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { browserZone } from "../domain/schedule.ts"
 import { describeCron, elapsed, when } from "../domain/time.ts"
@@ -1542,7 +1542,7 @@ export const JobPage = Html.component({
                       ),
                     resolved[dep] !== undefined &&
                       h.span
-                        .class("flex-none font-mono text-11 tabular text-muted")
+                        .class("flex-none font-label text-11 tabular text-muted")
                         .children(resolved[dep]),
                     Button(h, {
                       kind: "link",
@@ -1560,7 +1560,7 @@ export const JobPage = Html.component({
                       .class("min-w-0 flex-1 truncate-1 font-mono text-12 text-ink")
                       .children(dep),
                     h.span
-                      .class("flex-none font-mono text-11 tabular text-muted")
+                      .class("flex-none font-label text-11 tabular text-muted")
                       .children(resolved[dep] ?? "latest, at save"),
                     Button(h, { kind: "link", label: "Pin" }).on(
                       "click",
@@ -1789,7 +1789,7 @@ export const JobPage = Html.component({
                     )
                     .attr("type", "button")
                     .attr("title", path === uiFile ? "Its UI tab" : path)
-                    .attr("aria-pressed", String(path === file))
+                    .attr("aria-pressed", path === file ? "true" : "false")
                     .on("click", JobPageMessage.PickedFile({ file: path }))
                     .children(
                       cut > 0 && h.span.class("text-muted").children(path.slice(0, cut)),

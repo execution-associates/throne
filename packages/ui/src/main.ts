@@ -1,12 +1,12 @@
 import "@xterm/xterm/css/xterm.css"
 import "./app.css"
 import "./fonts.css"
-import { Router } from "@effect/ui"
-import { BrowserHost, BrowserRouter } from "@effect/ui/html"
+import { Router } from "effect/ui"
+import { BrowserHost, BrowserRouter } from "effect/ui/html"
 import { Effect, Layer } from "effect"
 import { App } from "./App.ts"
 import { isDesktop, linksToBrowser } from "./desktop.ts"
-import { followGlass } from "./glass/follow.ts"
+import { atmosphere } from "./spindrift/atmosphere.ts"
 import { AppRoute } from "./routes.ts"
 import { followDeploys } from "./shell/fresh.ts"
 import { followKeyboard } from "./ui/keyboard.ts"
@@ -37,6 +37,6 @@ focusUnderOutsidePress()
 followKeyboard()
 longPressMenus()
 followDeploys()
-followGlass()
+atmosphere()
 linksToBrowser()
 Layer.launch(Main).pipe(Effect.runFork)

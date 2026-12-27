@@ -1,6 +1,6 @@
 import { shareErrors, shareErrorText } from "@throne/protocol"
-import { Command, Subscription, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Stream, Schema } from "effect"
 import { request } from "../api.ts"
 import { Button } from "../ui/Button.ts"

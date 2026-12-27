@@ -1,4 +1,4 @@
-import { Mount } from "@effect/ui"
+import { Mount } from "effect/ui"
 import { Effect, Queue, Schema, Stream } from "effect"
 import type { RichAction, RichBlock } from "./rich.ts"
 /** What a Doc's editor reports. */

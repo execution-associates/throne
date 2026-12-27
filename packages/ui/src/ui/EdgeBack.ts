@@ -10,7 +10,7 @@
 //
 // Touch events, as in Swipe.ts: iOS hands a sideways drag to the page reliably
 // only through them, and only a touchmove can stop the scroll.
-import { Mount } from "@effect/ui"
+import { Mount } from "effect/ui"
 import { Effect, Stream } from "effect"
 import { formerName } from "@throne/protocol"
 

@@ -1,8 +1,8 @@
-import { Component } from "@effect/ui"
-import { HtmlCommand } from "@effect/ui/html"
-import { Dialog } from "@effect/ui-kit"
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Locator } from "@effect/ui/testing"
+import { Component } from "effect/ui"
+import { HtmlCommand } from "effect/ui/html"
+import { Dialog } from "effect/ui/kit"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Locator } from "effect/ui/testing"
 import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Picker as PickerField, PickerEvents } from "../ui/Picker.ts"
@@ -218,7 +218,7 @@ describe("the new-agent dialog", () => {
       )
       const create = HtmlLocator.role("button", { name: "Create agent" })
       s.expect(create).toBeDisabled()
-      s.expect(Locator.text("Worktrees are local only")).toExist()
+      s.expect(Locator.text("Worktrees are local only", { exact: false })).toExist()
       s.click(HtmlLocator.role("button", { name: "Advanced" })).expectMount(
         AttachPicker({ machine: "laptop" }),
       )
@@ -243,7 +243,7 @@ describe("the new-agent dialog", () => {
       const machine = HtmlLocator.role("combobox", { name: "Machine" })
       const create = HtmlLocator.role("button", { name: "Create agent" })
       s.expect(machine).toBeAbsent()
-      s.expect(Locator.text("laptop is unavailable")).toExist()
+      s.expect(Locator.text("laptop is unavailable", { exact: false })).toExist()
       s.expect(create).toBeDisabled()
       s.click(HtmlLocator.role("button", { name: "Advanced" })).expectMount(
         AttachPicker({ machine: "laptop" }),
@@ -499,7 +499,7 @@ describe("the new-agent dialog", () => {
         ),
       )
       s.childEmit(ModelPicker, "claude", ModelPickerEvents.Chose({ value: "codex/gpt-6.3-astra" }))
-      s.expect(Locator.text("Claude.ai connectors won’t load")).toExist()
+      s.expect(Locator.text("Claude.ai connectors won’t load", { exact: false })).toExist()
       s.type(field("Prompt (optional)"), "Say hi")
       s.click(HtmlLocator.role("button", { name: "Create agent" }))
       s.emitted(

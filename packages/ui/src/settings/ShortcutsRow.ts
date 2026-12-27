@@ -1,6 +1,6 @@
 // Settings › Appearance › Keyboard shortcuts: each shortcut's key, pressed anew
 // to change it, cleared or put back to throne's own.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import {
   comboLabel,
   defaultKeys,

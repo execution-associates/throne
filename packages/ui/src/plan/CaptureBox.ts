@@ -5,8 +5,8 @@
 // agent on it in its place's repo; Escape closes it.
 import { Icon } from "../icons.ts"
 import { keyLabel, mac } from "../domain/shortcuts.ts"
-import { Command, UiSchema, type View } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Command, UiSchema, type View } from "effect/ui"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import { leadYou, PlanSnapshot, Project } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { Modal } from "../ui/Modal.ts"
@@ -224,7 +224,9 @@ export const Capture = Html.component({
                 .attr("aria-busy", model.pending ? "true" : undefined)
                 .value(model.text)
                 .on("input", ({ value }) => CaptureMessage.Typed({ text: value })),
-              h.span.class("flex-none font-mono text-11 text-muted").children(keyLabel("new-task")),
+              h.span
+                .class("flex-none font-label text-11 text-muted")
+                .children(keyLabel("new-task")),
             ),
             props.plan !== null && Chips(h, props.plan, props.context, model.text),
             h.div

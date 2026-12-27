@@ -12,6 +12,7 @@
 
 @import "tailwindcss";
 @import "./surfaces.css";
+@import "./spindrift/spindrift.css";
 @import "./docs/DocPage.css";
 @import "./docs/DocsIndex.css";
 @import "./plan/plan.css";
@@ -55,6 +56,8 @@
   /* Corners: a theme's shape sets --r-*; without one, fields keep 2px, the rest square. */
   --radius-input: var(--r-control, 2px);
   --radius-control: var(--r-control, 0px);
+  /* Buttons and segments: round-ended, unless the theme's controls are square. */
+  --radius-pill: var(--r-pill, 0px);
   /* A box with controls 8px inside it: its corners run beside theirs. */
   --radius-box: calc(var(--r-control, 0px) + 6px);
   /* A segment, 1px inside its track. */
@@ -62,15 +65,14 @@
   --radius-surface: var(--r-surface, 0px);
   --radius-chip: var(--r-chip, 0px);
 
-  /* Regular text is 500 (.app), so what stands out of it is 600. */
+  /* Regular text is 450 or 500 by its face (--weight), so what stands out of it is 600. */
   --font-weight-medium: 600;
 
   --font-sans: var(--sans);
   --font-mono: var(--mono);
-  --font-label: var(--label);
   --font-display: var(--display);
 
-  --shadow-float: var(--shadow);
+  --shadow-float: var(--floating);
 
   /* md is where the phone layout ends; lg is where panels get 24px. */
   --breakpoint-md: 860px;
@@ -442,6 +444,13 @@
   letter-spacing: 0.06em;
 }
 
+/* Labels and small data: Martian Mono drawn a little narrow, so a list still fits what it did. */
+@utility font-label {
+  font-family: var(--label);
+  font-stretch: 87.5%;
+  letter-spacing: -0.02em;
+}
+
 @utility tabular {
   font-variant-numeric: tabular-nums;
 }
@@ -751,7 +760,7 @@ select.caret {
   .gw-open::after {
     position: absolute;
     inset: 0;
-    content: "";
+    content: "" / "";
   }
 
   .gw-end {
@@ -917,39 +926,55 @@ select.caret {
     stroke-width: 1.6;
   }
 
-  /* The switch's track and knob. */
+  /* The switch's track and knob: colour fills in behind the knob as it springs across. */
   .switch-track {
     position: relative;
+    isolation: isolate;
     flex: none;
-    width: 30px;
-    height: 18px;
-    margin-top: 1px;
-    border: 1px solid var(--input-hover);
+    width: 32px;
+    height: 20px;
+    overflow: hidden;
     /* With any rounding in the theme, a pill and a round knob; square without. */
-    border-radius: min(calc(var(--r-control, 0px) * 9), 9px);
-    background: var(--fill);
+    border-radius: var(--r-pill);
+    background: var(--well);
+    box-shadow: inset 0 0 0 1px var(--input);
+  }
+
+  .switch-track::before {
+    content: "" / "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--fx-film, none), var(--spectrum);
+    background-size:
+      48px 48px,
+      auto;
+    background-blend-mode: soft-light;
+    opacity: 0;
+    transition: opacity 300ms;
   }
 
   .switch-track::after {
-    content: "";
+    content: "" / "";
     position: absolute;
     top: 3px;
     left: 3px;
-    width: 10px;
-    height: 10px;
-    border-radius: min(calc(var(--r-control, 0px) * 5), 5px);
+    width: 14px;
+    height: 14px;
+    border-radius: var(--r-pill);
     background: var(--muted);
-    transition: transform 0.12s;
+    transition:
+      translate 420ms var(--snap),
+      background-color 200ms;
   }
 
-  .switch-input:checked + .switch-track {
-    border-color: var(--white);
-    background: var(--white);
+  .switch-input:checked + .switch-track::before {
+    opacity: 1;
   }
 
   .switch-input:checked + .switch-track::after {
     background: var(--ink);
-    transform: translateX(12px);
+    translate: 12px 0;
   }
 
   /* A switch with its word inside the track (SwitchPill): the track grows to
@@ -960,26 +985,23 @@ select.caret {
     width: auto;
     height: 20px;
     margin-top: 0;
-    padding: 0 8px 0 18px;
-    border-radius: min(calc(var(--r-control, 0px) * 10), 10px);
+    padding: 0 8px 0 21px;
     color: var(--muted);
     transition: padding 0.12s;
   }
 
   .switch-pill .switch-track::after {
-    top: 4px;
-    left: 4px;
-    transition: left 0.12s;
+    transition: left 420ms var(--snap);
   }
 
   .switch-pill .switch-input:checked + .switch-track {
-    padding: 0 18px 0 8px;
+    padding: 0 21px 0 8px;
     color: var(--ink);
   }
 
   .switch-pill .switch-input:checked + .switch-track::after {
-    left: calc(100% - 14px);
-    transform: none;
+    left: calc(100% - 17px);
+    translate: none;
   }
 
   .switch-input:focus-visible + .switch-track {
@@ -1016,7 +1038,7 @@ select.caret {
   opacity: 0;
 }
 .job-shape:not([data-ready])::before {
-  content: "";
+  content: "" / "";
   position: absolute;
   top: 20px;
   left: 50%;
@@ -1050,7 +1072,7 @@ select.caret {
 
 /* The app's own ground: the theme's ink, or with a backdrop the picture under
    App.ts's scrim (set inline). Grounds (.ground: the rail, a view's page, a
-   work area) carry the grain and the light pools, fixed to the viewport so
+   work area) carry the grain, fixed to the viewport so
    they read as one field (throne's fx.css). Text never sits on a ground: every
    reading surface is a plate (bg-plate, --plate-a opaque) of its own.
    scripts/legibility.ts checks it against the lightest (on paper, darkest)
@@ -1062,7 +1084,7 @@ select.caret {
   background-attachment: fixed;
   color: var(--text);
   font-family: var(--sans);
-  font-weight: 500;
+  font-weight: var(--weight, 500);
 }
 
 /* The backdrop's loop (ui/MovingBackdrop.ts): over .app's own still picture and
@@ -1097,7 +1119,7 @@ select.caret {
 /* The backdrop across the whole window (Appearance; data-backdrop="whole"):
    one picture under everything, as herdr draws its theme. The surfaces (the
    rail, bars, footers, panels, the chat) are --plate-a opaque, Appearance's
-   Surface opacity, with a light blur behind the rail and bars only; the work
+   Surface opacity; the work
    areas (terminals, diffs) have no surface at all: their text sits on the
    picture under the scrim, which wholeDim raises as far as that needs. What
    floats over the page (dialogs, menus, tooltips, lists, notices) keeps a
@@ -1111,10 +1133,6 @@ select.caret {
 /* The bars over a pane (its tabs, a phone's switch) are surfaces like the rail. */
 .app[data-backdrop="whole"] :is(.pane-tabs, .pane-switch) {
   background-color: var(--plate-deep);
-}
-
-.app[data-backdrop="whole"] :is(.rail, .rail-strip, .tabbar, .usage, .bar, .pane-tabs) {
-  backdrop-filter: blur(4px);
 }
 
 /* Keep a status sentence inside even the narrowest settings column. */
@@ -1316,15 +1334,18 @@ select.caret {
   overscroll-behavior-y: contain;
 }
 
-/* A card on Now is no taller than about half the screen, so one long card
-   never pushes what follows out of sight: its body scrolls under its head. */
+/* A card on Now is about as tall as a usual ask, so one long card neither pushes what
+   follows out of sight nor leaves a gap under the short ones beside it (the carousel is
+   as tall as its tallest): its body scrolls under its head. The Inbox shows it whole. */
 .cards-slide > * {
-  max-height: 60dvh;
+  max-height: min(60dvh, 320px);
   /* If the answers alone fill the slide, keep them reachable. */
   overflow-y: auto;
 }
 .cards-slide .card-body {
   overflow-y: auto;
+  /* However many answers there are, the question they answer stays in view. */
+  min-height: min(72px, 15dvh);
 }
 
 /* On a phone the carousel runs edge to edge past the page's padding, one
@@ -1345,7 +1366,6 @@ select.caret {
     max-height: 55dvh;
   }
   .cards-slide .card-body {
-    min-height: min(72px, 15dvh);
     overscroll-behavior-y: contain;
   }
 }
@@ -1378,39 +1398,15 @@ select.caret {
 }
 
 .app[data-fx] .ground::before {
-  content: "";
+  content: "" / "";
   position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background-image: var(--fx-grain, none), var(--fx-glow, none);
-  background-size:
-    256px 256px,
-    100vw 100vh;
-  background-repeat: repeat, no-repeat;
-  background-attachment: fixed, fixed;
+  background-image: var(--fx-grain, none);
+  background-size: 256px 256px;
+  background-attachment: fixed;
   image-rendering: pixelated;
-}
-
-/* A faint wash on the fallback plates before glass is ready. */
-.app[data-fx] :is(.menu, .modal-popup) {
-  background-image:
-    radial-gradient(
-      90% 70% at 100% 0%,
-      color-mix(in srgb, var(--ansi-yellow) calc(var(--fx-k) * 4%), transparent),
-      transparent 70%
-    ),
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--fg) calc(var(--fx-k) * 2%), transparent),
-      transparent 45%
-    );
-}
-
-/* The bar and the frame it is one with (the rail, the footer) blur alike, so no
-   seam shows where one ends. */
-.app[data-backdrop] :is(.bar, .rail, .rail-strip, .usage) {
-  backdrop-filter: blur(10px);
 }
 
 /* The real terminal: xterm.js fills its host (TerminalPane), whose box is a
@@ -1949,65 +1945,12 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
   font-weight: 600;
 }
 
-/* ----------------------------------------------------------- liquid glass */
-
-/* What floats over the page (dialogs, menus, lists, tips, notices) as liquid
-   glass (Appearance; .app carries data-glass): each holds a canvas first
-   among its children (ui/Glass.ts) that the glass is drawn into (src/glass/).
-   The canvas takes no room and sits behind the surface's content. */
-canvas.glass {
-  position: absolute;
-  z-index: -1;
-  width: 0;
-  height: 0;
-  max-width: none;
-  pointer-events: none;
-}
-
-/* A surface wearing glass: its content over the canvas, the theme's deep
-   surface colour as the glass's tint, and corners at least 14px round, since
-   glass bends at its rim. Its border goes: the canvas is clipped to the
-   padding box where the surface clips, and the glass draws its own edge.
-   Layered, so a surface's own position (a utility) still wins. */
-@layer components {
-  [data-glass-host] {
-    position: relative;
-    isolation: isolate;
-  }
-}
-[data-glass-host] {
-  --glass-tint: var(--ink-deep);
-  border-width: 0;
-  border-radius: max(var(--r-surface, 0px), 14px);
-}
-
-/* A list's rows run to its edges: they stop at the glass's round corners. */
-.menu[data-glass-host] {
-  overflow: clip;
-}
-
-/* Until the first frame is drawn the surface keeps its plate, with a line where its border was. */
-[data-glass-host]:not([data-glass-ready]) {
-  box-shadow:
-    inset 0 0 0 1px var(--faint),
-    var(--shadow);
-}
-
-/* The glass is drawn: the plate and its wash go. */
-[data-glass-host][data-glass-ready] {
-  background: transparent !important;
-  backdrop-filter: none !important;
-}
-
-/* A dialog's scrim stays light under glass, so the page still shows through it. */
-.app[data-glass] .modal-backdrop {
-  background-color: color-mix(in srgb, var(--ink-deep) 30%, transparent);
-}
-
 /* ------------------------------------------------------ reading contrast */
 
 /* A panel's title is a small-caps label, so its content is what reads first. */
 .section-label {
+  font-family: var(--label);
+  font-stretch: 87.5%;
   font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.09em;
@@ -2027,12 +1970,6 @@ canvas.glass {
   color: var(--magenta);
 }
 
-/* One material: the theme's own glass. On paper what is read takes more of the
-   page's own colour, so it holds against the picture without a second paper;
-   the header and the rail stay clear glass. */
-.app[data-scheme="light"] :is([data-panel], .runs-tile, .runs-chart, .card) {
-  background-color: color-mix(in srgb, var(--ink) 86%, transparent);
-}
 /* What is set inside a panel (a log, a graph's step) is a light wash of it,
    never a darker block of its own. */
 .app[data-scheme="light"] [data-panel] :is(pre, .job-node) {

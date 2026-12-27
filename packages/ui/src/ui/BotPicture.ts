@@ -2,7 +2,7 @@
 // throne keeps in its folder (GET /api/bots/<name>/avatar), laid over its initial
 // on the accent, which shows whenever it has none. `rev` changes after an upload,
 // so the image is read again.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { cx } from "./cx.ts"
 
 export const pictureUrl = (name: string, rev = 0) =>

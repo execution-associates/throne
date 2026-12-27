@@ -1,6 +1,6 @@
 // A new job: its name and what it starts from, then its Code tab.
-import { Command, Router, UiSchema } from "@effect/ui"
-import { Html } from "@effect/ui/html"
+import { Command, Router, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AppRoute, href, JobStarter, jobNewRoute, jobRoute, jobsRoute } from "../routes.ts"
 import { Bar } from "../ui.ts"

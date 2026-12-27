@@ -2,7 +2,7 @@
 // a link to one leads from throne inside Claude (embed/links.ts). Its bytes are refused
 // to a link from another site (the server's guard.ts), so the person asks for them here,
 // by a press: no other site can have a file saved by linking to it.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { ButtonLink } from "../ui/Button.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
 import { rawUrl } from "./FilesFace.ts"

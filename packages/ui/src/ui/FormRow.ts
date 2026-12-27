@@ -1,8 +1,8 @@
 // Form rows: one grid for every label and control (a 200px label column,
 // then the control), hairlines between rows, stacked when the panel is
 // narrower than 560px.
-import type { View } from "@effect/ui"
-import type { Html } from "@effect/ui/html"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
 
 export const Form = <M>(h: Html.H<M>, ...rows: View.Children<M, never>) =>
   h.dl.class("dl flex flex-col divide-y divide-line").children(rows)

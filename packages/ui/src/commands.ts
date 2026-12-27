@@ -1,7 +1,7 @@
 // The app's requests, each a Command whose answer is a message. Reads put
 // what the server holds into the world; changes answer with a line for the
 // notice. Every one goes through client.ts.
-import { Command, Component } from "@effect/ui"
+import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { inClaude } from "./embed/marker.ts"
@@ -15,7 +15,7 @@ import {
 } from "./agent/page-bridge.ts"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
-import { drawGlow, drawGrain } from "./domain/character.ts"
+import { drawGrain } from "./domain/character.ts"
 import { openOptionLink } from "./domain/chat.ts"
 import { PaneKept } from "./domain/pane.ts"
 import { ClaudeEfforts, TapMeta } from "./domain/session.ts"
@@ -886,24 +886,20 @@ export const ReopenAskNow = Command.make(
 
 // ------------------------------------------------------------ the browser
 
-/** Draws the active theme's texture: the glow pools and the grain tile, as blob URLs for CSS. */
+/** Draws the active theme's texture: the grain tile, as a blob URL for CSS. */
 export const RenderTexture = Command.make(
   "app/RenderTexture",
   {
     args: {
       key: Schema.String,
-      a: Schema.String,
-      b: Schema.String,
-      c: Schema.String,
       light: Schema.Boolean,
       k: Schema.Number,
     },
   },
-  ({ key, a, b, c, light, k }) =>
+  ({ key, light, k }) =>
     Effect.promise(async () => {
       try {
-        const [glow, grain] = await Promise.all([drawGlow(a, b, c, light, k), drawGrain(light, k)])
-        return AppMessage.TexturesDrawn({ key, glow, grain })
+        return AppMessage.TexturesDrawn({ key, grain: await drawGrain(light, k) })
       } catch {
         // No canvas here (a test's DOM): the theme stays flat.
         return Component.noop

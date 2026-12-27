@@ -1,7 +1,7 @@
 // The Doc page consumes editor events through its mount.
-import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing"
-import { Menu, MenuEvents } from "@effect/ui-kit"
-import { Locator } from "@effect/ui/testing"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
+import { Menu, MenuEvents } from "effect/ui/kit"
+import { Locator } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { DocRead, DocSummary } from "./client.ts"
@@ -112,9 +112,9 @@ describe("DocPage", () => {
         for (const narrow of [false, true]) {
           const s = yield* HtmlScene.make(DocPage, { id: "d1", narrow, now })
           s.resolve(ReadOneDoc, DocPageMessage.SucceededReadDoc({ doc: read }))
-          const pane: Locator.Locator = {
-            description: "pane containing the scroller and toolbar as siblings",
-            all: (root) =>
+          const pane: Locator.Locator = Locator.make(
+            "pane containing the scroller and toolbar as siblings",
+            (root) =>
               Locator.elements(root).filter(
                 (node) =>
                   node.attrs?.class?.includes("doc-pane relative") &&
@@ -128,7 +128,7 @@ describe("DocPage", () => {
                     child.attrs?.class?.includes("doc-toolbar absolute"),
                   ),
               ),
-          }
+          )
           s.expectMount(rich(true)).expect(pane).toExist()
           s.click(Locator.attr("class", "doc-end flex-auto cursor-text")).expectExact(RunRichAction)
           assert.deepStrictEqual(s.pending[0]?.command.args, {

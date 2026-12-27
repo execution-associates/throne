@@ -2,7 +2,7 @@
 // hold: the app's own (ui.ts), copied here generic over the message type so
 // the bot's components do not depend on the shell's messages. Pure: `h` and
 // data in, builders out.
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 import { Icon } from "../icons.ts"
 import { buttonClass } from "../ui/Button.ts"
 
