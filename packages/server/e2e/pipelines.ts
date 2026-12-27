@@ -473,7 +473,12 @@ export async function controls(s: System) {
         tip.id,
       )
     }
-    await says("pipeline-watch", "Watch only", /nothing is sent.*dropped and never sent/, "pointer")
+    await says(
+      "pipeline-watch",
+      "Watch only",
+      /itself sends nothing.*dropped and never sent/,
+      "pointer",
+    )
     await s.page.screenshot({ path: `${captures}/pipeline-watch-tip.png` })
     await s.page.click(".pipeline-watch")
     await says("pipeline-watch", "Send for real", /from now on.*is not sent/, "pointer")
@@ -481,7 +486,7 @@ export async function controls(s: System) {
     await says("pipeline-watch", "Watch only", /dropped and never sent/, "keyboard")
     await says("pipeline-hold", "Hold", /Nothing is lost/, "keyboard")
     await s.page.click(".pipeline-hold")
-    await says("pipeline-hold", "Release", /once each and in order/, "pointer")
+    await says("pipeline-hold", "Release", /once each, oldest first/, "pointer")
     await s.page.waitForFunction(() => document.body.textContent!.includes("Held, 0 waiting"))
     await add({ id: "c1", text: "curlew urgent" }, { id: "c2", text: "dunlin urgent" })
     await s.until(

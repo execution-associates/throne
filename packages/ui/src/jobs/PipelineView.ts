@@ -166,9 +166,9 @@ const reachWords: Record<string, string> = { host: "", database: "database ", pr
 /** What pressing each of the pipeline's buttons does, by its label. */
 const does = {
   Hold: "New items are still collected, and wait where they are until you press Release. Nothing is lost.",
-  Release: "Every waiting item goes on, once each and in order.",
+  Release: "Every waiting item goes on, once each, oldest first.",
   "Watch only":
-    "Every step still runs, scripts included, but nothing is sent to Duet, a bot, a project or a webhook. What is already waiting to be sent, digest items included, is dropped and never sent.",
+    "Every step still runs, and scripts and pipelines inside it can still send, but this pipeline itself sends nothing to Duet, a bot, a project or a webhook. What is already waiting to be sent, digest items included, is dropped and never sent.",
   "Send for real": "Sends from now on. What passed during watch only is not sent.",
 }
 /** A database by its file's name: its folder says little and takes the room. */
