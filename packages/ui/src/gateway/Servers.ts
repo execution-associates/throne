@@ -8,10 +8,11 @@ import { RowMenu, type MenuItem } from "../shell/Menu.ts"
 import { Mark, type MarkKind } from "../ui.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
+import { Modal } from "../ui/Modal.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Loading, Spinner } from "../ui/Loading.ts"
 import { Segmented } from "../ui/Segmented.ts"
-import { Confirm, Empty, ErrorLine } from "../settings/parts.ts"
+import { Empty, ErrorLine } from "../settings/parts.ts"
 import {
   Catalog,
   connectServer,
@@ -702,15 +703,34 @@ export const Servers = Html.component({
           ),
           server.description && h.p.class("text-13 text-muted").children(server.description),
           note(server) && ErrorLine(h, note(server) || ""),
-          m.confirming === id &&
-            Confirm(h, {
-              question: `Remove ${id}, its credentials and grants?`,
-              yes: "Remove",
-              no: "Keep",
-              confirm: M.Requested({ server, action: "Remove" }),
-              cancel: M.ClickedRemove({ id: "" }),
-            }),
           ServerDetails(h, { key: `${id}-${lastSync}`, props: { server } }),
+          // A dialog, so the question is where the eye is, not a line far from the menu.
+          Modal(h, {
+            key: "gateway-remove",
+            open: m.confirming === id,
+            onClose: M.ClickedRemove({ id: "" }),
+            popupClass: "gw-remove-dialog p-6",
+            content: (parts) =>
+              h.div
+                .class("flex flex-col gap-4")
+                .children(
+                  parts
+                    .title(h.h2.class("text-16 font-medium text-strong wrap-anywhere"))
+                    .children(`Remove ${id}, its credentials and grants?`),
+                  h.div
+                    .class("flex justify-end gap-2")
+                    .children(
+                      Button(h, { kind: "quiet", label: "Keep" }).on(
+                        "click",
+                        M.ClickedRemove({ id: "" }),
+                      ),
+                      Button(h, { kind: "primary", label: "Remove" }).on(
+                        "click",
+                        M.Requested({ server, action: "Remove" }),
+                      ),
+                    ),
+                ),
+          }),
           m.menu &&
             RowMenu(h, {
               key: `gateway-menu-${m.menus}`,
