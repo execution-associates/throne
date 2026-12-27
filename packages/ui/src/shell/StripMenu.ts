@@ -126,7 +126,7 @@ export const StripMenu = (
           menu
             .popup(
               h.div.class(
-                "menu flex max-h-menu min-w-menu flex-col rounded-surface border border-faint bg-surface-deep text-ink shadow-float outline-none",
+                "menu clip-rows flex max-h-menu min-w-menu flex-col rounded-surface border border-faint bg-surface-deep text-ink shadow-float outline-none",
                 // A fixed width too: a long run's name must not widen it.
                 scrolls && "w-64",
               ),

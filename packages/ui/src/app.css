@@ -858,11 +858,11 @@ select.caret {
   }
 
   /* A rounded box whose rows run to its edges: it cuts their highlights to its
-     corners, and draws their focus rings inside, where the cut leaves them. */
+     corners, and draws a full-width row's focus ring inside, where the cut leaves it. */
   .clip-rows {
     overflow: clip;
   }
-  .clip-rows :focus-visible {
+  .clip-rows :is(.log-open, .arrival-open, .plan-slip-row, .webhook-row):focus-visible {
     outline-offset: -2px;
   }
 
