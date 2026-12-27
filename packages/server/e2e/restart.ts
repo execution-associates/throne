@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { mcpHeaders, modernParams } from "@throne/protocol"
 import type { FakeVaults } from "../test/fake-op.ts"
 import { fromBase32, totp } from "../src/totp.ts"
-import type { System } from "./system.ts"
+import { chooseMenu, type System } from "./system.ts"
 
 /** RFC 6238's seed, in base32. */
 const seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
@@ -132,6 +132,34 @@ export async function run(s: System) {
       document.querySelector('[aria-label="This server"]')?.textContent ?? "",
     ),
   )
+  // A server is removed from its detail: the menu, then the question's own button.
+  await s.tool("set_gateway_server", {
+    id: "doomed",
+    name: "Doomed fixture",
+    description: "to be removed",
+    enabled: true,
+    auth: "none",
+    mode: "shared",
+    transport: "stdio",
+    command: process.execPath,
+    args: [join(import.meta.dir, "../test/stdio-server.ts")],
+  })
+  await page.reload()
+  await (await page.waitForSelector('button[aria-label^="Doomed fixture,"]'))!.click()
+  await chooseMenu(page, 'button[aria-label="Actions for doomed"]', "Remove…")
+  await page.waitForFunction(() => !document.querySelector(".menu-item"))
+  const yes = (await page.waitForSelector('xpath///dialog//button[normalize-space(.)="Remove"]'))!
+  // The dialog is still being placed for its first frames: press once it takes it.
+  await page.waitForFunction(
+    (node) => {
+      const box = node.getBoundingClientRect()
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === node
+    },
+    {},
+    yes,
+  )
+  await yes.click()
+  await page.waitForFunction(() => !document.body.innerText.includes("Doomed fixture"))
   // A skill in Settings opens on its folder's files, SKILL.md read.
   const skills = join(s.home, "skills")
   await mkdir(join(skills, "journey"), { recursive: true })

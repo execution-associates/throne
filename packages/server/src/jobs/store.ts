@@ -392,8 +392,14 @@ export class JobStore {
   }
 
   /** Keeps a new revision that is not live yet, to be built first (`promote`). */
-  async draft(ref: string, spec: JobSpec, base: number): Promise<number> {
-    const checked = this.checked(spec)
+  async draft(
+    ref: string,
+    spec: JobSpec,
+    base: number,
+    /** It is an earlier revision again: what is asked of new code is not asked of it. */
+    again = false,
+  ): Promise<number> {
+    const checked = again ? spec : this.checked(spec)
     return this.db.tx(async () => {
       const job = await this.must(ref)
       this.unchanged(job, base)

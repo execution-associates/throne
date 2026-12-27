@@ -58,7 +58,7 @@ test("a parked agent comes back in its folder, on its machine, with its labels, 
 
 test("only agents park, and one that could not start is put back", async () => {
   const parked = new ParkedAgents(await fresh())
-  expect(await parked.park(agent({ labels: {}, program: "bash" }))).toBeUndefined()
+  expect(await parked.park(agent({ labels: {}, program: "zsh" }))).toBeUndefined()
   expect(await parked.park(agent({ labels: { "throne.kind": "bot" } }))).toBeUndefined()
   const one = await parked.park(agent())
   const taken = await parked.take(one?.id ?? 0)
