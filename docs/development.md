@@ -1772,11 +1772,13 @@ binary of this checkout's version in `dist/` (`infra/src/published.ts`, checked
 against the release's `checksums.txt`) and deploys that.
 
 `install.sh` is how a fresh Ubuntu or Debian machine gets there. Its shell does
-root's part: packages, the user, and sudo without a password for that user until
+root's part: packages (incus among them when the machine has neither Docker nor
+isb), the user, and sudo without a password for that user until
 it ends (`/etc/sudoers.d/throne-install`, where it would ask for one). It checks
 out the newest release in `~/.local/share/throne-source` and runs
 `infra/install.ts` there with the pinned bun: a key for ssh to this machine,
-`~/.config/throne/deploy.env` from `deploy.env.example` when there is none, then
+`~/.config/throne/deploy.env` from `deploy.env.example` when there is none, isb
+and its system service when they are needed, then
 `deploy:release`. To try a branch on a throwaway machine, set `THRONE_REF` (and
 `THRONE_REPO_URL`); the binary is still the published one of that version.
 

@@ -6,7 +6,8 @@
 # On Ubuntu or Debian it takes a fresh machine to a running throne: the packages
 # it lacks, a checkout of the newest release in ~/.local/share/throne-source,
 # and from there an Alchemy deploy (infra/install.ts), which sets up herdr-core,
-# a Postgres in Docker, and throne as a systemd service. Run again, it updates.
+# a Postgres, and throne as a systemd service. The Postgres runs in Docker when the
+# machine has that and not isb, else in isb, installed when missing. Run again, it updates.
 # THRONE_DATABASE_URL set to a Postgres of yours is used, and none is made.
 # As root it installs for the user who ran sudo, else for a user `throne` it makes.
 #
@@ -88,11 +89,27 @@ owner() {
   source="$home/.local/share/throne-source"
 }
 
-# Whether the deploy is to make a Postgres and has nothing to run it in.
-lacks_docker() {
+# Whether the deploy makes a Postgres, and isb is to be installed to run it: it
+# is, unless the machine has isb already, or has Docker, which then does.
+lacks_isb() {
   [ -z "${THRONE_DATABASE_URL:-}" ] || return 1
-  ! command -v docker >/dev/null 2>&1 && ! [ -x "$home/.local/bin/isb" ] &&
+  ! [ -x "$home/.local/bin/isb" ] && ! command -v isb >/dev/null 2>&1 && ! command -v docker >/dev/null 2>&1 &&
     ! grep -qs '^THRONE_ENV_THRONE_DATABASE_URL=.*[^ '\''"]' "$home/.config/throne/deploy.env"
+}
+
+# incus' own packages: the ones isb needs are newer than Ubuntu's and Debian's.
+incus_packages() {
+  as_root mkdir -p /etc/apt/keyrings
+  curl -fsSL https://pkgs.zabbly.com/key.asc | as_root tee /etc/apt/keyrings/zabbly.asc >/dev/null
+  as_root tee /etc/apt/sources.list.d/zabbly-incus-stable.sources >/dev/null <<SOURCES
+Enabled: yes
+Types: deb
+URIs: https://pkgs.zabbly.com/incus/stable
+Suites: $(. /etc/os-release && echo "$VERSION_CODENAME")
+Components: main
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/zabbly.asc
+SOURCES
 }
 
 service() {
@@ -113,7 +130,17 @@ service() {
       as_root tee /etc/ssh/sshd_config.d/10-throne-loopback.conf >/dev/null
     set -- "$@" openssh-server
   fi
-  if lacks_docker; then set -- "$@" docker.io; fi
+  command -v jq >/dev/null 2>&1 || set -- "$@" jq
+  isb=""
+  if lacks_isb; then
+    isb=install
+    command -v openssl >/dev/null 2>&1 || set -- "$@" openssl
+    command -v skopeo >/dev/null 2>&1 || set -- "$@" skopeo
+    if ! command -v incus >/dev/null 2>&1; then
+      incus_packages
+      set -- "$@" incus
+    fi
+  fi
   if [ $# -gt 0 ]; then
     say "installing $*"
     as_root apt-get update -qq
@@ -123,6 +150,13 @@ service() {
   getent passwd "$user" >/dev/null || as_root useradd --create-home --shell /bin/bash "$user"
   # Their services (herdr-core) start with the machine, not with a login.
   as_root loginctl enable-linger "$user"
+
+  if [ -n "$isb" ]; then
+    # A storage pool and a bridge, where incus has none yet.
+    [ -n "$(as_root incus storage list --format csv </dev/null)" ] || as_root incus admin init --auto </dev/null
+    # isb works through incus' socket, which is as good as root.
+    as_root usermod -aG incus-admin "$user"
+  fi
 
   # The deploy does root's work with `sudo -n`. Where that would ask for a
   # password, it need not until this ends.
@@ -144,7 +178,7 @@ service() {
     die "${ref} is from before this installer: try again after the next release, or install the program alone (--program)"
 
   # bash and not sh: scripts/toolchain.sh, which puts the pinned bun on PATH, is bash.
-  as_user env THRONE_DATABASE_URL="${THRONE_DATABASE_URL:-}" bash -c \
+  as_user env THRONE_DATABASE_URL="${THRONE_DATABASE_URL:-}" THRONE_INSTALL_ISB="$isb" bash -c \
     'cd "$1" && . scripts/toolchain.sh && exec bun infra/install.ts' install "$source" </dev/null
 }
 

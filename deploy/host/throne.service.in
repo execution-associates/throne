@@ -7,8 +7,8 @@
 [Unit]
 Description=throne: the cockpit over herdr-core
 Wants=network-online.target user@@UID@.service
-# docker.service: where a deploy may have put throne's Postgres.
-After=network-online.target user@@UID@.service docker.service
+# docker.service, isb.service: where a deploy may have put throne's Postgres.
+After=network-online.target user@@UID@.service docker.service isb.service
 
 [Service]
 User=@USER@

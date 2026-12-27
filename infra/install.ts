@@ -8,6 +8,7 @@ import { dirname, join } from "node:path"
 import { fail, main, must, root } from "./src/checkout.ts"
 import { deployEnvFile, loadDeployEnv } from "./src/deploy-env.ts"
 import { firstDeployEnv } from "./src/first-deploy-env.ts"
+import { onMachine } from "./src/machine.ts"
 
 const home = process.env.HOME ?? fail("install: HOME is not set")
 
@@ -50,6 +51,24 @@ const deployEnv = (): void => {
   console.error(`install: this machine's settings are in ${to}`)
 }
 
+/**
+ * isb, which then runs throne's Postgres, when install.sh found the machine
+ * needs it. Over ssh, for a login of its own: this one is from before the user
+ * was in incus' group. A system unit for the same reason. One that does not come
+ * up is taken away again, so the next run starts over.
+ */
+const installIsb = (): void => {
+  if (process.env.THRONE_INSTALL_ISB !== "install") return
+  console.error("install: installing isb, to run throne's Postgres")
+  const done = onMachine(`set -e
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+{ curl -fsSL https://github.com/execution-associates/isb/releases/latest/download/install.sh || echo 'exit 1'; } |
+  ISB_INSTALL_DIR="$HOME/.local/bin" sh >&2
+"$HOME/.local/bin/isb" serve install --system >&2 || { rm -f "$HOME/.local/bin/isb"; exit 1; }
+echo done`)
+  if (done !== "done") return fail("install: isb could not be set up; nothing was deployed")
+}
+
 const answers = async (url: string): Promise<boolean> => {
   for (let tries = 0; tries < 60; tries++) {
     const ok = await fetch(`${url}/healthz`).then(
@@ -65,8 +84,9 @@ const answers = async (url: string): Promise<boolean> => {
 main(async () => {
   await sshToSelf()
   deployEnv()
-  await must([process.execPath, "infra/deploy.ts", "--release"])
   loadDeployEnv()
+  installIsb()
+  await must([process.execPath, "infra/deploy.ts", "--release"])
   const url = `http://127.0.0.1:${process.env.THRONE_ENV_THRONE_PORT || "8290"}`
   if (!(await answers(url)))
     return fail(`install: throne does not answer on ${url}: journalctl -u throne says why`)

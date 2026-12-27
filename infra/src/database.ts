@@ -91,8 +91,11 @@ export const chooseDatabase = (env: Env): DatabaseChoice => {
   }
 }
 
+/** The path of the host's isb, over ssh, where ~/.local/bin may not be on the PATH. */
+const ISB_PATH = `"\${ISB_BIN:-$([ -x "$HOME/.local/bin/isb" ] && echo "$HOME/.local/bin/isb" || command -v isb || echo isb)}"`
+
 /** The host's isb as its user, with the user manager's address over ssh. */
-export const ISB = `env XDG_RUNTIME_DIR="/run/user/$(id -u)" "\${ISB_BIN:-$HOME/.local/bin/isb}"`
+export const ISB = `env XDG_RUNTIME_DIR="/run/user/$(id -u)" ${ISB_PATH}`
 
 /**
  * `docker` as whoever may use it: this user, else root, so that nobody has to
@@ -121,7 +124,7 @@ if command -v docker >/dev/null 2>&1; then
     echo docker; exit 0
   fi
 fi
-if [ -x "\${ISB_BIN:-$HOME/.local/bin/isb}" ]; then
+if [ -x ${ISB_PATH} ]; then
   ${ISB} db ls --org "$org" --json >/dev/null 2>&1 || { echo "isb is installed but does not answer $(id -un): $hint" >&2; exit 3; }
   echo isb; exit 0
 fi

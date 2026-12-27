@@ -137,15 +137,18 @@ curl -fsSL https://raw.githubusercontent.com/execution-associates/throne/main/in
 ```
 
 Then open http://127.0.0.1:8290 there. It installs what the machine lacks (git,
-rsync, an ssh server, Docker), checks out the newest release in
+rsync, jq, an ssh server), checks out the newest release in
 `~/.local/share/throne-source`, and deploys it with
 [Alchemy](https://alchemy.run): [herdr-core](https://github.com/herdrdev/herdr-core),
-a Postgres in Docker (or in isb, where the machine has it), and throne as a
-systemd service. Run it again to update; that changes only what differs.
+a Postgres, and throne as a systemd service. Run it again to update; that changes only what differs.
 
 - **Who it runs as:** you. As root, it is whoever ran `sudo`, else a user
   `throne` that it makes. It asks for your sudo password when there is one, and
   lets the deploy use sudo without it until it ends.
+- **Where its Postgres runs:** in Docker, when the machine has Docker and not
+  [isb](https://github.com/execution-associates/isb); otherwise in isb, which it
+  installs, with [incus](https://linuxcontainers.org/incus/), when missing. isb
+  needs that user in the `incus-admin` group, which is as good as root.
 - **Your own Postgres** (16 or later) instead: put its password in `~/.pgpass`
   (mode 600) and give its URL, and none is made:
 
@@ -157,8 +160,8 @@ systemd service. Run it again to update; that changes only what differs.
 - **Settings** are in `~/.config/throne/deploy.env`: change them and run it again.
   A hostname of your own, behind Cloudflare Access, is one of them: see
   [Deploying](docs/development.md#deploying).
-- **Backups are yours.** The database's data is in the Docker volume `throne-db`:
-  `sudo docker exec throne-db pg_dump -U throne throne > throne.sql`.
+- **Backups are yours.** In Docker: `sudo docker exec throne-db pg_dump -U throne
+  throne > throne.sql`. In isb: [its scheduled backups](https://github.com/execution-associates/isb/blob/main/docs/guides/databases.md#backups).
 - **An ssh server it had to install** listens on this machine only, for Alchemy.
   Remove `/etc/ssh/sshd_config.d/10-throne-loopback.conf` to let others in.
 
