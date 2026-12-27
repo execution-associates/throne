@@ -155,6 +155,7 @@ export default defineConfig({
     allowedHosts: true,
     proxy: {
       "/api": route(false),
+      "/page-files": route(false),
       "/ws": route(true),
     },
   },

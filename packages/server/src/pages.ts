@@ -25,7 +25,13 @@ import { shareErrors } from "@throne/protocol"
 // proxies to hand the agent's HTML over as it wrote it.
 import { bridge, inject, pageHeaders, isDocument } from "./page-document.ts"
 import { eventName } from "./page-event-types.ts"
-import { besideFile, folderVersion, pageTokens } from "./page-assets.ts"
+import {
+  besideFile,
+  folderVersion,
+  insideFolder,
+  pageFilesPath,
+  pageTokens,
+} from "./page-assets.ts"
 import type { PageEventSink, PageEventsConfig } from "./page-event-types.ts"
 import type { PageEvents } from "./page-events.ts"
 import { stateViewer, storageLimit, type PageState, type StateAddress } from "./page-state.ts"
@@ -532,7 +538,9 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<ThroneAction> {
   ]
 }
 
-const missing = () => new Response("no such page", { status: 404 })
+// Never kept: Cloudflare would hold a missing image for minutes after the agent has written it.
+const uncached = { "Cache-Control": "no-store" }
+const missing = () => new Response("no such page", { status: 404, headers: uncached })
 
 export async function servePage(
   request: Request,
@@ -541,6 +549,8 @@ export async function servePage(
   page: string,
   id: string,
   state?: PageState,
+  /** Nothing but the token in the path says who asks (Access's bypass). */
+  anonymous = false,
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD")
     return new Response("not allowed", { status: 405 })
@@ -561,17 +571,20 @@ export async function servePage(
   )
     return missing()
   const { pathname } = new URL(request.url)
-  if (!asset && pathname.split("/").length !== 5) return missing()
+  if (!asset && (pathname.startsWith(pageFilesPath) || pathname.split("/").length !== 5))
+    return missing()
   const host = opened.host ?? null
   // A folder's page starts at its index, a file's at the file, by its own name.
   const entry = opened.folder ? "index.html" : posix.basename(opened.path)
   const site = () => `~${tokens.mint(page, id, opened.nonce)}/${encodeURIComponent(entry)}`
+  const frame = () =>
+    `${pageFilesPath}${encodeURIComponent(page)}/${encodeURIComponent(id)}/${site()}`
   // A page opened in a tab of its own (the Library's link, once its agent has
   // ended) goes on to its token, so its relative assets load.
   if (!asset && request.method === "GET" && request.headers.get("sec-fetch-dest") === "document")
     return new Response(null, {
       status: 302,
-      headers: { Location: `${pathname}/${site()}`, "Cache-Control": "no-store" },
+      headers: { Location: frame(), "Cache-Control": "no-store" },
     })
   const isEntry = !asset || asset.relative === entry
   const path = opened.folder
@@ -585,14 +598,17 @@ export async function servePage(
   const file = await openBytes(call, host, path, root).catch(() => undefined)
   if (!file) return missing()
   // The name asked for and the file it leads to, a link followed, must both be ones
-  // a single file's page may load, from the folder where it really is.
-  if (!opened.folder && !isEntry) {
+  // the page may load, from the folder where it really is.
+  if (!isEntry) {
     const { root: real, resolved } = file
     if (!real || !resolved) return missing()
     const names = [asset.relative, posix.relative(real, resolved)]
-    if (!names.every((name) => besideFile(host, real, name))) return missing()
+    const allowed = (name: string) =>
+      opened.folder ? insideFolder(name) : besideFile(host, real, name)
+    if (!names.every(allowed)) return missing()
   }
-  if (file.size > pageLimit) return new Response("the page is too large", { status: 413 })
+  if (file.size > pageLimit)
+    return new Response("the page is too large", { status: 413, headers: uncached })
   const html = isEntry || /\.html?$/i.test(path)
   const stamp =
     opened.folder && file.root && !asset
@@ -615,12 +631,15 @@ export async function servePage(
   if (asset) {
     headers.set("Access-Control-Allow-Origin", "*")
     headers.set("Cross-Origin-Resource-Policy", "cross-origin")
+    // Reached without a login, so nothing between here and the browser may keep it.
+    headers.set("Cache-Control", "private, no-cache, no-transform")
     if (!html) headers.set("Content-Type", Bun.file(path).type || "application/octet-stream")
   } else if (request.method === "HEAD") {
     // A file's page has a header of its own: a shell that predates it reads the
     // folder's token as leading to index.html, which here is some other file.
     if (opened.folder) headers.set("Throne-Page-Token", tokens.mint(page, id, opened.nonce))
     else if (!entry.includes("\\")) headers.set("Throne-Page-Site", site())
+    if (!entry.includes("\\")) headers.set("Throne-Page-Frame", frame())
     headers.set("Cache-Control", "no-store, no-transform")
   }
   // The viewer's storage is private and changes independently of the site.
@@ -637,6 +656,10 @@ export async function servePage(
     : new Uint8Array()
   if (!body || body.length !== file.size) return missing()
   if (!html || !isDocument(request)) return new Response(body as BodyInit, { headers })
+  // The document carries what the person saved in it. Shown without that instead, it would start
+  // empty and save over it, so it needs the sign-in Access asks for everywhere else.
+  if (anonymous)
+    return new Response("Sign in to throne to see this page.", { status: 403, headers: uncached })
   const entries = state
     ? await state.entries({ page, id, scope: "mine", viewer: stateViewer }, "ls:", storageLimit)
     : { entries: [], omitted: [] }
@@ -645,6 +668,8 @@ export async function servePage(
 
 export interface PageRouteDeps {
   readonly state?: PageState
+  /** See servePage. */
+  readonly anonymous?: boolean
   readonly store: Db
   readonly call: Call
   readonly messages: PageMessages
@@ -687,7 +712,9 @@ export async function pageRoute(
         "Cache-Control": "private, max-age=3600",
       },
     })
-  const match = /^\/api\/pages\/([^/]+)\/([a-z0-9]+)(?:\/(events|receipt|state|~.*))?$/.exec(path)
+  const match = path.startsWith(pageFilesPath)
+    ? /^\/page-files\/([^/]+)\/([a-z0-9]+)\/(~.*)$/.exec(path)
+    : /^\/api\/pages\/([^/]+)\/([a-z0-9]+)(?:\/(events|receipt|state|~.*))?$/.exec(path)
   if (!match) return missing()
   let page: string
   try {
@@ -698,7 +725,7 @@ export async function pageRoute(
   const id = match[2]!
   const op = match[3]
   if (!op || op.startsWith("~"))
-    return servePage(request, deps.store, deps.call, page, id, deps.state)
+    return servePage(request, deps.store, deps.call, page, id, deps.state, deps.anonymous)
   if (request.method !== "POST") return new Response("not allowed", { status: 405 })
   // The sink limits data to 8 KiB. Leave room for the event name and JSON.
   const body = await pageBody(request, (op === "state" ? 300 : 9) * 1024)

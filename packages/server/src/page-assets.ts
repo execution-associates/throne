@@ -8,6 +8,8 @@ import { excluded } from "./share-publish.ts"
 import type { Call } from "./files.ts"
 
 const lifetime = 30 * 60 * 1000
+/** How long asset reads alone can keep a token alive; a poll from the shell starts it again. */
+const longest = 24 * 60 * 60 * 1000
 
 const webFile =
   /\.(?:html?|css|[cm]?js|json|map|csv|tsv|txt|md|xml|wasm|svg|a?png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|mp3|mp4|m4[av]|mov|webm|ogg|wav|flac|vtt|pdf|gltf|glb)$/i
@@ -30,6 +32,24 @@ export function besideFile(host: string | null, root: string, relative: string) 
   )
 }
 
+/** Whether a folder's page may load `relative`. Its frame reaches these files without a login, and
+ * so do the scripts it takes from elsewhere: a repository's .env and .git are not part of its page. */
+export const insideFolder = (relative: string) =>
+  !relative.split("/").some((part, at, parts) => {
+    if (part === "node_modules") return false
+    // Where pnpm and bun keep the packages node_modules links to.
+    if ((part === ".pnpm" || part === ".bun") && parts[at - 1] === "node_modules") return false
+    return excluded(part) || secretData.test(part)
+  })
+
+/**
+ * Where a page's frame loads it and its files from. The frame has an opaque origin, so a browser
+ * sends its font and module requests without cookies, and others too where it blocks third-party
+ * ones: Cloudflare Access refuses those before throne sees them. This path holds nothing but what
+ * a live token opens, so an Access bypass can cover it whole (listener-entry.ts).
+ */
+export const pageFilesPath = "/page-files/"
+
 const keyOf = (page: string, id: string) => `${page}/${id}`
 const secretName = "page_assets_hmac"
 
@@ -37,7 +57,10 @@ const secretName = "page_assets_hmac"
 // makes a URL live, even when the same database serves more than one throne.
 export class PageTokens {
   readonly #secret: Buffer
-  private readonly live = new Map<string, { token: Buffer; until: number; nonce: string }>()
+  private readonly live = new Map<
+    string,
+    { token: Buffer; until: number; last: number; nonce: string }
+  >()
 
   private constructor(secret: Buffer) {
     this.#secret = secret
@@ -70,14 +93,14 @@ export class PageTokens {
     const token = createHmac("sha256", this.#secret)
       .update(JSON.stringify([page, id, nonce]))
       .digest()
-    this.live.set(key, { token, nonce, until: now + lifetime })
+    this.live.set(key, { token, nonce, until: now + lifetime, last: now + longest })
     return token.toString("hex")
   }
 
   asset(request: Request, now = Date.now()) {
     if ((request.method !== "GET" && request.method !== "HEAD") || request.headers.has("upgrade"))
       return
-    const match = /^\/api\/pages\/([^/]+)\/([a-z0-9]+)\/~([a-f0-9]{64})\/(.*)$/.exec(
+    const match = /^\/(?:api\/pages|page-files)\/([^/]+)\/([a-z0-9]+)\/~([a-f0-9]{64})\/(.*)$/.exec(
       new URL(request.url).pathname,
     )
     if (!match) return
@@ -98,7 +121,7 @@ export class PageTokens {
         this.live.delete(key)
         return
       }
-      entry.until = now + lifetime
+      entry.until = Math.min(now + lifetime, entry.last)
       return { page, id, relative, nonce: entry.nonce }
     } catch {
       return
