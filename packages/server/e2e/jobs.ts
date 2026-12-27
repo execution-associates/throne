@@ -500,8 +500,13 @@ async function jobUi(s: System) {
     files: { "lib/words.ts": 'export const words = ["Hello"]\n', "notes.md": "# Greeter\n" },
     ui: { spec },
   })
+  // Jobs opens on Pipelines; Scripts is a tab of its own.
+  await page.goto(`${base}/scripts`)
+  await page.click(".rail-jobs")
+  await page.waitForFunction(() => location.pathname === "/jobs")
+  await page.waitForSelector('.jobs-tabs [aria-current][href="/jobs"]')
   // A job with a UI opens on it from its card.
-  await page.goto(`${base}/jobs`)
+  await page.click('.jobs-tabs a[href="/scripts"]')
   await page.waitForSelector('.job-card[aria-label^="greeter:"]')
   await page.click('.job-card[aria-label^="greeter:"]')
   await page.waitForFunction(() => location.pathname === "/jobs/greeter/ui")
