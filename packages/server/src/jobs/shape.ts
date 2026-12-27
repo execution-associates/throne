@@ -1,5 +1,6 @@
 import { parse } from "@babel/parser"
 import { traverseFast, type Node } from "@babel/types"
+import { Duration } from "effect"
 import { sdkPackage } from "./former-name.ts"
 
 export interface ShapeStep {
@@ -84,6 +85,21 @@ const drawnCalls: Record<string, { readonly kind: string; readonly options: numb
   "Command.unit": { kind: "step", options: 1 },
 }
 
+/** "2 hours" as "2h": what the library calls a wait in its run (sdk/index.ts's sleep). */
+function waitName(node: Node | undefined): string | undefined {
+  const given = node?.type === "NumericLiteral" ? node.value : literal(node)
+  if (given === undefined) return undefined
+  let wait: number
+  try {
+    wait = Math.ceil(Duration.toMillis(given as Duration.Input))
+  } catch {
+    return undefined
+  }
+  const sizes = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 }
+  const whole = Object.entries(sizes).find(([, size]) => wait > 0 && wait % size === 0)
+  return whole ? `${wait / whole[1]}${whole[0]}` : `${wait}ms`
+}
+
 /**
  * The steps a script names, in the order they are written: from its default
  * export through what it uses of its own file. Only what is imported from
@@ -139,6 +155,15 @@ export function shapeOf(
     } else if (declaration?.type === "FunctionDeclaration" && declaration.id)
       own.set(declaration.id.name, declaration)
     else if (statement.type === "ExportDefaultDeclaration") entry = statement.declaration
+    // As a bundle has it: export { x as default }.
+    else if (statement.type === "ExportNamedDeclaration" && !statement.source)
+      for (const one of statement.specifiers)
+        if (
+          one.type === "ExportSpecifier" &&
+          (one.exported.type === "Identifier" ? one.exported.name : one.exported.value) ===
+            "default"
+        )
+          entry = one.local
   }
   const out: ShapeStep[] = []
   const seen = new Set<Node>()
@@ -165,8 +190,8 @@ export function shapeOf(
         const given =
           kind === "agent"
             ? literal(property(first, "title") ?? property(first, "repo"))
-            : kind === "sleep" && first?.type === "NumericLiteral"
-              ? `${first.value}ms`
+            : kind === "sleep"
+              ? waitName(first)
               : literal(first)
         const name = called === "Command.unit" && given ? `run ${given}` : given
         if (!name) return
@@ -186,7 +211,7 @@ export function shapeOf(
             ? literal(defined.arguments[0])
             : callee.object.name
         if (name && (made !== undefined || !own.has(callee.object.name)) && first !== undefined)
-          out.push({ kind: "run", name })
+          out.push({ kind: callee.property.name === "call" ? "run" : "start", name })
       }
     })
   }

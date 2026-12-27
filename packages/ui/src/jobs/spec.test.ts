@@ -252,7 +252,7 @@ describe("a job's packages and starters", () => {
   test("every starter is a script of throne's with a default export", () => {
     for (const one of Object.values(starters)) {
       expect(one.spec.code).toContain('from "throne"')
-      expect(one.spec.code).toContain("export default job(")
+      expect(one.spec.code).toContain("export default Script.make(")
     }
     expect(freshName("new-job", ["new-job", "new-job-2"])).toBe("new-job-3")
   })

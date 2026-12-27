@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Alerts } from "../src/alerts.ts"
 import { JobAlerts } from "../src/jobs/alerts.ts"
+import { starterScript } from "../src/jobs/spec.ts"
 import { JobStore } from "../src/jobs/store.ts"
 import { memoryStore } from "../src/store.ts"
 
@@ -46,7 +47,7 @@ test("a rule sends a failed run once, a slow run once each, a late job once unti
     name: "backup",
     owner_kind: "person",
     owner: "you",
-    spec: { code: 'import { job } from "throne/jobs"\nexport default job({ async run() {} })\n' },
+    spec: { code: starterScript },
   })
   const failed = await rules.add({ rule: { when: "failed" }, channel_ids: [channel.id] })
   await rules.add({

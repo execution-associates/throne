@@ -1,7 +1,7 @@
 // What a job's run does on throne's machine. A run is its script, run in
 // parts: each part runs its starter file in the revision's folder
 // (build.ts) and ends when the script ends, fails, or stops to wait (exit
-// 75). A part replays the script from the top, and the SDK (sdk/jobs.ts)
+// 75). A part replays the script from the top, and the SDK (sdk/runtime.ts)
 // asks throne, at `/api/job-sdk/<op>` on the local listener with the part's
 // token, for what each step answered before; only steps not yet done run.
 //
@@ -98,7 +98,7 @@ export interface RunnerDeps {
 
 /** A step's answer is kept whole (a replay hands it back), up to this. */
 const answerCap = 1 << 20
-/** The exit of a script that stopped to wait (sdk/jobs.ts). */
+/** The exit of a script that stopped to wait (sdk/runtime.ts). */
 const suspendedExit = 75
 const mask = "••••"
 /**
@@ -859,7 +859,7 @@ export class JobRunner implements JobWorkService {
 
   /**
    * A bot job's part: its bot fired, and a watch's command waited for. The
-   * steps and their names are `ctx.botJob()`'s (sdk/jobs.ts): keep the two alike.
+   * steps and their names are `ctx.botJob()`'s (sdk/runtime.ts): keep the two alike.
    */
   private async firePart(runId: string): Promise<PartEnd> {
     const { store, botJobs } = this.deps
