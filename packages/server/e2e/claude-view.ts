@@ -192,6 +192,10 @@ export async function run(s: System) {
   // Where Claude draws no panel, the agent is told how to show it all the same.
   for (const words of [open.description as string, opened.content[0]!.text])
     assert.ok(words.includes('tools: ["open_throne", "throne_app"]'))
+  // In a Claude project that comes first, and ends with a step only the person can do.
+  for (const words of [open.description as string, opened.content[0]!.text])
+    assert.match(words, /In a Claude project.*list_project_artifacts.*Custom view.*Pin artifact/)
+  assert.match(hello.instructions, /open_throne.*In a Claude project.*Custom view/)
   // Nor does a ticket reach what is not the page's to ask for.
   for (const path of ["/mcp", "/gw/x", "/api/../mcp", "/api/secrets/values"]) {
     const answer = await call("throne_app", {
@@ -347,6 +351,19 @@ export async function run(s: System) {
       async () => page.frames().find((one) => one.url().includes("/mcp_apps")),
       "throne's frame, narrow again",
     )
+    await view.waitForSelector("textarea[data-chat-draft]")
+
+    // What the person pinned has a head of its own on the Agents page, here as on throne's own.
+    await s.tool("pin_agent", { terminal: made.address, pinned: true })
+    await go("/agents")
+    const pinnedRow = '.view-list [aria-label="Pinned"]:has(.group-head) li.row a[title]'
+    await view.waitForSelector(pinnedRow)
+    const own = await s.browser.newPage()
+    await own.goto(`${s.base}/agents`)
+    await own.waitForSelector(pinnedRow)
+    await own.close()
+    await s.tool("pin_agent", { terminal: made.address, pinned: false })
+    await go(`/agent/${made.address}`)
     await view.waitForSelector("textarea[data-chat-draft]")
 
     // A page the agent opened, which no frame here can show: its still picture, drawn where it

@@ -2173,6 +2173,11 @@ view: a page that declares the capability
 `(await claude.use("embed")).render(element, {server: "Throne", tool: "open_throne", input: {}})`.
 The person allows it once, and gives it throne whole by that, so it stays private to them.
 
+A Claude project's chat shows no panel either. There the artifact is made by a session of
+the project, since one made outside it may not be offered to pin, and the person opens it in
+the side pane: Custom view, Pin artifact, Throne. `open_throne`'s description and answer
+(`inProject`, `app-bridge.ts`) and `/mcp`'s instructions (`base`, `mcp.ts`) tell the agent so.
+
 `packages/server/e2e/claude-view.ts` is its journey, with a stand-in for Claude.
 
 ### Sharing Pages and Docs
