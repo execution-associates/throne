@@ -321,7 +321,8 @@ const live = Layer.effect(
             method: "tools/call",
             params,
           }),
-          signal: AbortSignal.timeout(10000),
+          // A job's save installs, bundles and type-checks it: seconds, on a busy machine.
+          signal: AbortSignal.timeout(30_000),
         })
         if (!response.ok) throw new Error(`${name}: MCP returned ${response.status}`)
         const reply = (await response.json()) as {

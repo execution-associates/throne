@@ -1,4 +1,4 @@
-// What a job is: a Bun script (main.ts) on throne's SDK (`throne/jobs`, sdk/),
+// What a job is: a Bun script (main.ts) on throne's library (`throne`, sdk/),
 // the packages it imports, and its settings. Each save is a revision, and a
 // run runs the revision it started on, its packages pinned by that
 // revision's bun.lock (build.ts), so editing a job never changes a run that
@@ -7,18 +7,18 @@ import { checkJobUi, FORMER_NAME, type JobUi } from "@throne/protocol"
 import { Schema } from "effect"
 import { isBuiltin } from "node:module"
 import { envNameRule } from "../fnox.ts"
-import { sdkNames } from "./former-name.ts"
+import { formerlyWritten, sdkPackage } from "./former-name.ts"
 import { shapeOf } from "./shape.ts"
 
 const S = Schema
 const optional = Schema.optionalKey
 
 export const JobSettings = S.Struct({
-  /** Secrets for agents (Settings › Connections › Secrets) the script reads, as `secrets.NAME`. */
+  /** Secrets for agents (Settings › Connections › Secrets) the script reads, as `secret("NAME")`. */
   secrets: optional(S.Array(S.String)),
   /**
    * The webhooks it pushes to, by the name its script has for each
-   * (`hooks.ORDERS.push`). Given by the webhook's name or id, or as one to make
+   * (`push("ORDERS", …)`). Given by the webhook's name or id, or as one to make
    * when there is none of that name; kept by its id, so it may be renamed.
    */
   hooks: optional(
@@ -76,9 +76,9 @@ export type BotTarget = typeof BotTarget.Type
 
 /** The script shown for a job that fires a bot. Throne does what it says itself (runner.ts's firePart). */
 export const botTargetCode = `// Fires the bot its spec's bot names: its prompt, or its watch's command's output.
-import { job } from "throne/jobs"
+import { fireBot, Script } from "throne"
 
-export default job({ run: (ctx) => ctx.botJob() })
+export default Script.make("bot", { run: () => fireBot })
 `
 
 /**
@@ -98,7 +98,7 @@ export const ServiceSpec = S.Struct({
 export type ServiceSpec = typeof ServiceSpec.Type
 
 export const JobSpec = S.Struct({
-  /** main.ts: `export default job({ run })`, from "throne/jobs". */
+  /** main.ts: its default export is a Script, a Service or a Pipeline of `throne`'s. */
   code: S.String,
   /** Its other files, by their path beside main.ts. */
   files: optional(S.Record(S.String, S.String)),
@@ -290,7 +290,7 @@ export function checkSpec(spec: JobSpec): JobSpec {
       bundled,
     )
   for (const [name, version] of Object.entries(spec.dependencies ?? {})) {
-    if (!packageName.test(name) || sdkNames.includes(name)) {
+    if (!packageName.test(name) || sdkPackage.includes(name)) {
       throw new SpecError(`${JSON.stringify(name)} is no package throne installs`)
     }
     if (!packageVersion.test(version)) {
@@ -305,7 +305,8 @@ export function checkSpec(spec: JobSpec): JobSpec {
   ]
   if (packages.length > 0) {
     throw new SpecError(
-      `it runs unsandboxed, so it takes no npm packages: ${[...new Set(packages)].join(", ")}`,
+      formerlyWritten(filesOf(spec)) ??
+        `it runs unsandboxed, so it takes no npm packages: ${[...new Set(packages)].join(", ")}`,
     )
   }
   for (const secret of spec.settings?.secrets ?? []) {
@@ -370,26 +371,31 @@ export function importNames(code: string): ReadonlyArray<string> {
     if (/^(\.|\/|node:|bun(:|$))/.test(spec)) continue
     const parts = spec.split("/")
     const name = spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!
-    if (!sdkNames.includes(name)) names.add(name)
+    // Throne's own, and Effect, which it gives every job at one version.
+    if (name !== sdkPackage && name !== "effect") names.add(name)
   }
   return [...names]
 }
 
 /** A new pipeline's main.ts, when it is given none. */
-export const starterPipeline = `import { pipeline } from "throne/jobs"
+export const starterPipeline = `import { Schema } from "effect"
+import { Pipeline } from "throne"
 
-export default pipeline(({ input, output }) => {
-  input.to(output)
-})
+const { String: Text } = Schema
+export default Pipeline.define("new-pipeline", { input: Text, output: Text }).wire(({ input, answer }) => [
+  input.to(answer),
+])
 `
 
 /** A new job's script, when create_job is given none. */
-export const starterScript = `import { job } from "throne/jobs"
+export const starterScript = `import { Effect } from "effect"
+import { Script, Step } from "throne"
 
-export default job({
-  async run({ input, step, log }) {
-    const now = await step("hello", { description: "Record the current time" }, () => new Date().toISOString())
-    log("hello at", now, "with", input)
-  },
+export default Script.make("new-job", {
+  run: Effect.fn(function* (input) {
+    const now = yield* Step.run("hello", { description: "Record the current time" }, Effect.sync(() => new Date().toISOString()))
+    yield* Effect.log("hello at", now, "with", input)
+    return { now }
+  }),
 })
 `

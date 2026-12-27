@@ -1178,7 +1178,7 @@ export const JobPage = Html.component({
     const deps = dependenciesOf(job)
     const depsSummary = () =>
       deps.length === 0
-        ? h.p.class("text-13 text-muted").children("Only Bun and throne/jobs.")
+        ? h.p.class("text-13 text-muted").children("Only Bun, effect and throne.")
         : h.div.class("flex flex-col gap-1").children(
             deps.map((one) =>
               h.div
@@ -1598,7 +1598,7 @@ export const JobPage = Html.component({
             h,
             {
               title: "Secrets",
-              description: "secrets.NAME in the script; cut from every log",
+              description: 'secret("NAME") in the script; cut from every log',
               hook: "code-secrets",
             },
             h.div.class("flex flex-col gap-2").children(
@@ -1646,7 +1646,7 @@ export const JobPage = Html.component({
             h,
             {
               title: "Webhooks",
-              description: "hooks.NAME.push(…) in the script, with no key",
+              description: 'push("NAME", …) in the script, with no key',
               hook: "code-hooks",
             },
             h.div.class("flex flex-col gap-2").children(
@@ -1847,12 +1847,12 @@ export const JobPage = Html.component({
             h.p
               .class("text-warn")
               .children(
-                "After a sleep, a waitFor or a restart the script runs again from the top, and only a finished step() is skipped: keep everything that changes the world (sending, writing, calling an API) inside a step, or it happens again.",
+                "After a sleep, a waitFor or a restart the script runs again from the top, and only a finished Step.run is skipped: keep everything that changes the world (sending, writing, calling an API) inside a step, or it happens again.",
               ),
             h.p
               .class("text-muted")
               .children(
-                "⌘S saves a new revision, its packages installed and pinned. sleep, waitFor, bot, agent, run and map come from throne/jobs; Bun's $ runs commands.",
+                "⌘S saves a new revision, its packages installed and pinned. Its types are checked as it is saved. Step, sleep, agent, Command and the rest come from throne; the work itself is Effect's.",
               ),
           ),
       )

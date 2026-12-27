@@ -28,10 +28,19 @@ import {
   isClock,
   isJob,
   isOutside,
+  type Contract,
+  differing,
 } from "./graph.ts"
 import type { EventConfig, ScheduleConfig } from "./spec.ts"
 import { kindOf } from "./spec.ts"
+import type { Build } from "./build.ts"
 import { type Job, JobError, type JobStore, nextOf, type RunSummary } from "./store.ts"
+
+/** Jobs saved together, by their ids, as they were built. */
+export type Along = ReadonlyMap<string, Build>
+/** What a job takes and gives, as it was built. */
+export const contractOf = (build: Build | undefined): Contract | undefined =>
+  build?.contract ?? build?.graph?.own
 
 /** A graph whose parts are found: `ref` is the job, webhook, bot or project each is. */
 export type Placed = GraphNode & { readonly ref?: string }
@@ -219,7 +228,12 @@ export class Pipelines {
   }
 
   /** Finds each part of a graph; throws, saying which is not there. */
-  async place(job: Pick<Job, "id" | "name">, graph: Graph): Promise<Wiring> {
+  async place(
+    job: Pick<Job, "id" | "name">,
+    graph: Graph,
+    /** What is saved with it, by the job's id: held to that, not to what is live. */
+    along: Along = new Map(),
+  ): Promise<Wiring> {
     const nodes: Placed[] = []
     for (const node of graph.nodes) {
       if (isJob(node)) {
@@ -233,7 +247,8 @@ export class Pipelines {
             `${node.name} is ${found.spec.bot ? "a bot's job" : `a ${kindOf(found.spec)}`}, not a ${node.kind}`,
             422,
           )
-        if (node.kind === "pipeline") await this.nests(job, found)
+        if (node.kind === "pipeline") await this.nests(job, found, along)
+        await this.keeps(found, node.name, graph.contracts?.[node.name], along)
         nodes.push({ ...node, ref: found.id })
       } else if (node.kind === "webhook") {
         const source = await this.deps.push.source(node.name)
@@ -257,14 +272,98 @@ export class Pipelines {
         const found = await this.deps.jobs.get(script)
         if (!found || kindOf(found.spec) !== "script")
           throw new JobError(`there is no script named ${script} to give a context`, 422)
+        await this.keeps(found, script, graph.contracts?.[script], along)
         nodes.push({ ...node, ref: found.id })
       } else nodes.push(node)
     }
-    return { nodes, edges: graph.edges }
+    return {
+      nodes,
+      edges: graph.edges,
+      ...(graph.contracts === undefined ? {} : { contracts: graph.contracts }),
+    }
+  }
+
+  /** Refuses a part this pipeline has another way than the job itself says it is. */
+  private async keeps(
+    part: Job,
+    name: string,
+    has: Contract | undefined,
+    along: Along,
+  ): Promise<void> {
+    if (has === undefined) return
+    const own = along.has(part.id)
+      ? contractOf(along.get(part.id))
+      : contractOf(await this.deps.jobs.buildOf(part.id, part.revision))
+    const differs = own === undefined ? "a contract" : differing(has, own)
+    if (differs === undefined) return
+    throw new JobError(
+      own === undefined
+        ? `${name} has no contract yet: save it first`
+        : `${name} ${differs} is another here than in the job itself: take its definition from one file`,
+      422,
+    )
+  }
+
+  /** Why a job's new revision would break a pipeline it is in: undefined when it would not. */
+  async breaks(
+    job: Pick<Job, "id">,
+    next: Contract | undefined,
+    /** Pipelines saved with it: each is held to it as it is placed. */
+    along: Along = new Map(),
+  ): Promise<string | undefined> {
+    for (const row of await this.using(job.id)) {
+      if (along.has(row.job_id)) continue
+      // By the name it was wired by: it may have another since.
+      const node = row.graph.nodes.find((one) => one.ref === job.id)
+      const name =
+        node?.kind === "decide" && typeof node.rules.context === "object"
+          ? node.rules.context.script
+          : (node?.name ?? "")
+      const has = row.graph.contracts?.[name]
+      const differs =
+        has === undefined ? undefined : next === undefined ? "contract" : differing(has, next)
+      if (differs !== undefined)
+        return `${row.name} has ${name} as a part, and its ${differs} would no longer be what is wired there: save both together (save_jobs)`
+    }
+    return undefined
+  }
+
+  /** Whether a placed graph still fits its parts: asked again as it goes live, beside other saves. */
+  async fits(graph: Wiring, along: Along): Promise<void> {
+    for (const node of graph.nodes) {
+      const name =
+        node.kind === "decide" && typeof node.rules.context === "object"
+          ? node.rules.context.script
+          : node.name
+      const has = graph.contracts?.[name]
+      if (has === undefined || !node.ref) continue
+      await this.keeps(await this.deps.jobs.must(node.ref), name, has, along)
+    }
+  }
+
+  /** How many items are on their way to a script or a pipeline, given what the part before made of them. */
+  async coming(jobId: string): Promise<number> {
+    let n = 0
+    for (const row of await this.using(jobId)) {
+      const lines = row.graph.edges
+        .filter((edge) => row.graph.nodes.some((one) => one.ref === jobId && one.id === edge.to))
+        .map((edge) => lineId(row.job_id, edge))
+      const [found] = await this.db.all<{ n: number }>(
+        `SELECT count(*)::int AS n FROM push_deliveries
+           WHERE route IN (SELECT jsonb_array_elements_text(?::jsonb)) AND state IN ('waiting','running')`,
+        JSON.stringify(lines),
+      )
+      n += found?.n ?? 0
+    }
+    return n
   }
 
   /** Refuses a pipeline inside one that is inside it. */
-  private async nests(job: Pick<Job, "id" | "name">, part: Job): Promise<void> {
+  private async nests(
+    job: Pick<Job, "id" | "name">,
+    part: Job,
+    along: Along = new Map(),
+  ): Promise<void> {
     const seen = new Set<string>()
     const look = [part.id]
     for (let id = look.pop(); id !== undefined; id = look.pop()) {
@@ -272,10 +371,15 @@ export class Pipelines {
       if (seen.has(id)) continue
       seen.add(id)
       const [row] = await this.rows("j.id=?", id)
-      if (id === part.id && !row?.graph.nodes.some((one) => one.kind === "input"))
+      // What it will be, when it is saved with this one: its parts are still only names.
+      const nodes: ReadonlyArray<Placed> = along.get(id)?.graph?.nodes ?? row?.graph.nodes ?? []
+      if (id === part.id && !nodes.some((one) => one.kind === "input"))
         throw new JobError(`${part.name} takes no input, so it is no part of another`, 422)
-      for (const one of row?.graph.nodes ?? [])
-        if (one.kind === "pipeline" && one.ref) look.push(one.ref)
+      for (const one of nodes)
+        if (one.kind === "pipeline") {
+          const inner = one.ref ?? (await this.deps.jobs.get(one.name))?.id
+          if (inner) look.push(inner)
+        }
     }
   }
 

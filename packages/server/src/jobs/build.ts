@@ -1,30 +1,37 @@
 // A job's revision as a folder throne runs it in: its main.ts, throne's SDK
-// (sdk/jobs.ts, as the package `throne`), a package.json of what it imports,
+// (sdk/, as the package `throne`), a package.json of what it imports,
 // and those packages installed by Bun. The first build of a revision
 // resolves its packages and keeps the bun.lock it wrote with the revision
 // (job_versions.build); any later build of it (another machine, a state
 // folder emptied) installs from that lock, so a revision's runs all run the
 // same packages.
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { isBuiltin } from "node:module"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
-import sdkModule from "./sdk/jobs.ts" with { type: "text" }
+import sdkModule from "./sdk/runtime.ts" with { type: "text" }
+import effectPackage from "effect/package.json" with { type: "json" }
+import rootPackage from "../../../../package.json" with { type: "json" }
+import libraryModule from "./sdk/index.ts" with { type: "text" }
 import { filesOf, importNames, type JobSpec } from "./spec.ts"
 import { badGraph } from "./graph.ts"
-import type { Graph } from "./sdk/jobs.ts"
-import { builtMark, sdkFolder, sdkNames, sdkPackage, starterFile } from "./former-name.ts"
+import type { Contract, Graph } from "./sdk/runtime.ts"
+import { builtMark, formerlyWritten, sdkFolder, sdkPackage, starterFile } from "./former-name.ts"
 
 /** Bun imports the SDK's source as its text (with { type: "text" }). */
 const sdkSource = sdkModule as unknown as string
+const librarySource = libraryModule as unknown as string
+/** The library, and the runtime it is on. */
+const sources = [
+  ["index.ts", librarySource],
+  ["runtime.ts", sdkSource],
+] as const
+/** What a job is built with: one Effect for every job, and what checks its types as it is saved. */
+const tools = {
+  effect: effectPackage.version,
+  "@types/bun": Bun.version,
+  typescript: rootPackage.devDependencies.typescript,
+}
 
 export interface Build {
   readonly ok: boolean
@@ -36,6 +43,8 @@ export interface Build {
   readonly resolved?: Readonly<Record<string, string>>
   /** A pipeline's: what its main.ts wires (graph.ts). */
   readonly graph?: Graph
+  /** A script's or a service's: what it takes and gives. */
+  readonly contract?: Contract
 }
 
 /** Bun, to run a script or install its packages: throne's own binary as bun when compiled. */
@@ -80,29 +89,35 @@ export const built = (dir: string, lock: string | undefined): boolean =>
  * speak to each other, so it is throne's version that counts, not the revision's.
  */
 export function refreshSdk(dir: string): void {
-  for (const file of [
-    join(dir, sdkFolder, "jobs.ts"),
-    join(dir, "node_modules", sdkPackage, "jobs.ts"),
-  ]) {
-    if (existsSync(file) && readFileSync(file, "utf8") === sdkSource) continue
-    // Renamed into place: another run of the revision may be reading it.
-    const next = `${file}.${process.pid}`
-    writeFileSync(next, sdkSource)
-    renameSync(next, file)
-  }
+  // One from before the library runs with the SDK it has.
+  if (!existsSync(join(dir, sdkFolder))) return
+  for (const [name, source] of sources)
+    for (const file of [join(dir, sdkFolder, name), join(dir, "node_modules", sdkPackage, name)]) {
+      if (existsSync(file) && readFileSync(file, "utf8") === source) continue
+      // Renamed into place: another run of the revision may be reading it.
+      const next = `${file}.${process.pid}`
+      writeFileSync(next, source)
+      renameSync(next, file)
+    }
 }
 
 /**
- * A pipeline's graph: its main.ts run once, which only wires. It gets no
- * secret and no token, and nothing of throne's to call.
+ * What a main.ts says of itself: a pipeline's graph, or the contract of a script
+ * or a service. It is only loaded, its run never begun, and gets no secret, no
+ * token and nothing of throne's to call.
  */
-async function graphOf(dir: string): Promise<{ graph: Graph } | { error: string }> {
+async function readOf(
+  dir: string,
+  pipeline: boolean,
+): Promise<{ graph: Graph } | { contract: Contract } | { error: string }> {
   const runner = bun()
   const file = join(dir, ".graph.json")
+  const said = join(dir, ".said")
   const proc = Bun.spawn([...runner.command, starterFile], {
     cwd: dir,
     stdout: "ignore",
-    stderr: "pipe",
+    // To a file: what it leaves running may keep a pipe open for ever.
+    stderr: Bun.file(said),
     timeout: 20_000,
     env: {
       HOME: homedir(),
@@ -111,11 +126,39 @@ async function graphOf(dir: string): Promise<{ graph: Graph } | { error: string 
       ...runner.env,
     },
   })
-  const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
-  if (code !== 0) return { error: `its wiring: ${err.trim().slice(-4000) || `exited ${code}`}` }
-  const graph = JSON.parse(readFileSync(file, "utf8")) as Graph
+  const code = await proc.exited
+  const err = await Bun.file(said).text()
+  const what = pipeline ? "its wiring" : "its contract"
+  if (code !== 0) return { error: `${what}: ${err.trim().slice(-4000) || `exited ${code}`}` }
+  const read = JSON.parse(readFileSync(file, "utf8")) as Graph & Contract
+  if (!pipeline) return { contract: read }
+  const graph: Graph = read
   const bad = badGraph(graph)
   return bad === undefined ? { graph } : { error: `its wiring: ${bad}` }
+}
+
+/** What its types say is wrong, file and line first; undefined when nothing is. */
+async function mistyped(dir: string, timeoutMs: number): Promise<string | undefined> {
+  // With Bun, as everything here: a host need have no node.
+  const runner = bun()
+  const tsc = join(dir, "node_modules", "typescript", "bin", "tsc")
+  const proc = Bun.spawn([...runner.command, tsc, "--noEmit", "-p", "."], {
+    cwd: dir,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: timeoutMs,
+    env: {
+      HOME: homedir(),
+      PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}`,
+      ...runner.env,
+    },
+  })
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ])
+  return code === 0 ? undefined : (out + err).trim().slice(0, 6000) || `tsc exited ${code}`
 }
 
 /** What its files import that is not there, by bundling them without running anything. */
@@ -139,7 +182,25 @@ async function unresolved(dir: string, timeoutMs: number): Promise<string | unde
  * Makes `dir` the revision's folder. With `lock` (the revision was built
  * before) its packages are installed from it and nothing else.
  */
-export async function buildRevision(
+export const buildRevision = (...given: Parameters<typeof buildAlone>): Promise<Build> => {
+  // A few at a time: each checks its types, and many at once would starve what runs.
+  return limited(() => buildAlone(...given))
+}
+const most = 4
+let going = 0
+const queue: Array<() => void> = []
+async function limited<T>(work: () => Promise<T>): Promise<T> {
+  if (going >= most) await new Promise<void>((resolve) => queue.push(resolve))
+  else going++
+  try {
+    return await work()
+  } finally {
+    const next = queue.shift()
+    if (next) next()
+    else going--
+  }
+}
+async function buildAlone(
   dir: string,
   spec: JobSpec,
   lock?: string,
@@ -148,29 +209,32 @@ export async function buildRevision(
   const at = Date.now()
   const wrong = syntaxError(spec.code)
   if (wrong) return { ok: false, at, error: `main.ts: ${wrong}` }
+  const former = formerlyWritten(filesOf(spec))
+  if (former !== undefined) return { ok: false, at, error: former }
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(join(dir, sdkFolder), { recursive: true })
   for (const [path, text] of Object.entries(filesOf(spec))) {
     mkdirSync(dirname(join(dir, path)), { recursive: true })
     writeFileSync(join(dir, path), text)
   }
-  writeFileSync(join(dir, sdkFolder, "jobs.ts"), sdkSource)
+  for (const [name, source] of sources) writeFileSync(join(dir, sdkFolder, name), source)
   writeFileSync(
     join(dir, sdkFolder, "package.json"),
     JSON.stringify({
       name: sdkPackage,
       private: true,
       type: "module",
-      exports: { "./jobs": "./jobs.ts" },
+      exports: { ".": "./index.ts", "./runtime": "./runtime.ts" },
     }),
   )
+  // One file for all three: throne only reads what main.ts says as it is saved, and runs it after.
+  // The runtime is imported as the library imports it: one of its own would know nothing
+  // of where the library's fibers are.
+  // A service is not awaited: while a module waits, Bun only prints an error thrown
+  // in a callback, and the service would go on with it, not end and be started again.
   writeFileSync(
     join(dir, starterFile),
-    spec.pipeline
-      ? `import definition from "./main.ts"\nimport { __graph } from "${sdkPackage}/jobs"\nawait __graph(definition)\n`
-      : spec.service
-        ? `import * as main from "./main.ts"\nimport { __serve } from "${sdkPackage}/jobs"\nawait __serve(main.default)\n`
-        : `import definition from "./main.ts"\nimport { __start } from "${sdkPackage}/jobs"\nawait __start(definition)\n`,
+    `import definition from "./main.ts"\nimport { __main } from "${sdkPackage}/runtime"\n${spec.service ? "void" : "await"} __main(definition, ${JSON.stringify(spec.pipeline ? "pipeline" : spec.service ? "service" : "script")})\n`,
   )
   const dependencies = dependenciesOf(spec, lock)
   writeFileSync(
@@ -180,7 +244,7 @@ export async function buildRevision(
         name: `${sdkPackage}-job`,
         private: true,
         type: "module",
-        dependencies: { ...dependencies, [sdkPackage]: `file:./${sdkFolder}` },
+        dependencies: { ...dependencies, ...tools, [sdkPackage]: `file:./${sdkFolder}` },
       },
       null,
       2,
@@ -194,7 +258,10 @@ export async function buildRevision(
         module: "preserve",
         moduleResolution: "bundler",
         strict: true,
+        noEmit: true,
+        allowImportingTsExtensions: true,
         skipLibCheck: true,
+        types: ["bun"],
       },
     }),
   )
@@ -234,14 +301,11 @@ export async function buildRevision(
       error: `bun install: ${(err || out).trim().slice(-4000) || `exited ${code}`}`,
     }
   }
-  // The names a script may import the SDK by that the lock does not have.
-  for (const name of sdkNames) {
-    const at = join(dir, "node_modules", name)
-    if (!existsSync(at)) symlinkSync(join("..", sdkFolder), at)
-  }
   if (lock === undefined) {
     const missing = await unresolved(dir, timeoutMs)
     if (missing !== undefined) return { ok: false, at, error: missing }
+    const wrongly = await mistyped(dir, timeoutMs)
+    if (wrongly !== undefined) return { ok: false, at, error: `its types: ${wrongly}` }
   }
   const written = existsSync(join(dir, "bun.lock"))
     ? readFileSync(join(dir, "bun.lock"), "utf8")
@@ -253,8 +317,8 @@ export async function buildRevision(
       resolved[name] = String(meta.version)
     } catch {}
   }
-  const wired = spec.pipeline ? await graphOf(dir) : undefined
-  if (wired && "error" in wired) return { ok: false, at, error: wired.error }
+  const wired = await readOf(dir, spec.pipeline === true)
+  if ("error" in wired) return { ok: false, at, error: wired.error }
   writeFileSync(join(dir, builtMark), written)
   return { ok: true, at, lock: written, resolved, ...wired }
 }

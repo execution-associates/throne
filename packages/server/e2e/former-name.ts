@@ -112,27 +112,40 @@ export async function run(s: System) {
   assert.equal(labels["throne.title"], "Older hand")
   assert.equal(labels["lasso.title"], "Older hand")
 
-  // A script written for lasso/jobs, and one for throne/jobs.
+  // A script reads its environment by either name; one written with what came before is not saved.
   for (const name of ["lasso", "throne"]) {
-    await s.tool("create_job", {
-      name: `from ${name}`,
-      code: `import { job } from "${name}/jobs"\nexport default job({ async run({ step }) { return await step("say", () => process.env.LASSO_JOB + "|" + process.env.THRONE_JOB) } })\n`,
-    })
-    const { run } = await s.tool<{ run: { id: string } }>("run_job", { job: `from ${name}` })
-    const ended = await s.until(
-      async () => {
-        const got = await s.tool<{ run: { status: string; error?: string }; output?: unknown }>(
-          "get_run",
-          { run: run.id },
-        )
-        return ["succeeded", "failed"].includes(got.run.status) && got
-      },
-      `the job from ${name}`,
-      40000,
-    )
-    assert.equal(ended.run.status, "succeeded", ended.run.error)
-    assert.equal(ended.output, `from ${name}|from ${name}`)
+    const refused = await s
+      .tool<{ check: { error?: string } }>("create_job", {
+        name: `from ${name}`,
+        code: `import { job } from "${name}/jobs"\nexport default job({ run: () => 1 })\n`,
+        check: true,
+      })
+      .then(({ check }) => check.error, String)
+    assert.match(refused ?? "", /main\.ts: jobs are written with Effect: import .* from "throne"/)
   }
+  await s.tool("create_job", {
+    name: "both names",
+    code: `import { Effect } from "effect"
+import { Script, Step } from "throne"
+export default Script.make("both names", {
+  run: () => Step.run("say", Effect.sync(() => process.env.LASSO_JOB + "|" + process.env.THRONE_JOB)),
+})
+`,
+  })
+  const { run } = await s.tool<{ run: { id: string } }>("run_job", { job: "both names" })
+  const ended = await s.until(
+    async () => {
+      const got = await s.tool<{ run: { status: string; error?: string }; output?: unknown }>(
+        "get_run",
+        { run: run.id },
+      )
+      return ["succeeded", "failed"].includes(got.run.status) && got
+    },
+    "the job's end",
+    40000,
+  )
+  assert.equal(ended.run.status, "succeeded", ended.run.error)
+  assert.equal(ended.output, "both names|both names")
 
   // A page that calls throne by the former name hears from it.
   const file = join(s.home, "old.html")

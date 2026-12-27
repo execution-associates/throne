@@ -1,16 +1,18 @@
-// A job's script imports the SDK as "throne/jobs", or as "lasso/jobs" when it
-// was written before throne had its name: a revision is never rewritten, nor
-// is its lock, which names the SDK's package and folder. So a revision's
-// folder keeps the names it has always had, and "throne" is led to the same
-// SDK beside them. The release before runs a folder made by this one, too.
+// The library is the package `throne`, copied into each revision's folder. A
+// folder built before it was written with Effect has the SDK it was built with
+// (.lasso-sdk), and runs with that until its job is saved again.
 
-/** The package and folder the SDK is installed from, as every lock has them. */
-export const sdkPackage = "lasso"
-export const sdkFolder = ".lasso-sdk"
+/** The package and folder the library is installed from. */
+export const sdkPackage = "throne"
+export const sdkFolder = ".throne-sdk"
 /** What starts a revision, and what says it was built. */
 export const starterFile = ".lasso-start.ts"
 export const builtMark = ".lasso-built"
-
-/** The names a script imports the SDK's package by. */
-export const sdkNames: ReadonlyArray<string> = ["throne", sdkPackage]
-export const jobsModules: ReadonlyArray<string> = sdkNames.map((name) => `${name}/jobs`)
+/** What scripts were written with before: refused as a job is saved. */
+export const formerModules = ["throne/jobs", "lasso/jobs"]
+export function formerlyWritten(files: Readonly<Record<string, string>>): string | undefined {
+  const old = Object.entries(files).find(([, text]) =>
+    formerModules.some((name) => text.includes(`"${name}"`) || text.includes(`'${name}'`)),
+  )
+  return old && `${old[0]}: jobs are written with Effect: import { Script, Step } from "throne"`
+}
