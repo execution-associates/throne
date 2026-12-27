@@ -107,7 +107,7 @@ const inPlace = <A, E, R>(effect: Effect.Effect<A, E, R>, services: Context.Cont
 // ---- steps -------------------------------------------------------------------------
 
 /** What is the same after it was written as JSON and read again. */
-type Json<A> = A extends string | number | boolean | null | undefined | void
+type Json<A> = A extends Schema.Json | undefined | void
   ? A
   : A extends Date | bigint | symbol | ((...args: never) => unknown) | Uint8Array
     ? never
@@ -276,7 +276,14 @@ class Stopped extends Error {
 
 /** Waits, through restarts: the script is stopped meanwhile. `Effect.sleep` waits only while it runs. */
 export const sleep = (duration: Duration.Input): Effect.Effect<void, never, Run> =>
-  sure((run) => run.sleep(Duration.toMillis(duration)))
+  sure((run) => run.sleep(briefly(duration)))
+const units = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000, ms: 1 } as const
+/** "2 hours" as "2h", by which its run and its Shape (shape.ts) both name a wait. */
+const briefly = (duration: Duration.Input) => {
+  const wait = Math.ceil(Duration.toMillis(duration))
+  const unit = (["d", "h", "m", "s"] as const).find((one) => wait > 0 && wait % units[one] === 0)
+  return `${wait / units[unit ?? "ms"]}${unit ?? "ms"}` as const
+}
 
 /** Waits for send_run_event with this topic; none when the time is up first. */
 export const waitFor = <A>(
@@ -339,6 +346,24 @@ interface CommandOptions {
   readonly cwd?: string
   readonly env?: Readonly<Record<string, string | undefined>>
   readonly stdin?: string
+  /** Each line it writes goes into the run's log as it comes. */
+  readonly log?: boolean
+}
+/** All a stream says, each line of it logged as it comes when that is asked. */
+const heard = async (stream: ReadableStream<Uint8Array>, log: boolean): Promise<string> => {
+  if (!log) return new Response(stream).text()
+  const text = new TextDecoder()
+  let all = ""
+  let logged = 0
+  for await (const chunk of stream) {
+    all += text.decode(chunk, { stream: true })
+    const end = all.lastIndexOf("\n")
+    if (end < logged) continue
+    console.log(all.slice(logged, end))
+    logged = end + 1
+  }
+  if (logged < all.length) console.log(all.slice(logged))
+  return all
 }
 /** Runs a program with its arguments, no shell between, and has what it said; it is stopped with the run. */
 const command = (
@@ -361,8 +386,8 @@ const command = (
           ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
         })
         void Promise.all([
-          new Response(proc.stdout).text(),
-          new Response(proc.stderr).text(),
+          heard(proc.stdout, options.log === true),
+          heard(proc.stderr, options.log === true),
           proc.exited,
         ]).then(([out, err, code]) => resume(Effect.succeed({ out, err, code })))
         return Effect.sync(() => proc.kill())
@@ -489,7 +514,13 @@ const callable = <I, O, IE, OE>(
   call: (given) =>
     Effect.gen(function* () {
       const encoded = yield* encode(input, given)
-      const ended = yield* sure((run) => run.run(name, encoded))
+      const ended = yield* made((run) => run.run(name, encoded)).pipe(
+        // Never begun: no job of the name, or one at a time and busy.
+        Effect.mapError(
+          (error) =>
+            new CallError({ job: name, status: "refused", message: `${name}: ${said(error)}` }),
+        ),
+      )
       if (ended.status !== "succeeded")
         return yield* new CallError({
           job: name,
