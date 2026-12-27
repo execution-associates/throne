@@ -16,6 +16,7 @@ import { run as jobLibrary, saves } from "./job-library.ts"
 import { calls, controls as pipelineControls, run as pipelines } from "./pipelines.ts"
 import { run as push } from "./push.ts"
 import { run as formerName } from "./former-name.ts"
+import { run as gatewaySignIn } from "./gateway-signin.ts"
 
 describe("Throne through Chrome and its public listeners", () => {
   beforeAll(async () => {
@@ -60,6 +61,11 @@ describe("Throne through Chrome and its public listeners", () => {
     "a webhook reaches a bot across a crash, a Claude project and a Duet channel, and an MCP event an agent, each once",
     () => journey("push", push),
     300_000,
+  )
+  test(
+    "a server added by its URL has its auth detected, signs in on save and shows connected",
+    () => journey("gateway-signin", gatewaySignIn),
+    120_000,
   )
   test(
     "Library search, layout, rename, archive, history and deletion",

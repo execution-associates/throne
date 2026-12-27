@@ -28,6 +28,12 @@ const server = send(S.decodeUnknownSync(S.Struct({ server: GatewayView })))
 export const listServers = () =>
   send(S.decodeUnknownSync(S.Struct({ servers: S.Array(GatewayView) })))("GET", `${base}/servers`)
 export const saveServer = (input: GatewayInput) => server("PUT", path(input.id), input)
+export const detectAuth = (url: string) =>
+  send(S.decodeUnknownSync(S.Struct({ auth: S.NullOr(GatewayView.fields.auth) })))(
+    "POST",
+    `${base}/detect-auth`,
+    { url },
+  )
 export const removeServer = (id: string) => ignore("DELETE", path(id))
 export const refreshServer = (id: string) => server("POST", `${path(id)}/refresh`)
 export const connectServer = (id: string) =>
