@@ -2210,6 +2210,8 @@ test("a resume waits until the archived agent's dev servers have stopped", async
   const resuming = http("POST", `parked/${parked!.id}/resume`, {})
   await eventually(() => expect(asked).toEqual(["/p/exa/throne"]))
   expect(runs).toEqual([])
+  // Still in Done meanwhile: a throne that restarts now does not lose it.
+  expect(await deps.parked.list()).toHaveLength(1)
   stopped.resolve()
   expect((await resuming).status).toBe(200)
   expect(runs).toHaveLength(1)

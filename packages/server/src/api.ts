@@ -3021,12 +3021,16 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       path: "parked/:id/resume",
       input: S.Struct({ id: S.String, message: optional(S.String) }),
       run: async ({ id, message }) => {
+        // Just archived, its dev servers may still be stopping: not what it starts again.
+        // Waited for while it is still in Done, so a throne that restarts meanwhile keeps it.
+        const waiting = [...(await deps.parked.list()), ...(await deps.parked.deleted())].find(
+          (one) => one.id === Number(id),
+        )
+        if (waiting && waiting.machine === null && waiting.cwd)
+          await deps.devServers?.settled(waiting.cwd)
         const taken = await deps.parked.take(Number(id), message?.trim() || undefined)
         if (!taken) throw new ActionError("not found", 404)
         try {
-          // Just archived, its dev servers may still be stopping: not what it starts again.
-          if (taken.parked.machine === null && taken.parked.cwd)
-            await deps.devServers?.settled(taken.parked.cwd)
           const selected =
             taken.row.gateway === null
               ? taken.parked.address

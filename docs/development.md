@@ -128,9 +128,9 @@ granted to each caller.
     `HC_TERMINAL_ID`), the transient user services (`systemd-run --user`) that
     run in its own worktree or scratch folder, the isb sandboxes that mount its own worktree or scratch
     folder (stopped, not deleted, so a resumed agent brings them up again), and
-    the `tailscale serve` routes that lead only to those. Nothing in a folder
-    another live terminal works in is touched, nor a sandbox on a worktree the
-    agent made by hand, which nothing ties to it.
+    the `tailscale serve` routes that lead only to those. No service or
+    sandbox in a folder another live terminal works in is touched, nor a sandbox on a worktree the
+    agent made by hand, which nothing ties to it. A resume waits for the cleanup.
   - `ask-delivery.ts`: the push. When an ask an agent filed with `ask_user` is
     settled, throne types one line into the terminal running the session that
     asked, through herdr-core's `terminal.send`: `[throne inbox] <ask_id>

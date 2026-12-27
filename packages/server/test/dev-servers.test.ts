@@ -220,6 +220,38 @@ test("an agent coming back waits for its cleanup, and one already back keeps wha
   expect(did).toEqual([])
 })
 
+test("a server its terminal started goes with its route in a shared folder too", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "throne-dev-servers-")))
+  const server = Bun.spawn(["sleep", "60"], { cwd: dir, env: { HC_TERMINAL_ID: "t1" } })
+  try {
+    const did: Array<string> = []
+    const servers = new DevServers({
+      terminals: () => [terminal("t2", dir)],
+      log: () => {},
+      exec: async (argv) => {
+        const line = argv.join(" ")
+        if (argv[0] === "ss")
+          return {
+            code: 0,
+            stdout: `LISTEN 0 5 127.0.0.1:5001 0.0.0.0:* users:(("x",pid=${server.pid},fd=3))`,
+          }
+        if (line === "tailscale serve status --json")
+          return { code: 0, stdout: JSON.stringify(web(5001, "http://127.0.0.1:5001")) }
+        did.push(line)
+        return { code: 0, stdout: "" }
+      },
+    })
+    await (
+      await servers.of(terminal("t1", dir))
+    )()
+    expect(did).toEqual(["tailscale serve --https=5001 off"])
+    expect(await server.exited).not.toBe(0)
+  } finally {
+    server.kill()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("a route goes only when all of it leads to the agent's ports, by its own kind of flag", () => {
   const ports = new Set([5001, 5002])
   expect(routesTo(web(443, "http://localhost:5001/app"), ports)).toEqual(["--https=443"])
