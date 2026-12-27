@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test"
 import { Health } from "../src/healthz.ts"
 import { listenerEntry } from "../src/listener-entry.ts"
+import type { PageTokens } from "../src/page-assets.ts"
 
 const health = new Health(async () => undefined)
 
@@ -57,4 +58,25 @@ test("a job's webhook enters the Access listener without an assertion, not neigh
   ] as const) {
     expect(await enter(method, path)).toMatchObject({ status: 403 })
   }
+})
+
+test("a page's file enters on its token, naming a caller only when Access's cookie proves one", async () => {
+  const person = { email: "person@example.test", commonName: "" }
+  const enterPage = (cookie?: string, live = true) => {
+    const url = new URL("https://throne.example/page-files/agent/aa/~token/index.html")
+    return listenerEntry(
+      new Request(url, { headers: { host: url.host, ...(cookie ? { cookie } : {}) } }),
+      url,
+      "access",
+      {
+        health,
+        verify: async (token) => (token === "signed" ? person : undefined),
+        assetTokens: { asset: () => (live ? {} : undefined) } as unknown as PageTokens,
+      },
+    )
+  }
+  expect(await enterPage()).toEqual({ caller: undefined })
+  expect(await enterPage("CF_Authorization=forged")).toEqual({ caller: undefined })
+  expect(await enterPage("a=b; CF_Authorization=signed")).toEqual({ caller: person })
+  expect(await enterPage(undefined, false)).toMatchObject({ status: 403 })
 })
