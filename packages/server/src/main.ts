@@ -41,6 +41,7 @@ import type { JobSettings } from "./jobs/spec.ts"
 import { JobError, JobStore } from "./jobs/store.ts"
 import { serveJobUi } from "./jobs/ui.ts"
 import { AgentAsks } from "./agent-asks.ts"
+import { AskCloudDelivery, reachable } from "./ask-cloud-delivery.ts"
 import { AskDelivery } from "./ask-delivery.ts"
 import { AskEventLog } from "./ask-event-log.ts"
 import { AskOrphans } from "./ask-orphans.ts"
@@ -635,6 +636,7 @@ const agentAskDeps: AgentAskDeps = {
   },
   session: async (address) => (await transcripts.askSession(address))?.id,
   pushes: () => askPush,
+  reaches: (session) => reachable(sessions, session),
   botAsks: async (address) => {
     const bot = fleet.snapshot().terminals.find((one) => one.address === address)?.labels[botLabel]
     if (!bot) return []
@@ -1359,6 +1361,16 @@ if (runsLoops)
 const sessions = claudeSessions({ base: process.env.THRONE_CLAUDE_SESSIONS_URL })
 const toDuet = duet(sessions)
 const toProjects = claudeProjects(sessions)
+// Settled asks of claude.ai sessions, told to them (ask-cloud-delivery.ts).
+if (askPush) {
+  const cloud = new AskCloudDelivery({
+    asks: agentAsks,
+    sessions,
+    active: () => runner.held(),
+    log: (line) => console.log(line),
+  })
+  setInterval(() => void cloud.pass().catch(() => undefined), 3000).unref()
+}
 /** No coordinator now is a target that is away, which a push waits for. */
 const awaited = (error: unknown): never => {
   throw error instanceof DuetAway ? new Away(error.message) : error

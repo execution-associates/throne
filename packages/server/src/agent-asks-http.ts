@@ -17,6 +17,7 @@
 // several questions, answered at once) are the person's (the UI).
 // None of this is an action: the asker comes from the request, which an
 // action never reads (actions.ts `notActions`).
+import { cloudSession } from "./ask-cloud-delivery.ts"
 import type { Terminal } from "@throne/protocol"
 import {
   AgentAsks,
@@ -45,6 +46,8 @@ export interface AgentAskDeps {
   readonly session?: (address: string) => Promise<string | undefined>
   /** Whether throne types settled asks into their askers' terminals (ask-delivery.ts). */
   readonly pushes?: () => boolean
+  /** Whether throne can send a claude.ai session word of its settled ask (ask-cloud-delivery.ts). */
+  readonly reaches?: (session: string) => Promise<boolean>
   /**
    * The open asks of the bot a terminal runs, as chat holds them (a bot's ask
    * is chat's), and none for any other terminal: `/asks` in a bot's session.
@@ -475,6 +478,29 @@ export function mcpAsker(args: Record<string, unknown>, caller: Asker): Asker {
   return { address: `session:${session}`, title: given || "A Claude Code session", session }
 }
 
+/** What a claude.ai session throne can write to is told of its new ask. */
+const cloudNote =
+  "throne sends this session a message once this is settled, which wakes it: you may end your turn. The message is only a notice; read the answer with get_ask."
+/** What a caller throne cannot reach is told: its answer goes unnoticed unless it looks. */
+const recheck =
+  "before ending your turn, schedule a re-check of get_ask (send_later in a claude.ai cloud session, else a Monitor or background loop where you have one): first after a minute or two, then further and further apart, until it is settled. Without one the answer goes unnoticed."
+
+/** How long filing an ask waits to hear whether its session can be reached. */
+const REACH_MS = 5000
+
+/** Whether the ask's claude.ai session will be sent word; one throne cannot be sure of is told to look. */
+async function toldInCloud(
+  asker: Pick<Asker, "address" | "page">,
+  deps: AgentAskDeps,
+): Promise<boolean> {
+  const session = asker.address === "" ? cloudSession(asker.page) : undefined
+  if (session === undefined || !deps.reaches || !deps.pushes?.()) return false
+  return Promise.race([
+    deps.reaches(session).catch(() => false),
+    Bun.sleep(REACH_MS).then(() => false),
+  ])
+}
+
 /** A session's own page on claude.ai, as it names it: nothing else may be what a card's title opens. */
 export function claudePage(raw: unknown): string | undefined {
   if (raw === undefined || raw === null || raw === "") return undefined
@@ -573,7 +599,7 @@ export const askUserSchema = {
     session_url: {
       type: "string",
       description:
-        "If you run on claude.ai and know your own link (https://claude.ai/code/session_…), pass it: the card's title opens it.",
+        "If you run on claude.ai and know your own link (https://claude.ai/code/session_…), pass it: the card's title opens it, and throne messages a /code/ session once the ask is settled.",
     },
     session: sessionSchema,
     dialog: {
@@ -609,8 +635,7 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
   return [
     {
       name: "ask_user",
-      description:
-        "Ask the person through the Inbox (phone notification unless quiet). Returns ask_id and delivery. Only a call throne can tie to a session in one of its terminals gets `push` into that terminal: a local one with a terminal header, or one throne's Claude Code mod makes for its session. If you have an `ask_user` tool of your own beside this one, use that. whoami does not bind calls. In omp use the local throne-ask command for push. For `pull`, use get_ask with wait_seconds; do not file again. Withdraw with withdraw_ask when no longer needed.",
+      description: `Ask the person through the Inbox (phone notification unless quiet). Returns ask_id and delivery. Only a call throne can tie to a session in one of its terminals gets \`push\` into that terminal: a local one with a terminal header, or one throne's Claude Code mod makes for its session. If you have an \`ask_user\` tool of your own beside this one, use that. whoami does not bind calls. In omp use the local throne-ask command for push. For \`pull\`, ${recheck} Do not file again. Withdraw with withdraw_ask when no longer needed.`,
       inputSchema: askUserSchema,
       run: async (args) => {
         const dialog = args.dialog
@@ -619,18 +644,16 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
         }
         const page = claudePage(args.session_url)
         const named = mcpAsker(args, caller())
-        const asker =
+        const found =
           dialog === undefined ? await withSession(await withTerminal(named, deps), deps) : named
-        const made = await deps.asks.create(
-          // An agent in one of throne's terminals has its page here.
-          page !== undefined && asker.page === undefined ? { ...asker, page } : asker,
-          {
-            ...newAskOf(args),
-            ...(dialog === undefined
-              ? {}
-              : { source: "hook" as const, terminal_only: dialog === "permission" }),
-          },
-        )
+        // An agent in one of throne's terminals has its page here.
+        const asker = page !== undefined && found.page === undefined ? { ...found, page } : found
+        const made = await deps.asks.create(asker, {
+          ...newAskOf(args),
+          ...(dialog === undefined
+            ? {}
+            : { source: "hook" as const, terminal_only: dialog === "permission" }),
+        })
         if (made.created) deps.filed?.(made.ask.id)
         const result = { ask_id: made.ask.id, state: made.status.state }
         if (dialog !== undefined) return text(result)
@@ -639,14 +662,15 @@ export function agentAskTools(deps: AgentAskDeps, caller: () => Asker): Readonly
           false,
           deps.pushes?.() ?? false,
         )
+        if (delivery === "pull" && (await toldInCloud(made.ask.agent, deps)))
+          return text({ ...result, delivery: "push", answer: cloudNote })
         return text({
           ...result,
           delivery,
           ...(delivery === "push"
             ? { answer: deliveryNote.push, wait_command: waitCommand(made.ask.id) }
             : {
-                answer:
-                  "Nothing is typed into this session. Use get_ask with wait_seconds to read the answer.",
+                answer: `Nothing tells this session: ${recheck}`,
               }),
         })
       },

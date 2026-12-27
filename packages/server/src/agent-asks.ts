@@ -149,6 +149,15 @@ export interface PushableAsk {
   readonly status: AgentAskStatus
 }
 
+/** A settled ask whose claude.ai session throne may send word (ask-cloud-delivery.ts). */
+export interface CloudAsk {
+  readonly ask_id: string
+  /** The session's own page on claude.ai. */
+  readonly page: string
+  readonly state: AgentAskStatus["state"]
+  readonly settle_seq: number
+}
+
 /** The answer as stored: an option, or the person's own words. */
 interface Answer {
   readonly choice?: string
@@ -636,6 +645,30 @@ export class AgentAsks {
         terminal: row.for_terminal ?? row.terminal,
         session: (row.for_terminal === null ? row.session : row.for_session) as string,
         status: this.status(row),
+      }))
+  }
+
+  /** The settled asks of claude.ai sessions that gave their link, which nobody has read or was told of. */
+  async cloudOwed(maxAgeMs: number): Promise<CloudAsk[]> {
+    await this.sweep()
+    const now = this.now()
+    return (
+      await this.db.all<Row>(
+        `SELECT * FROM agent_asks
+         WHERE settle_seq IS NOT NULL AND delivered_ms IS NULL AND state <> 'withdrawn'
+           AND source = 'tool' AND terminal = '' AND page LIKE 'https://claude.ai/code/session!_%' ESCAPE '!'
+           AND (held_until_ms IS NULL OR held_until_ms <= ?) AND updated_ms >= ?
+         ORDER BY settle_seq`,
+        now,
+        now - maxAgeMs,
+      )
+    )
+      .filter((row) => this.settled(row))
+      .map((row) => ({
+        ask_id: row.id,
+        page: row.page as string,
+        state: this.status(row).state,
+        settle_seq: Number(row.settle_seq),
       }))
   }
 
