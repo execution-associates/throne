@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { TextSettings } from "./domain/text.ts"
 import { SdkLive } from "./domain/sdk.ts"
-import { builtInThemes, Texture, ThemeDef, themeAgentTitle } from "./domain/themes.ts"
+import { builtInThemes, FIELD, Texture, ThemeDef, themeAgentTitle } from "./domain/themes.ts"
 import { World } from "./domain/world.ts"
 import { AppRoute, JobTab } from "./routes.ts"
 import { MenuAt } from "./shell/Menu.ts"
@@ -475,13 +475,20 @@ export const activeTheme = (model: AppModel): ThemeDef => {
   return themeById(model, dark ? a.dark : a.light)
 }
 
-/** A theme's texture, backdrop and dim: the person's choice, else the theme's defaults. */
-export const prefsOf = (model: AppModel, theme: ThemeDef) =>
-  model.appearance.prefs[theme.id] ?? {
-    texture: theme.texture,
-    backdrop: theme.backdrop,
-    dim: theme.dim,
-  }
+/**
+ * A theme's texture, backdrop and dim: the person's choice, else the theme's defaults. A
+ * chosen picture the theme does not have gives its default backdrop.
+ */
+export const prefsOf = (model: AppModel, theme: ThemeDef) => {
+  const { texture, backdrop, dim } = theme
+  const chosen = model.appearance.prefs[theme.id]
+  if (chosen === undefined) return { texture, backdrop, dim }
+  const has =
+    chosen.backdrop === "none" ||
+    chosen.backdrop === FIELD ||
+    theme.wallpapers.some((one) => one.id === chosen.backdrop)
+  return has ? chosen : { ...chosen, backdrop }
+}
 
 /**
  * What an agent's page shows: the person's choice, else Chat for a Claude

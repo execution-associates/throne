@@ -153,7 +153,7 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
       h.span
         .class("font-mono text-12 text-strong tabular")
         .children(`${Math.round(surface * 100)}%`),
-      Hint(h, "How much panels cover the backdrop; over a picture, the sidebar and bars too."),
+      Hint(h, "How much panels cover the backdrop."),
     ),
     FormRow(
       h,

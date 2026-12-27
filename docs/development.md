@@ -2267,8 +2267,7 @@ under reduced motion and with Moving backdrop off. All effects share one WebGL2
 context (`stage.ts`), let go once nothing moves. Anthropocentric, worn inside
 Claude, has none of it.
 
-A built-in wallpaper may have a loop beside its still (`<file>.mp4`, named in
-`moving`, `themes.ts`), drawn over the still by `ui/MovingBackdrop.ts` unless
+A built-in wallpaper has a loop beside its still (`<file>.mp4`), drawn over the still by `ui/MovingBackdrop.ts` unless
 Settings › Appearance › Moving backdrop is off. A phone, a system set to less
 motion and a hidden tab hold still. To make one, generate a clip from the still
 as both its first and last frame, then

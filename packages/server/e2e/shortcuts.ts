@@ -118,7 +118,44 @@ async function backdrop({ base, page, api }: System) {
   )
   await page.setViewport(size)
   await playing()
+  // The sidebar, header and footer wear the same ground over a picture as over the field.
+  const bars = () =>
+    page.evaluate(() =>
+      [".rail", ".bar", ".usage"].map((name) => {
+        const bar = document.querySelector(name)
+        if (bar === null) return `${name} is missing`
+        const { backgroundColor, backgroundImage } = getComputedStyle(bar)
+        return { name, backgroundColor, backgroundImage }
+      }),
+    )
+  const overPicture = await bars()
   await page.click('.backdrops button[aria-label="Field"]')
+  await drifts()
+  expect(overPicture).toEqual(await bars())
+  for (const bar of overPicture)
+    expect(bar).toMatchObject({ backgroundImage: expect.stringContaining("radial-gradient") })
+
+  // Only pictures that move are offered, and a saved pick the theme does not have shows the field.
+  const offered = await page.$$eval(".backdrops button", (all) =>
+    all.map((one) => one.getAttribute("aria-label")),
+  )
+  expect(offered).toEqual(["None", "Field", "Laguna Cliffs"])
+  const appearance = await kept()
+  await api(
+    "appearance",
+    {
+      appearance: {
+        ...appearance,
+        prefs: {
+          ...appearance.prefs,
+          ocai: { ...appearance.prefs.ocai, backdrop: "a-picture-it-lacks" },
+        },
+      },
+      themes: [],
+    },
+    "PUT",
+  )
+  await page.reload()
   await drifts()
 }
 
