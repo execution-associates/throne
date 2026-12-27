@@ -459,7 +459,14 @@ const resumeOfAsk = (world: World, ask: Ask): Parked | Terminal | undefined => {
   const id = ask.agent.address.replaceAll("/", "~")
   if (agentById(world, id)) return undefined
   const ended = endedById(world, id)
-  return ended?.labels["throne.kind"] === "agent" ? ended : parkedByAgentId(world.parked, id)
+  // Addresses are reused: one started after the question did not ask it.
+  if (ended?.labels["throne.kind"] === "agent" && ended.createdMs <= Date.parse(ask.created_at))
+    return ended
+  // Its session decides when known; it also finds one that was resumed since, in another terminal.
+  const session = ask.agent.session
+  return session === undefined
+    ? parkedByAgentId(world.parked, id)
+    : world.parked.find((one) => one.session === session)
 }
 
 const archivedOnScreen = (model: AppModel): Parked | undefined => {
@@ -3861,9 +3868,10 @@ export const App = Html.component({
           ),
         )
         const next = { ...model, held }
-        return message.kept === null
-          ? $.set(next)
-          : $.set(notice(next, `Worktree kept: ${message.kept}`))
+        // Its record, which its old link and its asks resume it by.
+        return $.set(
+          message.kept === null ? next : notice(next, `Worktree kept: ${message.kept}`),
+        ).run(LoadParked.make())
       }
       case "ParkedTerminal": {
         const live = new Set(world.terminals.filter((one) => one.live).map((one) => one.address))

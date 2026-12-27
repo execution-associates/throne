@@ -14,6 +14,9 @@ export const archiveLabel = "throne.archive-when-finished"
 /** The label keeping the extra CLI flags an agent was started with, so it starts with them again. */
 export const argsLabel = "throne.args"
 
+/** On a deleted agent's record: the commit its worktree was at, to make it again from. */
+export const headLabel = "throne.head"
+
 /** The label keeping which MCP servers are off for it (a fork in its bot's folder). */
 export const mcpOffLabel = "throne.mcp-off"
 

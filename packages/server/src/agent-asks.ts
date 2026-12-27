@@ -201,6 +201,8 @@ export interface AgentAskView {
     readonly address: string
     readonly title: string
     readonly page?: string
+    /** The session that asked, which finds the agent again once it has ended. */
+    readonly session?: string
     /** The terminal a service filed it for: the ask is in that agent's Asks tab too. */
     readonly for?: string
     readonly source: "tool" | "hook"
@@ -377,6 +379,7 @@ export class AgentAsks {
         title: row.title,
         ...(page ? { page } : {}),
         ...(row.for_terminal ? { for: row.for_terminal } : {}),
+        ...(row.session ? { session: row.session } : {}),
         source: row.source === "hook" ? "hook" : "tool",
         ...(row.terminal_only === 1 ? { terminal_only: true } : {}),
       },

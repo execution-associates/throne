@@ -76,6 +76,8 @@ export const Ask = Schema.Struct({
       address: Schema.String,
       title: Schema.String,
       page: Schema.optionalKey(Schema.String),
+      /** The session that asked. */
+      session: Schema.optionalKey(Schema.String),
       /** The terminal a service filed it for. */
       for: Schema.optionalKey(Schema.String),
       source: Schema.Literals(["tool", "hook"]),

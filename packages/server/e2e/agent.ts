@@ -695,6 +695,22 @@ export async function run(s: System) {
   await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
   await shown("Remembered Survey the harbor. Received Continue")
 
+  // Or from a question it asked, by a right click under Done. Deleted as the page's own Delete does.
+  await send("ASK: Should I paint the buoy?")
+  await page.waitForSelector('button.inbox-button[aria-label*="need you"]')
+  await answer("y")
+  const painter = new URL(page.url()).pathname.split("/")[2]!
+  await s.api("terminals/close", { terminal: painter, folder: "delete" })
+  await page.goto(base)
+  await chooseMenu(
+    page,
+    'xpath///nav//*[contains(@class,"row-ask-done") and contains(.,"paint the buoy")]',
+    "Resume agent",
+    "right",
+  )
+  await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
+  await shown("Remembered Survey the harbor. Received Continue")
+
   // An already-running omp without the review hook reports only its blocked
   // status. The Inbox reads the plan from that process's open session.
   await writeFile(

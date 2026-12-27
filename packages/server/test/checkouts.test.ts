@@ -6,6 +6,7 @@ import {
   branchStatus,
   CheckoutError,
   checkoutName,
+  checkoutPosition,
   checkoutState,
   createCheckout,
   removeCheckout,
@@ -104,6 +105,17 @@ test("a removed worktree comes back where it was: on its kept branch, or anew fr
   await git(merged.path, "commit", "-q", "-m", "own work")
   await rm(merged.path, { recursive: true })
   await restoreCheckout(merged)
+  expect(await Bun.file(join(merged.path, "e.txt")).text()).toBe("work\n")
+
+  // One only pushed: git drops its branch, and its commit still comes back.
+  const at = await checkoutPosition(merged.path)
+  const remote = join(dir, "pushed.git")
+  await git(dir, "init", "-q", "--bare", remote)
+  await git(repo, "remote", "add", "pushed", remote)
+  await git(merged.path, "push", "-q", "-u", "pushed", "back-merged")
+  await removeCheckout(merged, undefined, true)
+  expect(await git(repo, "branch", "--list", "back-merged")).toBe("")
+  await restoreCheckout({ ...merged, head: at!.head })
   expect(await Bun.file(join(merged.path, "e.txt")).text()).toBe("work\n")
 
   // One still there is left as it is.
