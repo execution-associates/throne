@@ -7,7 +7,7 @@ import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { fail, main, must, root } from "./src/checkout.ts"
 import { deployEnvFile, loadDeployEnv } from "./src/deploy-env.ts"
-import { firstDeployEnv } from "./src/first-deploy-env.ts"
+import { firstDeployEnv, withDatabaseUrl } from "./src/first-deploy-env.ts"
 import { onMachine } from "./src/machine.ts"
 
 const home = process.env.HOME ?? fail("install: HOME is not set")
@@ -35,12 +35,23 @@ const sshToSelf = async (): Promise<void> => {
   ensureLine(join(ssh, "known_hosts"), `127.0.0.1 ${type} ${value?.trim()}`)
 }
 
+/**
+ * This machine's settings, made on the first run. A Postgres given on a later
+ * one goes in while no throne is deployed (the run before failed); a deployed
+ * throne is not moved to another database, which would start it empty.
+ */
 const deployEnv = (): void => {
   const file = deployEnvFile()
-  const url = process.env.THRONE_DATABASE_URL || undefined
+  const url = process.env.THRONE_DATABASE_URL?.trim() || undefined
   if (existsSync(file)) {
-    if (url !== undefined)
-      console.error(`install: ${file} is there already, so the database it says is used`)
+    loadDeployEnv()
+    const has = process.env.THRONE_ENV_THRONE_DATABASE_URL?.trim() || undefined
+    if (url === undefined || url === has) return
+    if (has !== undefined || process.env.THRONE_DB_NAME || existsSync("/etc/throne.env"))
+      return fail(
+        `install: throne here has another database than THRONE_DATABASE_URL; nothing was changed. To move it, bring its data over and set THRONE_ENV_THRONE_DATABASE_URL in ${file}`,
+      )
+    writeFileSync(file, withDatabaseUrl(readFileSync(file, "utf8"), url))
     return
   }
   const to = join(process.env.XDG_CONFIG_HOME ?? join(home, ".config"), "throne/deploy.env")

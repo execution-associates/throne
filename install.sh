@@ -99,13 +99,17 @@ lacks_isb() {
 
 # incus' own packages: the ones isb needs are newer than Ubuntu's and Debian's.
 incus_packages() {
+  suite=$(. /etc/os-release && echo "${VERSION_CODENAME:-}")
+  # Asked first: a source apt cannot read would break every later apt-get update.
+  curl -fsSIL "https://pkgs.zabbly.com/incus/stable/dists/${suite}/Release" >/dev/null 2>&1 ||
+    die "there is no incus to be had for this release (${suite:-unnamed}), which isb would run Postgres on: install Docker and try again, or give your own Postgres in THRONE_DATABASE_URL"
   as_root mkdir -p /etc/apt/keyrings
   curl -fsSL https://pkgs.zabbly.com/key.asc | as_root tee /etc/apt/keyrings/zabbly.asc >/dev/null
   as_root tee /etc/apt/sources.list.d/zabbly-incus-stable.sources >/dev/null <<SOURCES
 Enabled: yes
 Types: deb
 URIs: https://pkgs.zabbly.com/incus/stable
-Suites: $(. /etc/os-release && echo "$VERSION_CODENAME")
+Suites: ${suite}
 Components: main
 Architectures: $(dpkg --print-architecture)
 Signed-By: /etc/apt/keyrings/zabbly.asc
@@ -139,12 +143,15 @@ service() {
     if ! command -v incus >/dev/null 2>&1; then
       incus_packages
       set -- "$@" incus
+    elif ! as_root incus query /1.0 </dev/null | grep -q '"instance_oci"'; then
+      # Not replaced here: it may be running things.
+      die "the incus on this machine cannot run container images, which isb needs for Postgres (Ubuntu 24.04's own is too old): upgrade it from https://github.com/zabbly/incus, install Docker, or give your own Postgres in THRONE_DATABASE_URL"
     fi
   fi
   if [ $# -gt 0 ]; then
     say "installing $*"
     as_root apt-get update -qq
-    as_root env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq "$@" </dev/null >/dev/null
+    as_root env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get -o DPkg::Lock::Timeout=300 install -y -qq "$@" </dev/null >/dev/null
   fi
 
   getent passwd "$user" >/dev/null || as_root useradd --create-home --shell /bin/bash "$user"
@@ -178,8 +185,11 @@ service() {
     die "${ref} is from before this installer: try again after the next release, or install the program alone (--program)"
 
   # bash and not sh: scripts/toolchain.sh, which puts the pinned bun on PATH, is bash.
-  as_user env THRONE_DATABASE_URL="${THRONE_DATABASE_URL:-}" THRONE_INSTALL_ISB="$isb" bash -c \
-    'cd "$1" && . scripts/toolchain.sh && exec bun infra/install.ts' install "$source" </dev/null
+  # The URL goes in on stdin: it may hold a password, and sudo logs its arguments.
+  printf '%s\n' "${THRONE_DATABASE_URL:-}" |
+    as_user env THRONE_INSTALL_ISB="$isb" bash -c \
+      'IFS= read -r THRONE_DATABASE_URL && export THRONE_DATABASE_URL && cd "$1" &&
+        . scripts/toolchain.sh && exec bun infra/install.ts </dev/null' install "$source"
 }
 
 main() {
@@ -196,6 +206,9 @@ main() {
     if [ -z "$mode" ] && [ -x "${THRONE_INSTALL_DIR:-$HOME/.local/share/throne}/throne" ] && [ ! -d "$source" ]; then
       say "throne is here as a program you run yourself, so only that is updated (--service makes it a service)"
       mode=program
+    fi
+    if [ -z "$mode" ] && [ "$home" != "$HOME" ] && [ -x "$home/.local/share/throne/throne" ] && [ ! -d "$source" ]; then
+      die "${user} has throne as a program they run themselves: run this as ${user}, without sudo, to update it, or with --service to make it a service"
     fi
     if [ "$mode" != program ]; then
       command -v apt-get >/dev/null 2>&1 && [ -d /run/systemd/system ] ||

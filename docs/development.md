@@ -1796,7 +1796,8 @@ out the newest release in `~/.local/share/throne-source` and runs
 `infra/install.ts` there with the pinned bun: a key for ssh to this machine,
 `~/.config/throne/deploy.env` from `deploy.env.example` when there is none, isb
 and its system service when they are needed, then
-`deploy:release`. To try a branch on a throwaway machine, set `THRONE_REF` (and
+`deploy:release`. A `THRONE_DATABASE_URL` that differs from a deployed throne's
+is refused. To try a branch on a throwaway machine, set `THRONE_REF` (and
 `THRONE_REPO_URL`); the binary is still the published one of that version.
 
 `infra/host.ts` (`bun run plan`, `deploy`, `deploy:yes`) runs Alchemy on the host, never in a sandbox, since it
