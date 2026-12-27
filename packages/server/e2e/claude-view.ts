@@ -349,6 +349,19 @@ export async function run(s: System) {
     )
     await view.waitForSelector("textarea[data-chat-draft]")
 
+    // What the person pinned has a head of its own on the Agents page, here as on throne's own.
+    await s.tool("pin_agent", { terminal: made.address, pinned: true })
+    await go("/agents")
+    const pinnedRow = '.view-list [aria-label="Pinned"]:has(.group-head) li.row a[title]'
+    await view.waitForSelector(pinnedRow)
+    const own = await s.browser.newPage()
+    await own.goto(`${s.base}/agents`)
+    await own.waitForSelector(pinnedRow)
+    await own.close()
+    await s.tool("pin_agent", { terminal: made.address, pinned: false })
+    await go(`/agent/${made.address}`)
+    await view.waitForSelector("textarea[data-chat-draft]")
+
     // A page the agent opened, which no frame here can show: its still picture, drawn where it
     // can do nothing, at an address of its own.
     let reached = 0

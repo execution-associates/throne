@@ -831,11 +831,23 @@ describe("pinned", () => {
       }),
   )
 
-  it.effect("on the Agents page, a pinned agent sits on top, marked", () =>
+  it.effect("on the Agents page, pinned agents sit on top under their own head, which folds", () =>
     Effect.gen(function* () {
       const s = yield* scene(agentsRoute, [], ["idle"])
       s.subscription('fleet:"live"', fleet())
-      s.expect(HtmlLocator.role("img", { name: "pinned" })).toExist()
+      const page = hooked("view-list")
+      const pinned = Locator.inside(page, HtmlLocator.role("region", { name: "Pinned" }))
+      const rest = Locator.inside(page, flat)
+      const head = Locator.inside(pinned, HtmlLocator.role("button", { name: "Pinned" }))
+      s.expect(head).toExist()
+      s.expect(pinned).toHaveText(/Idle one/)
+      s.expect(Locator.inside(pinned, HtmlLocator.role("img", { name: "pinned" }))).toExist()
+      // What is pinned is not listed again, and the rest are by priority on their own.
+      assert.deepStrictEqual(names(s, rest), ["Asking one", "Busy one"])
+      s.click(head).expectHas(SaveUiState)
+      s.resolve(SaveUiState, Component.noop)
+      assert.deepStrictEqual(names(s, pinned), [])
+      assert.deepStrictEqual(names(s, rest), ["Asking one", "Busy one"])
     }),
   )
 
