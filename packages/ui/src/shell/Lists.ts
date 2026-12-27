@@ -50,7 +50,7 @@ const Section = (
   ...body: View.Children<AppMessage, never>
 ) =>
   h.section
-    .class("list-section", panelClass, "max-md:border-x-0")
+    .class("list-section clip-rows", panelClass, "max-md:border-x-0")
     .attr("aria-label", head.label)
     .children(SectionHead(h, head.label, head.count, head.extra), body)
 
