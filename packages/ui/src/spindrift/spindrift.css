@@ -59,6 +59,16 @@
   --pick: var(--white);
   --pick-ink: var(--ink);
 }
+/* On paper the inks are deep: let some of the page into them, so a switch that is on
+   does not outshout what it is beside. */
+.app[data-scheme="light"] {
+  --spectrum: linear-gradient(
+    100deg,
+    color-mix(in oklab, var(--fx-cool) 62%, var(--ink)),
+    color-mix(in oklab, var(--fx-warm) 58%, var(--ink)) 72%,
+    var(--fx-glow)
+  );
+}
 .app[data-theme^="anthropocentric"] {
   --r-pill: var(--r-control, 0px);
   --spectrum: linear-gradient(var(--white), var(--white));
