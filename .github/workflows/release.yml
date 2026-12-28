@@ -103,6 +103,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
 
+      # The page the app carries for machines behind a site (packages/ui/src/linked).
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
+      - name: The app's own page
+        shell: bash
+        run: bun install --frozen-lockfile --ignore-scripts && bun run build:linked
+
       - name: Build and attach
         id: tauri
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0

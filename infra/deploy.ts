@@ -48,7 +48,8 @@ main(async () => {
       "--source": "source",
     } as const
   )[flag]
-  if (action === undefined) fail("usage: bun infra/deploy.ts [--plan|--hotfix|--release|--source]", 2)
+  if (action === undefined)
+    fail("usage: bun infra/deploy.ts [--plan|--hotfix|--release|--source]", 2)
 
   if (action === "release") {
     loadDeployEnv()
