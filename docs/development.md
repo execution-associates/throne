@@ -1703,7 +1703,8 @@ repository is a relay; `packages/link/src/wire.ts` is all that one has to speak.
   (`packages/server/src/managed/identity.ts`). The machine's half of the
   handshake is `packages/link/src/noise.ts`: `salty-crypto`'s state machine
   over `@noble`'s primitives. The primitives are audited; neither Noise
-  implementation is.
+  implementation is. Both are held to the same whole handshakes, byte for byte
+  (`packages/link/test/production.json`).
 - **Pairing** (`throne join <site>`, `managed/pairing.ts`) is decided at the
   machine's own shell. The code it shows is 128 bits of a hash of the machine's
   key and 32 random bytes. It is the handshake's pre-shared key
@@ -1713,7 +1714,12 @@ repository is a relay; `packages/link/src/wire.ts` is all that one has to speak.
   sees a room's name derived from the code, never the code. `throne join`
   again lets in another app; `throne devices` lists them and `throne devices
   remove <id>` closes what one has open within a second; `throne leave` ends all
-  of it. Nothing over the link or from the site can add an app.
+  of it. **Those two are the only real removals**: taking an app or a machine off
+  the site only keeps it from the relay, and the machine still knows the app's
+  key. Each command reads the identity again under a lock before it changes it,
+  so a `throne join` that waited brings nothing back. The app takes no machine
+  that claims a kept one's id with another key, and marks one that borrows a
+  name. Nothing over the link or from the site can add an app.
 - **Sessions** (`managed/session.ts`) are `Noise_XK` between the two pinned
   keys: 12 hours at most, 30 minutes without the person touching the page.
   Every request, stream and socket belongs to one and ends with it. The app
@@ -1721,7 +1727,12 @@ repository is a relay; `packages/link/src/wire.ts` is all that one has to speak.
 - **What crosses** (`managed/routes.ts`) is a list: each action of throne's is
   `open` or refused with a reason, an action in no list is refused, and the
   journey fails on it. Secrets' values, who reaches throne, new machines and
-  apps, and updates are refused whoever asks. What is let through is served as
+  apps, and updates are refused whoever asks, and so is a yes to an ask of throne's own
+  that would do one of those (`managed/asks.ts`). `test/managed/policy.txt` has
+  the decision on every method of every registered route, which the journey
+  compares with the running server's (`throne devices routes` prints it; run it
+  with `THRONE_WRITE_POLICY=1` to write the file, then read what changed). What
+  is let through is served as
   the Access listener's requests are.
 - **The page** is the app's own (`packages/ui/src/linked`, built into
   `desktop/connect/linked` by `bun run build:linked`): the same `App` with
@@ -1730,7 +1741,8 @@ repository is a relay; `packages/link/src/wire.ts` is all that one has to speak.
   page, and only that window may call the link's commands
   (`capabilities/linked.json`). A page an agent opened is shown as its picture.
 - **Updates.** An app that is paired with a machine takes no update by itself:
-  one person's key signs them. A new version is installed by hand.
+  one person's key signs them. One that was downloaded before the pairing is
+  dropped. A new version is installed by hand.
 - **What it does not protect from.** Agents run as throne's own user, so any of
   them can read the machine's key and let an app in. `throne join` says so.
 
