@@ -5,6 +5,14 @@
 // (lib.rs, `grant`); and the bundled page for machines behind a site, in its own
 // window, the link's (capabilities/linked.json).
 fn main() {
+    // The app's own page for machines behind a site (packages/ui/src/linked) is built apart, by
+    // `bun run build:linked`. A check runs without it; an app is not released without it.
+    println!("cargo:rerun-if-changed=../connect");
+    assert!(
+        std::env::var("PROFILE").as_deref() != Ok("release")
+            || std::path::Path::new("../connect/linked/index.html").exists(),
+        "desktop/connect/linked is not built: run `bun run build:linked`"
+    );
     // tauri.conf.json takes the version from here, which tauri_build does not
     // watch: a cached build would keep the last release's version, and an app
     // that thinks it is old installs the same update at every launch.

@@ -35,7 +35,7 @@ export class TestRelay {
           this.left.push(bearer)
           return Response.json({})
         }
-        const pairing = /\/pair$/.test(url.pathname)
+        const pairing = url.pathname.endsWith("/pair")
         const machine = !url.pathname.includes("/app/")
         const room = pairing
           ? `pair:${url.searchParams.get("room")}`

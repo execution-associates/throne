@@ -73,7 +73,7 @@ export class ManagedLink {
         if (session.device && !kept.has(session.device.key)) session.end("revoked")
       return
     }
-    for (const session of [...this.sessions.values()]) session.end("revoked")
+    for (const session of this.sessions.values()) session.end("revoked")
     this.relay?.stop()
     this.relay = next && this.dial(next)
     this.tell()
@@ -133,7 +133,7 @@ export class ManagedLink {
 
   stop() {
     for (const timer of this.timers) clearInterval(timer)
-    for (const session of [...this.sessions.values()]) session.gone()
+    for (const session of this.sessions.values()) session.gone()
     this.relay?.stop()
   }
 }

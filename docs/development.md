@@ -15,6 +15,8 @@ granted to each caller.
   server's Web Push and APNs and the desktop app alike.
 - `desktop`: the desktop app (Tauri 2, Rust in `src-tauri`), a window on a
   throne server; see [The desktop app](#the-desktop-app).
+- `packages/link`: the encrypted channel between that app and a machine, over a
+  relay that reads none of it; see [The link](#the-link).
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window
   on a phone, shipped through TestFlight; see [The iPhone app](#the-iphone-app).
 - `packages/server`: a Bun server on the host, where herdr-core's socket is. It
@@ -1684,6 +1686,57 @@ none. Run both of these:
   wrote over gets the Mac back). `-- <version> --plan` shows what it would do;
   `bun infra/release.ts check-mac <version>` fails unless the release carries the Mac app.
   No GitHub runner reaches the Mac: the repository is public.
+
+### The link
+
+A machine can be opened from the desktop app through a _site_: a relay on the
+internet that both of them dial out to, so the machine opens no port. The site
+is a stranger. Whoever runs it, or takes it over with its pages and database,
+can keep the two apart and can see who talks when and how much. It cannot read,
+change or make up a message, and it cannot let an app in. Nothing in this
+repository is a relay; `packages/link/src/wire.ts` is all that one has to speak.
+
+- **Keys.** The app makes an X25519 key for each machine in Rust, keeps it in
+  the system's keystore and never hands it to its page
+  (`desktop/src-tauri/src/link`, by `snow`). The machine's key and the apps let
+  in are in `<state>/managed/identity.json`, mode 0600
+  (`packages/server/src/managed/identity.ts`). The machine's half of the
+  handshake is `packages/link/src/noise.ts`: `salty-crypto`'s state machine
+  over `@noble`'s primitives. The primitives are audited; neither Noise
+  implementation is.
+- **Pairing** (`throne join <site>`, `managed/pairing.ts`) is decided at the
+  machine's own shell. The code it shows is 128 bits of a hash of the machine's
+  key and 32 random bytes. It is the handshake's pre-shared key
+  (`Noise_XXpsk0`), and it commits to the machine's key, so somebody who learned
+  it could still not show the app another one. Both screens then show six words
+  made from both keys and the handshake, and both people say yes. The relay
+  sees a room's name derived from the code, never the code. `throne join`
+  again lets in another app; `throne devices` lists them and `throne devices
+  remove <id>` closes what one has open within a second; `throne leave` ends all
+  of it. Nothing over the link or from the site can add an app.
+- **Sessions** (`managed/session.ts`) are `Noise_XK` between the two pinned
+  keys: 12 hours at most, 30 minutes without the person touching the page.
+  Every request, stream and socket belongs to one and ends with it. The app
+  opens a new one by itself after a lost connection, until either limit.
+- **What crosses** (`managed/routes.ts`) is a list: each action of throne's is
+  `open` or refused with a reason, an action in no list is refused, and the
+  journey fails on it. Secrets' values, who reaches throne, new machines and
+  apps, and updates are refused whoever asks. What is let through is served as
+  the Access listener's requests are.
+- **The page** is the app's own (`packages/ui/src/linked`, built into
+  `desktop/connect/linked` by `bun run build:linked`): the same `App` with
+  `fetch`, `EventSource` and `WebSocket` over the link. Its policy lets it run
+  no other script and talk to nobody but the app. The window goes to no other
+  page, and only that window may call the link's commands
+  (`capabilities/linked.json`). A page an agent opened is shown as its picture.
+- **Updates.** An app that is paired with a machine takes no update by itself:
+  one person's key signs them. A new version is installed by hand.
+- **What it does not protect from.** Agents run as throne's own user, so any of
+  them can read the machine's key and let an app in. `throne join` says so.
+
+`packages/server/test/managed` has the relay in hostile hands; the `link`
+journey has the rest of throne behind it. `desktop/scripts/drive.ts` drives the
+built app through WebDriver.
 
 ## The iPhone app
 

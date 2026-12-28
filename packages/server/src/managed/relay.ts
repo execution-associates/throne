@@ -26,9 +26,8 @@ const socketAddress = (site: string, path: string) =>
 
 /** A socket to the relay, with a bearer token where one is needed. Bun sends headers; a browser cannot. */
 export const dial = (site: string, path: string, token?: string): WebSocket => {
-  const socket = new WebSocket(socketAddress(site, path), {
-    ...(token === undefined ? {} : { headers: { authorization: `Bearer ${token}` } }),
-  } as unknown as string[])
+  const options = token === undefined ? {} : { headers: { authorization: `Bearer ${token}` } }
+  const socket = new WebSocket(socketAddress(site, path), options as unknown as string[])
   socket.binaryType = "arraybuffer"
   return socket
 }

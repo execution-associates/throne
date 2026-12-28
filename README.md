@@ -215,6 +215,10 @@ machine or your tailnet); it asks which on first launch.
 - Windows: [Throne-windows-x64-setup.exe](https://github.com/execution-associates/throne/releases/latest/download/Throne-windows-x64-setup.exe) (not yet signed: SmartScreen asks once)
 - Linux: [AppImage](https://github.com/execution-associates/throne/releases/latest/download/Throne-linux-x86_64.AppImage) or [.deb](https://github.com/execution-associates/throne/releases/latest/download/Throne-linux-amd64.deb)
 
+The app can also open a machine that has no address of its own: `throne join <site>` on the
+machine, **Machines** in the app. The site only passes sealed messages between them; see
+[The link](docs/development.md#the-link).
+
 ### The iPhone app
 
 Throne for iPhone (`mobile/`) is the same window on your throne, built for

@@ -5,7 +5,7 @@
 // mobile/ for the app).
 import { spawnSync } from "node:child_process"
 import { hostname } from "node:os"
-import { must } from "./checkout.ts"
+import { must, mustIsb } from "./checkout.ts"
 
 export const MAC = process.env.THRONE_MAC || "minime"
 
@@ -51,6 +51,11 @@ const sshSync = (script: string) =>
 /** Copies `app`'s sources and package.json to the Mac; what is made there stays. */
 export const syncMac = async (root: string, app: App): Promise<void> => {
   const remote = remoteDir(app)
+  // The app carries its own page for machines behind a site: made here, where the UI's packages are.
+  if (app === "desktop") {
+    await mustIsb(["up", "-d"], { quiet: true })
+    await mustIsb(["exec", "dev", "--", "bash", "-lc", "bun run build:linked"])
+  }
   await must(["ssh", MAC, `mkdir -p ${quote(remote)}`], { stdin: "ignore" })
   const excludes =
     app === "desktop"
