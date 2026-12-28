@@ -285,7 +285,7 @@ export function openAiAsker(timeoutMs = modelTimeoutMs): AskModel {
       })
     let answer = await ask(plainly ? { reasoning_effort: "none" } : {})
     // Not every endpoint knows the word: one that refuses it is asked without.
-    if (plainly && answer.status === 400) answer = await ask({})
+    if (plainly && (answer.status === 400 || answer.status === 422)) answer = await ask({})
     const body = (await answer.json().catch(() => ({}))) as {
       choices?: Array<{ message?: { content?: string } }>
       error?: { message?: string }
