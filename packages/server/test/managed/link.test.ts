@@ -513,7 +513,7 @@ test("a session ends without its person, and at its longest, whatever its page g
   const pinned = await machine.joined()
   const idle = await TestApp.open(relay.site, pinned)
   machine.pass(idleMs - 5000)
-  idle.control({ t: "active" })
+  idle.control({ t: "active", since: idleMs - 5000 })
   await idle.request("GET", "/api/plan/tasks")
   machine.pass(idleMs - 5000)
   await Bun.sleep(1200)
@@ -527,6 +527,42 @@ test("a session ends without its person, and at its longest, whatever its page g
   await long.closed
   expect(long.said.at(-1)).toEqual({ t: "ended", why: "expired" })
 }, 10_000)
+
+test("a touch that the relay held back is as old as it is, and a session begins no younger than its person", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const pinned = await machine.joined()
+  const gone = async (app: TestApp) => {
+    await app.closed
+    return app.said.at(-1)
+  }
+  // Touched ten minutes in, and let through at twenty-nine.
+  const held = await TestApp.open(relay.site, pinned)
+  machine.pass(29 * 60_000)
+  held.control({ t: "active", since: 10 * 60_000 })
+  await held.request("GET", "/api/plan/tasks")
+  expect(machine.link.status().sessions[0]!.activeAt).toBeLessThan(Date.now() + 11 * 60_000)
+  // An older one after it takes nothing back, and one from ahead of time is now.
+  held.control({ t: "active", since: 0 })
+  held.control({ t: "active", since: "soon" })
+  held.control({ t: "active" })
+  await held.request("GET", "/api/plan/tasks")
+  machine.pass(12 * 60_000)
+  expect(await gone(held)).toEqual({ t: "ended", why: "idle" })
+
+  const ahead = await TestApp.open(relay.site, pinned)
+  ahead.control({ t: "active", since: 1e15 })
+  await ahead.request("GET", "/api/plan/tasks")
+  machine.pass(idleMs + 1000)
+  expect(await gone(ahead)).toEqual({ t: "ended", why: "idle" })
+
+  // A page that came back by itself, whose person was last there twenty-five minutes ago.
+  const back = await TestApp.open(relay.site, pinned)
+  back.control({ t: "active", since: -25 * 60_000 })
+  await back.request("GET", "/api/plan/tasks")
+  machine.pass(6 * 60_000)
+  expect(await gone(back)).toEqual({ t: "ended", why: "idle" })
+}, 15_000)
 
 test("the link comes back by itself when the relay was lost", async () => {
   const relay = relayFor()

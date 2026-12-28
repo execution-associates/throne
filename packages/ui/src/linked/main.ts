@@ -92,7 +92,7 @@ const start = async () => {
       return native(`/linked${url.pathname}${url.search}`, init)
     return asked(input, init)
   }) as typeof fetch
-  window.EventSource = bridgedEventSource(bridge) as unknown as typeof EventSource
+  window.EventSource = bridgedEventSource(bridge, window.EventSource)
   window.WebSocket = bridgedWebSocket(bridge, window.WebSocket)
   followMedia(() => "", "This page runs on the machine's own throne only.")
   followDownloads()

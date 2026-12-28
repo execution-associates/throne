@@ -50,6 +50,8 @@ export class Link {
   private ready = Promise.withResolvers<void>()
   private touched = Date.now()
   private told = 0
+  /** When this session was opened, as it was heard here. */
+  private opened = 0
   private unlocked = Date.now()
   private working = false
   state: LinkState = { at: "opening" }
@@ -83,7 +85,15 @@ export class Link {
     this.touched = this.now()
     if (!this.mux || this.touched - this.told < activeMs) return
     this.told = this.touched
-    this.mux.control({ t: "active" })
+    this.tell()
+  }
+
+  /**
+   * When the person last touched the page, counted from the session's opening: the relay may hold
+   * this back, and is not to make an old touch a new one by it. Before the opening is below nought.
+   */
+  private tell() {
+    this.mux?.control({ t: "active", since: Math.round(this.touched - this.opened) })
   }
 
   private async connect() {
@@ -131,7 +141,10 @@ export class Link {
     })
     mux = new Mux((plain) => session.send(plain), {
       control: (message) => {
-        if (message.t === "opened") return opened.resolve(message as unknown as SessionOpened)
+        if (message.t === "opened") {
+          this.opened = this.now()
+          return opened.resolve(message as unknown as SessionOpened)
+        }
         if (message.t === "ended") {
           ended = message.why as SessionEnded["why"]
           if (ended === "revoked") this.set({ at: "revoked" })
@@ -155,6 +168,8 @@ export class Link {
       this.session = session
       // Numbers are a session's own.
       this.next = 1
+      this.told = this.now()
+      this.tell()
       this.set({ at: "open", machine: name, version })
       this.ready.resolve()
     } catch (error) {
