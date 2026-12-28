@@ -1118,17 +1118,11 @@ select.caret {
 
 /* The backdrop across the whole window (Appearance; data-backdrop="whole"):
    one picture under everything, as herdr draws its theme. The rail, bars and
-   footers are solid (spindrift.css); panels and the chat are --plate-a opaque,
-   Appearance's Surface opacity; the work
-   areas (terminals, diffs) have no surface at all: their text sits on the
-   picture under the scrim, which wholeDim raises as far as that needs. What
-   floats over the page (dialogs, menus, tooltips, lists, notices) keeps a
-   solid ground. */
-/* The theme is @theme inline (bg-stage is var(--stage)) and its colours are set
-   inline on .app, so the work areas lose their ground below .app, on main. */
-.app[data-backdrop="whole"] .main {
-  --stage: transparent;
-}
+   footers are solid (spindrift.css); panels are --plate-a opaque, Appearance's
+   Surface opacity; the work areas (chats, terminals, diffs) have only a wash of
+   the page's colour (its Text background) over the scrim, which wholeDim raises
+   as far as their text needs. What floats over the page (dialogs, menus,
+   tooltips, lists, notices) keeps a solid ground. */
 
 /* Keep a status sentence inside even the narrowest settings column. */
 .dl-row .state {

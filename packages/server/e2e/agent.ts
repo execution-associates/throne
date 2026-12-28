@@ -962,6 +962,28 @@ async function repositories(s: System) {
   await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(app)')
   await page.keyboard.press("Enter")
   assert.equal(await written(), "Port the retry from @old/lib into @app ")
+  // A pasted picture reads "[Image 1]", Backspace takes it whole, and the agent is sent its path.
+  const paste = () =>
+    page.$eval(prompt, (node) => {
+      const data = new DataTransfer()
+      data.items.add(new File([new Uint8Array([1])], "shot.png", { type: "image/png" }))
+      node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }))
+    })
+  await paste()
+  await page.waitForSelector(".creator-image")
+  assert.equal(await written(), "Port the retry from @old/lib into @app [Image 1]")
+  await page.keyboard.press("Backspace")
+  await page.waitForFunction(() => !document.querySelector(".creator-image"))
+  assert.equal(await written(), "Port the retry from @old/lib into @app ")
+  await paste()
+  await page.waitForSelector(".creator-image")
+  assert.equal(await written(), "Port the retry from @old/lib into @app [Image 2]")
+  // Put away and opened again, the draft has it still.
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => !document.querySelector(".creator"))
+  await page.click('button[aria-label="New agent"]')
+  await page.waitForSelector(".creator-image")
+  assert.equal(await written(), "Port the retry from @old/lib into @app [Image 1]")
   // The chips lie on the field's own words: the same box, wrapped the same.
   const boxes = await page.evaluate(() =>
     [".creator-words textarea", ".creator-words .compose-chips"].map((one) => {
@@ -994,6 +1016,9 @@ async function repositories(s: System) {
     (text) => document.body.innerText.includes(text),
     {},
     `./lib: ${s.home}/checkouts/lib/${name}, a worktree of ${s.home}/projects/old/lib`,
+  )
+  await page.waitForFunction(() =>
+    /uploads\/dropped-files\/[\w-]+shot\.png/.test(document.body.innerText.replace(/\s+/g, "")),
   )
   // Both go with the agent, holding nothing.
   await s.tool("delete_agent", { agent: address })
@@ -1029,6 +1054,40 @@ async function repositories(s: System) {
   })
   assert.equal(new Set(alike.worktrees).size, 2)
   await s.tool("delete_agent", { agent: alike.address })
+  // Settings says what a new agent runs; a model of the other harness is for its launch alone.
+  type Kept = { harness?: string; extraArgs?: string }
+  await page.goto(`${base}/settings/agents/new`)
+  await page.waitForSelector('select[id$="harness"]')
+  await page.select('select[id$="harness"]', "omp")
+  await page.waitForSelector("xpath///a[contains(.,'Oh My Pi on')]")
+  // Off while it saves.
+  await page.waitForSelector('select[id$="harness"]:not([disabled])')
+  assert.equal((await s.api<Kept>("agents/defaults")).harness, "omp")
+  await s.tool("set_agent_defaults", { extraArgs: "--verbose" })
+  await page.goto(`${base}/agents`)
+  await page.waitForSelector('button[aria-label="New agent"]', { visible: true })
+  await page.click('button[aria-label="New agent"]')
+  await page.waitForSelector(
+    "xpath///*[contains(@class,'creator-summary') and contains(.,'Oh My Pi')]",
+  )
+  await page.focus(prompt)
+  await page.keyboard.down("Control")
+  await page.keyboard.press("a")
+  await page.keyboard.up("Control")
+  await page.keyboard.type("@opus")
+  await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(opus)')
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("look around")
+  await page.waitForSelector(
+    "xpath///*[contains(@class,'creator-summary') and contains(.,'Claude Code')]",
+  )
+  await page.click('form[aria-label="New agent"] button[type="submit"]:not([disabled])')
+  await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
+  const once = new URL(page.url()).pathname.split("/")[2]!
+  const { harness, extraArgs } = await s.api<Kept>("agents/defaults")
+  assert.deepEqual({ harness, extraArgs }, { harness: "omp", extraArgs: "--verbose" })
+  await s.tool("delete_agent", { agent: once })
+  await s.tool("set_agent_defaults", { harness: null, extraArgs: null })
   assert.equal((await made("lib")).length, 1)
   // One that cannot be made takes back those made before it.
   await assert.rejects(

@@ -351,7 +351,7 @@ describe("the new-agent dialog", () => {
             prefix: "you",
             pickedProfile: "",
             harness: "claude",
-            kept: null,
+            keepArgs: true,
             model: "",
             effort: "",
             preset: "",
@@ -398,7 +398,7 @@ describe("the new-agent dialog", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "claude",
-          kept: null,
+          keepArgs: true,
           model: "",
           effort: "",
           preset: "",
@@ -438,7 +438,7 @@ describe("the new-agent dialog", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "claude",
-          kept: null,
+          keepArgs: true,
           model: "",
           effort: "",
           preset: "",
@@ -500,7 +500,7 @@ describe("the new-agent dialog", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "omp",
-          kept: null,
+          keepArgs: true,
           model: "@slow",
           effort: "auto",
           preset: "cyber",
@@ -551,7 +551,7 @@ describe("the new-agent dialog", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "claude",
-          kept: null,
+          keepArgs: true,
           model: "opus",
           effort: "xhigh",
           preset: "",
@@ -603,7 +603,7 @@ describe("the new-agent dialog", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "claude",
-          kept: null,
+          keepArgs: true,
           model: "codex/gpt-6.3-astra",
           effort: "",
           preset: "",
@@ -643,7 +643,7 @@ describe("the new-agent dialog", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "claude",
-          kept: null,
+          keepArgs: true,
           model: "",
           effort: "",
           preset: "",
@@ -712,7 +712,7 @@ describe("the new-agent dialog", () => {
           prefix: "",
           pickedProfile: "",
           harness: "claude",
-          kept: null,
+          keepArgs: true,
           model: "",
           effort: "",
           preset: "",
@@ -795,7 +795,7 @@ describe("the new-agent dialog", () => {
             prefix: "",
             pickedProfile: "",
             harness: "omp",
-            kept: { harness: "claude", extraArgs: "" },
+            keepArgs: false,
             model: "openai-codex/gpt-6.3-astra",
             effort: "",
             preset: "",
@@ -839,7 +839,6 @@ describe("the new-agent dialog", () => {
         "runner",
         ModelPickerEvents.Chose({ value: runnerValue("omp", "zai/glm-5.4") }),
       )
-      s.emitted(CreatorEvents.Changed({ change: { harness: "omp" } }))
       s.expect(preset).toExist()
       s.expect(Locator.text("Only words now", { exact: false })).toExist()
     }),
@@ -897,7 +896,7 @@ describe("the new-agent dialog", () => {
           prefix: "api",
           pickedProfile: "",
           harness: "claude",
-          kept: null,
+          keepArgs: true,
           model: "",
           effort: "",
           preset: "",
@@ -953,7 +952,7 @@ describe("the new-agent dialog", () => {
             prefix: "you",
             pickedProfile: "",
             harness: "claude",
-            kept: null,
+            keepArgs: true,
             model: "",
             effort: "",
             preset: "",
@@ -987,29 +986,58 @@ describe("the new-agent dialog", () => {
 })
 
 describe("the prompt's paste", () => {
-  it.effect("a pasted file's path goes on its own line where the paste landed", () =>
+  it.effect("a pasted file reads as its shorthand, and is kept by its path", () =>
     Effect.gen(function* () {
+      const path = "/home/you/.throne/uploads/dropped-files/clipboard-x.png"
       const s = yield* open()
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
-      s.type(HtmlLocator.role("textbox", { name: "Prompt (optional)" }), "look at this please")
-      s.mounted(PromptPaste, { state: "sending", text: "", start: 8, end: 8 })
-        .expect(HtmlLocator.role("status"))
-        .toHaveText("Uploading the file…")
-      // Create waits for it: the path is not in the prompt yet.
-      s.expect(HtmlLocator.role("button", { name: "Uploading…" })).toExist()
+      const prompt = HtmlLocator.role("textbox", { name: "Prompt (optional)" })
+      s.type(prompt, "look at this please")
       s.mounted(PromptPaste, {
-        state: "landed",
-        text: "/home/you/.throne/uploads/dropped-files/clipboard-x.png",
+        phase: "sending",
+        files: [{ id: "a", image: true }],
         start: 8,
         end: 8,
       })
-        .expect(HtmlLocator.role("textbox", { name: "Prompt (optional)" }))
-        .toHaveValue(
-          "look at \n/home/you/.throne/uploads/dropped-files/clipboard-x.png\nthis please",
-        )
-      s.mounted(PromptPaste, { state: "failed", text: "file too large", start: 0, end: 0 })
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Uploading the file…")
+      s.expect(prompt).toHaveValue("look at [Image 1] this please")
+      // Create waits for it: it has no path yet.
+      s.expect(HtmlLocator.role("button", { name: "Uploading…" })).toExist()
+      s.mounted(PromptPaste, { phase: "landed", id: "a", path })
+        .expect(prompt)
+        .toHaveValue("look at [Image 1] this please")
+      settled(s)
+      s.childEmit(Dialog, "creator", { _tag: "RequestedClose", reason: "escape-key" })
+      const save = s.pending.find((run) => run.command.name === SaveDraft.name)
+      assert.include(
+        (save?.command.args as { draft?: string } | undefined)?.draft ?? "",
+        `look at ${path} this please`,
+      )
+      s.emitted(CreatorEvents.Closed())
+      s.resolve(SaveDraft, Component.noop)
+    }),
+  )
+
+  it.effect("a refused file's shorthand goes, and says why", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      const prompt = HtmlLocator.role("textbox", { name: "Prompt (optional)" })
+      s.type(prompt, "look at  this")
+      s.mounted(PromptPaste, {
+        phase: "sending",
+        files: [{ id: "a", image: false }],
+        start: 8,
+        end: 8,
+      })
+        .expect(prompt)
+        .toHaveValue("look at [Attachment 1] this")
+      settled(s)
+      s.mounted(PromptPaste, { phase: "failed", id: "a", reason: "file too large" })
         .expect(HtmlLocator.role("alert"))
         .toHaveText("Could not paste it: file too large")
+      s.expect(prompt).toHaveValue("look at this")
     }),
   )
 })
@@ -1135,7 +1163,7 @@ describe("a kept draft the form opens differently", () => {
           prefix: "",
           pickedProfile: "",
           harness: "omp",
-          kept: { harness: "claude", extraArgs: "--verbose" },
+          keepArgs: false,
           model: "zai/glm-5.4",
           effort: "",
           preset: "",
@@ -1255,7 +1283,7 @@ describe("what the prompt says of the settings", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "claude",
-          kept: null,
+          keepArgs: true,
           model: "",
           effort: "high",
           preset: "",
@@ -1329,7 +1357,7 @@ describe("what the prompt says of the settings", () => {
           prefix: "",
           pickedProfile: "",
           harness: "claude",
-          kept: null,
+          keepArgs: true,
           model: "",
           effort: "",
           preset: "",
@@ -1393,7 +1421,7 @@ describe("what the prompt says of the settings", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "claude",
-          kept: null,
+          keepArgs: true,
           model: "",
           effort: "",
           preset: "",
@@ -1476,7 +1504,7 @@ describe("what the prompt says of the settings", () => {
           prefix: "",
           pickedProfile: "",
           harness: "claude",
-          kept: null,
+          keepArgs: true,
           model: "",
           effort: "",
           preset: "",

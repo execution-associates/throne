@@ -9,10 +9,10 @@ export const STRENGTH: Record<Texture, number> = { off: 0, subtle: 0.3, full: 0.
 export const PLATE = 0.95
 
 /**
- * How opaque the surfaces (rail, bars, panels, the chat) are by default with
+ * How opaque the surfaces (rail, bars, panels) are by default with
  * the backdrop across the whole window: solid, so what is read sits on one
  * plain material; Appearance's Surface opacity lets the backdrop through.
- * Terminals and other work areas have none: their text sits on the dimmed backdrop.
+ * Chats, terminals and other work areas have none: their text sits on the dimmed backdrop.
  */
 export const SURFACE = 1
 

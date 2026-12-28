@@ -16,6 +16,19 @@ import { harnessName, ModelPicker, readRunner, runnerValue } from "../ui/ModelPi
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { fuzzy } from "../shell/Palette.ts"
 import { pastedFile, uploadPaste } from "../terminal/clipboard.ts"
+import {
+  addFiles,
+  AnswerFileEvent,
+  DraftFile,
+  dropFile,
+  type FileSegment,
+  fileSegments,
+  namePaths,
+  pastedPaths,
+  readFiles,
+  resolveFiles,
+  sendFiles,
+} from "./answerFiles.ts"
 import { imagePaths, isImagePath } from "../domain/images.ts"
 import { effortLevels } from "../domain/session.ts"
 import {
@@ -29,6 +42,7 @@ import {
   Mention,
   mentionAt,
   mentionBefore,
+  type Segment,
   MentionQuery,
   modelsIn,
   modelSource,
@@ -322,6 +336,8 @@ const CreatorModel = Schema.Struct({
   /** What the prompt's @ names stand for, the one being typed, and the models offered for it. */
   mentions: DraftMentions,
   mention: Schema.NullOr(MentionQuery),
+  /** The files its "[Image 1]" shorthand stands for. */
+  files: Schema.Array(DraftFile),
   /** The row of the @ list whose tip shows. */
   tip: Schema.NullOr(Schema.String),
   /** Claude Code's, and omp's with the machine they were read from. */
@@ -380,6 +396,9 @@ const CreatorModel = Schema.Struct({
   profile: Schema.String,
   /** What it runs, and omp's model and thinking level (empty: omp's own). */
   harness: Harness,
+  /** Settings' harness, and the flags kept for it. */
+  defaultHarness: Schema.Literals(["claude", "omp", "claude-sdk"]),
+  defaultArgs: Schema.String,
   ompModel: Schema.String,
   ompEffort: Schema.String,
   /** omp's models on the picked machine (its role aliases first) and its thinking levels. */
@@ -474,13 +493,8 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   LoadedDraft: { draft: Schema.String },
   /** Typing paused: the prompt is kept as the draft. */
   PausedTyping: {},
-  /** A file pasted or dropped into the prompt: on its way, landed at `path`, or refused. */
-  PastedFile: {
-    state: Schema.Literals(["sending", "landed", "failed"]),
-    text: Schema.String,
-    start: Schema.Number,
-    end: Schema.Number,
-  },
+  /** Files pasted or dropped into the prompt: on their way, then each one landed or refused. */
+  PastedFile: { event: AnswerFileEvent },
   FocusedProject: {},
   BlurredProject: {},
   UpdatedFilter: { value: Schema.String },
@@ -563,13 +577,8 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     pickedProfile: Schema.String,
     /** What it runs, and omp's model and thinking level (empty for Claude Code, and for omp's own). */
     harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
-    /** What the form itself chose, where the prompt's model settled another harness: that is what is kept. */
-    kept: Schema.NullOr(
-      Schema.Struct({
-        harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
-        extraArgs: Schema.String,
-      }),
-    ),
+    /** It runs the default harness, so its flags are kept as the next one's. */
+    keepArgs: Schema.Boolean,
     model: Schema.String,
     effort: Schema.String,
     /** omp's model preset; empty for none, and for every other harness. */
@@ -641,20 +650,16 @@ export const AttachPicker = Mount.makeStream(
 )
 
 /**
- * The prompt takes a pasted or dropped file as today's throne does: it goes to
- * the agent's machine (/api/paste-file) and its path is put where the paste
- * landed. Pasted text stays the textarea's own.
+ * The prompt takes a pasted or dropped file: it goes to the agent's machine
+ * (/api/paste-file), and the prompt shows its shorthand where the paste landed.
+ * A pasted path of an image or an uploaded file is one too; other text stays
+ * the textarea's own.
  */
 export const PromptPaste = Mount.makeStream(
   "CreatorPromptPaste",
   { args: { machine: Schema.String } },
   (node: HTMLTextAreaElement, { machine }, changes) =>
-    Stream.callback<{
-      readonly state: "sending" | "landed" | "failed"
-      readonly text: string
-      readonly start: number
-      readonly end: number
-    }>(
+    Stream.callback<AnswerFileEvent>(
       Effect.fnUntraced(function* (queue) {
         // The default can arrive after the input mounts, and Advanced can override it.
         let destination = machine
@@ -665,36 +670,30 @@ export const PromptPaste = Mount.makeStream(
         ).pipe(Effect.forkScoped)
         yield* Effect.acquireRelease(
           Effect.sync(() => {
+            const offer = (event: AnswerFileEvent) => void Queue.offerUnsafe(queue, event)
             const send = (files: ReadonlyArray<File>) => {
               if (node.hasAttribute("data-upload-blocked")) {
                 Queue.offerUnsafe(queue, {
-                  state: "failed",
-                  text: "Choose an available machine before attaching files.",
-                  start: 0,
-                  end: 0,
+                  phase: "failed",
+                  id: "",
+                  reason: "Choose an available machine before attaching files.",
                 })
                 return
               }
-              const start = node.selectionStart
-              const end = node.selectionEnd
-              Queue.offerUnsafe(queue, { state: "sending", text: "", start, end })
-              void Promise.all(files.map((file) => uploadPaste(file, destination))).then(
-                (paths) =>
-                  Queue.offerUnsafe(queue, { state: "landed", text: paths.join("\n"), start, end }),
-                (error: unknown) =>
-                  Queue.offerUnsafe(queue, {
-                    state: "failed",
-                    text: error instanceof Error ? error.message : String(error),
-                    start,
-                    end,
-                  }),
-              )
+              sendFiles(node, files, destination, offer)
             }
             const onPaste = (event: ClipboardEvent) => {
               const file = pastedFile(event.clipboardData)
-              if (!file) return
+              // In the middle of a word it is the rest of that word: a folder's, an address's.
+              const apart =
+                /(?:^|\s)$/.test(node.value.slice(0, node.selectionStart)) &&
+                /^(?:\s|$)/.test(node.value.slice(node.selectionEnd))
+              const paths =
+                file || !apart ? [] : pastedPaths(event.clipboardData?.getData("text/plain") ?? "")
+              if (!file && paths.length === 0) return
               event.preventDefault()
-              send([file])
+              if (file) send([file])
+              else namePaths(node, paths, offer)
             }
             const onDragOver = (event: DragEvent) => {
               if (event.dataTransfer?.types.includes("Files")) event.preventDefault()
@@ -781,16 +780,17 @@ const unled = (model: CreatorModel): CreatorModel => {
   return { ...model, prompt: prompt.replace(/^((?:@\S+\s+)*)[,:]\s*/, "$1") }
 }
 
-/** The prompt's words for a title and a branch: what it opens with to say where and who is not among them. */
+/** The prompt's words for a title and a branch, without its files: what it opens with to say where and who is not among them. */
 const wordsOf = (given: CreatorModel) => {
   const model = unled(given)
-  return mapMentions(model.prompt, model.mentions, (one) =>
+  const words = mapMentions(model.prompt, model.mentions, (one) =>
     isHome(model, one.token) && model.prompt.slice(0, one.at).trim() === "" ? undefined : one.label,
   )
+  return model.files.reduce((text, one) => dropFile(text, [one], one.id).text, words)
 }
 
 /**
- * The prompt as the agent is sent it. Repositories go by name alone: a link to
+ * The prompt as the agent is sent it, its files by their paths. Repositories go by name alone: a link to
  * one would lead the agent out of its own worktree, to the repository itself.
  */
 const sentPrompt = (given: CreatorModel): string => {
@@ -806,16 +806,22 @@ const sentPrompt = (given: CreatorModel): string => {
       ? `${one.label}:`
       : one.label
   })
-  return toSent(named, model.mentions).trim()
+  return resolveFiles(toSent(named, model.mentions), model.files).text.trim()
 }
 
-/** The prompt as it is kept: with what its names stand for, and empty while only the dialog wrote it. */
+/** The prompt as it is kept: with what its names and files stand for, and empty while only the dialog wrote it. */
 const draftText = (model: CreatorModel): string =>
   model.prefilled !== "" &&
   model.project === model.prefilled &&
   model.prompt.trim() === `@${repoLabelIn(model)}`
     ? ""
-    : toSent(model.prompt, model.mentions)
+    : resolveFiles(toSent(landedOnly(model), model.mentions), model.files).text
+
+/** The prompt without the files still on their way: a draft read back later could not say what they were. */
+const landedOnly = (model: CreatorModel): string =>
+  model.files
+    .filter((one) => one.path === null)
+    .reduce((text, one) => dropFile(text, [one], one.id).text, model.prompt)
 
 const repoLabelIn = (model: CreatorModel) =>
   Object.values(model.mentions).find((one) => isHome(model, one.token))?.label ?? ""
@@ -966,7 +972,7 @@ const runOn = (model: CreatorModel): CreatorModel => {
     ompEffort: switched ? (same ? chosen.ompEffort : "") : model.ompEffort,
     ...(switched
       ? {
-          extraArgs: same ? chosen.extraArgs : "",
+          extraArgs: same ? chosen.extraArgs : argsFor(model, harness),
           ompPreset: same
             ? chosen.ompPreset
             : harness === "omp" && model.ompPresets.includes(model.presetDefault)
@@ -976,6 +982,10 @@ const runOn = (model: CreatorModel): CreatorModel => {
       : {}),
   }
 }
+
+/** The flags a harness starts with: only the default one has any kept. */
+const argsFor = (model: CreatorModel, harness: CreatorModel["harness"]): string =>
+  harness === model.defaultHarness ? model.defaultArgs : ""
 
 /** The model with what its prompt says of where it works and what runs it. `again` reads the projects' defaults anew. */
 const placed = (model: CreatorModel, again = false): CreatorModel => runOn(placedIn(model, again))
@@ -1089,6 +1099,10 @@ const change = (model: CreatorModel, ...fields: ReadonlyArray<string>) => [
   ...fields.filter((field) => !model.changed.includes(field)),
 ]
 
+/** Whether its flags are the default harness's to keep: not before throne has said which that is. */
+const keepsArgs = (model: CreatorModel): boolean =>
+  model.defaultsState === "loaded" && model.harness === model.defaultHarness
+
 /**
  * What this opening changed, as a change to throne's defaults: only those
  * fields, so a pick made before the defaults came never clears the rest.
@@ -1100,12 +1114,8 @@ const changesOf = (model: CreatorModel, kind: AgentKind): client.AgentDefaultsCh
   const agent = kind !== "terminal"
   const git = kind === "git" && model.project !== ""
   const out: Record<string, unknown> = {
-    ...(agent && has("harness") ? { harness: model.chosen?.harness ?? model.harness } : {}),
-    // Flags typed while the prompt settles another harness are for this launch.
-    ...(agent &&
-    has("extraArgs") &&
-    (model.chosen?.harness ?? model.harness) === model.harness &&
-    model.harness !== "claude-sdk"
+    // Flags typed for another harness than the default are for this launch.
+    ...(agent && has("extraArgs") && keepsArgs(model) && model.harness !== "claude-sdk"
       ? { extraArgs: empty(model.extraArgs.trim()) }
       : {}),
     ...(git && (has("base") || has("prefix")) ? { for_project: model.project } : {}),
@@ -1154,10 +1164,7 @@ const agentCreated = (
     prefix: git ? model.prefix.trim() : "",
     pickedProfile: model.profile,
     harness: model.harness,
-    kept:
-      model.chosen !== null && model.chosen.harness !== model.harness
-        ? { harness: model.chosen.harness, extraArgs: model.chosen.extraArgs.trim() }
-        : null,
+    keepArgs: keepsArgs(model),
     model: model.ompModel.trim(),
     effort: model.ompEffort,
     preset:
@@ -1285,6 +1292,7 @@ export const Creator = Html.component({
       prompt: "",
       mentions: {},
       mention: null,
+      files: [],
       tip: null,
       models: { claude: [], omp: [], ompSource: "" },
       project: "",
@@ -1314,6 +1322,8 @@ export const Creator = Html.component({
       defaultsState: "loading",
       profile,
       harness: "claude",
+      defaultHarness: "claude",
+      defaultArgs: "",
       ompModel: "",
       ompEffort: "",
       planMode: false,
@@ -1535,12 +1545,16 @@ export const Creator = Html.component({
         machine,
         profile,
         harness,
+        defaultHarness: defaults.harness ?? "claude",
+        defaultArgs: defaults.extraArgs ?? "",
         ompModel,
         ompEffort,
         ompPreset,
         presetDefault,
         extraArgs:
-          !model.touched.includes("extraArgs") && defaults.extraArgs !== undefined
+          !model.touched.includes("extraArgs") &&
+          defaults.extraArgs !== undefined &&
+          harness === (defaults.harness ?? "claude")
             ? defaults.extraArgs
             : model.extraArgs,
         // Settings decides whether agents are named from their prompt; the switch starts there.
@@ -1766,8 +1780,9 @@ export const Creator = Html.component({
       if (draft === "" || draftText($.model) !== "") return model
       // Either harness's models: which one it runs may not be known yet.
       const claude = toDraft(draft, false, [])
-      const { draft: prompt, mentions } = toDraft(claude.draft, true, [], claude.mentions)
-      const kept = { ...model, prompt, mentions: { ...model.mentions, ...mentions } }
+      const { draft: words, mentions } = toDraft(claude.draft, true, [], claude.mentions)
+      const { text: prompt, files } = readFiles(words)
+      const kept = { ...model, prompt, files, mentions: { ...model.mentions, ...mentions } }
       const { preset, lastKind, kind } = $.props
       const repos = reposIn(prompt, kept.mentions)
       const first = preset === "" ? model.prefilled : preset
@@ -1793,21 +1808,44 @@ export const Creator = Html.component({
             SaveDraft.make({ draft: draftText($.model) }),
           )
         : $.model,
-    // The path goes on its own line where the paste landed, as today's throne puts it.
-    PastedFile: ($, { state, text, start, end }) => {
-      if (state === "sending") return $.evolve({ uploading: (n) => n + 1, pasteNote: null })
-      const uploading = Math.max(0, $.model.uploading - 1)
-      if (state === "failed")
-        return $.evolve({ uploading, pasteNote: `Could not paste it: ${text}` })
-      const prompt = $.model.prompt
-      const before = prompt.slice(0, start)
-      const after = prompt.slice(end)
-      const prefix = before && !before.endsWith("\n") ? "\n" : ""
-      const suffix = after && !after.startsWith("\n") ? "\n" : ""
+    PastedFile: ($, { event }) => {
+      const model = $.model
+      if (event.phase === "sending") {
+        const { text, files } = addFiles(model.prompt, model.files, event)
+        // The words after the paste are as they were: the caret goes in front of them.
+        const caret = text.length - (model.prompt.length - event.end)
+        return $.set(
+          placed({
+            ...model,
+            prompt: text,
+            files: [...files],
+            mention: null,
+            holding: false,
+            update: null,
+            uploading: model.uploading + event.files.length,
+            pasteNote: null,
+            edits: model.edits + 1,
+          }),
+        ).run(promptCaret(caret))
+      }
+      const uploading = Math.max(0, model.uploading - (event.id === "" ? 0 : 1))
+      // The draft is kept anew: with the path now, or without the file.
+      const edits = model.edits + 1
+      if (event.phase === "landed")
+        return $.evolve({
+          uploading,
+          edits,
+          files: model.files.map((one) =>
+            one.id === event.id ? { ...one, path: event.path } : one,
+          ),
+        })
+      const { text, files } = dropFile(model.prompt, model.files, event.id)
       return $.evolve({
-        prompt: `${before}${prefix}${text}${suffix}${after}`,
         uploading,
-        edits: (n) => n + 1,
+        edits,
+        prompt: text,
+        files: [...files],
+        pasteNote: `Could not paste it: ${event.reason}`,
       })
     },
     FocusedProject: ($) => $.evolve({ picking: true, filter: "", highlighted: 0 }),
@@ -1873,8 +1911,8 @@ export const Creator = Html.component({
       }),
     // Models and efforts are each harness's own (claude's "opus" means nothing to omp): a switch
     // goes back to the new one's default effort, and a model the prompt names of the other one
-    // back to words. The one it opens with gives way to the one picked here. The model holds for
-    // this opening only: never kept as a default.
+    // back to words. The one it opens with gives way to the one picked here. Both hold for
+    // this opening only: the default harness is Settings'.
     PickedRunner: ($, { value }) => {
       const { harness, model: picked } = readRunner(value)
       const was = $.model
@@ -1918,16 +1956,15 @@ export const Creator = Html.component({
                 harness === "omp" && was.ompPresets.includes(was.presetDefault)
                   ? was.presetDefault
                   : "",
-              extraArgs: "",
-              touched: touch(was, "harness", "ompModel", "ompEffort", "ompPreset", "extraArgs"),
-              changed: [
-                ...was.changed.filter((field) => field !== "extraArgs"),
-                ...(was.changed.includes("harness") ? [] : ["harness"]),
-              ],
+              extraArgs: argsFor(was, harness),
+              touched: touch(was, "harness", "ompModel", "ompEffort", "ompPreset").filter(
+                (field) => field !== "extraArgs",
+              ),
+              changed: was.changed.filter((field) => field !== "extraArgs"),
             }
           : { touched: touch(was, "ompModel") }),
       })
-      return switched ? keep($.set(model), model, $.props) : model
+      return model
     },
     PickedOmpEffort: ($, { value }) =>
       $.evolve({
@@ -1986,6 +2023,8 @@ export const Creator = Html.component({
       const again = placed(project === "" ? blank : withRepo(blank, $.props.projects, project))
       const cleared = $.evolve({
         machine: $.model.defaultMachine,
+        // Its flags were kept as it started.
+        ...(keepsArgs($.model) ? { defaultArgs: $.model.extraArgs.trim() } : {}),
         ...(reset ? { ompModels: [], ompAliases: {}, ompPresets: [], ompEfforts: [] } : {}),
         touched: $.model.touched.filter(
           (field) => field !== "machine" && !field.startsWith("readers."),
@@ -1994,6 +2033,7 @@ export const Creator = Html.component({
         prompt: again.prompt,
         mentions: again.mentions,
         mention: null,
+        files: [],
         prefilled: project,
         home: null,
         trees: [],
@@ -2090,7 +2130,7 @@ export const Creator = Html.component({
             prefix: "",
             pickedProfile: "",
             harness: "claude",
-            kept: null,
+            keepArgs: false,
             model: "",
             effort: "",
             preset: "",
@@ -2174,7 +2214,10 @@ export const Creator = Html.component({
 
     const title = promptTitle(wordsOf(model))
     const pictures = [
-      ...new Set([...imagePaths(model.prompt), ...model.attachments.filter(isImagePath)]),
+      ...new Set([
+        ...imagePaths(resolveFiles(model.prompt, model.files).text),
+        ...model.attachments.filter(isImagePath),
+      ]),
     ]
     const pictureHost = model.machine === (machines[0]?.name ?? "") ? "" : model.machine
     const pictureSrc = (path: string) =>
@@ -2861,7 +2904,12 @@ export const Creator = Html.component({
       h.div
         .class("creator-grid grid grid-cols-2 gap-x-4 gap-y-3 max-md:grid-cols-1")
         .children(...cells)
-    const drawn = terminal ? [] : draftSegments(model.prompt, model.mentions)
+    const drawn = terminal
+      ? []
+      : draftSegments(model.prompt, model.mentions).flatMap(
+          (one): ReadonlyArray<Segment | FileSegment> =>
+            typeof one === "string" ? fileSegments(one, model.files) : [one],
+        )
     const chips = drawn.some((one) => typeof one !== "string")
     const rows = terminal ? [] : rowsOf(model, h.props)
     const picked = Math.min(model.mention?.index ?? 0, rows.length - 1)
@@ -2880,7 +2928,14 @@ export const Creator = Html.component({
       }
       if (press.key !== "Backspace" || press.selectionStart === null) return undefined
       if (press.selectionStart !== press.selectionEnd) return undefined
-      const whole = mentionBefore(model.prompt, model.mentions, press.selectionStart)
+      const caret = press.selectionStart
+      const file = fileSegments(model.prompt, model.files).find(
+        (one) => typeof one !== "string" && one.at + one.file.length === caret,
+      )
+      const whole =
+        typeof file === "object"
+          ? { start: file.at, end: caret }
+          : mentionBefore(model.prompt, model.mentions, caret)
       return whole && CreatorMessage.ErasedMention(whole)
     }
     // The dialog opens on its first field: a terminal's command, an agent's prompt.
@@ -2973,7 +3028,7 @@ export const Creator = Html.component({
                     PromptPaste({
                       machine:
                         model.machine === (h.props.machines[0]?.name ?? "") ? "" : model.machine,
-                    }).pipe(Mount.map((pasted) => CreatorMessage.PastedFile(pasted))),
+                    }).pipe(Mount.map((pasted) => CreatorMessage.PastedFile({ event: pasted }))),
                   ),
               ),
             rows.length > 0 &&

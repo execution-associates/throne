@@ -17,6 +17,12 @@ import { ErrorLine } from "./parts.ts"
 import { OpenRow, Setting, unread } from "./Setting.ts"
 
 const View = Schema.Literals(["chat", "terminal"])
+const Harness = Schema.Literals(["claude", "omp", "claude-sdk"])
+const harnesses: ReadonlyArray<readonly [typeof Harness.Type, string]> = [
+  ["claude", "Claude Code"],
+  ["omp", "Oh My Pi"],
+  ["claude-sdk", "Claude on API credits"],
+]
 
 export const NewAgentViewPanelMessage = UiSchema.TaggedEnum({
   SucceededLoad: { view: View },
@@ -26,6 +32,9 @@ export const NewAgentViewPanelMessage = UiSchema.TaggedEnum({
   ReceivedMachine: { machine: Schema.String },
   PickedMachine: { machine: Schema.String },
   MachineFailed: { reason: Schema.String },
+  ReceivedHarness: { harness: Harness },
+  PickedHarness: { harness: Harness },
+  HarnessFailed: { reason: Schema.String },
 })
 const M = NewAgentViewPanelMessage
 
@@ -66,6 +75,25 @@ export const SaveDefaultMachine = Command.make(
   ({ machine }) => Effect.promise(async () => machineResult(await saveAgentDefaults({ machine }))),
 )
 
+const harnessResult = (answer: Awaited<ReturnType<typeof loadAgentDefaults>>) =>
+  answer.ok
+    ? M.ReceivedHarness({ harness: answer.value.harness ?? "claude" })
+    : M.HarnessFailed({ reason: answer.reason })
+
+export const LoadDefaultHarness = Command.make("settings/LoadDefaultHarness", {}, () =>
+  Effect.promise(async () => harnessResult(await loadAgentDefaults())),
+)
+
+// The CLI flags kept were typed for the harness before: another one would not know them.
+export const SaveDefaultHarness = Command.make(
+  "settings/SaveDefaultHarness",
+  { args: { harness: Harness } },
+  ({ harness }) =>
+    Effect.promise(async () =>
+      harnessResult(await saveAgentDefaults({ harness, extraArgs: null })),
+    ),
+)
+
 export const NewAgentViewPanel = Html.component({
   name: "NewAgentViewPanel",
   props: Schema.Struct({ open: OpenRow, core: Schema.String, machines: Schema.Array(Machine) }),
@@ -75,14 +103,27 @@ export const NewAgentViewPanel = Html.component({
     machine: Schema.NullOr(Schema.String),
     saving: Schema.NullOr(Schema.String),
     machineError: Schema.NullOr(Schema.String),
+    harness: Schema.NullOr(Harness),
+    savingHarness: Schema.NullOr(Harness),
+    harnessError: Schema.NullOr(Schema.String),
   }),
   message: NewAgentViewPanelMessage,
   events: SettingsSectionEvents,
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ view: null, error: null, machine: null, saving: null, machineError: null })
+    $.set({
+      view: null,
+      error: null,
+      machine: null,
+      saving: null,
+      machineError: null,
+      harness: null,
+      savingHarness: null,
+      harnessError: null,
+    })
       .run(LoadNewAgentView.make())
+      .run(LoadDefaultHarness.make())
       .run(LoadDefaultMachine.make()),
   update: {
     ReceivedMachine: ($, { machine }) => $.evolve({ machine, saving: null, machineError: null }),
@@ -93,6 +134,15 @@ export const NewAgentViewPanel = Html.component({
             SaveDefaultMachine.make({ machine: machine || null }),
           ),
     MachineFailed: ($, { reason }) => $.evolve({ saving: null, machineError: reason }),
+    ReceivedHarness: ($, { harness }) =>
+      $.evolve({ harness, savingHarness: null, harnessError: null }),
+    PickedHarness: ($, { harness }) =>
+      $.model.savingHarness !== null || harness === $.model.harness
+        ? $.model
+        : $.evolve({ savingHarness: harness, harnessError: null }).run(
+            SaveDefaultHarness.make({ harness }),
+          ),
+    HarnessFailed: ($, { reason }) => $.evolve({ savingHarness: null, harnessError: reason }),
     SucceededLoad: ($, { view }) => $.evolve({ view, error: null }),
     Picked: ($, { view }) =>
       view === $.model.view
@@ -110,6 +160,7 @@ export const NewAgentViewPanel = Html.component({
     const { core, machines } = h.props
     const picked = model.saving ?? model.machine
     const selected = picked === core ? "" : picked
+    const harness = model.savingHarness ?? model.harness
     const missing = selected && !machines.some((one) => one.name === selected)
     return Setting(
       h,
@@ -118,14 +169,43 @@ export const NewAgentViewPanel = Html.component({
         row: "new",
         open: h.props.open,
         summary:
-          model.machine === null || model.view === null
-            ? unread(model.machineError ?? model.error)
-            : `${selected || core || "This machine"}, opens on ${model.view === "chat" ? "Chat" : "Terminal"}`,
+          model.machine === null || model.view === null || harness === null
+            ? unread(model.harnessError ?? model.machineError ?? model.error)
+            : `${harnesses.find(([id]) => id === harness)![1]} on ${selected || core || "this machine"}, opens on ${model.view === "chat" ? "Chat" : "Terminal"}`,
         title: "New agent defaults",
         hook: "new-agent-view",
       },
       Form(
         h,
+        FormRow(
+          h,
+          { label: "Default agent", for: h.id("harness") },
+          harness === null
+            ? model.harnessError === null && Loading(h, "Loading…")
+            : h.select
+                .id(h.id("harness"))
+                .class(fieldClass("max-w-field"))
+                .disabled(model.savingHarness !== null)
+                .value(harness)
+                .on("change", ({ value }) => {
+                  const picked = harnesses.find(([id]) => id === value)
+                  return picked && M.PickedHarness({ harness: picked[0] })
+                })
+                .children(
+                  harnesses.map(([id, label]) =>
+                    h.option
+                      .key(id)
+                      .attr("value", id)
+                      .selected(harness === id)
+                      .children(label),
+                  ),
+                ),
+          model.harnessError !== null && ErrorLine(h, model.harnessError),
+          Hint(
+            h,
+            "What a new agent runs. Another one picked in the New agent form is for that launch only.",
+          ),
+        ),
         FormRow(
           h,
           { label: "Default machine", for: h.id("machine") },
