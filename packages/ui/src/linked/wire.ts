@@ -3,7 +3,13 @@
 // (desktop/src-tauri/src/link). The page's own `fetch`, `EventSource` and `WebSocket` are put
 // over it (embed/shims.ts), so the rest of the UI asks as it does everywhere.
 import { type Control, Mux } from "@throne/link/mux"
-import type { SessionEnded, SessionOpened } from "@throne/link/talk"
+import type {
+  InviteTold,
+  PasskeyProof,
+  SessionEnded,
+  SessionOpened,
+  SessionProve,
+} from "@throne/link/talk"
 import type { Arrived } from "../embed/bridge.ts"
 
 /** One session as the app gives it: plain messages, in order, both ways. */
@@ -24,6 +30,10 @@ export type LinkState =
   /** Until the person opens it again. */
   | { readonly at: "locked" }
   | { readonly at: "revoked" }
+  /** This machine takes apps only, as its shell says. */
+  | { readonly at: "apps-only" }
+  /** The machine asks for the person's passkey: `prove` shows it. */
+  | { readonly at: "passkey" }
 
 /** The link went while something was asked: whether it was done is not known. */
 export class Lost extends Error {}
@@ -33,6 +43,9 @@ interface Live {
   readonly message: (message: { text: boolean; bytes: Uint8Array<ArrayBuffer> }) => void
   readonly over: (code: number) => void
 }
+
+const over_ = (why: SessionEnded["why"]) =>
+  why === "revoked" || why === "apps-only" ? why : "locked"
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const bodyless = [101, 204, 205, 304]
@@ -54,12 +67,20 @@ export class Link {
   private opened = 0
   private unlocked = Date.now()
   private working = false
+  /**
+   * The way back after a lost connection without another tap, once. Here in memory and nowhere
+   * else: a page that is loaded anew shows the passkey anew.
+   */
+  private ticket: string | undefined
+  private hearInvite: ((told: InviteTold) => void) | undefined
   state: LinkState = { at: "opening" }
 
   constructor(
     private readonly dial: OpenSession,
     private readonly changed: (state: LinkState) => void,
     private readonly now: () => number = Date.now,
+    /** Shows the person's passkey; only a browser is asked. */
+    private readonly prove?: (asked: SessionProve) => Promise<PasskeyProof>,
   ) {}
 
   private set(state: LinkState) {
@@ -75,6 +96,7 @@ export class Link {
 
   /** Closes it until the person opens it again. */
   lock() {
+    this.ticket = undefined
     this.mux?.control({ t: "lock" })
     this.set({ at: "locked" })
     this.fell()
@@ -111,6 +133,7 @@ export class Link {
           await this.open()
           return
         } catch (error) {
+          if (["revoked", "apps-only", "locked"].includes(this.state.at)) return
           this.set({ at: "lost", why: error instanceof Error ? error.message : String(error) })
         }
       }
@@ -123,11 +146,15 @@ export class Link {
     const opened = Promise.withResolvers<SessionOpened>()
     let ended: SessionEnded["why"] | undefined
     let mux: Mux | undefined
+    let gone = false
     const over = () => {
-      opened.reject(new Error(ended === "revoked" ? "revoked" : "unreachable"))
+      if (gone) return
+      gone = true
+      // One that never opened: what the machine said of it stands, or it is tried again.
+      if (this.mux !== mux && ended) this.set({ at: over_(ended) })
+      opened.reject(new Error("unreachable"))
       if (this.mux !== mux || !mux) return
-      if (ended === "revoked") this.set({ at: "revoked" })
-      else if (ended) this.set({ at: "locked" })
+      if (ended) this.set({ at: over_(ended) })
       else if (this.state.at === "open") this.set({ at: "lost", why: "unreachable" })
       const again = this.state.at === "lost"
       this.fell()
@@ -135,10 +162,28 @@ export class Link {
     }
     // What comes before the session is known here is kept for it.
     const early: Uint8Array[] = []
+    let timer: ReturnType<typeof setTimeout> | undefined
     const session = await this.dial({
       plain: (plain) => (mux ? mux.receive(plain) : void early.push(plain)),
       over,
     })
+    const show = (asked: SessionProve) => {
+      const { ticket } = this
+      this.ticket = undefined
+      if (ticket !== undefined) return mux!.control({ t: "resume", ticket })
+      clearTimeout(timer)
+      this.set({ at: "passkey" })
+      void (this.prove?.(asked) ?? Promise.reject(new Error("no passkey here"))).then(
+        (proof) => {
+          if (this.state.at === "passkey") this.set({ at: "opening" })
+          mux!.control({ t: "proof", proof })
+        },
+        () => {
+          ended = "unproved"
+          session.close()
+        },
+      )
+    }
     mux = new Mux((plain) => session.send(plain), {
       control: (message) => {
         if (message.t === "opened") {
@@ -147,9 +192,13 @@ export class Link {
         }
         if (message.t === "ended") {
           ended = message.why as SessionEnded["why"]
-          if (ended === "revoked") this.set({ at: "revoked" })
+          this.ticket = undefined
+          if (over_(ended) !== "locked") this.set({ at: over_(ended) })
           return
         }
+        if (message.t === "prove") return show(message as unknown as SessionProve)
+        if (["invited", "meeting", "invite-over"].includes(message.t))
+          return this.hearInvite?.(message as unknown as InviteTold)
         this.live.get(Number(message.id))?.control(message)
       },
       message: (stream, message) => this.live.get(stream)?.message(message),
@@ -160,10 +209,11 @@ export class Link {
       },
       broken: () => session.close(),
     })
+    timer = setTimeout(() => opened.reject(new Error("unreachable")), 20_000)
     for (const plain of early) mux.receive(plain)
-    const timer = setTimeout(() => opened.reject(new Error("unreachable")), 20_000)
     try {
-      const { name, version } = await opened.promise
+      const { name, version, ticket } = await opened.promise
+      this.ticket = ticket
       this.mux = mux
       this.session = session
       // Numbers are a session's own.
@@ -192,6 +242,18 @@ export class Link {
     mux.end()
     session?.close()
     for (const one of all) one.over(1006)
+  }
+
+  /** Lets another browser or phone in from here; what comes of it is told as it comes. */
+  invite(hear: (told: InviteTold) => void) {
+    this.hearInvite = hear
+    this.mux?.control({ t: "invite" })
+  }
+  letIn(proof: PasskeyProof) {
+    this.mux?.control({ t: "let-in", proof } as unknown as Control)
+  }
+  turnAway() {
+    this.mux?.control({ t: "turn-away" })
   }
 
   /** `fetch` for throne's addresses. */

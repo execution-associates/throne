@@ -56,6 +56,8 @@ pub struct Machine {
 struct Kept {
     site: Option<String>,
     machines: Vec<Machine>,
+    #[serde(default)]
+    hold_updates: bool,
 }
 
 /// A pairing under way, whose words are on both screens.
@@ -97,10 +99,10 @@ impl Link {
         }
     }
 
-    /// Whether this app opens somebody's machine: it then takes no update by itself
-    /// (docs/development.md, The link).
-    pub fn paired(&self) -> bool {
-        self.unreadable || !self.kept.lock().unwrap().machines.is_empty()
+    /// Whether the person holds the app's updates back. So does a file that can't be read, which
+    /// may have said so.
+    pub fn holds_updates(&self) -> bool {
+        self.unreadable || self.kept.lock().unwrap().hold_updates
     }
 
     fn change(&self, change: impl FnOnce(&mut Kept)) -> Result<(), String> {
@@ -257,6 +259,7 @@ pub struct Told {
     signed_in: bool,
     machines: Vec<Machine>,
     in_keystore: bool,
+    holds_updates: bool,
 }
 
 #[tauri::command]
@@ -267,7 +270,18 @@ pub fn link_state(link: State<Link>) -> Told {
         site: kept.site,
         machines: kept.machines,
         in_keystore: link.keys.in_keystore(),
+        holds_updates: link.holds_updates(),
     }
+}
+
+/// Holds the app's updates until the person says otherwise, one that is downloaded already too.
+#[tauri::command]
+pub fn link_hold_updates(app: AppHandle, link: State<Link>, hold: bool) -> Result<(), String> {
+    link.change(|kept| kept.hold_updates = hold)?;
+    if hold {
+        super::drop_waiting(&app);
+    }
+    Ok(())
 }
 
 /// Opens the site in the person's browser, to let this app use the relay for their account. The
@@ -476,8 +490,6 @@ pub async fn link_pair(
                 kept.machines.retain(|one| one.id != machine.id);
                 kept.machines.push(machine.clone());
             })?;
-            // An update that waits to be put in place came by one person's word.
-            super::drop_waiting(&app);
             Ok(machine.clone())
         };
         let ended = tokio::time::timeout(ANSWER, run)
@@ -731,6 +743,7 @@ mod tests {
         let (ours, new) = ("m_AAAAAAAAAAAAAAAA", "m_BBBBBBBBBBBBBBBB");
         let mut kept = Kept {
             site: None,
+            hold_updates: false,
             machines: vec![machine(ours, "home", "key-1")],
         };
         // Another key under a kept id, whatever it calls itself.
@@ -764,22 +777,28 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_cannot_be_read_counts_as_paired_and_is_left_alone() {
-        let folder = std::env::temp_dir().join(format!("throne-paired-{}", std::process::id()));
+    fn updates_are_held_when_the_person_says_or_what_they_said_cannot_be_read() {
+        let folder = std::env::temp_dir().join(format!("throne-holds-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        assert!(!Link::load(folder.clone()).paired());
         let file = folder.join("link.json");
-        for (text, paired) in [
-            (r#"{"site":null,"machines":[]}"#, false),
-            (
-                r#"{"site":null,"machines":[{"id":"a","name":"b","key":"c"}]}"#,
-                true,
-            ),
-            ("{", true),
-            ("", true),
-        ] {
+        let holds = || Link::load(folder.clone()).holds_updates();
+        assert!(!holds());
+        // One that opens a machine is updated as any other, and so is one from before this was kept.
+        std::fs::write(
+            &file,
+            r#"{"site":null,"machines":[{"id":"a","name":"b","key":"c"}]}"#,
+        )
+        .unwrap();
+        assert!(!holds());
+        for hold in [true, false, true] {
+            Link::load(folder.clone())
+                .change(|kept| kept.hold_updates = hold)
+                .unwrap();
+            assert_eq!(holds(), hold);
+        }
+        for text in ["{", ""] {
             std::fs::write(&file, text).unwrap();
-            assert_eq!(Link::load(folder.clone()).paired(), paired, "{text}");
+            assert!(holds(), "{text}");
         }
         let link = Link::load(folder.clone());
         assert!(link.change(|kept| kept.machines.clear()).is_err());

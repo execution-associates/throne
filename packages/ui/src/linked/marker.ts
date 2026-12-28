@@ -9,3 +9,16 @@ export const linked = (): boolean =>
  * link: a picture, a frame or an upload cannot name one, as it can on throne's own page.
  */
 export const carried = (): boolean => inClaude() || linked()
+
+/** What the linked page itself can do, for the rows in Settings that offer it. */
+export interface LinkControls {
+  readonly name: "app" | "browser"
+  /** Lets another browser or phone in, from here. */
+  readonly invite: () => void
+  readonly lock: () => void
+  /** Back to the list of machines. */
+  readonly leave: () => void
+}
+const held = globalThis as { __throneLink?: LinkControls }
+export const linkControls = (): LinkControls | undefined => held.__throneLink
+export const setLinkControls = (controls: LinkControls) => (held.__throneLink = controls)

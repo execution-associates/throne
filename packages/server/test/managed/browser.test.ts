@@ -1,6 +1,8 @@
 // A browser that was let in: its key and its person's passkey, both, over one channel at a time.
 import { afterEach, expect, test } from "bun:test"
-import { idleMs, newKeyPair, type SessionProve, sessionMs } from "@throne/link"
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
+import { idleMs, newKeyPair, type SessionProve, sessionMs, toBase64url } from "@throne/link"
+import { provesPasskey } from "../../src/managed/passkey.ts"
 import { pairWith, type PinnedMachine, TestApp } from "./app.ts"
 import { clean, type Machine, machineAt, relayFor, until } from "./machine.ts"
 import { type Asked, TestPasskey } from "./passkey.ts"
@@ -27,8 +29,6 @@ const letIn = async (machine: Machine, site: string, browser = browserOf(site)) 
   const pinned = await pairWith(site, await code, { browser: browser.pairing })
   await ended
   await until(() => machine.link.status().connected)
-  // The server looks at the file twice a second.
-  await Bun.sleep(600)
   return { pinned, browser }
 }
 const ticketOf = (app: TestApp) => String(app.said.find((one) => one.t === "opened")!.ticket)
@@ -262,7 +262,7 @@ test("another browser is let in from an open one, by the passkey for exactly tha
   const added = await good.pairing
   expect(await told("invite-over", good.from)).toEqual({ t: "invite-over", name: "phone" })
   expect(machine.file.read()!.devices).toHaveLength(2)
-  await Bun.sleep(600)
+  // At once, though the server looks at the file only twice a second.
   expect(await why(phone.open(added))).toBe("opened")
 
   // A proof for the one before, somebody else's, or none: the one that came stays out.
@@ -292,4 +292,63 @@ test("an app lets nobody in: it has no passkey to show for it", async () => {
   expect(app.said.at(-1)).toEqual({ t: "invite-over", why: "browsers-only" })
   expect(relay.rooms().filter((one) => one.startsWith("pair:"))).toEqual([])
   app.close()
+})
+
+test("each kind of key a passkey has is checked, and what only looks like one is not", async () => {
+  const site = "https://site.example"
+  const challenge = toBase64url(randomBytes(32))
+  const clientData = Buffer.from(
+    JSON.stringify({ type: "webauthn.get", challenge, origin: site, crossOrigin: false }),
+  )
+  const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest()
+  const data = Buffer.concat([sha256("site.example"), Buffer.from([5]), Buffer.alloc(4)])
+  const signed = Buffer.concat([data, sha256(clientData)])
+  const part = (jwk: Record<string, unknown>, name: "x" | "n" | "e") =>
+    Buffer.from(String(jwk[name]), "base64url")
+  const ed = generateKeyPairSync("ed25519")
+  const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 })
+  const edKey = part(ed.publicKey.export({ format: "jwk" }), "x")
+  const { n, e } = rsa.publicKey.export({ format: "jwk" })
+  const cases = [
+    [
+      Buffer.concat([Buffer.from("a4010103272006215820", "hex"), edKey]),
+      sign(null, signed, ed.privateKey),
+    ],
+    [
+      Buffer.concat([
+        Buffer.from("a401030339010020590100", "hex"),
+        Buffer.from(n!, "base64url"),
+        Buffer.from("2143", "hex"),
+        Buffer.from(e!, "base64url"),
+      ]),
+      sign("sha256", signed, rsa.privateKey),
+    ],
+  ] as const
+  for (const [cose, signature] of cases) {
+    const check = (key: Uint8Array, by: Uint8Array) =>
+      provesPasskey(
+        {
+          id: "AAAA",
+          rawId: "AAAA",
+          type: "public-key",
+          response: {
+            clientDataJSON: toBase64url(clientData),
+            authenticatorData: toBase64url(data),
+            signature: toBase64url(by),
+          },
+          clientExtensionResults: {},
+        },
+        { challenge, site, passkey: { id: "AAAA", publicKey: toBase64url(key) } },
+      )
+    expect(await check(cose, signature)).toBe(true)
+    const changed = Uint8Array.from(signature)
+    changed[10]! ^= 1
+    expect(await check(cose, changed)).toBe(false)
+    // Cut short, with more after it, and of another algorithm.
+    expect(await check(cose.subarray(0, -1), signature)).toBe(false)
+    expect(await check(Buffer.concat([cose, Buffer.alloc(1)]), signature)).toBe(false)
+    const other = Uint8Array.from(cose)
+    other[4]! ^= 1
+    expect(await check(other, signature)).toBe(false)
+  }
 })

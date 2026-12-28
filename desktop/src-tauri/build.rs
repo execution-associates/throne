@@ -37,6 +37,7 @@ fn main() {
             "link_pair_end",
             "link_seen",
             "link_forget",
+            "link_hold_updates",
             "link_open",
             "link_send",
             "link_shut",

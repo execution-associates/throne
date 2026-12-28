@@ -550,12 +550,11 @@ fn clicked_path(
 #[derive(Default)]
 struct Waiting(Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>);
 
-/// Whether this app may put an update in place now. An update is one person's word until it takes
-/// two people's signatures, so an app that opens somebody's machine takes none by itself. Asked
+/// Whether this app may put an update in place now: the person may hold them (link::Link). Asked
 /// when one is looked for, again when it has been downloaded, and again when it would be
-/// installed: a machine may have been paired since.
+/// installed. Each is checked against the key the app was built with before any of that.
 fn may_update(app: &AppHandle) -> bool {
-    !app.state::<link::Link>().paired()
+    !app.state::<link::Link>().holds_updates()
 }
 
 /// What is left of an update that waits, once it is asked whether it still may be installed.
@@ -564,7 +563,7 @@ fn still_wanted<T>(waiting: Option<T>, may_update: bool) -> Option<T> {
     waiting.filter(|_| may_update)
 }
 
-/// Lets go of an update that was downloaded before a machine was paired.
+/// Lets go of an update that was downloaded before the person held them.
 fn drop_waiting(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     app.state::<Waiting>().0.lock().unwrap().take();
@@ -601,7 +600,7 @@ async fn take_update(
         return Ok(());
     }
     let bytes = update.download(|_, _| {}, || {}).await?;
-    // Asked with the slot held, so that a pairing that ends now finds it empty or empties it.
+    // Asked with the slot held, so that a hold that comes now finds it empty or empties it.
     let waiting = app.state::<Waiting>();
     let mut waiting = waiting.0.lock().unwrap();
     *waiting = still_wanted(Some((update, bytes)), may_update(app));
@@ -628,7 +627,9 @@ fn updates(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             if !may_update(&app) {
-                return;
+                // Until they are let go again.
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                continue;
             }
             match app.updater() {
                 Ok(updater) => match updater.check().await {
@@ -698,6 +699,7 @@ pub fn run() {
             link::link_pair_end,
             link::link_seen,
             link::link_forget,
+            link::link_hold_updates,
             link::link_open,
             link::link_send,
             link::link_shut
@@ -791,7 +793,7 @@ mod tests {
     }
 
     #[test]
-    fn an_update_from_before_a_pairing_is_let_go() {
+    fn an_update_from_before_a_hold_is_let_go() {
         assert_eq!(still_wanted(Some("downloaded"), true), Some("downloaded"));
         assert_eq!(still_wanted(Some("downloaded"), false), None);
         assert_eq!(still_wanted(None::<&str>, true), None);

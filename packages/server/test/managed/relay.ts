@@ -26,12 +26,15 @@ export class TestRelay {
   readonly tokens: string[] = []
   readonly left: string[] = []
 
-  constructor() {
+  /** `serve` answers what else a site has at its address, its pages and accounts. */
+  constructor(serve?: (request: Request, url: URL) => Promise<Response | undefined>) {
     this.server = Bun.serve<Side>({
       hostname: "127.0.0.1",
       port: 0,
-      fetch: (request, server) => {
+      fetch: async (request, server) => {
         const url = new URL(request.url)
+        const page = await serve?.(request, url)
+        if (page) return page
         const bearer = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? ""
         if (url.pathname === "/api/link/machine/leave") {
           this.left.push(bearer)
@@ -47,7 +50,10 @@ export class TestRelay {
         if (machine && !pairing) this.tokens.push(bearer)
         if (machine && !pairing && this.down) return new Response("down", { status: 503 })
         if (!machine && !this.machines.has(room)) return new Response("offline", { status: 503 })
-        return server.upgrade(request, { data: { room, machine, channel: 0 } })
+        // A page can show its token only as a protocol, and is answered with the other one.
+        const spoken = request.headers.get("sec-websocket-protocol")?.split(",")[0]
+        const headers = spoken ? { "sec-websocket-protocol": spoken } : {}
+        return server.upgrade(request, { data: { room, machine, channel: 0 }, headers })
           ? undefined
           : new Response("expected a websocket", { status: 400 })
       },

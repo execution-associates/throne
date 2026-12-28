@@ -121,7 +121,11 @@ export class ManagedLink {
 
   /** What a session asks of this machine's decisions, always as they are now. */
   private readonly trust: Trust = {
-    devices: () => this.identity?.devices ?? [],
+    devices: () => {
+      // One that was let in a moment ago comes before the file is looked at again.
+      this.look()
+      return this.identity?.devices ?? []
+    },
     appsOnly: () => this.identity?.appsOnly === true,
     tickets: new Tickets(() => (this.deps.now ?? Date.now)()),
     invite: (screen, signal) => {

@@ -2,32 +2,18 @@
 import { Channel, invoke } from "@tauri-apps/api/core"
 import { fromBase64url } from "@throne/link"
 import { sixWords } from "@throne/link/words"
+import type { Host, Machine, Seen } from "./host.ts"
 import type { OpenSession } from "./wire.ts"
 
-export interface Machine {
-  readonly id: string
-  readonly name: string
-}
-export interface Told {
+interface AppTold {
   readonly site: string | null
   readonly signed_in: boolean
   readonly machines: ReadonlyArray<Machine>
   readonly in_keystore: boolean
-}
-export interface Seen {
-  readonly id: string
-  readonly online: boolean
-  readonly since: number | null
+  readonly holds_updates: boolean
 }
 
-export const state = () => invoke<Told>("link_state")
-export const signIn = (address: string) => invoke<string>("link_sign_in", { address })
-export const signedIn = () => invoke<boolean>("link_signed_in")
-export const signOut = () => invoke("link_sign_out")
-export const seen = () => invoke<ReadonlyArray<Seen>>("link_seen")
-export const forget = (id: string) => invoke("link_forget", { id })
-
-export const pair = async (typed: string) => {
+const pair: Host["pair"] = async (typed) => {
   const met = await invoke<{
     name: string
     machine_key: string
@@ -43,14 +29,12 @@ export const pair = async (typed: string) => {
     }),
   }
 }
-export const answer = (same: boolean) => invoke("link_pair_answer", { same })
-export const paired = () => invoke<Machine>("link_pair_end")
 
 /** Most of what goes to the app at once: a little of a large upload, all of what was typed. */
 const batchBytes = 1024 * 1024
 
 /** Sessions with one machine. */
-export const sessions =
+const sessions =
   (id: string): OpenSession =>
   async ({ plain, over }) => {
     const heard = new Channel<ArrayBuffer | { over: true }>()
@@ -96,3 +80,29 @@ export const sessions =
         void flush().then(() => setTimeout(() => void invoke("link_shut", { number }), 50)),
     }
   }
+
+export const app: Host = {
+  name: "app",
+  signIn: {
+    at: "elsewhere",
+    start: (address) => invoke<string>("link_sign_in", { address }),
+    done: () => invoke<boolean>("link_signed_in"),
+  },
+  state: async () => {
+    const { in_keystore, ...told } = await invoke<AppTold>("link_state")
+    return {
+      ...told,
+      keys: in_keystore
+        ? null
+        : "This computer has no keystore that throne can use, so this app's keys are in files only you can read.",
+    }
+  },
+  signOut: () => invoke("link_sign_out"),
+  seen: () => invoke<ReadonlyArray<Seen>>("link_seen"),
+  forget: (id) => invoke("link_forget", { id }),
+  holdUpdates: (hold) => invoke("link_hold_updates", { hold }),
+  pair,
+  answer: (same) => invoke("link_pair_answer", { same }),
+  paired: () => invoke<Machine>("link_pair_end"),
+  sessions,
+}

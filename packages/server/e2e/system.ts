@@ -320,7 +320,7 @@ const live = (motion: boolean) =>
               "--disable-background-networking",
               // Drawing what moves takes most of a CPU here, and a page's waits look once a frame.
               ...(motion ? [] : ["--force-prefers-reduced-motion"]),
-              "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+              "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
             ],
           }),
         ),

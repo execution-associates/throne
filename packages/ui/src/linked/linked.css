@@ -186,3 +186,26 @@
 #gate ul.machines span[data-on="true"] {
   color: var(--g-good);
 }
+#gate label.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 15px;
+  color: var(--g-soft);
+}
+#gate label.check input {
+  flex: none;
+  width: 20px;
+  min-height: 20px;
+  height: 20px;
+}
+@media (max-width: 480px) {
+  #gate[data-as="page"] {
+    place-items: start stretch;
+    padding: 24px 16px;
+  }
+  #gate ol.words {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

@@ -1689,14 +1689,25 @@ none. Run both of these:
 
 ### The link
 
-A machine can be opened from the desktop app through a _site_: a relay on the
-internet that both of them dial out to, so the machine opens no port. The site
-is a stranger. Whoever runs it, or takes it over with its pages and database,
-can keep the two apart and can see who talks when and how much. It cannot read,
-change or make up a message, and it cannot let an app in. Nothing in this
-repository is a relay; `packages/link/src/wire.ts` is all that one has to speak.
+A machine can be opened from an ordinary browser, on a computer or a phone, and
+from the desktop app, through a _site_: a relay on the internet that both ends
+dial out to, so the machine opens no port. The relay cannot read, change or make
+up a message, and neither it nor the site's database can let anybody in. Nothing
+in this repository is a relay; `packages/link/src/wire.ts` is all that one has to
+speak, and `packages/server/test/managed/relay.ts` one for tests.
 
-- **Keys.** The app makes an X25519 key for each machine in Rust, keeps it in
+The browser's page comes from the site. So whoever changes what the site serves
+could act as the person while they have the page open, and nothing else at the
+site can: not its database, its relay, its logs or its accounts. The desktop app
+carries its page itself, and is the stricter way in; `throne devices apps-only
+on` leaves only that one.
+
+- **Keys.** A browser makes an X25519 key for each machine with WebCrypto, not
+  extractable, and keeps it in IndexedDB (`packages/ui/src/linked/keep.ts`). In
+  both handshakes that key is used once, so it is asked ahead of that step
+  (`heldKey`, `packages/link/src/noise.ts`) and never leaves the browser's own
+  keeping. No script can read it, the page's own included; a copy of the
+  browser's files may, which is what the passkey is for. The app makes an X25519 key for each machine in Rust, keeps it in
   the system's keystore and never hands it to its page
   (`desktop/src-tauri/src/link`, by `snow`). The machine's key and the apps let
   in are in `<state>/managed/identity.json`, mode 0600
@@ -1719,11 +1730,22 @@ repository is a relay; `packages/link/src/wire.ts` is all that one has to speak.
   key. Each command reads the identity again under a lock before it changes it,
   so a `throne join` that waited brings nothing back. The app takes no machine
   that claims a kept one's id with another key, and marks one that borrows a
-  name. Nothing over the link or from the site can add an app.
+  name. A browser's
+  pairing also takes the person's passkey for the site: it signs the pairing's
+  own handshake, and the machine keeps the public half it checked it with, so a
+  site that names another key only makes the pairing fail. Another browser or
+  phone can be let in from a browser that is open (Settings › Connections): the
+  same code and words, and the passkey for exactly the one that came. Nothing
+  else over the link, and nothing at the site, lets anybody in.
 - **Sessions** (`managed/session.ts`) are `Noise_XK` between the two pinned
   keys: 12 hours at most, 30 minutes without the person touching the page.
-  Every request, stream and socket belongs to one and ends with it. The app
-  opens a new one by itself after a lost connection, until either limit.
+  Every request, stream and socket belongs to one and ends with it. Before a
+  browser is told or served anything, the machine asks for the passkey over that
+  very channel, once, and checks it itself (`managed/passkey.ts`): the site it
+  joined, the challenge, the key it keeps and that the person was verified. After
+  a lost connection either comes back by itself, until either limit; a browser by
+  a ticket that is in its page's memory alone and good for one use
+  (`managed/tickets.ts`).
 - **What crosses** (`managed/routes.ts`) is a list: each action of throne's is
   `open` or refused with a reason, an action in no list is refused, and the
   journey fails on it. Secrets' values, who reaches throne, new machines and
@@ -1740,20 +1762,23 @@ repository is a relay; `packages/link/src/wire.ts` is all that one has to speak.
   machine (`linkCaller`): a field that does what a refused action does, such as
   an agent's own gateway servers, asks `overLink` and is refused too. What is let
   through is served as the Access listener's requests are.
-- **The page** is the app's own (`packages/ui/src/linked`, built into
-  `desktop/connect/linked` by `bun run build:linked`): the same `App` with
-  `fetch`, `EventSource` and `WebSocket` over the link. Its policy lets it run
-  no other script and talk to nobody but the app. The window goes to no other
-  page, and only that window may call the link's commands
-  (`capabilities/linked.json`). A page an agent opened is shown as its picture.
-- **Updates.** An app that is paired with a machine takes no update by itself:
-  one person's key signs them. One that was downloaded before the pairing is
-  dropped. A new version is installed by hand.
+- **The page** (`packages/ui/src/linked`) is the same `App` with `fetch`,
+  `EventSource` and `WebSocket` over the link. `bun run build:linked` builds it
+  into the desktop app (`app.ts` is its way to the app's Rust part), and
+  `bun run build:open` into `.dev/open` for a site to serve at `/open` (`web.ts`
+  is a browser's way). Its policy lets it run no script but its own and talk to
+  nobody but the app, or the site. The app's window goes to no other page, and
+  only that window may call the link's commands (`capabilities/linked.json`). A
+  page an agent opened is shown as its picture in both.
+- **Updates.** The app updates itself as it does everywhere, each update checked
+  against the key it was built with. Its Machines page has a box that holds them
+  until the person says otherwise.
 - **What it does not protect from.** Agents run as throne's own user, so any of
   them can read the machine's key and let an app in. `throne join` says so.
 
-`packages/server/test/managed` has the relay in hostile hands; the `link`
-journey has the rest of throne behind it. `desktop/scripts/drive.ts` drives the
+`packages/server/test/managed` has the relay in hostile hands and a browser that
+lies; the `link` and `link-browser` journeys have the rest of throne behind them,
+the second in a real Chrome with a passkey, at both sizes. `desktop/scripts/drive.ts` drives the
 built app through WebDriver.
 
 ## The iPhone app

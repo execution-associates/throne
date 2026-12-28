@@ -151,3 +151,78 @@ test("a machine is said to be offline since when, or never to have been online",
   expect(offline({ id: "m", online: false, since: null }, "home")).toMatch(/not been online yet/)
   expect(offline(undefined, "home")).toMatch(/taken off your account/)
 })
+
+test("a browser shows the passkey when it opens, comes back once by its ticket, and tells what ended it", async () => {
+  const asked: Control[] = []
+  const sessions: Array<{ mux: Mux; cut: () => void }> = []
+  const refuses = { why: undefined as string | undefined }
+  let ticket = 0
+  const dial: OpenSession = async ({ plain, over }) => {
+    const opened = () =>
+      mux.control({
+        t: "opened",
+        session: "s",
+        until: 0,
+        lasts: 0,
+        version: "1",
+        name: "home",
+        ticket: `t${++ticket}`,
+      })
+    const mux: Mux = new Mux((bytes) => queueMicrotask(() => plain(bytes)), {
+      control: (message) => {
+        asked.push(message)
+        if (message.t === "resume" || message.t === "proof") {
+          if (!refuses.why) return opened()
+          mux.control({ t: "ended", why: refuses.why })
+          setTimeout(over)
+        }
+      },
+      message: () => undefined,
+      over: () => undefined,
+      broken: () => undefined,
+    })
+    sessions.push({ mux, cut: over })
+    mux.control({ t: "prove", challenge: "c", passkey: "p" })
+    return { send: (bytes) => mux.receive(bytes), close: () => setTimeout(over) }
+  }
+  const states: string[] = []
+  let tap = async () => ({ id: "p" }) as never
+  const link = new Link(
+    dial,
+    (state) => states.push(state.at),
+    Date.now,
+    () => tap(),
+  )
+  const shown = () => asked.filter((one) => one.t !== "active").map((one) => one.ticket ?? one.t)
+  link.unlock()
+  await until(() => link.state.at === "open")
+  sessions[0]!.cut()
+  await until(() => link.state.at === "open" && sessions.length === 2)
+  sessions[1]!.cut()
+  await until(() => link.state.at === "open" && sessions.length === 3)
+  expect(shown()).toEqual(["proof", "t1", "t2"])
+  // Locked by the person: the ticket goes with it.
+  link.lock()
+  link.unlock()
+  await until(() => link.state.at === "open")
+  expect(shown().at(-1)).toBe("proof")
+
+  // Not taken, or not shown: closed until the person opens it, and never tried by itself.
+  link.lock()
+  refuses.why = "unproved"
+  link.unlock()
+  await until(() => link.state.at === "locked" && states.at(-2) !== "open")
+  refuses.why = undefined
+  tap = () => Promise.reject(new Error("closed"))
+  link.unlock()
+  await until(() => states.at(-1) === "locked" && states.at(-2) === "passkey")
+  const dialled = sessions.length
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(sessions).toHaveLength(dialled)
+  tap = async () => ({ id: "p" }) as never
+  refuses.why = "apps-only"
+  link.unlock()
+  await until(() => link.state.at === "apps-only")
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(link.state.at).toBe("apps-only")
+})

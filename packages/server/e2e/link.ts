@@ -13,7 +13,7 @@ import { TestRelay } from "../test/managed/relay.ts"
 import { installCli, installThrone, type System, throne } from "./system.ts"
 
 /** `throne join` with a person at it: what it said, and a way to answer. */
-function shell(s: System, ...argv: string[]) {
+export function shell(s: System, ...argv: string[]) {
   const child = Bun.spawn([Bun.which("throne", { PATH: s.env.PATH! })!, ...argv], {
     env: s.env,
     cwd: s.home,

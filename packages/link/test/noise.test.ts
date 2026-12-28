@@ -12,6 +12,7 @@ import {
   sessionPattern,
   sessionPrologue,
 } from "../src/index.ts"
+import { heldKey } from "../src/noise.ts"
 import { vectors as production } from "./production.json"
 import { vectors } from "./vectors.json"
 
@@ -179,3 +180,45 @@ test("without the code's key, pairing ends at the first message", () => {
   })
   expect(() => to.reply(from.hello(), none)).toThrow()
 })
+
+for (const one of production) {
+  test(`with a key nobody can read: ${one.protocol}`, async () => {
+    const pairing = one.psk !== null
+    // As a browser holds it: only what it agrees on comes out, and later (ui/src/linked/keep.ts).
+    const imported = await crypto.subtle.importKey(
+      "pkcs8",
+      Buffer.concat([Buffer.from("302e020100300506032b656e04220420", "hex"), bytes(one.app)]),
+      "X25519",
+      false,
+      ["deriveBits"],
+    )
+    const own = heldKey(bytes(one.appPublic), async (remote) => {
+      const theirs = await crypto.subtle.importKey("raw", remote, "X25519", false, [])
+      return new Uint8Array(
+        await crypto.subtle.deriveBits({ name: "X25519", public: theirs }, imported, 256),
+      )
+    })
+    const options = {
+      prologue: bytes(one.prologue),
+      ...(one.psk ? { preSharedKeys: [bytes(one.psk)] } : {}),
+      pregeneratedEphemeralKeypair: pair(one.appEphemeral),
+      ...(pairing ? {} : { remoteStaticPublicKey: bytes(one.machinePublic) }),
+      staticKeypair: own,
+    }
+    const pattern = pairing ? pairingPattern : sessionPattern
+    const from = new Initiator(pattern, options)
+    const [hello, reply, last] = one.messages
+    expect(hex(from.hello())).toBe(hello!.sent)
+    from.read(bytes(reply!.sent))
+    await from.prepare()
+    expect(hex(from.finish(bytes(last!.payload)).last)).toBe(last!.sent)
+    // Not asked in time, it is no key at all, rather than a weak one.
+    const hasty = new Initiator(pattern, {
+      ...options,
+      staticKeypair: heldKey(own.public, own.agree),
+    })
+    hasty.hello()
+    hasty.read(bytes(reply!.sent))
+    expect(() => hasty.finish(bytes(last!.payload))).toThrow("not asked in time")
+  })
+}

@@ -18,6 +18,7 @@
     "allow-link-pair-end",
     "allow-link-seen",
     "allow-link-forget",
+    "allow-link-hold-updates",
     "allow-link-open",
     "allow-link-send",
     "allow-link-shut"
