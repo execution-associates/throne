@@ -41,7 +41,7 @@ const button = (name: string | RegExp) => HtmlLocator.role("button", { name })
 
 // The examples scripts/example-asks.ts files on a real throne.
 const examples = [
-  ask("budget", 0, {
+  ask("budget", 120, {
     bot: "eba",
     category: "money",
     question: "Raise the exa org's monthly isb budget from $200 to $350?",
@@ -51,7 +51,7 @@ const examples = [
       { id: "later", label: "Ask me Monday" },
     ],
   }),
-  ask("deploy", 120, {
+  ask("deploy", 0, {
     bot: "eba",
     question: "Redeploy the staging api stack with the new Postgres 17 image?",
     options: [
@@ -208,7 +208,7 @@ describe("the Inbox", () => {
               terminals: [
                 blocked(
                   "t1",
-                  Date.parse("2026-11-28T11:00:00Z"),
+                  Date.parse("2026-11-28T09:00:00Z"),
                   "answer: Tea or coffee? (Tea · Coffee)",
                 ),
               ],
@@ -297,8 +297,8 @@ describe("the Inbox", () => {
         const s = yield* scene(
           [
             examples[0]!,
-            agentAsk("aask_one", 10, "Sweep old agents"),
-            agentAsk("aask_two", 20, "Docs agent"),
+            agentAsk("aask_one", 20, "Sweep old agents"),
+            agentAsk("aask_two", 10, "Docs agent"),
           ],
           agentsRoute,
         )
@@ -329,7 +329,7 @@ describe("the Inbox", () => {
         s.resolve(
           AnswerAsk,
           AppMessage.SettledAsk({
-            ask: { ...agentAsk("aask_two", 20, "Docs agent"), state: "answered" },
+            ask: { ...agentAsk("aask_two", 10, "Docs agent"), state: "answered" },
           }),
         )
         // Answered, it leaves the rest.
