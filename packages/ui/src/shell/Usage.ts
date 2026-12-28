@@ -151,7 +151,8 @@ const Metric = (
     onClose: AppMessage.ClosedTip({ id }),
     align: "start",
     popupClass: "w-tip flex-col items-stretch gap-1 py-2",
-    tap: compact,
+    // A tablet shows the footer and has no hover.
+    tap: true,
     trigger: (tooltip) =>
       tooltip
         .trigger(
@@ -338,9 +339,8 @@ const hostWaits = {
   disk: "Measuring the folders, a few minutes…",
 } as const
 
-/** When a list was read: CPU is over the minute before it. */
-const readText = (key: "cpu" | "ram" | "disk", asOf: string, now: number): string => {
-  if (key === "cpu") return "Over the last minute, of all cores"
+/** When a list was read. */
+const readText = (asOf: string, now: number): string => {
   const minutes = Math.max(0, Math.floor((now - Date.parse(asOf)) / 60_000))
   if (minutes < 1) return "Read just now"
   return minutes < 60 ? `Read ${minutes}m ago` : `Read ${Math.floor(minutes / 60)}h ago`
@@ -380,7 +380,9 @@ const HostTop = (
           ),
       ),
     ),
-    h.span.class("text-11 text-muted").children(readText(key, list.asOf, now)),
+    h.span
+      .class("text-11 text-muted")
+      .children(`${key === "cpu" ? "Of all cores. " : ""}${readText(list.asOf, now)}`),
   ]
 }
 
@@ -402,6 +404,7 @@ const Host = (h: Html.H<AppMessage>, host: HostStats, now: number, tip: string |
           align: "end",
           popupClass: "w-tip flex-col items-stretch gap-1 py-2",
           describes: true,
+          tap: true,
           trigger: (tooltip) =>
             tooltip
               .trigger(

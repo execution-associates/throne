@@ -81,6 +81,8 @@ interface Process {
   readonly ticks: number
   /** Memory of its own, without the files and libraries it shares. */
   readonly bytes: number
+  /** Memory it shares with other processes: a database's buffers, a VM's RAM. */
+  readonly shared: number
 }
 
 const readProcess = async (pid: string): Promise<Process | undefined> => {
@@ -103,6 +105,7 @@ const readProcess = async (pid: string): Promise<Process | undefined> => {
       ),
       ticks: Number(fields[11]) + Number(fields[12]),
       bytes: Number(/^RssAnon:\s+(\d+)/m.exec(status)?.[1] ?? 0) * 1024,
+      shared: Number(/^RssShmem:\s+(\d+)/m.exec(status)?.[1] ?? 0) * 1024,
     }
   } catch {
     // It ended while it was read.
@@ -152,6 +155,44 @@ export const topOf = (
     .filter((one) => one.percent > 0)
 }
 
+/**
+ * Each process's own memory, and what its owner's share counted once, with the
+ * first of them. A container's cgroup says how much that is, files it keeps in
+ * memory included; elsewhere it is the most any one process has of it, since
+ * every process of a database maps the same buffers.
+ */
+export const memoryShares = (
+  all: ReadonlyArray<Pick<Process, "owner" | "bytes" | "shared">>,
+  containers: ReadonlyMap<string, number>,
+): ReadonlyArray<Share> => {
+  const key = (owner: Owner) => `${owner.kind}:${owner.name}`
+  const shared = new Map<string, number>()
+  for (const one of all)
+    shared.set(key(one.owner), Math.max(shared.get(key(one.owner)) ?? 0, one.shared))
+  for (const [name, bytes] of containers) shared.set(`container:${name}`, bytes)
+  return all.map(({ owner, bytes }) => {
+    const once = shared.get(key(owner)) ?? 0
+    shared.delete(key(owner))
+    return { owner, value: bytes + once }
+  })
+}
+
+/** The shared memory of each container among `all`, where its cgroup says. */
+const containersShared = async (all: ReadonlyArray<Process>) => {
+  const names = new Set(
+    all.filter(({ owner }) => owner.kind === "container").map(({ owner }) => owner.name),
+  )
+  const found = new Map<string, number>()
+  await Promise.all(
+    [...names].map(async (name) => {
+      const file = `/sys/fs/cgroup/lxc.payload.${name}/memory.stat`
+      const bytes = /^shmem (\d+)/m.exec(await readFile(file, "utf8").catch(() => ""))?.[1]
+      if (bytes) found.set(name, Number(bytes))
+    }),
+  )
+  return found
+}
+
 const cpuRow = (percent: number) => ({ percent: tenth(percent) })
 const ramRow = (bytes: number) => ({ percent: tenth((bytes / totalmem()) * 100), bytes })
 
@@ -182,7 +223,12 @@ const unownedMemory = async (): Promise<ReadonlyArray<TopRow>> => {
 
 /** Where there is no /proc (a Mac), `ps` has both; its CPU figure is already a recent average. */
 const readPs = async () => {
-  const child = Bun.spawn(["ps", "-axo", "pcpu=,rss=,comm="], { stdout: "pipe", stderr: "ignore" })
+  const child = Bun.spawn(["ps", "-axo", "pcpu=,rss=,comm="], {
+    // A decimal point, whatever the language.
+    env: { ...process.env, LC_ALL: "C" },
+    stdout: "pipe",
+    stderr: "ignore",
+  })
   const text = await new Response(child.stdout).text()
   if ((await child.exited) !== 0) throw new Error("ps failed")
   return text.split("\n").flatMap((line) => {
@@ -281,7 +327,10 @@ export const readFolders = async (signal: AbortSignal): Promise<ReadonlyArray<To
       row(path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path, bytes),
     ),
     // Other users' folders, a container store's images: used, but not this user's to look into.
-    ...(unread > size / 100 ? [row("Not readable by throne", unread)] : []),
+    // Where the home is a volume of its own, the disk's other volumes were not walked either.
+    ...(unread > size / 100
+      ? [row(root === "/" ? "Not readable by throne" : `Outside ${root}, or not readable`, unread)]
+      : []),
   ]
     .sort((a, b) => b.bytes! - a.bytes!)
     .slice(0, rowsShown)
@@ -373,10 +422,7 @@ export class HostTop {
         const before = this.before
         this.before = { at, ticks: new Map(all.map((one) => [one.id, one.ticks])) }
         const ram = [
-          ...topOf(
-            all.map(({ owner, bytes }) => ({ owner, value: bytes })),
-            ramRow,
-          ),
+          ...topOf(memoryShares(all, await containersShared(all)), ramRow),
           ...(await unownedMemory()).filter((one) => one.percent > 0),
         ]
         this.tops = {

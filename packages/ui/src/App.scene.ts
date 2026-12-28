@@ -221,6 +221,16 @@ describe("the footer's usage", () => {
     }),
   )
 
+  it.effect("a quota's tip has a bar: used as its fill, the clock as its notch", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [], [], undefined, read("1969-12-31T23:55:00.000Z", 63))
+      s.expect(withClass("pace-bar-used")).toHaveText("63% used")
+      s.expect(withClass("pace-bar-through")).toHaveText("50% through")
+      s.expect(withClass("pace-bar-notch")).toHaveAttribute("style", "left:50%")
+      s.expect(withClass("gauge-bar-pace")).toHaveAttribute("style", "--on:50%;--gauge:63%")
+    }),
+  )
+
   it.effect("current figures say nothing of their age", () =>
     Effect.gen(function* () {
       const s = yield* scene(nowRoute, [], [], undefined, read("1969-12-31T23:55:00.000Z", 63))

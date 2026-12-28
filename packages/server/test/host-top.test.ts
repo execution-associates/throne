@@ -3,6 +3,7 @@ import {
   duSizes,
   HostTop,
   largestFolders,
+  memoryShares,
   ownerOf,
   topOf,
   type TopList,
@@ -42,6 +43,23 @@ test("shares add up by owner, the largest first, and what rounds to nothing is l
   expect(rows).toEqual([
     { name: "bun", detail: "2 processes", percent: 5 },
     { name: "box", detail: "container", percent: 4 },
+  ])
+})
+
+test("shared memory counts once: a container's by its cgroup, another's by its largest process", () => {
+  const postgres = { name: "postgres", kind: "program" } as const
+  const box = { name: "box", kind: "container" } as const
+  const shares = memoryShares(
+    [
+      { owner: postgres, bytes: 1, shared: 80 },
+      { owner: postgres, bytes: 2, shared: 100 },
+      { owner: box, bytes: 5, shared: 7 },
+      { owner: box, bytes: 5, shared: 7 },
+    ],
+    new Map([["box", 50]]),
+  )
+  expect(topOf(shares, (bytes) => ({ percent: 1, bytes })).map((one) => one.bytes)).toEqual([
+    103, 60,
   ])
 })
 
