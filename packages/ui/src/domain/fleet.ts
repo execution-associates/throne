@@ -275,7 +275,7 @@ export const quiet = (world: Fleetish, seen: Seen): ReadonlyArray<Terminal> => {
 export type Waiting = InboxItem<Ask, Bot>
 
 /**
- * Everything that needs the person, the longest wait first: the Inbox, by
+ * Everything that needs the person, newest first: the Inbox, by
  * the rule the server's notifications obey too.
  */
 export const waiting = (world: Asking): ReadonlyArray<Waiting> =>
