@@ -269,7 +269,13 @@ async function peek(s: System, address: string) {
     const { cols, rows } = terminals.find((one) => one.address === address)!
     return `${cols}x${rows}`
   }
-  await page.goto(`${s.base}/agent/${address}`)
+  // Its page is reached by its title, and the page's terminal has the keys.
+  await rest()
+  await page.waitForSelector(".peek-title")
+  await page.click(".peek-title")
+  await page.waitForFunction(
+    () => document.activeElement?.matches(".main .xterm-helper-textarea") === true,
+  )
   await page.waitForFunction(() =>
     document.querySelector<HTMLElement>(".main .xterm-rows")?.innerText.includes("reef"),
   )

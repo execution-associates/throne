@@ -365,7 +365,7 @@ import { dayLabel, dayOf, zoneOf } from "./plan/days.ts"
 import { sectionLabel, settingsRows, settingsSections } from "./settings/rows.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
-import { peekEnding, peekOpen } from "./domain/peek.ts"
+import { endPeek, leavePeek, peekEnding, peekOpen } from "./domain/peek.ts"
 import { leftPeek, peekAfter, peekLanding, PeekView, type PeekViewOptions } from "./shell/Peek.ts"
 import { ExitedView } from "./agent/Exited.ts"
 import { ParkedView, parkedAddress, parkedByAgentId, parkedTerminal } from "./agent/Parked.ts"
@@ -2487,7 +2487,7 @@ export const App = Html.component({
           jobTabs:
             place.kind === "job" ? { ...model.jobTabs, [place.name]: place.tab } : model.jobTabs,
           menu: null,
-          peek: null,
+          peek: leavePeek(model.peek),
           palette: false,
           help: false,
           inbox: false,
@@ -2707,9 +2707,7 @@ export const App = Html.component({
               peek:
                 message.onto !== null
                   ? { target: message.onto, stage: "waiting" }
-                  : model.peek.stage === "shown" || model.peek.stage === "closed"
-                    ? { ...model.peek, stage: "leaving" }
-                    : null,
+                  : leavePeek(model.peek),
             })
           : model
       case "UsedPeek":
@@ -2723,12 +2721,14 @@ export const App = Html.component({
       case "ClosedPeek":
         return model.peek === null
           ? model
-          : $.set({ ...model, peek: { ...model.peek, stage: "closed" } })
+          : $.set({ ...model, peek: endPeek(model.peek, "closed") })
       case "GonePeek":
-        return peekEnding(model.peek)
+        // One still open has lost what it was of (a bot deleted): it is over too.
+        return peekOpen(model.peek) || peekEnding(model.peek)
           ? $.set({
               ...model,
-              peek: model.peek.stage === "closed" ? { ...model.peek, stage: "away" } : null,
+              peek:
+                model.peek.stage === "closed" ? { target: model.peek.target, stage: "away" } : null,
             })
           : model
       case "TickedPeekTranscript": {
@@ -5045,7 +5045,11 @@ export const App = Html.component({
         )
           return model
         const page = pageOf(host)
-        const { next, kept } = showTab({ ...model, peek: null }, page, terminalTab(message.address))
+        const { next, kept } = showTab(
+          { ...model, peek: leavePeek(model.peek) },
+          page,
+          terminalTab(message.address),
+        )
         const run = $.set(next).run(savePane(page, kept))
         return model.narrow
           ? run

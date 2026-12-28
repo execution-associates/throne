@@ -118,7 +118,7 @@ export const PeekView = (
     open: shown !== undefined && peekOpen(peek),
     onClose: AppMessage.ClosedPeek(),
     onGone: AppMessage.GonePeek(),
-    passive: !kept,
+    passive: !kept && peek?.held !== true,
     // The keys go where the click that kept it went (FocusLanding for its button's).
     initialFocus: false,
     popupClass: "peek flex flex-col overflow-hidden",

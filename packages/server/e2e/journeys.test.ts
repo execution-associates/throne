@@ -89,7 +89,7 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
   )
   test(
     "pinned bots keep their order, and agents move under bots and agents",
-    () => journey("pins", pins),
+    () => journey("pins", pins, { motion: true }),
     150_000,
   )
   test(

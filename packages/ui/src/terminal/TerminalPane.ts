@@ -583,7 +583,9 @@ export const AttachTerminal = Mount.makeStream(
 )
 
 /** Whether a dialog (the new-agent form, the Inbox, a confirm) is open over the page. */
-const modalOpen = (): boolean => document.querySelector(".modal-popup") !== null
+const modalOpen = (): boolean =>
+  // One on its way out has let the page go already.
+  document.querySelector(".modal-popup:not([data-ending-style])") !== null
 
 /**
  * Whether the keys belong somewhere other than this terminal: a dialog is
