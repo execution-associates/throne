@@ -75,6 +75,9 @@ const streamLimit = 128
 const behindLimit = 8 * 1024 * 1024
 const answerPart = 256 * 1024
 
+/** An answer that nobody will read. One that failed on its way fails here too. */
+const letGo = (response: Response) => void response.body?.cancel().catch(() => undefined)
+
 interface Inviting {
   readonly stop: AbortController
   asked?: { readonly challenge: string; readonly answer: (yes: boolean) => void } | undefined
@@ -364,8 +367,16 @@ export class ManagedSession {
     this.close(closed.gone)
   }
 
+  /**
+   * Work that goes on after the message that began it. What another end said may make any of it
+   * fail, and a failure that nobody hears ends the whole of throne: it ends this channel instead.
+   */
+  private follow(work: Promise<unknown>) {
+    work.catch(() => this.close(closed.refused))
+  }
+
   private control(message: Control) {
-    if (!this.device) return void this.shown(message)
+    if (!this.device) return this.follow(this.shown(message))
     // An assistant asks and lets go: nothing else of what a person's page may say is its to say.
     if (this.device.kind === "assistant" && !["request", "close"].includes(message.t))
       return this.close(closed.refused)
@@ -378,11 +389,11 @@ export class ManagedSession {
       case "times":
         return this.times(message)
       case "times-proof":
-        return void this.longer(message.proof as PasskeyProof)
+        return this.follow(this.longer(message.proof as PasskeyProof))
       case "invite":
         return this.invite()
       case "let-in":
-        return void this.letIn(message.proof as PasskeyProof)
+        return this.follow(this.letIn(message.proof as PasskeyProof))
       case "turn-away":
         return this.inviting?.stop.abort()
       case "request":
@@ -505,14 +516,16 @@ export class ManagedSession {
     )
     if (!paired) return void over({ why: "busy" })
     this.inviting = inviting
-    void paired
-      .then(
-        ({ name }) => over({ name }),
-        (error: unknown) => over({ why: error instanceof Error ? error.message : "" }),
-      )
-      .finally(() => {
-        if (this.inviting === inviting) this.inviting = undefined
-      })
+    this.follow(
+      paired
+        .then(
+          ({ name }) => over({ name }),
+          (error: unknown) => over({ why: error instanceof Error ? error.message : "" }),
+        )
+        .finally(() => {
+          if (this.inviting === inviting) this.inviting = undefined
+        }),
+    )
   }
 
   private async letIn(proof: PasskeyProof) {
@@ -533,13 +546,18 @@ export class ManagedSession {
   private assist(id: number, path: string, asked: Control) {
     const mux = this.mux!
     const stop = new AbortController()
-    const run = async (body: Message | undefined) => {
-      const { status, answer } = await serveAssistant(
+    const serve = async (body: Message | undefined) =>
+      serveAssistant(
         this.device!.level ?? "read",
         `${String(asked.method).toUpperCase()} ${path}`,
         body?.bytes,
         { ...this.deps, device: this.device!.id },
       )
+    const run = async (body: Message | undefined) => {
+      const { status, answer } = await serve(body).catch(() => ({
+        status: 500,
+        answer: { error: "it failed" },
+      }))
       this.live.delete(id)
       if (stop.signal.aborted) return
       mux.control({ t: "answer", id, status, headers: [["content-type", "application/json"]] })
@@ -547,11 +565,13 @@ export class ManagedSession {
       mux.finish(id)
     }
     this.live.set(id, {
-      message: (message) => void (asked.body === true && run(message)),
+      message: (message) => {
+        if (asked.body === true) this.follow(run(message))
+      },
       stop: () => stop.abort(),
     })
     if (asked.body === true) mux.hear(id)
-    else void run(undefined)
+    else this.follow(run(undefined))
   }
 
   private request(id: number, path: string, asked: Control) {
@@ -574,7 +594,7 @@ export class ManagedSession {
     }
     if (!decision.ok) return refuse(decision.why)
     const stop = new AbortController()
-    const run = async (body: Message | undefined) => {
+    const serve = async (body: Message | undefined) => {
       const headers = new Headers()
       const given = (asked.headers ?? {}) as Record<string, unknown>
       for (const name of passed) if (typeof given[name] === "string") headers.set(name, given[name])
@@ -589,25 +609,25 @@ export class ManagedSession {
         () => "undecided" as const,
       )
       if (stop.signal.aborted) return
-      if (why) {
-        this.live.delete(id)
-        return refuse(why)
-      }
+      if (why) return refuse(why)
       await this.answer(id, request, decision, stop.signal)
-        .catch(() => {
-          if (!stop.signal.aborted) mux.finish(id, 1011)
-        })
-        .finally(() => this.live.delete(id))
     }
+    const run = (body: Message | undefined) =>
+      this.follow(
+        serve(body)
+          .catch(() => {
+            if (!stop.signal.aborted) mux.finish(id, 1011)
+          })
+          .finally(() => this.live.delete(id)),
+      )
     this.live.set(id, {
       message: (message) => {
-        if (asked.body !== true) return
-        void run(message)
+        if (asked.body === true) run(message)
       },
       stop: () => stop.abort(),
     })
     if (asked.body === true) mux.hear(id)
-    else void run(undefined)
+    else run(undefined)
   }
 
   private async answer(
@@ -618,10 +638,10 @@ export class ManagedSession {
   ) {
     const mux = this.mux!
     const response = await masked(action, await this.deps.serve(request, url))
-    if (signal.aborted) return void response.body?.cancel()
+    if (signal.aborted) return letGo(response)
     if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
       // A stream is opened, not requested: nobody would read this one to its end.
-      void response.body?.cancel()
+      letGo(response)
       mux.control({ t: "answer", id, status: 400, headers: [] })
       return mux.finish(id)
     }
@@ -676,11 +696,13 @@ export class ManagedSession {
     if (!decision?.ok) return mux.control({ t: "closed", id, code: 1008 })
     const stop = new AbortController()
     this.live.set(id, { message: () => undefined, stop: () => stop.abort() })
-    void this.stream(id, decision.url, stop)
-      .catch(() => {
-        if (!stop.signal.aborted) mux.finish(id, 1011)
-      })
-      .finally(() => this.live.delete(id))
+    this.follow(
+      this.stream(id, decision.url, stop)
+        .catch(() => {
+          if (!stop.signal.aborted) mux.finish(id, 1011)
+        })
+        .finally(() => this.live.delete(id)),
+    )
   }
 
   private async stream(id: number, url: URL, stop: AbortController) {
@@ -692,10 +714,10 @@ export class ManagedSession {
     const response = await this.deps.serve(request, url)
     const kind = response.headers.get("content-type") ?? ""
     if (!response.ok || !response.body || !kind.startsWith("text/event-stream")) {
-      void response.body?.cancel()
+      letGo(response)
       return mux.control({ t: "closed", id, code: 1008 })
     }
-    if (stop.signal.aborted) return void response.body.cancel()
+    if (stop.signal.aborted) return letGo(response)
     mux.control({ t: "began", id })
     const decoder = new TextDecoder()
     const events = maskedEvents()

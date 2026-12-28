@@ -89,6 +89,16 @@ const argumentsOf = (given: unknown): Record<string, unknown> | undefined =>
           ]),
         )
 
+/** A call as it was sent, or undefined for what is none. */
+const callOf = (body: Uint8Array | undefined): AssistantCall | undefined => {
+  try {
+    const said = JSON.parse(new TextDecoder().decode(body)) as Partial<AssistantCall> | null
+    return typeof said?.name === "string" ? (said as AssistantCall) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 const failed = (text: string) => ({ content: [{ type: "text", text }], isError: true })
 
 /** `GET /tools` and `POST /call`: all there is. */
@@ -121,13 +131,9 @@ export const serveAssistant = async (
       },
     }
   if (asked !== "POST /call") return { status: 404, answer: { error: "not found" } }
-  let call: AssistantCall
-  try {
-    call = JSON.parse(new TextDecoder().decode(body)) as AssistantCall
-  } catch {
-    return { status: 400, answer: { error: "not a call" } }
-  }
-  const name = String(call.name)
+  const call = callOf(body)
+  if (!call) return { status: 400, answer: { error: "not a call" } }
+  const { name } = call
   const tool = (await own()).find((one) => one.name === name)
   if (!tool)
     return {
@@ -140,10 +146,11 @@ export const serveAssistant = async (
     }
   const args = argumentsOf(call.arguments)
   if (!args) return { status: 400, answer: { error: "not a call" } }
-  if (name === "inbox_answer")
+  const ask = args.ask_id
+  if (name === "inbox_answer" && typeof ask === "string")
     // A yes that would do something: share a page, say. That is given at the machine.
     for (const act of acts)
-      if (args.choice !== act.no && (await act.holds(String(args.ask_id))))
+      if (args.choice !== act.no && (await act.holds(ask)))
         return { status: 200, answer: failed("This can only be approved at the machine itself.") }
   try {
     const text = await assistant.run(device, () => tool.run(args))

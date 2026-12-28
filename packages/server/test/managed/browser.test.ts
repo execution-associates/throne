@@ -1,7 +1,8 @@
 // A browser that was let in: its key and its person's passkey, both, over one channel at a time.
 import { afterEach, expect, test } from "bun:test"
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
-import { readFileSync, statSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   challengeElsewhere,
@@ -11,6 +12,8 @@ import {
   toBase64url,
   tokenHash,
 } from "@throne/link"
+import { passkeysOf, runLinkCli } from "../../src/managed/cli.ts"
+import { IdentityFile } from "../../src/managed/identity.ts"
 import { provesPasskey } from "../../src/managed/passkey.ts"
 import { pairWith, type PinnedMachine, TestApp } from "./app.ts"
 import { clean, cleanups, type Machine, machineAt, relayFor, until } from "./machine.ts"
@@ -411,6 +414,95 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
   await acts.closed
   expect(await why(TestApp.open(relay.site, actor.as))).toBe("refused: apps-only")
 }, 25_000)
+
+test("nothing that comes over the link ends throne", async () => {
+  const child = Bun.spawn(["bun", join(import.meta.dir, "outlives.ts")], {
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const [out, wrong] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ])
+  expect(wrong).toBe("")
+  expect(await child.exited).toBe(0)
+  const [said, last] = out.trim().split("\n")
+  expect(last).toBe("alive")
+  expect(JSON.parse(said!)).toEqual({
+    "call null": 400,
+    "call 7": 400,
+    'call "call"': 400,
+    "call []": 400,
+    "call [null]": 400,
+    "call {}": 400,
+    'call {"name":null}': 400,
+    'call {"name":{"toString":1}}': 400,
+    "an ask that breaks": 500,
+    "no tools": 500,
+    "tools after all that": 200,
+    "a request after it": 200,
+  })
+}, 25_000)
+
+test("a browser's opening that fails ends its channel, and throne goes on", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const { pinned, browser } = await letIn(machine, relay.site)
+  // Its first opening is spent in the machine's file, which cannot be written just now.
+  const own = IdentityFile.prototype.change
+  IdentityFile.prototype.change = () => {
+    throw new Error("the disk is full")
+  }
+  try {
+    expect(
+      await why(
+        TestApp.open(relay.site, pinned, {
+          prove: () => ({ t: "resume", ticket: pinned.ticket! }),
+        }),
+      ),
+    ).toBe("refused")
+  } finally {
+    IdentityFile.prototype.change = own
+  }
+  const app = await browser.open(pinned)
+  expect((await app.request("GET", "/api/plan/tasks")).status).toBe(200)
+}, 15_000)
+
+test("only a site that has no passkeys elsewhere is joined without them", async () => {
+  let answer: () => Response = () => new Response("", { status: 404 })
+  const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => answer() })
+  const at = `http://127.0.0.1:${site.port}`
+  const dir = mkdtempSync(join(tmpdir(), "throne-join-"))
+  const { error } = console
+  const told: string[] = []
+  console.error = (line: string) => void told.push(line)
+  try {
+    expect(await passkeysOf(at)).toBeUndefined()
+    answer = () => Response.json({})
+    expect(await passkeysOf(at)).toBeUndefined()
+    answer = () => Response.json({ passkeys: "https://auth.example.com" })
+    expect(await passkeysOf(at)).toBe("https://auth.example.com")
+    for (const [bad, words] of [
+      [() => new Response("", { status: 503 }), "it answered 503"],
+      [() => new Response("", { status: 403 }), "it answered 403"],
+      [() => new Response("<html>"), "can't be read"],
+      [() => Response.json(null), "can't be read"],
+      [() => Response.json({ passkeys: "nowhere" }), "no address"],
+      [() => Response.redirect("https://example.com/", 302), "Nothing was changed"],
+    ] as const) {
+      answer = bad
+      told.length = 0
+      expect(await runLinkCli(["join", at], dir)).toBe(1)
+      expect(told.join()).toContain(words)
+      expect(told.join()).toContain("Nothing was changed.")
+    }
+    expect(readdirSync(dir)).toEqual([])
+  } finally {
+    console.error = error
+    site.stop(true)
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 test("an assistant that was disconnected at the site leaves the machine by itself, and nothing else can", async () => {
   let gone: string[] = []

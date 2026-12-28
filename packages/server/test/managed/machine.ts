@@ -45,6 +45,7 @@ export function machineAt(relay: TestRelay, name = "home") {
   const peers: Array<{ peer: Peer; said: string[]; closed: boolean }> = []
   const called: Array<{ name: string; args: Record<string, unknown> }> = []
   const askedBy: string[] = []
+  let failing = false
   const tools: Tool[] = ["list_agents", "create_agent", "read_secret", "inbox_answer"].map(
     (name) => ({
       name,
@@ -60,13 +61,25 @@ export function machineAt(relay: TestRelay, name = "home") {
     version: "0.0.0-test",
     registered: () => [],
     assistant: {
-      tools: async () => tools,
+      tools: async () => {
+        if (failing) throw new Error("no tools just now")
+        return tools
+      },
       run: (assistant, work) => {
         askedBy.push(assistant)
         return work()
       },
     },
-    acts: [{ refusal: "trust", no: "deny", holds: async (ask) => ask.startsWith("shares-") }],
+    acts: [
+      {
+        refusal: "trust",
+        no: "deny",
+        holds: async (ask) => {
+          if (ask === "breaks") throw new Error("cannot be looked up")
+          return ask.startsWith("shares-")
+        },
+      },
+    ],
     now: () => Date.now() + clock,
     actions: () => [
       action({
@@ -163,6 +176,8 @@ export function machineAt(relay: TestRelay, name = "home") {
       link = new ManagedLink(dir, deps)
     },
     called,
+    /** From now on its list of tools cannot be made. */
+    fail: (now: boolean) => void (failing = now),
     /** Which assistant asked for each of those, by its device. */
     askedBy,
     /** Where its site's people have their passkeys. */

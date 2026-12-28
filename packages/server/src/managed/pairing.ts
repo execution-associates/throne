@@ -170,12 +170,17 @@ export const pair = (
           appKey: secure.remote,
           binding: secure.binding,
         })
-        void screen.ask({ appKey, appName: paired.name, kind, words }).then((yes) => {
-          if (settled) return
-          if (!yes) return refuse("Nothing was changed.")
-          here = true
-          settle()
-        }, finish)
+        screen
+          .ask({ appKey, appName: paired.name, kind, words })
+          .then((yes) => {
+            if (settled) return
+            if (!yes) return refuse("Nothing was changed.")
+            here = true
+            settle()
+          })
+          .catch((error: unknown) =>
+            finish(error instanceof Error ? error : new PairingError("It could not be asked.")),
+          )
         return
       }
       const said = fromJson<PairingSaid>(at.secure.open(payload))
@@ -191,21 +196,23 @@ export const pair = (
         const asked = challenge
         // Once: a second answer finds no challenge.
         challenge = undefined
-        void provesPasskey(said.proof, {
+        provesPasskey(said.proof, {
           challenge: asked,
           passkey,
           site: identity.site,
           passkeys: identity.passkeys,
-        }).then((yes) => {
-          if (settled) return
-          if (!yes)
-            return refuse(
-              "The browser's passkey did not check out. Nothing was changed.",
-              "passkey",
-            )
-          paired = { ...paired!, passkey }
-          settle()
         })
+          .then((yes) => {
+            if (settled) return
+            if (!yes)
+              return refuse(
+                "The browser's passkey did not check out. Nothing was changed.",
+                "passkey",
+              )
+            paired = { ...paired!, passkey }
+            settle()
+          })
+          .catch(finish)
         return
       }
       if (said.t === "kept" && agreed) {

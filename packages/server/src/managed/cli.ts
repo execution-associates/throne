@@ -18,7 +18,7 @@ import {
 import type { LinkStatus } from "./link.ts"
 import { admit, pair, PairingError, plainName } from "./pairing.ts"
 
-/** What is not so yet, said every time somebody relies on it (U in the security spec). */
+/** What is not so yet, said every time somebody relies on it. */
 const warning = `Agents on this machine run as the same user as throne. So any agent here, and any
 program one of them runs, can read this machine's link key, let another app in, and read what
 throne keeps. The link protects this machine from everybody outside it, the site and the relay
@@ -101,12 +101,19 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
     console.error(`throne: this machine is on ${kept.site}. Run throne leave first.`)
     return 1
   }
+  let passkeys: string | undefined
+  if (!kept)
+    try {
+      passkeys = await passkeysOf(site)
+    } catch (error) {
+      // Going on would keep this machine from ever knowing its people's passkeys.
+      console.error(
+        `throne: ${site} did not say where its people's passkeys are: ${error instanceof Error ? error.message : error}. Nothing was changed. Check the address, or try again in a moment.`,
+      )
+      return 1
+    }
   const identity =
-    kept ??
-    withPasskeysOf(
-      newIdentity(site, plainName(hostname().split(".")[0])),
-      await passkeysOf(site).catch(() => undefined),
-    )
+    kept ?? withPasskeysOf(newIdentity(site, plainName(hostname().split(".")[0])), passkeys)
   const keys = keysOf(identity)
   const person = answers()
   try {
@@ -173,17 +180,23 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
 
 /**
  * Where the site's people have their passkeys, when that is an address of its own: asked once, as
- * the machine joins, shown to the person and then kept.
+ * the machine joins, shown to the person and then kept. Undefined for a site that has them itself,
+ * which a 404 says too; whatever else it answers says nothing, and is an error.
  */
 export async function passkeysOf(site: string): Promise<string | undefined> {
   const answer = await fetch(`${site}/.well-known/throne`, {
     signal: AbortSignal.timeout(10_000),
     redirect: "error",
   })
-  if (!answer.ok) return undefined
-  const { passkeys } = (await answer.json()) as { passkeys?: unknown }
+  if (answer.status === 404) return undefined
+  if (!answer.ok) throw new Error(`it answered ${answer.status}`)
+  const said = (await answer.json().catch(() => null)) as { passkeys?: unknown } | null
+  if (typeof said !== "object" || said === null) throw new Error("its answer can't be read")
+  const { passkeys } = said
+  if (passkeys === undefined) return undefined
   const origin = typeof passkeys === "string" ? siteOf(passkeys) : undefined
-  return origin === passkeys && origin !== site ? origin : undefined
+  if (!origin || origin !== passkeys) throw new Error("what it named is no address of a site")
+  return origin === site ? undefined : origin
 }
 const withPasskeysOf = (identity: Identity, passkeys: string | undefined): Identity =>
   passkeys ? { ...identity, passkeys } : identity
