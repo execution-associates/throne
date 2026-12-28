@@ -35,6 +35,9 @@ newest() {
   [ -n "$tag" ] || die "could not find the newest release"
 }
 
+# A whole version's tag, like v13.5.0, and nothing else: v2-foo is a branch.
+is_release() { printf '%s\n' "$1" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; }
+
 program() {
   dir="${THRONE_INSTALL_DIR:-$HOME/.local/share/throne}"
   bin="${THRONE_BIN_DIR:-$HOME/.local/bin}"
@@ -179,7 +182,8 @@ service() {
 
   ref="${THRONE_REF:-}"
   [ -n "$ref" ] || { newest && ref="$tag"; }
-  case "$ref" in v[0-9]*) built="" ;; *) built=yes ;; esac
+  # A release was built already; a branch, whatever its name begins with, is built here.
+  if is_release "$ref"; then built=""; else built=yes; fi
   say "fetching ${ref}"
   as_user git init -q "$source"
   as_user git -C "$source" fetch -q --depth 1 "${THRONE_REPO_URL:-https://github.com/${REPO}}" "$ref"

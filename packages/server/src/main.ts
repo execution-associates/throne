@@ -189,7 +189,7 @@ import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { readKeptSecrets, resolveRef } from "./secrets.ts"
 import { setupActions } from "./api-setup.ts"
-import { MachineSetup } from "./setup/machine.ts"
+import { MachineSetup, usedBefore } from "./setup/machine.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
 import { databaseUrl, stateDir } from "./store.ts"
 import {
@@ -2031,10 +2031,12 @@ const machineSetup = new MachineSetup({
   defaults: new AgentDefaultsStore(store),
   call,
   runProgram,
-  used: async () =>
-    bots.names().length > 0 ||
-    fleet.snapshot().terminals.some((one) => one.labels["throne.kind"] === "agent") ||
-    (await parkedAgents.list()).length > 0,
+  used: async () => {
+    // A page may be opened in the first seconds, before herdr-core has said what runs here.
+    for (const until = Date.now() + 5000; !fleet.snapshot().connected && Date.now() < until;)
+      await Bun.sleep(100)
+    return bots.names().length > 0 || usedBefore(store, fleet.snapshot())
+  },
   gateway: () => sessionGateway(gatewayUrl(), llmService.current()) ?? gatewayUrl(),
   ownPorts: () => [server.port ?? 0, Number(process.env.THRONE_LLM_PORT ?? defaultLlmPort)],
   createAgent: async (args) => {

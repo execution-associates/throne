@@ -7,7 +7,8 @@ import { join } from "node:path"
 import { type ThroneAction, runAction } from "../src/actions.ts"
 import { setupActions } from "../src/api-setup.ts"
 import { assistantTools } from "../src/managed/assistant.ts"
-import type { MachineSetup } from "../src/setup/machine.ts"
+import { MachineSetup, usedBefore } from "../src/setup/machine.ts"
+import { memoryStore } from "../src/store.ts"
 import { leaveClaudeLogin } from "../src/claude-login.ts"
 import { claudeLogin } from "../src/claude-sessions.ts"
 import { ompModelOf, OmpConfigError, withProviders } from "../src/setup/omp-config.ts"
@@ -52,7 +53,7 @@ test("an address is the internet's, this machine's own network, or none a provid
     "10.1.2.3",
     "172.16.0.9",
     "192.168.1.4",
-    "100.86.22.100",
+    "100.64.0.10",
     "fd00::1",
   ])
     expect(reachOf(one)).toBe("local")
@@ -68,6 +69,53 @@ test("an address is the internet's, this machine's own network, or none a provid
     "host",
   ])
     expect(reachOf(one)).toBe("never")
+})
+
+test("a throne that was used for anything, or may have been, is not sent to the setup", async () => {
+  const fleet = (connected: boolean, ...labels: Array<Record<string, string>>) =>
+    ({ connected, terminals: labels.map((one) => ({ labels: one })) }) as never
+  const db = await memoryStore()
+  try {
+    const needed = async (seen: never) => {
+      const setup = new MachineSetup({ db, used: () => usedBefore(db, seen) } as never)
+      return (await setup.brief()).needed
+    }
+    const nothing = fleet(true)
+    expect(await needed(nothing)).toBe(true)
+    // Before herdr-core has said what runs here, nobody knows.
+    expect(await needed(fleet(false))).toBe(false)
+    // The setup's own step is no use of it; a plain terminal is.
+    expect(await needed(fleet(true, { "throne.setup": "install:claude" }))).toBe(true)
+    expect(await needed(fleet(true, {}))).toBe(false)
+    for (const [table, row] of [
+      [
+        "jobs",
+        "INSERT INTO jobs (id, name, description, enabled, revision, spec, owner_kind, owner, created_at, updated_at) VALUES ('j', 'j', '', true, 1, '{}', 'person', '', 0, 0)",
+      ],
+      [
+        "docs",
+        "INSERT INTO docs (id,kind,title,created_by,agent,created_at,updated_at,checkpoint,checkpoint_revision,text,excerpt,last_by) VALUES ('d','doc','d','','',0,0,'',1,'','','')",
+      ],
+      ["plan_tasks", "INSERT INTO plan_tasks (id, data, series) VALUES ('t', '{}', 't')"],
+    ] as const) {
+      await db.run(row)
+      expect(await needed(nothing)).toBe(false)
+      await db.run(`DELETE FROM ${table}`)
+      expect(await needed(nothing)).toBe(true)
+    }
+  } finally {
+    await db.close()
+  }
+})
+
+test("install.sh takes a whole version for a release, and any other name for a branch", async () => {
+  const script = await Bun.file(join(import.meta.dir, "../../../install.sh")).text()
+  const line = /^is_release\(\) .*$/m.exec(script)![0]
+  const release = (ref: string) =>
+    Bun.spawnSync(["sh", "-c", `${line}\nis_release "$1"`, "sh", ref]).exitCode === 0
+  for (const one of ["v13.5.0", "v2.0.10"]) expect(release(one)).toBe(true)
+  for (const one of ["v2-foo", "v2", "v13.5", "v13.5.0-foo", "xv13.5.0", "main", "v1x5x0"])
+    expect(release(one)).toBe(false)
 })
 
 test("a name that leads inside is asked about, and one name leading both ways is inside", async () => {

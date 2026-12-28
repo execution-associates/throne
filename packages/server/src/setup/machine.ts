@@ -4,7 +4,7 @@
 // only which providers were connected here, a key checked and not yet used, and how far the
 // person went. So closing the app halfway loses nothing.
 import type { Db } from "@throne/chat-server/pg"
-import type { Provider, ProviderModel } from "@throne/protocol"
+import type { Fleet, Provider, ProviderModel } from "@throne/protocol"
 import type { AgentDefaults, AgentDefaultsStore } from "../agent-defaults.ts"
 import type { AgentSecrets } from "../agent-secrets.ts"
 import { ActionError } from "../actions.ts"
@@ -119,7 +119,7 @@ export interface MachineSetupDeps {
   readonly defaults: AgentDefaultsStore
   readonly call: <T>(method: string, params: Record<string, unknown>) => Promise<T>
   readonly runProgram: (params: Record<string, unknown>) => Promise<{ address?: string }>
-  /** Whether agents or bots were ever here: then nobody is sent to these screens. */
+  /** Whether this throne has been used, or may have been: then nobody is sent to these screens. */
   readonly used: () => Promise<boolean>
   /** Throne's model gateway as a program here reaches it now, for omp: `http://127.0.0.1:<port>/llm`. */
   readonly gateway: () => string
@@ -130,6 +130,18 @@ export interface MachineSetupDeps {
   /** After omp or its models changed. */
   readonly forgetOmpModels: () => void
   readonly check?: Pick<CheckOptions, "resolve" | "timeoutMs">
+}
+
+/**
+ * Whether this throne has been used, for anything at all: then nobody is sent to these screens. So
+ * too while herdr-core has not said what runs here, since that is not known to be nothing.
+ */
+export const usedBefore = async (db: Db, { connected, terminals }: Fleet): Promise<boolean> => {
+  if (!connected || terminals.some((one) => one.labels[stepLabel] === undefined)) return true
+  // Each is empty on a new machine.
+  const kept = ["parked", "jobs", "docs", "plan_projects", "plan_tasks", "library_pages"]
+  const some = kept.map((one) => `EXISTS (SELECT 1 FROM ${one})`).join(" OR ")
+  return (await db.get(`SELECT 1 WHERE ${some}`)) !== undefined
 }
 
 const kvKey = "machine_setup"
