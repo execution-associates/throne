@@ -30,7 +30,7 @@ import {
 } from "@throne/link"
 import { IdentityFile, keysOf, newIdentity, siteOf } from "../../src/managed/identity.ts"
 import { pairWith, type PinnedMachine, TestApp } from "./app.ts"
-import { markFor } from "../../src/managed/mark.ts"
+import { markFor, ownId } from "../../src/managed/mark.ts"
 import { clean, cleanups, machineAt, relayFor, until } from "./machine.ts"
 import { TestRelay } from "./relay.ts"
 
@@ -667,4 +667,7 @@ test("a site knows a machine that left it and joined anew by its mark, and learn
   expect(markFor("https://a.example", "one")).not.toBe(markFor("https://b.example", "one"))
   expect(markFor("https://a.example", "one")).not.toBe(markFor("https://a.example", "two"))
   expect(markFor("https://a.example", "")).toBeUndefined()
+  // an image's placeholder is shared by every machine made from it
+  expect(ownId("0123456789abcdef0123456789abcdef\n")).toBe("0123456789abcdef0123456789abcdef")
+  for (const none of ["uninitialized\n", "", "0".repeat(32)]) expect(ownId(none)).toBeUndefined()
 })

@@ -4,10 +4,14 @@
 import { readFileSync } from "node:fs"
 import { tokenHash } from "@throne/link"
 
+/** A Linux machine's number, or undefined for what an image holds before it has one ("uninitialized"). */
+export const ownId = (text: string): string | undefined =>
+  /^(?!0+$)[0-9a-f]{32}$/.exec(text.trim())?.[0]
+
 /** The system's own number for this machine, or undefined where it has none that can be read. */
 const systemId = (): string | undefined => {
   try {
-    if (process.platform === "linux") return readFileSync("/etc/machine-id", "utf8").trim()
+    if (process.platform === "linux") return ownId(readFileSync("/etc/machine-id", "utf8"))
     if (process.platform !== "darwin") return undefined
     const said = Bun.spawnSync(["/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice"])
     return /"IOPlatformUUID" = "([^"]+)"/.exec(said.stdout.toString())?.[1]
