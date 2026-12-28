@@ -6750,6 +6750,8 @@ export const App = Html.component({
                     picksShown(place) && PicksBar(h, model),
                     model.notice !== null &&
                       h.div
+                        // Another notice is another element, so it comes in too.
+                        .key(`notice-${model.notice.text}`)
                         .class(
                           "notice pointer-events-auto flex min-w-0 max-w-dialog items-center gap-4 rounded-surface border bg-surface-deep py-1 pl-3 pr-2 text-13 shadow-float",
                           model.notice.error

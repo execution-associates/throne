@@ -3,6 +3,8 @@
 // travels from one control to the next, a pick's pill slides to it, and big surfaces come and go as grain.
 // Started once with the page (main.ts); the looks are in spindrift.css.
 
+import { followArrivals } from "./arrivals.ts"
+
 // --- Bloom: where the pointer is over a button ----------------------------
 
 const bloom = (event: PointerEvent) => {
@@ -262,4 +264,5 @@ export const atmosphere = () => {
   document.addEventListener("pointerdown", bloom, { passive: true, capture: true })
   followFocus()
   followPicks()
+  followArrivals()
 }

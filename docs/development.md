@@ -2546,7 +2546,9 @@ The look is Spindrift's (`execution-associates/spindrift`), in the theme's own
 colours and at throne's density: `packages/ui/src/spindrift/` holds what came from
 it, each file naming the source and commit, with `spindrift.css` for its buttons,
 picks, wells and motion and `surfaces.css` for throne's surfaces. Views draw
-through `src/ui/` and never name an effect. The backdrop `field`, every theme's
+through `src/ui/` and never name an effect. What arrives comes in as grain: `arrivals.ts` marks what
+takes the place of a `Loading` or a `Skeleton`, a new row or card, and a picture as it loads, so a view that
+waits with those has it with nothing to add. Menus, pickers and tooltips do not. The backdrop `field`, every theme's
 default, is one canvas under the window (`Field.ts`): Spindrift's Drift, in
 the colours `fieldColours` (`themes.ts`) makes from the theme's roles. Settings ›
 Appearance › React to the cursor bends it around the pointer; it is off by default. It moves 12 times a second, or holds one still picture on a phone,

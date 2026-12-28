@@ -5,6 +5,7 @@ import { ago } from "../domain/time.ts"
 import { Icon } from "../icons.ts"
 import { AppRoute, docsRoute, href } from "../routes.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
+import { Loading } from "../ui/Loading.ts"
 import { FocusAndSelect, HeaderBar } from "../ui/HeaderBar.ts"
 import { Prose } from "../ui/Prose.ts"
 import { fieldClass } from "../ui/Field.ts"
@@ -443,7 +444,11 @@ export const DocPage = Html.component({
     if (doc === null) {
       return h.div
         .class("view ground flex min-h-full flex-col p-6")
-        .children(h.p.class("text-13 text-muted").children(model.error ?? "Loading…"))
+        .children(
+          model.error === null
+            ? Loading(h, "Loading…")
+            : h.p.class("text-13 text-muted").children(model.error),
+        )
     }
     const level = model.liveLevel ?? doc.level
     const mayEdit = rank(level) >= rank("edit")
@@ -472,7 +477,7 @@ export const DocPage = Html.component({
                   ),
               ),
             model.history === null
-              ? h.p.class("p-3 text-12 text-muted").children("Loading…")
+              ? Loading(h, "Loading…", { hook: "p-3" })
               : h.ul.class("flex flex-col").children(
                   model.history.map((item) =>
                     h.li
@@ -749,7 +754,7 @@ export const DocPage = Html.component({
             .class("doc-paper")
             .children(
               model.pastText === null
-                ? h.p.class("text-14 text-muted").children("Loading…")
+                ? Loading(h, "Loading…")
                 : [
                     ...(!/^#\s+/.test(model.pastText) ? paperTitle(false) : []),
                     preview(model.pastText),
