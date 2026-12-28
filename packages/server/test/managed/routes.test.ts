@@ -1,6 +1,8 @@
 // Every route, and whether the link carries it. The journey asks the running throne for all of
 // its actions and has each of them decided on; here is what the decisions rest on.
 import { expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { personActions } from "@throne/chat-server"
 import { action, notActions } from "../../src/actions.ts"
 import { botAccess } from "../../src/bot-tools.ts"
@@ -9,6 +11,7 @@ import {
   linkAccess,
   linkRoutes,
   linkSocket,
+  linkSockets,
   refusedRoutes,
   undecided,
 } from "../../src/managed/routes.ts"
@@ -38,7 +41,10 @@ const why = (method: string, path: string) => {
 
 test("only what is listed as open goes through, however its address is spelled", () => {
   expect(why("GET", "/api/plan/tasks?a=1")).toBe("/api/plan/tasks?a=1")
-  expect(why("HEAD", "/api/plan/tasks")).toBe("/api/plan/tasks")
+  // A HEAD is its own question, which the page asks of a page alone.
+  expect(why("HEAD", "/api/plan/tasks")).toBe("unknown")
+  expect(why("HEAD", "/api/file/raw?path=/x")).toBe("unknown")
+  expect(why("HEAD", "/api/pages/t1/p1")).toBe("/api/pages/t1/p1")
   expect(why("PATCH", "/api/plan/tasks/a%2Fb")).toBe("/api/plan/tasks/a%2Fb")
   expect(why("POST", "/api/plan/tasks")).toBe("unknown")
   // One nobody decided on is refused, and so is every spelling of one that was refused.
@@ -116,14 +122,63 @@ test("every action the bots' table knows is decided on here", () => {
   expect(undecided(Object.keys(botAccess))).toEqual([])
 })
 
-test("the three sockets, and nothing like them", () => {
-  const at = (path: string) => linkSocket(new URL(path, "https://throne"))
-  expect(["/ws/term?t=t1", "/ws/mods?t=t1", "/ws/docs/doc_1"].map(at)).toEqual([true, true, true])
-  expect(["/ws", "/ws/", "/ws/term/x", "/ws/docs/a/b", "/ws/other"].map(at)).toEqual([
-    false,
-    false,
-    false,
-    false,
-    false,
+test("sockets have a list of their own: each one throne serves is on it, and nothing like them", () => {
+  // The addresses throne opens a socket at, from the two places that do.
+  const served = new Set(
+    ["main.ts", "listener-entry.ts"].flatMap((file) => {
+      const source = readFileSync(join(import.meta.dir, "../../src", file), "utf8")
+      return [...source.matchAll(/(?:"|\/\^)((?:\\?\/)ws(?:\\?\/)[^"$]*?)(?:"|\$|\/\()/g)].map(
+        ([, at]) =>
+          at!
+            .replaceAll("\\", "")
+            .replace(/\(\[\^\/\]\+\)|\/$/, (end) => (end === "/" ? "" : ":doc")),
+      )
+    }),
+  )
+  expect([...served].map((at) => at.replace(/^\/ws\/docs$/, "/ws/docs/:doc")).sort()).toEqual(
+    expect.arrayContaining(Object.keys(linkSockets).sort()),
+  )
+  for (const at of served)
+    expect(Object.keys(linkSockets).some((one) => one === at || one.startsWith(`${at}/`))).toBe(
+      true,
+    )
+  const open = (path: string) => linkSocket(new URL(path, "https://throne"))
+  expect(["/ws/term?t=t1", "/ws/mods?t=t1", "/ws/docs/doc_1"].map(open)).toEqual([true, true, true])
+  expect(
+    ["/ws", "/ws/", "/ws/term/x", "/ws/termx", "/ws/docs", "/ws/docs/a/b", "/ws/other"].map(open),
+  ).toEqual(Array(7).fill(false))
+})
+
+test("the checked-in decisions name every route by method, and none that throne answers is left to chance", () => {
+  const lines = readFileSync(join(import.meta.dir, "policy.txt"), "utf8")
+    .trim()
+    .split("\n")
+  expect(new Set(lines.map((line) => line.split(" ").slice(0, 2).join(" "))).size).toBe(
+    lines.length,
+  )
+  for (const line of lines)
+    expect(line).toMatch(/^\/\S* (?:GET|HEAD|POST|PUT|PATCH|DELETE) (?:open|refused: [a-z]+)$/)
+  // Nobody has yet to decide on an action, and nothing outside /api is ever open.
+  expect(lines.filter((line) => line.endsWith("undecided"))).toEqual([])
+  expect(lines.filter((line) => line.endsWith("open") && !line.startsWith("/api/"))).toEqual([])
+})
+
+test("each place that files an ask of throne's own is decided on: whether its yes does something", () => {
+  const root = join(import.meta.dir, "../../src")
+  const found = [...new Bun.Glob("**/*.ts").scanSync(root)]
+    .flatMap((file) => {
+      const calls = readFileSync(join(root, file), "utf8").match(/(?:[aA]sks|agentAsks)\.create\(/g)
+      return calls ? [`${file} ${calls.length}`] : []
+    })
+    .sort()
+  expect(found).toEqual([
+    // An agent's: the answer is typed to it.
+    "agent-asks-http.ts 2",
+    // Alerts, which only say something.
+    "main.ts 3",
+    // An agent's own permission prompt, which the link may answer (answer_permission).
+    "permission-asks.ts 1",
+    // A yes shares: refused over the link (main.ts, `acts`).
+    "shares.ts 1",
   ])
 })

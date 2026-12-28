@@ -75,7 +75,8 @@ const PageFrame = Mount.makeStream(
         const missing = document.createElement("p")
         missing.className = "page-missing p-4 text-13 text-muted"
         missing.hidden = true
-        node.append(frame, missing)
+        // The app's page holds no document but its own, so not an empty frame either.
+        node.append(...(linked() ? [missing] : [frame, missing]))
         let url = "",
           activeSecret = ""
         let attach: (secret: string) => void
@@ -86,7 +87,7 @@ const PageFrame = Mount.makeStream(
           if (!answer.ok) throw new Error("the page was not served")
           // The app's own page runs no script but its own, so not a frame's either.
           const page = linked() ? undefined : await whole(await answer.text(), src)
-          if (shown !== src || !frame.isConnected) return
+          if (shown !== src || !missing.isConnected) return
           still?.remove()
           still = undefined
           frame.hidden = page === undefined
@@ -115,11 +116,11 @@ const PageFrame = Mount.makeStream(
         // The version on show; null until the frame has loaded once.
         let shown: string | null = null
         const check = () => {
-          if (!url || frame.closest(".pane-page.hidden")) return
+          if (!url || missing.closest(".pane-page.hidden")) return
           const mount = attach
           void fetch(url, { method: "HEAD", cache: "no-store" })
             .then((answer) => {
-              if (mount !== attach || !frame.isConnected) return
+              if (mount !== attach || !missing.isConnected) return
               if (!answer.ok) {
                 frame.hidden = true
                 missing.hidden = false

@@ -12,6 +12,7 @@ import {
   sessionPattern,
   sessionPrologue,
 } from "../src/index.ts"
+import { vectors as production } from "./production.json"
 import { vectors } from "./vectors.json"
 
 const bytes = (hex: string) => Uint8Array.from(Buffer.from(hex, "hex"))
@@ -57,6 +58,53 @@ for (const one of vectors) {
     })
     expect(done).toBeDefined()
     if (one.handshake_hash) expect(hex(a.handshakeHash)).toBe(one.handshake_hash)
+  })
+}
+
+// The two as throne uses them, whole. The app's end is held to the same bytes
+// (desktop/src-tauri/src/link/noise.rs).
+for (const one of production) {
+  test(`as used: ${one.protocol}`, () => {
+    const pairing = one.psk !== null
+    expect(one.protocol).toBe(
+      `Noise_${pairing ? pairingPattern : sessionPattern}_25519_ChaChaPoly_BLAKE2s`,
+    )
+    const prologue = pairing ? pairingPrologue : sessionPrologue("m_AAAAAAAAAAAAAAAA")
+    expect(hex(prologue)).toBe(one.prologue)
+    expect(hex(pair(one.app).public)).toBe(one.appPublic)
+    expect(hex(pair(one.machine).public)).toBe(one.machinePublic)
+    const common = { prologue, ...(one.psk ? { preSharedKeys: [bytes(one.psk)] } : {}) }
+    const from = new Initiator(pairing ? pairingPattern : sessionPattern, {
+      ...common,
+      staticKeypair: pair(one.app),
+      pregeneratedEphemeralKeypair: pair(one.appEphemeral),
+      ...(pairing ? {} : { remoteStaticPublicKey: bytes(one.machinePublic) }),
+    })
+    const to = new Responder(pairing ? pairingPattern : sessionPattern, {
+      ...common,
+      staticKeypair: pair(one.machine),
+      pregeneratedEphemeralKeypair: pair(one.machineEphemeral),
+    })
+    const [hello, reply, last, ...transport] = one.messages
+    expect(hex(from.hello())).toBe(hello!.sent)
+    expect(hex(to.reply(bytes(hello!.sent), bytes(reply!.payload)))).toBe(reply!.sent)
+    expect(hex(from.read(bytes(reply!.sent)).message)).toBe(reply!.payload)
+    const ours = from.finish(bytes(last!.payload))
+    expect(hex(ours.last)).toBe(last!.sent)
+    const theirs = to.finish(bytes(last!.sent))
+    expect(hex(theirs.message)).toBe(last!.payload)
+    expect(hex(theirs.secure.remote)).toBe(one.appPublic)
+    expect([hex(ours.secure.binding), hex(theirs.secure.binding)]).toEqual([
+      one.binding,
+      one.binding,
+    ])
+    expect(transport).toHaveLength(5)
+    for (const { from: who, payload, sent } of transport) {
+      const [sender, receiver] =
+        who === "app" ? [ours.secure, theirs.secure] : [theirs.secure, ours.secure]
+      expect(hex(sender.seal(bytes(payload)))).toBe(sent)
+      expect(hex(receiver.open(bytes(sent)))).toBe(payload)
+    }
   })
 }
 

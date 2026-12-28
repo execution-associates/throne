@@ -4,12 +4,11 @@
   "description": "The bundled page for machines behind a site: pair with one, open it. No other page and no other window.",
   "windows": ["linked"],
   "permissions": [
-    "core:default",
-    "allow-desktop-info",
     "allow-notify",
     "allow-notify-permission",
     "allow-open-notification-settings",
-    "notification:default",
+    "notification:allow-is-permission-granted",
+    "notification:allow-request-permission",
     "allow-link-state",
     "allow-link-sign-in",
     "allow-link-signed-in",
@@ -21,7 +20,6 @@
     "allow-link-forget",
     "allow-link-open",
     "allow-link-send",
-    "allow-link-shut",
-    "core:webview:allow-set-webview-zoom"
+    "allow-link-shut"
   ]
 }

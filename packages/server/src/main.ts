@@ -1,5 +1,5 @@
 import { adoptFolders } from "./former-name.ts"
-import type { BotPlace } from "@throne/chat-server"
+import { type BotPlace, personActions } from "@throne/chat-server"
 import { libraryActions } from "./library.ts"
 import { Context, Layer } from "effect"
 import { AsyncLocalStorage } from "node:async_hooks"
@@ -2808,6 +2808,11 @@ const managedLink = runsLoops
         ),
       connect: (url, peer) => connectApp(url, "owner", peer),
       actions: () => actions,
+      acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
+      registered: () => [
+        ...handlers.access.registered,
+        ...personActions.map(({ method, path }) => ({ method, path: `/api/chat/${path}` })),
+      ],
       version: throneVersion,
     })
   : undefined

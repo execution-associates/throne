@@ -24,9 +24,11 @@ import {
   windowBytes,
 } from "@throne/link"
 import type { ThroneAction } from "../actions.ts"
+import type { Registered } from "../http.ts"
 import type { Connection, Peer } from "../app-bridge.ts"
+import { type AskAct, refusedAnswer } from "./asks.ts"
 import type { Device, Identity } from "./identity.ts"
-import { decide, linkSocket } from "./routes.ts"
+import { decide, linkSocket, type Refusal } from "./routes.ts"
 
 export interface ManagedDeps {
   /** Throne's routes for somebody who is not at this machine: the Access listener's own. */
@@ -34,6 +36,10 @@ export interface ManagedDeps {
   /** Opens one of the UI's sockets, or undefined for an address that is none. */
   readonly connect: (url: URL, peer: Peer) => Connection | undefined
   readonly actions: () => ReadonlyArray<ThroneAction>
+  /** Throne's own asks whose yes does something the link refuses. */
+  readonly acts: ReadonlyArray<AskAct>
+  /** Every route `serve` has. */
+  readonly registered: () => ReadonlyArray<Registered>
   readonly version: string
   readonly now?: () => number
 }
@@ -218,22 +224,23 @@ export class ManagedSession {
     const mux = this.mux!
     const method = String(asked.method).toUpperCase()
     const decision = decide(method, path, this.deps.actions())
-    if (!decision.ok) {
+    const refuse = (why: Refusal | "unknown") => {
       const error =
-        decision.why === "unknown"
+        why === "unknown"
           ? "not found"
           : "This can only be done at the machine itself, not over the link."
       mux.control({
         t: "answer",
         id,
-        status: decision.why === "unknown" ? 404 : 403,
+        status: why === "unknown" ? 404 : 403,
         headers: [["content-type", "application/json"]],
       })
-      mux.send(id, JSON.stringify({ error, reason: `link-${decision.why}` }))
+      mux.send(id, JSON.stringify({ error, reason: `link-${why}` }))
       return mux.finish(id)
     }
+    if (!decision.ok) return refuse(decision.why)
     const stop = new AbortController()
-    const run = (body: Message | undefined) => {
+    const run = async (body: Message | undefined) => {
       const headers = new Headers()
       const given = (asked.headers ?? {}) as Record<string, unknown>
       for (const name of passed) if (typeof given[name] === "string") headers.set(name, given[name])
@@ -243,7 +250,16 @@ export class ManagedSession {
         signal: stop.signal,
         ...(body ? { body: body.bytes } : {}),
       })
-      void this.answer(id, request, decision.url, stop.signal)
+      const why = await refusedAnswer(method, decision.url, body?.bytes, this.deps.acts).catch(
+        // One that cannot be looked up is not let through.
+        () => "undecided" as const,
+      )
+      if (stop.signal.aborted) return
+      if (why) {
+        this.live.delete(id)
+        return refuse(why)
+      }
+      await this.answer(id, request, decision.url, stop.signal)
         .catch(() => {
           if (!stop.signal.aborted) mux.finish(id, 1011)
         })
@@ -252,12 +268,12 @@ export class ManagedSession {
     this.live.set(id, {
       message: (message) => {
         if (asked.body !== true) return
-        run(message)
+        void run(message)
       },
       stop: () => stop.abort(),
     })
     if (asked.body === true) mux.hear(id)
-    else run(undefined)
+    else void run(undefined)
   }
 
   private async answer(id: number, request: Request, url: URL, signal: AbortSignal) {

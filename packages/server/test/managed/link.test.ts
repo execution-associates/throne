@@ -2,7 +2,15 @@
 // and its pages can do to a machine, which is to be nothing. The journey (packages/server/e2e)
 // has the whole of throne behind it.
 import { afterEach, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  watch,
+  writeFileSync,
+} from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import {
@@ -18,6 +26,7 @@ import {
   pairingPrologue,
   Responder,
   sessionMs,
+  sessionPrologue,
   toJson,
 } from "@throne/link"
 import type { Peer } from "../../src/app-bridge.ts"
@@ -56,9 +65,13 @@ function machineAt(relay: TestRelay, name = "home") {
   const file = new IdentityFile(dir)
   let clock = 0
   const served: string[] = []
+  const aborted: string[] = []
+  const stopped: string[] = []
   const peers: Array<{ peer: Peer; said: string[]; closed: boolean }> = []
   const link = new ManagedLink(dir, {
     version: "0.0.0-test",
+    registered: () => [],
+    acts: [{ refusal: "trust", no: "deny", holds: async (ask) => ask.startsWith("shares-") }],
     now: () => Date.now() + clock,
     actions: () => [
       action({
@@ -78,6 +91,27 @@ function machineAt(relay: TestRelay, name = "home") {
     ],
     serve: async (request, url) => {
       served.push(`${request.method} ${url.pathname}${url.search}`)
+      if (url.searchParams.has("never")) {
+        // An answer that would take for ever, and a stream that goes on for ever.
+        const ended = new Promise<void>((resolve) =>
+          request.signal.addEventListener("abort", () => (aborted.push(url.search), resolve())),
+        )
+        if (request.headers.get("accept") !== "text/event-stream") {
+          await ended
+          return Response.json({})
+        }
+        let timer: ReturnType<typeof setInterval>
+        const body = new ReadableStream<Uint8Array>({
+          start(out) {
+            timer = setInterval(() => out.enqueue(Buffer.from("data: tick\n\n")), 20)
+          },
+          cancel() {
+            clearInterval(timer)
+            stopped.push(url.search)
+          },
+        })
+        return new Response(body, { headers: { "content-type": "text/event-stream" } })
+      }
       return Response.json({ tasks: ["the-plan-nobody-else-reads"] })
     },
     connect: (_url, peer) => {
@@ -92,7 +126,8 @@ function machineAt(relay: TestRelay, name = "home") {
   cleanups.push(() => link.stop())
   /** `throne join` with somebody at the shell. */
   const join_ = (answer: (meeting: Meeting) => boolean | Promise<boolean> = () => true) => {
-    const identity = file.read() ?? newIdentity(relay.site, name)
+    const started = file.read()
+    const identity = started ?? newIdentity(relay.site, name)
     const shown = Promise.withResolvers<string>()
     const wrong: number[] = []
     const ended = pair(
@@ -103,13 +138,8 @@ function machineAt(relay: TestRelay, name = "home") {
         wrong: () => void wrong.push(1),
         ask: async (meeting) => answer(meeting),
       },
-      ({ key, name: app }) => {
-        const now = file.read() ?? identity
-        file.write({
-          ...now,
-          devices: [...now.devices, { id: `d_${now.devices.length}`, name: app, key, addedAt: 0 }],
-        })
-      },
+      ({ key, name: app }) =>
+        file.admit(started, identity, { id: `d_${key.slice(0, 6)}`, name: app, key, addedAt: 0 }),
     )
     ended.catch(() => undefined)
     return { code: shown.promise, ended, wrong, identity }
@@ -127,6 +157,8 @@ function machineAt(relay: TestRelay, name = "home") {
     file,
     link,
     served,
+    aborted,
+    stopped,
     peers,
     join: join_,
     joined,
@@ -416,21 +448,49 @@ test("one owner's app opens no other owner's machine", async () => {
 
 // ---- the ends of a session --------------------------------------------------------------------
 
-test("a device taken away at the shell closes everything it has open, within a second", async () => {
+test("a device taken away at the shell: within one second of it, all it had open has ended at both ends", async () => {
   const relay = relayFor()
   const machine = machineAt(relay)
-  const app = await TestApp.open(relay.site, await machine.joined())
+  const pinned = await machine.joined()
+  const app = await TestApp.open(relay.site, pinned)
   const terminal = app.open("/ws/term?t=t1")
-  await until(() => machine.peers.length === 1)
-  const at = Date.now()
-  const kept = machine.file.read()!
-  machine.file.write({ ...kept, devices: [] })
-  await app.closed
-  expect(Date.now() - at).toBeLessThan(1000)
-  await until(() => machine.peers[0]!.closed)
-  expect(machine.peers[0]!.peer.open).toBe(false)
+  const stream = app.open("/api/plan/tasks?never=stream")
+  const asked = app.request("GET", "/api/plan/tasks?never=answer").then(
+    () => "answered",
+    () => "ended",
+  )
+  const upload = app.request("GET", "/api/plan/tasks?never=second").then(
+    () => "answered",
+    () => "ended",
+  )
+  await until(() => machine.peers.length === 1 && machine.served.length === 3)
+  await until(() => stream.heard().includes("tick"))
+  expect(machine.aborted).toEqual([])
+
+  const removed = Date.now()
+  machine.file.change((now) => ({ ...now!, devices: [] }))
+  const all = Promise.all([
+    app.closed,
+    terminal.over,
+    stream.over,
+    asked,
+    upload,
+    until(() => machine.peers[0]!.closed && !machine.peers[0]!.peer.open),
+    until(() => machine.aborted.length === 3 && machine.stopped.length === 1),
+    until(() => machine.link.status().sessions.length === 0),
+  ])
+  const late = Bun.sleep(removed + 1000 - Date.now()).then(() => "late")
+  expect(await Promise.race([all.then(() => "ended"), late])).toBe("ended")
+  expect(await asked).toBe("ended")
   expect(app.said.at(-1)).toEqual({ t: "ended", why: "revoked" })
+
+  // Nothing more comes of any of it, and it does not get back in.
+  const heard = stream.heard()
+  machine.peers[0]!.peer.send("after")
+  await Bun.sleep(100)
+  expect(stream.heard()).toBe(heard)
   expect(terminal.heard()).toBe("")
+  await expect(TestApp.open(relay.site, pinned)).rejects.toThrow("revoked")
 })
 
 test("leaving the site ends the link, and joining again keeps nobody from before", async () => {
@@ -438,7 +498,7 @@ test("leaving the site ends the link, and joining again keeps nobody from before
   const machine = machineAt(relay)
   const pinned = await machine.joined()
   const app = await TestApp.open(relay.site, pinned)
-  machine.file.remove()
+  machine.file.change(() => undefined)
   await app.closed
   await until(() => !machine.link.status().connected)
   const again = await machine.joined()
@@ -527,3 +587,136 @@ test("the code names the machine's key: another key does not fit it", async () =
   expect(commits(shown, newKeyPair().public, fromBase64url(opening))).toBe(false)
   void ended
 })
+
+// ---- two shells at once -----------------------------------------------------------------------
+
+test("a join that waits brings nothing back: neither an identity that left, nor an app taken away", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  await machine.joined()
+  // Taken away while the second person compares words.
+  const compared = Promise.withResolvers<boolean>()
+  const second = machine.join(() => compared.promise)
+  const app = pairWith(relay.site, await second.code)
+  await Bun.sleep(100)
+  machine.file.change((now) => ({ ...now!, devices: [] }))
+  compared.resolve(true)
+  await app
+  await second.ended
+  expect(machine.file.read()!.devices).toHaveLength(1)
+  expect(machine.file.read()!.devices[0]!.name).toBe("test app")
+
+  // The machine leaves meanwhile: the join is refused, at both ends.
+  for (const meanwhile of [
+    () => machine.file.change(() => undefined),
+    () => machine.file.change(() => newIdentity(relay.site, "another")),
+  ]) {
+    if (!machine.file.read()) machine.file.change(() => newIdentity(relay.site, "home"))
+    const waits = Promise.withResolvers<boolean>()
+    const late = machine.join(() => waits.promise)
+    const paired = pairWith(relay.site, await late.code)
+    await Bun.sleep(100)
+    meanwhile()
+    const after = machine.file.read()
+    waits.resolve(true)
+    await expect(paired).rejects.toThrow("refused")
+    await expect(late.ended).rejects.toThrow("left its site")
+    expect(machine.file.read()).toEqual(after)
+  }
+})
+
+test("many shells at once lose nothing of each other's", async () => {
+  const dir = mkdtempSync(join(homedir(), "throne-link-test-"))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  const file = new IdentityFile(dir)
+  file.change(() => newIdentity("https://throne.example.com", "home"))
+  const source = join(import.meta.dir, "../../src/managed/identity.ts")
+  const shells = Array.from({ length: 6 }, (_, shell) =>
+    Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `import { IdentityFile } from ${JSON.stringify(source)}
+         const file = new IdentityFile(${JSON.stringify(dir)})
+         for (let at = 0; at < 15; at++)
+           file.change((now) => ({ ...now, devices: [...now.devices, { id: "${shell}-" + at, name: "x", key: "${shell}-" + at, addedAt: 0 }] }))`,
+      ],
+      { stdout: "inherit", stderr: "inherit" },
+    ),
+  )
+  expect(await Promise.all(shells.map((one) => one.exited))).toEqual(Array(6).fill(0))
+  expect(new Set(file.read()!.devices.map((one) => one.id)).size).toBe(90)
+  expect(statSync(join(dir, "identity.json")).mode & 0o777).toBe(0o600)
+})
+
+test("an answer that would do what the link refuses is refused, however it is given", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const app = await TestApp.open(relay.site, await machine.joined())
+  const say = async (path: string, body: unknown) =>
+    (await app.request("POST", `/api/agent-asks/${path}`, body)).status
+  expect(await say("shares-1/answer", { choice: "approve" })).toBe(403)
+  expect(await say("shares-1/answer", { choice: "Share" })).toBe(403)
+  expect(await say("shares-1/answer", { other: "approve" })).toBe(403)
+  expect(await say("shares%2D1/answer", { choice: "approve" })).toBe(403)
+  expect(
+    await say("answers", {
+      answers: [
+        { ask: "a", choice: "x" },
+        { ask: "shares-1", choice: "approve" },
+      ],
+    }),
+  ).toBe(403)
+  expect(machine.served).toEqual([])
+  // Its no goes through, and so does any answer that only an agent hears.
+  expect(await say("shares-1/answer", { choice: "deny" })).toBe(200)
+  expect(await say("shares-1/drop", {})).toBe(200)
+  expect(await say("plain-1/answer", { choice: "approve" })).toBe(200)
+  expect(machine.served).toHaveLength(3)
+  app.close()
+})
+
+test("a relay that floods the machine with apps holds up nothing else here, and is left alone", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const pinned = await machine.joined()
+  const app = await TestApp.open(relay.site, pinned)
+  const room = machine.file.read()!.machine
+  const hello = () =>
+    new Initiator("XK", {
+      staticKeypair: newKeyPair(),
+      remoteStaticPublicKey: pinned.key,
+      prologue: sessionPrologue(room),
+    }).hello()
+  const hellos = Array.from({ length: 20 }, hello)
+  // How much of the time a timer of this process was kept waiting, while the flood comes from another's hands in the
+  // same bursts a socket would bring it.
+  let late = 0
+  let due = performance.now() + 5
+  const clock = setInterval(() => {
+    late += Math.max(0, performance.now() - due)
+    due = performance.now() + 5
+  }, 5)
+  let written = 0
+  const watcher = watch(machine.dir, (_, name) => void (name === "status.json" && written++))
+  let calls = 0
+  const from = Date.now()
+  while (Date.now() - from < 2500) {
+    // Each comes, begins a handshake and goes, so that no limit on how many are open helps.
+    for (let at = 0; at < 120; at++) {
+      const call = relay.call(room, () => undefined)
+      call.say(hellos[calls++ % 20]!)
+      call.close()
+    }
+    await Bun.sleep(50)
+  }
+  clearInterval(clock)
+  watcher.close()
+  expect(calls).toBeGreaterThan(600)
+  const waited = late / (Date.now() - from)
+  expect({ held: waited < 0.3, writes: written < 12 }).toEqual({ held: true, writes: true })
+  // Not a socket is kept that brings this; it is dialled again later, by itself.
+  await until(() => !machine.link.status().connected)
+  expect(machine.link.status().sessions).toEqual([])
+  await app.closed
+}, 15_000)

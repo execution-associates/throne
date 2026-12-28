@@ -104,5 +104,15 @@ export function httpHandler(routes: ReadonlyArray<Route>) {
     // registry normalizes alternate spellings, for both policy and execution.
     routerConfig: { ...FindMyWay.strictConfig, maxParamLength: Number.MAX_SAFE_INTEGER },
   })
-  return (entry: Admitted) => app.handler(entry.request, Context.make(Admission, entry))
+  return Object.assign(
+    (entry: Admitted) => app.handler(entry.request, Context.make(Admission, entry)),
+    // What was registered, for whoever has to decide about every route (managed/policy.ts).
+    { registered: routes.map(({ method, path }): Registered => ({ method, path })) },
+  )
+}
+
+export interface Registered {
+  /** `*` for a route that looks at the method itself. */
+  readonly method: string
+  readonly path: string
 }

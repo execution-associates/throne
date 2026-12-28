@@ -2,6 +2,7 @@
 // picture, which the server draws (page-pictures.ts), or for an address, which throne
 // never opens and Claude's panel cannot load, the way to it.
 import type { Html } from "effect/ui/html"
+import { linked } from "../linked/marker.ts"
 
 /** A page's picture, from the address its file is served at. */
 export const pictureOf = (src: string, size: "card" | "whole"): string =>
@@ -22,7 +23,9 @@ export const PageStill = <M>(
     .children(
       h.p
         .class("text-13 text-muted")
-        .children("This page is a web address, which Claude's panel cannot show."),
+        .children(
+          `This page is a web address, which ${linked() ? "this app" : "Claude's panel"} cannot show.`,
+        ),
       h.a
         .class("text-13 text-accent underline")
         .attr("href", page.url)

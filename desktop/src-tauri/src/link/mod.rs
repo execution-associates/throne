@@ -66,6 +66,8 @@ struct Meeting {
 
 pub struct Link {
     file: PathBuf,
+    /// The file is there and could not be read: which machines this app opens is not known.
+    unreadable: bool,
     kept: Mutex<Kept>,
     keys: Keys,
     /// A token shown to the site, waiting for the person to approve it there.
@@ -82,12 +84,10 @@ impl Link {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let file = folder.join("link.json");
-        let kept = std::fs::read(&file)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let (kept, unreadable) = remembered(&file);
         Link {
             file,
+            unreadable,
             kept: Mutex::new(kept),
             keys: Keys::new(folder.join("link-keys")),
             asked: Mutex::new(None),
@@ -100,18 +100,21 @@ impl Link {
     /// Whether this app opens somebody's machine: it then takes no update by itself
     /// (docs/development.md, The link).
     pub fn paired(&self) -> bool {
-        !self.kept.lock().unwrap().machines.is_empty()
+        self.unreadable || !self.kept.lock().unwrap().machines.is_empty()
     }
 
     fn change(&self, change: impl FnOnce(&mut Kept)) -> Result<(), String> {
+        if self.unreadable {
+            return Err(format!(
+                "{} can't be read, so nothing was changed. Move it away to start over.",
+                self.file.display()
+            ));
+        }
         let mut kept = self.kept.lock().unwrap();
         let mut next = kept.clone();
         change(&mut next);
         let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
-        if let Some(folder) = self.file.parent() {
-            let _ = std::fs::create_dir_all(folder);
-        }
-        std::fs::write(&self.file, bytes)
+        replace(&self.file, &bytes)
             .map_err(|_| "What this app remembers could not be saved.".to_string())?;
         *kept = next;
         Ok(())
@@ -141,6 +144,74 @@ impl Link {
             .ok_or("This app's key for the machine is gone. Connect the machine again.")?;
         Ok((machine, ours, theirs))
     }
+}
+
+/// What the file says, and whether it is there but says nothing that can be read.
+fn remembered(file: &std::path::Path) -> (Kept, bool) {
+    match std::fs::read(file) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(kept) => (kept, false),
+            Err(_) => (Kept::default(), true),
+        },
+        Err(error) => (
+            Kept::default(),
+            error.kind() != std::io::ErrorKind::NotFound,
+        ),
+    }
+}
+
+/// The name a machine that just showed its key goes by here, or why it is not taken. An id names
+/// one key for good: another key under it is another machine that would take its place.
+fn place(kept: &Kept, id: &str, key: &str, name: &str) -> Result<String, String> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if !id
+        .strip_prefix("m_")
+        .is_some_and(|rest| rest.len() == 16 && rest.chars().all(plain))
+    {
+        return Err("The machine said something this app does not know.".into());
+    }
+    match kept.machines.iter().find(|one| one.id == id) {
+        Some(known) if known.key == key => return Ok(known.name.clone()),
+        Some(known) => {
+            return Err(format!(
+                "This is not {}, though it says that it is. Nothing was connected, and {} is as it was.",
+                known.name, known.name
+            ))
+        }
+        None => {}
+    }
+    let name = match plain_name(name) {
+        name if name.is_empty() => "a machine with no name".to_string(),
+        name => name,
+    };
+    let taken = |name: &str| {
+        kept.machines
+            .iter()
+            .any(|one| one.name.to_lowercase() == name.to_lowercase())
+    };
+    if !taken(&name) {
+        return Ok(name);
+    }
+    // Two of one name are told apart from the first moment, on the screen with the words too.
+    Ok((2..)
+        .map(|number| format!("{name} (another, {number})"))
+        .find(|name| !taken(name))
+        .expect("a number is free"))
+}
+
+/// Puts a file in the place of another in one step: a crash leaves the old one or the new one,
+/// never a part.
+fn replace(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let new = file.with_extension("json.new");
+    let mut out = std::fs::File::create(&new)?;
+    out.write_all(bytes)?;
+    out.sync_all()?;
+    drop(out);
+    std::fs::rename(&new, file)
 }
 
 /// The site's origin: https, or http on this computer.
@@ -310,6 +381,13 @@ pub async fn link_pair(
     if !code::commits(&code, &machine_key, &opening) {
         return Err("This is not the machine that showed the code. Nothing was connected.".into());
     }
+    // Before anything is kept, and before the machine is told who this is.
+    let name = place(
+        &link.kept.lock().unwrap(),
+        &offer.machine,
+        &base64url(&machine_key),
+        &offer.name,
+    )?;
     let named = serde_json::json!({ "name": own_name() }).to_string();
     relay::say(&mut socket, handshake.write(named.as_bytes())?).await?;
     let (mut channel, binding) = handshake.finish()?;
@@ -318,7 +396,7 @@ pub async fn link_pair(
     let (finish, done) = oneshot::channel();
     let machine = Machine {
         id: offer.machine,
-        name: plain_name(&offer.name),
+        name,
         key: base64url(&machine_key),
     };
     let words = Words {
@@ -372,6 +450,13 @@ pub async fn link_pair(
             .await?;
             // Kept here before the machine is told to: it would let in a key nobody has.
             let link = app.state::<Link>();
+            // Asked again: another pairing may have ended while the words were compared.
+            place(
+                &link.kept.lock().unwrap(),
+                &machine.id,
+                &machine.key,
+                &machine.name,
+            )?;
             let slot = format!("machine {}", machine.id);
             let before = link.keys.get(&slot);
             link.keys.put(&slot, &base64url(&secret))?;
@@ -391,6 +476,8 @@ pub async fn link_pair(
                 kept.machines.retain(|one| one.id != machine.id);
                 kept.machines.push(machine.clone());
             })?;
+            // An update that waits to be put in place came by one person's word.
+            super::drop_waiting(&app);
             Ok(machine.clone())
         };
         let ended = tokio::time::timeout(ANSWER, run)
@@ -573,13 +660,24 @@ pub fn window(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// The app's own pages, and nothing a machine, an agent or a site could name.
+/// The one document this window shows, at the app's own address on this system: no other page of
+/// the app's, and nothing a machine, an agent or a site could name.
 fn is_bundled(url: &url::Url) -> bool {
-    match url.scheme() {
-        "tauri" => url.host_str() == Some("localhost"),
-        "http" | "https" => url.host_str() == Some("tauri.localhost"),
-        _ => false,
-    }
+    is_entry(url, cfg!(any(windows, target_os = "android")))
+}
+
+fn is_entry(url: &url::Url, over_http: bool) -> bool {
+    let (scheme, host) = if over_http {
+        ("http", "tauri.localhost")
+    } else {
+        ("tauri", "localhost")
+    };
+    url.scheme() == scheme
+        && url.host_str() == Some(host)
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/linked/index.html"
 }
 
 #[tauri::command]
@@ -593,19 +691,100 @@ mod tests {
 
     #[test]
     fn the_window_goes_nowhere_but_its_own_page() {
-        let bundled = |url: &str| is_bundled(&url::Url::parse(url).unwrap());
-        assert!(bundled("tauri://localhost/linked/index.html#/now"));
-        assert!(bundled("http://tauri.localhost/linked/index.html"));
+        let entry = |url: &str, http: bool| is_entry(&url::Url::parse(url).unwrap(), http);
+        assert!(entry("tauri://localhost/linked/index.html#/now", false));
+        assert!(entry("http://tauri.localhost/linked/index.html#/now", true));
+        // Each system has one address for the app's own pages; the other's is somebody else's.
+        assert!(!entry("tauri://localhost/linked/index.html", true));
+        assert!(!entry("http://tauri.localhost/linked/index.html", false));
         for other in [
-            "https://throne.example.com/",
-            "tauri://elsewhere/",
-            "http://localhost:5173/",
-            "file:///etc/passwd",
+            "tauri://localhost/index.html",
+            "tauri://localhost/linked/",
+            "tauri://localhost/linked/assets/other.html",
+            "tauri://localhost/linked/../index.html",
+            "tauri://localhost:8080/linked/index.html",
+            "tauri://me@localhost/linked/index.html",
+            "tauri://elsewhere/linked/index.html",
+            "http://tauri.localhost:8080/linked/index.html",
+            "https://tauri.localhost/linked/index.html",
+            "http://tauri.localhost/index.html?pick",
+            "http://localhost:5173/linked/index.html",
+            "https://throne.example.com/linked/index.html",
+            "https://tauri.localhost.example.com/linked/index.html",
+            "file:///linked/index.html",
             "data:text/html,hi",
-            "https://tauri.localhost.example.com/",
         ] {
-            assert!(!bundled(other), "{other}");
+            assert!(!entry(other, false) && !entry(other, true), "{other}");
         }
+    }
+
+    fn machine(id: &str, name: &str, key: &str) -> Machine {
+        Machine {
+            id: id.into(),
+            name: name.into(),
+            key: key.into(),
+        }
+    }
+
+    #[test]
+    fn a_machine_takes_no_other_machines_place() {
+        let (ours, new) = ("m_AAAAAAAAAAAAAAAA", "m_BBBBBBBBBBBBBBBB");
+        let mut kept = Kept {
+            site: None,
+            machines: vec![machine(ours, "home", "key-1")],
+        };
+        // Another key under a kept id, whatever it calls itself.
+        assert!(place(&kept, ours, "key-2", "home")
+            .unwrap_err()
+            .contains("This is not home"));
+        // The same machine again is itself, by the name it has here.
+        assert_eq!(place(&kept, ours, "key-1", "bank").unwrap(), "home");
+        assert_eq!(place(&kept, new, "key-2", "cabin").unwrap(), "cabin");
+        // One that borrows a name is told apart from it.
+        assert_eq!(
+            place(&kept, new, "key-2", "HOME").unwrap(),
+            "HOME (another, 2)"
+        );
+        kept.machines
+            .push(machine("m_CCCCCCCCCCCCCCCC", "Home (another, 2)", "key-3"));
+        assert_eq!(
+            place(&kept, new, "key-2", "home").unwrap(),
+            "home (another, 3)"
+        );
+        for bad in [
+            "",
+            "m_",
+            "m_short",
+            "x_AAAAAAAAAAAAAAAA",
+            "m_AAAAAAAA&room=AAA",
+            "m_AAAAAAAAAAAAAAAAA",
+        ] {
+            assert!(place(&kept, bad, "key", "x").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_counts_as_paired_and_is_left_alone() {
+        let folder = std::env::temp_dir().join(format!("throne-paired-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        assert!(!Link::load(folder.clone()).paired());
+        let file = folder.join("link.json");
+        for (text, paired) in [
+            (r#"{"site":null,"machines":[]}"#, false),
+            (
+                r#"{"site":null,"machines":[{"id":"a","name":"b","key":"c"}]}"#,
+                true,
+            ),
+            ("{", true),
+            ("", true),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(Link::load(folder.clone()).paired(), paired, "{text}");
+        }
+        let link = Link::load(folder.clone());
+        assert!(link.change(|kept| kept.machines.clear()).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -626,6 +805,36 @@ mod tests {
     fn a_name_is_a_line_of_text() {
         assert_eq!(plain_name("home\u{1b}[31m\n<b>"), "home31mb");
         assert_eq!(plain_name(&"x".repeat(99)).len(), 60);
+    }
+
+    #[test]
+    fn what_is_remembered_is_replaced_whole() {
+        let folder = std::env::temp_dir().join(format!("throne-link-{}", std::process::id()));
+        let file = folder.join("link.json");
+        replace(&file, b"before").unwrap();
+        // Another name for the file that was there: writing in place would change it too.
+        let kept = folder.join("kept");
+        std::fs::hard_link(&file, &kept).unwrap();
+        replace(&file, b"after").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"after");
+        assert_eq!(std::fs::read(&kept).unwrap(), b"before");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_page_may_ask_for_what_it_uses_and_no_more() {
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../../capabilities/linked.json")).unwrap();
+        assert_eq!(file["windows"], serde_json::json!(["linked"]));
+        assert!(file.get("remote").is_none());
+        for one in file["permissions"].as_array().unwrap() {
+            let name = one.as_str().unwrap();
+            assert!(
+                !name.ends_with(":default"),
+                "{name} is a bundle of permissions"
+            );
+        }
     }
 
     /// Both ends here are snow; the journeys have the app meet the machine's own implementation.

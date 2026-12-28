@@ -1,9 +1,10 @@
 import { presentName } from "@throne/protocol/former-name"
+import { localBase } from "./local-base.ts"
 // `throne ask` (also run as `throne-ask`) and `throne ask wait` (also run as
 // `throne-ask-wait`): an agent's or a bot's way to ask the person through
 // throne's Inbox from any harness that can run a command, and to wait for the
 // answer. The asker is this terminal ($HC_TERMINAL_ID, which herdr-core sets);
-// throne is $THRONE_URL, else this machine's (127.0.0.1:8390).
+// throne is $THRONE_URL, else this machine's (local-base.ts).
 //
 // The routes are agent-asks-http.ts's: an ask is a form to
 // `POST /api/agent-asks/mine` with `X-Throne-Terminal`, the waits hold up to
@@ -58,10 +59,6 @@ The asking agent is $HC_TERMINAL_ID; throne is $THRONE_URL, else this machine's.
 `
 
 type Env = Record<string, string | undefined>
-
-/** Throne's address: $THRONE_URL, else this machine's, without a trailing slash. */
-export const askBase = (env: Env = process.env): string =>
-  (env.THRONE_URL || "http://127.0.0.1:8390").replace(/\/$/, "")
 
 /** A failure the command reports on stderr and exits with. */
 class Stop extends Error {
@@ -130,7 +127,7 @@ async function call(
       2,
     )
   }
-  const base = askBase(env)
+  const base = localBase(env)
   const search = query && query.size > 0 ? `?${query}` : ""
   let answer: Response
   let text: string
@@ -218,7 +215,7 @@ export async function runAskWait(
   args: ReadonlyArray<string>,
   env: Env = process.env,
 ): Promise<number> {
-  const base = askBase(env)
+  const base = localBase(env)
   const first = args[0]
   if (first === undefined || first === "" || first === "-h" || first === "--help") {
     await write(process.stdout, askWaitUsage)

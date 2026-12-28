@@ -65,7 +65,7 @@ export const since = (at: number, now = Date.now()): string => {
 }
 export const offline = (one: app.Seen | undefined, name: string): string =>
   one === undefined
-    ? `${name} is not in your account at the site any more.`
+    ? `${name} was taken off your account at the site, so this app can't reach it. throne join there brings it back.`
     : one.online
       ? `${name} is connected to the site.`
       : one.since === null

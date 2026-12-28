@@ -175,6 +175,8 @@ export class TestApp {
       }
       const why = made.said.find((message) => message.t === "ended")?.why
       ready.reject(new Error(`refused${why ? `: ${String(why)}` : ""}`))
+      // As the page's end does: what was open ends with the channel (linked/wire.ts).
+      for (const stream of made.streams.values()) stream.over(1006)
       over.resolve(coming.code())
     })()
     await ready.promise
@@ -199,8 +201,13 @@ export class TestApp {
             })
           : answered.reject(new Error("refused")),
       message: ({ bytes }) => void parts.push(bytes),
-      over: () => over.resolve(),
+      over: (code) => {
+        answered.reject(new Error("ended"))
+        if (code === 1000) over.resolve()
+        else over.reject(new Error("ended"))
+      },
     })
+    over.promise.catch(() => undefined)
     this.mux.hear(id)
     this.mux.control({
       t: "request",

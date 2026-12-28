@@ -550,11 +550,33 @@ fn clicked_path(
 #[derive(Default)]
 struct Waiting(Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>);
 
+/// Whether this app may put an update in place now. An update is one person's word until it takes
+/// two people's signatures, so an app that opens somebody's machine takes none by itself. Asked
+/// when one is looked for, again when it has been downloaded, and again when it would be
+/// installed: a machine may have been paired since.
+fn may_update(app: &AppHandle) -> bool {
+    !app.state::<link::Link>().paired()
+}
+
+/// What is left of an update that waits, once it is asked whether it still may be installed.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn still_wanted<T>(waiting: Option<T>, may_update: bool) -> Option<T> {
+    waiting.filter(|_| may_update)
+}
+
+/// Lets go of an update that was downloaded before a machine was paired.
+fn drop_waiting(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    app.state::<Waiting>().0.lock().unwrap().take();
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 /// Puts the waiting update in place, as the app quits.
 #[cfg(target_os = "macos")]
 fn install_waiting(app: &AppHandle) {
     let waiting = app.state::<Waiting>().0.lock().unwrap().take();
-    if let Some((update, bytes)) = waiting {
+    if let Some((update, bytes)) = still_wanted(waiting, may_update(app)) {
         if let Err(error) = update.install(bytes) {
             eprintln!("throne: update {}: {error}", update.version);
         }
@@ -579,16 +601,23 @@ async fn take_update(
         return Ok(());
     }
     let bytes = update.download(|_, _| {}, || {}).await?;
-    *app.state::<Waiting>().0.lock().unwrap() = Some((update, bytes));
+    // Asked with the slot held, so that a pairing that ends now finds it empty or empties it.
+    let waiting = app.state::<Waiting>();
+    let mut waiting = waiting.0.lock().unwrap();
+    *waiting = still_wanted(Some((update, bytes)), may_update(app));
     Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]
 async fn take_update(
-    _app: &AppHandle,
+    app: &AppHandle,
     update: tauri_plugin_updater::Update,
 ) -> tauri_plugin_updater::Result<()> {
-    update.download_and_install(|_, _| {}, || {}).await
+    let bytes = update.download(|_, _| {}, || {}).await?;
+    match still_wanted(Some(bytes), may_update(app)) {
+        Some(bytes) => update.install(bytes),
+        None => Ok(()),
+    }
 }
 
 /// Checks for a new version at launch and every six hours, and takes it;
@@ -598,9 +627,7 @@ fn updates(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
-            // An update is one person's word until it takes two people's signatures. An app that
-            // opens somebody's machine takes none by itself.
-            if app.state::<link::Link>().paired() {
+            if !may_update(&app) {
                 return;
             }
             match app.updater() {
@@ -761,6 +788,19 @@ mod tests {
         assert_eq!(zoom_step(3.0, 1), 3.0);
         assert_eq!(zoom_step(0.5, -1), 0.5);
         assert_eq!(zoom_step(2.5, 0), 1.0);
+    }
+
+    #[test]
+    fn an_update_from_before_a_pairing_is_let_go() {
+        assert_eq!(still_wanted(Some("downloaded"), true), Some("downloaded"));
+        assert_eq!(still_wanted(Some("downloaded"), false), None);
+        assert_eq!(still_wanted(None::<&str>, true), None);
+        // Every way to an installation asks first: the source has no other call of it.
+        let source = include_str!("lib.rs");
+        let source = &source[..source.find("mod tests {").unwrap()];
+        assert_eq!(source.matches(".install(bytes)").count(), 2);
+        assert_eq!(source.matches("still_wanted(").count(), 3);
+        assert!(!source.contains("download_and_install"));
     }
 
     #[test]

@@ -5,9 +5,13 @@
 // Agents run as the same user as throne, so an agent here can read this file and write it. Until
 // they run as another user, the link protects this machine from everybody but its own agents.
 import { randomBytes } from "node:crypto"
+import { dlopen, FFIType } from "bun:ffi"
 import {
   chmodSync,
+  closeSync,
+  fsyncSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -63,6 +67,24 @@ export const siteOf = (given: string): string | undefined => {
   }
 }
 
+/** What the shell refuses, in words for the person at it. */
+export class IdentityError extends Error {}
+
+const LOCK_EX = 2
+const LOCK_NB = 4
+let flock: ((fd: number, operation: number) => number) | undefined
+/** flock(2), which the kernel drops when its holder dies, however it dies. */
+const tryLock = (fd: number): boolean => {
+  flock ??= dlopen(process.platform === "darwin" ? "libc.dylib" : "libc.so.6", {
+    flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+  }).symbols.flock
+  return flock(fd, LOCK_EX | LOCK_NB) === 0
+}
+
+/** Whether two readings are of one identity, whatever apps each has. */
+export const isSame = (a: Identity, b: Identity): boolean =>
+  a.site === b.site && a.machine === b.machine && a.token === b.token && a.secret === b.secret
+
 export class IdentityFile {
   private readonly file: string
   constructor(private readonly dir: string) {
@@ -84,16 +106,57 @@ export class IdentityFile {
     return kept
   }
 
-  write(identity: Identity) {
+  /**
+   * The only way the file changes: what is there is read again under a lock that every process
+   * takes, and `next` says from that what is to be there, undefined for nothing. A `next` that
+   * throws changes nothing.
+   */
+  change(next: (now: Identity | undefined) => Identity | undefined): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     chmodSync(this.dir, 0o700)
-    const next = `${this.file}.${process.pid}`
-    writeFileSync(next, `${JSON.stringify(identity, null, 2)}\n`, { mode: 0o600 })
-    renameSync(next, this.file)
+    const lock = openSync(join(this.dir, "identity.lock"), "a", 0o600)
+    try {
+      for (let tried = 0; !tryLock(lock); tried++) {
+        if (tried >= 500)
+          throw new IdentityError(
+            "Another throne command is changing this machine's apps. Try again.",
+          )
+        Bun.sleepSync(20)
+      }
+      const now = this.read()
+      const then = next(now)
+      if (then === now) return
+      if (then === undefined) return rmSync(this.file, { force: true })
+      const file = `${this.file}.new`
+      rmSync(file, { force: true })
+      const fd = openSync(file, "wx", 0o600)
+      try {
+        writeFileSync(fd, `${JSON.stringify(then, null, 2)}\n`)
+        fsyncSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+      renameSync(file, this.file)
+    } finally {
+      closeSync(lock)
+    }
   }
 
-  remove() {
-    rmSync(this.file, { force: true })
+  /**
+   * Lets an app in, for a `throne join` that began when the file said `started`. It took minutes,
+   * in which another shell may have left the site or joined anew: then this one adds nothing,
+   * since what the person was asked about is not there any more. An app that was taken away
+   * meanwhile stays away.
+   */
+  admit(started: Identity | undefined, joining: Identity, device: Device): void {
+    this.change((now) => {
+      if (started === undefined ? now !== undefined : !now || !isSame(now, started))
+        throw new IdentityError(
+          "This machine left its site, or joined one anew, while you were asked. Nothing was changed: run throne join again.",
+        )
+      const base = now ?? joining
+      return { ...base, devices: [...base.devices.filter((one) => one.key !== device.key), device] }
+    })
   }
 
   /** Changes whenever the file does. */
