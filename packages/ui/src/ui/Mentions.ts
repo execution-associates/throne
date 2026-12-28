@@ -45,11 +45,7 @@ export const Words = <M>(
   segments.map((one, index) => {
     if (typeof one === "string") return one
     const file = "file" in one
-    const icon = file
-      ? one.file.startsWith("[Image")
-        ? "image"
-        : "file"
-      : mentionIcon[one.kind]
+    const icon = file ? (one.file.startsWith("[Image") ? "image" : "file") : mentionIcon[one.kind]
     const chip = h.span.key(`m${index}`).class("mention")
     return (file ? chip : chip.attr("data-mention", one.token)).children(
       h.span
@@ -198,10 +194,12 @@ export const ScrollsWithField = Mount.makeStream("ChatScrollsWithField", {}, (no
           edits.observe(node, { childList: true, characterData: true, subtree: true })
           const sizes = new ResizeObserver(fit)
           sizes.observe(node)
+          document.fonts?.addEventListener("loadingdone", fit)
           field?.addEventListener("scroll", follow, { passive: true })
           return () => {
             edits.disconnect()
             sizes.disconnect()
+            document.fonts?.removeEventListener("loadingdone", fit)
             field?.removeEventListener("scroll", follow)
           }
         }),

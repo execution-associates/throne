@@ -1548,10 +1548,11 @@ select.caret {
 /* The draft drawn again under the field, once it holds a chip: same box, same wrapping. */
 .compose-chips {
   position: absolute;
-  inset: 0;
+  /* Out past the words by a chip's edge, which it would else cut off at a line's start. */
+  inset: 0 -3px;
   overflow: hidden;
   padding-block: 0.25rem;
-  padding-inline: inherit;
+  padding-inline: calc(var(--words-pad, 0px) + 3px);
   white-space: pre-wrap;
   overflow-wrap: break-word;
   pointer-events: none;
@@ -1565,6 +1566,7 @@ select.caret {
 
 /* The new-agent form's prompt: its chips stand in the field's own box, which then lets them through. */
 .creator-words > .compose-chips {
+  inset-inline: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-input);
   padding-inline: 0.5rem;
@@ -1928,8 +1930,9 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
   }
   .compose-tall > .compose-words {
     order: -1;
+    --words-pad: 0.5rem;
     flex-basis: 100%;
-    padding-inline: 0.5rem;
+    padding-inline: var(--words-pad);
   }
   .compose-tall > .compose-send {
     margin-left: auto;
