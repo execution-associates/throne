@@ -386,6 +386,11 @@
 }
 
 /* A job step's log or output on its run's page: most of a screen, then it scrolls. */
+/* A sign-in's terminal in the machine's setup: a short screen, with room for one long address. */
+@utility h-sign-in {
+  height: 240px;
+}
+
 @utility max-h-log {
   max-height: min(60dvh, 560px);
 }

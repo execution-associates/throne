@@ -385,7 +385,7 @@ export const SetupPage = Html.component({
             .class("flex flex-wrap items-center gap-x-4 gap-y-2")
             .children(
               h.div
-                .class("flex min-w-0 flex-1 flex-col gap-1")
+                .class("flex min-w-0 flex-1 flex-col gap-1 max-md:basis-full")
                 .children(
                   h.h3.class("text-14 font-medium text-strong").children(options.name),
                   h.p.class("text-13 text-muted").children(options.about),
@@ -399,7 +399,7 @@ export const SetupPage = Html.component({
     const terminal = (address: string) =>
       h.div
         .class(
-          "setup-terminal term flex h-64 min-h-0 min-w-0 flex-col rounded-surface border border-line bg-stage",
+          "setup-terminal term flex h-sign-in min-h-0 min-w-0 flex-col rounded-surface border border-line bg-stage",
         )
         .children(
           TerminalPane(h, {
@@ -974,7 +974,13 @@ export const SetupPage = Html.component({
                     .on("input", ({ value }) => M.EditedPrompt({ value })),
               ),
             chosen !== undefined &&
-              h.p.class("setup-runs text-13 text-muted").children(`It runs in ${chosen}.`),
+              h.p
+                .class("setup-runs text-13 text-muted")
+                .children(
+                  `It runs in ${chosen}.`,
+                  view.default?.startsWith("omp:") === true &&
+                    " Oh My Pi runs commands without asking first.",
+                ),
             errorAt("agent-start"),
             h.div.class("flex flex-wrap items-center gap-2").children(
               Button(h, {

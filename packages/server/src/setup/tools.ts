@@ -178,7 +178,9 @@ export const lastWords = (text: string): string =>
     .filter(
       (line) =>
         line.trim() !== "" &&
-        !/paste code|one-time code|https?:\/\/\S*(?:oauth|device)/i.test(line),
+        !/opening browser|browser didn't open|paste code|one-time code|https?:\/\/\S*(?:oauth|device)/i.test(
+          line,
+        ),
     )
     .slice(-6)
     .map((line) => line.replace(/\S{32,}/g, "…").replace(/\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/g, "…"))
