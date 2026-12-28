@@ -148,6 +148,8 @@ import { deliverBots, wakeProvider } from "./gateway/events/wakes.ts"
 import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
 import { publicHostname } from "./cloudflare.ts"
+import { ManagedLink } from "./managed/link.ts"
+import { throneVersion } from "./version.ts"
 import { AppBridge, appTools, appView, type Connection, paced, type Peer } from "./app-bridge.ts"
 import { AppTickets } from "./app-tickets.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
@@ -2754,6 +2756,27 @@ const appBridge = new AppBridge({
     return name ? `https://${name}` : ""
   },
 })
+// The link to the person's own app through a relay (managed/): for a throne that runs its
+// loops, never a dev server beside it. The app is served by the Access listener's routes, so
+// what is refused off this machine stays refused, behind a list of its own (managed/routes.ts).
+const managedLink = runsLoops
+  ? new ManagedLink(join(stateDir(), "managed"), {
+      serve: (request, url) =>
+        Promise.resolve(
+          url.pathname.startsWith("/api/")
+            ? handlers.access({ request, url, caller: { email: "", commonName: "" } })
+            : notFound(),
+        ),
+      connect: (url, peer) => connectApp(url, "owner", peer),
+      actions: () => actions,
+      version: throneVersion,
+    })
+  : undefined
+if (managedLink)
+  await buildLayer(
+    runtime,
+    shutdownLive(async () => managedLink.stop()),
+  )
 const appViews = [
   appView(async () => {
     const page = Bun.file(carried["/claude.html"] ?? join(uiDir, "claude.html"))

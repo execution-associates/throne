@@ -4,6 +4,7 @@
   "private": true,
   "workspaces": [
     "packages/docs",
+    "packages/link",
     "packages/protocol",
     "packages/share",
     "packages/server",
