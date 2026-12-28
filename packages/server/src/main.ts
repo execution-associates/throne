@@ -198,6 +198,7 @@ import {
   maskSealer,
   maskText,
   maskedTerminal,
+  openMasks,
   sealMasks,
   unknownMasks,
 } from "./mask-book.ts"
@@ -518,6 +519,7 @@ const networkSecrets = new NetworkSecretsSync(
         book: maskBook,
         gateway: new GatewayMasks(llmSocket()),
         seal: (masks, unmasked) => sealMasks(maskFile(), maskSealer(), masks, unmasked),
+        sealed: () => openMasks(maskFile(), maskSealer())?.masks,
       }
     : { book: maskBook },
 )

@@ -161,6 +161,8 @@ export class NetworkSecretsSync {
       readonly book?: MaskBook
       /** Keeps the sealed copy those two processes read when they start and throne is down. */
       readonly seal?: (masks: ReadonlyArray<TapMask>, unmasked: Unmasked) => void
+      /** That copy, from before throne last stopped. */
+      readonly sealed?: () => ReadonlyArray<TapMask> | undefined
     } = {},
   ) {}
 
@@ -280,8 +282,10 @@ export class NetworkSecretsSync {
           value: entry.send.template.replaceAll(placeholder, () => value),
         })
       }
-      // One that cannot be read just now is still masked by the value it had.
-      const had = this.masks.filter(({ name }) => problems.has(name))
+      // One that cannot be read just now is still masked by the value it had: before throne
+      // started, when this is its first look.
+      const before = this.resolvedAt === 0 ? (this.also.sealed?.() ?? []) : this.masks
+      const had = before.filter(({ name }) => problems.has(name))
       this.masks = [
         ...Object.entries(got.values).map(([name, value]) => ({ name, value })),
         ...had,
@@ -303,7 +307,14 @@ export class NetworkSecretsSync {
     const next = JSON.stringify([this.rules, this.masks, unmasked])
     if (next !== this.handed || this.generation === "") {
       // Before any process is told: one that starts now reads what those running are told.
-      this.also.seal?.(this.masks, unmasked)
+      try {
+        this.also.seal?.(this.masks, unmasked)
+      } catch (error) {
+        // Those running are still told: only one that starts while throne is down goes without.
+        console.log(
+          `secrets: the sealed copy of what is masked was not written: ${error instanceof Error ? error.message : error}`,
+        )
+      }
       this.handed = next
       this.generation = randomUUID()
     }

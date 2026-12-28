@@ -62,6 +62,26 @@ export const sealMasks = (
   renameSync(`${file}.new`, file)
 }
 
+/** The sealed copy, or undefined when there is none that this machine's key opens. */
+export const openMasks = (
+  file: string,
+  sealer: Sealer,
+): { readonly masks: ReadonlyArray<Mask>; readonly unmasked: Unmasked } | undefined => {
+  try {
+    const { masks, unmasked } = JSON.parse(sealer.open(readFileSync(file, "utf8"))) as {
+      masks?: unknown
+      unmasked?: unknown
+    }
+    const good = (one: unknown): one is Mask =>
+      typeof (one as Mask | null)?.name === "string" && typeof (one as Mask).value === "string"
+    return Array.isArray(masks) && masks.every(good)
+      ? { masks, unmasked: (unmasked ?? {}) as Unmasked }
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export class MaskBook {
   private masks: ReadonlyArray<Mask> | undefined
   private unmasked: ReadonlyMap<string, ReadonlySet<string>> = new Map()
@@ -95,17 +115,9 @@ export class MaskBook {
   }
 
   private open(): void {
-    if (!this.kept) return
-    try {
-      const { masks, unmasked } = JSON.parse(
-        this.kept.sealer.open(readFileSync(this.kept.file, "utf8")),
-      ) as { masks?: unknown; unmasked?: unknown }
-      const good = (one: unknown): one is Mask =>
-        typeof (one as Mask | null)?.name === "string" && typeof (one as Mask).value === "string"
-      if (Array.isArray(masks) && masks.every(good)) this.set(masks, (unmasked ?? {}) as Unmasked)
-    } catch {
-      // None, or not one this machine's key opens: throne fills it.
-    }
+    // None: throne fills it.
+    const sealed = this.kept && openMasks(this.kept.file, this.kept.sealer)
+    if (sealed) this.set(sealed.masks, sealed.unmasked)
   }
 
   /** `text` as the session may send it to a model. Only after `ready`. */
