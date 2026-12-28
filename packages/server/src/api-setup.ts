@@ -51,7 +51,7 @@ export function setupActions(setup: MachineSetup): ReadonlyArray<ThroneAction> {
     action({
       name: "check_setup_provider",
       description:
-        "Ask an OpenAI-compatible API whether its address and the person's key work, before any of it is used. The key is kept sealed on this machine and never answered. An address on this machine or its network is asked only with local true: else `local` answers the address it leads to, for the person to confirm. changes names the provider being changed; without a key its saved one is used, when the host is the same. For the person's own page: a key does not belong in a tool's call.",
+        "Ask an OpenAI-compatible API whether its address and the person's key work, before any of it is used. The key is kept sealed on this machine and never answered. An address on this machine or its network is asked only with local true: else `local` answers the address it leads to, for the person to confirm. changes names the provider being changed; an empty address keeps the one it has, and without a key its saved one is used, when the host is the same. For the person's own page: a key does not belong in a tool's call.",
       method: "POST",
       path: "setup/provider/check",
       input: S.Struct({

@@ -47,7 +47,6 @@ type Step = typeof Step.Type
 const Provider = Schema.Struct({
   name: Schema.String,
   host: Schema.String,
-  baseUrl: Schema.String,
   model: Schema.String,
 })
 export const SetupView = Schema.Struct({
@@ -59,7 +58,6 @@ export const SetupView = Schema.Struct({
   providers: Schema.Array(Provider),
   pending: Schema.NullOr(
     Schema.Struct({
-      baseUrl: Schema.String,
       host: Schema.String,
       models: Schema.Array(Schema.String),
       changes: Schema.NullOr(Schema.String),
@@ -85,7 +83,7 @@ export const SetupMessage = UiSchema.TaggedEnum({
   ToggledTerminal: {},
   Copied: { text: Schema.String },
   AskedRemove: { what: Schema.NullOr(Schema.String) },
-  OpenedForm: { changes: Schema.NullOr(Schema.String), baseUrl: Schema.String },
+  OpenedForm: { changes: Schema.NullOr(Schema.String) },
   ClosedForm: {},
   EditedUrl: { value: Schema.String },
   EditedKey: { value: Schema.String },
@@ -266,7 +264,8 @@ export const SetupPage = Html.component({
         ...(mine ? { removing: null } : {}),
         // The key went to the machine: this page holds it no longer.
         ...(mine && of === "provider" ? { form: null } : {}),
-        ...(view.pending !== null && before?.pending?.baseUrl !== view.pending.baseUrl
+        ...(view.pending !== null &&
+        JSON.stringify(before?.pending) !== JSON.stringify(view.pending)
           ? { model: view.pending.models[0] ?? "" }
           : {}),
         ...($.model.folder === "" && $.props.folders[0] ? { folder: $.props.folders[0] } : {}),
@@ -295,9 +294,9 @@ export const SetupPage = Html.component({
     ToggledTerminal: ($) => $.evolve({ terminal: !$.model.terminal }),
     Copied: ($, { text }) => $.evolve({ copied: text }).run(CopyCode.make({ text })),
     AskedRemove: ($, { what }) => $.evolve({ removing: what }),
-    OpenedForm: ($, { changes, baseUrl }) =>
+    OpenedForm: ($, { changes }) =>
       $.evolve({
-        form: { changes, baseUrl, key: "", shown: false, local: null },
+        form: { changes, baseUrl: "", key: "", shown: false, local: null },
         error: null,
         removing: null,
       }),
@@ -696,7 +695,12 @@ export const SetupPage = Html.component({
                 .attr("placeholder", "https://api.example.com/v1")
                 .value(form.baseUrl)
                 .on("input", ({ value }) => M.EditedUrl({ value })),
-              Hint(h, "An OpenAI-compatible API. The address often ends in /v1."),
+              Hint(
+                h,
+                form.changes === null
+                  ? "An OpenAI-compatible API. The address often ends in /v1."
+                  : "Leave it empty to keep the one it has.",
+              ),
             ),
             FormRow(
               h,
@@ -742,7 +746,7 @@ export const SetupPage = Html.component({
                   ? "Yes, connect to it"
                   : "Connect",
               pending: waiting("provider"),
-            }).disabled(locked || form.baseUrl.trim() === ""),
+            }).disabled(locked || (form.changes === null && form.baseUrl.trim() === "")),
             Button(h, { kind: "quiet", label: "Cancel" }).on("click", M.ClosedForm()),
           ),
         )
@@ -810,7 +814,7 @@ export const SetupPage = Html.component({
                 hook: "setup-add-provider",
               })
                 .disabled(locked)
-                .on("click", M.OpenedForm({ changes: null, baseUrl: "" })),
+                .on("click", M.OpenedForm({ changes: null })),
             ],
       body: [
         ...view.providers.map((one) =>
@@ -826,7 +830,7 @@ export const SetupPage = Html.component({
                   : [
                       Button(h, { kind: "quiet", label: "Change" })
                         .disabled(locked)
-                        .on("click", M.OpenedForm({ changes: one.name, baseUrl: one.baseUrl })),
+                        .on("click", M.OpenedForm({ changes: one.name })),
                     ]),
                 ...remove(
                   one.name,

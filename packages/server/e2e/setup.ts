@@ -303,6 +303,8 @@ export async function run(s: System) {
 
     // New agents use it now, and the first one runs on it.
     const connected = await setup()
+    // A provider's address may hold a token in its path: only its host is ever answered.
+    assert.ok(!JSON.stringify(connected).includes("/v1"))
     const option = connected.options.find((one) => one.id === "omp:throne-local/example-preview")
     assert.ok(option)
     await page.select(".setup-default select", option.id)

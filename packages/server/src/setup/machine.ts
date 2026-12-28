@@ -74,11 +74,9 @@ export interface MachineSetupView {
   readonly providers: ReadonlyArray<{
     readonly name: string
     readonly host: string
-    readonly baseUrl: string
     readonly model: string
   }>
   readonly pending: {
-    readonly baseUrl: string
     readonly host: string
     readonly models: ReadonlyArray<string>
     readonly changes: string | null
@@ -444,13 +442,10 @@ export class MachineSetup {
       steps,
       providers: kept.providers.flatMap(({ name, model }) => {
         const provider = saved.find((one) => one.name === name)
-        return provider
-          ? [{ name, model, baseUrl: provider.baseUrl, host: new URL(provider.baseUrl).host }]
-          : []
+        return provider ? [{ name, model, host: new URL(provider.baseUrl).host }] : []
       }),
       pending: kept.pending
         ? {
-            baseUrl: kept.pending.baseUrl,
             host: new URL(kept.pending.baseUrl).host,
             models: kept.pending.models.map((one) => one.id),
             changes: kept.pending.changes ?? null,
@@ -548,14 +543,17 @@ export class MachineSetup {
     changes?: string | undefined
   }): Promise<{ local: string | null }> {
     return this.checking(async () => {
-      const to = endpointOf(args.baseUrl)
-      let key = args.key.trim()
-      if (/\s/.test(key)) throw new CheckError("key", "A key has no spaces in it. Copy it again.")
       const kept = await this.kept()
       const before = kept.providers.find((one) => one.name === args.changes)
       if (args.changes !== undefined && !before) throw new ActionError("no such provider", 404)
+      const saved = before
+        ? (await listProviders(this.deps.db)).find((one) => one.name === before.name)
+        : undefined
+      // Its address is never answered, only its host: a path may hold a token. Empty keeps it.
+      const to = endpointOf(args.baseUrl.trim() === "" && saved ? saved.baseUrl : args.baseUrl)
+      let key = args.key.trim()
+      if (/\s/.test(key)) throw new CheckError("key", "A key has no spaces in it. Copy it again.")
       if (key === "" && before) {
-        const saved = (await listProviders(this.deps.db)).find((one) => one.name === before.name)
         // The saved key goes only where it went before.
         if (saved && new URL(saved.baseUrl).origin === to.url.origin)
           key = await this.keyOf(before.secret)
