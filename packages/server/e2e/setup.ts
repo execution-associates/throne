@@ -12,7 +12,7 @@ const key = "sk-journey-4f9a1c7e2b"
 const secondKey = "sk-journey-second-77d0"
 
 /** An OpenAI-compatible API that takes one key, lists two models and runs one more. */
-function provider() {
+export function provider() {
   const asked: Array<{ path: string; key: string | null; model?: string; prompt?: string }> = []
   let good = key
   const server = Bun.serve({
@@ -56,7 +56,7 @@ function provider() {
 }
 
 /** The vendors' addresses, answered by a `curl` first on the journey's PATH. */
-async function vendors(s: System) {
+export async function vendors(s: System) {
   const program = join(import.meta.dir, "setup-program.ts")
   const dir = join(s.home, "vendors")
   await mkdir(dir, { recursive: true })
