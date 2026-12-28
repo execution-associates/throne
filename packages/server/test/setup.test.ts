@@ -218,9 +218,8 @@ test("an installer is its vendor's, whole before it runs, and never through anot
 
 const provider = {
   name: "example",
-  baseUrl: "https://api.example.com/v1",
+  baseUrl: "http://127.0.0.1:8381/llm/openai/example",
   model: "example-large",
-  keyCommand: "throne secret get PROVIDER_EXAMPLE_KEY",
 }
 
 test("omp's own models.yml keeps what is the person's, and gains and loses only throne's", () => {
@@ -230,7 +229,8 @@ test("omp's own models.yml keeps what is the person's, and gains and loses only 
       "throne-example": {
         baseUrl: provider.baseUrl,
         api: "openai-completions",
-        apiKey: "!throne secret get PROVIDER_EXAMPLE_KEY",
+        auth: "none",
+        headers: { "x-throne-terminal": '!printf %s "$HC_TERMINAL_ID"' },
         models: [{ id: "example-large", name: "example-large" }],
       },
     },

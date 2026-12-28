@@ -115,15 +115,16 @@ else if (name === "omp") {
   const prompt = args[args.indexOf("--") + 1]!
   const at = selector.indexOf("/")
   const config = Bun.YAML.parse(readFileSync(join(home, ".omp/agent/models.yml"), "utf8")) as {
-    providers: Record<string, { baseUrl: string; apiKey: string }>
+    providers: Record<string, { baseUrl: string; headers: Record<string, string> }>
   }
   const provider = config.providers[selector.slice(0, at)]!
-  const key = Bun.spawnSync(["sh", "-c", provider.apiKey.slice(1)])
-    .stdout.toString()
-    .trim()
+  const told = Object.entries(provider.headers).map(([name, line]) => [
+    name,
+    Bun.spawnSync(["sh", "-c", line.slice(1)]).stdout.toString(),
+  ])
   const answer = await fetch(`${provider.baseUrl}/chat/completions`, {
     method: "POST",
-    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    headers: { ...Object.fromEntries(told), "content-type": "application/json" },
     body: JSON.stringify({
       model: selector.slice(at + 1),
       messages: [{ role: "user", content: prompt }],

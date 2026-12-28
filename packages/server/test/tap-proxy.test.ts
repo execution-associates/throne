@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { MaskBook } from "../src/mask-book.ts"
 import { Tap } from "../src/tap.ts"
 import { ensureCertificates, routeOf, startTap } from "../src/tap-proxy.ts"
 
@@ -97,7 +98,7 @@ test("a login goes to Anthropic with its request and nowhere else, and a secret 
   const tap = startTap({
     dir,
     port,
-    tap: new Tap(`http://127.0.0.1:${anthropic.port}`, undefined, 5000),
+    tap: new Tap(`http://127.0.0.1:${anthropic.port}`, undefined, new MaskBook(undefined, 5000)),
   })
   const control = (path: string, init: RequestInit = {}) =>
     fetch(`http://tap${path}`, { unix: join(dir, "tap.sock"), ...init } as RequestInit)

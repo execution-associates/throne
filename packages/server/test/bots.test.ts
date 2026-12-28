@@ -127,6 +127,8 @@ async function world(
       return { ANTHROPIC_MODEL: "deepseek/v4-flash" }
     },
     tap: async (spec) => (spec.machine ? undefined : tapped),
+    tapWanted: () => true,
+    gatewayUrls: () => ["http://127.0.0.1:8290/llm"],
     omp: async () => ({
       extension: "/home/.throne/omp/chat/throne.js",
       overlay: "/home/.throne/omp/bot.yml",
@@ -593,6 +595,8 @@ test("a bot on this machine goes out through the tap while it is up, labelled so
   await bots.tick()
   expect(runs[0]?.env).toEqual(claudeEnv)
   expect(runs[0]?.labels).not.toHaveProperty("throne.tap")
+  // The tap was down: its page says that nothing hides the secrets.
+  expect(runs[0]?.labels).toMatchObject({ "throne.unmasked": "tap" })
   setTap(tapEnvFake)
   await bots.save({ name: "tapped", folder: "/bots/tapped" })
   await bots.save({ name: "cheap", folder: "/bots/cheap", profile: "economy" })
@@ -601,6 +605,7 @@ test("a bot on this machine goes out through the tap while it is up, labelled so
     runs.find((one) => (one.labels as Record<string, string>)["throne.bot"] === name)
   expect(run("tapped")?.env).toEqual({ ...claudeEnv, ...tapEnvFake })
   expect(run("tapped")?.labels).toMatchObject({ "throne.tap": "1" })
+  expect(run("tapped")?.labels).not.toHaveProperty("throne.unmasked")
   // A profile that keeps Anthropic's endpoint goes through it too.
   expect(run("cheap")?.env).toMatchObject({ ...tapEnvFake, ANTHROPIC_MODEL: "deepseek/v4-flash" })
 })
@@ -624,7 +629,23 @@ test("a bot goes out directly on another endpoint, or when its store sets the ta
   await bots.save({ name: "bundled", folder: "/bots/bundled" })
   await bots.save({ name: "unlisted", folder: "/bots/unlisted" })
   await bots.tick()
-  expect(runs).toHaveLength(6)
+  await bots.save({ name: "omp-own", folder: "/bots/o1", harness: "omp", model: "anthropic/x" })
+  await bots.save({ name: "omp-set-up", folder: "/bots/o2", harness: "omp", model: "throne-x/m" })
+  await bots.tick()
+  const labels = Object.fromEntries(
+    runs.map((run) => run.labels as Record<string, string>).map((one) => [one["throne.bot"], one]),
+  )
+  // Throne's gateway masks what goes through it. Every other way says why nothing does.
+  expect(labels.gw).toMatchObject({ "throne.masked": "1" })
+  expect(labels["omp-set-up"]).toMatchObject({ "throne.masked": "1" })
+  for (const [name, why] of [
+    ["proxied", "environment"],
+    ["elsewhere", "environment"],
+    ["far", "machine"],
+    ["omp-own", "omp"],
+  ] as const)
+    expect(labels[name]).toMatchObject({ "throne.unmasked": why })
+  runs.length = 6
   for (const run of runs) {
     expect(run.env as Record<string, string>).not.toHaveProperty("HTTPS_PROXY")
     expect((run.labels as Record<string, string>)["throne.tap"]).toBeUndefined()

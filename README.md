@@ -250,7 +250,10 @@ Chat show it as it is written. It is the same binary, run as its own process
   call the API without holding the key; a session started before the host was
   added needs a restart to trust it. Every value is masked as `⟨secret NAME⟩`
   in what a session sends its model, wherever it shows up; an agent can reveal
-  one (`read_secret`) or unmask it in its own session (`unmask_secret`).
+  one (`read_secret`) or unmask it in its own session (`unmask_secret`). Models
+  reached through Throne's own gateway are sent the same masked text. A session
+  that nothing masks (Oh My Pi on a login of its own, another machine) says so on
+  its page. While it does not know your secrets, neither sends anything.
   Secrets change only from this machine's own throne.
   [docs/development.md](docs/development.md#secrets) says which clients the
   tap covers and its limits.

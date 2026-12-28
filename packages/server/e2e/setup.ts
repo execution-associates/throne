@@ -248,10 +248,10 @@ export async function run(s: System) {
     const untapped = await claudeAgent()
     await s.until(async () => labels(untapped), "the agent")
     await page.goto(`${base}/agent/${untapped.address}`)
-    await shown("your saved secrets are not hidden from the model", ".agent-untapped")
+    await shown("your saved secrets are not hidden from the model", ".session-unmasked")
     await page.goto(`${base}/agent/${tapped.address}`)
     await shown("Survey the harbor")
-    assert.equal(await page.$(".agent-untapped"), null)
+    assert.equal(await page.$(".session-unmasked"), null)
     for (const { address } of [tapped, untapped])
       await s.api("terminals/close", { terminal: address })
     await page.goto(`${base}/setup`)
@@ -298,8 +298,8 @@ export async function run(s: System) {
     await button(pick, "Use this model")
     await shown("using example-preview", way("provider"))
     const omp = await readFile(join(s.home, ".omp/agent/models.yml"), "utf8")
-    assert.match(omp, /throne-local:\n\s+baseUrl: http:\/\/127\.0\.0\.1:\d+\/v1\n/)
-    assert.match(omp, /apiKey: .*!env THRONE_URL=\S+ .*secret get PROVIDER_LOCAL_KEY/)
+    assert.match(omp, /throne-local:\n\s+baseUrl: http:\/\/127\.0\.0\.1:\d+\/llm\/openai\/local\n/)
+    assert.ok(!/apiKey|PROVIDER_LOCAL_KEY/.test(omp), "omp holds no key and no way to one")
 
     // New agents use it now, and the first one runs on it.
     const connected = await setup()

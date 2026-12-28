@@ -3135,11 +3135,11 @@ test("a Claude Code agent started while the tap is down is labelled so, and one 
     return runs.at(-1) as { labels: Record<string, string>; env?: Record<string, string> }
   }
   const down = await start()
-  expect(down.labels["throne.untapped"]).toBe("1")
+  expect(down.labels["throne.unmasked"]).toBe("tap")
   expect(down.env?.HTTPS_PROXY).toBeUndefined()
   up = true
   const after = await start()
-  expect(after.labels["throne.untapped"]).toBeUndefined()
+  expect(after.labels["throne.unmasked"]).toBeUndefined()
   expect(after.labels["throne.tap"]).toBe("1")
   expect(after.env?.HTTPS_PROXY).toBe(status.proxy)
 })

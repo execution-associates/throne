@@ -123,8 +123,8 @@ export interface MachineSetupDeps {
   readonly runProgram: (params: Record<string, unknown>) => Promise<{ address?: string }>
   /** Whether agents or bots were ever here: then nobody is sent to these screens. */
   readonly used: () => Promise<boolean>
-  /** The shell line that prints one of throne's secrets, for omp. */
-  readonly keyCommand: (secret: string) => string
+  /** Throne's model gateway as a program here reaches it now, for omp: `http://127.0.0.1:<port>/llm`. */
+  readonly gateway: () => string
   readonly ownPorts: () => ReadonlyArray<number>
   /** Runs create_agent, as the UI does. */
   readonly createAgent: (args: Record<string, unknown>) => Promise<unknown>
@@ -680,16 +680,15 @@ export class MachineSetup {
 
   /** Oh My Pi's models.yml, with the providers connected here. Written before omp is installed too. */
   private async writeOmp(mine: Kept["providers"], saved: ReadonlyArray<Provider>) {
-    const want = mine.flatMap(({ name, model, secret }): ReadonlyArray<OmpProvider> => {
+    const want = mine.flatMap(({ name, model }): ReadonlyArray<OmpProvider> => {
       const provider = saved.find((one) => one.name === name)
       if (!provider) return []
       return [
         {
           name,
           model,
-          baseUrl: provider.baseUrl,
+          baseUrl: `${this.deps.gateway()}/openai/${name}`,
           contextWindow: provider.models.find((one) => one.id === model)?.contextWindow,
-          keyCommand: this.deps.keyCommand(secret),
         },
       ]
     })
@@ -710,7 +709,7 @@ export class MachineSetup {
       throw new ActionError("Oh My Pi's models.yml on this machine could not be written.", 502)
   }
 
-  /** At throne's start and once omp is here: where throne is may have changed since. */
+  /** At throne's start, once omp is here and before an agent of it: where the gateway is can change. */
   async tellOmp(): Promise<void> {
     const { providers } = await this.kept()
     if (providers.length > 0) await this.writeOmp(providers, await listProviders(this.deps.db))

@@ -1,6 +1,5 @@
 import type { Html } from "effect/ui/html"
 import type { Changes as FolderChanges, Terminal } from "@throne/protocol"
-import { untappedLabel } from "@throne/protocol"
 import { type DiffFile, parseDiff } from "../domain/diff.ts"
 import { endLabel, idOf, machineOf, parkable, projectOf, titleOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
@@ -8,7 +7,7 @@ import { type AppModel, hasClaudeSession, chatOnly, viewOf } from "../model.ts"
 import { agentsRoute, type AgentTab, href } from "../routes.ts"
 import { Bar } from "../ui.ts"
 import { Icon } from "../icons.ts"
-import { tapDown } from "../ui/tapDown.ts"
+import { Unmasked } from "../ui/unmasked.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button, HeaderMenuButton, RemoteLink } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
@@ -310,12 +309,7 @@ export const AgentView = (
           ),
       ],
     }),
-    terminal.live &&
-      terminal.labels[untappedLabel] === "1" &&
-      h.p
-        .class("agent-untapped flex-none border-b border-line bg-plate px-4 py-2 text-12 text-warn")
-        .attr("role", "status")
-        .children(`${tapDown} Then restart this agent.`),
+    Unmasked(h, terminal),
     // Other mods' panes, mirrored by the throne mod, above the chat (the terminal draws its own).
     viewOf(model, terminal) === "chat" &&
       h.section

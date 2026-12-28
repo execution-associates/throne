@@ -9,7 +9,7 @@ import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { linked } from "../linked/marker.ts"
 import { ErrorLine, State } from "../settings/parts.ts"
-import { tapDown } from "../ui/tapDown.ts"
+import { ompUnmasked, tapDown } from "../ui/unmasked.ts"
 import { writeClipboard } from "../terminal/clipboard.ts"
 import { TerminalPane } from "../terminal/TerminalPane.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
@@ -648,6 +648,7 @@ export const SetupPage = Html.component({
                   ]
                 : [signIn("codex")],
       body: [
+        h.p.class("setup-omp text-13 text-warn").children(ompUnmasked),
         lacking.length > 0 &&
           codexSteps.length === 0 &&
           !(ompInstall && ofCodex) &&
@@ -1003,6 +1004,9 @@ export const SetupPage = Html.component({
             view.tap === "down" &&
               (view.default === "claude:" || /^claude:[^/]+$/.test(view.default ?? "")) &&
               h.p.class("setup-tap text-13 text-warn").attr("role", "alert").children(tapDown),
+            view.default?.startsWith("omp:") === true &&
+              !view.default.startsWith("omp:throne-") &&
+              h.p.class("setup-omp text-13 text-warn").children(ompUnmasked),
             errorAt("agent-start"),
             h.div.class("flex flex-wrap items-center gap-2").children(
               Button(h, {

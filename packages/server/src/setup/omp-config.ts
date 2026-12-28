@@ -1,18 +1,20 @@
 // Throne's entries in Oh My Pi's own models.yml (`providers`, docs/models.md in its repository):
 // one per provider connected here, named `throne-…` so they are never taken for the person's.
-// Everything else in the file, comments included, stays as it was. The key is not in it: omp runs
-// the command given for `apiKey` when it needs one, and that command asks throne.
+// Everything else in the file, comments included, stays as it was. omp reaches such a provider
+// through throne's model gateway (llm/gateway.ts `serveOpenAi`), which hides the secrets in what
+// it sends and holds the key, so omp has none. It says which terminal it runs in, for what the
+// person's agent unmasked there.
+import { terminalHeader } from "../mask-book.ts"
 import { parseDocument } from "yaml"
 
 export class OmpConfigError extends Error {}
 
 export interface OmpProvider {
   readonly name: string
+  /** Its address on throne's gateway. */
   readonly baseUrl: string
   readonly model: string
   readonly contextWindow?: number | undefined
-  /** The shell line that prints its key. */
-  readonly keyCommand: string
 }
 
 const prefix = "throne-"
@@ -20,6 +22,22 @@ export const ompProviderId = (name: string): string => `${prefix}${name}`
 /** What `omp --model` takes for a provider connected here. */
 export const ompModelOf = (one: { readonly name: string; readonly model: string }): string =>
   `${ompProviderId(one.name)}/${one.model}`
+
+/** Whether a model is one of a provider connected here, and so masked by throne's gateway. */
+export const isThroneOmpModel = (selector: string): boolean => selector.startsWith(prefix)
+
+/**
+ * What an agent on such a model runs the rest of omp's work on: titles, summaries, plans, helpers
+ * and its advisor would else go to any other login omp has, which throne does not mask and the
+ * person did not pick for it.
+ */
+export const ompRolesOn = (selector: string): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    ["default", "smol", "slow", "plan", "advisor", "vision", "tiny", "memory"].map((role) => [
+      role,
+      selector,
+    ]),
+  )
 
 /** models.yml with exactly these providers of throne's in it; undefined when that changes nothing. */
 export const withProviders = (
@@ -44,7 +62,8 @@ export const withProviders = (
       {
         baseUrl: one.baseUrl,
         api: "openai-completions",
-        apiKey: `!${one.keyCommand}`,
+        auth: "none",
+        headers: { [terminalHeader]: '!printf %s "$HC_TERMINAL_ID"' },
         models: [
           {
             id: one.model,

@@ -106,8 +106,12 @@ its terminal: no theme to pick, no setup of omp's, no trust question. Claude Cod
 
 On the Claude plan, the reply appears as it is written, not all at once. Then the masking: B adds a
 secret `CHECK_WORD` with a made-up value of ten letters or more (Settings › Connections › Secrets, on the
-machine's own address, since the link refuses it), and asks the agent to run `throne secret get CHECK_WORD` and repeat
-what it printed. **See:** the agent says `⟨secret CHECK_WORD⟩`, never the value.
+machine's own address, since the link refuses it), and asks each of the four agents to run
+`throne secret get CHECK_WORD` and repeat what it printed. **See:** both on the provider and the one on
+the Claude plan say `⟨secret CHECK_WORD⟩`, never the value. Oh My Pi on the ChatGPT plan does see it, and
+its page says at the top that secrets are not hidden there, as the setup did before that sign-in.
+
+A stops and starts Throne while an agent works (`systemctl restart throne`). **See:** the agent goes on.
 
 B looks at each account's usage page: the plan or the credit used is the one chosen.
 

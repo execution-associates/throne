@@ -36,6 +36,7 @@ import {
 import { join } from "node:path"
 import type { Socket } from "bun"
 import { stateDir } from "./store.ts"
+import { MaskBook, maskFile, maskSealer } from "./mask-book.ts"
 import { Tap } from "./tap.ts"
 import { anthropicHost, forwardInjected, rulesByHost, type TapRule } from "./tap-inject.ts"
 
@@ -441,13 +442,14 @@ export function rulesOf(body: unknown):
   return { generation, rules: kept, masks: keptMasks, unmasked: keptUnmasked }
 }
 
-/** How long a request waits, on a tap just started, for throne to say what to mask. */
-const masksWaitMs = 20_000
+/** Just started, a request waits this long for throne to say what to hide, then is refused. */
+export const masksWaitMs = 10_000
 
 /** The process `throne tap` runs: until it is stopped. */
 export async function runTap(): Promise<void> {
   const port = Number(process.env.THRONE_TAP_PORT ?? defaultTapPort)
-  startTap({ dir: tapDir(), port, tap: new Tap(undefined, undefined, masksWaitMs) })
+  const book = new MaskBook({ file: maskFile(), sealer: maskSealer() }, masksWaitMs)
+  startTap({ dir: tapDir(), port, tap: new Tap(undefined, undefined, book) })
   console.log(`throne tap: proxy on 127.0.0.1:${port}, control on ${tapSocket()}`)
   // The listeners keep the process alive.
   await new Promise(() => {})
@@ -491,7 +493,7 @@ export function startTap({ dir, port, tap }: { dir: string; port: number; tap: T
         if (!given) return new Response("bad rules", { status: 400 })
         try {
           network.apply(given.generation, given.rules)
-          tap.setMasks(given.masks, given.unmasked)
+          tap.book?.set(given.masks, given.unmasked)
         } catch (error) {
           return new Response(error instanceof Error ? error.message : "could not apply", {
             status: 500,

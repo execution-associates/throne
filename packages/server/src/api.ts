@@ -8,7 +8,7 @@ import { ownerIdentity } from "./page-owner.ts"
 // arguments.
 import { type TapReader, tapEnv } from "./tap-client.ts"
 import type { TapStatus } from "./tap-proxy.ts"
-import { untappedLabel } from "@throne/protocol"
+import { maskedLabel, unmaskedLabel, type UnmaskedWhy } from "@throne/protocol"
 import type { Db } from "@throne/chat-server/pg"
 import { basename, isAbsolute } from "node:path"
 import {
@@ -37,6 +37,7 @@ import {
 import { Schema } from "effect"
 import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
+import { isThroneOmpModel, ompRolesOn } from "./setup/omp-config.ts"
 import { gatewayModeFor, withGatewayArgs } from "./gateway-mode.ts"
 import { sessionGateway } from "./llm-service.ts"
 import {
@@ -136,6 +137,7 @@ import { generatedAgents, ModelsError, readModels, validateAgents, writeAgents }
 import { answers, shortArchived } from "./short-lists.ts"
 import type { Session } from "./transcript.ts"
 import { conversationOf, Namer, NamingError, NamingFailed, namingActions } from "./naming.ts"
+import { namingBy } from "./naming-source.ts"
 import type { SessionMod } from "./session-mod.ts"
 import { modArgs } from "./modplugin.ts"
 import {
@@ -228,6 +230,8 @@ export interface ApiDeps {
   readonly llmService?: { readonly url: string; current(): string | undefined }
   /** The tap Claude Code agents here go out through, so their Chats stream (tap-client.ts). */
   readonly tap?: TapReader
+  /** Writes where throne's gateway is now in omp's own file, before an agent of omp starts on it. */
+  readonly ompProviders?: () => Promise<void>
   /** The tap once it holds the secrets to mask; `tap.status` when not given. */
   readonly tapReady?: () => Promise<TapStatus | undefined>
   /** Reads a profile's auth token reference; `resolveRef` when not given. */
@@ -604,6 +608,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   const nameFrom = async (
     session: Session | undefined,
     otherwise: { program: string; cwd: string } | null,
+    labels: Readonly<Record<string, string>>,
   ): Promise<string> => {
     try {
       if (session) {
@@ -613,7 +618,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         ])
         const records = first.more ? [...first.records, ...last.records] : first.records
         const conversation = conversationOf(records)
-        if (conversation !== "") return (await naming.nameConversation(conversation)).title
+        if (conversation !== "")
+          return (await naming.nameConversation(conversation, namingBy(labels))).title
       }
       if (otherwise) return (await naming.nameTerminal(otherwise.program, otherwise.cwd)).title
       throw new NamingError("nothing to name it from")
@@ -845,7 +851,16 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   // A headless PTY can answer OSC 11 before the browser attaches. Both
   // detection outcomes must select the launching screen's palette, without
   // changing the shared config or the palette of another agent.
-  const ompLook = async (machine: string | null, labels: Record<string, string>) => {
+  /** An omp agent's overlay: its theme and, on a provider connected in the setup, its other models. */
+  const ompLook = async (
+    machine: string | null,
+    labels: Record<string, string>,
+  ): Promise<Record<string, unknown> | undefined> => {
+    const model = labels["throne.model"] ?? ""
+    const theme = await ompThemeLook(machine, labels)
+    return isThroneOmpModel(model) ? { ...theme, modelRoles: ompRolesOn(model) } : theme
+  }
+  const ompThemeLook = async (machine: string | null, labels: Record<string, string>) => {
     if (!ompTheme) return undefined
     const scheme = labels["throne.scheme"]
     const screen = scheme === "light" || scheme === "dark" ? scheme : await claudeTheme?.scheme()
@@ -1110,7 +1125,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
    * so its Chat streams and its calls to allow-listed hosts carry their
    * network secrets and no secret reaches the model. A session started while the
    * tap is down, or does not know the secrets yet, goes out directly, and is
-   * labelled so: its page says what it goes without. Its base URL stays Anthropic's
+   * labelled so, as is every other session that nothing masks (`unmaskedLabel`):
+   * its page says so. One on throne's model gateway is masked there. Its base URL stays Anthropic's
    * (Remote Control needs that). Not one on a profile's endpoint, nor one on
    * another machine, which does not reach this one's loopback.
    */
@@ -1118,16 +1134,28 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     machine: string | null,
     env: Record<string, string>,
     labels: Record<string, string>,
+    harness: string = labels["throne.harness"] ?? "claude",
+    model: string = labels["throne.model"] ?? "",
   ) => {
-    delete labels["throne.tap"]
-    delete labels[untappedLabel]
-    if (machine !== null || env.ANTHROPIC_BASE_URL !== undefined || !deps.tap) return
-    if (process.env.THRONE_TAP === "0") return
-    const tap = await (deps.tapReady ? deps.tapReady() : deps.tap.status())
-    if (!tap) {
-      labels[untappedLabel] = "1"
+    for (const label of ["throne.tap", maskedLabel, unmaskedLabel]) delete labels[label]
+    const unmasked = (why: UnmaskedWhy) => void (labels[unmaskedLabel] = why)
+    if (machine !== null) return unmasked("machine")
+    if (harness === "claude-sdk") return unmasked("sdk")
+    if (harness === "omp") {
+      // A provider connected in the setup is reached through throne's gateway, which masks.
+      if (!isThroneOmpModel(model)) return unmasked("omp")
+      await deps.ompProviders?.()
+      labels[maskedLabel] = "1"
       return
     }
+    if (env.ANTHROPIC_BASE_URL !== undefined) {
+      if (!gatewayUrls(machine).includes(env.ANTHROPIC_BASE_URL)) return unmasked("endpoint")
+      labels[maskedLabel] = "1"
+      return
+    }
+    if (!deps.tap || process.env.THRONE_TAP === "0") return
+    const tap = await (deps.tapReady ? deps.tapReady() : deps.tap.status())
+    if (!tap) return unmasked("tap")
     Object.assign(env, tapEnv(tap))
     labels["throne.tap"] = "1"
   }
@@ -1438,6 +1466,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           ...argsFromLabels(labels),
         ],
       })
+      await tapInto(machine, env, labels)
       await ompShellEnv(env, machine, labels)
     } else {
       await tapInto(machine, env, labels)
@@ -2036,7 +2065,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           })
           claude.splice(0, claude.length, ...withGatewayArgs(claude, mode))
         }
-        if (!omp && !sdk) await tapInto(machine, env, labels)
+        await tapInto(machine, env, labels, harness, omp ? ompModel : claudeModel)
         // Show the launch settings until the session reports its own selection.
         if (claudeModel || ompModel) labels["throne.model"] = claudeModel || ompModel
         if (claudeEffort || ompEffort) labels["throne.effort"] = claudeEffort || ompEffort
@@ -2186,7 +2215,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           // Named from its prompt in the background; the start never waits.
           const titling = args.autoTitle ?? (await naming.settings()).agents
           if (address && title === "" && prompt !== "" && titling) {
-            void naming.later(`agent ${address}`, () => naming.nameAgent(prompt), nameAs(address))
+            void naming.later(
+              `agent ${address}`,
+              () => naming.nameAgent(prompt, namingBy(labels)),
+              nameAs(address),
+            )
           }
           return address
         }
@@ -2907,6 +2940,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           found.labels["throne.kind"] === "agent"
             ? null
             : { program: found.program ?? found.title, cwd: found.cwd ?? "" },
+          found.labels,
         )
         await call("terminal.label", { terminal: found.address, labels: { "throne.title": title } })
         return { address: found.address, title }
@@ -3260,6 +3294,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             ...(labels["throne.harness"] === "omp" ? {} : await resumeEnvironment(machine, labels)),
             ...handed.env,
           }
+          await tapInto(machine, env, labels)
           if (labels["throne.harness"] === "omp") await ompShellEnv(env, machine, labels)
           // Its channels again, for Claude Code; omp has none.
           const channels =
@@ -3347,7 +3382,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       run: async ({ id }) => {
         const session = await deps.parked.sessionOf(Number(id))
         if (!session) throw new ActionError("throne did not keep this agent's session", 409)
-        const parked = await deps.parked.rename(Number(id), await nameFrom(session, null))
+        const labels = await deps.parked.labelsOf(Number(id))
+        const parked = await deps.parked.rename(Number(id), await nameFrom(session, null, labels))
         if (!parked) throw new ActionError("not found", 404)
         return { parked }
       },

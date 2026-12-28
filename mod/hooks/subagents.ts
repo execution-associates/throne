@@ -235,6 +235,18 @@ export function throughConnector(
   }
 }
 
+const sessionName = "x-claude-code-session-id"
+const sessionHeader = (headers: unknown): Record<string, string> => {
+  if (typeof headers !== "object" || headers === null) return {}
+  const pairs: Array<[string, unknown]> = Array.isArray(headers)
+    ? headers
+    : typeof (headers as Headers).entries === "function"
+      ? [...(headers as Headers).entries()]
+      : Object.entries(headers)
+  const value = pairs.find(([name]) => String(name).toLowerCase() === sessionName)?.[1]
+  return typeof value === "string" ? { [sessionName]: value } : {}
+}
+
 /** Only the engine's Messages requests enter here. Never forward the session's
  * login, proxy settings or compression to the gateway, even on a retry. `gateway`
  * is an address on this machine that serves /llm (`throne llm`, or throne itself),
@@ -242,7 +254,7 @@ export function throughConnector(
  * the request instead when the first is down before it is sent. A request is
  * sent once: a failure after sending may follow one the provider took. */
 export async function routeModel<
-  E extends { url: string; init?: { body?: unknown } },
+  E extends { url: string; init?: { body?: unknown; headers?: unknown } },
   R extends { value?: { status: number; headers?: Record<string, string> }; deny?: string },
 >(
   gateway: string | Send<R>,
@@ -269,6 +281,8 @@ export async function routeModel<
   const headers = {
     "content-type": "application/json",
     ...(subscription ? { "x-throne-can-hand-off": "1" } : {}),
+    // Which session asks, for the secrets the person let it see; nothing of its login.
+    ...sessionHeader(e.init?.headers),
   }
   const path = `${match[2]}${match[3] ?? ""}`
   let result

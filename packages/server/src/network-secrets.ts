@@ -11,14 +11,16 @@
 //   they would cut words.
 //
 // Throne reads the values and hands them over the tap's socket, kept in its
-// memory only: again whenever the tap's generation is not throne's (the tap
+// memory only, and to the model gateway for the models it serves (mask-book.ts):
+// again whenever the tap's generation is not throne's (the tap
 // restarted, a secret changed), and every hour, so a reference follows its
 // secret.
 import type { Db } from "@throne/chat-server/pg"
 import { randomUUID } from "node:crypto"
 import type { AgentSecrets } from "./agent-secrets.ts"
 import { readSecret, writeSecret } from "./secrets.ts"
-import type { TapMask, TapRules } from "./tap-client.ts"
+import type { MaskBook, Unmasked } from "./mask-book.ts"
+import type { MaskHolder, TapMask, TapRules } from "./tap-client.ts"
 import type { TapStatus } from "./tap-proxy.ts"
 import { anthropicHost, reservedHeaders, ruleHeader, ruleHost, type TapRule } from "./tap-inject.ts"
 
@@ -152,7 +154,21 @@ export class NetworkSecretsSync {
     private readonly refreshMs = 3600_000,
     /** 30 s, not every tick: a failing read is not cached, and every read spends 1Password's quota. */
     private readonly retryMs = 30_000,
+    private readonly also: {
+      /** The model gateway in its own process (llm-service.ts), handed the masks as the tap is. */
+      readonly gateway?: MaskHolder
+      /** The gateway throne serves itself, in this process. */
+      readonly book?: MaskBook
+      /** Keeps the sealed copy those two processes read when they start and throne is down. */
+      readonly seal?: (masks: ReadonlyArray<TapMask>, unmasked: Unmasked) => void
+    } = {},
   ) {}
+
+  private unmaskedNow(): Unmasked {
+    return Object.fromEntries(
+      [...this.unmasked].map(([session, names]) => [session, [...names].sort()]),
+    )
+  }
 
   /** The send rules, with why a secret could not be read. */
   async view(): Promise<ReadonlyArray<SendView>> {
@@ -171,6 +187,7 @@ export class NetworkSecretsSync {
     const names = this.unmasked.get(session) ?? new Set<string>()
     names.add(name)
     this.unmasked.set(session, names)
+    this.also.book?.set(this.masks, this.unmaskedNow())
     await this.changed()
   }
 
@@ -275,19 +292,26 @@ export class NetworkSecretsSync {
       this.problems = problems
       this.revision = kept
       this.resolvedAt = this.now()
+      this.also.book?.set(this.masks, this.unmaskedNow())
     }
   }
 
   private async round(): Promise<void> {
     await this.read()
-    const unmasked = Object.fromEntries(
-      [...this.unmasked].map(([session, names]) => [session, [...names].sort()]),
-    )
+    const unmasked = this.unmaskedNow()
     // A new generation only when what the tap is to hold changed.
     const next = JSON.stringify([this.rules, this.masks, unmasked])
     if (next !== this.handed || this.generation === "") {
+      // Before any process is told: one that starts now reads what those running are told.
+      this.also.seal?.(this.masks, unmasked)
       this.handed = next
       this.generation = randomUUID()
+    }
+    const gateway = this.also.gateway
+    if (gateway) {
+      const held = await gateway.generation()
+      if (held !== undefined && held !== this.generation)
+        await gateway.tell(this.generation, this.masks, unmasked)
     }
     const status = await this.tap.status()
     if (!status || status.generation === this.generation) return

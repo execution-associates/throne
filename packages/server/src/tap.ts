@@ -22,8 +22,9 @@
 // On the way out, every secret's value throne handed it (network-secrets.ts)
 // is replaced with ⟨secret NAME⟩, as typed and as JSON writes it in a
 // string, but those the session unmasked: the model never reads a key a
-// command printed or a file held. A body sent compressed is passed on as it
-// came (Claude Code sends JSON as it is).
+// command printed or a file held (mask-book.ts). While it does not know the
+// secrets, or cannot unpack a request, it refuses it rather than send it so.
+import { type MaskBook, unknownMasks, unpacked } from "./mask-book.ts"
 
 /** Where the tap sends what it is given; a test points it elsewhere. */
 export const anthropicUpstream = "https://api.anthropic.com"
@@ -73,75 +74,19 @@ function mainThread(headers: Headers, body: ArrayBuffer | undefined): boolean {
   }
 }
 
-/** What a value is put in place of, in what a session sends its model. */
-export const maskOf = (name: string) => `⟨secret ${name}⟩`
-
-/** `text` with every value of `masks` replaced, but those named in `keep`. */
-export function maskText(
-  text: string,
-  masks: ReadonlyArray<{ readonly name: string; readonly value: string }>,
-  keep: ReadonlySet<string> = new Set(),
-): string {
-  let out = text
-  // The longest first, so a value inside another is not cut out of it first.
-  for (const mask of [...masks].sort((a, b) => b.value.length - a.value.length)) {
-    if (keep.has(mask.name) || mask.value === "") continue
-    const escaped = JSON.stringify(mask.value).slice(1, -1)
-    for (const form of escaped === mask.value ? [mask.value] : [mask.value, escaped]) {
-      if (out.includes(form)) out = out.split(form).join(maskOf(mask.name))
-    }
-  }
-  return out
-}
+/** Claude Code tries a 503 again by itself, then shows what it says. */
+const refused = (message: string) =>
+  Response.json({ type: "error", error: { type: "api_error", message } }, { status: 503 })
 
 export class Tap {
   private readonly sessions = new Map<string, Buffer>()
-  private masks: ReadonlyArray<{ readonly name: string; readonly value: string }> = []
-  private unmasked: ReadonlyMap<string, ReadonlySet<string>> = new Map()
-
-  /** throne's masks and which session unmasked which (network-secrets.ts); in memory only. */
-  setMasks(
-    masks: ReadonlyArray<{ readonly name: string; readonly value: string }>,
-    unmasked: Readonly<Record<string, ReadonlyArray<string>>>,
-  ): void {
-    this.masks = masks
-    this.told()
-    this.unmasked = new Map(
-      Object.entries(unmasked).map(([session, names]) => [session, new Set(names)]),
-    )
-  }
 
   constructor(
     private readonly upstream: string = anthropicUpstream,
     private readonly now: () => number = Date.now,
-    /**
-     * A tap that has just started does not know the secrets yet: a request waits this long for
-     * throne to hand them over (every few seconds) before it goes on as it is.
-     */
-    private readonly waitMs = 0,
+    /** The secrets to hide. Without one nothing is hidden: tests of what else the tap does. */
+    readonly book?: MaskBook,
   ) {}
-
-  private told: () => void = () => {}
-  private readonly handed = new Promise<void>((resolve) => {
-    this.told = resolve
-  })
-  private waited = false
-
-  private async masksKnown(): Promise<void> {
-    if (this.waitMs === 0 || this.waited) return
-    await Promise.race([this.handed, Bun.sleep(this.waitMs)])
-    this.waited = true
-  }
-
-  /** A request's body with the secrets masked, as the session it names may see them. */
-  private masked(body: ArrayBuffer | undefined, headers: Headers): ArrayBuffer | undefined {
-    if (body === undefined || this.masks.length === 0 || headers.get("content-encoding"))
-      return body
-    const text = new TextDecoder().decode(body)
-    const session = headers.get("x-claude-code-session-id") ?? ""
-    const out = maskText(text, this.masks, this.unmasked.get(session))
-    return out === text ? body : (new TextEncoder().encode(out).buffer as ArrayBuffer)
-  }
 
   /** A session's events after `after`: from its current message's start when `after` is gone or ahead. */
   read(session: string, after: number): LiveRead {
@@ -165,8 +110,23 @@ export class Tap {
       request.method === "GET" || request.method === "HEAD"
         ? undefined
         : await request.arrayBuffer()
-    if (sent !== undefined) await this.masksKnown()
-    const body = this.masked(sent, request.headers)
+    let body = sent
+    if (sent !== undefined && this.book) {
+      const plain = unpacked(sent, request.headers.get("content-encoding"))
+      const known = await this.book.ready()
+      if (!known || !plain)
+        return refused(
+          known
+            ? "throne's tap cannot read how this request is packed, so it cannot hide secrets in it"
+            : unknownMasks,
+        )
+      const text = new TextDecoder().decode(plain)
+      const out = this.book.mask(text, request.headers.get("x-claude-code-session-id"))
+      if (out !== text) {
+        body = new TextEncoder().encode(out).buffer as ArrayBuffer
+        headers.delete("content-encoding")
+      }
+    }
     let upstream: Response
     try {
       upstream = await fetch(this.upstream + path + url.search, {
