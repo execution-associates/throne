@@ -296,14 +296,16 @@ export const LoadTranscript = Command.make(
  * A chat back to its newest message: smoothly, unless the reader asked for less
  * motion. Its scroller runs bottom up, so the newest is at the top of its range.
  */
+/** An agent's element: the one in its peek, when that is open over its own page. */
+const inFront = <E extends Element>(selector: string): E | null =>
+  document.querySelector<E>(`.peek ${selector}`) ?? document.querySelector<E>(selector)
+
 export const ScrollChatToLatest = Command.make(
   "app/ScrollChatToLatest",
   { args: { address: Schema.String } },
   ({ address }) =>
     Effect.sync(() => {
-      const node = document.querySelector<HTMLElement>(
-        `.chat-scroll[data-chat="${CSS.escape(address)}"]`,
-      )
+      const node = inFront<HTMLElement>(`.chat-scroll[data-chat="${CSS.escape(address)}"]`)
       const scroller = node
       const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
       scroller?.scrollTo({ top: 0, behavior: still ? "auto" : "smooth" })
@@ -317,9 +319,7 @@ export const ScrollChatToPrompt = Command.make(
   { args: { address: Schema.String } },
   ({ address }) =>
     Effect.sync(() => {
-      const node = document.querySelector<HTMLElement>(
-        `.chat-scroll[data-chat="${CSS.escape(address)}"]`,
-      )
+      const node = inFront<HTMLElement>(`.chat-scroll[data-chat="${CSS.escape(address)}"]`)
       const prompts = node?.querySelectorAll<HTMLElement>(".chat-user")
       const last = prompts?.[prompts.length - 1]
       const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
@@ -1272,8 +1272,7 @@ export const ExchangeDraft = Command.make(
   },
   ({ id, terminal, original, action, cursor }) =>
     Effect.promise(async () => {
-      const field = () =>
-        document.querySelector<HTMLTextAreaElement>(`[data-chat-draft="${CSS.escape(id)}"]`)
+      const field = () => inFront<HTMLTextAreaElement>(`[data-chat-draft="${CSS.escape(id)}"]`)
       const result = await client.editorDraft(
         terminal,
         action === "read"
@@ -1482,7 +1481,10 @@ export const FocusLanding = Command.make(
               active !== input &&
               page?.contains(active) === true &&
               (active.matches("input, textarea, select") || active.isContentEditable)
-            const closing = document.querySelector(".modal-popup") !== null
+            // A modal the page is not in; a peek's box is in its own.
+            const closing = [...document.querySelectorAll(".modal-popup")].some(
+              (popup) => !popup.contains(page),
+            )
             if (typing && !closing) return resolve(Component.noop)
             // The palette hands focus back to where it was as it closes, so the
             // keys go in once it has gone, and again until they stay.

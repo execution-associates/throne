@@ -114,8 +114,8 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
   )
   test(
     "pinned bots keep their order, and agents move under bots and agents",
-    () => journey("pins", pins),
-    90_000,
+    () => journey("pins", pins, { motion: true }),
+    150_000,
   )
   test(
     "an install from before throne had its name keeps its state, agents, asks, jobs and pages",

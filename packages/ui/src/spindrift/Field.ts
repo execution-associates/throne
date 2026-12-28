@@ -24,23 +24,29 @@ export const PaintField = Mount.makeStream(
     Stream.callback<never>(() =>
       Effect.gen(function* () {
         const field = yield* Effect.acquireRelease(
-          Effect.sync(() => attachField(node, args)),
+          Effect.sync(() => attachField(node, { ...args, settled: "settled" in node.dataset })),
           (field) => Effect.sync(() => field.remove()),
         )
-        yield* Stream.runForEach(changes, (next) => Effect.sync(() => field.update(next))).pipe(
-          Effect.forkScoped,
-        )
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => field.update({ ...next, settled: "settled" in node.dataset })),
+        ).pipe(Effect.forkScoped)
       }),
     ),
 )
 
-/** The field under the whole window, with the scrim that keeps text on it readable. */
-export const Field = <M>(h: Html.H<M>, scrim: string, args: FieldArgs) =>
+/**
+ * The field under the whole window, with the scrim that keeps text on it readable;
+ * `settled` for one more of it, under what opens over the page (a peek).
+ */
+export const Field = <M>(h: Html.H<M>, scrim: string, args: FieldArgs, settled = false) =>
   h.div
     .key("backdrop-field")
     .class("field-ground")
     .attr("aria-hidden", "true")
     .children(
-      h.canvas.class("field-canvas").onMount(PaintField(args)),
+      h.canvas
+        .class("field-canvas")
+        .attr("data-settled", settled ? "" : undefined)
+        .onMount(PaintField(args)),
       h.div.style({ backgroundColor: scrim }),
     )

@@ -33,6 +33,14 @@ export interface ModalOptions<Msg> {
   readonly initialFocus?: boolean
   /** The control to return focus to, including when a pointer press did not focus it. */
   readonly triggerId?: string
+  /**
+   * Over the page without taking it: outside the popup the page keeps the
+   * pointer, the keys and the focus, and there is no backdrop. Escape still closes it. Turned off while
+   * open, it becomes a modal like any other with its content as it was.
+   */
+  readonly passive?: boolean
+  /** Sent once it has gone from the screen, its way out over. */
+  readonly onGone?: Msg
   readonly content: (dialog: DialogParts) => View.Content<Msg, never> | ReadonlyArray<unknown>
 }
 
@@ -43,17 +51,25 @@ export const Modal = <Msg>(h: Html.H<Msg>, options: ModalOptions<Msg>) =>
       open: options.open,
       ...(options.triggerId ? { triggerId: options.triggerId } : {}),
       ...(options.initialFocus === undefined ? {} : { initialFocus: options.initialFocus }),
+      ...(options.passive === true
+        ? { modal: false, disablePointerDismissal: true, initialFocus: false }
+        : {}),
     },
     onEmit: {
       RequestedOpen: () => undefined,
       RequestedClose: () => options.onClose,
-      Settled: () => undefined,
+      Settled: ({ open }) => (open ? undefined : options.onGone),
     },
     // A box of no layout of its own, so a closed modal leaves nothing behind.
     view: (dialog) =>
       h.div.class("modal contents").children(
         dialog.portal(h.div)?.children(
-          dialog.backdrop(h.div.class("modal-backdrop fixed inset-0 bg-surface-deep/70")),
+          dialog.backdrop(
+            h.div.class(
+              "modal-backdrop fixed inset-0",
+              options.passive === true ? "pointer-events-none" : "bg-surface-deep/70",
+            ),
+          ),
           dialog
             .viewport(
               h.div.class(
@@ -64,13 +80,18 @@ export const Modal = <Msg>(h: Html.H<Msg>, options: ModalOptions<Msg>) =>
                   : options.place !== "side" && "items-start pt-8",
                 options.place === "top" && "max-md:p-3",
                 options.place === "sheet" && "max-md:p-0",
+                options.passive === true && "pointer-events-none",
               ),
             )
             // The safe areas (app.css) tell a full-screen sheet from a floating dialog by it.
             .attr("data-place", options.place ?? "center")
             .children(
               dialog
-                .popup(h.div.class(cx("modal-popup", modalPopupClass, options.popupClass)))
+                .popup(
+                  h.div.class(
+                    cx("modal-popup pointer-events-auto", modalPopupClass, options.popupClass),
+                  ),
+                )
                 .children(options.content(dialog) as View.Content<Msg, never>),
             ),
         ),
