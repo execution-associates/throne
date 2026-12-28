@@ -42,7 +42,7 @@ export type SignIn =
 export interface Asking {
   /** What it calls itself. */
   readonly name: string
-  /** Where the browser goes back to. */
+  /** Where the browser goes back to: a host, "this computer", or a scheme such as "cursor:". */
   readonly host: string
 }
 export interface Assistants {

@@ -696,6 +696,10 @@ const levels = [
   },
 ] as const
 
+/** A host, "this computer", or the scheme of a link that an app of the person's opens. */
+export const goesTo = (host: string) =>
+  /^[a-z][a-z0-9+.-]*:$/i.test(host) ? `the app here that opens ${host} links` : host
+
 /** An assistant that asks to be let in: which machine, what it may do, and one tap. */
 export const letAssistantIn = async (host: Host, request: string) => {
   const { assistants } = host
@@ -769,7 +773,7 @@ export const letAssistantIn = async (host: Host, request: string) => {
     "page",
     title(`Let ${asking.name} into your machine?`),
     words(
-      `${asking.name} is what it calls itself. You go back to ${asking.host}. Allow it only if you just started connecting it.`,
+      `${asking.name} is what it calls itself. You go back to ${goesTo(asking.host)}. Allow it only if you just started connecting it.`,
     ),
     element("fieldset", {}, element("legend", { textContent: "What it may do" }), ...choices),
     ...(told.machines.length > 1

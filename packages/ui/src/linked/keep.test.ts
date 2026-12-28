@@ -1,3 +1,4 @@
+import { goesTo } from "./gate.ts"
 import { expect, it } from "@effect/vitest"
 import { place } from "./keep.ts"
 import { browserName } from "./web.ts"
@@ -16,6 +17,15 @@ it("takes no machine that claims a kept one's place, and marks one that borrows 
   expect(place([], { ...other, name: "\u202e" })).toBe("a machine with no name")
   for (const id of ["", "m_short", "x_AAAAAAAAAAAAAAAA", "m_AAAAAAAA&room=AAA"])
     expect(() => place([], { id, name: "x", key: key(1) })).toThrow("not-a-machine")
+})
+
+it("says where an assistant's sign-in goes back to", () => {
+  expect(["claude.ai", "this computer", "cursor:", "localhost:7777"].map(goesTo)).toEqual([
+    "claude.ai",
+    "this computer",
+    "the app here that opens cursor: links",
+    "localhost:7777",
+  ])
 })
 
 it("calls itself by its browser and system", () => {
