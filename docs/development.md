@@ -373,7 +373,7 @@ granted to each caller.
     secret to a host, below), masks every secret in what a session sends its
     model (Secrets, below), and tunnels every other host unread. A Claude
     Code agent started or resumed on this machine while the tap answers on
-    `tap.sock`, and a bot started on this machine, gets `HTTPS_PROXY`,
+    `tap.sock` and holds throne's secrets, and a bot started on this machine, gets `HTTPS_PROXY`,
     `NO_PROXY` (loopback) and `NODE_EXTRA_CA_CERTS` (`tap-client.ts`
     `tapEnv`), and the label `throne.tap`; its base URL stays Anthropic's,
     which Remote Control needs. A bot whose profile or fnox store sets
@@ -801,7 +801,9 @@ Throne keeps the keys agents, bots, jobs and scripts need, one kind of secret (`
 - `read_login` (`login`: an id or words of the title or url, `reveal`, `otp`, `terminal`) answers a linked login's username and urls; with `reveal` its password, from then on masked by the tap in every throne and after restarts (the login is kept as revealed in kv `secret_links`, never its value; `extraMasks`), the tap handed it before the answer; with `otp` its current one-time code, which throne computes from the item's `otpauth://` seed (`totp.ts`, RFC 6238), so a code costs no call. `search_secrets` lists the logins that match too (`logins`, `loginsTotal`). `throne secret otp LOGIN` and `throne secret login LOGIN [--password]` print them.
 - `search_secrets` (`query`, `limit` 20, at most 100) finds secrets whose name, note, reference or send host hold every word (case ignored, `_` and `-` as spaces), a name equal to the query first, then one starting with it, then names holding every word; Settings › Connections › Secrets has the same search above its list, which shows the first 100.
 - Who may read one: everything that reaches throne is trusted (its own agents and bots on any machine, the person's shell, claude.ai), so there is no gate by caller. `throne secret get NAME` and `throne secret exec [NAME | VAR=NAME]... -- cmd` read through `POST /api/secrets/values` on the local listener, saying who reads (`x-throne-reader`: the session's terminal, its bot, else your shell). `read_secret` is the tool any session may call, a bot's too.
-- What guards a value is where it ends up. `read_secret` answers `⟨secret NAME⟩` unless asked `reveal: true`. And the tap masks: every value of 8 characters or more is replaced with `⟨secret NAME⟩` (as typed, and as JSON writes it in a string) in every request a session sends `api.anthropic.com`, so the model never reads a key a command printed or a file held. A session can see one with `unmask_secret` (or `read_secret` with reveal and its terminal), which throne hands the tap as that session's (its Claude Code session id) until throne restarts. Not covered: sessions the tap does not carry (another machine, omp, a profile with `ANTHROPIC_BASE_URL`), a body sent compressed, and a value re-encoded (base64, URL encoding).
+- What guards a value is where it ends up. `read_secret` answers `⟨secret NAME⟩` unless asked `reveal: true`. And throne masks (`mask-book.ts`): every value of 8 characters or more is replaced with `⟨secret NAME⟩` (as typed, as JSON writes it in a string, and as JSON inside that does) in every request on its way to a model, tool results included, so the model never reads a key a command printed or a file held. The tap does it for Claude Code on its own login. The model gateway (`llm/gateway.ts`) does it for every model it serves: Claude Code on another provider or on Codex, subagents' models, and omp on a provider connected in the setup, which reaches it at `/llm/openai/<provider>/chat/completions` in omp's own format and streams back untouched. Decision models, and what naming sends, go through the same. A session can see one with `unmask_secret` (or `read_secret` with reveal and its terminal) until throne restarts: Claude Code's by its session id, omp's by its terminal (`x-throne-terminal`).
+- Neither sends a request while it does not know the secrets. Throne tells the tap (`tap.sock`) and `throne llm` (`llm.sock`) at each change and within 5 s of their start (`network-secrets.ts`). While throne is down, as in a deploy, they keep what they were last told, and one that starts then reads `<state>/masks.sealed`, which throne seals with the key it seals the database's secrets with. With neither, a request waits 10 s after the start and is then refused with a 503 that says to start throne, which Claude Code tries again by itself.
+- Every session that nothing masks says so on its page, with why (`unmaskedLabel`, `throne.unmasked`): the tap was down as it started, omp on a login or provider of its own, a profile's endpoint that is not throne's, another machine, the Agent SDK, or an environment of its own that goes around the tap. Bots too. `THRONE_TAP=0` is the person's own choice and is not said. Also not masked: a value re-encoded (base64, URL encoding) or cut by line breaks.
 - Each value served is a row in `secret_reads` (name, reader, when; 90 days), so `list_secrets` and Settings say how often each was served and to whom last; the tap's own reads are not counted. `list_secrets` also names the jobs that read each.
 - `list_secrets`, `search_secrets`, `read_secret`, `unmask_secret`, `set_secret`, `remove_secret` and `import_secrets` are actions. Setting, removing and importing are the local listener's only, like the other settings that change secrets.
 - `throne secret set NAME` takes the value on stdin and refuses a terminal, so it never lands in shell history. The value can be `op://…` there too.
@@ -1780,6 +1782,70 @@ on` leaves only that one.
 lies; the `link` and `link-browser` journeys have the rest of throne behind them,
 the second in a real Chrome with a passkey, at both sizes. `desktop/scripts/drive.ts` drives the
 built app through WebDriver.
+
+## Setting a machine up
+
+A throne nobody has started an agent or a bot on opens at `/setup`: what its
+agents run on, then the first of them. Settings › Agents › What agents run on
+leads back to it. The page (`packages/ui/src/setup/SetupPage.ts`) is part of
+the ordinary App, so it works over the link too. Its actions are
+`packages/server/src/api-setup.ts`, and `setup/machine.ts` does the work.
+
+What it shows comes from the machine each time: the programs are asked
+(`setup/tools.ts`), an install or a sign-in is a terminal labelled
+`throne.setup`, and `kv` (`machine_setup`) keeps only the providers connected
+here, one checked and not used yet, and how far the person went. So the app can
+be closed at any point.
+
+- **Installs** run the vendor's own installer, unchanged, as the user agents run
+  as, after a press on the button that names it: `https://claude.ai/install.sh`
+  (code.claude.com/docs/en/setup), `https://chatgpt.com/codex/install.sh`
+  (learn.chatgpt.com/docs/codex/cli) and `https://omp.sh/install` (its README).
+  Each is downloaded whole before it runs. It is done when a login shell, which
+  is how agents start, finds the program.
+- **Sign-ins** are the program's own command in a terminal on the page:
+  `claude auth login`, `codex login --device-auth`, `omp login
+  openai-codex-device`. Throne takes the address and the one-time code to show
+  from the terminal's screen, the address only when it is its vendor's. A code
+  Claude's page gives is pasted into the terminal, never into a field of
+  throne's.
+- **A Claude login is used by Claude Code only.** Nothing here gives it to omp or
+  to anything else, and Oh My Pi 19.8 does not find it by itself. When it was made
+  from this page, or the machine is on the link, throne also leaves Claude Code's
+  login file unread (`claude-login.ts`): no usage windows and no claude.ai sessions.
+- **The tap is on**, as on any throne, so Chats stream and saved secrets are masked.
+  Every request of Claude Code's to Anthropic passes through it with the login in
+  its headers, which goes into the request to `api.anthropic.com` and nowhere else:
+  it is in no file, log, answer to throne or error
+  (`packages/server/test/tap-proxy.test.ts`). The page says before the sign-in what
+  the tap does. That is a decision of the owner's, made knowing that Anthropic's terms
+  (code.claude.com/docs/en/legal-and-compliance) say that nobody else may intermediate
+  a Claude account's token.
+- **No agent starts unmasked in silence** (Secrets, above). omp on its own ChatGPT login
+  is the one way here that nothing masks, and the page says so before that sign-in.
+- **Codex takes two sign-ins**, since omp does not take over Codex CLI's login
+  and keeps its own. Codex CLI's is what throne's gateway offers as `codex/…`.
+  Whether OpenAI's terms allow a ChatGPT plan to be used in another program, and
+  through throne's gateway, for people other than ourselves is **not checked
+  yet**, and has to be before this is offered to them.
+- **Another provider** is checked before it is kept (`setup/provider-check.ts`):
+  its list of models, an empty chat (a public list says nothing of the key), and
+  one short message to the model chosen. The name is resolved once and that very
+  address is dialled. One on the machine's own network is asked only after the
+  person says so, link-local addresses and throne's own ports never, and http
+  only on loopback. The key is a secret (`PROVIDER_<NAME>_KEY`), sealed, and only
+  the gateway reads it (`secret:NAME`). Both programs reach the provider through
+  the gateway: Claude Code as any gateway model, omp by an entry `throne-<name>` in
+  its `models.yml`. An omp agent on one runs all of omp's roles (titles, helpers,
+  plans) on it (`ompRolesOn`), or they would go to whatever other login omp has.
+- **First starts.** Claude Code's asks for a theme and omp's opens a setup of
+  its own, and either would hold the first prompt. Throne sets Claude Code's own
+  `hasCompletedOnboarding`, and starts omp agents with `OMP_SKIP_SETUP`. Claude
+  Code's warning about bypass permissions mode is the person's to accept: until they
+  have, a session on a gateway model asks before it acts (`gateway-mode.ts`).
+
+The `setup` journey goes through all of it with stand-ins for the vendors and
+the provider. `docs/machine-setup-check.md` is the same with the real ones.
 
 ## The iPhone app
 

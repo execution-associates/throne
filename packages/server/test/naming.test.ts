@@ -18,6 +18,7 @@ import {
   type NamerDeps,
   trivialCommand,
 } from "../src/naming.ts"
+import { namingBy } from "../src/naming-source.ts"
 import { ParkedAgents, Seen } from "../src/parked.ts"
 import { memoryStore } from "../src/store.ts"
 
@@ -107,7 +108,6 @@ const namer = async (more: Partial<NamerDeps> = {}) => {
   return new Namer({
     store,
     askClaude: claudeAsker(fakeClaude, 5_000, "haiku"),
-    chain: ["claude"],
     ...more,
   })
 }
@@ -147,25 +147,39 @@ test("the endpoint names first, as an OpenAI-compatible chat completion", async 
   expect(asked[0]?.text).toContain("Do NOT attempt the task")
 })
 
-test("after the endpoint, the CLIs are asked in today's throne's order until one answers", async () => {
+test("a prompt goes to the agent's own provider and no other; its first words name it when that fails", async () => {
   const asked: Array<string> = []
   const n = await namer({
-    chain: ["claude", "codex", "opencode", "omp", "pi"],
-    askClaude: async () => {
-      asked.push("claude")
-      throw new Error("not logged in")
+    askClaude: async (text) => {
+      asked.push(`claude ${text.includes("hunter2-hunter2")}`)
+      return "Name from Claude"
     },
-    askCli: async (cli) => {
-      asked.push(cli)
-      if (cli === "codex") throw new Error("not installed")
-      return "Name from opencode"
+    askGateway: async (model) => {
+      asked.push(model)
+      if (model.startsWith("codex/")) throw new Error("no login")
+      return "Name from the gateway"
     },
+    mask: (text) => text.replaceAll("hunter2-hunter2", "⟨secret PW⟩"),
   })
-  expect(await n.nameAgent("name this")).toMatchObject({
-    title: "Name from opencode",
-    source: "opencode",
+  const prompt = "Please fix the SSO redirect loop. The password is hunter2-hunter2."
+  const by = (labels: Record<string, string>) => n.nameAgent(prompt, namingBy(labels))
+  const omp = { "throne.harness": "omp" }
+  const own = { title: "Fix the SSO redirect loop", source: "local" }
+  expect(await by({})).toMatchObject({ source: "claude" })
+  expect(await by({ "throne.gateway": "1", "throne.model": "relay/m" })).toMatchObject({
+    source: "gateway",
   })
-  expect(asked).toEqual(["claude", "codex", "opencode"])
+  expect(await by({ ...omp, "throne.model": "throne-relay/org/m" })).toMatchObject({
+    source: "gateway",
+  })
+  expect(await by({ ...omp, "throne.model": "openai-codex/gpt-6-sol" })).toMatchObject(own)
+  // Nobody throne can ask, or none it knows: nothing leaves.
+  expect(await by({ ...omp, "throne.model": "anthropic/x" })).toMatchObject(own)
+  expect(await by({ "throne.profile": "work" })).toMatchObject(own)
+  expect(asked).toEqual(["claude false", "relay/m", "relay/org/m", "codex/gpt-6-sol"])
+  // Before the secrets are known, nobody is asked.
+  const early = await namer({ mask: () => undefined })
+  expect(await early.nameAgent(prompt)).toMatchObject(own)
 })
 
 test("an endpoint with no model yet is kept as a draft and skipped; an empty key sends none", async () => {
@@ -215,15 +229,20 @@ test("a failing model falls back to claude; with no fallback the failure is the 
 })
 
 test("claude is cut off after its timeout, and its failure names why", async () => {
-  const slow = await namer({ askClaude: claudeAsker(slowClaude, 200) })
+  const said: string[] = []
+  const log = (line: string) => void said.push(line)
+  const slow = await namer({ askClaude: claudeAsker(slowClaude, 200), log })
   const started = Date.now()
-  await expect(slow.nameAgent("x")).rejects.toThrow(/claude: timed out/)
+  expect(await slow.nameAgent("why is it slow?")).toMatchObject({
+    title: "Why is it slow",
+    source: "local",
+  })
+  expect(said.at(-1)).toMatch(/claude: timed out/)
   expect(Date.now() - started).toBeLessThan(3_000)
-  const failing = await namer({ askClaude: claudeAsker(failingClaude, 2_000) })
-  await expect(failing.nameAgent("x")).rejects.toThrow(/exited 1 \(not logged in\)/)
-  await expect((await namer({ askClaude: claudeAsker(null) })).nameAgent("x")).rejects.toThrow(
-    /not installed/,
-  )
+  await (await namer({ askClaude: claudeAsker(failingClaude, 2_000), log })).nameAgent("x")
+  expect(said.at(-1)).toMatch(/exited 1 \(not logged in\)/)
+  await (await namer({ askClaude: claudeAsker(null), log })).nameAgent("x")
+  expect(said.at(-1)).toMatch(/not installed/)
 })
 
 // ---- the actions, and naming new terminals -------------------------------------------------

@@ -51,6 +51,7 @@ import {
   unavailableModels,
 } from "./providers.ts"
 import { codexFailure, gatherMessage, ResponsesStream, toResponsesRequest } from "./responses.ts"
+import { type MaskBook, terminalHeader, maskedTerminal, unknownMasks } from "../mask-book.ts"
 import { parseSse, type SseEvent, sseFrame, sseHeaders } from "./sse.ts"
 import { formerName, headerOf } from "@throne/protocol"
 
@@ -76,6 +77,30 @@ export interface LlmOptions {
 /** What `serveLlm` takes: the options, and the database the providers are kept in (main.ts's). */
 export interface ServeOptions extends LlmOptions {
   readonly db: Db
+  /**
+   * What to hide from the models (mask-book.ts): throne and `throne llm` always give it. Without
+   * one nothing is hidden, which only tests of the rest of the gateway want.
+   */
+  readonly book?: MaskBook | undefined
+}
+
+/** Whose request it is, for what they unmasked: Claude Code names its session, omp its terminal. */
+const sessionOf = (headers: Headers): string | null => {
+  const terminal = headers.get(terminalHeader)
+  return (
+    headers.get("x-claude-code-session-id") ?? (terminal ? maskedTerminal(terminal.trim()) : null)
+  )
+}
+
+/** A request's body with the secrets hidden, or the refusal when what to hide is not known. */
+async function maskedText(
+  request: Request,
+  book: MaskBook | undefined,
+): Promise<string | Response> {
+  const text = await request.text()
+  if (!book) return text
+  if (!(await book.ready())) return refusal(503, "api_error", unknownMasks)
+  return book.mask(text, sessionOf(request.headers))
 }
 
 const refusal = (status: number, type: string, message: string): Response =>
@@ -773,6 +798,9 @@ export async function serveLlm(
       : refusal(404, "not_found_error", `throne's model gateway has no model ${id.slice(0, 200)}`)
   }
 
+  const chat = /^\/openai\/([^/]+)\/(models|chat\/completions)$/.exec(route)
+  if (chat) return serveOpenAi(request, decodeURIComponent(chat[1]!), chat[2]!, options)
+
   const counting = route === "/v1/messages/count_tokens"
   if (route !== "/v1/messages" && !counting) {
     return refusal(404, "not_found_error", "the model gateway has no such path")
@@ -781,8 +809,10 @@ export async function serveLlm(
     return refusal(405, "invalid_request_error", "messages are sent with POST")
   }
   let body: unknown
+  const text = await maskedText(request, options.book).catch(() => "")
+  if (typeof text !== "string") return text
   try {
-    body = await request.json()
+    body = JSON.parse(text)
   } catch {
     body = undefined
   }
@@ -815,6 +845,92 @@ export async function serveLlm(
     )
   }
   return answerWithFallbacks(request, body, requested, providers, db, options)
+}
+
+/**
+ * A saved OpenAI-format provider as it is, for a program that speaks that format itself (omp, for
+ * a provider connected in the machine's setup): the request with the secrets hidden and throne's
+ * key in it, and the provider's own answer, streamed or not, as it comes.
+ */
+async function serveOpenAi(
+  request: Request,
+  name: string,
+  what: string,
+  options: ServeOptions,
+): Promise<Response> {
+  const wrong = (status: number, message: string) =>
+    Response.json({ error: { message, type: "invalid_request_error" } }, { status })
+  const provider = (await gatewayProviders(options.db, options)).find(
+    (one) => one.name === name && one.api === "openai-chat",
+  )
+  if (!provider) return wrong(404, `throne has no provider ${name.slice(0, 40)}`)
+  if (what === "models")
+    return Response.json({
+      object: "list",
+      data: provider.models.map(({ id }) => ({ id, object: "model", owned_by: provider.name })),
+    })
+  if (request.method !== "POST") return wrong(405, "a chat is sent with POST")
+  const text = await maskedText(request, options.book)
+  if (typeof text !== "string") return wrong(text.status, unknownMasks)
+  let model: ProviderModel | undefined
+  let stream = false
+  try {
+    const body = JSON.parse(text) as { model?: unknown; stream?: unknown }
+    model = provider.models.find((one) => one.id === body.model)
+    stream = body.stream === true
+  } catch {
+    return wrong(400, "a request is JSON with a model and messages")
+  }
+  if (!model) return wrong(404, `${provider.name} serves no such model through throne`)
+  const entry: Entry = {
+    provider: provider.name,
+    model: model.id,
+    stream,
+    startedMs: Date.now(),
+    capture: "",
+  }
+  let key = ""
+  try {
+    key = await providerKey(provider, Date.now(), options.resolve)
+    const headers = new Headers(provider.headers ?? {})
+    headers.set("content-type", "application/json")
+    headers.set("authorization", `Bearer ${key}`)
+    headers.set("accept", request.headers.get("accept") ?? "*/*")
+    const { response } = await call(
+      provider,
+      `${provider.baseUrl}/chat/completions`,
+      headers,
+      text,
+      request.signal,
+      options,
+    )
+    logLine(options, entry, response.status)
+    if (response.status === 401 || response.status === 403) forgetKeys(provider.name)
+    const said = new Headers()
+    for (const name of ["content-type", "retry-after", "x-request-id"]) {
+      const value = response.headers.get(name)
+      if (value !== null) said.set(name, value)
+    }
+    // An answer that failed may quote the key it was given.
+    return new Response(response.ok ? response.body : scrub(await response.text(), key), {
+      status: response.status,
+      headers: said,
+    })
+  } catch (error) {
+    const failure = error instanceof CallFailed ? error.failure : undefined
+    logLine(options, entry, failure?.status ?? 502)
+    return Response.json(
+      {
+        error: {
+          message: failure
+            ? scrub(failure.message, key)
+            : `throne could not read its key for ${provider.name}`,
+          type: "api_error",
+        },
+      },
+      { status: failure?.status === 529 ? 503 : (failure?.status ?? 502) },
+    )
+  }
 }
 
 type Tried = { readonly ok: Response } | { readonly failure: Failure }

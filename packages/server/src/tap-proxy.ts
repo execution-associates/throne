@@ -36,6 +36,7 @@ import {
 import { join } from "node:path"
 import type { Socket } from "bun"
 import { stateDir } from "./store.ts"
+import { MaskBook, maskFile, maskSealer } from "./mask-book.ts"
 import { Tap } from "./tap.ts"
 import { anthropicHost, forwardInjected, rulesByHost, type TapRule } from "./tap-inject.ts"
 
@@ -441,13 +442,25 @@ export function rulesOf(body: unknown):
   return { generation, rules: kept, masks: keptMasks, unmasked: keptUnmasked }
 }
 
+/** Just started, a request waits this long for throne to say what to hide, then is refused. */
+export const masksWaitMs = 10_000
+
 /** The process `throne tap` runs: until it is stopped. */
 export async function runTap(): Promise<void> {
-  const dir = tapDir()
-  const certs = ensureCertificates(dir)
-  const tap = new Tap()
   const port = Number(process.env.THRONE_TAP_PORT ?? defaultTapPort)
-  const control = tapSocket()
+  const book = new MaskBook({ file: maskFile(), sealer: maskSealer() }, masksWaitMs)
+  startTap({ dir: tapDir(), port, tap: new Tap(undefined, undefined, book) })
+  console.log(`throne tap: proxy on 127.0.0.1:${port}, control on ${tapSocket()}`)
+  // The listeners keep the process alive.
+  await new Promise(() => {})
+}
+
+/** The tap's listeners: the proxy, Anthropic decrypted behind it, and throne's socket. */
+export function startTap({ dir, port, tap }: { dir: string; port: number; tap: Tap }): {
+  readonly stop: () => void
+} {
+  const certs = ensureCertificates(dir)
+  const control = join(dir, "tap.sock")
   rmSync(control, { force: true })
 
   // api.anthropic.com as a session reaches it, decrypted. A stream may stay
@@ -469,7 +482,7 @@ export async function runTap(): Promise<void> {
     hosts: network.hosts(),
     generation: network.generation,
   })
-  Bun.serve({
+  const controls = Bun.serve({
     unix: control,
     fetch: async (request) => {
       const url = new URL(request.url)
@@ -480,7 +493,7 @@ export async function runTap(): Promise<void> {
         if (!given) return new Response("bad rules", { status: 400 })
         try {
           network.apply(given.generation, given.rules)
-          tap.setMasks(given.masks, given.unmasked)
+          tap.book?.set(given.masks, given.unmasked)
         } catch (error) {
           return new Response(error instanceof Error ? error.message : "could not apply", {
             status: 500,
@@ -514,7 +527,7 @@ export async function runTap(): Promise<void> {
       },
     })
 
-  Bun.listen<Client>({
+  const proxy = Bun.listen<Client>({
     hostname: "127.0.0.1",
     port,
     socket: {
@@ -577,7 +590,12 @@ export async function runTap(): Promise<void> {
       },
     },
   })
-  console.log(`throne tap: proxy on 127.0.0.1:${port}, control on ${control}`)
-  // The listeners keep the process alive.
-  await new Promise(() => {})
+  return {
+    stop: () => {
+      proxy.stop(true)
+      controls.stop(true)
+      inner.stop(true)
+      network.stop()
+    },
+  }
 }

@@ -119,6 +119,17 @@ export async function run(s: System) {
     const screen = app.open(`/ws/term?t=${address}&cols=100&rows=30`)
     await s.until(async () => screen.heard().includes("Echo Survey the harbor"), "its screen")
 
+    // What a fresh machine is set up with is asked for here too, and a key only ever goes in.
+    const setup = await app.request("GET", "/api/setup")
+    assert.equal(setup.status, 200, setup.text)
+    assert.equal(setup.json<{ tools: unknown[] }>().tools.length, 3)
+    const checked = await app.request("POST", "/api/setup/provider/check", {
+      baseUrl: "http://127.0.0.1:9/v1",
+      key: "sk-over-the-link",
+    })
+    assert.equal(checked.json<{ local: string }>().local, "127.0.0.1")
+    assert.ok(!checked.text.includes("sk-over-the-link"))
+
     // A shell, typed in.
     const started = await app.request("POST", "/api/terminals", { cwd: s.home })
     assert.equal(started.status, 200, started.text)

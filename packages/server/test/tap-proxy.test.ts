@@ -1,8 +1,11 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { ensureCertificates, routeOf } from "../src/tap-proxy.ts"
+import { MaskBook } from "../src/mask-book.ts"
+import { Tap } from "../src/tap.ts"
+import { ensureCertificates, routeOf, startTap } from "../src/tap-proxy.ts"
 
 test("a CONNECT names where its tunnel goes", () => {
   expect(routeOf("CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: x\r\n\r\n")).toEqual({
@@ -64,3 +67,97 @@ test.if(hasOpenssl)(
     }
   },
 )
+
+test("a login goes to Anthropic with its request and nowhere else, and a secret does not go at all", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "throne-tap-"))
+  const login = "Bearer sk-ant-oat01-the-login-itself"
+  const secret = "a-secret-of-the-persons"
+  const seen: Array<{ authorization: string | null; key: string | null; body: string }> = []
+  let answer = () => new Response("", { status: 500 })
+  const anthropic = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async (request) => {
+      seen.push({
+        authorization: request.headers.get("authorization"),
+        key: request.headers.get("x-api-key"),
+        body: await request.text(),
+      })
+      return answer()
+    },
+  })
+  const said: string[] = []
+  const spies = (["log", "error", "warn", "info"] as const).map((name) =>
+    spyOn(console, name).mockImplementation(
+      (...words: unknown[]) => void said.push(words.join(" ")),
+    ),
+  )
+  const free = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } })
+  const port = free.port
+  free.stop(true)
+  const tap = startTap({
+    dir,
+    port,
+    tap: new Tap(`http://127.0.0.1:${anthropic.port}`, undefined, new MaskBook(undefined, 5000)),
+  })
+  const control = (path: string, init: RequestInit = {}) =>
+    fetch(`http://tap${path}`, { unix: join(dir, "tap.sock"), ...init } as RequestInit)
+  // As Claude Code is started: through the proxy, trusting the tap's own authority.
+  const ask = () =>
+    fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        authorization: login,
+        "x-api-key": login,
+        "x-claude-code-session-id": "s1",
+        "x-claude-code-request-class": "main",
+      },
+      body: JSON.stringify({ stream: true, model: "m", said: `the key is ${secret}` }),
+      proxy: `http://127.0.0.1:${port}`,
+      tls: { ca: readFileSync(join(dir, "ca.crt"), "utf8") },
+    } as RequestInit)
+  try {
+    const events = [{ type: "message_start", message: {} }, { type: "message_stop" }]
+    answer = () =>
+      new Response(events.map((one) => `data: ${JSON.stringify(one)}\n\n`).join(""), {
+        headers: { "content-type": "text/event-stream" },
+      })
+    // Asked before throne has said what to mask: it waits for that.
+    const early = ask()
+    await Bun.sleep(300)
+    expect(seen).toEqual([])
+    await control("/rules", {
+      method: "PUT",
+      body: JSON.stringify({ generation: "g", rules: [], masks: [{ name: "KEY", value: secret }] }),
+    })
+    const told = [await (await early).text()]
+    expect(seen.length).toBe(1)
+    expect(seen[0]!.authorization).toBe(login)
+    expect(seen[0]!.key).toBe(login)
+    expect(seen[0]!.body).toContain("the key is ⟨secret KEY⟩")
+    expect(seen[0]!.body).not.toContain(secret)
+
+    // An answer that failed, and one that never came.
+    answer = () => Response.json({ error: { message: "no" } }, { status: 401 })
+    told.push(await (await ask()).text())
+    anthropic.stop(true)
+    const failed = await ask()
+    expect(failed.status).toBe(529)
+    told.push(await failed.text())
+
+    // All that anything else can read of it: what throne asks the tap, what it says, what it keeps.
+    told.push(await (await control("/healthz")).text(), await (await control("/live/s1")).text())
+    expect(told.at(-1)).toContain("message_stop")
+    const files = await Bun.$`grep -rlaF -e the-login-itself -e ${secret} ${dir}`.nothrow().quiet()
+    expect(files.stdout.toString()).toBe("")
+    for (const words of [...told, ...said]) {
+      expect(words).not.toContain("the-login-itself")
+      expect(words).not.toContain(secret)
+    }
+  } finally {
+    for (const spy of spies) spy.mockRestore()
+    tap.stop()
+    anthropic.stop(true)
+    await rm(dir, { recursive: true })
+  }
+})

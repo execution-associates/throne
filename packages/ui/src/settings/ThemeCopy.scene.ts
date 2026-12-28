@@ -26,6 +26,7 @@ import {
   LoadUsage,
   LoadMeeting,
   RenderTexture,
+  LoadSetupNeed,
 } from "../commands.ts"
 import { AppMessage } from "../messages.ts"
 import { settingsRoute } from "../routes.ts"
@@ -51,6 +52,7 @@ const appearance = Effect.gen(function* () {
     .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
     .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
     .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
+    .resolve(LoadSetupNeed, Component.noop)
   if (s.pending.some((run) => run.command.name === RenderTexture.name))
     s.resolve(RenderTexture, Component.noop)
   s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))

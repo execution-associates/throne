@@ -120,6 +120,16 @@ export const LoadProviders = Command.make("app/LoadProviders", {}, () =>
   }),
 )
 
+/** Whether this machine still needs setting up; quiet when it does not, or cannot say. */
+export const LoadSetupNeed = Command.make("app/LoadSetupNeed", {}, () =>
+  Effect.promise(async () => {
+    const answer = await client.request("GET", "/api/setup?brief=1")
+    return answer.ok && (answer.body as { readonly needed?: unknown }).needed === true
+      ? AppMessage.NeedsSetup()
+      : Component.noop
+  }),
+)
+
 export const LoadMachines = Command.make("app/LoadMachines", {}, () =>
   Effect.promise(async () => {
     const read = await client.loadMachines()

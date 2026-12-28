@@ -16,6 +16,7 @@ import { run as mcpEvents } from "./mcp-events.ts"
 import { run as plan } from "./plan.ts"
 import { run as jobLibrary, saves } from "./job-library.ts"
 import { calls, controls as pipelineControls, run as pipelines } from "./pipelines.ts"
+import { run as setup } from "./setup.ts"
 import { run as push } from "./push.ts"
 import { run as formerName } from "./former-name.ts"
 import { run as gatewaySignIn } from "./gateway-signin.ts"
@@ -99,6 +100,11 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     "an app let in at the shell works over a relay that reads nothing, until the shell takes it away",
     () => journey("link", link),
     120_000,
+  )
+  test(
+    "a fresh machine is set up in the app, and its first agent runs on what was connected",
+    () => journey("setup", setup),
+    180_000,
   )
   test(
     "pinned bots keep their order, and agents move under bots and agents",

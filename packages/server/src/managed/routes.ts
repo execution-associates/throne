@@ -128,6 +128,18 @@ export const linkAccess: Readonly<Record<string, LinkAccess>> = {
   read_file: open,
   write_file: open,
   open_file: open,
+  // Setting the machine up: its agents' programs and what they run on. A key goes in and is
+  // never answered, and what is installed comes from its vendor's own address, never the page's.
+  get_machine_setup: open,
+  run_setup_step: open,
+  end_setup_step: open,
+  check_setup_provider: open,
+  use_setup_provider: open,
+  drop_setup_provider: open,
+  remove_setup_provider: open,
+  set_setup_default: open,
+  start_first_agent: open,
+  finish_machine_setup: open,
   // Bots, apart from what they hold.
   list_bots: open,
   get_bot: open,

@@ -59,6 +59,7 @@ import {
   SavePane,
   DeleteBot,
   ForkAgent,
+  LoadSetupNeed,
 } from "./commands.ts"
 import { ask } from "./domain/chat.fixtures.ts"
 import type { Ask } from "./domain/chat.ts"
@@ -142,6 +143,7 @@ const scene = (
       .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
+      .resolve(LoadSetupNeed, Component.noop)
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
       s.resolve(RenderTexture, Component.noop)
     // The page root painted in the theme (the iOS status bar strip).

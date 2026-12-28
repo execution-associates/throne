@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterAll, afterEach, expect, test } from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -9,7 +9,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
-import { mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { hostname, tmpdir } from "node:os"
 import { join } from "node:path"
 import { exampleTheme, type Fleet, ocaiTheme, type Terminal } from "@throne/protocol"
@@ -53,6 +53,22 @@ const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
 })
 
 /** Every database a test opens, closed after it, and its chats before it. */
+// The person has accepted bypass permissions mode in Claude Code here, as its own settings keep it.
+const claudeConfig = await mkdtemp(join(tmpdir(), "throne-claude-"))
+const acceptedBypass = (accepted: boolean) =>
+  writeFile(
+    join(claudeConfig, "settings.json"),
+    JSON.stringify({ skipDangerousModePermissionPrompt: accepted }),
+  )
+await acceptedBypass(true)
+const configBefore = process.env.CLAUDE_CONFIG_DIR
+process.env.CLAUDE_CONFIG_DIR = claudeConfig
+afterAll(async () => {
+  if (configBefore === undefined) delete process.env.CLAUDE_CONFIG_DIR
+  else process.env.CLAUDE_CONFIG_DIR = configBefore
+  await rm(claudeConfig, { recursive: true })
+})
+
 const databases: Array<Db> = []
 const chats: Array<Chat> = []
 const dirs: Array<string> = []
@@ -831,6 +847,11 @@ test("a gateway session on a translated model starts in bypass permissions mode"
   await tool("create_agent", { ...launch, model: "refuseless/glm-5" })
   const made = runs.at(-1) as Run
   expect(made.argv).toEqual(["claude", ...bypass, "--model", "refuseless/glm-5", "go"])
+  // Not accepted by the person: its warning would hold the session, so it asks instead.
+  await acceptedBypass(false)
+  await tool("create_agent", { ...launch, model: "refuseless/glm-5" })
+  expect((runs.at(-1) as Run).argv.slice(1, 3)).toEqual(["--permission-mode", "default"])
+  await acceptedBypass(true)
   // Plan mode keeps its own mode, which may exit into bypass.
   await tool("create_agent", { ...launch, model: "refuseless/glm-5", planMode: true })
   const planned = runs.at(-1) as Run
@@ -3100,4 +3121,25 @@ test("a permission is answered only while its screen shows the dialog the card s
   })
   expect(later.error).not.toBe(true)
   expect(pressed).toEqual([["1"], ["1"]])
+})
+
+test("a Claude Code agent started while the tap is down is labelled so, and one started after is not", async () => {
+  let up = false
+  const status = { proxy: "http://127.0.0.1:8380", ca: "/t/trust.pem" }
+  const { tool, runs } = await world({
+    tap: { status: async () => status, read: async () => ({ events: [], next: 0 }) },
+    tapReady: async () => (up ? status : undefined),
+  })
+  const start = async () => {
+    await tool("create_agent", { project: "throne", prompt: "go", checkout: "none" })
+    return runs.at(-1) as { labels: Record<string, string>; env?: Record<string, string> }
+  }
+  const down = await start()
+  expect(down.labels["throne.unmasked"]).toBe("tap")
+  expect(down.env?.HTTPS_PROXY).toBeUndefined()
+  up = true
+  const after = await start()
+  expect(after.labels["throne.unmasked"]).toBeUndefined()
+  expect(after.labels["throne.tap"]).toBe("1")
+  expect(after.env?.HTTPS_PROXY).toBe(status.proxy)
 })

@@ -10,7 +10,7 @@
 import type { Db } from "@throne/chat-server/pg"
 import type { Provider, ProviderModel } from "@throne/protocol"
 import { resolveRef } from "../secrets.ts"
-import { forgetKeys, listProviders, providerKey, saveProviders } from "./providers.ts"
+import { forgetKeys, keyRule, listProviders, providerKey, saveProviders } from "./providers.ts"
 
 export class ModelListError extends Error {}
 
@@ -28,8 +28,10 @@ type Fetch = (input: string, init?: RequestInit) => Promise<Response>
 
 /** A key read for one probe only: never cached, since the endpoint is not saved yet. */
 export const probeKey = async (provider: Provider): Promise<string> => {
-  if (!/^(op:\/\/[^/\r\n]+\/[^/\r\n]+\/[^\r\n]+|env:[A-Za-z_][A-Za-z0-9_]*)$/.test(provider.key))
-    throw new ModelListError("the key is a reference, op://vault/item/field or env:NAME")
+  if (!keyRule.test(provider.key))
+    throw new ModelListError(
+      "the key is a reference, op://vault/item/field, env:NAME or secret:NAME",
+    )
   const value = (await resolveRef(provider.key)).trim()
   if (value === "") throw new ModelListError("the key is empty")
   return value
@@ -168,7 +170,7 @@ export function mergeModels(
   const offeredIds = new Map(offered.map((one) => [one.id, one]))
   const merged: Array<ProviderModel> = saved.map((one) => {
     const fresh = offeredIds.get(one.id)
-    if (!fresh) return { ...one, gone: true }
+    if (!fresh) return one.typed ? one : { ...one, gone: true }
     const { gone: _gone, ...kept } = one
     return {
       ...kept,

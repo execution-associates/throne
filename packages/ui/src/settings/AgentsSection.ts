@@ -2,6 +2,8 @@ import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Machine, Provider } from "@throne/protocol"
 import { Effect, Schema } from "effect"
+import { href, setupRoute } from "../routes.ts"
+import { ButtonLink } from "../ui/Button.ts"
 import { ClaudeUpdatesPanel } from "./ClaudeUpdatesPanel.ts"
 import { SettingsPart, SettingsSectionEvents } from "./events.ts"
 import { NamingPanel } from "./NamingPanel.ts"
@@ -10,7 +12,7 @@ import { poolOf, readFallbacks } from "./pool.ts"
 import { ProfilesSection } from "./ProfilesSection.ts"
 import { RepoRootsPanel } from "./RepoRootsPanel.ts"
 import { ServerPanel } from "./ServerPanel.ts"
-import { OpenRow, SettingList } from "./Setting.ts"
+import { OpenRow, Setting, SettingList } from "./Setting.ts"
 import { SubagentsPanel } from "./SubagentsPanel.ts"
 
 const Chains = Schema.Record(Schema.String, Schema.Array(Schema.String))
@@ -65,6 +67,20 @@ export const AgentsSection = Html.component({
     return SettingList(
       h,
       NewAgentViewPanel(h, { props: { open, core, machines }, onEmit: relay }),
+      Setting(
+        h,
+        {
+          section: "agents",
+          row: "setup",
+          open,
+          summary: "Claude, Codex or another provider",
+          title: "What agents run on",
+          hook: "machine-setup",
+        },
+        h.div
+          .class("flex")
+          .children(ButtonLink(h, href(setupRoute), { label: "Open the machine's setup" })),
+      ),
       RepoRootsPanel(h, { props: { open }, onEmit: relay }),
       NamingPanel(h, { props: { open }, onEmit: { Noticed: relay.Noticed } }),
       ProfilesSection(h, { props: { open, providers }, onEmit: relay }),

@@ -575,6 +575,16 @@
 /api/server-settings/access/connect POST refused: trust
 /api/settings GET refused: agents
 /api/settings POST refused: agents
+/api/setup GET open
+/api/setup/at POST open
+/api/setup/default POST open
+/api/setup/first-agent POST open
+/api/setup/provider POST open
+/api/setup/provider/:name DELETE open
+/api/setup/provider/check POST open
+/api/setup/provider/drop POST open
+/api/setup/steps POST open
+/api/setup/steps/end POST open
 /api/share POST refused: trust
 /api/shares DELETE refused: trust
 /api/shares GET refused: trust

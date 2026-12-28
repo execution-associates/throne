@@ -18,6 +18,7 @@ import { join } from "node:path"
 import { Schema as S } from "effect"
 import type { Fleet } from "@throne/protocol"
 import { ActionError } from "./actions.ts"
+import { claudeLoginLeftAlone } from "./claude-login.ts"
 import { agentEntry, machineArg } from "./agents-find.ts"
 
 const optional = S.optionalKey
@@ -42,6 +43,7 @@ export interface SessionsDeps {
 export async function claudeLogin(
   file = join(homedir(), ".claude", ".credentials.json"),
 ): Promise<DuetLogin | undefined> {
+  if (claudeLoginLeftAlone()) return undefined
   try {
     const saved = JSON.parse(await readFile(file, "utf8")) as {
       claudeAiOauth?: unknown

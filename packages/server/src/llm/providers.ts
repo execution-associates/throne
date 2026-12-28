@@ -10,7 +10,8 @@ import { resolveRef } from "../secrets.ts"
 export class ProviderError extends Error {}
 
 const nameRule = /^[a-z0-9][a-z0-9-]{0,30}$/
-const keyRule = /^(op:\/\/[^/\r\n]+\/[^/\r\n]+\/[^\r\n]+|env:[A-Za-z_][A-Za-z0-9_]*)$/
+export const keyRule =
+  /^(op:\/\/[^/\r\n]+\/[^/\r\n]+\/[^\r\n]+|(?:env|secret):[A-Za-z_][A-Za-z0-9_]*)$/
 const headerRule = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/
 /** Headers throne sets itself, or that would carry a credential past `key`. */
 const reservedHeaders = new Set([
@@ -71,6 +72,7 @@ const validateModel = (input: unknown, provider: string): ProviderModel => {
     ...(efforts === undefined ? {} : { reasoningEfforts: efforts }),
     ...(addedAt === undefined ? {} : { addedAt }),
     ...(model.gone === true ? { gone: true } : {}),
+    ...(model.typed === true ? { typed: true } : {}),
   }
 }
 
@@ -100,7 +102,7 @@ const validateProvider = (input: unknown): Provider => {
   }
   if (typeof provider.key !== "string" || !keyRule.test(provider.key)) {
     throw new ProviderError(
-      `${name}'s key is a reference, op://vault/item/field or env:NAME, never the key itself`,
+      `${name}'s key is a reference, op://vault/item/field, env:NAME or secret:NAME, never the key itself`,
     )
   }
   let headers: Record<string, string> | undefined
