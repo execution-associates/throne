@@ -2990,7 +2990,7 @@ export const Creator = Html.component({
                   .attr("data-upload-blocked", uploadBlocked ? "" : undefined)
                   .attr(
                     "placeholder",
-                    "What would you like the agent to do? @ names a repository to work in",
+                    "What would you like the agent to do? @ to mention repos, models, agents, bots or machines",
                   )
                   .value(model.prompt)
                   .on("input", ({ value, selectionStart }) =>
