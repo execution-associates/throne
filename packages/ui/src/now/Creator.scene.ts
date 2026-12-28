@@ -195,7 +195,7 @@ const create = <
   if (run === undefined) return s
   const { key } = run.command.args as { key: string }
   s.resolve(ReadPrompt, CreatorMessage.HeardPrompt({ key, says }))
-  s.resolve(StopHolding, CreatorMessage.HeldLongEnough({ key }))
+  s.resolve(StopHolding, CreatorMessage.HeldLongEnough({ hold: 1 }))
   settled(s as never)
   s.resolve(Resubmit, CreatorMessage.Submitted())
   return s
@@ -351,6 +351,7 @@ describe("the new-agent dialog", () => {
             prefix: "you",
             pickedProfile: "",
             harness: "claude",
+            kept: null,
             model: "",
             effort: "",
             preset: "",
@@ -364,8 +365,10 @@ describe("the new-agent dialog", () => {
             updateBase,
           })
         s.click(HtmlLocator.role("button", { name: "Update main and create" }))
+        s.resolve(Resubmit, CreatorMessage.Submitted())
         s.emitted(made(true))
         s.click(HtmlLocator.role("button", { name: "Create anyway" }))
+        s.resolve(Resubmit, CreatorMessage.Submitted())
         s.emitted(made(false))
       }),
   )
@@ -395,6 +398,7 @@ describe("the new-agent dialog", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "claude",
+          kept: null,
           model: "",
           effort: "",
           preset: "",
@@ -434,6 +438,7 @@ describe("the new-agent dialog", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "claude",
+          kept: null,
           model: "",
           effort: "",
           preset: "",
@@ -495,6 +500,7 @@ describe("the new-agent dialog", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "omp",
+          kept: null,
           model: "@slow",
           effort: "auto",
           preset: "cyber",
@@ -545,6 +551,7 @@ describe("the new-agent dialog", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "claude",
+          kept: null,
           model: "opus",
           effort: "xhigh",
           preset: "",
@@ -596,6 +603,7 @@ describe("the new-agent dialog", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "claude",
+          kept: null,
           model: "codex/gpt-6.3-astra",
           effort: "",
           preset: "",
@@ -635,6 +643,7 @@ describe("the new-agent dialog", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "claude",
+          kept: null,
           model: "",
           effort: "",
           preset: "",
@@ -703,6 +712,7 @@ describe("the new-agent dialog", () => {
           prefix: "",
           pickedProfile: "",
           harness: "claude",
+          kept: null,
           model: "",
           effort: "",
           preset: "",
@@ -785,6 +795,7 @@ describe("the new-agent dialog", () => {
             prefix: "",
             pickedProfile: "",
             harness: "omp",
+            kept: { harness: "claude", extraArgs: "" },
             model: "openai-codex/gpt-6.3-astra",
             effort: "",
             preset: "",
@@ -886,6 +897,7 @@ describe("the new-agent dialog", () => {
           prefix: "api",
           pickedProfile: "",
           harness: "claude",
+          kept: null,
           model: "",
           effort: "",
           preset: "",
@@ -941,6 +953,7 @@ describe("the new-agent dialog", () => {
             prefix: "you",
             pickedProfile: "",
             harness: "claude",
+            kept: null,
             model: "",
             effort: "",
             preset: "",
@@ -1033,6 +1046,88 @@ describe("the prompt's draft", () => {
         throw new Error(`the draft was not saved: ${JSON.stringify(save?.command.args)}`)
       s.emitted(CreatorEvents.Closed())
       s.resolve(SaveDraft, Component.noop)
+    }),
+  )
+})
+
+describe("a kept draft the form opens differently", () => {
+  it.effect("goes to the repository the form was opened on, and stays as it was kept", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(Creator, { ...props, preset: "/w/api", lastKind: true })
+      s.resolve(
+        LoadDraft,
+        CreatorMessage.LoadedDraft({ draft: "[throne](throne://repo/w/throne) fix the login" }),
+      )
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      s.expect(field("Prompt (optional)")).toHaveValue("@api fix the login")
+      // Nothing was typed: the draft is the person's own, not this.
+      assert.isUndefined(s.subscriptions.find((key) => key.startsWith("draft")))
+      s.type(field("Prompt (optional)"), "@api fix the login now")
+      assert.isDefined(s.subscriptions.find((key) => key.startsWith("draft")))
+    }),
+  )
+
+  it.effect("a leading model no list has holds Create, and never runs another in its place", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      s.resolve(
+        LoadDraft,
+        CreatorMessage.LoadedDraft({ draft: "@agent-throne:gone-model fix the login" }),
+      )
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      s.expect(Locator.text("is not a model throne offers now", { exact: false })).toExist()
+      s.expect(HtmlLocator.role("button", { name: "Create agent" })).toBeDisabled()
+    }),
+  )
+
+  it.effect("a model named in one prompt is not kept as the harness of the next", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      s.resolve(LoadDraft, CreatorMessage.LoadedDraft({ draft: "^zai/glm-5.4 hello" }))
+      settled(
+        s.resolve(
+          LoadAgentDefaults,
+          CreatorMessage.LoadedDefaults({
+            defaults: { ...defaults, kind: "scratch", extraArgs: "--verbose" },
+          }),
+        ),
+      )
+      create(s)
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "scratch",
+          title: "hello",
+          prompt: "hello",
+          project: "scratch",
+          cwd: "hello-0001",
+          branch: null,
+          base: "",
+          worktree: false,
+          repos: [],
+          machine: "devbox",
+          profile: "",
+          command: "",
+          prefix: "",
+          pickedProfile: "",
+          harness: "omp",
+          kept: { harness: "claude", extraArgs: "--verbose" },
+          model: "zai/glm-5.4",
+          effort: "",
+          preset: "",
+          planMode: false,
+          archiveWhenFinished: false,
+          autoTitle: null,
+          named: false,
+          extraArgs: "",
+          attachments: [],
+          openAfter: true,
+          updateBase: false,
+        }),
+      )
+      // Taken out again, the form's own harness is back with its flags.
+      settled(s.type(field("Prompt (optional)"), "hello"))
+      advanced(s)
+      s.expect(field("Extra CLI args")).toHaveValue("--verbose")
     }),
   )
 })
@@ -1135,6 +1230,7 @@ describe("what the prompt says of the settings", () => {
           prefix: "you",
           pickedProfile: "",
           harness: "claude",
+          kept: null,
           model: "",
           effort: "high",
           preset: "",
@@ -1208,6 +1304,7 @@ describe("what the prompt says of the settings", () => {
           prefix: "",
           pickedProfile: "",
           harness: "claude",
+          kept: null,
           model: "",
           effort: "",
           preset: "",
@@ -1224,6 +1321,81 @@ describe("what the prompt says of the settings", () => {
     }),
   )
 
+  /** Presses Create on a prompt not read yet, which holds it. */
+  const held = (s: Effect.Success<ReturnType<typeof opened>>) => {
+    s.click(HtmlLocator.role("button", { name: "Create agent" }))
+    const args = s.pending.find((one) => one.command.name === ReadPrompt.name)!.command.args as {
+      key: string
+    }
+    return args
+  }
+
+  it.effect("a Create still waiting goes with the form it was pressed in", () =>
+    Effect.gen(function* () {
+      const s = yield* opened()
+      const { key } = held(s)
+      s.childEmit(Dialog, "creator", { _tag: "RequestedClose", reason: "escape-key" })
+      s.emitted(CreatorEvents.Closed())
+      settled(s.resolve(ReadPrompt, CreatorMessage.HeardPrompt({ key, says: said })))
+      s.resolve(StopHolding, CreatorMessage.HeldLongEnough({ hold: 1 }))
+      assert.isUndefined(s.pending.find((one) => one.command.name === Resubmit.name))
+    }),
+  )
+
+  it.effect("a wait ends in its time though the prompt changed under it", () =>
+    Effect.gen(function* () {
+      const s = yield* opened()
+      advanced(s)
+      const { key } = held(s)
+      settled(s.click(HtmlLocator.role("button", { name: "Remove api" })))
+      s.resolve(StopHolding, CreatorMessage.HeldLongEnough({ hold: 1 }))
+      s.expect(HtmlLocator.role("button", { name: "Create agent" })).toBeDisabled(false)
+      s.resolve(Resubmit, CreatorMessage.Submitted())
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "git",
+          title: "Port the retry from into throne",
+          prompt: "Port the retry from into throne",
+          project: "throne",
+          cwd: "/w/throne",
+          branch: "you/port-the-retry-from-0001",
+          base: "origin/main",
+          worktree: true,
+          repos: [],
+          machine: "devbox",
+          profile: "",
+          command: "",
+          prefix: "you",
+          pickedProfile: "",
+          harness: "claude",
+          kept: null,
+          model: "",
+          effort: "",
+          preset: "",
+          planMode: false,
+          archiveWhenFinished: false,
+          autoTitle: null,
+          named: false,
+          extraArgs: "",
+          attachments: [],
+          openAfter: true,
+          updateBase: false,
+        }),
+      )
+      s.resolve(ReadPrompt, CreatorMessage.HeardPrompt({ key, says: said }))
+    }),
+  )
+
+  it.effect("what one prompt said is not kept for the next, too short to read", () =>
+    Effect.gen(function* () {
+      const s = yield* opened()
+      heard(s)
+      settled(s.type(field("Prompt (optional)"), "Fix typos"))
+      s.expect(Locator.text("From your prompt:", { exact: false })).toBeAbsent()
+      s.expect(Locator.text("high effort", { exact: false })).toBeAbsent()
+    }),
+  )
+
   it.effect("Create goes through when nothing ever answers", () =>
     Effect.gen(function* () {
       const s = yield* opened()
@@ -1231,7 +1403,7 @@ describe("what the prompt says of the settings", () => {
       const { key } = s.pending.find((one) => one.command.name === ReadPrompt.name)!.command
         .args as { key: string }
       s.expect(HtmlLocator.role("button", { name: "Creating…" })).toBeDisabled()
-      s.resolve(StopHolding, CreatorMessage.HeldLongEnough({ key }))
+      s.resolve(StopHolding, CreatorMessage.HeldLongEnough({ hold: 1 }))
       s.resolve(Resubmit, CreatorMessage.Submitted())
       s.emitted(
         CreatorEvents.Created({
@@ -1253,6 +1425,7 @@ describe("what the prompt says of the settings", () => {
           prefix: "",
           pickedProfile: "",
           harness: "claude",
+          kept: null,
           model: "",
           effort: "",
           preset: "",

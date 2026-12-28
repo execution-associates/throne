@@ -177,6 +177,15 @@ export async function removeCheckout(
   return { removed: true, reason: null }
 }
 
+/** Takes back a worktree just made and used by nobody, whatever its base holds, and its branch. */
+export async function discardCheckout(
+  checkout: Pick<Checkout, "path" | "repo" | "branch">,
+  run: Run = spawn,
+): Promise<void> {
+  await run(["git", "worktree", "remove", "--force", checkout.path], checkout.repo)
+  if (checkout.branch) await run(["git", "branch", "-D", checkout.branch], checkout.repo)
+}
+
 /** The branch a worktree is on and its commit, read before it is removed, to restore it by. */
 export async function checkoutPosition(
   path: string,

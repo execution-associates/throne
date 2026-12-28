@@ -152,8 +152,15 @@ export const ReadPrompt = Command.make(
       prompt: Schema.String,
       repositories: Schema.Array(Schema.String),
       helpers: Schema.Array(Schema.String),
-      readers: Schema.optionalKey(Readers),
+      readers: Schema.optionalKey(
+        Schema.Struct({
+          decision: Schema.optionalKey(Schema.Boolean),
+          endpoint: Schema.optionalKey(Schema.Boolean),
+        }),
+      ),
     },
+    // The newest question is the one that counts.
+    mode: "switch",
   },
   ({ key, ...body }) =>
     Effect.promise(async () => {
@@ -165,9 +172,9 @@ export const ReadPrompt = Command.make(
 /** Ends the wait of a Create that came before the prompt was read: it goes without, whatever is wrong. */
 export const StopHolding = Command.make(
   "creator/StopHolding",
-  { args: { key: Schema.String } },
-  ({ key }) =>
-    Effect.sleep(longestHold).pipe(Effect.map(() => CreatorMessage.HeldLongEnough({ key }))),
+  { args: { hold: Schema.Number }, mode: "switch" },
+  ({ hold }) =>
+    Effect.sleep(longestHold).pipe(Effect.map(() => CreatorMessage.HeldLongEnough({ hold }))),
 )
 
 /** Create again, once what held it has come. */
@@ -331,7 +338,13 @@ const CreatorModel = Schema.Struct({
   trees: Schema.Array(Tree),
   /** What the form chose to run it on, while a model in the prompt says otherwise. */
   chosen: Schema.NullOr(
-    Schema.Struct({ harness: Harness, ompModel: Schema.String, ompEffort: Schema.String }),
+    Schema.Struct({
+      harness: Harness,
+      ompModel: Schema.String,
+      ompEffort: Schema.String,
+      ompPreset: Schema.String,
+      extraArgs: Schema.String,
+    }),
   ),
   /** What the prompt says of the settings, `home` as a path, and the prompt it was read from. */
   says: Schema.NullOr(client.PromptSays),
@@ -342,6 +355,10 @@ const CreatorModel = Schema.Struct({
   byHand: Schema.Array(Schema.String),
   /** Create was pressed before the prompt was read: it goes once it is. */
   holding: Schema.Boolean,
+  /** Counts the holds, so the end of one is not taken for a later one's. */
+  holds: Schema.Number,
+  /** The answer to a branch behind, while the Create it was given for goes through. */
+  update: Schema.NullOr(Schema.Boolean),
   /** Models that went back to words, since the harness picked cannot run them. */
   dropped: Schema.Array(Schema.String),
   /** @ names that are a repository's and were kept as plain words. */
@@ -424,6 +441,8 @@ const CreatorModel = Schema.Struct({
    */
   draftLoaded: Schema.Boolean,
   savedDraft: Schema.String,
+  /** The draft as the form itself put it on opening: not the person's edit, so not kept as one. */
+  asOpened: Schema.String,
   edits: Schema.Number,
 })
 type CreatorModel = typeof CreatorModel.Type
@@ -432,7 +451,7 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   Cancelled: {},
   /** Typing paused on a prompt not read yet; and what it says, for the prompt `key` names. */
   PausedToRead: {},
-  HeldLongEnough: { key: Schema.String },
+  HeldLongEnough: { hold: Schema.Number },
   HeardPrompt: { key: Schema.String, says: Schema.NullOr(client.PromptSays) },
   /** ⌘⇧O or ⌘⇧P with the dialog open. */
   AskedKind: {},
@@ -543,6 +562,13 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     pickedProfile: Schema.String,
     /** What it runs, and omp's model and thinking level (empty for Claude Code, and for omp's own). */
     harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
+    /** What the form itself chose, where the prompt's model settled another harness: that is what is kept. */
+    kept: Schema.NullOr(
+      Schema.Struct({
+        harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
+        extraArgs: Schema.String,
+      }),
+    ),
     model: Schema.String,
     effort: Schema.String,
     /** omp's model preset; empty for none, and for every other harness. */
@@ -819,7 +845,15 @@ const machineProblem = (model: CreatorModel, props: typeof CreatorProps.Type) =>
 }
 
 const launchProblem = (model: CreatorModel, props: typeof CreatorProps.Type) => {
-  const issue = machineProblem(model, props)
+  const lead = props.kind === "terminal" ? undefined : leadingModel(model.prompt, model.mentions)
+  // From a kept draft, by its token alone: without its list, which model that is is not known.
+  const unknown =
+    lead && modelValue(lead) === undefined
+      ? model.models.claude.length === 0
+        ? "Reading the models…"
+        : `@${lead.label} is not a model throne offers now. Pick another, or take it out.`
+      : null
+  const issue = machineProblem(model, props) ?? unknown
   if (issue || isLocal(model, props.machines) || props.kind === "terminal") return issue
   if (model.harness === "claude-sdk")
     return "API credits require the local machine. Change the machine in Advanced or choose a different agent."
@@ -851,7 +885,12 @@ const labelOf = (model: CreatorModel, path: string) =>
   Object.values(model.mentions).find((one) => repoPath(one.token) === path)?.label ?? path
 
 /** Where it works, as the prompt says: `project` for one repository, `trees` for several. */
-const placedIn = (model: CreatorModel, again: boolean): CreatorModel => {
+const placedIn = (given: CreatorModel, again: boolean): CreatorModel => {
+  // What an earlier prompt said does not outlive it: one too short to read says nothing.
+  const model =
+    given.says !== null && askOf(given, { kind: "git" }) === undefined
+      ? { ...given, says: null, readFor: "" }
+      : given
   const repos = reposIn(model.prompt, model.mentions)
   // Of several, the one picked by hand, else the one the prompt says most of the work is in.
   const home = model.home ?? model.says?.home ?? ""
@@ -890,9 +929,16 @@ const runOn = (model: CreatorModel): CreatorModel => {
     harness: model.harness,
     ompModel: model.ompModel,
     ompEffort: model.ompEffort,
+    ompPreset: model.ompPreset,
+    extraArgs: model.extraArgs,
   }
   if (named.length === 0)
-    return model.chosen === null ? model : { ...model, ...chosen, chosen: null }
+    return model.chosen === null
+      ? model
+      : model.harness === chosen.harness
+        ? // What was set meanwhile was for this same harness: only the model was the prompt's.
+          { ...model, ompModel: chosen.ompModel, chosen: null }
+        : { ...model, ...chosen, chosen: null }
   const harness = harnessOf(named[0]!.token)
   const lead = leadingModel(model.prompt, model.mentions)
   const same = chosen.harness === harness
@@ -906,9 +952,10 @@ const runOn = (model: CreatorModel): CreatorModel => {
     ompEffort: switched ? (same ? chosen.ompEffort : "") : model.ompEffort,
     ...(switched
       ? {
-          extraArgs: "",
-          ompPreset:
-            harness === "omp" && model.ompPresets.includes(model.presetDefault)
+          extraArgs: same ? chosen.extraArgs : "",
+          ompPreset: same
+            ? chosen.ompPreset
+            : harness === "omp" && model.ompPresets.includes(model.presetDefault)
               ? model.presetDefault
               : "",
         }
@@ -962,7 +1009,14 @@ const askOf = (model: CreatorModel, props: { readonly kind: AgentKind }) => {
   const helpers = modelsIn(model.prompt, mentions)
     .filter((one) => one.token !== lead)
     .map((one) => one.label)
-  const chosen = model.touched.includes("readers") ? { readers } : {}
+  // Only what was switched here: Settings say the rest, which this may not have read.
+  const switched = (["decision", "endpoint"] as const).filter((one) =>
+    model.touched.includes(`readers.${one}`),
+  )
+  const chosen =
+    switched.length === 0
+      ? {}
+      : { readers: Object.fromEntries(switched.map((one) => [one, readers[one]])) }
   return {
     key: JSON.stringify([prompt, repositories, helpers, chosen]),
     prompt,
@@ -1032,8 +1086,12 @@ const changesOf = (model: CreatorModel, kind: AgentKind): client.AgentDefaultsCh
   const agent = kind !== "terminal"
   const git = kind === "git" && model.project !== ""
   const out: Record<string, unknown> = {
-    ...(agent && has("harness") ? { harness: model.harness } : {}),
-    ...(agent && has("extraArgs") && model.harness !== "claude-sdk"
+    ...(agent && has("harness") ? { harness: model.chosen?.harness ?? model.harness } : {}),
+    // Flags typed while the prompt settles another harness are for this launch.
+    ...(agent &&
+    has("extraArgs") &&
+    (model.chosen?.harness ?? model.harness) === model.harness &&
+    model.harness !== "claude-sdk"
       ? { extraArgs: empty(model.extraArgs.trim()) }
       : {}),
     ...(git && (has("base") || has("prefix")) ? { for_project: model.project } : {}),
@@ -1082,6 +1140,10 @@ const agentCreated = (
     prefix: git ? model.prefix.trim() : "",
     pickedProfile: model.profile,
     harness: model.harness,
+    kept:
+      model.chosen !== null && model.chosen.harness !== model.harness
+        ? { harness: model.chosen.harness, extraArgs: model.chosen.extraArgs.trim() }
+        : null,
     model: model.ompModel.trim(),
     effort: model.ompEffort,
     preset:
@@ -1099,7 +1161,7 @@ const agentCreated = (
 
 /** Whether the prompt has changed since throne last kept it as the draft. */
 const draftOwed = (model: CreatorModel) =>
-  model.draftLoaded && draftText(model) !== model.savedDraft
+  model.draftLoaded && draftText(model) !== model.savedDraft && draftText(model) !== model.asOpened
 
 /** Hands what this opening changed to the App to save, when it changed anything. */
 const keep = <S extends { emit: (event: typeof CreatorEvents.Type) => S }>(
@@ -1219,6 +1281,8 @@ export const Creator = Html.component({
       readers: { decision: true, endpoint: true },
       byHand: [],
       holding: false,
+      holds: 0,
+      update: null,
       dropped: [],
       plain: [],
       prefilled: project,
@@ -1267,6 +1331,7 @@ export const Creator = Html.component({
       asking: false,
       draftLoaded: false,
       savedDraft: "",
+      asOpened: "",
       edits: 0,
     }
     const start = $.set(project === "" ? empty : placed(withRepo(empty, $.props.projects, project)))
@@ -1294,7 +1359,12 @@ export const Creator = Html.component({
     // Closing keeps what was changed, typed fields too, as a Create would.
     // The prompt too: what was typed since the last pause is kept as the draft.
     Cancelled: ($) => {
-      const step = keep($.set({ ...$.model, savedDraft: draftText($.model) }), $.model, $.props)
+      // A Create still waiting goes with the form it was pressed in.
+      const step = keep(
+        $.set({ ...$.model, savedDraft: draftText($.model), holding: false, update: null }),
+        $.model,
+        $.props,
+      )
       const saved = draftOwed($.model)
         ? step.run(SaveDraft.make({ draft: draftText($.model) }))
         : step
@@ -1304,10 +1374,20 @@ export const Creator = Html.component({
       const ask = askOf($.model, $.props)
       return ask && ask.key !== $.model.readFor ? $.run(ReadPrompt.make(ask)) : $.model
     },
-    HeldLongEnough: ($, { key }) =>
-      $.model.holding && askOf($.model, $.props)?.key === key
-        ? $.evolve({ holding: false, readFor: key }).run(Resubmit.make())
-        : $.model,
+    // Whatever the prompt has become since, this Create has waited its time: it goes unread.
+    HeldLongEnough: ($, { hold }) => {
+      const model = $.model
+      if (!model.holding || model.holds !== hold) return model
+      const next = placed({
+        ...model,
+        says: null,
+        readFor: askOf(model, $.props)?.key ?? "",
+        holding: false,
+      })
+      return $.set(next)
+        .run(...reads(model, next))
+        .run(Resubmit.make())
+    },
     HeardPrompt: ($, { key, says }) => {
       const model = $.model
       const ask = askOf(model, $.props)
@@ -1386,6 +1466,7 @@ export const Creator = Html.component({
         known(defaults.project) || (props.projectsLoaded === false && defaults.project)
           ? defaults.project!
           : ""
+      const untouched = !draftOwed($.model)
       // The last repository goes in the prompt of a Git agent that names none. One opened as
       // "last" leaves the kept draft as it was: with a repository, or without.
       const wants =
@@ -1448,14 +1529,18 @@ export const Creator = Html.component({
         autoTitle: model.touched.includes("autoTitle")
           ? model.autoTitle
           : (defaults.autoTitle ?? true),
-        readers: model.touched.includes("readers")
-          ? model.readers
-          : {
-              decision: defaults.readWithDecision ?? true,
-              endpoint: defaults.readWithEndpoint ?? true,
-            },
+        readers: {
+          decision: model.touched.includes("readers.decision")
+            ? model.readers.decision
+            : (defaults.readWithDecision ?? true),
+          endpoint: model.touched.includes("readers.endpoint")
+            ? model.readers.endpoint
+            : (defaults.readWithEndpoint ?? true),
+        },
       })
-      const branched = $.set(next).run(...reads(model, next))
+      const branched = $.set(untouched ? { ...next, asOpened: draftText(next) } : next).run(
+        ...reads(model, next),
+      )
       // Another machine: omp's models are that machine's.
       return machine !== model.machine
         ? branched.run(
@@ -1474,6 +1559,7 @@ export const Creator = Html.component({
             prompt: value,
             asking: false,
             holding: false,
+            update: null,
             dropped: [],
             edits: model.edits + 1,
           },
@@ -1645,7 +1731,12 @@ export const Creator = Html.component({
     },
     // A prompt typed before the draft came stays; else the draft fills the empty one.
     LoadedDraft: ($, { draft }) => {
-      const model: CreatorModel = { ...$.model, savedDraft: draft, draftLoaded: true }
+      const model: CreatorModel = {
+        ...$.model,
+        savedDraft: draft,
+        asOpened: draft,
+        draftLoaded: true,
+      }
       if (draft === "" || draftText($.model) !== "") return model
       // Either harness's models: which one it runs may not be known yet.
       const claude = toDraft(draft, false, [])
@@ -1654,14 +1745,16 @@ export const Creator = Html.component({
       const { preset, lastKind, kind } = $.props
       const repos = reposIn(prompt, kept.mentions)
       const first = preset === "" ? model.prefilled : preset
-      const next = placed(
+      const placedDraft = placed(
         kind === "scratch" && !lastKind
           ? { ...kept, prompt: withoutRepos(kept) }
           : first !== "" &&
               (preset === "" ? !lastKind && repos.length === 0 : !repos.includes(first))
-            ? withRepo(kept, $.props.projects, first)
+            ? // Opened on a repository: the draft's words, there and not where they were for.
+              withRepo({ ...kept, prompt: withoutRepos(kept) }, $.props.projects, first)
             : kept,
       )
+      const next = { ...placedDraft, asOpened: draftText(placedDraft) }
       // Its models are tokens until their lists are read.
       const read = $.set(next).run(...reads($.model, next))
       return modelsIn(next.prompt, next.mentions).length > 0
@@ -1670,7 +1763,7 @@ export const Creator = Html.component({
     },
     PausedTyping: ($) =>
       draftOwed($.model)
-        ? $.evolve({ savedDraft: draftText($.model) }).run(
+        ? $.evolve({ savedDraft: draftText($.model), asOpened: draftText($.model) }).run(
             SaveDraft.make({ draft: draftText($.model) }),
           )
         : $.model,
@@ -1749,6 +1842,7 @@ export const Creator = Html.component({
       $.evolve({
         profile: value,
         ...(leadingModel($.model.prompt, $.model.mentions) ? {} : { ompModel: "" }),
+        chosen: $.model.chosen && { ...$.model.chosen, ompModel: "" },
         touched: touch($.model, "profile", "ompModel"),
       }),
     // Models and efforts are each harness's own (claude's "opus" means nothing to omp): a switch
@@ -1841,7 +1935,7 @@ export const Creator = Html.component({
       const next = placed({
         ...model,
         readers: { ...model.readers, [which]: !model.readers[which] },
-        touched: touch(model, "readers"),
+        touched: touch(model, `readers.${which}`),
         says: null,
         readFor: "",
         holding: false,
@@ -1934,9 +2028,10 @@ export const Creator = Html.component({
     Submitted: ($) => {
       // A file still uploading has no path in the prompt yet: the agent would start without it.
       if (
+        !$.props.open ||
         $.props.busy ||
         $.model.uploading > 0 ||
-        $.model.holding ||
+        ($.model.holding && $.props.kind !== "terminal") ||
         launchProblem(heard($.model), $.props)
       )
         return $.model
@@ -1964,6 +2059,7 @@ export const Creator = Html.component({
             prefix: "",
             pickedProfile: "",
             harness: "claude",
+            kept: null,
             model: "",
             effort: "",
             preset: "",
@@ -1980,25 +2076,29 @@ export const Creator = Html.component({
       }
       // A repository's name that was never picked: which one, or none, is the person's to say.
       if (unpicked({ ...model, asking: true }, $.props) !== undefined)
-        return $.evolve({ asking: true, mention: null })
+        return $.evolve({ asking: true, mention: null, update: null })
       // What it says of the settings is not known yet: Create waits for that, not for long.
       const ask = askOf(model, $.props)
       if (ask && ask.key !== model.readFor)
-        return $.evolve({ holding: true })
+        return $.evolve({ holding: true, holds: model.holds + 1 })
           .run(ReadPrompt.make(ask))
-          .run(StopHolding.make({ key: ask.key }))
+          .run(StopHolding.make({ hold: model.holds + 1 }))
       // Behind its upstream and able to fast-forward: Create waits for the person's answer.
-      if (isLocal(model, $.props.machines) && behinds(model).some(updatable)) {
+      if (
+        model.update === null &&
+        isLocal(model, $.props.machines) &&
+        behinds(model).some(updatable)
+      ) {
         return $.evolve({ asking: true }).run(HtmlCommand.focus(UpdateButton, () => Component.noop))
       }
       // The draft stays until the agent starts (the App clears it then): a refused Create loses nothing.
-      return $.emit(agentCreated(model, $.props, false))
+      return $.evolve({ asking: false, update: null }).emit(
+        agentCreated(model, $.props, model.update === true),
+      )
     },
-    ChoseUpdate: ($, { update }) => {
-      if ($.props.busy || $.model.uploading > 0 || launchProblem(heard($.model), $.props))
-        return $.model
-      return $.evolve({ asking: false }).emit(agentCreated($.model, $.props, update))
-    },
+    // The same Create, its question answered: it is still read, and still asks what else it must.
+    ChoseUpdate: ($, { update }) =>
+      $.model.holding ? $.model : $.evolve({ asking: false, update }).run(Resubmit.make()),
   },
   // Each start with "Go to" off counts up `made`: a new key, so one Made for each.
   subscriptions: ({ props, model }) => [
@@ -2033,6 +2133,7 @@ export const Creator = Html.component({
     // Every field shows what will be used: what the prompt says, unless set by hand.
     const model = heard(set)
     const kind = kindOf(model, h.props)
+    const held = model.holding && kind !== "terminal"
     const { projects, machines, profiles, providers, opened } = h.props
     const git = kind === "git"
     const terminal = kind === "terminal"
@@ -3027,11 +3128,9 @@ export const Creator = Html.component({
                             ? "Open terminal"
                             : "Create agent",
                     type: "submit",
-                    pending: h.props.busy || model.holding || model.uploading > 0,
+                    pending: h.props.busy || held || model.uploading > 0,
                   })
-                    .disabled(
-                      h.props.busy || model.holding || model.uploading > 0 || unavailable !== null,
-                    )
+                    .disabled(h.props.busy || held || model.uploading > 0 || unavailable !== null)
                     .on("mousedown", () => CreatorMessage.PressedCreate(), {
                       preventDefault: true,
                     }),

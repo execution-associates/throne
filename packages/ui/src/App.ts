@@ -3984,8 +3984,10 @@ export const App = Html.component({
             : {
                 kind: message.kind,
                 profile: message.pickedProfile === "" ? null : message.pickedProfile,
-                harness: message.harness,
-                extraArgs: message.extraArgs === "" ? null : message.extraArgs,
+                ...(({ harness, extraArgs }) => ({
+                  harness,
+                  extraArgs: extraArgs === "" ? null : extraArgs,
+                }))(message.kept ?? message),
               }),
           ...(git
             ? {

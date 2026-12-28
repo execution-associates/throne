@@ -1010,6 +1010,35 @@ async function repositories(s: System) {
   assert.equal(home.checkout, `${s.home}/checkouts/app/${(await made("app"))[0]}`)
   assert.deepEqual(home.worktrees, [`${s.home}/checkouts/lib/${(await made("app"))[0]}`])
   assert.ok(!(await readdir(home.checkout)).includes("lib"))
-  await s.tool("delete_agent", { agent: home.address })
-  assert.deepEqual([await made("app"), await made("lib")], [[], []])
+  // Deleted for good, its own folder goes whatever it holds; work in the other stays, and is said.
+  await writeFile(`${home.worktrees[0]}/unsaved.txt`, "work")
+  const closed = await s.api<{ worktrees: Array<{ path: string; removed: boolean }> }>(
+    "terminals/close",
+    { terminal: home.address, folder: "delete" },
+  )
+  assert.deepEqual(
+    closed.worktrees.map(({ path, removed }) => ({ path, removed })),
+    [{ path: home.worktrees[0], removed: false }],
+  )
+  assert.equal(await readFile(`${home.worktrees[0]}/unsaved.txt`, "utf8"), "work")
+  assert.deepEqual(await made("app"), [])
+  // Two of one name: a worktree each, though their folders would be the same.
+  const alike = await s.tool<{ address: string; worktrees: Array<string> }>("create_agent", {
+    repos: [{ project: `${s.home}/projects/lib` }, { project: `${s.home}/projects/old/lib` }],
+    prompt: "Compare the two",
+  })
+  assert.equal(new Set(alike.worktrees).size, 2)
+  await s.tool("delete_agent", { agent: alike.address })
+  assert.equal((await made("lib")).length, 1)
+  // One that cannot be made takes back those made before it.
+  await assert.rejects(
+    s.tool("create_agent", {
+      repos: [
+        { project: `${s.home}/projects/app` },
+        { project: `${s.home}/projects/lib`, base: "no-such-branch" },
+      ],
+      prompt: "Fail",
+    }),
+  )
+  assert.deepEqual([await made("app"), (await made("lib")).length], [[], 1])
 }
