@@ -606,7 +606,9 @@ const BotSession = (
       )
     : h.p
         .class("empty px-4 py-6 text-13 text-muted")
-        .children(`${name} is not running, so it has no session to show. Start it from the bar.`)
+        .children(
+          `${name} is not running, so it has no session to show. ${inPane ? "Start it from the bar." : "Start it from its page, or its row's right-click menu."}`,
+        )
 }
 
 const agentOnScreen = (model: AppModel): Terminal | undefined => {
@@ -640,10 +642,8 @@ const peekChat = (model: AppModel): Terminal | undefined => {
 /** What a peek draws: the chat or the terminal its page would show, and the way to that page. */
 const peekShown = (h: Html.H<AppMessage>, model: AppModel): PeekViewOptions | undefined => {
   if (!peekOpen(model.peek)) return undefined
-  const { target, stage } = model.peek
+  const { target } = model.peek
   const terminal = peekTerminal(model)
-  // Until it is kept a terminal is only watched: a look never resizes it.
-  const screen = (one: Terminal) => Screen(h, model, one, stage !== "kept")
   if (target.startsWith("bot:")) {
     const name = target.slice("bot:".length)
     if (!model.world.bots.some((one) => one.name === name)) return undefined
@@ -653,7 +653,7 @@ const peekShown = (h: Html.H<AppMessage>, model: AppModel): PeekViewOptions | un
       href: AppRoute.print(botRoute(name, view)),
       body:
         view === "terminal" && terminal !== undefined
-          ? screen(terminal)
+          ? Screen(h, model, terminal)
           : BotSession(h, model, name),
     }
   }
@@ -674,7 +674,7 @@ const peekShown = (h: Html.H<AppMessage>, model: AppModel): PeekViewOptions | un
     body:
       viewOf(model, terminal) === "chat"
         ? ChatOrLoading(h, model, terminal, terminal.title)
-        : screen(terminal),
+        : Screen(h, model, terminal),
   }
 }
 
@@ -3411,9 +3411,18 @@ export const App = Html.component({
             : fleet.terminals.find((one) => one.live && one.address === awaiting)
         const ended =
           awaiting !== null && fleet.terminals.some((one) => !one.live && one.address === awaiting)
-        const settled = openedAsk(
+        const held = openedAsk(
           holdCard(model, arrived || ended ? { ...next, awaiting: null } : next),
         )
+        // What was peeked at has ended: its peek goes with it, and does not open again by
+        // itself should another terminal take its id.
+        const peeked = held.peek?.target.startsWith("agent:")
+          ? held.peek.target.slice("agent:".length)
+          : undefined
+        const settled =
+          peeked !== undefined && fleet.connected && agentById(held.world, peeked) === undefined
+            ? { ...held, peek: null }
+            : held
         // The agent on screen ended a turn: its folder may have changed.
         const onScreen = agentOnScreen(settled)
         const before = onScreen

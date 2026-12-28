@@ -215,27 +215,22 @@ async function peek(s: System, address: string) {
   await page.keyboard.press("Escape")
   await gone()
 
-  // On its Terminal a look keeps the terminal's own size, and keeping it takes it over.
-  const size = async () => {
-    const { terminals } = await s.api<{
-      terminals: Array<{ address: string; cols: number; rows: number }>
-    }>("fleet")
-    const { cols, rows } = terminals.find((one) => one.address === address)!
-    return `${cols}x${rows}`
-  }
-  const screen = () =>
-    page.waitForFunction(() =>
-      document.querySelector<HTMLElement>(".peek .xterm-rows")?.innerText.includes("reef"),
-    )
+  // Its Terminal, at the size its text has on its page, says it is loading until it is drawn.
   await s.api("ui-state", { agentView: { [address]: "terminal" } }, "PATCH")
   await page.reload()
   row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
-  const before = await size()
   await rest()
-  await screen()
-  assert.equal(await size(), before)
+  await page.waitForFunction(() =>
+    document.querySelector<HTMLElement>(".peek .xterm-rows")?.innerText.includes("reef"),
+  )
+  await page.waitForFunction(() => document.querySelector(".peek .xterm-loading") === null)
+  const drawn = await page.$eval(".peek .xterm-screen", (node) => ({
+    scale: node.getBoundingClientRect().width / (node as HTMLElement).offsetWidth,
+    font: getComputedStyle(node.querySelector(".xterm-rows")!).fontSize,
+  }))
+  assert.equal(drawn.font, "14px")
+  assert.ok(Math.abs(drawn.scale - 1) < 0.01, "not shrunk")
   await page.click(button)
-  await s.until(async () => (await size()) !== before, "the kept terminal at the peek's size")
   await page.waitForFunction(() => document.activeElement?.matches(".peek textarea") === true)
   // Escape is the terminal's there; a press outside closes it.
   await page.mouse.click(20, 450)

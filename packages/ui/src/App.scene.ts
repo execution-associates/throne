@@ -563,6 +563,16 @@ describe("the app on screen", () => {
       s.childEmit(Dialog, "peek", { _tag: "RequestedClose", reason: "escape-key" })
       s.fire(button("Peek at Login fix"), "pointerenter")
       s.expect(shown).toBeAbsent()
+      s.subscription('peek-left:"agent:t1"', AppMessage.LeftPeek({ target }))
+      // One whose terminal ends goes with it, and is not back when its id is.
+      const fleet = (...all: Fleet["terminals"]) =>
+        s.subscription('fleet:"live"', AppMessage.ChangedFleet({ fleet: fleetOf(...all) }))
+      s.fire(button("Peek at Login fix"), "pointerenter")
+      s.subscription('peek-rest:"agent:t1"', AppMessage.RestedOnPeek({ target }))
+      s.expect(shown).toExist()
+      fleet()
+      fleet(terminal("t1", { title: "Login fix", program: "zsh", labels: thrones }))
+      s.expect(shown).toBeAbsent()
     }),
   )
 

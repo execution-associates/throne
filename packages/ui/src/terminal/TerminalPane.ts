@@ -18,6 +18,7 @@ import { installKittyPlaceholders } from "./kittyPlaceholders.ts"
 import { installKittyPlacementTracking } from "./kittyPlacements.ts"
 import { pixelsAfter, toToldPixels } from "./mousePixels.ts"
 import { openLink } from "./links.ts"
+import { Loading } from "../ui/Loading.ts"
 
 /**
  * How a terminal is painted: the theme's colours and type, as JSON so a
@@ -93,6 +94,8 @@ const firstRetryMs = 500
 const lastRetryMs = 5000
 /** How long a stream must stay open before it counts as joined. */
 const settledMs = 1000
+/** The most of a watched terminal's height a miniature shows, in pixels. */
+const peekHeight = 200
 
 /**
  * Keys the terminal never sees: throne's own (⌥C), and every ⌘ key,
@@ -332,18 +335,20 @@ export const AttachTerminal = Mount.makeStream(
               const screen = node.querySelector<HTMLElement>(".xterm")
               if (!watching) {
                 if (screen) screen.style.transform = ""
+                node.style.height = ""
                 fit.fit()
                 return
               }
               if (!screen) return
-              // Fit the width and, where the box is shorter than the screen, keep
-              // the cursor's row in view: that is where a program is writing.
+              // Fit the width, show at most `peekHeight` of it, and keep the
+              // cursor's row in view: that is where a program is writing.
               screen.style.transform = ""
               const scale = Math.min(1, node.clientWidth / Math.max(screen.scrollWidth, 1))
               const full = screen.scrollHeight * scale
-              const height = Math.min(full, node.clientHeight)
+              const height = Math.min(full, peekHeight)
               const cursor = ((term.buffer.active.cursorY + 0.5) * full) / Math.max(term.rows, 1)
               const offset = Math.max(0, Math.min(full - height, cursor - height / 2))
+              node.style.height = `${height}px`
               screen.style.transformOrigin = "top left"
               screen.style.transform = `translateY(${-offset}px) scale(${scale})`
             }
@@ -659,6 +664,11 @@ export const TerminalPane = Html.component({
             ),
           ),
         ),
+        // Until its screen arrives there is nothing to show: say so, never a blank box.
+        model.stream === "joining" &&
+          h.div
+            .class("xterm-loading pointer-events-none absolute inset-0 grid place-items-center")
+            .children(Loading(h, "Loading the terminal…", { center: true })),
         model.stream === "reconnecting" &&
           h.div
             .class(

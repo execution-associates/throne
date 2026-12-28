@@ -2327,8 +2327,8 @@ kept in throne's database.
 A sidebar row's button is its peek (`packages/ui/src/shell/Peek.ts`): a second
 under the pointer shows the agent's, bot's or terminal's chat or terminal over
 the page, until the pointer leaves the button; a click keeps it open to type in.
-Until then a terminal is only watched, at its own size. The row's menu is its
-right click, or a long press on touch.
+A terminal in it is taken over at the peek's size, as on its page, and is sent no
+keys until it is kept. The row's menu is its right click, or a long press on touch.
 
 The look is Spindrift's (`execution-associates/spindrift`), in the theme's own
 colours and at throne's density: `packages/ui/src/spindrift/` holds what came from
