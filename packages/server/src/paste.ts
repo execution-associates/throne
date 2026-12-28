@@ -46,6 +46,22 @@ export const pasteFileName = (raw: string, contentType: string, at: Date = new D
   return `${stamp}-${name}`
 }
 
+const given = { stamp: "", names: new Set<string>() }
+
+/** The same, numbered when this second already gave it: browsers call every pasted screenshot image.png. */
+export const newFileName = (raw: string, contentType: string, at: Date = new Date()): string => {
+  const stamp = pasteStamp(at)
+  if (given.stamp !== stamp) {
+    given.stamp = stamp
+    given.names.clear()
+  }
+  const first = pasteFileName(raw, contentType, at)
+  let name = first
+  for (let n = 2; given.names.has(name); n++) name = first.replace(stamp, `${stamp}-${n}`)
+  given.names.add(name)
+  return name
+}
+
 const pasteDir = (home: string) => join(home, ".throne", "uploads", "dropped-files")
 
 export type Call = <T>(method: string, params: Record<string, unknown>) => Promise<T>
@@ -73,7 +89,7 @@ export async function servePasteFile(
   const bytes = new Uint8Array(await request.arrayBuffer())
   if (bytes.byteLength === 0) return json({ error: "empty file" }, 400)
   if (bytes.byteLength > max) return json({ error: "file too large" }, 413)
-  const name = pasteFileName(
+  const name = newFileName(
     url.searchParams.get("name") ?? "",
     request.headers.get("content-type") ?? "",
   )
@@ -220,10 +236,7 @@ export class PasteUploads {
         partial,
       ])
     }
-    const name = pasteFileName(
-      url.searchParams.get("name") ?? "",
-      url.searchParams.get("type") ?? "",
-    )
+    const name = newFileName(url.searchParams.get("name") ?? "", url.searchParams.get("type") ?? "")
     const upload: Upload = {
       id,
       machine,

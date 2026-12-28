@@ -32,21 +32,26 @@ const groupName: Readonly<Record<MentionGroup, string>> = {
   machine: "Machines",
 }
 
-/** Words with their mentions as chips. The @ keeps its width under the icon, so a chip lies exactly over the field's own text. */
-export const Words = <M>(h: Html.H<M>, segments: ReadonlyArray<Segment>) =>
+/** Words with their mentions and files ("[Image 1]") as chips. The @ keeps its width under the icon, so a chip lies exactly over the field's own text. */
+export const Words = <M>(
+  h: Html.H<M>,
+  segments: ReadonlyArray<Segment | { readonly file: string }>,
+) =>
   segments.map((one, index) =>
     typeof one === "string"
       ? one
-      : h.span
-          .key(`m${index}`)
-          .class("mention")
-          .attr("data-mention", one.token)
-          .children(
-            h.span
-              .class("mention-at")
-              .children(Icon(h, mentionIcon[one.kind], { small: true }), "@"),
-            one.label,
-          ),
+      : "file" in one
+        ? h.span.key(`m${index}`).class("mention").children(one.file)
+        : h.span
+            .key(`m${index}`)
+            .class("mention")
+            .attr("data-mention", one.token)
+            .children(
+              h.span
+                .class("mention-at")
+                .children(Icon(h, mentionIcon[one.kind], { small: true }), "@"),
+              one.label,
+            ),
   )
 
 export const mentionListId = (id: string) => `mentions-${id.replaceAll(/[^A-Za-z0-9_-]/g, "-")}`

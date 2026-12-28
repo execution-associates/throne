@@ -442,6 +442,11 @@ export const fieldColours = (theme: ThemeDef): Record<string, string> => {
 
 /** How solid the wash is under text set straight on the field: a chat, a terminal, a list (spindrift.css). */
 export const FIELD_WASH = 0.21
+/**
+ * The same over a picture, which has harder edges and darker ink: enough for muted text to
+ * read at 4.5:1 over its black or white pixel. Settings' Text background changes either.
+ */
+export const PICTURE_WASH = 0.5
 /** How much of the field's ink soaks into a panel's corners (spindrift.css). */
 export const FIELD_SOAK = 0.18
 
