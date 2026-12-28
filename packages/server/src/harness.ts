@@ -41,7 +41,7 @@ export const claudeEffortLevels: ReadonlyArray<string> = ["low", "medium", "high
  * prompt's band is painted with it), and a terminal does not lift a
  * box-drawing line's contrast as it does text, so it vanished: there it is the
  * terminal's red, following whichever throne theme is showing. dark-ansi draws
- * it white too, flat on a dark ground: there it is Orange County AI's rust.
+ * it white too, flat on a dark ground: there it is Intro's rust.
  */
 export const promptBorders = {
   light: { promptBorder: "ansi:red", promptBorderShimmer: "ansi:redBright" },

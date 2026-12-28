@@ -668,8 +668,8 @@ const typeTab = (h: H, theme: ThemeDef) => [
         .children(
           [
             { id: "none", label: "None" },
-            { id: "execution-associates", label: "Execution Associates' pictures" },
-            { id: "ocai", label: "Orange County AI's pictures" },
+            { id: "execution-associates", label: "Golden Hour" },
+            { id: "ocai", label: "Laguna Cliffs" },
           ].map((one) =>
             h.option
               .key(one.id)

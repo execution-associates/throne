@@ -2,7 +2,7 @@ import {
   canonicalThemeFile,
   claudeColoursOf,
   exampleTheme,
-  ocaiTheme,
+  introTheme,
   themeFileOfUi,
   themeFileProblems,
   themeJsonSchema,
@@ -17,10 +17,10 @@ import {
   themeKey,
   contrast,
   contrastProblems,
-  executionAssociates,
+  outro,
   exportTheme,
   fixContrast,
-  orangeCountyAi,
+  intro,
   paletteFrom,
   parseTheme,
 } from "./themes.ts"
@@ -39,8 +39,8 @@ describe("the theme file and its JSON Schema", () => {
     }
   })
 
-  it("the schema's example is the built-in Execution Associates", () => {
-    const built = JSON.parse(exportTheme(executionAssociates)) as Record<string, unknown>
+  it("the schema's example is the built-in Outro", () => {
+    const built = JSON.parse(exportTheme(outro)) as Record<string, unknown>
     const { fonts: _fonts, ...rest } = built
     expect(exampleTheme).toEqual(rest)
     expect(themeFileProblems(exampleTheme)).toEqual([])
@@ -62,7 +62,7 @@ describe("the theme file and its JSON Schema", () => {
     expect(parseTheme("[]", []).ok).toBe(false)
     expect(parseTheme("{", []).ok).toBe(false)
     // An id already here is refused too.
-    const taken = parseTheme(exportTheme(executionAssociates), [executionAssociates.id])
+    const taken = parseTheme(exportTheme(outro), [outro.id])
     expect(taken.ok).toBe(false)
   })
 
@@ -88,15 +88,15 @@ describe("the theme file and its JSON Schema", () => {
 })
 
 describe("the theme editor's helpers", () => {
-  it("the protocol's Orange County AI file is the built-in", () => {
-    expect(canonicalThemeFile(themeFileOfUi(orangeCountyAi))).toEqual(ocaiTheme)
+  it("the protocol's Intro file is the built-in", () => {
+    expect(canonicalThemeFile(themeFileOfUi(intro))).toEqual(introTheme)
   })
 
   it("a palette made from an accent reads on its own background, on either scheme", () => {
     for (const scheme of ["dark", "light"] as const) {
       for (const accent of ["#febe75", "#3399ff", "#22aa55", "#ffffff", "#000000"]) {
         const made = paletteFrom(scheme, accent)
-        const theme = { ...executionAssociates, scheme, ...made }
+        const theme = { ...outro, scheme, ...made }
         expect(contrastProblems(theme)).toEqual([])
         expect(themeFileProblems(JSON.parse(exportTheme({ ...theme, id: "made" })))).toEqual([])
       }
@@ -110,20 +110,19 @@ describe("the theme editor's helpers", () => {
   })
 
   it("Claude Code's colours come from the roles, then the theme's overrides; none for ANSI", () => {
-    const colours = claudeColoursOf(executionAssociates)
-    expect(colours.permission).toBe(executionAssociates.ui.accent)
-    expect(colours.planMode).toBe(executionAssociates.ui.mauve)
-    expect(colours.text).toBe(executionAssociates.ui.text)
-    expect(
-      claudeColoursOf({ ...executionAssociates, claude: { overrides: { error: "#ff0000" } } })
-        .error,
-    ).toBe("#ff0000")
-    expect(claudeColoursOf({ ...executionAssociates, claude: { colors: "ansi" } })).toEqual({})
+    const colours = claudeColoursOf(outro)
+    expect(colours.permission).toBe(outro.ui.accent)
+    expect(colours.planMode).toBe(outro.ui.mauve)
+    expect(colours.text).toBe(outro.ui.text)
+    expect(claudeColoursOf({ ...outro, claude: { overrides: { error: "#ff0000" } } }).error).toBe(
+      "#ff0000",
+    )
+    expect(claudeColoursOf({ ...outro, claude: { colors: "ansi" } })).toEqual({})
   })
 
   it("a theme's claude block survives export and import", () => {
     const theme = {
-      ...executionAssociates,
+      ...outro,
       id: "harbor",
       builtIn: false,
       claude: { colors: "theme" as const, overrides: { planMode: "#123456" } },
@@ -133,18 +132,18 @@ describe("the theme editor's helpers", () => {
   })
 
   it("the terminal's colours can be taken from the interface's", () => {
-    const ansi = ansiFromUi(executionAssociates)
-    expect(ansi.magenta).toBe(executionAssociates.ui.mauve)
-    expect(ansi.black).toBe(executionAssociates.ansi.black)
+    const ansi = ansiFromUi(outro)
+    expect(ansi.magenta).toBe(outro.ui.mauve)
+    expect(ansi.black).toBe(outro.ansi.black)
   })
 })
 
 describe("shape, History and the agent's brief", () => {
   it("a theme without a shape adds no variables; one with a shape sets only what it says", () => {
-    const { shape: _shape, ...square } = executionAssociates
+    const { shape: _shape, ...square } = outro
     expect(shapeVars(square)).toEqual({})
     const vars = shapeVars({
-      ...executionAssociates,
+      ...outro,
       shape: { controls: 6, surfaces: 40, chips: "pill", density: "compact", shadow: "none" },
     })
     expect(vars["--r-control"]).toBe("6px")
@@ -157,7 +156,7 @@ describe("shape, History and the agent's brief", () => {
 
   it("a shape survives export and import, and meets the schema", () => {
     const theme = {
-      ...executionAssociates,
+      ...outro,
       id: "round",
       builtIn: false,
       shape: { controls: 8, chips: "rounded" as const },
@@ -171,17 +170,17 @@ describe("shape, History and the agent's brief", () => {
 
   it("History names what changed between two steps", () => {
     const next = {
-      ...executionAssociates,
-      ui: { ...executionAssociates.ui, accent: "#000000", red: "#111111" },
+      ...outro,
+      ui: { ...outro.ui, accent: "#000000", red: "#111111" },
       shape: { controls: 4 },
     }
-    expect(changeSummary(executionAssociates, next)).toBe("2 colours, shape")
-    expect(changeSummary(executionAssociates, executionAssociates)).toBe("No change")
-    expect(themeKey(executionAssociates)).toBe(themeKey({ ...executionAssociates }))
+    expect(changeSummary(outro, next)).toBe("2 colours, shape")
+    expect(changeSummary(outro, outro)).toBe("No change")
+    expect(themeKey(outro)).toBe(themeKey({ ...outro }))
   })
 
   it("the agent's first message is one line naming its brief", () => {
-    const prompt = themeAgentPrompt({ ...executionAssociates, id: "harbor", builtIn: false })
+    const prompt = themeAgentPrompt({ ...outro, id: "harbor", builtIn: false })
     expect(prompt).not.toContain("\n")
     expect(prompt).toContain("/api/themes/harbor/brief")
   })

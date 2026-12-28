@@ -55,6 +55,12 @@ async function backdrop({ base, page, api }: System) {
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }])
   await page.waitForSelector('.app[data-scheme="dark"]')
   await drifts()
+  // The header and the footer have its tide, each drawn behind its text.
+  for (const bar of [".bar", ".usage"])
+    await until(
+      async () => (await pictureOf(page, `${bar} .tide[data-painted]`)) !== null,
+      `the tide is painted in ${bar}`,
+    )
 
   // A pick's pill sits exactly on it, and follows it to another.
   const pillOn = (label: string) =>
@@ -98,7 +104,7 @@ async function backdrop({ base, page, api }: System) {
   await page.waitForSelector('.app[data-scheme="light"]')
   await page.click('.backdrops button[aria-label="Laguna Cliffs"]')
   await until(
-    async () => (await kept()).prefs.ocai?.backdrop === "06-laguna-cliffs",
+    async () => (await kept()).prefs.intro?.backdrop === "06-laguna-cliffs",
     "the wallpaper is kept",
   )
   await page.reload()
@@ -153,7 +159,7 @@ async function backdrop({ base, page, api }: System) {
         ...appearance,
         prefs: {
           ...appearance.prefs,
-          ocai: { ...appearance.prefs.ocai, backdrop: "a-picture-it-lacks" },
+          intro: { ...appearance.prefs.intro, backdrop: "a-picture-it-lacks" },
         },
       },
       themes: [],

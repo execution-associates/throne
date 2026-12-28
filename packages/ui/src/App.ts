@@ -224,8 +224,10 @@ import {
   fixContrast,
   paletteFrom,
   parseTheme,
+  pictures,
   type ThemeDef,
   themeVars,
+  TIDE,
   wholeDim,
 } from "./domain/themes.ts"
 import { emptyWorld, type World } from "./domain/world.ts"
@@ -1340,7 +1342,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   themesDir: "~/.config/throne/themes",
   themeProblems: [],
   fx: { key: "", grain: "" },
-  themeCard: "execution-associates",
+  themeCard: "outro",
   editingTheme: null,
   themeEditorTab: "interface",
   themeEditorMode: "hand",
@@ -5377,8 +5379,8 @@ export const App = Html.component({
         return editTheme(message.id, (one) => ({ ...one, scheme: message.scheme }), {
           appearance: {
             ...a,
-            light: a.light === message.id ? "ocai" : a.light,
-            dark: a.dark === message.id ? "execution-associates" : a.dark,
+            light: a.light === message.id ? "intro" : a.light,
+            dark: a.dark === message.id ? "outro" : a.dark,
           },
         })
       }
@@ -5450,14 +5452,13 @@ export const App = Html.component({
       case "PickedThemeWallpapers":
         return editTheme(message.id, (theme) => {
           const { wallpapersFrom: _was, ...rest } = theme
-          const from = builtInThemes.find((one) => one.id === message.from)
-          return message.from === "none" || !from
+          return message.from === "none"
             ? { ...rest, wallpapers: [], backdrop: FIELD }
             : {
                 ...rest,
                 wallpapersFrom: message.from,
-                wallpapers: from.wallpapers,
-                backdrop: from.backdrop,
+                wallpapers: pictures[message.from],
+                backdrop: FIELD,
               }
         })
       case "RevertedTheme": {
@@ -5658,10 +5659,10 @@ export const App = Html.component({
           customThemes: model.customThemes.filter((theme) => theme.id !== message.id),
           appearance: {
             ...a,
-            light: a.light === message.id ? "ocai" : a.light,
-            dark: a.dark === message.id ? "execution-associates" : a.dark,
+            light: a.light === message.id ? "intro" : a.light,
+            dark: a.dark === message.id ? "outro" : a.dark,
           },
-          themeCard: model.themeCard === message.id ? "execution-associates" : model.themeCard,
+          themeCard: model.themeCard === message.id ? "outro" : model.themeCard,
           editingTheme: model.editingTheme === message.id ? null : model.editingTheme,
           themeOriginal: model.editingTheme === message.id ? null : model.themeOriginal,
         }
@@ -6350,6 +6351,7 @@ export const App = Html.component({
         "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
         "--plate-a": `${Math.round((whole ? (prefs.surface ?? (field ? FIELD_SURFACE[theme.scheme] : SURFACE)) : PLATE) * 100)}%`,
         "--wash-a": `${Math.round((prefs.cover ?? (field ? FIELD_WASH : PICTURE_WASH)) * 100)}%`,
+        "--tide-a": String(TIDE[theme.scheme]),
         "--soak-a": `${FIELD_SOAK * 100}%`,
         "--fx-k": String(STRENGTH[prefs.texture] * (theme.scheme === "light" ? 0.6 : 1)),
         backgroundImage: wallpaper

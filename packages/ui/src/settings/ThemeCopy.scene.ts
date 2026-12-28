@@ -83,19 +83,16 @@ describe("Settings › Appearance: a theme for an agent", () => {
     Effect.gen(function* () {
       const s = yield* appearance
       // A theme card's menu (its right click, or its ⋯): Copy as JSON.
-      s.fire(button(/Execution Associates.*Dark/), "contextmenu", { clientX: 40, clientY: 80 })
+      s.fire(button(/Outro.*Dark/), "contextmenu", { clientX: 40, clientY: 80 })
       s.childEmit(Menu, "menu-1", MenuEvents.Picked({ value: "copy" })).expectExact(ThemeMenuChoice)
-      s.resolve(
-        ThemeMenuChoice,
-        AppMessage.CopiedTheme({ what: "theme", id: "execution-associates" }),
-      )
+      s.resolve(ThemeMenuChoice, AppMessage.CopiedTheme({ what: "theme", id: "outro" }))
       s.expectExact(CopyText)
       const args = s.pending.find((run) => run.command.name === CopyText.name)?.command.args as {
         text: string
       }
       const theme = JSON.parse(args.text) as Record<string, unknown>
       assert.ok(String(theme.$schema).endsWith("/api/theme/schema.json"))
-      assert.strictEqual(theme.id, "execution-associates")
+      assert.strictEqual(theme.id, "outro")
       s.resolve(CopyText, AppMessage.Answered({ text: "Copied.", error: false }))
     }),
   )
@@ -104,14 +101,14 @@ describe("Settings › Appearance: a theme for an agent", () => {
     Effect.gen(function* () {
       const s = yield* appearance
       // Mode is System and this device is dark: a light theme is in use for light.
-      s.click(button(/Orange County AI.*Light/))
-      s.expect(Locator.text("Orange County AI is in use whenever this device is light.")).toExist()
+      s.click(button(/Intro.*Light/))
+      s.expect(Locator.text("Intro is in use whenever this device is light.")).toExist()
       // Each restyle redraws the grain; nothing to check in it here.
       for (const _ of [0, 1])
         if (s.pending.some((run) => run.command.name === RenderTexture.name))
           s.resolve(RenderTexture, Component.noop)
-      s.click(button(/Execution Associates.*Dark/))
-      s.expect(Locator.text("Execution Associates is in use.")).toExist()
+      s.click(button(/Outro.*Dark/))
+      s.expect(Locator.text("Outro is in use.")).toExist()
       if (s.pending.some((run) => run.command.name === RenderTexture.name))
         s.resolve(RenderTexture, Component.noop)
     }),

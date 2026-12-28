@@ -8,6 +8,7 @@ import { Effect, Schema, Stream } from "effect"
 import { drift } from "./glsl.ts"
 import { addSurface, fullscreen, quality } from "./stage.ts"
 import { css, onThemeChange, readTheme } from "./theme.ts"
+import { attachTides } from "./Tide.ts"
 
 const FieldArgs = Schema.Struct({
   /** How often the settled field moves; 0 holds it still. */
@@ -89,7 +90,13 @@ const attachField = (canvas: HTMLCanvasElement, initial: FieldArgs) => {
       canvas.dataset.painted = ""
     },
   })
-  const again = () => handle.invalidate()
+  // The header's and the footer's tide moves when the field does.
+  const root = canvas.closest(".app")
+  const tides = root ? attachTides(root, () => (still() ? 0 : args.fps)) : undefined
+  const again = () => {
+    handle.invalidate()
+    tides?.invalidate()
+  }
   // A finger has no hover: only a mouse or a pen bends the field.
   const move = (event: PointerEvent) => {
     if (event.pointerType === "touch" || !args.pointer || still()) return
@@ -117,6 +124,7 @@ const attachField = (canvas: HTMLCanvasElement, initial: FieldArgs) => {
       off()
       window.removeEventListener("pointermove", move)
       small.removeEventListener("change", again)
+      tides?.remove()
       handle.remove()
     },
   }

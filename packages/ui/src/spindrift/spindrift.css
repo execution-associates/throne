@@ -147,6 +147,21 @@
   background-image: none;
   backdrop-filter: none;
 }
+/* The tide in the header and the footer (spindrift/Tide.ts), over their ground and under
+   what they say, where the field is across the whole window. */
+.tide {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.app[data-field] .tide {
+  display: block;
+  opacity: var(--tide-a);
+}
 /* Its swatch in Settings: the same colours, still. */
 .backdrop-field {
   background-image:

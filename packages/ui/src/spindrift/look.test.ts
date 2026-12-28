@@ -14,6 +14,7 @@ import {
   mix,
   paletteFrom,
   type ThemeDef,
+  TIDE,
 } from "../domain/themes.ts"
 
 const made = (["light", "dark"] as const).flatMap((scheme) =>
@@ -74,6 +75,22 @@ describe("the look", () => {
           ).toBeGreaterThanOrEqual(3)
         }
       }
+    }
+  })
+
+  it("keeps the header's and the footer's text readable over the tide, where its glyphs are solid", () => {
+    for (const theme of themes) {
+      const colours = fieldColours(theme)
+      for (const pole of ["--fx-warm", "--fx-cool"])
+        for (const glyph of ["--fx-warm", "--fx-cool", "--fx-glow"]) {
+          // On paper the tide is never drawn in the pale glow (Tide.ts).
+          if (theme.scheme === "light" && glyph === "--fx-glow") continue
+          const soaked = mix(theme.ui.surfaceDim, colours[pole]!, FIELD_SOAK)
+          const under = mix(soaked, colours[glyph]!, TIDE[theme.scheme])
+          const says = `${theme.id} on ${glyph} over ${pole}`
+          expect(contrast(theme.ui.text, under), says).toBeGreaterThanOrEqual(4.5)
+          expect(contrast(legibleMuted(theme), under), says).toBeGreaterThanOrEqual(3)
+        }
     }
   })
 

@@ -98,8 +98,8 @@ export type Appearance = typeof Appearance.Type
 
 export const defaultAppearance: Appearance = {
   mode: "system",
-  light: "ocai",
-  dark: "execution-associates",
+  light: "intro",
+  dark: "outro",
   prefs: {},
 }
 
@@ -479,7 +479,8 @@ export const draftFilesOf = (model: AppModel, key: string): ReadonlyArray<DraftF
 
 export const allThemes = (model: AppModel): ReadonlyArray<ThemeDef> => [
   ...builtInThemes,
-  ...model.customThemes,
+  // A file never stands in for a built-in, whatever a server lists.
+  ...model.customThemes.filter((one) => !builtInThemes.some((built) => built.id === one.id)),
 ]
 
 export const themeById = (model: AppModel, id: string): ThemeDef =>

@@ -96,7 +96,7 @@ export const ThemeDef = Schema.Struct({
   }),
   /** The terminals' text, where the theme sets it; Settings › Appearance › Terminal text wins. */
   terminal: Schema.optionalKey(ThemeTerminal),
-  /** A theme file's backdrops are a built-in theme's, named here. */
+  /** Which of throne's pictures a theme file offers (`pictures`). */
   wallpapersFrom: Schema.optionalKey(Schema.Literals(["execution-associates", "ocai"])),
   /** How Claude Code's own colours follow this theme; absent, from its roles. */
   claude: Schema.optionalKey(ThemeClaude),
@@ -145,15 +145,20 @@ const wallpaper = (theme: string, file: string, label: string): Wallpaper => ({
   thumb: thumbs[`${theme}-${file}`] ?? `/wallpapers/${theme}/${file}.webp`,
 })
 
+/** The pictures throne ships, by the set a theme file names in `wallpapersFrom`. */
+export const pictures = {
+  "execution-associates": [wallpaper("execution-associates", "01-golden-hour", "Golden Hour")],
+  ocai: [wallpaper("ocai", "06-laguna-cliffs", "Laguna Cliffs")],
+} as const
+
 /**
- * Execution Associates: "one evening on the coast, golden hour to night."
+ * Outro, the dark theme: "one evening on the coast, golden hour to night."
  * Quiet, near-neutral grounds under its golden accent, with fine grain
- * and lifted surfaces. Its first palette is a theme file of its own, Execution
- * Associates (legacy), for anyone who wants it back.
+ * and lifted surfaces.
  */
-export const executionAssociates: ThemeDef = {
-  id: "execution-associates",
-  name: "Execution Associates",
+export const outro: ThemeDef = {
+  id: "outro",
+  name: "Outro",
   scheme: "dark",
   ui: {
     accent: "#febe75",
@@ -205,18 +210,18 @@ export const executionAssociates: ThemeDef = {
   texture: "subtle",
   backdrop: FIELD,
   dim: 0.7,
-  wallpapers: [wallpaper("execution-associates", "01-golden-hour", "Golden Hour")],
+  wallpapers: pictures["execution-associates"],
   builtIn: true,
 }
 
 /**
- * Orange County AI: cream stock, navy and sun-ink, from src/theme.go. The
+ * Intro, the light theme: cream stock, navy and sun-ink. The
  * accent is sun-ink, the orange allowed for small text on paper; raw sun is
  * only for shapes. Diffs are a blue screen and a sun screen.
  */
-export const orangeCountyAi: ThemeDef = {
-  id: "ocai",
-  name: "Orange County AI",
+export const intro: ThemeDef = {
+  id: "intro",
+  name: "Intro",
   scheme: "light",
   ui: {
     accent: "#a23516",
@@ -227,7 +232,7 @@ export const orangeCountyAi: ThemeDef = {
     overlay0: "#46596a",
     overlay1: "#3d4f5c",
     text: "#172d3c",
-    subtext0: "#2c414f",
+    subtext0: "#324552",
     mauve: "#7a3f62",
     green: "#365f32",
     yellow: "#75510c",
@@ -265,7 +270,7 @@ export const orangeCountyAi: ThemeDef = {
     controls: 8,
     surfaces: 14,
     chips: "pill",
-    lines: 1,
+    lines: 0.6,
     shadow: "lifted",
     focusRing: 2,
     density: "regular",
@@ -273,7 +278,7 @@ export const orangeCountyAi: ThemeDef = {
   texture: "subtle",
   backdrop: FIELD,
   dim: 0.7,
-  wallpapers: [wallpaper("ocai", "06-laguna-cliffs", "Laguna Cliffs")],
+  wallpapers: pictures.ocai,
   builtIn: true,
 }
 
@@ -299,8 +304,8 @@ export const anthropocentric: Readonly<Record<ThemeDef["scheme"], ThemeDef>> = {
 
 /** Throne's own themes, which ship with it; every other is a file in ~/.config/throne/themes. */
 export const builtInThemes: ReadonlyArray<ThemeDef> = [
-  executionAssociates,
-  orangeCountyAi,
+  outro,
+  intro,
   anthropocentric.light,
   anthropocentric.dark,
 ]
@@ -341,8 +346,8 @@ export const contrast = (a: string, b: string): number => {
 /**
  * The theme's muted text, moved toward its body text only as far as it takes
  * to read at 4.5:1 (with a margin) on every surface it is drawn on, the
- * selected row's tint included. Orange County AI's subtext0 needs a step on
- * paper; Execution Associates' is left as it is.
+ * selected row's tint included. Intro's subtext0 needs a step on
+ * paper; Outro's is left as it is.
  */
 export const legibleMuted = (theme: ThemeDef): string => {
   const u = theme.ui
@@ -449,6 +454,9 @@ export const FIELD_WASH = 0.21
 export const PICTURE_WASH = 0.5
 /** How much of the field's ink soaks into a panel's corners (spindrift.css). */
 export const FIELD_SOAK = 0.18
+
+/** How strongly the tide is drawn behind the header's and the footer's text (spindrift/Tide.ts). */
+export const TIDE = { light: 0.3, dark: 0.3 } as const
 
 /**
  * The scrim over the field: the person's dim, raised only as far as it takes for text set
@@ -568,7 +576,7 @@ export const parseTheme = (
       ...(o.wallpapersFrom === "execution-associates" || o.wallpapersFrom === "ocai"
         ? { wallpapersFrom: o.wallpapersFrom }
         : {}),
-      wallpapers: builtInThemes.find((one) => one.id === o.wallpapersFrom)?.wallpapers ?? [],
+      wallpapers: pictures[o.wallpapersFrom as keyof typeof pictures] ?? [],
       builtIn: false,
     },
   }

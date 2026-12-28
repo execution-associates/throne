@@ -233,7 +233,7 @@ export const ThemeFile = Schema.Struct({
   wallpapersFrom: Schema.optionalKey(
     Schema.Literals(["execution-associates", "ocai"]).annotate({
       description:
-        "Offer a built-in theme's backdrops (its wallpapers) with this one: execution-associates or ocai. Omitted: no backdrops, only None.",
+        "Offer one of throne's pictures as a backdrop: execution-associates (Golden Hour) or ocai (Laguna Cliffs). Omitted: no pictures.",
     }),
   ),
   texture: Schema.optionalKey(
@@ -251,12 +251,12 @@ export const ThemeFile = Schema.Struct({
 export type ThemeFile = typeof ThemeFile.Type
 
 /**
- * A complete theme, for the JSON Schema's `examples`: Execution Associates,
+ * A complete theme, for the JSON Schema's `examples`: Outro,
  * throne's default dark theme (a UI test keeps it equal to the built-in).
  */
 export const exampleTheme: ThemeFile = {
-  id: "execution-associates",
-  name: "Execution Associates",
+  id: "outro",
+  name: "Outro",
   scheme: "dark",
   ui: {
     accent: "#febe75",
@@ -440,12 +440,12 @@ export const themeFileOfUi = (theme: Record<string, unknown>): ThemeFile => {
 }
 
 /**
- * Orange County AI, throne's default light theme, as a file (a UI test keeps it
+ * Intro, throne's default light theme, as a file (a UI test keeps it
  * equal to the built-in). The server maps it onto Claude Code's colours.
  */
-export const ocaiTheme: ThemeFile = {
-  id: "ocai",
-  name: "Orange County AI",
+export const introTheme: ThemeFile = {
+  id: "intro",
+  name: "Intro",
   scheme: "light",
   ui: {
     accent: "#a23516",
@@ -456,7 +456,7 @@ export const ocaiTheme: ThemeFile = {
     overlay0: "#46596a",
     overlay1: "#3d4f5c",
     text: "#172d3c",
-    subtext0: "#2c414f",
+    subtext0: "#324552",
     mauve: "#7a3f62",
     green: "#365f32",
     yellow: "#75510c",
@@ -496,7 +496,7 @@ export const ocaiTheme: ThemeFile = {
     controls: 8,
     surfaces: 14,
     chips: "pill",
-    lines: 1,
+    lines: 0.6,
     shadow: "lifted",
     focusRing: 2,
     density: "regular",
@@ -614,7 +614,7 @@ export const anthropocentricDark: ThemeFile = {
 
 export const builtInThemeFiles: ReadonlyArray<ThemeFile> = [
   exampleTheme,
-  ocaiTheme,
+  introTheme,
   anthropocentricLight,
   anthropocentricDark,
 ]

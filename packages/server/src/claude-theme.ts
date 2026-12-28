@@ -248,8 +248,7 @@ export class ClaudeTheme {
   /** The throne theme in use on a scheme, as Settings › Appearance picked it. */
   private async themeOn(scheme: Scheme): Promise<ThemeFile | undefined> {
     const picked = (await this.appearance())[scheme]
-    const id =
-      typeof picked === "string" ? picked : scheme === "light" ? "ocai" : "execution-associates"
+    const id = typeof picked === "string" ? picked : scheme === "light" ? "intro" : "outro"
     const builtIn = builtInThemeFiles.find((one) => one.id === id)
     if (builtIn) return builtIn
     try {

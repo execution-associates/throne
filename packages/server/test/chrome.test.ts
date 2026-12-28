@@ -20,11 +20,11 @@ test("a fixed mode shows its theme for both schemes, and a person's own theme is
   const mine = { id: "sea", ui: { panelBg: "#123456" } }
   expect(
     await chromeColours(
-      await db({ appearance: { mode: "light", light: "sea", dark: "ocai" }, themes: [mine] }),
+      await db({ appearance: { mode: "light", light: "sea", dark: "intro" }, themes: [mine] }),
     ),
   ).toEqual({ light: "#123456", dark: "#123456" })
   expect(
-    await chromeColours(await db({ appearance: { mode: "dark", light: "ocai", dark: "ocai" } })),
+    await chromeColours(await db({ appearance: { mode: "dark", light: "intro", dark: "intro" } })),
   ).toEqual({
     light: "#edd0a1",
     dark: "#edd0a1",
