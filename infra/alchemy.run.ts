@@ -270,7 +270,11 @@ const machine = (runtime?: {
     // The tap carries every running agent's traffic: restarted only when its own code changed.
     yield* service("throne-tap", [
       throne.path,
-      sha("packages/server/src/tap.ts", "packages/server/src/tap-proxy.ts"),
+      sha(
+        "packages/server/src/tap.ts",
+        "packages/server/src/tap-proxy.ts",
+        "packages/server/src/mask-book.ts",
+      ),
     ])
     // A release has no bundle of the gateway's to compare: its whole binary stands in.
     const gateway = existsSync(join(source, "dist/llm-service.js"))

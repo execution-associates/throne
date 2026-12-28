@@ -207,6 +207,12 @@ export class ParkedAgents {
     }
   }
 
+  /** What a parked agent's terminal was labelled with. */
+  async labelsOf(id: number): Promise<Readonly<Record<string, string>>> {
+    const row = await this.db.get<Row>("SELECT * FROM parked WHERE id = ?", id)
+    return row ? view(row).labels : {}
+  }
+
   /** Gives a parked agent another title. */
   async rename(id: number, title: string): Promise<Parked | undefined> {
     const row = await this.db.get<Row>(

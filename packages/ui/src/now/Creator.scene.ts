@@ -568,6 +568,51 @@ describe("the new-agent dialog", () => {
     }),
   )
 
+  it.effect("the linked app never keeps flags: it is not shown the ones there are", () =>
+    Effect.gen(function* () {
+      const globals = globalThis as { __throneLinked?: boolean }
+      yield* Effect.addFinalizer(() => Effect.sync(() => delete globals.__throneLinked))
+      globals.__throneLinked = true
+      const s = yield* open()
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      advanced(s)
+      s.type(field("Extra CLI args"), "--verbose")
+      s.type(field("Prompt (optional)"), "@throne Say hi")
+      create(s)
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "git",
+          title: "Say hi",
+          prompt: "throne: Say hi",
+          project: "throne",
+          cwd: "/w/throne",
+          branch: "you/say-hi-0001",
+          base: "origin/main",
+          worktree: true,
+          repos: [],
+          machine: "devbox",
+          profile: "",
+          command: "",
+          prefix: "you",
+          pickedProfile: "",
+          harness: "claude",
+          keepArgs: false,
+          model: "",
+          effort: "",
+          preset: "",
+          planMode: false,
+          archiveWhenFinished: false,
+          autoTitle: null,
+          named: false,
+          extraArgs: "--verbose",
+          attachments: [],
+          openAfter: true,
+          updateBase: false,
+        }),
+      )
+    }),
+  )
+
   it.effect("a gateway pick starts Claude Code on that model without a named profile", () =>
     Effect.gen(function* () {
       const s = yield* open()

@@ -3,7 +3,8 @@
 // where it is used and never returned by an API, written to a log or put in
 // any other table. A secret can also be a reference, resolved when it is used:
 // `op://vault/item/field` is read from 1Password with the `op` CLI and
-// `env:NAME` from throne's own environment. A resolved value goes to the one
+// `env:NAME` from throne's own environment, `secret:NAME` from the secrets kept
+// for agents (agent-secrets.ts). A resolved value goes to the one
 // place that needs it.
 //
 // A bot's environment is not one of these: it is the bot's own fnox store
@@ -19,7 +20,17 @@ const read = async (argv: ReadonlyArray<string>): Promise<string | undefined> =>
   return code === 0 ? text : undefined
 }
 
+let keptSecret: ((name: string) => Promise<string>) | undefined
+/** How `secret:NAME`, one of the secrets throne keeps for agents (agent-secrets.ts), is read here. */
+export const readKeptSecrets = (read: (name: string) => Promise<string>): void => {
+  keptSecret = read
+}
+
 export async function resolveRef(value: string): Promise<string> {
+  if (value.startsWith("secret:")) {
+    if (!keptSecret) throw new SecretError(`${value} cannot be read here`)
+    return keptSecret(value.slice(7))
+  }
   if (value.startsWith("env:")) {
     const found = process.env[value.slice(4)]
     if (found === undefined) throw new SecretError(`${value} is not set`)

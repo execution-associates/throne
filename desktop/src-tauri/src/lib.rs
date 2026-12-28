@@ -19,6 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WindowEvent}
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
+mod link;
 #[cfg(target_os = "macos")]
 mod mac_notify;
 
@@ -437,8 +438,10 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // No key: a menu's key is taken before the page sees it, and throne's UI has its own.
     let switch = MenuItem::with_id(app, "switch", "Switch Server…", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, "reload", "Reload", true, Some("CmdOrCtrl+R"))?;
+    let linked = MenuItem::with_id(app, "linked", "Machines…", true, None::<&str>)?;
     let server = SubmenuBuilder::new(app, "Server")
         .item(&switch)
+        .item(&linked)
         .item(&reload)
         .build()?;
     let menu = Menu::default(app)?;
@@ -469,6 +472,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let tray_menu = MenuBuilder::new(app)
         .text("show", "Show Throne")
         .text("switch", "Switch Server…")
+        .text("linked", "Machines…")
         .separator()
         .text("quit", "Quit Throne")
         .build()?;
@@ -497,6 +501,9 @@ fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "show" => show(app),
         "switch" => switch_server(app.clone()),
+        "linked" => {
+            let _ = link::window(app);
+        }
         "reload" => {
             if let Some(window) = main_window(app) {
                 let _ = window.reload();
@@ -543,11 +550,32 @@ fn clicked_path(
 #[derive(Default)]
 struct Waiting(Mutex<Option<(tauri_plugin_updater::Update, Vec<u8>)>>);
 
+/// Whether this app may put an update in place now: the person may hold them (link::Link). Asked
+/// when one is looked for, again when it has been downloaded, and again when it would be
+/// installed. Each is checked against the key the app was built with before any of that.
+fn may_update(app: &AppHandle) -> bool {
+    !app.state::<link::Link>().holds_updates()
+}
+
+/// What is left of an update that waits, once it is asked whether it still may be installed.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn still_wanted<T>(waiting: Option<T>, may_update: bool) -> Option<T> {
+    waiting.filter(|_| may_update)
+}
+
+/// Lets go of an update that was downloaded before the person held them.
+fn drop_waiting(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    app.state::<Waiting>().0.lock().unwrap().take();
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
 /// Puts the waiting update in place, as the app quits.
 #[cfg(target_os = "macos")]
 fn install_waiting(app: &AppHandle) {
     let waiting = app.state::<Waiting>().0.lock().unwrap().take();
-    if let Some((update, bytes)) = waiting {
+    if let Some((update, bytes)) = still_wanted(waiting, may_update(app)) {
         if let Err(error) = update.install(bytes) {
             eprintln!("throne: update {}: {error}", update.version);
         }
@@ -572,16 +600,23 @@ async fn take_update(
         return Ok(());
     }
     let bytes = update.download(|_, _| {}, || {}).await?;
-    *app.state::<Waiting>().0.lock().unwrap() = Some((update, bytes));
+    // Asked with the slot held, so that a hold that comes now finds it empty or empties it.
+    let waiting = app.state::<Waiting>();
+    let mut waiting = waiting.0.lock().unwrap();
+    *waiting = still_wanted(Some((update, bytes)), may_update(app));
     Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]
 async fn take_update(
-    _app: &AppHandle,
+    app: &AppHandle,
     update: tauri_plugin_updater::Update,
 ) -> tauri_plugin_updater::Result<()> {
-    update.download_and_install(|_, _| {}, || {}).await
+    let bytes = update.download(|_, _| {}, || {}).await?;
+    match still_wanted(Some(bytes), may_update(app)) {
+        Some(bytes) => update.install(bytes),
+        None => Ok(()),
+    }
 }
 
 /// Checks for a new version at launch and every six hours, and takes it;
@@ -591,6 +626,11 @@ fn updates(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
+            if !may_update(&app) {
+                // Until they are let go again.
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                continue;
+            }
             match app.updater() {
                 Ok(updater) => match updater.check().await {
                     Ok(Some(update)) => {
@@ -648,11 +688,26 @@ pub fn run() {
             switch_server,
             notify,
             notify_permission,
-            open_notification_settings
+            open_notification_settings,
+            link::open_linked,
+            link::link_state,
+            link::link_sign_in,
+            link::link_signed_in,
+            link::link_sign_out,
+            link::link_pair,
+            link::link_pair_answer,
+            link::link_pair_end,
+            link::link_seen,
+            link::link_forget,
+            link::link_hold_updates,
+            link::link_open,
+            link::link_send,
+            link::link_shut
         ])
         .setup(|app| {
             let file = app.path().app_config_dir()?.join("servers.json");
             app.manage(State::load(file));
+            app.manage(link::Link::load(app.path().app_config_dir()?));
             let handle = app.handle().clone();
             if cfg!(target_os = "macos") {
                 app.set_menu(menu(&handle)?)?;
@@ -660,6 +715,10 @@ pub fn run() {
             app.on_menu_event(|app, event| on_menu(app, event.id().as_ref()));
             tray(&handle)?;
             build_window(&handle)?;
+            // `throne-desktop --linked` starts at the machines behind a site.
+            if std::env::args().any(|arg| arg == "--linked") {
+                link::window(&handle)?;
+            }
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 let links = handle.clone();
@@ -731,6 +790,19 @@ mod tests {
         assert_eq!(zoom_step(3.0, 1), 3.0);
         assert_eq!(zoom_step(0.5, -1), 0.5);
         assert_eq!(zoom_step(2.5, 0), 1.0);
+    }
+
+    #[test]
+    fn an_update_from_before_a_hold_is_let_go() {
+        assert_eq!(still_wanted(Some("downloaded"), true), Some("downloaded"));
+        assert_eq!(still_wanted(Some("downloaded"), false), None);
+        assert_eq!(still_wanted(None::<&str>, true), None);
+        // Every way to an installation asks first: the source has no other call of it.
+        let source = include_str!("lib.rs");
+        let source = &source[..source.find("mod tests {").unwrap()];
+        assert_eq!(source.matches(".install(bytes)").count(), 2);
+        assert_eq!(source.matches("still_wanted(").count(), 3);
+        assert!(!source.contains("download_and_install"));
     }
 
     #[test]

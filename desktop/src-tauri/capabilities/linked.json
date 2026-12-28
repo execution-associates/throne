@@ -1,0 +1,26 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "linked",
+  "description": "The bundled page for machines behind a site: pair with one, open it. No other page and no other window.",
+  "windows": ["linked"],
+  "permissions": [
+    "allow-notify",
+    "allow-notify-permission",
+    "allow-open-notification-settings",
+    "notification:allow-is-permission-granted",
+    "notification:allow-request-permission",
+    "allow-link-state",
+    "allow-link-sign-in",
+    "allow-link-signed-in",
+    "allow-link-sign-out",
+    "allow-link-pair",
+    "allow-link-pair-answer",
+    "allow-link-pair-end",
+    "allow-link-seen",
+    "allow-link-forget",
+    "allow-link-hold-updates",
+    "allow-link-open",
+    "allow-link-send",
+    "allow-link-shut"
+  ]
+}

@@ -44,6 +44,7 @@ import {
   LoadSdkStream,
   LoadRemote,
   InterruptTerminal,
+  LoadSetupNeed,
 } from "./commands.ts"
 import { blocked, bot, done, thrones, terminal, working } from "./domain/fleet.fixtures.ts"
 import { type Fleet, waiting } from "./domain/fleet.ts"
@@ -93,6 +94,7 @@ const story = (
       .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
+      .resolve(LoadSetupNeed, Component.noop)
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
       s.resolve(RenderTexture, Component.noop)
     return s
@@ -843,6 +845,7 @@ describe("the app", () => {
         .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
         .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
         .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
+        .resolve(LoadSetupNeed, Component.noop)
       if (s.pending.some((run) => run.command.name === RenderTexture.name))
         s.resolve(RenderTexture, Component.noop)
       assert.deepStrictEqual(s.model.panes["t1"], {
@@ -855,6 +858,19 @@ describe("the app", () => {
       assert.deepStrictEqual(s.model.panes["bot:stub"], { tabs: ["files"] })
       assert.strictEqual(s.model.panes["t9"], undefined)
     }),
+  )
+
+  it.effect(
+    "a machine not set up opens on that from Now, and a link still leads where it says",
+    () =>
+      Effect.gen(function* () {
+        const fresh = yield* story()
+        fresh.send(AppMessage.NeedsSetup())
+        assert.strictEqual(follow(fresh, Router.Replace), "/setup")
+        const linked = yield* story(settingsRoute("models"))
+        linked.send(AppMessage.NeedsSetup())
+        assert.deepStrictEqual(linked.pending, [])
+      }),
   )
 
   it.effect(

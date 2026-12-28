@@ -165,6 +165,17 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   update_alert_channel: "admin",
   update_alert_settings: "admin",
   get_claude_updates: "admin",
+  // What this machine's agents run on is the person's to set up.
+  get_machine_setup: "admin",
+  run_setup_step: "admin",
+  end_setup_step: "admin",
+  check_setup_provider: "admin",
+  use_setup_provider: "admin",
+  drop_setup_provider: "admin",
+  remove_setup_provider: "admin",
+  set_setup_default: "admin",
+  start_first_agent: "admin",
+  finish_machine_setup: "admin",
   // The person's calendar and throne's own settings: not a bot's.
   get_calendar: "admin",
   set_calendar: "admin",

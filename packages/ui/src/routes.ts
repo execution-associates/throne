@@ -106,6 +106,8 @@ export const AppRoute = Route.union({
   Agent: Route.make("/agent/:id", { params: { id: Schema.String } }),
   AgentTab: Route.make("/agent/:id/:tab", { params: { id: Schema.String, tab: AgentTab } }),
   Parked: Route.make("/parked/:id", { params: { id: Schema.String } }),
+  /** Setting the machine up: what its agents run on, and the first of them. */
+  Setup: Route.make("/setup"),
   Bots: Route.make("/bots"),
   Bot: Route.make("/bot/:name", { params: { name: Schema.String } }),
   /** A link into a bot's chat by conversation: it opens the bot's chat. */
@@ -184,6 +186,7 @@ export const inJobs = (place: Place): boolean =>
   place.kind === "jobNew" ||
   place.kind === "run" ||
   place.kind === "log"
+export const setupRoute: AppRoute = AppRoute.Setup()
 export const botsRoute: AppRoute = AppRoute.Bots()
 
 export const agentRoute = (id: string, tab: AgentTab = "terminal"): AppRoute =>
@@ -284,6 +287,7 @@ export type Place =
   | { readonly kind: "agents" }
   | { readonly kind: "agent"; readonly id: string; readonly tab: AgentTab }
   | { readonly kind: "parked"; readonly id: number }
+  | { readonly kind: "setup" }
   | { readonly kind: "bots" }
   | { readonly kind: "bot"; readonly name: string; readonly tab: BotTab }
   /** No section: a phone lists them, a desktop opens the first. */
@@ -365,6 +369,8 @@ export const placeOf = (route: AppRoute): Place => {
       return { kind: "agent", id: route.params.id, tab: route.params.tab }
     case "Parked":
       return { kind: "parked", id: Number(route.params.id) }
+    case "Setup":
+      return { kind: "setup" }
     case "Bots":
       return { kind: "bots" }
     case "Bot":

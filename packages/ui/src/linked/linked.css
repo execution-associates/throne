@@ -1,0 +1,211 @@
+/* The app's own words before and over a machine's page: they come before any theme does. */
+#gate {
+  --g-ground: #16161a;
+  --g-panel: #1f1f25;
+  --g-line: #36363f;
+  --g-text: #ececf1;
+  --g-soft: #a5a5b2;
+  --g-act: #ececf1;
+  --g-on-act: #16161a;
+  --g-bad: #ff9a8f;
+  --g-good: #7fd6a4;
+  font-family: "Host Grotesk", system-ui, sans-serif;
+  color: var(--g-text);
+}
+@media (prefers-color-scheme: light) {
+  #gate {
+    --g-ground: #f7f7f5;
+    --g-panel: #fff;
+    --g-line: #dcdcd6;
+    --g-text: #1c1c20;
+    --g-soft: #62626c;
+    --g-act: #1c1c20;
+    --g-on-act: #fff;
+    --g-bad: #b3261e;
+    --g-good: #1a7f4b;
+  }
+}
+#gate[data-as="page"] {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--g-ground);
+}
+#gate[data-as="bar"] {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 2000;
+  padding: 12px 16px;
+  font-size: 14px;
+  line-height: 20px;
+  background: var(--g-panel);
+  border-top: 1px solid var(--g-line);
+}
+#gate[data-as="none"] {
+  display: none;
+}
+#gate main {
+  width: min(460px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+#gate h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  text-wrap: balance;
+}
+#gate p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--g-soft);
+}
+#gate p.bad {
+  color: var(--g-bad);
+}
+#gate form,
+#gate .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#gate label {
+  flex-basis: 100%;
+  font-size: 14px;
+  line-height: 20px;
+}
+#gate input {
+  flex: 1 1 260px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 16px;
+  color: inherit;
+  background: var(--g-panel);
+  border: 1px solid var(--g-line);
+  border-radius: 8px;
+}
+#gate input.code {
+  font-family: "Martian Mono", ui-monospace, monospace;
+  font-size: 14px;
+}
+#gate button {
+  min-height: 44px;
+  padding: 0 16px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--g-line);
+  border-radius: 8px;
+}
+#gate button.act {
+  color: var(--g-on-act);
+  background: var(--g-act);
+  border-color: var(--g-act);
+}
+#gate button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+#gate button:focus-visible,
+#gate input:focus-visible {
+  outline: 2px solid var(--g-act);
+  outline-offset: 2px;
+}
+#gate code {
+  display: block;
+  padding: 12px;
+  font-family: "Martian Mono", ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  user-select: all;
+  color: var(--g-text);
+  background: var(--g-panel);
+  border: 1px solid var(--g-line);
+  border-radius: 8px;
+}
+#gate ol.words {
+  margin: 0;
+  padding: 16px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px 16px;
+  list-style: none;
+  font-family: "Martian Mono", ui-monospace, monospace;
+  font-size: 15px;
+  line-height: 24px;
+  background: var(--g-panel);
+  border: 1px solid var(--g-line);
+  border-radius: 8px;
+}
+#gate ul.machines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--g-line);
+  border-radius: 10px;
+  background: var(--g-panel);
+}
+#gate ul.machines li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+#gate ul.machines li + li {
+  border-top: 1px solid var(--g-line);
+}
+#gate ul.machines div {
+  flex: 1;
+  min-width: 0;
+}
+#gate ul.machines strong {
+  display: block;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+#gate ul.machines span {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--g-soft);
+}
+#gate ul.machines span[data-on="true"] {
+  color: var(--g-good);
+}
+#gate label.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 15px;
+  color: var(--g-soft);
+}
+#gate label.check input {
+  flex: none;
+  width: 20px;
+  min-height: 20px;
+  height: 20px;
+}
+@media (max-width: 480px) {
+  #gate[data-as="page"] {
+    place-items: start stretch;
+    padding: 24px 16px;
+  }
+  #gate ol.words {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

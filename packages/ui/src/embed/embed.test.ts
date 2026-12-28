@@ -5,13 +5,39 @@ import { find, type Named } from "./find.ts"
 import type { ToolAnswer } from "./host.ts"
 import { outside } from "./links.ts"
 import { outline } from "./outline.ts"
-import { bridgedFetch, bridgedWebSocket, readEvents } from "./shims.ts"
+import { bridgedEventSource, bridgedFetch, bridgedWebSocket, readEvents } from "./shims.ts"
 
 const told = (value: unknown): ToolAnswer => ({
   content: [{ type: "text", text: JSON.stringify(value) }],
 })
 
 describe("throne's page inside Claude", () => {
+  it("opens a stream over the bridge only at its own address, as it asks and dials", () => {
+    const opened: string[] = []
+    const bridge = {
+      open: (path: string) => {
+        opened.push(path)
+        return { send: () => undefined, close: () => undefined }
+      },
+    }
+    const native: string[] = []
+    class Native {
+      constructor(address: string | URL) {
+        native.push(String(address))
+      }
+    }
+    const Source = bridgedEventSource(bridge, Native as unknown as typeof EventSource)
+    new Source("/api/fleet?a=1")
+    new Source(`${location.origin}/api/log`)
+    new Source("https://elsewhere.example/api/fleet")
+    expect(opened).toEqual(["/api/fleet?a=1", "/api/log"])
+    expect(native).toEqual(["https://elsewhere.example/api/fleet"])
+    expect(Source.CLOSED).toBe(2)
+    const Alone = bridgedEventSource(bridge, undefined)
+    expect(() => new Alone("https://elsewhere.example/api/fleet")).toThrow()
+    expect(opened).toHaveLength(2)
+  })
+
   it("reads events split anywhere, their names and ids, and keeps an unfinished one", () => {
     const { events, rest } = readEvents("id: 4\nevent: ask\ndata: a\ndata: b\n\n: ping\n\ndata: c")
     expect(events).toEqual([{ type: "ask", id: "4", data: "a\nb" }])

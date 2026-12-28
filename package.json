@@ -4,6 +4,7 @@
   "private": true,
   "workspaces": [
     "packages/docs",
+    "packages/link",
     "packages/protocol",
     "packages/share",
     "packages/server",
@@ -15,6 +16,8 @@
     "setup": "scripts/setup.sh",
     "dev": "bun scripts/dev.ts",
     "build": "scripts/isb.ts up -d && scripts/isb.ts exec dev -- bash -lc '(cd packages/ui && bunx vite build) && mkdir -p dist && bun scripts/compile-server.ts dist/throne && bun build packages/server/src/llm-service.ts --target bun --outfile dist/llm-service.js >/dev/null'",
+    "build:linked": "cd packages/ui && bunx vite build -c vite.linked.ts --logLevel error",
+    "build:open": "cd packages/ui && THRONE_LINKED=open bunx vite build -c vite.linked.ts --logLevel error",
     "build:share": "scripts/isb.ts exec dev -- bash -c 'cd packages/share && bun run build'",
     "check": "bun infra/verify/verify.ts check",
     "lint": "oxlint",

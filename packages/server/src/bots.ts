@@ -6,6 +6,8 @@ import { chatByLines, chatLabel } from "./bot-place.ts"
 import { isAbsolute } from "node:path"
 import type { Db } from "@throne/chat-server/pg"
 import type { Bot, BotHarness, BotSpec, Fleet, Terminal } from "@throne/protocol"
+import { maskedLabel, unmaskedLabel, type UnmaskedWhy } from "@throne/protocol"
+import { isThroneOmpModel } from "./setup/omp-config.ts"
 import { formerName, trustedLabel } from "@throne/protocol"
 import { claudeCodes } from "./claude-updates.ts"
 import { confirmDevChannels, devChannelArgs } from "./dev-channels.ts"
@@ -126,6 +128,10 @@ export interface Core {
    * is down or turned off, or the bot runs on another machine.
    */
   readonly tap?: (spec: BotSpec) => Promise<Record<string, string> | undefined>
+  /** Whether bots are to go through the tap at all (`THRONE_TAP=0`: no), so a missing one is news. */
+  readonly tapWanted?: () => boolean
+  /** The addresses throne's model gateway has here, which masks what goes through it. */
+  readonly gatewayUrls?: () => ReadonlyArray<string>
   /**
    * What an omp bot's session loads: throne's omp extension (which hands it
    * its channel events) and a note for its system prompt, and the
@@ -879,7 +885,21 @@ export class Bots {
         names !== undefined &&
         ![...tapEnvNames, "ANTHROPIC_BASE_URL"].some((name) => names.has(name))
     }
-    if (viaTap) (params.labels as Record<string, string>)["throne.tap"] = "1"
+    const labels = params.labels as Record<string, string>
+    if (viaTap) labels["throne.tap"] = "1"
+    // Nothing hides the secrets from its model: its page says so, and why (unmaskedLabel).
+    const unmasked = (): UnmaskedWhy | "masked" | null => {
+      if (machine) return "machine"
+      if (harness === "omp") return isThroneOmpModel(spec.model ?? "") ? "masked" : "omp"
+      const base = profileEnv.ANTHROPIC_BASE_URL
+      if (base !== undefined)
+        return this.core.gatewayUrls?.().includes(base) === true ? "masked" : "endpoint"
+      if (viaTap || !(this.core.tapWanted?.() ?? false)) return null
+      return tapped === undefined ? "tap" : "environment"
+    }
+    const why = unmasked()
+    if (why === "masked") labels[maskedLabel] = "1"
+    else if (why !== null) labels[unmaskedLabel] = why
     // THRONE_SESSION: the throne mod acts only in a session throne started (or on throne's host).
     const env: Record<string, string> = {
       THRONE_SESSION: "1",

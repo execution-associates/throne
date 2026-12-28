@@ -1,7 +1,7 @@
 // What is taken out of a log entry before it is stored (log.ts): the secrets
 // throne knows, card numbers, and one-time codes and sign-in links. And whether
 // one of the person's exclusions keeps it out whole. All pure.
-import { maskText } from "../tap.ts"
+import { maskText } from "../mask-book.ts"
 
 export interface Mask {
   readonly name: string

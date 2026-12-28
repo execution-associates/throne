@@ -21,7 +21,8 @@ import {
   type TapStatus,
   writeTrust,
 } from "../src/tap-proxy.ts"
-import { maskText, Tap } from "../src/tap.ts"
+import { MaskBook, maskText } from "../src/mask-book.ts"
+import { Tap } from "../src/tap.ts"
 
 const key = "sk-live-0123456789abcdef"
 
@@ -119,6 +120,29 @@ describe("one kind of secret", () => {
     const kept = await secrets.set({ name: "EXAMPLE_KEY", send: null })
     expect(kept.send).toBeUndefined()
     expect((await secrets.values(["EXAMPLE_KEY"])).values.EXAMPLE_KEY).toBe(key)
+  })
+
+  test("a session starts through a tap that knows the secrets, never one that is down or was just started", async () => {
+    const secrets = new AgentSecrets(await fresh())
+    await secrets.set({ name: "EXAMPLE_KEY", value: key })
+    const held = fakeTap()
+    const sync = new NetworkSecretsSync(secrets, held.tap)
+    expect((await sync.ready())?.generation).toBe((await held.tap.status()).generation!)
+    expect(held.pushes.at(-1)?.masks).toEqual([{ name: "EXAMPLE_KEY", value: key }])
+    // Restarted, it holds nothing: it is told first.
+    held.restart()
+    expect((await sync.ready())?.generation).toBeTruthy()
+    expect(held.pushes.length).toBe(2)
+    // One that does not take them, and none at all.
+    const deaf = { ...held.tap, push: async () => undefined }
+    held.restart()
+    expect(await new NetworkSecretsSync(secrets, deaf).ready()).toBeUndefined()
+    const gone = { status: async () => undefined, push: async () => undefined }
+    expect(await new NetworkSecretsSync(secrets, gone).ready()).toBeUndefined()
+    // A dev server beside the throne that tells the tap.
+    expect(await new NetworkSecretsSync(secrets, deaf).ready(true)).toBeUndefined()
+    await held.tap.push("theirs", [])
+    expect((await new NetworkSecretsSync(secrets, deaf).ready(true))?.generation).toBe("theirs")
   })
 
   test("the tap gets each send rule with its value and every value long enough as a mask, again after a change", async () => {
@@ -238,7 +262,7 @@ describe("one kind of secret", () => {
     const unmask = named(actions, "unmask_secret")
     expect(
       await settled(unmask({ name: "DEPLOY_KEY", terminal: "elsewhere/t1" }) as Promise<unknown>),
-    ).toThrow("nothing masks it there")
+    ).toThrow("is no session throne masks")
     const list = (await secrets.list()).find((one) => one.name === "DEPLOY_KEY")!
     expect(list.served).toBe(2)
     expect(list.readBy).toBe("owner")
@@ -288,8 +312,9 @@ describe("masking", () => {
       },
     })
     try {
-      const tap = new Tap(`http://127.0.0.1:${upstream.port}`)
-      tap.setMasks([{ name: "DEPLOY_KEY", value: key }], { "session-b": ["DEPLOY_KEY"] })
+      const book = new MaskBook()
+      const tap = new Tap(`http://127.0.0.1:${upstream.port}`, undefined, book)
+      book.set([{ name: "DEPLOY_KEY", value: key }], { "session-b": ["DEPLOY_KEY"] })
       const send = (session: string) =>
         tap.serve(
           new Request("https://api.anthropic.com/v1/messages", {

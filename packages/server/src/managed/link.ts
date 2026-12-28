@@ -1,0 +1,223 @@
+// The link, for as long as this machine has an identity (identity.ts): the socket to the relay
+// and the apps on it. The identity file is looked at twice a second, so what the machine's shell
+// decides, a device removed or the link ended, closes what it must within a second.
+import { mkdirSync, renameSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { closed, type KeyPair } from "@throne/link"
+import { type Identity, IdentityFile, isSame, keysOf } from "./identity.ts"
+import { policyLines } from "./policy.ts"
+import { RelayLink } from "./relay.ts"
+import { admit, pair } from "./pairing.ts"
+import { type ManagedDeps, ManagedSession, type SessionView, type Trust } from "./session.ts"
+import { Tickets } from "./tickets.ts"
+
+/** Channels that may be open at once; a relay that makes up more gets no more. */
+const channelLimit = 32
+/**
+ * Apps that may come in a second, and at once. Each costs this process some milliseconds of
+ * arithmetic, which throne's own page, jobs and bots wait for. An app opens one channel and
+ * keeps it, so nobody honest comes near this.
+ */
+const opensPerSecond = 8
+const opensAtOnce = 16
+/** So many turned away in a second is a relay to leave alone for a while. */
+const floodLimit = 100
+const floodPauseMs = 60_000
+/** How often the status file is written, at most. */
+const statusMs = 1000
+
+export interface LinkStatus {
+  readonly connected: boolean
+  readonly since: number
+  readonly sessions: ReadonlyArray<SessionView>
+}
+
+export class ManagedLink {
+  private readonly file: IdentityFile
+  private stamp = ""
+  private identity: Identity | undefined
+  private relay: RelayLink | undefined
+  private readonly sessions = new Map<number, ManagedSession>()
+  private readonly timers: Array<ReturnType<typeof setInterval>>
+  private since = Date.now()
+  private keys: KeyPair | undefined
+  private opens = opensAtOnce
+  private refilled = Date.now()
+  private turnedAway = 0
+  private told = 0
+  private inviting = false
+  private telling: ReturnType<typeof setTimeout> | undefined
+
+  constructor(
+    private readonly dir: string,
+    private readonly deps: ManagedDeps,
+  ) {
+    this.file = new IdentityFile(dir)
+    this.publish()
+    this.look()
+    this.timers = [
+      setInterval(() => this.look(), 500),
+      setInterval(() => {
+        for (const session of this.sessions.values()) session.tick()
+      }, 1000),
+    ]
+  }
+
+  status(): LinkStatus {
+    return {
+      connected: this.relay?.connected ?? false,
+      since: this.since,
+      sessions: [...this.sessions.values()].flatMap((one) => one.view() ?? []),
+    }
+  }
+
+  private look() {
+    const stamp = this.file.stamp()
+    if (stamp === this.stamp) return
+    this.stamp = stamp
+    let next: Identity | undefined
+    try {
+      next = this.file.read()
+    } catch (error) {
+      // One that cannot be read lets nobody in.
+      console.error(`throne: ${error instanceof Error ? error.message : "no identity"}`)
+    }
+    const before = this.identity
+    this.identity = next
+    if (before && next && isSame(before, next)) {
+      const kept = new Set(next.devices.map((one) => one.key))
+      for (const session of this.sessions.values()) {
+        if (!session.device) continue
+        if (!kept.has(session.device.key)) session.end("revoked")
+        else if (next.appsOnly && session.device.kind === "browser") session.end("apps-only")
+      }
+      this.relay?.now()
+      return
+    }
+    for (const session of this.sessions.values()) session.end("revoked")
+    this.relay?.stop()
+    this.keys = next && keysOf(next)
+    this.relay = next && this.dial(next)
+    this.tell()
+  }
+
+  /** Whether another app may come now. A flood of them ends the socket it comes on for a while. */
+  private admits(relay: RelayLink): boolean {
+    const now = Date.now()
+    const passed = now - this.refilled
+    if (passed >= 1000) this.turnedAway = 0
+    this.opens = Math.min(opensAtOnce, this.opens + (passed / 1000) * opensPerSecond)
+    this.refilled = passed >= 1000 || this.opens >= 1 ? now : this.refilled
+    if (this.opens >= 1) {
+      this.opens--
+      return true
+    }
+    if (++this.turnedAway >= floodLimit) {
+      this.turnedAway = 0
+      relay.pause(floodPauseMs)
+    }
+    return false
+  }
+
+  /** What a session asks of this machine's decisions, always as they are now. */
+  private readonly trust: Trust = {
+    devices: () => {
+      // One that was let in a moment ago comes before the file is looked at again.
+      this.look()
+      return this.identity?.devices ?? []
+    },
+    appsOnly: () => this.identity?.appsOnly === true,
+    tickets: new Tickets(() => (this.deps.now ?? Date.now)()),
+    invite: (screen, signal) => {
+      const { identity, keys } = this
+      if (this.inviting || !identity || !keys) return undefined
+      this.inviting = true
+      return pair(
+        identity,
+        keys,
+        screen,
+        (paired) => admit(this.file, identity, identity, paired),
+        {
+          signal,
+        },
+      ).finally(() => (this.inviting = false))
+    },
+  }
+
+  private dial(identity: Identity): RelayLink {
+    const drop = () => {
+      const all = [...this.sessions.values()]
+      this.sessions.clear()
+      for (const session of all) session.gone()
+    }
+    const relay = new RelayLink(identity.site, "machine", `${identity.machine}.${identity.token}`, {
+      open: (channel) => {
+        // Not even answered: an answer to each would be a flood of our own.
+        if (!this.admits(relay)) return
+        this.sessions.get(channel)?.gone()
+        if (this.sessions.size >= channelLimit) return relay.close(channel, closed.refused)
+        const { identity: now, keys } = this
+        if (!now || !keys) return relay.close(channel, closed.ended)
+        this.sessions.set(
+          channel,
+          new ManagedSession(
+            {
+              send: (payload) => relay.send(channel, payload),
+              close: (code) => {
+                this.sessions.delete(channel)
+                relay.close(channel, code)
+                this.tell()
+              },
+            },
+            now,
+            keys,
+            this.trust,
+            this.deps,
+            () => this.tell(),
+          ),
+        )
+      },
+      data: (channel, payload) => this.sessions.get(channel)?.receive(payload),
+      close: (channel) => this.sessions.get(channel)?.gone(),
+      state: () => {
+        this.since = Date.now()
+        drop()
+        this.tell()
+      },
+    })
+    return relay
+  }
+
+  /** Every route of this throne with what the link makes of it, for `throne devices routes`. */
+  private publish() {
+    try {
+      mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+      const lines = policyLines(this.deps.registered(), this.deps.actions())
+      writeFileSync(join(this.dir, "routes.txt"), `${lines.join("\n")}\n`, { mode: 0o600 })
+    } catch {}
+  }
+
+  /** For `throne devices`, which another process runs: soon, and once however much changes. */
+  private tell() {
+    this.telling ??= setTimeout(
+      () => {
+        this.telling = undefined
+        this.told = Date.now()
+        try {
+          mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+          const file = join(this.dir, "status.json")
+          writeFileSync(`${file}.new`, JSON.stringify(this.status()), { mode: 0o600 })
+          renameSync(`${file}.new`, file)
+        } catch {}
+      },
+      Math.max(0, this.told + statusMs - Date.now()),
+    )
+  }
+
+  stop() {
+    for (const timer of this.timers) clearInterval(timer)
+    clearTimeout(this.telling)
+    for (const session of this.sessions.values()) session.gone()
+    this.relay?.stop()
+  }
+}

@@ -546,6 +546,15 @@ export class AgentSecrets {
     })
   }
 
+  /** One value, for throne's own use of it; throws why there is none. */
+  async one(name: string, by: string): Promise<string> {
+    const got = await this.values([name], false, by)
+    const value = got.values[name]
+    if (value === undefined)
+      throw new SecretError(`the secret ${name}: ${got.missing[name] ?? "unread"}`)
+    return value
+  }
+
   /**
    * The values of the secrets named, for `by` (who asked, as the read log
    * names them). `fresh` asks 1Password past the cache. `logged` false: for

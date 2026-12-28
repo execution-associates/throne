@@ -1,0 +1,310 @@
+// Throne in an ordinary browser, over the link: a real Chrome with a passkey, the page as a site
+// serves it, and all of throne behind it. The site here has one person, who is signed in; the
+// real one's accounts are its own tests' business.
+import assert from "node:assert/strict"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join, resolve } from "node:path"
+import type { Terminal } from "@throne/protocol"
+import type { CDPSession, Page } from "puppeteer-core"
+import { TestRelay } from "../test/managed/relay.ts"
+import { shell } from "./link.ts"
+import { installCli, installThrone, type System, throne } from "./system.ts"
+
+const built = resolve(import.meta.dir, "../../../.dev/open")
+/** As the site sends it (docs/development.md, The link). */
+const policy =
+  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+function siteFor() {
+  const known: Array<{ id: string; publicKey: string }> = []
+  const machines = new Map<string, string>()
+  const tokens = new Set<string>()
+  const relay = new TestRelay(async (request, url) => {
+    if (url.pathname === "/blank")
+      return new Response("<!doctype html><title>x</title>", {
+        headers: { "content-type": "text/html" },
+      })
+    if (url.pathname.startsWith("/open/")) {
+      const name = url.pathname.slice("/open/".length) || "index.html"
+      const file = Bun.file(join(built, name))
+      if (!(await file.exists())) return new Response("not found", { status: 404 })
+      return new Response(file, { headers: { "content-security-policy": policy } })
+    }
+    if (url.pathname === "/api/me")
+      return Response.json({ user: { id: "u1", email: "ada@example.test" } })
+    if (url.pathname === "/api/link/passkeys") return Response.json(known)
+    if (url.pathname === "/api/link/browser") {
+      tokens.add(((await request.json()) as { request: string }).request)
+      return Response.json({ kept: true })
+    }
+    if (url.pathname === "/api/link/app/me") return Response.json({ signedIn: true })
+    if (url.pathname === "/api/link/app/machines") {
+      if (request.method === "GET")
+        return Response.json(
+          [...machines].map(([id, name]) => ({
+            id,
+            name,
+            online: relay.rooms().includes(id),
+            since: null,
+          })),
+        )
+      const { id, name } = (await request.json()) as { id: string; name: string }
+      machines.set(id, name)
+      return Response.json({ kept: true })
+    }
+    return undefined
+  })
+  return { relay, known, site: `http://localhost:${relay.server.port}` }
+}
+
+const authenticator = async (page: Page) => {
+  const chrome = await page.createCDPSession()
+  await chrome.send("WebAuthn.enable")
+  const { authenticatorId } = await chrome.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  })
+  let taps = 0
+  chrome.on("WebAuthn.credentialAsserted", () => void taps++)
+  return { chrome, authenticatorId, taps: () => taps }
+}
+const credentials = async (chrome: CDPSession, authenticatorId: string) =>
+  (await chrome.send("WebAuthn.getCredentials", { authenticatorId })).credentials
+
+const button = (label: string) => `xpath///button[normalize-space(.)=${JSON.stringify(label)}]`
+const press = async (page: Page, label: string) => {
+  const found = await page.waitForSelector(button(label), { visible: true, timeout: 15_000 })
+  await found!.click()
+}
+const shows = (page: Page, text: string, timeout = 15_000) =>
+  page
+    .waitForFunction((want) => document.body.innerText.includes(want), { timeout }, text)
+    .catch(async () => {
+      const now = await page.evaluate(() => document.body.innerText)
+      throw new Error(
+        `the page never showed ${JSON.stringify(text)}; it says: ${now.slice(0, 600)}`,
+      )
+    })
+const words = (page: Page) =>
+  page.$$eval("[data-testid=words] li", (all) => all.map((one) => one.textContent!))
+const isOpen = (page: Page) =>
+  page
+    .waitForFunction(
+      () =>
+        document.querySelector("#app .app") !== null &&
+        document.getElementById("gate")!.dataset.as === "none",
+      { timeout: 20_000 },
+    )
+    .catch(async () => {
+      throw new Error(
+        `not open; the page says: ${await page.evaluate(() => document.body.innerText.slice(0, 600))}`,
+      )
+    })
+
+/** A person's browser with the machine open in it: let in at the shell, and by their passkey. */
+export async function openInBrowser(s: System) {
+  const { relay, known, site } = siteFor()
+  const mistakes: string[] = []
+  const watch = (page: Page) => {
+    page.on("pageerror", (error) => mistakes.push(String(error)))
+    page.on("console", (one) => {
+      if (/Content Security Policy|Refused to/.test(one.text())) mistakes.push(one.text())
+    })
+  }
+  // The person's passkey at the site, as signing up there made it.
+  const page = await (await s.browser.createBrowserContext()).newPage()
+  watch(page)
+  await page.setViewport({ width: 1280, height: 820 })
+  await page.goto(`${site}/blank`)
+  const own = await authenticator(page)
+  known.push(
+    await page.evaluate(async () => {
+      const made = (await navigator.credentials.create({
+        publicKey: {
+          challenge: new Uint8Array(32),
+          rp: { id: location.hostname, name: "site" },
+          user: { id: new Uint8Array(16), name: "ada", displayName: "ada" },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          authenticatorSelection: { residentKey: "required", userVerification: "required" },
+        },
+      })) as PublicKeyCredential
+      const data = new Uint8Array(
+        (made.response as AuthenticatorAttestationResponse).getAuthenticatorData(),
+      )
+      // The public key follows the id, which follows 53 bytes and its own length in two.
+      const cose = data.slice(55 + ((data[53]! << 8) | data[54]!))
+      const text = btoa(String.fromCharCode(...cose))
+      return {
+        id: made.id,
+        publicKey: text.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
+      }
+    }),
+  )
+
+  // In the browser: this one may use the relay, and a machine is connected with its code.
+  await page.goto(`${site}/open/`)
+  await shows(page, "Signed in as ada@example.test")
+  await press(page, "Use throne in this browser")
+  await shows(page, `throne join ${site}`)
+  const joining = shell(s, "join", site)
+  joining.type("yes")
+  const code = await s.until(
+    async () => /^ {4}((?:[0-9A-Z]{4}-){6}[0-9A-Z]{2})$/m.exec(joining.said())?.[1],
+    "the code",
+  )
+  await page.type("#code", code)
+  await press(page, "Connect")
+  await page.waitForSelector("[data-testid=words] li")
+  const six = await words(page)
+  await s.until(async () => joining.said().includes("[y/N]"), "the question")
+  assert.match(joining.said(), /A browser that calls itself "Chrome on Linux"/)
+  assert.ok(joining.said().includes(six.join("  ")), "both screens show the same six words")
+  await press(page, "They match")
+  joining.type("y")
+  await press(page, "Show your passkey")
+  assert.equal(await joining.ended, 0, joining.said())
+  assert.equal(own.taps(), 1)
+
+  // And opened, with the passkey again: the machine's own question, on this channel. The press
+  // is still fresh, so the page asks for no other.
+  await isOpen(page)
+  assert.equal(own.taps(), 2)
+  /** One of throne's own pages, by the address it has there. */
+  const go = (hash: string) => page.evaluate((to) => void (location.hash = to), hash)
+  return { relay, site, page, own, code, mistakes, watch, go }
+}
+
+export async function run(s: System) {
+  await installCli(s.home, "agent")
+  await installThrone(s.home)
+  const { relay, site, page, own, code, mistakes, watch, go } = await openInBrowser(s)
+  try {
+    // The day's work, by the page's own screens.
+    await go("#/agents")
+    await (await page.waitForSelector('button[aria-label="New agent"]', { visible: true }))!.click()
+    const prompt = await page.waitForSelector('textarea[aria-label="Prompt (optional)"]')
+    await prompt!.type("Survey the harbor")
+    const create = 'form[aria-label="New agent"] button[type=submit]:not([disabled])'
+    await (await page.waitForSelector(create, { visible: true }))!.click()
+    await shows(page, "Echo Survey the harbor", 30_000)
+    const { terminals } = await s.api<{ terminals: Terminal[] }>("fleet")
+    const agent = terminals.find((one) => one.labels["throne.kind"] === "agent")!.address
+
+    // What an agent made is its picture here, and nothing of it runs beside the machine's keys.
+    await mkdir(join(s.home, "tides"), { recursive: true })
+    await writeFile(
+      join(s.home, "tides/index.html"),
+      `<!doctype html><title>Tide map</title><script>for (const one of [window, parent, top]) { try { one.__ran = true } catch {} }</script>`,
+    )
+    const opened = await throne(
+      s,
+      [
+        "throne",
+        "mcp",
+        "open-page",
+        "--path",
+        join(s.home, "tides/index.html"),
+        "--title",
+        "Tide map",
+        "--terminal",
+        agent,
+      ],
+      { HC_TERMINAL_ID: agent },
+    )
+    assert.equal(opened.code, 0, opened.err)
+    const { pages } = await s.api<{ pages: Array<{ page: string; id: string }> }>("library/pages")
+    await go(`#/library/page/${pages[0]!.page}/${pages[0]!.id}`)
+    await shows(page, "This page runs on the machine's own throne only.")
+    await Bun.sleep(1000)
+    assert.deepEqual(
+      await page.evaluate(() => ({
+        frames: document.querySelectorAll("iframe, frame, object, embed").length + window.length,
+        ran: "__ran" in window,
+      })),
+      { frames: 0, ran: false },
+    )
+
+    // A phone loses its network all day: the page comes back by itself, with no tap for it.
+    relay.cut()
+    await page.waitForFunction(() => document.getElementById("gate")!.dataset.as === "bar")
+    await isOpen(page)
+    assert.equal(own.taps(), 2)
+    await go("#/agents")
+    await shows(page, "scratch")
+
+    // Another browser is let in from this one: the same words on both, and the passkey here.
+    const phone = await (await s.browser.createBrowserContext()).newPage()
+    watch(phone)
+    await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    const synced = await authenticator(phone)
+    for (const credential of await credentials(own.chrome, own.authenticatorId))
+      await synced.chrome.send("WebAuthn.addCredential", {
+        authenticatorId: synced.authenticatorId,
+        credential,
+      })
+    await go("#/settings/connections")
+    await press(page, "Connect another browser or phone")
+    const invited = await page.waitForSelector("[data-testid=invite-code]")
+    const second = await invited!.evaluate((node) => node.textContent!)
+    await phone.goto(`${site}/open/`)
+    await press(phone, "Use throne in this browser")
+    await phone.waitForSelector("#code")
+    assert.ok(
+      await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      "nothing is wider than the phone",
+    )
+    await phone.type("#code", second)
+    await press(phone, "Connect")
+    await phone.waitForSelector("[data-testid=words] li")
+    await page.waitForSelector("[data-testid=words] li")
+    assert.deepEqual(await words(phone), await words(page))
+    await press(phone, "They match")
+    await press(page, "They match, let it in")
+    await press(phone, "Show your passkey")
+    await shows(page, "is connected")
+    assert.equal(own.taps(), 3)
+    await press(page, "Done")
+    await isOpen(phone)
+    await phone.evaluate(() => void (location.hash = "#/agents"))
+    await shows(phone, "scratch")
+
+    // Whoever has the browser's files and not the passkey: the same profile, and nobody to tap.
+    await own.chrome.send("WebAuthn.clearCredentials", { authenticatorId: own.authenticatorId })
+    const before = relay.passed.length
+    await page.reload()
+    await press(page, "Open")
+    await shows(page, "The machine checks your passkey itself")
+    await Bun.sleep(2000)
+    assert.equal(await page.$("#app .app"), null, "nothing of the machine's is drawn")
+    // Three messages of the handshake, and the question: nothing else came from the machine.
+    assert.ok(relay.passed.slice(before).filter((one) => one.from === "machine").length < 400)
+
+    // At the shell: which are browsers, and apps only.
+    const listed = await throne(s, ["throne", "devices"])
+    assert.equal(listed.out.match(/ {2}browser {2}since/g)?.length, 2, listed.out)
+    assert.equal((await throne(s, ["throne", "devices", "apps-only", "on"])).code, 0)
+    await shows(phone, "takes the throne app only")
+    await phone.reload()
+    await press(phone, "Open")
+    await shows(phone, "takes the throne app only")
+    assert.equal((await throne(s, ["throne", "devices", "apps-only", "off"])).code, 0)
+    await Bun.sleep(700)
+    await phone.reload()
+    await press(phone, "Open")
+    await isOpen(phone)
+
+    // The relay carried all of it and can read none.
+    const carried = Buffer.concat(relay.passed.map((one) => one.payload))
+    for (const known_ of ["Survey the harbor", "Tide map", code, code.replaceAll("-", "")])
+      assert.equal(carried.includes(known_), false, known_)
+    assert.deepEqual(mistakes, [])
+  } finally {
+    relay.stop()
+  }
+}

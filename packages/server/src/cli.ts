@@ -17,9 +17,20 @@ import { adoptFolders } from "./former-name.ts"
 const command = process.argv[2]
 if (
   command !== undefined &&
-  !["--version", "version", "sdk-run", "tap", "llm", "secret", "ask", "mcp", "pane"].includes(
-    command,
-  )
+  ![
+    "--version",
+    "version",
+    "sdk-run",
+    "tap",
+    "llm",
+    "secret",
+    "ask",
+    "mcp",
+    "pane",
+    "join",
+    "leave",
+    "devices",
+  ].includes(command)
 ) {
   console.error(
     `throne: unknown command ${JSON.stringify(command)}; run throne with no arguments for the server`,
@@ -66,6 +77,14 @@ if (process.argv[2] === "mcp") {
 if (process.argv[2] === "pane") {
   const { runPane } = await import("../../../mod/skills/panes/src/pane.ts")
   await runPane(process.argv.slice(3))
+}
+
+// `throne join`, `leave` and `devices`: which apps may open this machine through a
+// relay, decided at this machine's own shell (managed/cli.ts).
+if (process.argv[2] === "join" || process.argv[2] === "leave" || process.argv[2] === "devices") {
+  adoptFolders()
+  const { runLinkCli } = await import("./managed/cli.ts")
+  process.exit(await runLinkCli(process.argv.slice(2)))
 }
 
 // From here on it is one of throne's services: its folders are found first.

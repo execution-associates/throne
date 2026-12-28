@@ -1,5 +1,5 @@
 import { adoptFolders } from "./former-name.ts"
-import type { BotPlace } from "@throne/chat-server"
+import { type BotPlace, personActions } from "@throne/chat-server"
 import { libraryActions } from "./library.ts"
 import { Context, Layer } from "effect"
 import { AsyncLocalStorage } from "node:async_hooks"
@@ -13,7 +13,7 @@ import { ThemeStore } from "./themes.ts"
 import { homedir, hostname as machineName } from "node:os"
 import { join, normalize } from "node:path"
 import type { BotSpec, InboxItem, TerminalControl, TerminalNotice } from "@throne/protocol"
-import { askLink, attention, headerOf, toldCell } from "@throne/protocol"
+import { askLink, attention, headerOf, maskedLabel, toldCell } from "@throne/protocol"
 import {
   becameAgent,
   botParentOf,
@@ -58,7 +58,7 @@ import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { ReplyInbox } from "./replies.ts"
 import { duetActions } from "./duet.ts"
 import { voiceActions } from "./voice.ts"
-import { throneActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
+import { throneActions, trustFolder, trustMessage, type ApiDeps, type OmpCatalogs } from "./api.ts"
 import { resolveTrusted } from "./trusted-folder.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
 import { permissionDialog } from "./dialogs.ts"
@@ -77,7 +77,7 @@ import { prepareOmpExtension } from "./omp-live.ts"
 import { makeSessionMod } from "./session-mod.ts"
 import { serveLlm } from "./llm/gateway.ts"
 import { gatewayRelay } from "./llm/relay.ts"
-import { TapClient, tapEnv } from "./tap-client.ts"
+import { GatewayMasks, TapClient, tapEnv } from "./tap-client.ts"
 import { foldNetworkSecrets, NetworkSecretsSync } from "./network-secrets.ts"
 import { Alerts, Sealer } from "./alerts.ts"
 import { alertActions } from "./api-alerts.ts"
@@ -98,7 +98,8 @@ import {
   settingsView,
 } from "./server-settings.ts"
 import { readCalendar, writeCalendar } from "./calendar.ts"
-import { Namer } from "./naming.ts"
+import { modelTimeoutMs, Namer } from "./naming.ts"
+import { namingBy } from "./naming-source.ts"
 import { modFeed, type ModFeedData } from "./mod-feed.ts"
 import { ModPanes } from "./mod-panes.ts"
 import {
@@ -117,7 +118,7 @@ import {
   shutdownLive,
   startRuntime,
 } from "./runtime.ts"
-import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
+import { gatewayCaller, linkCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
 import type { Runtime as EventRuntime } from "./gateway/events/model.ts"
 import { policyActions } from "./gateway/events/policy.ts"
 import { AgentHistory, pruneNative } from "./gateway/events/native.ts"
@@ -148,6 +149,11 @@ import { deliverBots, wakeProvider } from "./gateway/events/wakes.ts"
 import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
 import { publicHostname } from "./cloudflare.ts"
+import { leaveClaudeLogin } from "./claude-login.ts"
+import { IdentityFile } from "./managed/identity.ts"
+import { ManagedLink } from "./managed/link.ts"
+import { chatRoutes } from "./managed/policy.ts"
+import { throneVersion } from "./version.ts"
 import { AppBridge, appTools, appView, type Connection, paced, type Peer } from "./app-bridge.ts"
 import { AppTickets } from "./app-tickets.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
@@ -174,9 +180,21 @@ import { serveTranscriptImage } from "./transcript-image.ts"
 import { localFolder, remoteFolder } from "./folder.ts"
 import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
-import { resolveRef } from "./secrets.ts"
+import { readKeptSecrets, resolveRef } from "./secrets.ts"
+import { setupActions } from "./api-setup.ts"
+import { MachineSetup } from "./setup/machine.ts"
+import { AgentDefaultsStore } from "./agent-defaults.ts"
 import { databaseUrl, stateDir } from "./store.ts"
-import { LlmService, sessionGateway } from "./llm-service.ts"
+import {
+  MaskBook,
+  maskFile,
+  maskSealer,
+  maskText,
+  maskedTerminal,
+  sealMasks,
+  unknownMasks,
+} from "./mask-book.ts"
+import { defaultLlmPort, llmSocket, LlmService, sessionGateway } from "./llm-service.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files } from "./files.ts"
 import { DocStore } from "./docs.ts"
@@ -464,6 +482,7 @@ const secretLinks = new SecretLinks(
   new Sealer(join(stateDir(), "alert-secrets.key")),
 )
 agentSecrets.useLinks(secretLinks)
+readKeptSecrets((name) => agentSecrets.one(name, "throne's model gateway"))
 await agentSecrets
   .reseal()
   .then((count) => count > 0 && console.log(`secrets: sealed ${count} kept in the clear`))
@@ -479,7 +498,23 @@ if (runsLoops) {
 }
 // What the tap sends to hosts and masks from models (network-secrets.ts): handed
 // to it by the throne that runs the loops, again whenever it restarts.
-const networkSecrets = new NetworkSecretsSync(agentSecrets, tap)
+const maskBook = new MaskBook()
+const networkSecrets = new NetworkSecretsSync(
+  agentSecrets,
+  tap,
+  undefined,
+  undefined,
+  undefined,
+  runsLoops
+    ? {
+        book: maskBook,
+        gateway: new GatewayMasks(llmSocket()),
+        seal: (masks, unmasked) => sealMasks(maskFile(), maskSealer(), masks, unmasked),
+      }
+    : { book: maskBook },
+)
+/** The tap, for a session to start through: up, and told what to mask. */
+const tapReady = () => networkSecrets.ready(!runsLoops).catch(() => undefined)
 // Everything that passes through throne, searchable (log/log.ts).
 const eventLog = new EventLog(
   store,
@@ -539,7 +574,45 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
 }
 // The chat between people and bots lives in throne's database.
 // Names new agents and terminals (the Naming settings).
-const namer = new Namer({ store, log: (line) => console.log(line) })
+const namer = new Namer({
+  store,
+  log: (line) => console.log(line),
+  mask: (text) => {
+    const masks = networkSecrets.known()
+    return masks && maskText(text, masks)
+  },
+  // What new agents run on is whom the person picked, for a terminal's name too.
+  usual: async () => {
+    const { harness, ompModel, claudeModel } = await new AgentDefaultsStore(store).read()
+    const model = (harness === "omp" ? ompModel : claudeModel) ?? ""
+    return namingBy({
+      ...(harness ? { "throne.harness": harness } : {}),
+      "throne.model": model,
+      ...(model.includes("/") ? { "throne.gateway": "1" } : {}),
+    })
+  },
+  askGateway: async (model, instruction) => {
+    const answer = await serveLlm(
+      new Request("http://throne/v1/messages", {
+        method: "POST",
+        body: JSON.stringify({
+          model,
+          max_tokens: 1000,
+          messages: [{ role: "user", content: instruction }],
+        }),
+        signal: AbortSignal.timeout(modelTimeoutMs),
+      }),
+      "/v1/messages",
+      { db: store, book: maskBook },
+    )
+    const body = (await answer.json()) as {
+      content?: Array<{ type: string; text?: string }>
+      error?: { message?: string }
+    }
+    if (!answer.ok) throw new Error(body.error?.message ?? `the gateway answered ${answer.status}`)
+    return (body.content ?? []).map((one) => (one.type === "text" ? one.text : "")).join("")
+  },
+})
 // Set once the fleet, chat and the bots it reads are made (below).
 let pushGate: PushGate | undefined
 // Apple's push service, for throne's iPhone app: a transport beside Web Push (apns.ts).
@@ -737,9 +810,11 @@ const bots = new Bots(store, {
   resolveOnce: resolveRef,
   // A bot on this machine goes out through the tap as an agent does, so its
   // calls to allow-listed hosts carry their network secrets.
+  gatewayUrls: () => [gatewayUrl(), `${llmService.url}/llm`],
+  tapWanted: () => process.env.THRONE_TAP !== "0",
   tap: async (bot: BotSpec) => {
     if (bot.machine !== null || process.env.THRONE_TAP === "0") return undefined
-    const status = await tap.status()
+    const status = await tapReady()
     return status ? tapEnv(status) : undefined
   },
   profileEnv: async (bot: BotSpec) => {
@@ -755,9 +830,9 @@ const bots = new Bots(store, {
   },
   chat: async (bot) => refreshChat(bot, (await provisionSettings()).chat, folderOf(bot)),
   gatewayServers: (bot) => startBotGateway(bot, folderOf(bot), gateway, botToolsSettings()),
-  omp: async () => ({
+  omp: async (bot) => ({
     extension: await prepareOmpExtension(),
-    overlay: await prepareOmpBotOverlay(),
+    overlay: await prepareOmpBotOverlay(undefined, bot.model ?? ""),
     note: ompBotNote,
     // Where its extension reaches this throne.
     env: { THRONE_URL: `http://127.0.0.1:${server.port}` },
@@ -849,14 +924,24 @@ const claudeUpdates = new ClaudeUpdates({
 // A signed webhook's secret is sealed with the key alerts seal their channels' secrets with.
 const jobStore = new JobStore(store, Date.now, new Sealer(join(stateDir(), "alert-secrets.key")))
 // Decision models: typed questions, quick probabilities (decisions/).
-const decisions = new Decisions(store, async (reference) => {
-  if (!reference.startsWith("secret:")) return resolveRef(reference)
-  const name = reference.slice(7)
-  const got = await agentSecrets.values([name], false, "decision models")
-  const value = got.values[name]
-  if (value === undefined) throw new Error(`the secret ${name}: ${got.missing[name] ?? "unread"}`)
-  return value
-})
+/** What is asked of a decision model has the secrets hidden too, and waits for nothing: unknown, it fails. */
+const maskingFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  if (typeof init?.body !== "string") return fetch(input, init)
+  if (!(await maskBook.ready())) throw new Error(unknownMasks)
+  return fetch(input, { ...init, body: maskBook.mask(init.body, null) })
+}) as typeof fetch
+const decisions = new Decisions(
+  store,
+  async (reference) => {
+    if (!reference.startsWith("secret:")) return resolveRef(reference)
+    const name = reference.slice(7)
+    const got = await agentSecrets.values([name], false, "decision models")
+    const value = got.values[name]
+    if (value === undefined) throw new Error(`the secret ${name}: ${got.missing[name] ?? "unread"}`)
+    return value
+  },
+  maskingFetch,
+)
 // What is pushed in, and where it goes (push/).
 const pushStore = new PushStore(
   store,
@@ -1613,7 +1698,11 @@ const gateway = Context.get(
 // Layer acquisition yields to the event loop. Do not reconcile omp files
 // against the first fleet snapshot until the listener's port is available.
 const listening = Promise.withResolvers<void>()
+const ompCatalogs: OmpCatalogs = new Map()
 const deps: ApiDeps = {
+  ompCatalogs,
+  tapReady,
+  ompProviders: () => machineSetup.tellOmp(),
   channelWatch,
   watchFleet: (listener) => void listening.promise.then(() => fleet.watch(listener)),
   gateway,
@@ -1899,6 +1988,30 @@ if (runsLoops) {
     }
   }, 1000).unref()
 }
+// Setting this machine up from the app (setup/machine.ts).
+const machineSetup = new MachineSetup({
+  db: store,
+  secrets: agentSecrets,
+  defaults: new AgentDefaultsStore(store),
+  call,
+  runProgram,
+  used: async () =>
+    bots.names().length > 0 ||
+    fleet.snapshot().terminals.some((one) => one.labels["throne.kind"] === "agent") ||
+    (await parkedAgents.list()).length > 0,
+  gateway: () => sessionGateway(gatewayUrl(), llmService.current()) ?? gatewayUrl(),
+  ownPorts: () => [server.port ?? 0, Number(process.env.THRONE_LLM_PORT ?? defaultLlmPort)],
+  createAgent: async (args) => {
+    if (!createAgentAction) throw new Error("agents cannot be started yet")
+    return runAction(createAgentAction, args)
+  },
+  forgetOmpModels: () => ompCatalogs.clear(),
+  tap: async () => (process.env.THRONE_TAP === "0" ? "off" : (await tapReady()) ? "up" : "down"),
+})
+// Before an agent or a page can start: whether the Claude login here is Claude Code's alone.
+await machineSetup.load()
+const linkIdentity = new IdentityFile(join(stateDir(), "managed"))
+leaveClaudeLogin(() => machineSetup.claudeSignedInHere || linkIdentity.stamp() !== "")
 const everyAction: ReadonlyArray<ThroneAction> = [
   ...logActions(eventLog),
   ...decisionActions({
@@ -1990,6 +2103,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
     async () => (await inboxNow()).map(inboxEntry),
   ),
   ...throneActions(deps),
+  ...setupActions(machineSetup),
   ...jobActions({
     store: jobStore,
     runner: jobRunner,
@@ -2036,7 +2150,14 @@ const everyAction: ReadonlyArray<ThroneAction> = [
     secrets: agentSecrets,
     sessionOf: async (address) => {
       const found = fleet.snapshot().terminals.find((one) => one.address === address)
-      if (!found || found.labels["throne.tap"] !== "1") return undefined
+      if (!found) return undefined
+      const {
+        "throne.tap": tapped,
+        [maskedLabel]: masked,
+        "throne.harness": harness,
+      } = found.labels
+      if (tapped !== "1" && masked !== "1") return undefined
+      if (harness === "omp") return maskedTerminal(address)
       return (await terminalSession(transcripts, found).catch(() => undefined))?.id
     },
     unmask: (session, name) =>
@@ -2135,7 +2256,9 @@ const askToolsFor = (role: Role, request?: Request) =>
   )
 // The model gateway for the mod of a session that reaches throne only through
 // its connector (llm/relay.ts): `/mcp` is the admin's alone on every listener.
-const modelGateway = gatewayRelay((request, path) => serveLlm(request, path, { db: store }))
+const modelGateway = gatewayRelay((request, path) =>
+  serveLlm(request, path, { db: store, book: maskBook }),
+)
 const mcpTools =
   (role: Role, request?: Request, email = "") =>
   async (): Promise<ReadonlyArray<Tool>> => [
@@ -2509,7 +2632,9 @@ const events = (request: Request) => request.headers.get("accept")?.includes("te
 function routesFor(role: Role) {
   const local = role === "local"
   const fallback: Handler = role === "bots" ? notFound : ({ url }) => staticFile(url.pathname)
-  const resolveGatewayCaller = async ({ request, caller }: Admitted) => {
+  const resolveGatewayCaller = async ({ request, caller, link }: Admitted) => {
+    // The owner, from elsewhere: what is asked for only here (`access`) stays refused.
+    if (link) return linkCaller
     const held = /^Bearer\s+(lbt_\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1]
     const named = held ? await botToolTokens.botOf(held) : undefined
     return gatewayCaller(request, role, caller, frontDoor.admins(), (token) =>
@@ -2708,7 +2833,8 @@ function routesFor(role: Role) {
     route(
       "/llm/*",
       local
-        ? ({ request, url }) => serveLlm(request, url.pathname.slice(4), { db: store })
+        ? ({ request, url }) =>
+            serveLlm(request, url.pathname.slice(4), { db: store, book: maskBook })
         : notFound,
     ),
   )
@@ -2754,6 +2880,29 @@ const appBridge = new AppBridge({
     return name ? `https://${name}` : ""
   },
 })
+// The link to the person's own app through a relay (managed/): for a throne that runs its
+// loops, never a dev server beside it. The app is served by the Access listener's routes, so
+// what is refused off this machine stays refused, behind a list of its own (managed/routes.ts).
+const managedLink = runsLoops
+  ? new ManagedLink(join(stateDir(), "managed"), {
+      serve: (request, url) =>
+        Promise.resolve(
+          url.pathname.startsWith("/api/")
+            ? handlers.access({ request, url, caller: { email: "", commonName: "" }, link: true })
+            : notFound(),
+        ),
+      connect: (url, peer) => connectApp(url, "owner", peer),
+      actions: () => actions,
+      acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
+      registered: () => [...handlers.access.registered, ...chatRoutes(personActions)],
+      version: throneVersion,
+    })
+  : undefined
+if (managedLink)
+  await buildLayer(
+    runtime,
+    shutdownLive(async () => managedLink.stop()),
+  )
 const appViews = [
   appView(async () => {
     const page = Bun.file(carried["/claude.html"] ?? join(uiDir, "claude.html"))
@@ -2847,3 +2996,9 @@ if (botsServer) {
 
 const accessAtStart = access.reconcile()
 if (accessAtStart.problem) console.log(`throne's Access listener: ${accessAtStart.problem}`)
+
+// omp's own file says where throne's gateway is.
+if (runsLoops)
+  void machineSetup
+    .tellOmp()
+    .catch((error: unknown) => console.log(`setup: omp's providers were not written: ${error}`))

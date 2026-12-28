@@ -7,6 +7,7 @@
 import type { InboxItem, Kinds, Notice, NoticeAsk, NoticeBot, PushKind } from "@throne/protocol"
 import { defaultKinds, inboxNotice, pushKinds } from "@throne/protocol"
 import { Stream } from "effect"
+import { linked } from "./linked/marker.ts"
 import { remember, remembered } from "./storage.ts"
 import { openableLink } from "./terminal/links.ts"
 
@@ -124,7 +125,8 @@ export const raise = (
     .invoke("notify", {
       title: notice.title,
       body: notice.body,
-      url: notice.url ?? null,
+      // A click opens a page of the server's window, which a machine behind the link is not in.
+      url: linked() ? null : (notice.url ?? null),
       tag: notice.tag ?? null,
     })
     .catch(() =>

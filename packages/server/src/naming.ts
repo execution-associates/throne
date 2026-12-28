@@ -5,11 +5,12 @@
 // `llm.go`).
 //
 // The name comes from the OpenAI-compatible endpoint set for it (a base URL,
-// a model and a key reference, today's throne's `llm` setting) when one is set,
-// then, as today's throne does, from the first agent CLI on this machine that
-// answers: claude, codex, opencode, omp, pi, each one non-interactive turn from
-// the home folder. Each source's failure is one line of the error, never
-// fatal: a start never waits for a name. The name is the terminal's `throne.title` label, set in the background
+// a model and a key reference) when one is set, since the person chose it. Else
+// from the agent's own provider and nobody else (naming-source.ts): `claude -p`
+// for one on Claude Code's login, throne's model gateway for one on a model of
+// that. Where its own cannot be asked, or fails, the name is made here from the
+// prompt's first words. What is sent has the secrets hidden (mask-book.ts).
+// A start never waits for a name. The name is the terminal's `throne.title` label, set in the background
 // once it is known, and never over a title someone gave.
 import type { Db } from "@throne/chat-server/pg"
 import { homedir } from "node:os"
@@ -17,6 +18,7 @@ import { basename, join } from "node:path"
 import { type NamingLlm, NamingSettings } from "@throne/protocol"
 import { Schema } from "effect"
 import { action, ActionError, type ThroneAction } from "./actions.ts"
+import { firstWords, type NamingBy } from "./naming-source.ts"
 import { resolveRef } from "./secrets.ts"
 
 export type { NamingSettings }
@@ -43,21 +45,6 @@ const excerptLimit = 4000
 /** How long a source may take before the next one is asked. */
 export const modelTimeoutMs = 20_000
 export const claudeTimeoutMs = 30_000
-/** One other CLI's turn: generous, since a first launch loads config and MCP servers. */
-export const cliTimeoutMs = 90_000
-
-/** The CLIs asked after the endpoint, in order, as today's throne asks them. */
-export const cliChain = ["claude", "codex", "opencode", "omp", "pi"] as const
-export type Cli = (typeof cliChain)[number]
-/** Each CLI's one-turn mode; the instruction follows as the last argument. */
-const cliArgs: Record<Exclude<Cli, "claude">, ReadonlyArray<string>> = {
-  // --skip-git-repo-check: it runs from the home folder, which is no repo.
-  codex: ["exec", "--skip-git-repo-check"],
-  opencode: ["run"],
-  omp: ["-p"],
-  pi: ["-p"],
-}
-
 /** A command short and plain enough to be its own name. */
 const trivialMaxLength = 30
 const trivialMaxWords = 3
@@ -227,8 +214,8 @@ export type AskModel = (
 ) => Promise<string>
 /** Asks `claude -p`; its stdout. */
 export type AskClaude = (instruction: string) => Promise<string>
-/** Asks one of the other CLIs; its stdout. */
-export type AskCli = (cli: Exclude<Cli, "claude">, instruction: string) => Promise<string>
+/** Asks a model of throne's gateway, `<provider>/<model>`; its text. */
+export type AskGateway = (model: string, instruction: string) => Promise<string>
 
 /** A key reference as stored: `op://…`, or `env:NAME` for an environment variable's name. */
 export function keyReference(key: string): string | null {
@@ -405,68 +392,18 @@ export function claudeAsker(
   }
 }
 
-/**
- * The other CLIs, as today's throne runs them: the instruction as the last
- * argument (argv, so nothing is quoted), from the home folder, without the
- * Claude Code session markers, ended with whatever it started after `timeoutMs`.
- */
-export function cliAsker(timeoutMs = cliTimeoutMs): AskCli {
-  return async (cli, instruction) => {
-    const bin = cliBin(cli)
-    if (!bin) throw new Error("not installed")
-    const env: Record<string, string> = {}
-    for (const [key, value] of Object.entries(process.env)) {
-      if (value !== undefined && !sessionMarkers.includes(key)) env[key] = value
-    }
-    const proc = Bun.spawn([bin, ...cliArgs[cli], instruction], {
-      cwd: homedir(),
-      env,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      detached: true,
-    })
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const timedOut = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        try {
-          process.kill(-proc.pid, "SIGKILL")
-        } catch {
-          proc.kill("SIGKILL")
-        }
-        reject(new Error(`timed out after ${Math.round(timeoutMs / 1000)} s`))
-      }, timeoutMs)
-    })
-    try {
-      const [stdout, stderr, code] = await Promise.race([
-        Promise.all([
-          new Response(proc.stdout).text(),
-          new Response(proc.stderr).text(),
-          proc.exited,
-        ]),
-        timedOut,
-      ])
-      if (code !== 0) {
-        const last = stderr.trim().split("\n").at(-1)?.trim()
-        throw new Error(`exited ${code}${last ? ` (${last.slice(0, 200)})` : ""}`)
-      }
-      return stdout
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-}
-
 export interface NamerDeps {
   readonly store: Db
   /** The naming endpoint; `openAiAsker()` when not given. */
   readonly askModel?: AskModel
   /** `claude -p`; `claudeAsker()` when not given, none when null. */
   readonly askClaude?: AskClaude | null
-  /** The other CLIs; `cliAsker()` when not given. */
-  readonly askCli?: AskCli
-  /** Which CLIs are asked after the endpoint, in order; all five when not given. */
-  readonly chain?: ReadonlyArray<Cli>
+  /** A model of throne's own gateway; none when not given. */
+  readonly askGateway?: AskGateway
+  /** Who names what is no agent's (a terminal, a test): new agents' own provider; claude when not given. */
+  readonly usual?: () => Promise<NamingBy>
+  /** Hides the secrets in what is sent; undefined while they are not known, when nothing is sent. */
+  readonly mask?: (text: string) => string | undefined
   readonly log?: (line: string) => void
   readonly now?: () => number
 }
@@ -474,8 +411,8 @@ export interface NamerDeps {
 export interface Named {
   readonly title: string
   readonly ms: number
-  /** "model" for the endpoint, else the CLI that named it. */
-  readonly source: "model" | Cli
+  /** "model" for the endpoint, "claude", "gateway", or "local" for one made here. */
+  readonly source: "model" | "claude" | "gateway" | "local"
 }
 
 /** A refusal of what was asked: a 400. */
@@ -486,15 +423,11 @@ export class NamingFailed extends NamingError {}
 export class Namer {
   private readonly askModel: AskModel
   private readonly askClaude: AskClaude | null
-  private readonly askCli: AskCli
-  private readonly chain: ReadonlyArray<Cli>
   private readonly now: () => number
 
   constructor(private readonly deps: NamerDeps) {
     this.askModel = deps.askModel ?? openAiAsker()
     this.askClaude = deps.askClaude === undefined ? claudeAsker() : deps.askClaude
-    this.askCli = deps.askCli ?? cliAsker()
-    this.chain = deps.chain ?? cliChain
     this.now = deps.now ?? Date.now
   }
 
@@ -537,33 +470,35 @@ export class Namer {
     return saved
   }
 
-  /** The endpoint, then each CLI in turn, as the settings say; the first usable name. */
-  async name(instruction: string, limit: number): Promise<Named> {
+  /** The endpoint, then `by`, then `local`, as the settings say; the first usable name. */
+  async name(instruction: string, limit: number, by: NamingBy, local: string): Promise<Named> {
     const settings = await this.settings()
     const started = this.now()
     const failures: Array<string> = []
-    const sources: Array<["model" | Cli, () => Promise<string>]> = []
-    if (settings.llm !== null && settings.llm.model !== "") {
+    const sources: Array<[Named["source"], () => Promise<string>]> = []
+    const sent = this.deps.mask ? this.deps.mask(instruction) : instruction
+    const { askClaude } = this
+    const { askGateway } = this.deps
+    if (sent !== undefined && settings.llm !== null && settings.llm.model !== "") {
       const llm = settings.llm
-      sources.push(["model", () => this.askModel(llm, instruction)])
+      sources.push(["model", () => this.askModel(llm, sent)])
     }
-    // "claude" (the stored default) is the CLI chain, as today's throne always asks it.
+    // "claude" (the stored default) is the agent's own provider; "none" is the endpoint alone.
     if (settings.fallback === "claude") {
-      for (const cli of this.chain) {
-        if (cli === "claude") {
-          const claude = this.askClaude
-          sources.push([
-            "claude",
-            claude ? () => claude(instruction) : () => Promise.reject(new Error("not available")),
-          ])
-        } else sources.push([cli, () => this.askCli(cli, instruction)])
-      }
+      if (sent !== undefined && by.kind === "claude" && askClaude)
+        sources.push(["claude", () => askClaude(sent)])
+      if (sent !== undefined && by.kind === "gateway" && askGateway)
+        sources.push(["gateway", () => askGateway(by.model, sent)])
+      sources.push(["local", async () => truncateTitle(local, limit)])
     }
     if (sources.length === 0) throw new NamingError("naming has no model and no fallback")
     for (const [source, ask] of sources) {
       try {
-        const title = cleanTitle(await ask(), limit)
-        if (title !== "") return { title, ms: this.now() - started, source }
+        const title = source === "local" ? await ask() : cleanTitle(await ask(), limit)
+        if (title !== "") {
+          if (failures.length > 0) this.deps.log?.(`naming: ${failures.join("; ")}`)
+          return { title, ms: this.now() - started, source }
+        }
         failures.push(`${source}: answered with no usable name`)
       } catch (error) {
         failures.push(`${source}: ${error instanceof Error ? error.message : "failed"}`)
@@ -572,29 +507,40 @@ export class Namer {
     throw new NamingFailed(failures.join("; "))
   }
 
+  private usual(): Promise<NamingBy> {
+    return this.deps.usual?.() ?? Promise.resolve({ kind: "claude" })
+  }
+
   /**
    * One question to the endpoint alone, for a short answer wanted soon: the CLIs take
    * many seconds to start. Null when none is set.
    */
   async ask(instruction: string): Promise<string | null> {
     const { llm } = await this.settings()
-    return llm === null || llm.model === "" ? null : this.askModel(llm, instruction, true)
+    const sent = this.deps.mask ? this.deps.mask(instruction) : instruction
+    if (llm === null || llm.model === "" || sent === undefined) return null
+    return this.askModel(llm, sent, true)
   }
 
-  nameAgent(prompt: string): Promise<Named> {
-    if (prompt.trim() === "") return Promise.reject(new NamingError("no prompt to name"))
-    return this.name(agentInstruction(prompt), agentTitleMax)
+  async nameAgent(prompt: string, by?: NamingBy): Promise<Named> {
+    if (prompt.trim() === "") throw new NamingError("no prompt to name")
+    const own = by ?? (await this.usual())
+    return this.name(agentInstruction(prompt), agentTitleMax, own, firstWords(prompt))
   }
 
   /** An agent at work, from its conversation (`conversationOf`). */
-  nameConversation(conversation: string): Promise<Named> {
-    if (conversation.trim() === "") return Promise.reject(new NamingError("nothing said to name"))
-    return this.name(conversationInstruction(conversation), agentTitleMax)
+  async nameConversation(conversation: string, by?: NamingBy): Promise<Named> {
+    if (conversation.trim() === "") throw new NamingError("nothing said to name")
+    const own = by ?? (await this.usual())
+    const asked = /^Person: (.+)$/m.exec(conversation)?.[1] ?? conversation
+    return this.name(conversationInstruction(conversation), agentTitleMax, own, firstWords(asked))
   }
 
-  nameTerminal(command: string, cwd: string): Promise<Named> {
-    if (!nameable(command)) return Promise.reject(new NamingError("nothing to name"))
-    return this.name(terminalInstruction(command, cwd), terminalTitleMax)
+  async nameTerminal(command: string, cwd: string): Promise<Named> {
+    if (!nameable(command)) throw new NamingError("nothing to name")
+    const own = await this.usual()
+    const line = command.trim().split("\n")[0]!.split(/\s+/).join(" ")
+    return this.name(terminalInstruction(command, cwd), terminalTitleMax, own, line)
   }
 
   /**
@@ -634,7 +580,7 @@ export function namingActions(namer: Namer): ReadonlyArray<ThroneAction> {
     action({
       name: "get_naming",
       description:
-        "How throne names a new agent (from its prompt) and a new terminal (from its command and folder) when no title was given: the OpenAI-compatible endpoint asked first (llm: base URL, model, key reference; or null), then (fallback: claude) the first agent CLI on this machine that answers: claude, codex, opencode, omp, pi; fallback none asks the endpoint alone. agents and terminals say whether each is named. readWithDecision and readWithEndpoint say who reads a new agent's prompt for its settings (read_prompt): the default decision model first, then the endpoint; with both false nobody does.",
+        "How throne names a new agent (from its prompt) and a new terminal (from its command and folder) when no title was given: the OpenAI-compatible endpoint asked first (llm: base URL, model, key reference; or null), then (fallback: claude) the agent's own provider and no other, then a name made here from its prompt; fallback none asks the endpoint alone. agents and terminals say whether each is named. readWithDecision and readWithEndpoint say who reads a new agent's prompt for its settings (read_prompt): the default decision model first, then the endpoint; with both false nobody does.",
       method: "GET",
       path: "naming",
       run: () => namer.settings(),
@@ -642,7 +588,7 @@ export function namingActions(namer: Namer): ReadonlyArray<ThroneAction> {
     action({
       name: "update_naming",
       description:
-        "Replace the naming settings whole: llm (an OpenAI-compatible endpoint: baseUrl, model, and key as an op:// reference or an environment variable's name; or null), fallback (claude: then the local agent CLIs, claude, codex, opencode, omp, pi, in turn; none: the endpoint alone), agents and terminals (on or off), readWithDecision and readWithEndpoint (who may read a new agent's prompt for its settings; left as they are when absent).",
+        "Replace the naming settings whole: llm (an OpenAI-compatible endpoint: baseUrl, model, and key as an op:// reference or an environment variable's name; or null), fallback (claude: then the agent's own provider, then a name made here; none: the endpoint alone), agents and terminals (on or off), readWithDecision and readWithEndpoint (who may read a new agent's prompt for its settings; left as they are when absent).",
       method: "PUT",
       path: "naming",
       input: NamingSettings,
@@ -661,7 +607,7 @@ export function namingActions(namer: Namer): ReadonlyArray<ThroneAction> {
     action({
       name: "test_naming",
       description:
-        "Name a sample prompt as a new agent would be named, with the settings in force. Answers the title, how long it took and which source named it (model for the endpoint, else the CLI: claude, codex, opencode, omp or pi).",
+        "Name a sample prompt as a new agent would be named, with the settings in force. Answers the title, how long it took and which source named it (model for the endpoint, claude, gateway, or local for one made here).",
       method: "POST",
       path: "naming/test",
       input: Schema.Struct({ prompt: Schema.String }),

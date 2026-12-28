@@ -1,5 +1,5 @@
 import { FORMER_NAME } from "@throne/protocol"
-import { inClaude } from "../embed/marker.ts"
+import { carried } from "../linked/marker.ts"
 /** A frame can name an event, but only the shell knows which page sent it. */
 export interface FramePage {
   readonly page: string
@@ -13,7 +13,7 @@ export interface FramePage {
 export const pageDocument = (url: string, headers: Headers): string => {
   // Its own path, open to a frame without cookies. Claude's connector carries /api alone.
   const frame = headers.get("throne-page-frame")
-  if (frame && !inClaude()) return frame
+  if (frame && !carried()) return frame
   const token = headers.get("throne-page-token")
   const site = token ? `~${token}/index.html` : headers.get("throne-page-site")
   return site ? `${url}/${site}` : url

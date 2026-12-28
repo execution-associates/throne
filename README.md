@@ -215,6 +215,10 @@ machine or your tailnet); it asks which on first launch.
 - Windows: [Throne-windows-x64-setup.exe](https://github.com/execution-associates/throne/releases/latest/download/Throne-windows-x64-setup.exe) (not yet signed: SmartScreen asks once)
 - Linux: [AppImage](https://github.com/execution-associates/throne/releases/latest/download/Throne-linux-x86_64.AppImage) or [.deb](https://github.com/execution-associates/throne/releases/latest/download/Throne-linux-amd64.deb)
 
+A machine that has no address of its own is opened through a site, from an ordinary browser or this app: `throne join <site>` on the
+machine, then the site's `/open` in a browser, or **Machines** in the app. The site only passes sealed messages between them; see
+[The link](docs/development.md#the-link).
+
 ### The iPhone app
 
 Throne for iPhone (`mobile/`) is the same window on your throne, built for
@@ -246,7 +250,10 @@ Chat show it as it is written. It is the same binary, run as its own process
   call the API without holding the key; a session started before the host was
   added needs a restart to trust it. Every value is masked as `⟨secret NAME⟩`
   in what a session sends its model, wherever it shows up; an agent can reveal
-  one (`read_secret`) or unmask it in its own session (`unmask_secret`).
+  one (`read_secret`) or unmask it in its own session (`unmask_secret`). Models
+  reached through Throne's own gateway are sent the same masked text. A session
+  that nothing masks (Oh My Pi on a login of its own, another machine) says so on
+  its page. While it does not know your secrets, neither sends anything.
   Secrets change only from this machine's own throne.
   [docs/development.md](docs/development.md#secrets) says which clients the
   tap covers and its limits.

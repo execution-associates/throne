@@ -60,7 +60,10 @@ export const readEvents = (text: string) => {
 
 const reopenMs = 2000
 
-export const bridgedEventSource = (bridge: Pick<Bridge, "open">) =>
+export const bridgedEventSource = (
+  bridge: Pick<Bridge, "open">,
+  Native: typeof EventSource | undefined,
+) => {
   class BridgedEventSource extends Target {
     static readonly CONNECTING = 0
     static readonly OPEN = 1
@@ -106,6 +109,14 @@ export const bridgedEventSource = (bridge: Pick<Bridge, "open">) =>
       this.channel?.close()
     }
   }
+  return new Proxy(BridgedEventSource as unknown as typeof EventSource, {
+    construct: (_target, [address, init]: [string | URL, EventSourceInit | undefined]) => {
+      if (ours(new URL(address, window.location.href))) return new BridgedEventSource(address)
+      if (!Native) throw new DOMException("Not an address of throne's", "NotSupportedError")
+      return new Native(address, init)
+    },
+  })
+}
 
 export const bridgedWebSocket = (bridge: Pick<Bridge, "open">, Native: typeof WebSocket) => {
   class BridgedWebSocket extends Target {
@@ -133,12 +144,13 @@ export const bridgedWebSocket = (bridge: Pick<Bridge, "open">, Native: typeof We
         } else if (event.type === "close") this.end(event.code ?? 1006)
         else {
           const text = event.data ?? ""
-          const bytes = () => Uint8Array.from(atob(text), (char) => char.charCodeAt(0)).buffer
+          const bytes = () =>
+            event.bytes ?? Uint8Array.from(atob(text), (char) => char.charCodeAt(0))
           const data =
             event.type === "text"
               ? text
               : this.binaryType === "arraybuffer"
-                ? bytes()
+                ? bytes().buffer
                 : new Blob([bytes()])
           this.tell(new MessageEvent("message", { data }))
         }
