@@ -36,6 +36,13 @@ export const endPeek = (peek: Peek, stage: "closed" | "leaving"): Peek => ({
 export const leavePeek = (peek: Peek | null): Peek | null =>
   peekOpen(peek) || peekEnding(peek) ? endPeek(peek, "leaving") : null
 
+/**
+ * The peek as the page changes: one put away with the pointer still on its button waits
+ * for the pointer to leave it, any other is over.
+ */
+export const turnPeek = (peek: Peek | null): Peek | null =>
+  peek?.stage === "closed" || peek?.stage === "away" ? peek : leavePeek(peek)
+
 /** The target of a page's own peek, by the page's key (an agent's id, `bot:<name>`). */
 export const peekTarget = (page: string): string =>
   page.startsWith("bot:") ? page : `agent:${page}`

@@ -1,8 +1,10 @@
 // A peek: an agent, a bot or a terminal over the page, from the button that a
 // sidebar row shows under the pointer. A moment on the button shows it, and it
-// stays while the pointer is on the button or on the peek itself. A click on
-// either keeps it open, to type in, until it is closed. It holds the chat or the terminal
-// alone, one or the other as on its page, and its title goes to the page itself.
+// stays while the pointer is on the button or on the peek itself. A click in the
+// peek keeps it open, to type in, until it is closed. A mouse's click on the button
+// goes to the page, as one anywhere on the row does; a tap or the keyboard, which
+// can't rest on it, opens the peek kept. It holds the chat or the terminal alone, one
+// or the other as on its page, and its title goes to the page itself.
 import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Effect, Queue, Stream } from "effect"
@@ -17,17 +19,26 @@ import { Tide } from "../spindrift/Tide.ts"
 /** How long the pointer rests on the button before the peek shows. */
 export const peekAfter = "400 millis"
 
+/** How long a peek is on screen before the finished turn it shows counts as seen. */
+export const peekSeenAfter = "3 seconds"
+
 /** What the peek's box is marked, for the keys to land in it (FocusLanding). */
 export const peekLanding = (target: string): string => `peek:${target}`
 
-/** A row's peek button, in the place and at the size of a list's ⋯. */
-export const PeekButton = (h: Html.H<AppMessage>, title: string, target: string) =>
-  h.button
+/**
+ * A row's peek button, in the place and at the size of a list's ⋯. It is a link to
+ * the row's page, so that a click for a new tab or window works on it too.
+ */
+export const PeekButton = (h: Html.H<AppMessage>, title: string, target: string, href: string) =>
+  h.a
     .class(
       "row-peek inline-grid h-6 w-8 flex-none cursor-pointer place-items-center rounded-input text-muted",
       "hover:bg-hover hover:text-strong focus-visible:text-strong",
     )
-    .attr("type", "button")
+    .attr("href", href)
+    .attr("role", "button")
+    // The link's own drag would take the press from a pinned row's.
+    .attr("draggable", "false")
     .attr("aria-label", `Peek at ${title}`)
     .attr("aria-haspopup", "dialog")
     .attr("data-peek", target)
@@ -35,7 +46,20 @@ export const PeekButton = (h: Html.H<AppMessage>, title: string, target: string)
     .on("pointerenter", ({ pointerType }) =>
       pointerType === "touch" ? undefined : AppMessage.EnteredPeek({ target }),
     )
-    .on("click", AppMessage.KeptPeek({ target }))
+    .on(
+      "click",
+      ({ pointerType, alt, ctrl, meta, shift }) =>
+        alt || ctrl || meta || shift
+          ? undefined
+          : pointerType === "touch" || pointerType === ""
+            ? AppMessage.KeptPeek({ target })
+            : AppMessage.LeftForPeeked({ target }),
+      { preventDefault: true },
+    )
+    // Enter clicks a link; Space, which a button takes too, does not.
+    .on("keydown", ({ key }) => (key === " " ? AppMessage.KeptPeek({ target }) : undefined), {
+      preventDefault: true,
+    })
     .children(Icon(h, "eye"))
 
 /** How long the pointer has to get from the button to the peek, or back, before the peek goes. */

@@ -2526,8 +2526,11 @@ kept in throne's database.
 
 A sidebar row's button is its peek (`packages/ui/src/shell/Peek.ts`): a moment
 under the pointer shows the agent's, bot's or terminal's chat or terminal over
-the page, while the pointer is on the button or the peek; a click on either keeps
-it open to type in. A terminal in it is taken over at the peek's size, as on its
+the page, while the pointer is on the button or the peek; a click in the peek keeps
+it open to type in, and one on the button goes to the page, as on the rest of the
+row. A tap or the keyboard on the button opens the peek kept. A finished turn (the
+row's check) counts as seen once the peek has shown it for 3 seconds, or at once
+when kept; its row keeps its place in the priority order until the pointer has left. A terminal in it is taken over at the peek's size, as on its
 page, and has no keys until it is kept. The row's menu is its right click, or a long press on touch.
 
 The footer's tips say more of what its rings show. A quota's has the bar, with a

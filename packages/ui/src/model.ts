@@ -347,6 +347,12 @@ export const AppModel = Schema.Struct({
   tip: Schema.NullOr(Schema.String),
   /** The agent, bot or terminal shown over the page from its sidebar row. */
   peek: Schema.NullOr(Peek),
+  /**
+   * The turns seen since the pointer came to a peek button, by address. While there is a
+   * peek their rows keep their places (`orderSeen`): a list that moved then would put
+   * another row's button under the pointer, to be peeked at and seen in its turn.
+   */
+  peekSaw: Schema.Record(Schema.String, Schema.Number),
   /** The Inbox carousel, opened from the sidebar: one waiting thing at a time, at `focusCard`. */
   inbox: Schema.Boolean,
   /**
@@ -600,6 +606,14 @@ export const seenOf = (model: AppModel): Readonly<Record<string, number>> => ({
   ...model.seen,
   ...model.marking,
 })
+
+/** What has been seen as the priority order takes it: not yet what a peek still open has shown. */
+export const orderSeen = (model: AppModel): Readonly<Record<string, number>> =>
+  model.peek === null
+    ? model.seen
+    : Object.fromEntries(
+        Object.entries(model.seen).filter(([address, turn]) => model.peekSaw[address] !== turn),
+      )
 
 /** The terminals hidden while an action on them is held for its Undo. */
 export const heldTerminals = (model: AppModel): ReadonlySet<string> =>
