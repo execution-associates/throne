@@ -816,7 +816,7 @@ mod tests {
             site_of("http://localhost:5173").unwrap(),
             "http://localhost:5173"
         );
-        assert!(site_of("http://100.86.22.100:5173").is_err());
+        assert!(site_of("http://100.64.0.10:5173").is_err());
         assert!(site_of("http://throne.example.com").is_err());
     }
 

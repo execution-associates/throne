@@ -288,7 +288,7 @@ public class ThroneShellPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// A server's origin from what the person typed: `throne.example.com`,
-    /// `http://100.86.22.100:8390/agent/t1`. Plain http only for a loopback,
+    /// `http://100.64.0.10:8390/agent/t1`. Plain http only for a loopback,
     /// .local or tailnet address; anything else must be https.
     static func origin(of input: String) -> Result<URL, AddressError> {
         let input = input.trimmingCharacters(in: .whitespacesAndNewlines)

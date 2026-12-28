@@ -833,8 +833,8 @@ mod tests {
             "http://127.0.0.1:8390/"
         );
         assert_eq!(
-            origin_of("http://100.86.22.100:8390").unwrap().as_str(),
-            "http://100.86.22.100:8390/"
+            origin_of("http://100.64.0.10:8390").unwrap().as_str(),
+            "http://100.64.0.10:8390/"
         );
         assert_eq!(
             origin_of("http://titan.tail1234.ts.net").unwrap().as_str(),

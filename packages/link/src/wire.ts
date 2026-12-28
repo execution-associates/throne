@@ -47,12 +47,12 @@ export const relayBytesPerSecond = 2 * bytesPerSecond
 export const relayBurst = 4 * bytesPerSecond
 
 /**
- * And what it lets through for one customer: every machine, app and direction together. As much
+ * And what it lets through for one account: every machine, app and direction together. As much
  * again at once is what two seconds bring, less than the relay's object is quiet for before it may
  * sleep and forget what it counted.
  */
-export const customerBytesPerSecond = 4 * bytesPerSecond
-export const customerBurst = 2 * customerBytesPerSecond
+export const accountBytesPerSecond = 4 * bytesPerSecond
+export const accountBurst = 2 * accountBytesPerSecond
 
 /** Said by either end on a quiet socket and answered by the relay itself. */
 export const ping = "ping"
