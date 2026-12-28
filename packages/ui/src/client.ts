@@ -119,6 +119,9 @@ export const AgentDefaults = Schema.Struct({
   /** The extra CLI flags typed last, and whether Settings names new agents from their prompt. */
   extraArgs: Schema.optionalKey(Schema.String),
   autoTitle: Schema.optionalKey(Schema.Boolean),
+  /** Who may read a new agent's prompt for its settings (Settings › Agents › Naming). */
+  readWithDecision: Schema.optionalKey(Schema.Boolean),
+  readWithEndpoint: Schema.optionalKey(Schema.Boolean),
   /** Each project's own: what its worktrees start from, what its branches are prefixed with. */
   projects: Schema.Record(
     Schema.String,
@@ -194,6 +197,21 @@ export const loadOmpModels = (machine: string, refresh: boolean) => {
   }).toString()
   return read(ompModelsOf)("GET", query === "" ? "/api/omp-models" : `/api/omp-models?${query}`)
 }
+
+const subagentsOf = Schema.decodeUnknownSync(
+  Schema.Struct({
+    subagents: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        model: Schema.String,
+        provider: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  }),
+)
+/** The subagent types the throne mod offers Claude Code: the pool's models, and those named by hand. */
+export const loadSubagents = () =>
+  read((body) => subagentsOf(body).subagents)("GET", "/api/subagents")
 
 export const loadProjects = () => read((body) => projectsOf(body).projects)("GET", "/api/projects")
 
@@ -316,6 +334,28 @@ export const interruptTerminal = (address: string) =>
 
 // ---------------------------------------------------------------- changes
 
+/** What a prompt says of how to start its agent (read_prompt): repositories by the names given. */
+export const PromptSays = Schema.Struct({
+  home: Schema.NullOr(Schema.String),
+  effort: Schema.NullOr(Schema.Literals(["low", "medium", "high", "xhigh", "max"])),
+  plan: Schema.Boolean,
+  archive: Schema.Boolean,
+  inPlace: Schema.Boolean,
+})
+export type PromptSays = typeof PromptSays.Type
+export const readPrompt = (body: {
+  readonly prompt: string
+  readonly repositories: ReadonlyArray<string>
+  readonly helpers: ReadonlyArray<string>
+  /** Only when chosen in the form: else Settings say. */
+  readonly readers?: { readonly decision?: boolean; readonly endpoint?: boolean }
+}) =>
+  read(Schema.decodeUnknownSync(Schema.Struct({ says: Schema.NullOr(PromptSays) })))(
+    "POST",
+    "/api/agents/read-prompt",
+    body,
+  )
+
 export const startAgent = (body: {
   readonly cwd: string
   readonly prompt: string
@@ -329,6 +369,12 @@ export const startAgent = (body: {
   /** Fast-forward the local branch it starts from to its upstream first. */
   readonly updateBase?: boolean
   readonly scratch?: boolean
+  /** Several repositories, a worktree of its own in each: it works in a scratch folder that links to them. */
+  readonly repos?: ReadonlyArray<{
+    readonly project: string
+    readonly base?: string
+    readonly updateBase?: boolean
+  }>
   /** What it runs: claude (absent) or omp, with omp's model and thinking level. */
   readonly harness?: "claude" | "omp" | "claude-sdk"
   readonly model?: string
@@ -434,19 +480,20 @@ export const nameTerminal = (terminal: string): Promise<Done> =>
 export const closeTerminal = async (terminal: string): Promise<Done<Closed>> => {
   const answer = await done("POST", "/api/terminals/close", { terminal, folder: "delete" })
   if (!answer.ok) return answer
-  const checkout = (answer.value as { readonly checkout?: { removed?: unknown; reason?: unknown } })
-    .checkout
-  return {
-    ok: true,
-    value: {
-      kept:
-        checkout && checkout.removed === false
-          ? typeof checkout.reason === "string" && checkout.reason !== ""
-            ? checkout.reason
-            : "it could not be removed"
-          : null,
-    },
+  type Gone = { readonly path?: unknown; readonly removed?: unknown; readonly reason?: unknown }
+  const { checkout, worktrees = [] } = answer.value as {
+    readonly checkout?: Gone
+    readonly worktrees?: ReadonlyArray<Gone>
   }
+  const why = ({ reason }: Gone) =>
+    typeof reason === "string" && reason !== "" ? reason : "it could not be removed"
+  const kept = [
+    ...(checkout?.removed === false ? [why(checkout)] : []),
+    ...worktrees
+      .filter((one) => one.removed === false)
+      .map((one) => `${String(one.path)}: ${why(one)}`),
+  ]
+  return { ok: true, value: { kept: kept.length === 0 ? null : kept.join("; ") } }
 }
 
 /** Archives an agent; one that is working has its turn interrupted first. */

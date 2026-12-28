@@ -5,6 +5,7 @@ import { action, ActionError, type ThroneAction } from "../actions.ts"
 import { admin } from "../gateway/http.ts"
 import type { Decisions } from "./decide.ts"
 import { DecisionError, providers, type Questions } from "./model.ts"
+import { promptInstruction, promptQuestions, promptSays, writtenSays } from "./prompt.ts"
 
 const optional = S.optionalKey
 const QuestionInput = S.Union([
@@ -77,12 +78,21 @@ export interface DecisionDeps {
   readonly moved: (names: ReadonlyArray<string | null>) => Promise<unknown>
   /** Seconds until the caller may ask again; 0 when it may. */
   readonly wait: () => number
+  /** A text as it may leave throne: without its secrets. Null when none of it may. */
+  readonly outside: (text: string) => Promise<string | null>
+  /** Which of the two may read a prompt (Settings › Agents › Naming). */
+  readonly readers: () => Promise<{ readonly decision: boolean; readonly endpoint: boolean }>
+  /** The model that names agents, asked when no decision model answers; null when none is set. */
+  readonly write: (instruction: string) => Promise<string | null>
 }
 
 export function decisionActions({
   decisions,
   moved,
   wait,
+  outside,
+  readers: readersNow,
+  write,
 }: DecisionDeps): ReadonlyArray<ThroneAction> {
   const said = async <T>(run: () => Promise<T>): Promise<T> => {
     try {
@@ -112,6 +122,55 @@ export function decisionActions({
             throw new ActionError(`too many at once: ask again in ${seconds} seconds`, 429)
           return decisions.decide({ state, questions: questions as Questions, model })
         }),
+    }),
+    action({
+      name: "read_prompt",
+      description:
+        "What a new agent's prompt says about how to start it, read by the default decision model, else by the model that names agents: which of the repositories it names most of the work is in (home), the thinking effort it asks for, and whether it asks for a plan first, to archive itself when done, or to work in the repository's own checkout. null or false where it does not say, or is not sure. Settings say which of the two may (update_naming). says is null when neither is set up or answers.",
+      method: "POST",
+      path: "agents/read-prompt",
+      input: S.Struct({
+        prompt: S.String,
+        repositories: optional(
+          S.Array(S.String).annotate({ description: "The names of those the prompt mentions." }),
+        ),
+        helpers: optional(
+          S.Array(S.String).annotate({
+            description: "The other models the prompt names, which the agent hands work to.",
+          }),
+        ),
+        readers: optional(
+          S.Struct({ decision: optional(S.Boolean), endpoint: optional(S.Boolean) }).annotate({
+            description: "Who may read it this once; one not given is as Settings say.",
+          }),
+        ),
+      }),
+      run: async ({ prompt, repositories = [], helpers = [], readers: chosen }) => {
+        const none = { says: null }
+        if (prompt.trim() === "" || repositories.length > 8 || wait() > 0) return none
+        // The form goes on without an answer, so nothing here may fail it or keep it waiting.
+        const soon = <T>(ms: number, run: () => Promise<T>): Promise<T | null> =>
+          Promise.race([run(), Bun.sleep(ms).then(() => null)]).catch(() => null)
+        const settled = await soon(1000, readersNow)
+        const readers = settled && { ...settled, ...chosen }
+        if (readers === null || (!readers.decision && !readers.endpoint)) return none
+        const text = await soon(1000, () => outside(prompt.slice(0, 8000)))
+        if (text === null) return none
+        const decided = readers.decision
+          ? await soon(1500, () =>
+              decisions.decide({
+                state: { prompt: text, repositories, helpers },
+                questions: promptQuestions(repositories),
+              }),
+            )
+          : null
+        if (decided !== null) return { says: promptSays(decided.answers, repositories) }
+        if (!readers.endpoint) return none
+        const written = await soon(6000, () =>
+          write(promptInstruction(text, repositories, helpers)),
+        )
+        return { says: written === null ? null : writtenSays(written, repositories) }
+      },
     }),
     action({
       name: "get_decision_models",

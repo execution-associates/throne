@@ -11,6 +11,7 @@
 // a sandbox takes its time, and the agent can be back by then. An
 // installed service is someone's decision and stays. A sandbox is stopped, never
 // deleted, so a resumed agent brings it up as it was.
+import { worktreesOf } from "./worktrees.ts"
 import { readFile, readlink, realpath } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import type { Terminal } from "@throne/protocol"
@@ -171,12 +172,23 @@ export class DevServers {
     const made = agent.labels["throne.checkout"] || agent.labels["throne.scratch"]
     const at = made || agent.cwd
     if (!at) return async () => {}
-    const folder = await resolved(at)
-    const started = await this.startedBy(agent.address, folder)
-    return () => {
-      const did = this.stop(agent, folder, Boolean(made), started)
+    // An agent of several repositories works in each of its worktrees too.
+    const places = await Promise.all(
+      [
+        { path: at, own: Boolean(made) },
+        ...worktreesOf(agent.labels).map(({ path }) => ({ path, own: true })),
+      ].map(async ({ path, own }) => {
+        const folder = await resolved(path)
+        return { folder, own, started: await this.startedBy(agent.address, folder) }
+      }),
+    )
+    return async () => {
+      // One after another: they can share a port or a route.
+      const did = (async () => {
+        for (const { folder, own, started } of places) await this.stop(agent, folder, own, started)
+      })()
       const over = did.catch(() => {}).finally(() => this.pending.delete(over))
-      this.pending.set(over, folder)
+      this.pending.set(over, places[0]!.folder)
       return did
     }
   }

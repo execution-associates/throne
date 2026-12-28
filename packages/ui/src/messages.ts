@@ -14,6 +14,7 @@ import {
 import { Schema } from "effect"
 import { AgentDefaultsChange } from "./client.ts"
 import { Ask } from "./domain/chat.ts"
+import { Mention } from "./domain/mentions.ts"
 import { PaneKept } from "./domain/pane.ts"
 import { ClaudeEfforts, OmpCatalog, TapMeta } from "./domain/session.ts"
 import { ThemeDef } from "./domain/themes.ts"
@@ -359,7 +360,6 @@ export const AppMessage = UiSchema.TaggedEnum({
     kind: Schema.Literals(["git", "scratch", "terminal", "last"]),
     path: Schema.String,
   },
-  ChoseCreatorKind: { kind: Kind },
   /** What the dialog changed, Create or not: saved as throne's defaults at once. */
   ChangedCreatorPicks: { change: AgentDefaultsChange },
   ClosedCreator: {},
@@ -372,12 +372,22 @@ export const AppMessage = UiSchema.TaggedEnum({
     branch: Schema.NullOr(Schema.String),
     base: Schema.String,
     worktree: Schema.Boolean,
+    repos: Schema.Array(
+      Schema.Struct({ project: Schema.String, base: Schema.String, updateBase: Schema.Boolean }),
+    ),
     machine: Schema.String,
     profile: Schema.String,
     command: Schema.String,
     prefix: Schema.String,
     pickedProfile: Schema.String,
     harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
+    /** What the form itself chose, when the prompt settled another harness. */
+    kept: Schema.NullOr(
+      Schema.Struct({
+        harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
+        extraArgs: Schema.String,
+      }),
+    ),
     model: Schema.String,
     effort: Schema.String,
     preset: Schema.String,
@@ -511,7 +521,20 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedChild: { id: Schema.String, address: Schema.String },
   FocusedPane: { address: Schema.String },
   PressedExpand: {},
-  UpdatedDraft: { key: Schema.String, value: Schema.String },
+  UpdatedDraft: {
+    key: Schema.String,
+    value: Schema.String,
+    /** Where the edit left the caret, in a composer that takes @ mentions. */
+    caret: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  },
+  MovedCaret: { key: Schema.String, caret: Schema.NullOr(Schema.Number) },
+  LoadedMentionModels: { source: Schema.String, models: Schema.Array(Mention) },
+  /** The @ list: its highlight moved to a row, a row picked, the list put away. */
+  HighlightedMention: { index: Schema.Number },
+  PickedMention: { id: Schema.String, mention: Mention },
+  ClosedMentions: {},
+  /** Backspace right after a mention: it goes whole. */
+  ErasedMention: { id: Schema.String, start: Schema.Number, end: Schema.Number },
   /** A file pasted or dropped into a draft: starting to go, landed, or refused. */
   PastedAnswerFile: { key: Schema.String, event: AnswerFileEvent },
   /** A changed file's row in Changes: its diff unfolds beneath it, or folds again. */

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises"
 import { expect } from "bun:test"
 import { mcpHeaders, modernParams, type Parked } from "@throne/protocol"
 import type { AgentAskView } from "../src/agent-asks.ts"
@@ -16,6 +16,8 @@ import {
 export async function run(s: System) {
   await installCli(s.home, "agent")
   await installThrone(s.home)
+  // Before throne first lists the repositories: it keeps that list a while.
+  await makeRepositories(s)
   const { page, base } = s
   const shown = (text: string) =>
     page.waitForFunction((needle) => document.body.innerText.includes(needle), {}, text)
@@ -57,16 +59,15 @@ export async function run(s: System) {
 
   await page.goto(`${base}/agents`)
   await press('button[aria-label="New agent"]')
-  // The dialog focuses the prompt as its defaults arrive. A separate focus
-  // and Enter can send Enter to the prompt instead of selecting Scratch.
+  // A prompt that names no repository starts a Scratch agent, in a new folder.
   const create = 'form[aria-label="New agent"] button[type="submit"]:not([disabled])'
   await page.waitForSelector(create, { visible: true })
-  await page.click('xpath///button[contains(@class,"creator-kind") and contains(.,"Scratch")]')
-  await page.waitForSelector(
-    'xpath///button[contains(@class,"creator-kind-on") and contains(.,"Scratch")]',
-  )
   await page.type('textarea[aria-label="Prompt (optional)"]', "Survey the harbor")
-  await page.click(create)
+  await page.waitForSelector(create)
+  // Ctrl+Enter creates from the prompt, which has keys of its own for "@".
+  await page.keyboard.down("Control")
+  await page.keyboard.press("Enter")
+  await page.keyboard.up("Control")
   await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
   await shown("Echo Survey the harbor")
   const address = new URL(page.url()).pathname.split("/")[2]!
@@ -140,6 +141,39 @@ export async function run(s: System) {
   assert.equal(await page.$(".chat-rollup"), null)
   await pet(null)
   await page.waitForFunction(() => !document.body.innerText.includes("Pebble is watching"))
+
+  // "@" offers what a message can name, filtered as it is typed. The box shows names;
+  // the session gets Claude Code's own agent mention for a model and a link for the rest.
+  await s.tool("set_subagent", { name: "tide-reader", model: "harbor/tide-1" })
+  const field = "textarea[data-chat-draft]"
+  const { core } = await s.api<{ core: string }>("fleet")
+  const drafted = () => page.$eval(field, (node) => (node as HTMLTextAreaElement).value)
+  await page.type(field, "Have @tide")
+  await page.waitForSelector('.mention-item[aria-selected="true"]::-p-text(tide-reader)')
+  await page.keyboard.press("Enter")
+  await page.waitForFunction(() => !document.querySelector(".mention-list"))
+  assert.equal(await drafted(), "Have @tide-reader ")
+  // The chip lies on the field's own words: both wrap and measure alike.
+  await page.waitForSelector(".compose-chips .mention::-p-text(tide-reader)")
+  // One Backspace at its end takes the whole mention; put away, the list leaves Enter alone.
+  await page.keyboard.press("Backspace")
+  await page.keyboard.press("Backspace")
+  await page.waitForFunction(
+    (at) => document.querySelector<HTMLTextAreaElement>(at)!.value === "Have ",
+    {},
+    field,
+  )
+  await page.keyboard.type("@tide")
+  await page.waitForSelector(".mention-item")
+  await page.keyboard.press("Tab")
+  await page.keyboard.type(`review it on @${core}`)
+  await page.click(`xpath///button[@role="option" and contains(.,"This machine")]`)
+  assert.equal(await drafted(), `Have @tide-reader review it on @${core} `)
+  await press(".compose-send:not([disabled])")
+  await page.waitForSelector(".chat-user .mention::-p-text(tide-reader)")
+  await page.waitForSelector(`.chat-user .mention::-p-text(${core})`)
+  await shown(`Echo Have @agent-throne:tide-reader review it on ${core}`)
+  await s.tool("delete_subagent", { name: "tide-reader" })
 
   // The link a tool gives is at the public host name, and its path is this agent's page.
   const publicName = (value: string) =>
@@ -872,4 +906,148 @@ export async function run(s: System) {
   )
   await page.keyboard.type("X")
   await promptRow("first Xrow")
+
+  await repositories(s)
+}
+
+/** Two repositories of one name, beside the app. */
+async function makeRepositories(s: System) {
+  const git = async (cwd: string, ...argv: Array<string>) => {
+    const child = Bun.spawn(
+      ["git", "-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid", ...argv],
+      { cwd, stdout: "ignore", stderr: "inherit" },
+    )
+    assert.equal(await child.exited, 0)
+  }
+  for (const name of ["lib", "old/lib"]) {
+    const at = `${s.home}/projects/${name}`
+    await mkdir(at, { recursive: true })
+    await git(at, "init", "-q")
+    await git(at, "commit", "-q", "--allow-empty", "-m", "start")
+  }
+}
+
+/** New agent, by the repositories its prompt names: where it works, and what comes with it. */
+async function repositories(s: System) {
+  const { page, base } = s
+  const prompt = 'textarea[aria-label="Prompt (optional)"]'
+  // By xpath: puppeteer reads a slash in ::-p-text() as no text at all, which any row has.
+  const library =
+    'xpath///button[contains(@class,"mention-item") and .//span[normalize-space()="old/lib"]]'
+  const written = () => page.$eval(prompt, (node) => (node as HTMLTextAreaElement).value)
+  await page.goto(`${base}/agents`)
+  await page.waitForSelector('button[aria-label="New agent"]', { visible: true })
+  await page.click('button[aria-label="New agent"]')
+  await page.waitForSelector(prompt, { visible: true })
+  await page.type(prompt, "Port the retry from @lib")
+  await page.waitForSelector(library)
+  // A row cut short tells all of it on hover.
+  await page.hover(library)
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll<HTMLElement>(".tip-popup")].some(
+      (tip) => tip.checkVisibility() && tip.innerText.endsWith("/projects/old/lib"),
+    ),
+  )
+  // Escape puts the list away and leaves the form; the bare name is then asked about.
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => !document.querySelector(".creator .mention-list"))
+  await page.waitForSelector(
+    'xpath///*[contains(@class,"creator-loose") and contains(.,"2 repositories")]',
+  )
+  await page.click('xpath///div[contains(@class,"creator-loose")]//button[contains(.,"/old/lib")]')
+  await page.waitForSelector(
+    'xpath///*[contains(@class,"compose-chips")]//*[contains(concat(" ",@class," ")," mention ") and contains(.,"old/lib")]',
+  )
+  await page.keyboard.type("into @ap")
+  await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(app)')
+  await page.keyboard.press("Enter")
+  assert.equal(await written(), "Port the retry from @old/lib into @app ")
+  // The chips lie on the field's own words: the same box, wrapped the same.
+  const boxes = await page.evaluate(() =>
+    [".creator-words textarea", ".creator-words .compose-chips"].map((one) => {
+      const node = document.querySelector<HTMLElement>(one)!
+      const style = getComputedStyle(node)
+      const { x, y, width } = node.getBoundingClientRect()
+      return [x, y, width, style.font, style.paddingLeft, style.paddingTop, style.borderLeftWidth]
+    }),
+  )
+  assert.deepEqual(boxes[1], boxes[0])
+  // Two repositories: it works in a new folder that links to its own worktree of each.
+  // No decision model or naming endpoint is set up here, and Create needs neither.
+  await page.waitForFunction(() =>
+    document
+      .querySelector<HTMLElement>(".creator-summary")
+      ?.innerText.includes("a new folder, with a worktree each of old/lib and app"),
+  )
+  await page.click('form[aria-label="New agent"] button[type="submit"]:not([disabled])')
+  await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
+  const address = new URL(page.url()).pathname.split("/")[2]!
+  const made = async (repo: string) =>
+    (await readdir(`${s.home}/checkouts/${repo}`).catch(() => [])) as Array<string>
+  const [name] = await made("lib")
+  assert.ok(name)
+  assert.deepEqual([await made("app"), await made("lib")], [[name], [name]])
+  const folder = `${s.home}/scratch/${name}`
+  assert.deepEqual((await readdir(folder)).toSorted(), ["app", "lib"])
+  assert.equal(await readlink(`${folder}/lib`), `${s.home}/checkouts/lib/${name}`)
+  await page.waitForFunction(
+    (text) => document.body.innerText.includes(text),
+    {},
+    `./lib: ${s.home}/checkouts/lib/${name}, a worktree of ${s.home}/projects/old/lib`,
+  )
+  // Both go with the agent, holding nothing.
+  await s.tool("delete_agent", { agent: address })
+  assert.deepEqual([await made("app"), await made("lib"), await readdir(folder)], [[], [], []])
+  // In one of them instead: its own worktree is the folder it works in, the other's is beside it.
+  const home = await s.tool<{ address: string; checkout: string; worktrees: Array<string> }>(
+    "create_agent",
+    {
+      project: `${s.home}/projects/app`,
+      repos: [{ project: `${s.home}/projects/old/lib` }],
+      prompt: "Port the retry",
+    },
+  )
+  assert.equal(home.checkout, `${s.home}/checkouts/app/${(await made("app"))[0]}`)
+  assert.deepEqual(home.worktrees, [`${s.home}/checkouts/lib/${(await made("app"))[0]}`])
+  assert.ok(!(await readdir(home.checkout)).includes("lib"))
+  // Deleted for good, its own folder goes whatever it holds; work in the other stays, and is said.
+  await writeFile(`${home.worktrees[0]}/unsaved.txt`, "work")
+  const closed = await s.api<{ worktrees: Array<{ path: string; removed: boolean }> }>(
+    "terminals/close",
+    { terminal: home.address, folder: "delete" },
+  )
+  assert.deepEqual(
+    closed.worktrees.map(({ path, removed }) => ({ path, removed })),
+    [{ path: home.worktrees[0], removed: false }],
+  )
+  assert.equal(await readFile(`${home.worktrees[0]}/unsaved.txt`, "utf8"), "work")
+  assert.deepEqual(await made("app"), [])
+  // Two of one name: a worktree each, though their folders would be the same.
+  const alike = await s.tool<{ address: string; worktrees: Array<string> }>("create_agent", {
+    repos: [{ project: `${s.home}/projects/lib` }, { project: `${s.home}/projects/old/lib` }],
+    prompt: "Compare the two",
+  })
+  assert.equal(new Set(alike.worktrees).size, 2)
+  await s.tool("delete_agent", { agent: alike.address })
+  assert.equal((await made("lib")).length, 1)
+  // One that cannot be made takes back those made before it.
+  await assert.rejects(
+    s.tool("create_agent", {
+      repos: [
+        { project: `${s.home}/projects/app` },
+        { project: `${s.home}/projects/lib`, base: "no-such-branch" },
+      ],
+      prompt: "Fail",
+    }),
+  )
+  // Nor does one that never got as far as its terminal leave any.
+  await assert.rejects(
+    s.tool("create_agent", {
+      repos: [{ project: `${s.home}/projects/app` }, { project: `${s.home}/projects/lib` }],
+      harness: "omp",
+      preset: "no-such-preset",
+      prompt: "Fail",
+    }),
+  )
+  assert.deepEqual([await made("app"), (await made("lib")).length], [[], 1])
 }

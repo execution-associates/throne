@@ -306,7 +306,14 @@ const settle = async (until: () => boolean) => {
 test("GET and PUT /api/naming keep the settings in the database, and never a key itself", async () => {
   const { http, tool } = await world(await namer())
   expect((await http("GET", "naming")).json).toEqual(defaultNaming)
-  const saved = { llm: fake(), fallback: "none", agents: false, terminals: true }
+  const saved = {
+    llm: fake(),
+    fallback: "none",
+    agents: false,
+    terminals: true,
+    readWithDecision: false,
+    readWithEndpoint: true,
+  }
   const stored = { ...saved, llm: kept() }
   expect(await http("PUT", "naming", saved)).toEqual({ status: 200, json: stored })
   expect((await http("GET", "naming")).json).toEqual(stored)

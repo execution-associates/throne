@@ -5,6 +5,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { API_TOOLS } from "../../../mod/hooks/api-tools.ts"
 import { DOC_TOOLS } from "../../../mod/hooks/docs.ts"
+import { MENTION_NOTE } from "../../../mod/hooks/mentions.ts"
 import asks from "./omp-asks.js" with { type: "text" }
 import extension from "./omp-extension.js" with { type: "text" }
 import type { LiveRead } from "./tap.ts"
@@ -20,7 +21,7 @@ export async function prepareOmpExtension(home = process.env.HOME ?? homedir()):
   const temp = `${path}.${crypto.randomUUID()}`
   await writeFile(
     temp,
-    `const DOC_TOOLS = ${JSON.stringify(DOC_TOOLS)}\nconst API_TOOLS = ${JSON.stringify(API_TOOLS)}\n${asks}\n${extension}`,
+    `const DOC_TOOLS = ${JSON.stringify(DOC_TOOLS)}\nconst API_TOOLS = ${JSON.stringify(API_TOOLS)}\nconst MENTION_NOTE = ${JSON.stringify(MENTION_NOTE)}\n${asks}\n${extension}`,
     {
       mode: 0o600,
     },

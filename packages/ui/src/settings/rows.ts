@@ -71,6 +71,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Endpoint",
     "API key",
     "Naming model",
+    "Read prompts",
   ]),
   row("agents", "profiles", "Profiles", ["Auth token", "Main model", "More variables"]),
   row("agents", "subagents", "Subagents", ["Effort"]),

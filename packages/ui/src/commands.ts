@@ -17,6 +17,7 @@ import { request } from "./api.ts"
 import * as client from "./client.ts"
 import { drawGrain } from "./domain/character.ts"
 import { openOptionLink } from "./domain/chat.ts"
+import { loadMentionModels } from "./domain/mentionModels.ts"
 import { PaneKept } from "./domain/pane.ts"
 import { ClaudeEfforts, TapMeta } from "./domain/session.ts"
 import { fileTheme, ThemeDef } from "./domain/themes.ts"
@@ -124,6 +125,16 @@ export const LoadMachines = Command.make("app/LoadMachines", {}, () =>
     const read = await client.loadMachines()
     return read.ok ? AppMessage.LoadedMachines({ machines: read.value }) : Component.noop
   }),
+)
+
+/** The models a chat's @ offers. */
+export const LoadMentionModels = Command.make(
+  "app/LoadMentionModels",
+  { args: { source: Schema.String } },
+  ({ source }) =>
+    Effect.promise(async () =>
+      AppMessage.LoadedMentionModels({ source, models: [...(await loadMentionModels(source))] }),
+    ),
 )
 
 export const LoadChanges = Command.make(
@@ -643,6 +654,9 @@ export const StartAgent = Command.make(
       /** Fast-forward the local branch it starts from to its upstream first. */
       updateBase: Schema.Boolean,
       scratch: Schema.Boolean,
+      repos: Schema.Array(
+        Schema.Struct({ project: Schema.String, base: Schema.String, updateBase: Schema.Boolean }),
+      ),
       /** What it runs, and its model and thinking effort (empty: the harness's own). */
       harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
       model: Schema.String,
@@ -674,6 +688,7 @@ export const StartAgent = Command.make(
     named,
     extraArgs,
     attachments,
+    repos,
     ...args
   }) =>
     Effect.promise(async () => {
@@ -694,6 +709,15 @@ export const StartAgent = Command.make(
         ...(archiveWhenFinished ? { archiveWhenFinished } : {}),
         ...(autoTitle === null ? {} : { autoTitle }),
         ...(extraArgs === "" ? {} : { extraArgs }),
+        ...(repos.length === 0
+          ? {}
+          : {
+              repos: repos.map(({ project, base, updateBase }) => ({
+                project,
+                ...(base === "" ? {} : { base }),
+                ...(updateBase ? { updateBase } : {}),
+              })),
+            }),
         ...(attachments.length === 0 ? {} : { attachments }),
       })
       return read.ok

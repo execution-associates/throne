@@ -1475,6 +1475,69 @@ select.caret {
   max-height: 40vh;
 }
 
+/* What the composer offers as "/" or "@" is typed: never taller than the room over it. */
+.slash-list,
+.mention-list {
+  max-height: min(20rem, 45vh);
+}
+
+/* Short of room, what stands beside a name gives way before the name does. */
+.mention-detail {
+  flex-shrink: 1000;
+}
+
+/* A mention is a chip. It takes no room of its own (its edge is a shadow), and its
+   icon stands over an @ that keeps its width, so the chips drawn under the field
+   lie exactly where the field's own words are. */
+.mention {
+  border-radius: 3px;
+  background-color: color-mix(in srgb, var(--fg) 11%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 11%, transparent);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.mention-at {
+  position: relative;
+  color: transparent;
+}
+.mention-at > .glyph {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0.82em;
+  height: 0.82em;
+  color: var(--fg);
+  translate: -60% -50%;
+}
+/* The draft drawn again under the field, once it holds a chip: same box, same wrapping. */
+.compose-chips {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding-block: 0.25rem;
+  padding-inline: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+.compose-field-chips {
+  position: relative;
+  color: transparent;
+  caret-color: var(--white);
+  scrollbar-width: none;
+}
+
+/* The new-agent form's prompt: its chips stand in the field's own box, which then lets them through. */
+.creator-words > .compose-chips {
+  border: 1px solid transparent;
+  border-radius: var(--radius-input);
+  padding-inline: 0.5rem;
+  background-color: var(--well);
+}
+.creator-words > .compose-field-chips {
+  background-color: transparent;
+}
+
 /* The composer: its box alone, in the chat's column, a gap off the footer. */
 .chat-column.chat-compose {
   padding-top: 8px;
@@ -1762,9 +1825,10 @@ select.caret {
 /* On a phone or tablet every field's text is 16px. iOS zooms the whole page in
    to a focused field with smaller text and stays zoomed after: the chat and
    the new-agent sheet then run off the right edge, and nothing pans them back.
-   Unlayered and over one class, so no text-* utility or chat size undoes it. */
+   Unlayered and over one class, so no text-* utility or chat size undoes it.
+   The chips drawn under a field take its size, or they stand off its words. */
 @media (pointer: coarse) {
-  html :is(input, textarea, select, [contenteditable]) {
+  html :is(input, textarea, select, [contenteditable], .compose-chips) {
     font-size: 16px;
   }
 }
@@ -1826,7 +1890,7 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
     flex-wrap: wrap;
     row-gap: 8px;
   }
-  .compose-tall > .compose-field {
+  .compose-tall > .compose-words {
     order: -1;
     flex-basis: 100%;
     padding-inline: 0.5rem;
@@ -1836,11 +1900,11 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
   }
 }
 /* Nothing written, nothing attached: no button to send it. */
-.compose-field:placeholder-shown ~ .compose-send:disabled {
+.compose-words:has(> .compose-field:placeholder-shown) ~ .compose-send:disabled {
   display: none;
 }
 /* With no Send beside it, the hint ends as far from the box's edge as attach's plus begins. */
-.compose-field:placeholder-shown:has(~ .compose-send:disabled) {
+.compose-words:has(> .compose-field:placeholder-shown):has(~ .compose-send:disabled) {
   margin-inline-end: 0.5rem;
 }
 /* A hint too long for the row ends in an ellipsis. */

@@ -322,6 +322,35 @@ granted to each caller.
     `throne:<provider>-<model>`, including later additions.
     `set_subagent_provider` switches a provider off (or back on). Entries in
     `models.json` win by name or model.
+  - "@" in a Chat (`packages/ui/src/domain/mentions.ts`): the draft holds
+    names, and what is sent holds tokens. A model is the harness's own mention
+    (`@agent-throne:<type>` in Claude Code, `^<provider>/<model>` in omp, read
+    from `list_omp_models`). An agent, bot, machine or Claude model is a
+    `[name](throne://<kind>/<id>)` link, which `mod/hooks/mentions.ts`
+    explains to the session, through the mod's `prompt.submit` and the omp
+    extension's `before_agent_start`.
+  - The new-agent form (`packages/ui/src/now/Creator.ts`) takes the same "@",
+    and repositories with it. The prompt decides where the agent works and what
+    runs it (`placed`). One repository named makes a Git agent, none a Scratch
+    one in a new empty folder. Several go to `create_agent` as `repos`
+    (`packages/server/src/worktrees.ts`): a scratch folder that links to a
+    worktree of each, on a branch of the agent's name. The label
+    `throne.worktrees` holds them, so they are removed and restored with it.
+    The form shows the prompt and one line saying what Create will do; every
+    setting is under Advanced. As typing pauses, `read_prompt`
+    (`packages/server/src/decisions/prompt.ts`) asks the default decision model
+    what the prompt says of them: the thinking effort, a plan first, archiving
+    when done, no worktree, and of several repositories the one most of the
+    work is in, which it then works in with a worktree of the rest beside it.
+    With no decision model, or no answer from it, the endpoint that names agents
+    is asked. Settings › Agents › Naming switches each on or off
+    (`readWithDecision`, `readWithEndpoint`), and Advanced does for one launch. Neither is needed: a setting nobody reads stays as it is, and a
+    Create pressed before the answer waits three seconds at most
+    (`StopHolding`). What is set by hand is never changed (`heard`).
+    A model named settles the harness, since each harness's models are its own,
+    and the list then holds only that harness's. One the prompt opens with runs
+    the agent; the others are helpers. A repository's name typed and not picked
+    holds Create until the person says which, or none, it is.
   - `omp-live.ts`: for local Oh My Pi agents, throne supplies an extension
     with `--extension`, without changing the person's extensions. The agent
     serves its session path and the current reply over a private Unix socket.

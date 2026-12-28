@@ -160,6 +160,9 @@ export const NamingSettings = Schema.Struct({
   agents: Schema.Boolean,
   /** Whether terminals are named from their command and folder. */
   terminals: Schema.Boolean,
+  /** Who reads a new agent's prompt for its settings: the default decision model, then this endpoint. */
+  readWithDecision: Schema.Boolean,
+  readWithEndpoint: Schema.Boolean,
 })
 export type NamingSettings = typeof NamingSettings.Type
 
@@ -179,12 +182,16 @@ const NamingWire = Schema.Struct({
   fallback: Schema.String,
   agents: Schema.Boolean,
   terminals: Schema.Boolean,
+  readWithDecision: Schema.optionalKey(Schema.Boolean),
+  readWithEndpoint: Schema.optionalKey(Schema.Boolean),
 })
 
 const fromWire = (body: unknown): NamingSettings => {
   const { llm, ...rest } = Schema.decodeUnknownSync(NamingWire)(body)
   return {
     ...rest,
+    readWithDecision: rest.readWithDecision ?? true,
+    readWithEndpoint: rest.readWithEndpoint ?? true,
     baseUrl: llm?.baseUrl ?? "",
     model: llm?.model ?? "",
     // Shown as typed: the variable's name alone.

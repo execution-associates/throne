@@ -7,6 +7,7 @@ import { AppRoute, JobTab } from "./routes.ts"
 import { MenuAt } from "./shell/Menu.ts"
 import { DraftFile } from "./now/answerFiles.ts"
 import { Pane } from "./domain/pane.ts"
+import { DraftMentions, Mention, MentionQuery } from "./domain/mentions.ts"
 import { AgentDefaultsChange } from "./client.ts"
 import { OmpCatalog } from "./domain/session.ts"
 import { NeedsMe, PlanSnapshot } from "@throne/protocol"
@@ -218,6 +219,12 @@ export const AppModel = Schema.Struct({
   pinRev: Schema.Number,
   /** Unsent text, by field: `answer:<id>:<q>`, `ask:<id>`. */
   drafts: Schema.Record(Schema.String, Schema.String),
+  /** What the @ mentions in a chat's draft stand for, by the draft's key. */
+  draftMentions: Schema.Record(Schema.String, DraftMentions),
+  /** The @ word being typed in a chat, or null. */
+  mention: Schema.NullOr(MentionQuery),
+  /** The models @ offers, by where they are listed (modelSource); absent until first asked for. */
+  mentionModels: Schema.Record(Schema.String, Schema.Array(Mention)),
   /** Only one handoff per agent. A conflict keeps both drafts until the person reconciles them. */
   draftTransfers: Schema.Record(Schema.String, Schema.Literals(["pending", "conflict"])),
   /** Files pasted into a draft, by the same key: what its "[Image 1]" stands for. */
@@ -235,7 +242,12 @@ export const AppModel = Schema.Struct({
   /** Visible until the terminal or the queue acknowledges this send. */
   chatSending: Schema.Record(
     Schema.String,
-    Schema.Struct({ text: Schema.String, files: Schema.Array(ChatFile) }),
+    Schema.Struct({
+      text: Schema.String,
+      files: Schema.Array(ChatFile),
+      /** What its names stood for, for the words to come back with. */
+      mentions: DraftMentions,
+    }),
   ),
   /** Agents whose view was just switched here and is still on its way to throne: a poll leaves them be. */
   agentViewSaving: Schema.Record(Schema.String, Schema.Boolean),
@@ -277,6 +289,8 @@ export const AppModel = Schema.Struct({
     kind: Schema.Literals(["git", "scratch", "terminal"]),
     preset: Schema.String,
     n: Schema.Number,
+    /** Counts ⌘⇧O and ⌘⇧P pressed while it is open. */
+    asked: Schema.Number,
     opened: Schema.Number,
     /** What the server said when it refused, shown in the dialog. */
     problem: Schema.NullOr(Schema.String),
@@ -453,6 +467,9 @@ export const AppModel = Schema.Struct({
 export type AppModel = typeof AppModel.Type
 
 export const draftOf = (model: AppModel, key: string): string => model.drafts[key] ?? ""
+/** What the mentions in a draft stand for. */
+export const mentionsOf = (model: AppModel, key: string): DraftMentions =>
+  model.draftMentions[key] ?? {}
 
 /** The files pasted into a draft. */
 export const draftFilesOf = (model: AppModel, key: string): ReadonlyArray<DraftFile> =>

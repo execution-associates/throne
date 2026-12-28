@@ -65,6 +65,7 @@ import {
 import { API_TOOLS, apiRequest } from "./api-tools"
 import { DOC_TOOLS, docRequest } from "./docs"
 import { draftBridge } from "./draft"
+import { mentionContext } from "./mentions"
 import { routeModel, subagents, type Threads, throughConnector } from "./subagents"
 import { INBOX_MARK, NAMES } from "./former-name.ts"
 
@@ -480,6 +481,8 @@ async function onWordsPane($: EngineInterface, e: any) {
 
 /** An ask settled elsewhere reaches the session as a typed line: the band follows it. */
 async function onPromptSubmit($: EngineInterface, e: any, next: any) {
+  const named = mentionContext(e.text).filter((note) => !e.context?.includes(note))
+  if (named.length > 0) e = { ...e, context: [...(e.context ?? []), ...named] }
   if (local && typeof e.text === "string" && INBOX_MARK.test(e.text)) {
     void reloadAsks($)
     // An answer to a block's ask names the call it allows, so the agent knows
@@ -1046,7 +1049,14 @@ async function takeQueued($: EngineInterface): Promise<void> {
     const took = await askCall($, "POST", "/api/chat-queue/mine/take", {})
     const text = took.status === 200 ? took.json?.text : null
     if (typeof text !== "string" || text.trim() === "") return
-    await $.prompt.submit({ text, asUser: true, wait: false })
+    // Given here too: onPromptSubmit adds the note only where it is missing.
+    const context = mentionContext(text)
+    await $.prompt.submit({
+      text,
+      asUser: true,
+      wait: false,
+      ...(context.length > 0 ? { context } : {}),
+    })
   } catch {
     // Throne keeps an untaken queue and types it in once the agent is idle.
   }

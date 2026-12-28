@@ -254,6 +254,7 @@ const icons = {
     ),
   ],
   tools: [wrench],
+  machine: [box(2.8, 3.6, 14.4, 9.8, 2.6), line("M10 13.6v3M6.8 16.6h6.4")],
   calendar: [box(3.2, 4.2, 13.6, 12.4, 2.8), line("M3.4 8.2h13.2M7 2.8v2.6M13 2.8v2.6")],
   ai: [
     line(
