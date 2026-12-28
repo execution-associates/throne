@@ -665,10 +665,13 @@ export const TerminalPane = Html.component({
           ),
         ),
         // Until its screen arrives there is nothing to show: say so, never a blank box.
-        model.stream === "joining" &&
-          h.div
-            .class("xterm-loading pointer-events-none absolute inset-0 grid place-items-center")
-            .children(Loading(h, "Loading the terminal…", { center: true })),
+        h.div
+          .class(
+            "xterm-loading loading-fades pointer-events-none absolute inset-0 grid place-items-center",
+          )
+          .attr("data-done", model.stream === "joining" ? undefined : "")
+          .attr("aria-hidden", model.stream === "joining" ? undefined : "true")
+          .children(Loading(h, "Loading the terminal…", { center: true })),
         model.stream === "reconnecting" &&
           h.div
             .class(

@@ -10,3 +10,11 @@ export const Peek = Schema.Struct({
   stage: Schema.Literals(["waiting", "shown", "kept", "closed"]),
 })
 export type Peek = typeof Peek.Type
+
+/** Whether a peek is on screen. */
+export const peekOpen = (peek: Peek | null): peek is Peek =>
+  peek !== null && (peek.stage === "shown" || peek.stage === "kept")
+
+/** The target of a page's own peek, by the page's key (an agent's id, `bot:<name>`). */
+export const peekTarget = (page: string): string =>
+  page.startsWith("bot:") ? page : `agent:${page}`

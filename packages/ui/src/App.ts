@@ -365,14 +365,8 @@ import { dayLabel, dayOf, zoneOf } from "./plan/days.ts"
 import { sectionLabel, settingsRows, settingsSections } from "./settings/rows.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
-import {
-  leftPeek,
-  peekAfter,
-  peekLanding,
-  peekOpen,
-  PeekView,
-  type PeekViewOptions,
-} from "./shell/Peek.ts"
+import { peekOpen } from "./domain/peek.ts"
+import { leftPeek, peekAfter, peekLanding, PeekView, type PeekViewOptions } from "./shell/Peek.ts"
 import { ExitedView } from "./agent/Exited.ts"
 import { ParkedView, parkedAddress, parkedByAgentId, parkedTerminal } from "./agent/Parked.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
@@ -5027,7 +5021,7 @@ export const App = Html.component({
         )
           return model
         const page = pageOf(host)
-        const { next, kept } = showTab(model, page, terminalTab(message.address))
+        const { next, kept } = showTab({ ...model, peek: null }, page, terminalTab(message.address))
         const run = $.set(next).run(savePane(page, kept))
         return model.narrow
           ? run

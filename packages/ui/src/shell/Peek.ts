@@ -1,5 +1,5 @@
 // A peek: an agent, a bot or a terminal over the page, from the button that a
-// sidebar row shows under the pointer. A second on the button shows it, and it
+// sidebar row shows under the pointer. A moment on the button shows it, and it
 // goes as the pointer leaves the button. A click on the button keeps it open,
 // to scroll and type in, until it is closed. It holds the chat or the terminal
 // alone, one or the other as on its page, and its title goes to the page itself.
@@ -15,14 +15,10 @@ import { Segmented } from "../ui/Segmented.ts"
 import { Tide } from "../spindrift/Tide.ts"
 
 /** How long the pointer rests on the button before the peek shows. */
-export const peekAfter = "1 second"
+export const peekAfter = "400 millis"
 
 /** What the peek's box is marked, for the keys to land in it (FocusLanding). */
 export const peekLanding = (target: string): string => `peek:${target}`
-
-/** Whether a peek is on screen. */
-export const peekOpen = (peek: Peek | null): peek is Peek =>
-  peek !== null && (peek.stage === "shown" || peek.stage === "kept")
 
 /** A row's peek button, in the place and at the size of a list's ⋯. */
 export const PeekButton = (h: Html.H<AppMessage>, title: string, target: string) =>
@@ -115,13 +111,10 @@ export const PeekView = (
           )
           .children(
             Tide(h),
-            dialog
-              .title(h.h2.class("flex min-w-0 flex-1"))
-              .children(
-                (shown.press === undefined ? link : link.on("click", shown.press)).children(
-                  shown.title,
-                ),
-              ),
+            dialog.title(h.h2.class("flex min-w-0 flex-1")).children(
+              // Its page may be the one under it: going there closes it either way.
+              link.on("click", shown.press ?? AppMessage.ClosedPeek()).children(shown.title),
+            ),
             views !== undefined &&
               Segmented(h, {
                 label: "Show",

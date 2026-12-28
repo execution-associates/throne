@@ -1026,6 +1026,30 @@ select.caret {
   animation: loading-reveal 0s linear 150ms both;
 }
 
+/* One that fades in, and out again over what it waited for once data-done is set:
+   it stays in the page, not drawn, so it needs nobody to take it away. */
+.loading-fades {
+  transition:
+    opacity 250ms ease,
+    display 250ms allow-discrete;
+  transition-delay: 150ms;
+  @starting-style {
+    opacity: 0;
+  }
+}
+.loading-fades[data-done] {
+  display: none;
+  opacity: 0;
+  pointer-events: none;
+  transition-delay: 0s;
+}
+/* A chat's, leaving: off the flow, where the newest turn now is. */
+.chat-stream > .loading-fades[data-done] {
+  position: absolute;
+  inset-inline: 1.25rem;
+  bottom: 1rem;
+}
+
 /* A job's graph (jobs/flow.ts) loads, measures and fits itself before it shows:
    until then its room holds three pulsing steps. */
 .job-shape {

@@ -32,7 +32,7 @@ import {
 import { dropOf } from "../domain/pinOrder.ts"
 import { ago, elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel, themeAgentOf } from "../model.ts"
+import { type AppModel } from "../model.ts"
 import {
   agentRoute,
   agentsRoute,
@@ -97,8 +97,7 @@ const More = (h: Html.H<AppMessage>, title: string, target: string) =>
 
 /**
  * A row's action. In the rail it is the peek, as a right click (a long press on
- * touch) has the menu; a row whose chat or terminal is already on screen has
- * none. A page's list keeps the ⋯.
+ * touch) has the menu. A page's list keeps the ⋯.
  */
 const rowActions = (
   h: Html.H<AppMessage>,
@@ -106,14 +105,8 @@ const rowActions = (
     readonly title: string
     readonly target: string
     readonly inset: Inset
-    readonly onScreen: boolean
   },
-) =>
-  o.inset === "page"
-    ? [More(h, o.title, o.target)]
-    : o.onScreen
-      ? []
-      : [PeekButton(h, o.title, o.target)]
+) => (o.inset === "page" ? [More(h, o.title, o.target)] : [PeekButton(h, o.title, o.target)])
 
 /** The menu a right click on a row opens. */
 const contextOf = (target: string) => (x: number, y: number) =>
@@ -187,7 +180,6 @@ export const AgentRow = (
       title,
       target,
       inset,
-      onScreen: here || themeAgentOf(model)?.address === terminal.address,
     }),
     gutter:
       kids.length > 0
@@ -281,8 +273,6 @@ const NestedRow = (
       title: childTitle,
       target: childTarget,
       inset,
-      // A split is a tab of the page of the agent it hangs from.
-      onScreen: place.kind === "agent" && place.id === (agentChild ? idOf(child) : host),
     }),
     gutter: true,
     child: depth > 1 ? "deep" : true,
@@ -628,7 +618,6 @@ const BotRow = (
       title: bot.name,
       target,
       inset,
-      onScreen: place.kind === "bot" && here && (place.tab === "chat" || place.tab === "terminal"),
     }),
     gutter: pin ? { fold: pin.grip } : true,
     here,

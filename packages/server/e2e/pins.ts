@@ -170,7 +170,7 @@ export async function run(s: System) {
 }
 
 /**
- * A sidebar row's peek: shown after a second on its button and gone as the pointer leaves;
+ * A sidebar row's peek: shown after a moment on its button and gone as the pointer leaves;
  * kept by a click, answered in, and its title goes to the agent's page.
  */
 async function peek(s: System, address: string) {
@@ -189,7 +189,6 @@ async function peek(s: System, address: string) {
     )
   const gone = () => page.waitForFunction(() => document.querySelector(".peek") === null)
   await rest()
-  await Bun.sleep(500)
   assert.equal(await page.$(".peek"), null, "nothing shows at once")
   await remembered()
   assert.equal(await page.$('.peek [aria-label="Tabs"]'), null, "no side area")
@@ -236,7 +235,11 @@ async function peek(s: System, address: string) {
   await page.waitForFunction(() =>
     document.querySelector<HTMLElement>(".peek .xterm-rows")?.innerText.includes("reef"),
   )
-  await page.waitForFunction(() => document.querySelector(".peek .xterm-loading") === null)
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".peek .loading-fades")].every(
+      (one) => getComputedStyle(one).display === "none",
+    ),
+  )
   const drawn = await page.$eval(".peek .xterm-screen", (node) => ({
     scale: node.getBoundingClientRect().width / (node as HTMLElement).offsetWidth,
     font: getComputedStyle(node.querySelector(".xterm-rows")!).fontSize,
@@ -248,6 +251,36 @@ async function peek(s: System, address: string) {
   // Escape is the terminal's there; a press outside closes it.
   await page.mouse.click(20, 450)
   await gone()
+
+  // Over its own page too, whose terminal then has its size again; and from a sub-row there.
+  const size = async () => {
+    const { terminals } = await s.api<{
+      terminals: Array<{ address: string; cols: number; rows: number }>
+    }>("fleet")
+    const { cols, rows } = terminals.find((one) => one.address === address)!
+    return `${cols}x${rows}`
+  }
+  await page.goto(`${s.base}/agent/${address}`)
+  await page.waitForFunction(() =>
+    document.querySelector<HTMLElement>(".main .xterm-rows")?.innerText.includes("reef"),
+  )
+  row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
+  const own = await size()
+  await row!.hover()
+  await page.click(button)
+  await s.until(async () => (await size()) !== own, "its terminal at the peek's size")
+  await page.click(".peek-title")
+  await gone()
+  await s.until(async () => (await size()) === own, "its page's terminal at its own size again")
+  await page.hover('[aria-label="Pinned"] a[title="Reef samples"]')
+  await page.hover('button[aria-label="Peek at Reef samples"]')
+  await page.waitForFunction(
+    () => document.querySelector(".peek-title")?.textContent === "Reef samples",
+  )
+  await page.mouse.move(700, 400)
+  await gone()
+  await page.goto(at)
+  row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
 
   // A click needs no wait.
   await row!.hover()

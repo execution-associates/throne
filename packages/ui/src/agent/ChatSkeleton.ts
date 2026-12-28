@@ -22,16 +22,25 @@ const turn = <M>(h: Html.H<M>, key: string, lines: ReadonlyArray<string>) =>
       h.div.class("flex flex-col gap-2 px-1").children(lines.map((width) => bar(h, width))),
     )
 
-/** The skeleton turns, then the status: "Starting eba…", "Loading eba's session…". */
-export const ChatSkeleton = <M>(h: Html.H<M>, status: string) => [
+/**
+ * The skeleton turns, then the status: "Starting eba…", "Loading eba's session…".
+ * `done` fades them out over the chat that has come (app.css .loading-fades).
+ */
+export const ChatSkeleton = <M>(h: Html.H<M>, status: string, done = false) =>
   h.div
     .key("skeleton")
-    .class("loading-reveal flex flex-col gap-2")
-    .children(turn(h, "a", ["w-full", "w-11/12", "w-3/5"]), turn(h, "b", ["w-full", "w-4/5"])),
-  h.p
-    .key("skeleton-status")
-    .class("chat-loading-status flex items-center gap-2 py-2 text-13 text-muted")
-    .attr("role", "status")
-    .attr("aria-live", "polite")
-    .children(Spinner(h), status),
-]
+    .class("chat-skeleton loading-fades flex flex-col gap-2")
+    .attr("data-done", done ? "" : undefined)
+    .attr("aria-hidden", done ? "true" : undefined)
+    .children(
+      h.div
+        .key("turns")
+        .class("flex flex-col gap-2")
+        .children(turn(h, "a", ["w-full", "w-11/12", "w-3/5"]), turn(h, "b", ["w-full", "w-4/5"])),
+      h.p
+        .key("skeleton-status")
+        .class("chat-loading-status flex items-center gap-2 py-2 text-13 text-muted")
+        .attr("role", "status")
+        .attr("aria-live", "polite")
+        .children(Spinner(h), status),
+    )
