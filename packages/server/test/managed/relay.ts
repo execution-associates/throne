@@ -37,6 +37,8 @@ export class TestRelay {
         const url = new URL(request.url)
         const page = await serve?.(request, url)
         if (page) return page
+        // Its people's passkeys are its own.
+        if (url.pathname === "/.well-known/throne") return new Response("", { status: 404 })
         const bearer = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? ""
         if (url.pathname === "/api/link/machine/leave") {
           this.left.push(bearer)

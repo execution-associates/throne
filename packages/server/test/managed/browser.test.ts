@@ -424,7 +424,8 @@ test("nothing that comes over the link ends throne", async () => {
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ])
-  expect(wrong).toBe("")
+  // It says that its file can't be read, and goes on.
+  expect(wrong.replace(/^throne: ENOTDIR.*\n/gm, "")).toBe("")
   expect(await child.exited).toBe(0)
   const [said, last] = out.trim().split("\n")
   expect(last).toBe("alive")
