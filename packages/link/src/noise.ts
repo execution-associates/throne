@@ -83,7 +83,7 @@ export interface Secure {
   /** Different for every handshake: what the six words are made from. */
   readonly binding: Bytes
   readonly remote: Bytes
-  seal(plain: Uint8Array): Uint8Array
+  seal(plain: Uint8Array): Bytes
   /** Throws for a message that was changed, left out, repeated or put in another order. */
   open(sealed: Uint8Array): Uint8Array
 }
@@ -91,7 +91,7 @@ export interface Secure {
 const secure = (state: TransportState, handshake: Handshake): Secure => ({
   binding: new Uint8Array(handshake.handshakeHash),
   remote: new Uint8Array(handshake.remoteStaticPublicKey!),
-  seal: (plain) => state.send.encrypt(plain),
+  seal: (plain) => new Uint8Array(state.send.encrypt(plain)),
   open: (sealed) => state.recv.decrypt(sealed),
 })
 
@@ -104,9 +104,9 @@ export class Initiator {
   constructor(pattern: Pattern, options: HandshakeOptions) {
     this.handshake = new Handshake(algorithms, pattern, "initiator", options)
   }
-  hello(): Uint8Array {
+  hello(): Bytes {
     if (this.step++ !== 0) throw new Error("a handshake is used once")
-    return this.handshake.writeMessage(none).packet
+    return new Uint8Array(this.handshake.writeMessage(none).packet)
   }
   /** What the machine said in its reply, which `finish` may refuse by not being called. */
   read(reply: Uint8Array): { message: Uint8Array; remote: Bytes } {
@@ -114,11 +114,11 @@ export class Initiator {
     const { message } = this.handshake.readMessage(reply)
     return { message, remote: new Uint8Array(this.handshake.remoteStaticPublicKey!) }
   }
-  finish(message: Uint8Array): { secure: Secure; last: Uint8Array } {
+  finish(message: Uint8Array): { secure: Secure; last: Bytes } {
     if (this.step++ !== 2) throw new Error("a handshake is used once")
     const { packet, finished } = this.handshake.writeMessage(message)
     if (!finished) throw new Error("the handshake is not over")
-    return { secure: secure(finished, this.handshake), last: packet }
+    return { secure: secure(finished, this.handshake), last: new Uint8Array(packet) }
   }
 }
 
@@ -129,10 +129,10 @@ export class Responder {
   constructor(pattern: Pattern, options: HandshakeOptions) {
     this.handshake = new Handshake(algorithms, pattern, "responder", options)
   }
-  reply(hello: Uint8Array, message: Uint8Array): Uint8Array {
+  reply(hello: Uint8Array, message: Uint8Array): Bytes {
     if (this.step++ !== 0) throw new Error("a handshake is used once")
     this.handshake.readMessage(hello)
-    return this.handshake.writeMessage(message).packet
+    return new Uint8Array(this.handshake.writeMessage(message).packet)
   }
   /** The app's key is `secure.remote`: proved here, and trusted only by whoever knows it. */
   finish(last: Uint8Array): { secure: Secure & { remote: Bytes }; message: Uint8Array } {

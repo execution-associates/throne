@@ -69,8 +69,12 @@ export async function pairWith(
   code: string,
   {
     name = "test app",
-    compare = () => true as boolean | Promise<boolean>,
+    compare = () => true,
     app = newKeyPair(),
+  }: {
+    name?: string
+    compare?: (words: ReadonlyArray<string>) => boolean | Promise<boolean>
+    app?: KeyPair
   } = {},
 ): Promise<PinnedMachine> {
   const { room, key } = codeParts(code)
@@ -93,9 +97,7 @@ export async function pairWith(
     const { secure, last } = handshake.finish(toJson({ name }))
     socket.send(last)
     const words = sixWords({ machineKey: remote, appKey: app.public, binding: secure.binding })
-    const same = await (compare as (words: ReadonlyArray<string>) => boolean | Promise<boolean>)(
-      words,
-    )
+    const same = await compare(words)
     socket.send(secure.seal(toJson({ t: same ? "same" : "differ" })))
     if (!same) throw new Error("differ")
     const told = async () => {
@@ -154,7 +156,7 @@ export class TestApp {
     const ready = Promise.withResolvers<void>()
     const over = Promise.withResolvers<number>()
     const one: { app?: TestApp } = {}
-    const mux = new Mux((plain) => socket.send(secure.seal(plain) as Uint8Array<ArrayBuffer>), {
+    const mux = new Mux((plain) => socket.send(secure.seal(plain)), {
       control: (message) => {
         one.app!.said.push(message)
         if (message.t === "opened") ready.resolve()

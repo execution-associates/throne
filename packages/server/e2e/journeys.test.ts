@@ -9,6 +9,7 @@ import { run as bot } from "./bot.ts"
 import { run as library } from "./library.ts"
 import { run as pins } from "./pins.ts"
 import { run as jobs } from "./jobs.ts"
+import { run as link } from "./link.ts"
 import { run as log } from "./log.ts"
 import { run as mcpEvents } from "./mcp-events.ts"
 import { run as plan } from "./plan.ts"
@@ -85,6 +86,11 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
   test(
     "throne's page inside Claude answers an ask, chats, types in a terminal and edits a Doc over the connector",
     () => journey("claude-view", claudeView),
+    120_000,
+  )
+  test(
+    "an app let in at the shell works over a relay that reads nothing, until the shell takes it away",
+    () => journey("link", link),
     120_000,
   )
   test(
