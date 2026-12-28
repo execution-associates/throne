@@ -24,6 +24,8 @@ export class TestRelay {
   down = false
   /** Tokens the machines showed. */
   readonly tokens: string[] = []
+  /** And what each said of itself beside it (mark.ts). */
+  readonly marks: Array<string | null> = []
   readonly left: string[] = []
 
   /** `serve` answers what else a site has at its address, its pages and accounts. */
@@ -47,7 +49,11 @@ export class TestRelay {
           : machine
             ? bearer.split(".")[0]!
             : url.searchParams.get("machine")!
-        if (machine && !pairing) this.tokens.push(bearer)
+        if (machine && !pairing) {
+          this.tokens.push(bearer)
+          if (url.pathname.endsWith("/machine"))
+            this.marks.push(request.headers.get("x-throne-machine"))
+        }
         if (machine && !pairing && this.down) return new Response("down", { status: 503 })
         if (!machine && !this.machines.has(room)) return new Response("offline", { status: 503 })
         // A page can show its token only as a protocol, and is answered with the other one.

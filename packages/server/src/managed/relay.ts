@@ -12,6 +12,7 @@ import {
   pong,
   readFrame,
 } from "@throne/link"
+import { markFor } from "./mark.ts"
 
 export interface RelayHandlers {
   readonly open: (channel: number) => void
@@ -25,8 +26,12 @@ const socketAddress = (site: string, path: string) =>
   `${site.replace(/^http/, "ws")}/api/link/${path}`
 
 /** A socket to the relay, with a bearer token where one is needed. Bun sends headers; a browser cannot. */
-export const dial = (site: string, path: string, token?: string): WebSocket => {
-  const options = token === undefined ? {} : { headers: { authorization: `Bearer ${token}` } }
+export const dial = (site: string, path: string, token?: string, mark?: string): WebSocket => {
+  const headers = {
+    ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+    ...(mark === undefined ? {} : { "x-throne-machine": mark }),
+  }
+  const options = { headers }
   const socket = new WebSocket(socketAddress(site, path), options as unknown as string[])
   socket.binaryType = "arraybuffer"
   return socket
@@ -41,6 +46,7 @@ export class RelayLink {
   private heard = 0
   private pausing = 0
   private lose: (() => void) | undefined
+  private readonly mark: string | undefined
   connected = false
 
   constructor(
@@ -49,11 +55,13 @@ export class RelayLink {
     private readonly token: string | undefined,
     private readonly on: RelayHandlers,
   ) {
+    // A pairing is nobody's yet, and says nothing of the machine.
+    this.mark = token === undefined ? undefined : markFor(site)
     this.connect()
   }
 
   private connect() {
-    const socket = (this.socket = dial(this.site, this.path, this.token))
+    const socket = (this.socket = dial(this.site, this.path, this.token, this.mark))
     const opening = setTimeout(() => lost(), 15_000)
     const lost = () => {
       clearTimeout(opening)
