@@ -1,0 +1,138 @@
+// The page's end of a session, against a machine's end made of the same channel: what happens to
+// what was asked when the link goes, which the journeys cannot time.
+import { type Control, Mux } from "@throne/link/mux"
+import { afterEach, expect, test, vi } from "vitest"
+import { offline } from "./gate.ts"
+import { Link, type LinkState, Lost, type OpenSession } from "./wire.ts"
+
+afterEach(() => vi.useRealTimers())
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const until = async (check: () => boolean) => {
+  for (const end = Date.now() + 5000; !check();) {
+    if (Date.now() > end) throw new Error("timed out")
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+/** Machines that answer each request with its address, one session after another. */
+function machine({ answers = true } = {}) {
+  const asked: Control[] = []
+  const sessions: Array<{ mux: Mux; cut: () => void }> = []
+  const state = { answers, up: true }
+  const dial: OpenSession = async ({ plain, over }) => {
+    if (!state.up) throw new Error("offline")
+    const mux: Mux = new Mux((bytes) => queueMicrotask(() => plain(bytes)), {
+      control: (message) => {
+        asked.push(message)
+        const id = Number(message.id)
+        if (message.t === "open") {
+          mux.hear(id)
+          mux.control({ t: "began", id })
+        }
+        if (message.t !== "request" || !state.answers) return
+        mux.control({ t: "answer", id, status: 200, headers: [["content-type", "text/plain"]] })
+        mux.send(id, `${message.method} ${message.path}`)
+        mux.finish(id)
+      },
+      message: () => undefined,
+      over: () => undefined,
+      broken: (why) => {
+        throw new Error(why)
+      },
+    })
+    sessions.push({ mux, cut: over })
+    mux.control({ t: "opened", session: "s", until: 0, lasts: 0, version: "1", name: "home" })
+    return { send: (bytes) => mux.receive(bytes), close: () => undefined }
+  }
+  const states: LinkState[] = []
+  const link = new Link(dial, (now) => states.push(now))
+  return { asked, sessions, states, state, link }
+}
+const get = (path: string) => new Request(`http://localhost${path}`)
+const post = (path: string) =>
+  new Request(`http://localhost${path}`, { method: "POST", body: "{}" })
+const requests = (asked: Control[]) =>
+  asked.filter((one) => one.t === "request").map((one) => `${one.method} ${one.path}`)
+
+test("asks, and hears the answer; what is asked before the link is up waits for it", async () => {
+  const { link } = machine()
+  const early = link.request(get("/api/early"))
+  link.unlock()
+  expect(await (await early).text()).toBe("GET /api/early")
+  const answer = await link.request(post("/api/now"))
+  expect(answer.headers.get("content-type")).toBe("text/plain")
+  expect(await answer.text()).toBe("POST /api/now")
+})
+
+test("a change under way when the link goes is told as lost, never asked again; a read is", async () => {
+  const { link, sessions, asked, state } = machine()
+  link.unlock()
+  await until(() => link.state.at === "open")
+  state.answers = false
+  const change = link.request(post("/api/change"))
+  const read = link.request(get("/api/read"))
+  void change.catch(() => undefined)
+  await until(() => requests(asked).length === 2)
+  state.answers = true
+  sessions[0]!.cut()
+  await expect(change).rejects.toThrow(/Look before you do it again/)
+  expect(await (await read).text()).toBe("GET /api/read")
+  expect(requests(asked).sort()).toEqual(["GET /api/read", "GET /api/read", "POST /api/change"])
+})
+
+test("a change asked for while the link is down is refused, not kept for later", async () => {
+  const { link, sessions, asked, state } = machine()
+  link.unlock()
+  await until(() => link.state.at === "open")
+  state.up = false
+  sessions[0]!.cut()
+  await until(() => link.state.at === "lost")
+  await expect(link.request(post("/api/change"))).rejects.toBeInstanceOf(Lost)
+  state.up = true
+  await until(() => link.state.at === "open")
+  expect(requests(asked)).toEqual([])
+})
+
+test("streams close when the link goes, and are opened anew by whoever wants them", async () => {
+  const { link, sessions } = machine()
+  link.unlock()
+  await until(() => link.state.at === "open")
+  const heard: string[] = []
+  link.listen("/ws/term?t=t1", (event) => heard.push(`${event.type} ${event.code ?? ""}`.trim()))
+  await until(() => heard.length === 1)
+  sessions[0]!.cut()
+  expect(heard).toEqual(["open", "close 1006"])
+  const again: string[] = []
+  link.listen("/ws/term?t=t1", (event) => again.push(event.type))
+  await until(() => again.length === 1)
+  expect(again).toEqual(["open"])
+  expect(sessions).toHaveLength(2)
+})
+
+test("idle locks it until the person opens it; taken away is over", async () => {
+  const { link, sessions } = machine()
+  link.unlock()
+  await until(() => link.state.at === "open")
+  sessions[0]!.mux.control({ t: "ended", why: "idle" })
+  await settle()
+  sessions[0]!.cut()
+  expect(link.state.at).toBe("locked")
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(sessions).toHaveLength(1)
+  link.unlock()
+  await until(() => link.state.at === "open")
+  sessions[1]!.mux.control({ t: "ended", why: "revoked" })
+  await settle()
+  sessions[1]!.cut()
+  expect(link.state.at).toBe("revoked")
+})
+
+test("a machine is said to be offline since when, or never to have been online", () => {
+  const at = new Date()
+  at.setHours(14, 2, 0, 0)
+  const text = offline({ id: "m", online: false, since: at.getTime() }, "home")
+  expect(text).toMatch(/^home has been offline since .*2/)
+  expect(offline({ id: "m", online: false, since: null }, "home")).toMatch(/not been online yet/)
+  expect(offline(undefined, "home")).toMatch(/not in your account/)
+})
