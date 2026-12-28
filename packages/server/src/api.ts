@@ -198,6 +198,8 @@ export interface ApiDeps {
   readonly claudeHome?: string
   /** ~/.omp/agent on this machine. Given, omp's theme follows throne's too (omp-theme.ts). */
   readonly ompHome?: string
+  /** Where omp's models are held for a while; the machine's setup empties it when they change. */
+  readonly ompCatalogs?: OmpCatalogs
   readonly bots: Bots
   readonly parked: ParkedAgents
   readonly seen: Seen
@@ -234,6 +236,9 @@ export interface ApiDeps {
   /** Stops what an archived or deleted agent leaves serving. None in tests that need none. */
   readonly devServers?: Pick<DevServers, "of" | "settled">
 }
+
+/** Each machine's omp models as last read ("" is this machine). */
+export type OmpCatalogs = Map<string, { at: number; models: ReadonlyArray<OmpCatalogModel> }>
 
 const S = Schema
 const optional = Schema.optionalKey
@@ -643,7 +648,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   const agentDefaults = new AgentDefaultsStore(deps.store)
 
   /** Each machine's omp catalog as last read ("" is this machine): the read takes a second or more. */
-  const ompCatalogs = new Map<string, { at: number; models: ReadonlyArray<OmpCatalogModel> }>()
+  const ompCatalogs: OmpCatalogs = deps.ompCatalogs ?? new Map()
   const ompCatalogTtl = 5 * 60_000
 
   /** Runs a shell line on a machine (this one when null), its output as text; exit status kept. */
@@ -1937,6 +1942,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         const env: Record<string, string> = {
           THRONE_SESSION: "1",
           ...throneUrlFor(machine),
+          // omp's first start on a machine opens a setup of its own, which would hold the prompt.
+          ...(omp ? { OMP_SKIP_SETUP: "1" } : {}),
         }
         if (args.profile) {
           const profile = await profiles.get(args.profile)

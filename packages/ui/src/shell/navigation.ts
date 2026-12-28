@@ -27,6 +27,7 @@ const position = {
   run: 13,
   log: 14,
   settings: 15,
+  setup: 0,
 } satisfies Record<Place["kind"], number>
 
 /** Animate the existing viewport, without remounting its terminal or taking

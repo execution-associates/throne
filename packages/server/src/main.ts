@@ -58,7 +58,7 @@ import { BotToolTokens, botTools, serveBotTools } from "./bot-tools.ts"
 import { ReplyInbox } from "./replies.ts"
 import { duetActions } from "./duet.ts"
 import { voiceActions } from "./voice.ts"
-import { throneActions, trustFolder, trustMessage, type ApiDeps } from "./api.ts"
+import { throneActions, trustFolder, trustMessage, type ApiDeps, type OmpCatalogs } from "./api.ts"
 import { resolveTrusted } from "./trusted-folder.ts"
 import { dialogQuestions, terminalSession } from "./api-terminals.ts"
 import { permissionDialog } from "./dialogs.ts"
@@ -69,7 +69,7 @@ import { BotEnvironment, BotKeys, hostPlace, remotePlace } from "./fnox.ts"
 import { eventHookPath, jobHookPath, listenerEntry } from "./listener-entry.ts"
 import { actionRoutes, httpHandler, route, type Admitted, type Handler, type Role } from "./http.ts"
 import { KittyKeep } from "./kittykeep.ts"
-import { fromLoginShell, programEnv } from "./launch.ts"
+import { fromLoginShell, programEnv, quote } from "./launch.ts"
 import { importClaudeSession, injectOmp, ompBotNote, prepareOmpBotOverlay } from "./omp-bots.ts"
 import { botPlace } from "./bot-place.ts"
 import { BotPermissions } from "./bot-permissions.ts"
@@ -176,9 +176,12 @@ import { serveTranscriptImage } from "./transcript-image.ts"
 import { localFolder, remoteFolder } from "./folder.ts"
 import { readModels, writeAgents } from "./models.ts"
 import { migrateProfiles, ProfileError, profileEnv, Profiles } from "./profiles.ts"
-import { resolveRef } from "./secrets.ts"
+import { readKeptSecrets, resolveRef } from "./secrets.ts"
+import { setupActions } from "./api-setup.ts"
+import { MachineSetup } from "./setup/machine.ts"
+import { AgentDefaultsStore } from "./agent-defaults.ts"
 import { databaseUrl, stateDir } from "./store.ts"
-import { LlmService, sessionGateway } from "./llm-service.ts"
+import { defaultLlmPort, LlmService, sessionGateway } from "./llm-service.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files } from "./files.ts"
 import { DocStore } from "./docs.ts"
@@ -466,6 +469,7 @@ const secretLinks = new SecretLinks(
   new Sealer(join(stateDir(), "alert-secrets.key")),
 )
 agentSecrets.useLinks(secretLinks)
+readKeptSecrets((name) => agentSecrets.one(name, "throne's model gateway"))
 await agentSecrets
   .reseal()
   .then((count) => count > 0 && console.log(`secrets: sealed ${count} kept in the clear`))
@@ -1615,7 +1619,9 @@ const gateway = Context.get(
 // Layer acquisition yields to the event loop. Do not reconcile omp files
 // against the first fleet snapshot until the listener's port is available.
 const listening = Promise.withResolvers<void>()
+const ompCatalogs: OmpCatalogs = new Map()
 const deps: ApiDeps = {
+  ompCatalogs,
   channelWatch,
   watchFleet: (listener) => void listening.promise.then(() => fleet.watch(listener)),
   gateway,
@@ -1901,6 +1907,31 @@ if (runsLoops) {
     }
   }, 1000).unref()
 }
+// Setting this machine up from the app (setup/machine.ts).
+const machineSetup = new MachineSetup({
+  db: store,
+  secrets: agentSecrets,
+  defaults: new AgentDefaultsStore(store),
+  call,
+  runProgram,
+  used: async () =>
+    bots.names().length > 0 ||
+    fleet.snapshot().terminals.some((one) => one.labels["throne.kind"] === "agent") ||
+    (await parkedAgents.list()).length > 0,
+  // omp runs this in a shell each time it needs the key, so the key is in none of its files.
+  keyCommand: (secret) =>
+    [
+      `env THRONE_URL=http://127.0.0.1:${server.port}`,
+      ...(deps.sdkRunner ?? []).slice(0, -1).map(quote),
+      `secret get ${secret}`,
+    ].join(" "),
+  ownPorts: () => [server.port ?? 0, Number(process.env.THRONE_LLM_PORT ?? defaultLlmPort)],
+  createAgent: async (args) => {
+    if (!createAgentAction) throw new Error("agents cannot be started yet")
+    return runAction(createAgentAction, args)
+  },
+  forgetOmpModels: () => ompCatalogs.clear(),
+})
 const everyAction: ReadonlyArray<ThroneAction> = [
   ...logActions(eventLog),
   ...decisionActions({
@@ -1992,6 +2023,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
     async () => (await inboxNow()).map(inboxEntry),
   ),
   ...throneActions(deps),
+  ...setupActions(machineSetup),
   ...jobActions({
     store: jobStore,
     runner: jobRunner,
@@ -2870,3 +2902,9 @@ if (botsServer) {
 
 const accessAtStart = access.reconcile()
 if (accessAtStart.problem) console.log(`throne's Access listener: ${accessAtStart.problem}`)
+
+// omp's own file says where to ask for a provider's key: this port and this program.
+if (runsLoops)
+  void machineSetup
+    .tellOmp()
+    .catch((error: unknown) => console.log(`setup: omp's providers were not written: ${error}`))

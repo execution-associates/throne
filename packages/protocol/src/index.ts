@@ -561,13 +561,15 @@ export const ProviderModel = Schema.Struct({
   addedAt: Schema.optional(Schema.String),
   /** The provider's model list stopped offering it: kept so nothing naming it breaks silently. */
   gone: Schema.optional(Schema.Boolean),
+  /** Named by hand though the provider does not list it, and answered: a refresh never marks it gone. */
+  typed: Schema.optional(Schema.Boolean),
 })
 export type ProviderModel = typeof ProviderModel.Type
 
 /**
  * A model provider behind throne's model gateway (`/llm`). A session asks for
- * `<name>/<model id>`. `key` is a secret reference (`op://vault/item/field` or
- * `env:NAME`), never the key. The `codex` provider is detected, not saved.
+ * `<name>/<model id>`. `key` is a secret reference (`op://vault/item/field`,
+ * `env:NAME` or `secret:NAME`), never the key. The `codex` provider is detected, not saved.
  */
 export const Provider = Schema.Struct({
   name: Schema.String,

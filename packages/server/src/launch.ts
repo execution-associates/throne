@@ -4,7 +4,7 @@
 // status line command. So throne starts programs the way a person would, from
 // their interactive login shell, which then becomes the program.
 
-const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
+export const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
 
 /** What throne gives a session that belongs to its terminal, not to one conversation in it. */
 const claudeKept = new Set(["--plugin-dir", "--settings", "--mcp-config", "--append-system-prompt"])

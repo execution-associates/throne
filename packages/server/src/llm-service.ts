@@ -8,10 +8,14 @@
 // serves itself at /llm when it does not (a host without the unit, the unit
 // down): both read the same providers from the same database.
 import { createHash } from "node:crypto"
+import { join } from "node:path"
 import { refuse } from "./guard.ts"
+import { AgentSecrets } from "./agent-secrets.ts"
+import { Sealer } from "./alerts.ts"
 import { serveLlm } from "./llm/gateway.ts"
+import { readKeptSecrets } from "./secrets.ts"
 import { startSettings } from "./server-settings.ts"
-import { databaseUrl, openStore } from "./store.ts"
+import { databaseUrl, openStore, stateDir } from "./store.ts"
 
 /** Its loopback port: `THRONE_LLM_PORT`, else this. */
 export const defaultLlmPort = 8381
@@ -40,6 +44,15 @@ export async function runLlm(): Promise<void> {
   // database's, read again each minute: Settings changes them while throne runs.
   await startSettings(store, process.env, false)
   setInterval(() => void startSettings(store, process.env, false).catch(() => undefined), 60_000)
+  // A provider connected in the setup has its key among the secrets kept for agents.
+  const secrets = new AgentSecrets(
+    store,
+    undefined,
+    undefined,
+    undefined,
+    new Sealer(join(stateDir(), "alert-secrets.key")),
+  )
+  readKeptSecrets((name) => secrets.one(name, "throne's model gateway"))
   const health = llmHealth()
   const port = Number(process.env.THRONE_LLM_PORT ?? defaultLlmPort)
   Bun.serve({

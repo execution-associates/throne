@@ -564,6 +564,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** Dismiss on a down card (or x on it): that outage leaves the Inbox; the next one shows. */
   DismissedBotAlert: { name: Schema.String },
   ChangedBot: {},
+  /** This machine is not set up yet: a page opened on Now opens on that instead. */
+  NeedsSetup: {},
+  ChangedSetup: {},
+  CreatedFirstAgent: { address: Schema.String },
+  LeftSetup: {},
   /** Delete… on a bot's row menu, or Delete bot… in its Settings: the one dialog asks. */
   AskedDeleteBot: { name: Schema.String },
   /** A bot page's Fork: its session forked into a new agent nested under it. */
