@@ -13,7 +13,11 @@ export interface Frame {
   readonly payload: Uint8Array
 }
 
-export const packFrame = (channel: number, kind: number, payload?: Uint8Array): Uint8Array<ArrayBuffer> => {
+export const packFrame = (
+  channel: number,
+  kind: number,
+  payload?: Uint8Array,
+): Uint8Array<ArrayBuffer> => {
   const frame = new Uint8Array(5 + (payload?.byteLength ?? 0))
   new DataView(frame.buffer).setUint32(0, channel)
   frame[4] = kind

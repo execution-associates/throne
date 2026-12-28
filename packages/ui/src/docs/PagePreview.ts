@@ -16,7 +16,7 @@ import { Mount } from "effect/ui"
 import { Effect, Schema, Stream } from "effect"
 import { addressFrame } from "../agent/PageView.ts"
 import { pageDocument } from "../agent/page-bridge.ts"
-import { inClaude } from "../embed/marker.ts"
+import { carried } from "../linked/marker.ts"
 import { pictureOf } from "./PagePicture.ts"
 
 const own = (url: string): boolean => {
@@ -78,7 +78,7 @@ export const PagePreview = Mount.makeStream(
           }
           const load = () => {
             // Nothing is framed there: a page's still picture, and an address its plain card.
-            if (inClaude()) {
+            if (carried()) {
               if (address) return
               const note = document.createElement("p")
               note.className = "library-preview-note"

@@ -2,7 +2,8 @@
 // capability names which page may call which: the bundled connect page calls
 // servers, connect and forget; a throne server's page only desktop-info,
 // switch-server, notify, notify-permission and open-notification-settings
-// (lib.rs, `grant`).
+// (lib.rs, `grant`); and the bundled page for machines behind a site, in its own
+// window, the link's (capabilities/linked.json).
 fn main() {
     // tauri.conf.json takes the version from here, which tauri_build does not
     // watch: a cached build would keep the last release's version, and an app
@@ -18,6 +19,19 @@ fn main() {
             "notify",
             "notify_permission",
             "open_notification_settings",
+            "open_linked",
+            "link_state",
+            "link_sign_in",
+            "link_signed_in",
+            "link_sign_out",
+            "link_pair",
+            "link_pair_answer",
+            "link_pair_end",
+            "link_seen",
+            "link_forget",
+            "link_open",
+            "link_send",
+            "link_shut",
         ]),
     ))
     .expect("tauri build");

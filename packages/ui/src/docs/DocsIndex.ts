@@ -29,7 +29,7 @@ import {
   unarchiveDoc,
 } from "./client.ts"
 import { pageUrl } from "../agent/page-bridge.ts"
-import { inClaude } from "../embed/marker.ts"
+import { carried } from "../linked/marker.ts"
 
 const Tab = Schema.Literals(["all", "docs", "pages", "archived"])
 type Tab = typeof Tab.Type
@@ -715,8 +715,8 @@ export const DocsIndex = Html.component({
 
     /** Its owner's page, where its tab shows; with its owner gone, the page itself in a new tab. */
     const pageAnchor = (page: LibraryPage) =>
-      // Inside Claude a page is its still picture, whoever opened it.
-      inClaude()
+      // Inside Claude and over the link a page is its still picture, whoever opened it.
+      carried()
         ? h.a.attr("href", href(libraryPageRoute(page.page, page.id)))
         : page.live
           ? h.a

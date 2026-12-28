@@ -164,10 +164,15 @@ export const pair = (
         } catch {
           relay.close(channel, closed.refused)
           if (current?.channel !== channel) return
-          if (current.secure) return finish(new PairingError("The app said something it may not. Nothing was changed."))
+          if (current.secure)
+            return finish(
+              new PairingError("The app said something it may not. Nothing was changed."),
+            )
           current = undefined
           if (++tries >= triesLimit)
-            return finish(new PairingError("Too many tries with a wrong code. Run throne join again."))
+            return finish(
+              new PairingError("Too many tries with a wrong code. Run throne join again."),
+            )
           screen.wrong()
         }
       },

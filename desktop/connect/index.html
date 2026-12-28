@@ -96,6 +96,13 @@
         color: var(--ink);
         font-weight: 600;
       }
+      .text {
+        padding: 0;
+        background: none;
+        color: var(--accent);
+        font-size: 13px;
+        text-decoration: underline;
+      }
       .go:disabled {
         opacity: 0.6;
         cursor: default;
@@ -175,6 +182,10 @@
         <button class="go" type="submit">Open</button>
       </form>
       <p class="error" id="error" role="alert"></p>
+      <p>
+        Or open a machine that joined a site with <code>throne join</code>:
+        <button class="text" id="linked" type="button">Machines…</button>
+      </p>
       <section id="recent" hidden>
         <div class="recent-label">Recent</div>
         <ul id="servers"></ul>
@@ -224,6 +235,10 @@
         )
         document.getElementById("recent").hidden = saved.recent.length === 0
       }
+
+      document
+        .getElementById("linked")
+        .addEventListener("click", () => invoke("open_linked").catch(() => {}))
 
       form.addEventListener("submit", (event) => {
         event.preventDefault()

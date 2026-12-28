@@ -28,6 +28,7 @@ import type { Html } from "effect/ui/html"
 import { Effect, Schema, Stream, Queue } from "effect"
 import { PageStill, pictureOf } from "../docs/PagePicture.ts"
 import { inClaude } from "../embed/marker.ts"
+import { carried, linked } from "../linked/marker.ts"
 import { whole } from "../embed/whole.ts"
 import type { PanePage } from "../domain/pane.ts"
 import { Icon } from "../icons.ts"
@@ -36,7 +37,7 @@ export { pageUrl } from "./page-bridge.ts"
 import { AppMessage } from "../messages.ts"
 
 const POLL_MS = 1000
-/** Over Claude's connector each look is a call of its own. */
+/** Over Claude's connector, or the link, each look is a call of its own. */
 const CLAUDE_POLL_MS = 5000
 
 const sandbox =
@@ -70,7 +71,7 @@ const PageFrame = Mount.makeStream(
         frame.setAttribute("sandbox", sandbox)
         frame.setAttribute("referrerpolicy", "no-referrer")
         // Written in place below: the panel's watch over frames lets it be (embed/media.ts).
-        if (inClaude()) frame.dataset.elsewhere = ""
+        if (carried()) frame.dataset.elsewhere = ""
         const missing = document.createElement("p")
         missing.className = "page-missing p-4 text-13 text-muted"
         missing.hidden = true
@@ -79,11 +80,12 @@ const PageFrame = Mount.makeStream(
           activeSecret = ""
         let attach: (secret: string) => void
         let still: HTMLElement | undefined
-        /** Inside Claude: the page itself, or its picture where it would have to load more. */
+        /** Inside Claude or over the link: the page itself, or its picture where it would have to load more. */
         const place = async (src: string, at: string, mount: () => void) => {
           const answer = await fetch(src)
           if (!answer.ok) throw new Error("the page was not served")
-          const page = await whole(await answer.text(), src)
+          // The app's own page runs no script but its own, so not a frame's either.
+          const page = linked() ? undefined : await whole(await answer.text(), src)
           if (shown !== src || !frame.isConnected) return
           still?.remove()
           still = undefined
@@ -95,7 +97,9 @@ const PageFrame = Mount.makeStream(
             frame.srcdoc = page
             return
           }
-          const why = "This page needs files or libraries that Claude's panel cannot load."
+          const why = linked()
+            ? "This page runs on the machine's own throne only."
+            : "This page needs files or libraries that Claude's panel cannot load."
           missing.textContent = `${why} This is its picture.`
           const picture = document.createElement("img")
           picture.className = "h-auto w-full"
@@ -141,7 +145,7 @@ const PageFrame = Mount.makeStream(
               if (src === shown && activeSecret === secret) return
               activeSecret = secret
               shown = src
-              if (inClaude())
+              if (carried())
                 void place(src, url, () => mount(secret)).catch(() => {
                   if (shown === src) shown = null
                 })
@@ -153,7 +157,7 @@ const PageFrame = Mount.makeStream(
             .catch(() => undefined)
         }
         yield* Effect.acquireRelease(
-          Effect.sync(() => setInterval(check, inClaude() ? CLAUDE_POLL_MS : POLL_MS)),
+          Effect.sync(() => setInterval(check, carried() ? CLAUDE_POLL_MS : POLL_MS)),
           (timer) => Effect.sync(() => clearInterval(timer)),
         )
         let stop: (() => void) | undefined
@@ -338,8 +342,8 @@ export type PageSaid = ReturnType<
 
 /** An opened page's frame, filling its tab: its file's, or its address's under a strip naming it. */
 export const PageView = (h: Html.H<PageSaid>, page: string, id: string, opened: PanePage) =>
-  // Claude's panel loads no address: only the way to it.
-  inClaude() && opened.url !== undefined
+  // Neither Claude's panel nor the app's page loads an address: only the way to it.
+  carried() && opened.url !== undefined
     ? PageStill(h, { owner: page, id, title: opened.title, url: opened.url })
     : opened.url === undefined
       ? h.div

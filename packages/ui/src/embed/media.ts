@@ -22,7 +22,10 @@ const backgroundOf = (style: string) => {
   return own(src ?? null)
 }
 
-export const followMedia = (link: (path?: string) => string): void => {
+export const followMedia = (
+  link: (path?: string) => string,
+  refused = "Claude can't show this page inside throne's panel.",
+): void => {
   const kept = new Map<string, Promise<string | undefined>>()
   const bytesOf = (path: string) => {
     // A file's address, and a page's picture's, does not say when it changed, so it is asked for each time.
@@ -80,7 +83,7 @@ export const followMedia = (link: (path?: string) => string): void => {
     const note = document.createElement("div")
     note.className = "claude-elsewhere flex flex-col items-start gap-3 p-4 text-13 text-muted"
     const words = document.createElement("p")
-    words.textContent = "Claude can't show this page inside throne's panel."
+    words.textContent = refused
     note.append(words)
     if (link() !== "") {
       const open = document.createElement("button")

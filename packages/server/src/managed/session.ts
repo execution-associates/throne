@@ -223,7 +223,12 @@ export class ManagedSession {
         decision.why === "unknown"
           ? "not found"
           : "This can only be done at the machine itself, not over the link."
-      mux.control({ t: "answer", id, status: decision.why === "unknown" ? 404 : 403, headers: [["content-type", "application/json"]] })
+      mux.control({
+        t: "answer",
+        id,
+        status: decision.why === "unknown" ? 404 : 403,
+        headers: [["content-type", "application/json"]],
+      })
       mux.send(id, JSON.stringify({ error, reason: `link-${decision.why}` }))
       return mux.finish(id)
     }
@@ -231,17 +236,18 @@ export class ManagedSession {
     const run = (body: Message | undefined) => {
       const headers = new Headers()
       const given = (asked.headers ?? {}) as Record<string, unknown>
-      for (const name of passed)
-        if (typeof given[name] === "string") headers.set(name, given[name])
+      for (const name of passed) if (typeof given[name] === "string") headers.set(name, given[name])
       const request = new Request(decision.url, {
         method,
         headers,
         signal: stop.signal,
         ...(body ? { body: body.bytes } : {}),
       })
-      void this.answer(id, request, decision.url, stop.signal).catch(() => {
-        if (!stop.signal.aborted) mux.finish(id, 1011)
-      }).finally(() => this.live.delete(id))
+      void this.answer(id, request, decision.url, stop.signal)
+        .catch(() => {
+          if (!stop.signal.aborted) mux.finish(id, 1011)
+        })
+        .finally(() => this.live.delete(id))
     }
     this.live.set(id, {
       message: (message) => {
@@ -270,8 +276,7 @@ export class ManagedSession {
       status: response.status,
       headers: [...response.headers].filter(([name]) => name !== "set-cookie"),
     })
-    if (response.body)
-      await this.copy(id, response.body, signal, (part) => part)
+    if (response.body) await this.copy(id, response.body, signal, (part) => part)
     if (!signal.aborted) mux.finish(id)
   }
 

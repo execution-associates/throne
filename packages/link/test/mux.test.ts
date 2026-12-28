@@ -2,7 +2,15 @@ import { expect, test } from "bun:test"
 import { type Control, type Message, Mux, windowBytes } from "../src/index.ts"
 
 const ends = () => {
-  const said: Record<"a" | "b", { control: Control[]; messages: Array<[number, Message]>; over: Array<[number, number]>; broken: string[] }> = {
+  const said: Record<
+    "a" | "b",
+    {
+      control: Control[]
+      messages: Array<[number, Message]>
+      over: Array<[number, number]>
+      broken: string[]
+    }
+  > = {
     a: { control: [], messages: [], over: [], broken: [] },
     b: { control: [], messages: [], over: [], broken: [] },
   }

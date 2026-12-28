@@ -19,6 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WindowEvent}
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
+mod link;
 #[cfg(target_os = "macos")]
 mod mac_notify;
 
@@ -437,8 +438,10 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // No key: a menu's key is taken before the page sees it, and throne's UI has its own.
     let switch = MenuItem::with_id(app, "switch", "Switch Server…", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, "reload", "Reload", true, Some("CmdOrCtrl+R"))?;
+    let linked = MenuItem::with_id(app, "linked", "Machines…", true, None::<&str>)?;
     let server = SubmenuBuilder::new(app, "Server")
         .item(&switch)
+        .item(&linked)
         .item(&reload)
         .build()?;
     let menu = Menu::default(app)?;
@@ -469,6 +472,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let tray_menu = MenuBuilder::new(app)
         .text("show", "Show Throne")
         .text("switch", "Switch Server…")
+        .text("linked", "Machines…")
         .separator()
         .text("quit", "Quit Throne")
         .build()?;
@@ -497,6 +501,9 @@ fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "show" => show(app),
         "switch" => switch_server(app.clone()),
+        "linked" => {
+            let _ = link::window(app);
+        }
         "reload" => {
             if let Some(window) = main_window(app) {
                 let _ = window.reload();
@@ -591,6 +598,11 @@ fn updates(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
+            // An update is one person's word until it takes two people's signatures. An app that
+            // opens somebody's machine takes none by itself.
+            if app.state::<link::Link>().paired() {
+                return;
+            }
             match app.updater() {
                 Ok(updater) => match updater.check().await {
                     Ok(Some(update)) => {
@@ -648,11 +660,25 @@ pub fn run() {
             switch_server,
             notify,
             notify_permission,
-            open_notification_settings
+            open_notification_settings,
+            link::open_linked,
+            link::link_state,
+            link::link_sign_in,
+            link::link_signed_in,
+            link::link_sign_out,
+            link::link_pair,
+            link::link_pair_answer,
+            link::link_pair_end,
+            link::link_seen,
+            link::link_forget,
+            link::link_open,
+            link::link_send,
+            link::link_shut
         ])
         .setup(|app| {
             let file = app.path().app_config_dir()?.join("servers.json");
             app.manage(State::load(file));
+            app.manage(link::Link::load(app.path().app_config_dir()?));
             let handle = app.handle().clone();
             if cfg!(target_os = "macos") {
                 app.set_menu(menu(&handle)?)?;
@@ -660,6 +686,10 @@ pub fn run() {
             app.on_menu_event(|app, event| on_menu(app, event.id().as_ref()));
             tray(&handle)?;
             build_window(&handle)?;
+            // `throne-desktop --linked` starts at the machines behind a site.
+            if std::env::args().any(|arg| arg == "--linked") {
+                link::window(&handle)?;
+            }
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 let links = handle.clone();

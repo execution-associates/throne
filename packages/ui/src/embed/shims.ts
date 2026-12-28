@@ -133,12 +133,13 @@ export const bridgedWebSocket = (bridge: Pick<Bridge, "open">, Native: typeof We
         } else if (event.type === "close") this.end(event.code ?? 1006)
         else {
           const text = event.data ?? ""
-          const bytes = () => Uint8Array.from(atob(text), (char) => char.charCodeAt(0)).buffer
+          const bytes = () =>
+            event.bytes ?? Uint8Array.from(atob(text), (char) => char.charCodeAt(0))
           const data =
             event.type === "text"
               ? text
               : this.binaryType === "arraybuffer"
-                ? bytes()
+                ? bytes().buffer
                 : new Blob([bytes()])
           this.tell(new MessageEvent("message", { data }))
         }

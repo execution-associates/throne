@@ -5,12 +5,7 @@
 // reachable from another machine by accident. The reasons are for the reader: no secret's value,
 // nothing about who reaches throne, no new machine or device, and nothing about updates crosses
 // the link, whoever asks.
-import {
-  apiSegments,
-  matchAction,
-  type Method,
-  type ThroneAction,
-} from "../actions.ts"
+import { apiSegments, matchAction, type Method, type ThroneAction } from "../actions.ts"
 
 /** A refusal's reason, or `open`. */
 export type LinkAccess = "open" | Refusal
@@ -19,6 +14,8 @@ type Refusal =
   | "secret"
   /** It decides who or what reaches throne, or where its data goes. */
   | "trust"
+  /** It sets throne up, which is done at the machine's own page for now. */
+  | "setup"
   /** It changes what software runs here. */
   | "updates"
   /** It is an agent's, a mod's or a job's own side of throne, never a page's. */
@@ -290,10 +287,57 @@ export const linkAccess: Readonly<Record<string, LinkAccess>> = {
   add_trigger: "trust",
   update_trigger: "trust",
   remove_trigger: "trust",
+  list_pushes: "trust",
+  list_webhooks: "trust",
+  list_webhook_log: "trust",
+  test_push: "trust",
+  list_push_deliveries: "trust",
+  retry_push_delivery: "trust",
+  // How throne is set up.
+  import_reminders: "setup",
+  set_calendar: "setup",
+  set_decision_models: "setup",
+  change_decision_models: "setup",
+  test_decision_model: "setup",
+  get_log_settings: "setup",
+  set_log_settings: "setup",
+  delete_log_entries: "setup",
+  set_bot_alerts: "setup",
+  update_alert_settings: "setup",
+  create_job: "setup",
+  update_job: "setup",
+  delete_job: "setup",
+  restore_job_revision: "setup",
+  send_run_event: "setup",
+  add_job_alert: "setup",
+  remove_job_alert: "setup",
+  list_naming_models: "setup",
+  test_naming: "setup",
+  update_naming: "setup",
+  update_models: "setup",
+  set_model_available: "setup",
+  refresh_provider_models: "setup",
+  set_fallbacks: "setup",
+  set_subagent: "setup",
+  delete_subagent: "setup",
+  set_project_roots: "setup",
+  set_push_kinds: "setup",
+  send_to_duet: "setup",
+  send_to_claude_project: "setup",
   // What software runs here.
   get_claude_updates: "updates",
   update_claude_updates: "updates",
   // The agents' side.
+  list_mcp_events: "agents",
+  subscribe_mcp_event: "agents",
+  list_mcp_event_subscriptions: "agents",
+  unsubscribe_mcp_event: "agents",
+  read_mcp_event: "agents",
+  decide: "agents",
+  get_replies: "agents",
+  notify: "agents",
+  get_settings: "agents",
+  update_settings: "agents",
   put_mod_pane: "agents",
   put_mod_frame: "agents",
   put_mod_commands: "agents",
@@ -374,7 +418,10 @@ const special = (method: string, segments: ReadonlyArray<string>) =>
     const want = one.path.split("/")
     const rest = want.at(-1) === "*"
     if (rest ? segments.length < want.length : segments.length !== want.length) return false
-    return want.every((part, at) => (rest && at === want.length - 1) || part.startsWith(":") || part === segments[at])
+    return want.every(
+      (part, at) =>
+        (rest && at === want.length - 1) || part.startsWith(":") || part === segments[at],
+    )
   })
 
 export type Decision =
@@ -385,7 +432,9 @@ const refused = (why: Refusal | "unknown"): Decision => ({ ok: false, why })
 
 /** Throne's sockets, by path. */
 export const linkSocket = (url: URL): boolean =>
-  url.pathname === "/ws/term" || url.pathname === "/ws/mods" || /^\/ws\/docs\/[\w-]+$/.test(url.pathname)
+  url.pathname === "/ws/term" ||
+  url.pathname === "/ws/mods" ||
+  /^\/ws\/docs\/[\w-]+$/.test(url.pathname)
 
 const base = "https://throne"
 

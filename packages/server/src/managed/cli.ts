@@ -91,7 +91,9 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
       {
         code: (code) => {
           say()
-          say("In the throne app, choose Connect a machine and type this code. Never type it on a web page.")
+          say(
+            "In the throne app, choose Connect a machine and type this code. Never type it on a web page.",
+          )
           say()
           say(`    ${inFours(code)}`)
           say()
@@ -112,7 +114,9 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
         // Read again: another shell may have changed it meanwhile.
         const now = file.read() ?? identity
         if (now.secret !== identity.secret)
-          throw new PairingError("This machine's identity changed meanwhile. Run throne join again.")
+          throw new PairingError(
+            "This machine's identity changed meanwhile. Run throne join again.",
+          )
         file.write({
           ...now,
           devices: [

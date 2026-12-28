@@ -1,0 +1,129 @@
+// Every route, and whether the link carries it. The journey asks the running throne for all of
+// its actions and has each of them decided on; here is what the decisions rest on.
+import { expect, test } from "bun:test"
+import { personActions } from "@throne/chat-server"
+import { action, notActions } from "../../src/actions.ts"
+import { botAccess } from "../../src/bot-tools.ts"
+import {
+  decide,
+  linkAccess,
+  linkRoutes,
+  linkSocket,
+  refusedRoutes,
+  undecided,
+} from "../../src/managed/routes.ts"
+
+const actions = [
+  action({ name: "list_tasks", description: "", method: "GET", path: "plan/tasks", run: () => 0 }),
+  action({
+    name: "update_task",
+    description: "",
+    method: "PATCH",
+    path: "plan/tasks/:id",
+    run: () => 0,
+  }),
+  action({
+    name: "read_secret",
+    description: "",
+    method: "GET",
+    path: "secrets/read",
+    run: () => 0,
+  }),
+  action({ name: "brand_new", description: "", method: "GET", path: "brand/new", run: () => 0 }),
+]
+const why = (method: string, path: string) => {
+  const decision = decide(method, path, actions)
+  return decision.ok ? decision.url.pathname + decision.url.search : decision.why
+}
+
+test("only what is listed as open goes through, however its address is spelled", () => {
+  expect(why("GET", "/api/plan/tasks?a=1")).toBe("/api/plan/tasks?a=1")
+  expect(why("HEAD", "/api/plan/tasks")).toBe("/api/plan/tasks")
+  expect(why("PATCH", "/api/plan/tasks/a%2Fb")).toBe("/api/plan/tasks/a%2Fb")
+  expect(why("POST", "/api/plan/tasks")).toBe("unknown")
+  // One nobody decided on is refused, and so is every spelling of one that was refused.
+  expect(why("GET", "/api/brand/new")).toBe("undecided")
+  for (const path of [
+    "/api/secrets/read",
+    "/api//secrets/read",
+    "/api/%73ecrets/read",
+    "/api/secrets/read/",
+    "/api/plan/../secrets/read",
+    "/api/plan/%2e%2e/secrets/read",
+  ])
+    expect(why("GET", path)).toBe("secret")
+  for (const path of [
+    "",
+    "/",
+    "/mcp",
+    "/bot-mcp",
+    "/gw/x",
+    "/llm/v1/messages",
+    "/hooks/in/src_x",
+    "/api",
+    "/api/",
+    "//elsewhere/api/plan/tasks",
+    "https://elsewhere/api/plan/tasks",
+    "\\\\elsewhere/api/plan/tasks",
+    "/api/%",
+    "/page-files/x",
+  ])
+    expect(why("GET", path)).toBe("unknown")
+})
+
+test("the routes that are no actions: each is on the list or refused by name", () => {
+  /** A parameter by any name. */
+  const plain = (path: string) => path.replaceAll(/:\w+/g, ":")
+  const listed = (path: string) =>
+    path in refusedRoutes ||
+    linkRoutes.some((one) => plain(one.path) === plain(path) || one.path.startsWith(`${path}/`))
+  // The fleet is an action too, whose stream has the same address.
+  for (const { path } of notActions)
+    if (path !== "fleet") expect({ path, decided: listed(path) }).toEqual({ path, decided: true })
+  for (const one of personActions)
+    expect({ path: one.path, decided: listed(`chat/${one.path}`) }).toEqual({
+      path: one.path,
+      decided: true,
+    })
+})
+
+test("never over the link: secrets' values, who reaches throne, new machines, and updates", () => {
+  for (const [method, path, reason] of [
+    ["GET", "/api/secrets/values", "secret"],
+    ["POST", "/api/shares", "trust"],
+    ["GET", "/api/cloudflare", "trust"],
+    ["POST", "/api/job-sdk/step", "agents"],
+    ["POST", "/api/chat-queue/mine/take", "agents"],
+  ] as const)
+    expect(why(method, path)).toBe(reason)
+  for (const name of ["read_secret", "read_login", "reveal_bot_env", "unmask_secret", "set_secret"])
+    expect(linkAccess[name]).toBe("secret")
+  for (const name of [
+    "set_access_settings",
+    "connect_access",
+    "update_access",
+    "add_machine",
+    "remove_machine",
+    "set_server_settings",
+  ])
+    expect(linkAccess[name]).toBe("trust")
+  expect(linkAccess.update_claude_updates).toBe("updates")
+  expect(why("GET", "/api/agent-asks/ask_1/wait")).toBe("unknown")
+  expect(why("POST", "/api/draft/mine/result")).toBe("unknown")
+})
+
+test("every action the bots' table knows is decided on here", () => {
+  expect(undecided(Object.keys(botAccess))).toEqual([])
+})
+
+test("the three sockets, and nothing like them", () => {
+  const at = (path: string) => linkSocket(new URL(path, "https://throne"))
+  expect(["/ws/term?t=t1", "/ws/mods?t=t1", "/ws/docs/doc_1"].map(at)).toEqual([true, true, true])
+  expect(["/ws", "/ws/", "/ws/term/x", "/ws/docs/a/b", "/ws/other"].map(at)).toEqual([
+    false,
+    false,
+    false,
+    false,
+    false,
+  ])
+})

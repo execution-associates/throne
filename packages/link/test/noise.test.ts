@@ -56,7 +56,7 @@ for (const one of vectors) {
         done = fromA ? [sent.finished, read.finished] : [read.finished, sent.finished]
     })
     expect(done).toBeDefined()
-      if (one.handshake_hash) expect(hex(a.handshakeHash)).toBe(one.handshake_hash)
+    if (one.handshake_hash) expect(hex(a.handshakeHash)).toBe(one.handshake_hash)
   })
 }
 

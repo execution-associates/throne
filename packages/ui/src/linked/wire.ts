@@ -1,0 +1,306 @@
+// The page's way to its machine: requests, streams and sockets as numbered streams of one
+// session (packages/link/src/mux.ts), which the app seals before any of it leaves this computer
+// (desktop/src-tauri/src/link). The page's own `fetch`, `EventSource` and `WebSocket` are put
+// over it (embed/shims.ts), so the rest of the UI asks as it does everywhere.
+import { type Control, Mux } from "@throne/link/mux"
+import type { SessionEnded, SessionOpened } from "@throne/link/talk"
+import type { Arrived } from "../embed/bridge.ts"
+
+/** One session as the app gives it: plain messages, in order, both ways. */
+export interface Session {
+  send(plain: Uint8Array): void
+  close(): void
+}
+export type OpenSession = (on: {
+  readonly plain: (plain: Uint8Array) => void
+  readonly over: () => void
+}) => Promise<Session>
+
+export type LinkState =
+  | { readonly at: "opening" }
+  | { readonly at: "open"; readonly machine: string; readonly version: string }
+  /** Tried again by itself; `why` is the app's word for it. */
+  | { readonly at: "lost"; readonly why: string }
+  /** Until the person opens it again. */
+  | { readonly at: "locked" }
+  | { readonly at: "revoked" }
+
+/** The link went while something was asked: whether it was done is not known. */
+export class Lost extends Error {}
+
+interface Live {
+  readonly control: (message: Control) => void
+  readonly message: (message: { text: boolean; bytes: Uint8Array<ArrayBuffer> }) => void
+  readonly over: (code: number) => void
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const bodyless = [101, 204, 205, 304]
+/** The person's touch is told this often, while they touch. */
+const activeMs = 20_000
+/** How long a page may be left before it asks again whether it is they. */
+const idleMs = 30 * 60_000
+const sessionMs = 12 * 60 * 60_000
+
+export class Link {
+  private mux: Mux | undefined
+  private session: Session | undefined
+  private readonly live = new Map<number, Live>()
+  private next = 1
+  private ready = Promise.withResolvers<void>()
+  private touched = Date.now()
+  private told = 0
+  private unlocked = Date.now()
+  private working = false
+  state: LinkState = { at: "opening" }
+
+  constructor(
+    private readonly dial: OpenSession,
+    private readonly changed: (state: LinkState) => void,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  private set(state: LinkState) {
+    this.state = state
+    this.changed(state)
+  }
+
+  /** The person says it is they: opens the machine, and keeps it open through a lost connection. */
+  unlock() {
+    this.unlocked = this.touched = this.now()
+    void this.connect()
+  }
+
+  /** Closes it until the person opens it again. */
+  lock() {
+    this.mux?.control({ t: "lock" })
+    this.set({ at: "locked" })
+    this.fell()
+  }
+
+  /** The person touched the page. */
+  touch() {
+    this.touched = this.now()
+    if (!this.mux || this.touched - this.told < activeMs) return
+    this.told = this.touched
+    this.mux.control({ t: "active" })
+  }
+
+  private async connect() {
+    if (this.working || this.mux) return
+    this.working = true
+    try {
+      for (let tried = 0; ; tried++) {
+        if (tried > 0) await pause(Math.min(500 * 2 ** (tried - 1), 10_000))
+        const { at } = this.state
+        if (at === "locked" && tried > 0) return
+        if (this.now() - this.touched >= idleMs || this.now() - this.unlocked >= sessionMs)
+          return this.set({ at: "locked" })
+        if (tried === 0 && at !== "lost") this.set({ at: "opening" })
+        try {
+          await this.open()
+          return
+        } catch (error) {
+          this.set({ at: "lost", why: error instanceof Error ? error.message : String(error) })
+        }
+      }
+    } finally {
+      this.working = false
+    }
+  }
+
+  private async open() {
+    const opened = Promise.withResolvers<SessionOpened>()
+    let ended: SessionEnded["why"] | undefined
+    let mux: Mux | undefined
+    const over = () => {
+      opened.reject(new Error(ended === "revoked" ? "revoked" : "unreachable"))
+      if (this.mux !== mux || !mux) return
+      if (ended === "revoked") this.set({ at: "revoked" })
+      else if (ended) this.set({ at: "locked" })
+      else if (this.state.at === "open") this.set({ at: "lost", why: "unreachable" })
+      const again = this.state.at === "lost"
+      this.fell()
+      if (again) void this.connect()
+    }
+    // What comes before the session is known here is kept for it.
+    const early: Uint8Array[] = []
+    const session = await this.dial({
+      plain: (plain) => (mux ? mux.receive(plain) : void early.push(plain)),
+      over,
+    })
+    mux = new Mux((plain) => session.send(plain), {
+      control: (message) => {
+        if (message.t === "opened") return opened.resolve(message as unknown as SessionOpened)
+        if (message.t === "ended") {
+          ended = message.why as SessionEnded["why"]
+          if (ended === "revoked") this.set({ at: "revoked" })
+          return
+        }
+        this.live.get(Number(message.id))?.control(message)
+      },
+      message: (stream, message) => this.live.get(stream)?.message(message),
+      over: (stream, code) => {
+        const one = this.live.get(stream)
+        this.live.delete(stream)
+        one?.over(code)
+      },
+      broken: () => session.close(),
+    })
+    for (const plain of early) mux.receive(plain)
+    const timer = setTimeout(() => opened.reject(new Error("unreachable")), 20_000)
+    try {
+      const { name, version } = await opened.promise
+      this.mux = mux
+      this.session = session
+      // Numbers are a session's own.
+      this.next = 1
+      this.set({ at: "open", machine: name, version })
+      this.ready.resolve()
+    } catch (error) {
+      mux.end()
+      session.close()
+      throw error
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /** Everything on the session is over; what is asked from now on waits for the next. */
+  private fell() {
+    const { mux, session } = this
+    this.mux = this.session = undefined
+    if (!mux) return
+    this.ready = Promise.withResolvers()
+    const all = [...this.live.values()]
+    this.live.clear()
+    mux.end()
+    session?.close()
+    for (const one of all) one.over(1006)
+  }
+
+  /** `fetch` for throne's addresses. */
+  async request(request: Request): Promise<Response> {
+    const { pathname, search } = new URL(request.url)
+    const reads = request.method === "GET" || request.method === "HEAD"
+    const body = reads ? undefined : new Uint8Array(await request.arrayBuffer())
+    for (let tried = 1; ; tried++) {
+      if (!this.mux) {
+        // A change is never kept to be sent later, when the person may no longer mean it.
+        if (!reads) throw new Lost("Not connected to your machine. Nothing was changed.")
+        await this.ready.promise
+      }
+      try {
+        return await this.ask(request, pathname + search, body)
+      } catch (error) {
+        // Reading twice changes nothing; a change is asked for once.
+        if (!(error instanceof Lost) || !reads || tried >= 3) throw error
+      }
+    }
+  }
+
+  private ask(request: Request, path: string, body: Uint8Array | undefined): Promise<Response> {
+    const mux = this.mux!
+    const id = this.next++
+    const answer = Promise.withResolvers<Response>()
+    let out: ReadableStreamDefaultController<Uint8Array> | undefined
+    let begun = false
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => void (out = controller),
+      cancel: () => {
+        if (!this.live.delete(id)) return
+        mux.control({ t: "close", id })
+        mux.drop(id)
+      },
+    })
+    this.live.set(id, {
+      control: (message) => {
+        if (message.t === "closed") {
+          this.live.delete(id)
+          return answer.reject(new Error("Too much is open at once. Close a page and try again."))
+        }
+        if (message.t !== "answer") return
+        begun = true
+        const status = Number(message.status)
+        const bare = request.method === "HEAD" || bodyless.includes(status)
+        const headers = (message.headers as Array<[string, string]>).filter(
+          // The body arrives plain, whatever it was packed in at the machine.
+          ([name]) => !["content-encoding", "transfer-encoding"].includes(name),
+        )
+        answer.resolve(new Response(bare ? null : stream, { status, headers }))
+      },
+      message: ({ bytes }) => out?.enqueue(bytes),
+      over: (code) => {
+        if (code === 1000) {
+          if (!begun) answer.reject(new Error("The machine gave no answer."))
+          return void out?.close()
+        }
+        const lost = new Lost(
+          request.method === "GET" || request.method === "HEAD"
+            ? "The connection was lost."
+            : "The connection was lost before the machine answered. Look before you do it again.",
+        )
+        answer.reject(lost)
+        if (begun) out?.error(lost)
+      },
+    })
+    mux.hear(id)
+    mux.control({
+      t: "request",
+      id,
+      method: request.method,
+      path,
+      headers: Object.fromEntries(request.headers),
+      body: body !== undefined,
+    })
+    if (body !== undefined) mux.send(id, body)
+    return answer.promise
+  }
+
+  /** Opens a stream or a socket; what comes of it is heard until its close. */
+  listen(path: string, hear: (event: Arrived) => void) {
+    let id = 0
+    let mux: Mux | undefined
+    let over = false
+    const start = () => {
+      if (over) return
+      if (!this.mux) return void this.ready.promise.then(start)
+      mux = this.mux
+      id = this.next++
+      this.live.set(id, {
+        control: (message) => {
+          if (message.t === "began") hear({ type: "open" })
+          if (message.t !== "closed") return
+          this.live.delete(id)
+          over = true
+          hear({ type: "close", code: Number(message.code) })
+        },
+        message: ({ text, bytes }) =>
+          hear(
+            text
+              ? { type: "text", data: new TextDecoder().decode(bytes) }
+              : { type: "bytes", bytes },
+          ),
+        over: (code) => {
+          over = true
+          hear({ type: "close", code })
+        },
+      })
+      mux.hear(id)
+      mux.control({ t: "open", id, path })
+    }
+    start()
+    return {
+      send: (data: string | Uint8Array) => {
+        if (!over && mux && mux === this.mux) mux.send(id, data)
+      },
+      close: () => {
+        if (over) return
+        over = true
+        if (!mux || !this.live.delete(id)) return
+        mux.control({ t: "close", id })
+        mux.drop(id)
+      },
+    }
+  }
+}
