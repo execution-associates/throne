@@ -1,5 +1,5 @@
 // The tide in the window's header and footer (glsl.ts `tide`), behind what they say:
-// after Spindrift's raster field, in the theme's colours. A bar holds a bare canvas
+// after Spindrift's pigment field, in the theme's colours. A bar holds a bare canvas
 // (`Tide`), and the backdrop's field (Field.ts), one for the whole window, draws every
 // one on screen, so a view with a header has nothing to start or stop.
 import type { Html } from "effect/ui/html"
@@ -9,8 +9,6 @@ import { onThemeChange, readTheme } from "./theme.ts"
 
 /** Seconds it takes to come in. */
 const ENTER = 1.6
-/** A glyph's cell, in CSS pixels: about five rows to a bar. */
-const CELL = 8
 
 const attachTide = (canvas: HTMLCanvasElement, rate: () => number): Handle => {
   let theme = readTheme(canvas)
@@ -33,11 +31,7 @@ const attachTide = (canvas: HTMLCanvasElement, rate: () => number): Handle => {
       gl.uniform1f(u("uEnter"), still() ? 1 : Math.min(1, (now - born) / ENTER))
       gl.uniform3fv(u("uCool"), theme.cool)
       gl.uniform3fv(u("uWarm"), theme.warm)
-      // On paper, strong means dark.
-      gl.uniform3fv(u("uGlow"), theme.dark ? theme.glow : theme.warm)
       gl.uniform1f(u("uDensity"), 1)
-      gl.uniform1f(u("uGrain"), 0.35)
-      gl.uniform1f(u("uCell"), CELL)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       canvas.dataset.painted = ""
     },

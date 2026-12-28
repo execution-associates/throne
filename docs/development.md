@@ -2334,7 +2334,7 @@ the colours `fieldColours` (`themes.ts`) makes from the theme's roles. Settings 
 Appearance › React to the cursor bends it around the pointer; it is off by default. It moves 12 times a second, or holds one still picture on a phone,
 under reduced motion and with Moving backdrop off. All effects share one WebGL2
 context (`stage.ts`), let go once nothing moves. With the field on, the header and
-the footer have its tide (`Tide.ts`), a raster of small glyphs behind their text;
+the footer have its tide (`Tide.ts`), a wave of grain along their foot;
 a new kind of header puts `Tide(h)` first and is `isolate`. Anthropocentric, worn inside
 Claude, has none of it.
 
