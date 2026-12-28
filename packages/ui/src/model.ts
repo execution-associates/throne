@@ -312,8 +312,12 @@ export const AppModel = Schema.Struct({
   lastKind: Schema.NullOr(Schema.Literals(["git", "scratch", "terminal"])),
   /** The Now card the keyboard is on (j/k move it). */
   focusCard: Schema.Number,
-  /** Collapsed commands on cards that the person expanded, by card; `ask-min:<id>` is an ask minimized in its agent's Chat. */
+  /** Collapsed commands on cards that the person expanded, by card. */
   expanded: Schema.Record(Schema.String, Schema.Boolean),
+  /** Asks minimized in their agents' Chats, by ask id. Kept by throne. */
+  minimizedAsks: Schema.Record(Schema.String, Schema.Boolean),
+  /** Asks just minimized or expanded here, still on their way to throne: a poll leaves them be. */
+  minimizedAsksSaving: Schema.Record(Schema.String, Schema.Boolean),
   /** Rail sections folded away: bots, agents, parked, and `kids:<address>`. Kept by throne. */
   folded: Schema.Record(Schema.String, Schema.Boolean),
   /** The keyboard shortcuts overlay. */
