@@ -962,13 +962,45 @@ async function repositories(s: System) {
   await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(app)')
   await page.keyboard.press("Enter")
   assert.equal(await written(), "Port the retry from @old/lib into @app ")
+  // A pasted picture reads "[Image 1]", Backspace takes it whole, and the agent is sent its path.
+  const paste = () =>
+    page.$eval(prompt, (node) => {
+      const data = new DataTransfer()
+      data.items.add(new File([new Uint8Array([1])], "shot.png", { type: "image/png" }))
+      node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }))
+    })
+  await paste()
+  await page.waitForSelector(".creator-image")
+  assert.equal(await written(), "Port the retry from @old/lib into @app [Image\u00a01]")
+  await page.waitForSelector(".compose-chips .mention-face > .glyph-image", { visible: true })
+  await page.keyboard.press("Backspace")
+  await page.waitForFunction(() => !document.querySelector(".creator-image"))
+  assert.equal(await written(), "Port the retry from @old/lib into @app ")
+  await paste()
+  await page.waitForSelector(".creator-image")
+  assert.equal(await written(), "Port the retry from @old/lib into @app [Image\u00a02]")
+  // Put away and opened again, the draft has it still.
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => !document.querySelector(".creator"))
+  await page.click('button[aria-label="New agent"]')
+  await page.waitForSelector(".creator-image")
+  assert.equal(await written(), "Port the retry from @old/lib into @app [Image\u00a01]")
   // The chips lie on the field's own words: the same box, wrapped the same.
   const boxes = await page.evaluate(() =>
     [".creator-words textarea", ".creator-words .compose-chips"].map((one) => {
       const node = document.querySelector<HTMLElement>(one)!
       const style = getComputedStyle(node)
       const { x, y, width } = node.getBoundingClientRect()
-      return [x, y, width, style.font, style.paddingLeft, style.paddingTop, style.borderLeftWidth]
+      return [
+        x,
+        y,
+        width,
+        style.font,
+        style.wordSpacing,
+        style.paddingLeft,
+        style.paddingTop,
+        style.borderLeftWidth,
+      ]
     }),
   )
   assert.deepEqual(boxes[1], boxes[0])
@@ -995,6 +1027,9 @@ async function repositories(s: System) {
     {},
     `./lib: ${s.home}/checkouts/lib/${name}, a worktree of ${s.home}/projects/old/lib`,
   )
+  await page.waitForFunction(() =>
+    /uploads\/dropped-files\/[\w-]+shot\.png/.test(document.body.innerText.replace(/\s+/g, "")),
+  )
   // Both go with the agent, holding nothing.
   await s.tool("delete_agent", { agent: address })
   assert.deepEqual([await made("app"), await made("lib"), await readdir(folder)], [[], [], []])
@@ -1010,6 +1045,78 @@ async function repositories(s: System) {
   assert.equal(home.checkout, `${s.home}/checkouts/app/${(await made("app"))[0]}`)
   assert.deepEqual(home.worktrees, [`${s.home}/checkouts/lib/${(await made("app"))[0]}`])
   assert.ok(!(await readdir(home.checkout)).includes("lib"))
-  await s.tool("delete_agent", { agent: home.address })
-  assert.deepEqual([await made("app"), await made("lib")], [[], []])
+  // Deleted for good, its own folder goes whatever it holds; work in the other stays, and is said.
+  await writeFile(`${home.worktrees[0]}/unsaved.txt`, "work")
+  const closed = await s.api<{ worktrees: Array<{ path: string; removed: boolean }> }>(
+    "terminals/close",
+    { terminal: home.address, folder: "delete" },
+  )
+  assert.deepEqual(
+    closed.worktrees.map(({ path, removed }) => ({ path, removed })),
+    [{ path: home.worktrees[0], removed: false }],
+  )
+  assert.equal(await readFile(`${home.worktrees[0]}/unsaved.txt`, "utf8"), "work")
+  assert.deepEqual(await made("app"), [])
+  // Two of one name: a worktree each, though their folders would be the same.
+  const alike = await s.tool<{ address: string; worktrees: Array<string> }>("create_agent", {
+    repos: [{ project: `${s.home}/projects/lib` }, { project: `${s.home}/projects/old/lib` }],
+    prompt: "Compare the two",
+  })
+  assert.equal(new Set(alike.worktrees).size, 2)
+  await s.tool("delete_agent", { agent: alike.address })
+  // Settings says what a new agent runs; a model of the other harness is for its launch alone.
+  type Kept = { harness?: string; extraArgs?: string }
+  await page.goto(`${base}/settings/agents/new`)
+  await page.waitForSelector('select[id$="harness"]')
+  await page.select('select[id$="harness"]', "omp")
+  await page.waitForSelector("xpath///a[contains(.,'Oh My Pi on')]")
+  // Off while it saves.
+  await page.waitForSelector('select[id$="harness"]:not([disabled])')
+  assert.equal((await s.api<Kept>("agents/defaults")).harness, "omp")
+  await s.tool("set_agent_defaults", { extraArgs: "--verbose" })
+  await page.goto(`${base}/agents`)
+  await page.waitForSelector('button[aria-label="New agent"]', { visible: true })
+  await page.click('button[aria-label="New agent"]')
+  await page.waitForSelector(
+    "xpath///*[contains(@class,'creator-summary') and contains(.,'Oh My Pi')]",
+  )
+  await page.focus(prompt)
+  await page.keyboard.down("Control")
+  await page.keyboard.press("a")
+  await page.keyboard.up("Control")
+  await page.keyboard.type("@opus")
+  await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(opus)')
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("look around")
+  await page.waitForSelector(
+    "xpath///*[contains(@class,'creator-summary') and contains(.,'Claude Code')]",
+  )
+  await page.click('form[aria-label="New agent"] button[type="submit"]:not([disabled])')
+  await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
+  const once = new URL(page.url()).pathname.split("/")[2]!
+  const { harness, extraArgs } = await s.api<Kept>("agents/defaults")
+  assert.deepEqual({ harness, extraArgs }, { harness: "omp", extraArgs: "--verbose" })
+  await s.tool("delete_agent", { agent: once })
+  await s.tool("set_agent_defaults", { harness: null, extraArgs: null })
+  assert.equal((await made("lib")).length, 1)
+  // One that cannot be made takes back those made before it.
+  await assert.rejects(
+    s.tool("create_agent", {
+      repos: [
+        { project: `${s.home}/projects/app` },
+        { project: `${s.home}/projects/lib`, base: "no-such-branch" },
+      ],
+      prompt: "Fail",
+    }),
+  )
+  // Nor does one that never got as far as its terminal leave any.
+  await assert.rejects(
+    s.tool("create_agent", {
+      repos: [{ project: `${s.home}/projects/app` }, { project: `${s.home}/projects/lib` }],
+      harness: "omp",
+      preset: "no-such-preset",
+      prompt: "Fail",
+    }),
+  )
+  assert.deepEqual([await made("app"), (await made("lib")).length], [[], 1])
 }

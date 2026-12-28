@@ -9,6 +9,8 @@ import {
   contrast,
   exportTheme,
   FIELD,
+  FIELD_WASH,
+  PICTURE_WASH,
   fieldColours,
   legibleMuted,
   type ThemeDef,
@@ -37,6 +39,7 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
   const a = model.appearance
   const prefs = prefsOf(model, card)
   const surface = prefs.surface ?? (prefs.backdrop === FIELD ? FIELD_SURFACE[card.scheme] : SURFACE)
+  const cover = prefs.cover ?? (prefs.backdrop === FIELD ? FIELD_WASH : PICTURE_WASH)
   const backdrop = (on: boolean) =>
     cx(
       "backdrop flex-none rounded-control border bg-fill bg-cover bg-center text-12 text-muted cursor-pointer hover:border-outline",
@@ -154,6 +157,31 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
         .class("font-mono text-12 text-strong tabular")
         .children(`${Math.round(surface * 100)}%`),
       Hint(h, "How much panels cover the backdrop."),
+    ),
+    FormRow(
+      h,
+      { label: "Text background", for: "cover", hook: "cover-row" },
+      h.input
+        .id("cover")
+        .class(
+          "dim dial w-label max-w-full cursor-pointer accent-accent disabled:cursor-default disabled:opacity-50",
+        )
+        .attr("type", "range")
+        .attr("min", "0")
+        .attr("max", "100")
+        .attr("step", "1")
+        .attr("aria-valuetext", `${Math.round(cover * 100)}%`)
+        .style({ "--at": `${Math.round(cover * 100)}%` })
+        .value(String(Math.round(cover * 100)))
+        .disabled(prefs.backdrop === "none" || a.whole === false)
+        .on("input", ({ value }) =>
+          AppMessage.ChangedCover({ id: card.id, cover: Number(value) / 100 }),
+        ),
+      h.span.class("font-mono text-12 text-strong tabular").children(`${Math.round(cover * 100)}%`),
+      Hint(
+        h,
+        "How much covers the backdrop behind chats and terminals: higher reads easier, 0% leaves it clear.",
+      ),
     ),
     FormRow(
       h,

@@ -219,6 +219,7 @@ import {
   FIELD,
   FIELD_SOAK,
   FIELD_WASH,
+  PICTURE_WASH,
   fieldDim,
   fixContrast,
   paletteFrom,
@@ -3984,8 +3985,9 @@ export const App = Html.component({
             : {
                 kind: message.kind,
                 profile: message.pickedProfile === "" ? null : message.pickedProfile,
-                harness: message.harness,
-                extraArgs: message.extraArgs === "" ? null : message.extraArgs,
+                ...(message.keepArgs
+                  ? { extraArgs: message.extraArgs === "" ? null : message.extraArgs }
+                  : {}),
               }),
           ...(git
             ? {
@@ -4340,6 +4342,8 @@ export const App = Html.component({
         const sent = {
           ...model,
           drafts: { ...model.drafts, [key]: "" },
+          // The next message's names are its own: one typed there is not this one's.
+          draftMentions: { ...model.draftMentions, [key]: {} },
           chatFiles: { ...model.chatFiles, [message.id]: [] },
           mention: null,
         }
@@ -4354,7 +4358,10 @@ export const App = Html.component({
         if (!terminal || text === "") return model
         return $.set({
           ...sent,
-          chatSending: { ...model.chatSending, [message.id]: { text, files } },
+          chatSending: {
+            ...model.chatSending,
+            [message.id]: { text, files, mentions: mentionsOf(model, key) },
+          },
         }).run(
           // A slash command is the session's own to run, even mid-turn: queued, the
           // mod would hand its words to the model instead.
@@ -4436,6 +4443,10 @@ export const App = Html.component({
               ...model,
               chatSending,
               drafts: { ...model.drafts, [key]: value },
+              draftMentions: {
+                ...model.draftMentions,
+                [key]: { ...pending?.mentions, ...mentionsOf(model, key) },
+              },
               chatFiles: {
                 ...model.chatFiles,
                 [message.id]: [...(pending?.files ?? []), ...(model.chatFiles[message.id] ?? [])],
@@ -5274,6 +5285,7 @@ export const App = Html.component({
       case "PickedTexture":
       case "PickedBackdrop":
       case "ChangedSurface":
+      case "ChangedCover":
       case "ChangedDim": {
         const theme = themeById(model, message.id)
         const prefs = prefsOf(model, theme)
@@ -5284,7 +5296,9 @@ export const App = Html.component({
               ? { ...prefs, backdrop: message.backdrop }
               : message._tag === "ChangedSurface"
                 ? { ...prefs, surface: Math.min(1, Math.max(0, message.surface)) }
-                : { ...prefs, dim: Math.min(0.95, Math.max(0, message.dim)) }
+                : message._tag === "ChangedCover"
+                  ? { ...prefs, cover: Math.min(1, Math.max(0, message.cover)) }
+                  : { ...prefs, dim: Math.min(0.95, Math.max(0, message.dim)) }
         return restyle({
           ...model,
           appearance: {
@@ -6309,7 +6323,7 @@ export const App = Html.component({
         colorScheme: theme.scheme === "light" ? "only light" : theme.scheme,
         "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
         "--plate-a": `${Math.round((whole ? (prefs.surface ?? (field ? FIELD_SURFACE[theme.scheme] : SURFACE)) : PLATE) * 100)}%`,
-        "--wash-a": `${FIELD_WASH * 100}%`,
+        "--wash-a": `${Math.round((prefs.cover ?? (field ? FIELD_WASH : PICTURE_WASH)) * 100)}%`,
         "--soak-a": `${FIELD_SOAK * 100}%`,
         "--fx-k": String(STRENGTH[prefs.texture] * (theme.scheme === "light" ? 0.6 : 1)),
         backgroundImage: wallpaper

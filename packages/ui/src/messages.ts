@@ -381,6 +381,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     prefix: Schema.String,
     pickedProfile: Schema.String,
     harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
+    /** It runs the default harness, so its flags are kept as the next one's. */
+    keepArgs: Schema.Boolean,
     model: Schema.String,
     effort: Schema.String,
     preset: Schema.String,
@@ -599,6 +601,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedShortcut: { id: Schema.String, keys: Schema.NullOr(Schema.String) },
   PickedSendKey: { send: Schema.Literals(["mod-enter", "enter"]) },
   ChangedSurface: { id: Schema.String, surface: Schema.Number },
+  ChangedCover: { id: Schema.String, cover: Schema.Number },
   /** Settings › Appearance › Chat text or Terminal text: one field of the chat's or the terminal's text. */
   ChangedText: {
     part: Schema.Literals(["chat", "terminal"]),

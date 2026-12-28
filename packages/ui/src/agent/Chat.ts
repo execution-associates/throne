@@ -2197,7 +2197,7 @@ export const ChatView = (
                     .class("compose-chips text-14 text-strong")
                     .attr("aria-hidden", "true")
                     .onMount(ScrollsWithField())
-                    .children(Words(h, drawn), draft.endsWith("\n") && " "),
+                    .children(Words(h, drawn, true), draft.endsWith("\n") && " "),
                 h.textarea
                   .key("field")
                   .ref(chatInput(id))

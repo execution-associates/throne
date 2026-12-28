@@ -348,7 +348,7 @@ export const readPrompt = (body: {
   readonly repositories: ReadonlyArray<string>
   readonly helpers: ReadonlyArray<string>
   /** Only when chosen in the form: else Settings say. */
-  readonly readers?: { readonly decision: boolean; readonly endpoint: boolean }
+  readonly readers?: { readonly decision?: boolean; readonly endpoint?: boolean }
 }) =>
   read(Schema.decodeUnknownSync(Schema.Struct({ says: Schema.NullOr(PromptSays) })))(
     "POST",
@@ -480,19 +480,20 @@ export const nameTerminal = (terminal: string): Promise<Done> =>
 export const closeTerminal = async (terminal: string): Promise<Done<Closed>> => {
   const answer = await done("POST", "/api/terminals/close", { terminal, folder: "delete" })
   if (!answer.ok) return answer
-  const checkout = (answer.value as { readonly checkout?: { removed?: unknown; reason?: unknown } })
-    .checkout
-  return {
-    ok: true,
-    value: {
-      kept:
-        checkout && checkout.removed === false
-          ? typeof checkout.reason === "string" && checkout.reason !== ""
-            ? checkout.reason
-            : "it could not be removed"
-          : null,
-    },
+  type Gone = { readonly path?: unknown; readonly removed?: unknown; readonly reason?: unknown }
+  const { checkout, worktrees = [] } = answer.value as {
+    readonly checkout?: Gone
+    readonly worktrees?: ReadonlyArray<Gone>
   }
+  const why = ({ reason }: Gone) =>
+    typeof reason === "string" && reason !== "" ? reason : "it could not be removed"
+  const kept = [
+    ...(checkout?.removed === false ? [why(checkout)] : []),
+    ...worktrees
+      .filter((one) => one.removed === false)
+      .map((one) => `${String(one.path)}: ${why(one)}`),
+  ]
+  return { ok: true, value: { kept: kept.length === 0 ? null : kept.join("; ") } }
 }
 
 /** Archives an agent; one that is working has its turn interrupted first. */

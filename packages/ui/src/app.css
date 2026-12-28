@@ -1118,17 +1118,11 @@ select.caret {
 
 /* The backdrop across the whole window (Appearance; data-backdrop="whole"):
    one picture under everything, as herdr draws its theme. The rail, bars and
-   footers are solid (spindrift.css); panels and the chat are --plate-a opaque,
-   Appearance's Surface opacity; the work
-   areas (terminals, diffs) have no surface at all: their text sits on the
-   picture under the scrim, which wholeDim raises as far as that needs. What
-   floats over the page (dialogs, menus, tooltips, lists, notices) keeps a
-   solid ground. */
-/* The theme is @theme inline (bg-stage is var(--stage)) and its colours are set
-   inline on .app, so the work areas lose their ground below .app, on main. */
-.app[data-backdrop="whole"] .main {
-  --stage: transparent;
-}
+   footers are solid (spindrift.css); panels are --plate-a opaque, Appearance's
+   Surface opacity; the work areas (chats, terminals, diffs) have only a wash of
+   the page's colour (its Text background) over the scrim, which wholeDim raises
+   as far as their text needs. What floats over the page (dialogs, menus,
+   tooltips, lists, notices) keeps a solid ground. */
 
 /* Keep a status sentence inside even the narrowest settings column. */
 .dl-row .state {
@@ -1486,13 +1480,14 @@ select.caret {
   flex-shrink: 1000;
 }
 
-/* A mention is a chip. It takes no room of its own (its edge is a shadow), and its
-   icon stands over an @ that keeps its width, so the chips drawn under the field
-   lie exactly where the field's own words are. */
+/* A mention is a chip: its icon stands over its @. */
 .mention {
-  border-radius: 3px;
-  background-color: color-mix(in srgb, var(--fg) 11%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 11%, transparent);
+  --chip: color-mix(in srgb, var(--fg) 11%, transparent);
+  margin-inline: 0.1em;
+  padding: 0.1em 0.4em;
+  border-radius: 5px;
+  background-color: var(--chip);
+  font-size: 0.9em;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
@@ -1509,13 +1504,55 @@ select.caret {
   color: var(--fg);
   translate: -60% -50%;
 }
+/* Over a field a chip takes no room of its own (its edge is a shadow), so it lies
+   exactly where the field's words are. The spaces are wider there, and in the field
+   alike, for air between chips; so are the lines. */
+.compose-chips,
+.compose-field-chips {
+  line-height: 1.75;
+  word-spacing: 0.25em;
+}
+.compose-chips .mention {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border-radius: 3px;
+  box-shadow: 0 0 0 2.5px var(--chip);
+  font-size: inherit;
+}
+.compose-chips .mention:not([data-split]) > .mention-held {
+  visibility: hidden;
+}
+.mention[data-split] > .mention-face {
+  display: none;
+}
+.mention-face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3em;
+  font-size: var(--chip-text, 0.87em);
+  line-height: 1;
+  white-space: nowrap;
+  word-spacing: normal;
+}
+.mention-face > .glyph {
+  width: 0.9em;
+  height: 0.9em;
+}
+.mention-face > [data-label]::after {
+  content: attr(data-label);
+}
 /* The draft drawn again under the field, once it holds a chip: same box, same wrapping. */
 .compose-chips {
   position: absolute;
-  inset: 0;
+  /* Out past the words by a chip's edge, which it would else cut off at a line's start. */
+  inset: 0 -3px;
   overflow: hidden;
   padding-block: 0.25rem;
-  padding-inline: inherit;
+  padding-inline: calc(var(--words-pad, 0px) + 3px);
   white-space: pre-wrap;
   overflow-wrap: break-word;
   pointer-events: none;
@@ -1529,6 +1566,7 @@ select.caret {
 
 /* The new-agent form's prompt: its chips stand in the field's own box, which then lets them through. */
 .creator-words > .compose-chips {
+  inset-inline: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-input);
   padding-inline: 0.5rem;
@@ -1892,8 +1930,9 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
   }
   .compose-tall > .compose-words {
     order: -1;
+    --words-pad: 0.5rem;
     flex-basis: 100%;
-    padding-inline: 0.5rem;
+    padding-inline: var(--words-pad);
   }
   .compose-tall > .compose-send {
     margin-left: auto;

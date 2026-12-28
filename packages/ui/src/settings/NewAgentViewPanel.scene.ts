@@ -2,10 +2,12 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { assert, it } from "@effect/vitest"
 import { Effect } from "effect"
 import {
+  LoadDefaultHarness,
   LoadDefaultMachine,
   LoadNewAgentView,
   NewAgentViewPanel,
   NewAgentViewPanelMessage as M,
+  SaveDefaultHarness,
   SaveDefaultMachine,
 } from "./NewAgentViewPanel.ts"
 
@@ -23,6 +25,13 @@ it.effect(
         LoadNewAgentView,
         M.SucceededLoad({ view: "chat" }),
       )
+      s.resolve(LoadDefaultHarness, M.ReceivedHarness({ harness: "omp" }))
+      const agent = HtmlLocator.role("combobox", { name: "Default agent" })
+      s.expect(agent).toHaveValue("omp")
+      s.change(agent, "claude")
+      assert.deepStrictEqual(s.pending[0]?.command.args, { harness: "claude" })
+      s.resolve(SaveDefaultHarness, M.ReceivedHarness({ harness: "claude" }))
+      s.expect(agent).toHaveValue("claude")
       const field = HtmlLocator.role("combobox", { name: "Default machine" })
       s.change(field, "laptop")
       assert.deepStrictEqual(s.pending[0]?.command.args, { machine: "laptop" })

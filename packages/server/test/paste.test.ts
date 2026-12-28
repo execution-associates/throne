@@ -5,6 +5,7 @@ import { join } from "node:path"
 import {
   PasteUploads,
   chunkedMax,
+  newFileName,
   partMax,
   pasteFileName,
   remotePasteMax,
@@ -21,6 +22,18 @@ test("a pasted file keeps its base name after a stamp; an unnamed image is clipb
   expect(pasteFileName("C:\\Users\\me\\a b.jpg", "", at)).toBe("2026-11-28-221950-a-b.jpg")
   expect(pasteFileName("", "image/png", at)).toBe("clipboard-2026-11-28-221950.png")
   expect(pasteFileName("..", "application/x-what", at)).toBe("clipboard-2026-11-28-221950")
+})
+
+test("two files of one name in one second are two files", () => {
+  const names = ["image.png", "image.png", "b.png", ""].map((one) =>
+    newFileName(one, "image/png", at),
+  )
+  expect(names).toEqual([
+    "2026-11-28-221950-image.png",
+    "2026-11-28-221950-2-image.png",
+    "2026-11-28-221950-b.png",
+    "clipboard-2026-11-28-221950.png",
+  ])
 })
 
 const refuse = async <T>(): Promise<T> => {

@@ -16,6 +16,19 @@ import { harnessName, ModelPicker, readRunner, runnerValue } from "../ui/ModelPi
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { fuzzy } from "../shell/Palette.ts"
 import { pastedFile, uploadPaste } from "../terminal/clipboard.ts"
+import {
+  addFiles,
+  AnswerFileEvent,
+  DraftFile,
+  dropFile,
+  type FileSegment,
+  fileSegments,
+  namePaths,
+  pastedPaths,
+  readFiles,
+  resolveFiles,
+  sendFiles,
+} from "./answerFiles.ts"
 import { imagePaths, isImagePath } from "../domain/images.ts"
 import { effortLevels } from "../domain/session.ts"
 import {
@@ -29,6 +42,7 @@ import {
   Mention,
   mentionAt,
   mentionBefore,
+  type Segment,
   MentionQuery,
   modelsIn,
   modelSource,
@@ -152,8 +166,15 @@ export const ReadPrompt = Command.make(
       prompt: Schema.String,
       repositories: Schema.Array(Schema.String),
       helpers: Schema.Array(Schema.String),
-      readers: Schema.optionalKey(Readers),
+      readers: Schema.optionalKey(
+        Schema.Struct({
+          decision: Schema.optionalKey(Schema.Boolean),
+          endpoint: Schema.optionalKey(Schema.Boolean),
+        }),
+      ),
     },
+    // The newest question is the one that counts.
+    mode: "switch",
   },
   ({ key, ...body }) =>
     Effect.promise(async () => {
@@ -165,9 +186,9 @@ export const ReadPrompt = Command.make(
 /** Ends the wait of a Create that came before the prompt was read: it goes without, whatever is wrong. */
 export const StopHolding = Command.make(
   "creator/StopHolding",
-  { args: { key: Schema.String } },
-  ({ key }) =>
-    Effect.sleep(longestHold).pipe(Effect.map(() => CreatorMessage.HeldLongEnough({ key }))),
+  { args: { hold: Schema.Number }, mode: "switch" },
+  ({ hold }) =>
+    Effect.sleep(longestHold).pipe(Effect.map(() => CreatorMessage.HeldLongEnough({ hold }))),
 )
 
 /** Create again, once what held it has come. */
@@ -315,6 +336,8 @@ const CreatorModel = Schema.Struct({
   /** What the prompt's @ names stand for, the one being typed, and the models offered for it. */
   mentions: DraftMentions,
   mention: Schema.NullOr(MentionQuery),
+  /** The files its "[Image 1]" shorthand stands for. */
+  files: Schema.Array(DraftFile),
   /** The row of the @ list whose tip shows. */
   tip: Schema.NullOr(Schema.String),
   /** Claude Code's, and omp's with the machine they were read from. */
@@ -331,17 +354,28 @@ const CreatorModel = Schema.Struct({
   trees: Schema.Array(Tree),
   /** What the form chose to run it on, while a model in the prompt says otherwise. */
   chosen: Schema.NullOr(
-    Schema.Struct({ harness: Harness, ompModel: Schema.String, ompEffort: Schema.String }),
+    Schema.Struct({
+      harness: Harness,
+      ompModel: Schema.String,
+      ompEffort: Schema.String,
+      ompPreset: Schema.String,
+      extraArgs: Schema.String,
+    }),
   ),
   /** What the prompt says of the settings, `home` as a path, and the prompt it was read from. */
   says: Schema.NullOr(client.PromptSays),
   readFor: Schema.String,
   /** Who may read it: what Settings say, until changed here for this launch. */
   readers: Readers,
+  readersSetting: Readers,
   /** The settings set by hand, which what the prompt says leaves alone. */
   byHand: Schema.Array(Schema.String),
   /** Create was pressed before the prompt was read: it goes once it is. */
   holding: Schema.Boolean,
+  /** Counts the holds, so the end of one is not taken for a later one's. */
+  holds: Schema.Number,
+  /** The answer to a branch behind, while the Create it was given for goes through. */
+  update: Schema.NullOr(Schema.Boolean),
   /** Models that went back to words, since the harness picked cannot run them. */
   dropped: Schema.Array(Schema.String),
   /** @ names that are a repository's and were kept as plain words. */
@@ -362,6 +396,9 @@ const CreatorModel = Schema.Struct({
   profile: Schema.String,
   /** What it runs, and omp's model and thinking level (empty: omp's own). */
   harness: Harness,
+  /** Settings' harness, and the flags kept for it. */
+  defaultHarness: Schema.Literals(["claude", "omp", "claude-sdk"]),
+  defaultArgs: Schema.String,
   ompModel: Schema.String,
   ompEffort: Schema.String,
   /** omp's models on the picked machine (its role aliases first) and its thinking levels. */
@@ -424,6 +461,8 @@ const CreatorModel = Schema.Struct({
    */
   draftLoaded: Schema.Boolean,
   savedDraft: Schema.String,
+  /** The draft as the form itself put it on opening: not the person's edit, so not kept as one. */
+  asOpened: Schema.String,
   edits: Schema.Number,
 })
 type CreatorModel = typeof CreatorModel.Type
@@ -432,7 +471,7 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   Cancelled: {},
   /** Typing paused on a prompt not read yet; and what it says, for the prompt `key` names. */
   PausedToRead: {},
-  HeldLongEnough: { key: Schema.String },
+  HeldLongEnough: { hold: Schema.Number },
   HeardPrompt: { key: Schema.String, says: Schema.NullOr(client.PromptSays) },
   /** ⌘⇧O or ⌘⇧P with the dialog open. */
   AskedKind: {},
@@ -454,13 +493,8 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   LoadedDraft: { draft: Schema.String },
   /** Typing paused: the prompt is kept as the draft. */
   PausedTyping: {},
-  /** A file pasted or dropped into the prompt: on its way, landed at `path`, or refused. */
-  PastedFile: {
-    state: Schema.Literals(["sending", "landed", "failed"]),
-    text: Schema.String,
-    start: Schema.Number,
-    end: Schema.Number,
-  },
+  /** Files pasted or dropped into the prompt: on their way, then each one landed or refused. */
+  PastedFile: { event: AnswerFileEvent },
   FocusedProject: {},
   BlurredProject: {},
   UpdatedFilter: { value: Schema.String },
@@ -543,6 +577,8 @@ export const CreatorEvents = UiSchema.TaggedEnum({
     pickedProfile: Schema.String,
     /** What it runs, and omp's model and thinking level (empty for Claude Code, and for omp's own). */
     harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
+    /** It runs the default harness, so its flags are kept as the next one's. */
+    keepArgs: Schema.Boolean,
     model: Schema.String,
     effort: Schema.String,
     /** omp's model preset; empty for none, and for every other harness. */
@@ -614,20 +650,16 @@ export const AttachPicker = Mount.makeStream(
 )
 
 /**
- * The prompt takes a pasted or dropped file as today's throne does: it goes to
- * the agent's machine (/api/paste-file) and its path is put where the paste
- * landed. Pasted text stays the textarea's own.
+ * The prompt takes a pasted or dropped file: it goes to the agent's machine
+ * (/api/paste-file), and the prompt shows its shorthand where the paste landed.
+ * A pasted path of an image or an uploaded file is one too; other text stays
+ * the textarea's own.
  */
 export const PromptPaste = Mount.makeStream(
   "CreatorPromptPaste",
   { args: { machine: Schema.String } },
   (node: HTMLTextAreaElement, { machine }, changes) =>
-    Stream.callback<{
-      readonly state: "sending" | "landed" | "failed"
-      readonly text: string
-      readonly start: number
-      readonly end: number
-    }>(
+    Stream.callback<AnswerFileEvent>(
       Effect.fnUntraced(function* (queue) {
         // The default can arrive after the input mounts, and Advanced can override it.
         let destination = machine
@@ -638,36 +670,30 @@ export const PromptPaste = Mount.makeStream(
         ).pipe(Effect.forkScoped)
         yield* Effect.acquireRelease(
           Effect.sync(() => {
+            const offer = (event: AnswerFileEvent) => void Queue.offerUnsafe(queue, event)
             const send = (files: ReadonlyArray<File>) => {
               if (node.hasAttribute("data-upload-blocked")) {
                 Queue.offerUnsafe(queue, {
-                  state: "failed",
-                  text: "Choose an available machine before attaching files.",
-                  start: 0,
-                  end: 0,
+                  phase: "failed",
+                  id: "",
+                  reason: "Choose an available machine before attaching files.",
                 })
                 return
               }
-              const start = node.selectionStart
-              const end = node.selectionEnd
-              Queue.offerUnsafe(queue, { state: "sending", text: "", start, end })
-              void Promise.all(files.map((file) => uploadPaste(file, destination))).then(
-                (paths) =>
-                  Queue.offerUnsafe(queue, { state: "landed", text: paths.join("\n"), start, end }),
-                (error: unknown) =>
-                  Queue.offerUnsafe(queue, {
-                    state: "failed",
-                    text: error instanceof Error ? error.message : String(error),
-                    start,
-                    end,
-                  }),
-              )
+              sendFiles(node, files, destination, offer)
             }
             const onPaste = (event: ClipboardEvent) => {
               const file = pastedFile(event.clipboardData)
-              if (!file) return
+              // In the middle of a word it is the rest of that word: a folder's, an address's.
+              const apart =
+                /(?:^|\s)$/.test(node.value.slice(0, node.selectionStart)) &&
+                /^(?:\s|$)/.test(node.value.slice(node.selectionEnd))
+              const paths =
+                file || !apart ? [] : pastedPaths(event.clipboardData?.getData("text/plain") ?? "")
+              if (!file && paths.length === 0) return
               event.preventDefault()
-              send([file])
+              if (file) send([file])
+              else namePaths(node, paths, offer)
             }
             const onDragOver = (event: DragEvent) => {
               if (event.dataTransfer?.types.includes("Files")) event.preventDefault()
@@ -754,16 +780,17 @@ const unled = (model: CreatorModel): CreatorModel => {
   return { ...model, prompt: prompt.replace(/^((?:@\S+\s+)*)[,:]\s*/, "$1") }
 }
 
-/** The prompt's words for a title and a branch: what it opens with to say where and who is not among them. */
+/** The prompt's words for a title and a branch, without its files: what it opens with to say where and who is not among them. */
 const wordsOf = (given: CreatorModel) => {
   const model = unled(given)
-  return mapMentions(model.prompt, model.mentions, (one) =>
+  const words = mapMentions(model.prompt, model.mentions, (one) =>
     isHome(model, one.token) && model.prompt.slice(0, one.at).trim() === "" ? undefined : one.label,
   )
+  return model.files.reduce((text, one) => dropFile(text, [one], one.id).text, words)
 }
 
 /**
- * The prompt as the agent is sent it. Repositories go by name alone: a link to
+ * The prompt as the agent is sent it, its files by their paths. Repositories go by name alone: a link to
  * one would lead the agent out of its own worktree, to the repository itself.
  */
 const sentPrompt = (given: CreatorModel): string => {
@@ -779,16 +806,22 @@ const sentPrompt = (given: CreatorModel): string => {
       ? `${one.label}:`
       : one.label
   })
-  return toSent(named, model.mentions).trim()
+  return resolveFiles(toSent(named, model.mentions), model.files).text.trim()
 }
 
-/** The prompt as it is kept: with what its names stand for, and empty while only the dialog wrote it. */
+/** The prompt as it is kept: with what its names and files stand for, and empty while only the dialog wrote it. */
 const draftText = (model: CreatorModel): string =>
   model.prefilled !== "" &&
   model.project === model.prefilled &&
   model.prompt.trim() === `@${repoLabelIn(model)}`
     ? ""
-    : toSent(model.prompt, model.mentions)
+    : resolveFiles(toSent(landedOnly(model), model.mentions), model.files).text
+
+/** The prompt without the files still on their way: a draft read back later could not say what they were. */
+const landedOnly = (model: CreatorModel): string =>
+  model.files
+    .filter((one) => one.path === null)
+    .reduce((text, one) => dropFile(text, [one], one.id).text, model.prompt)
 
 const repoLabelIn = (model: CreatorModel) =>
   Object.values(model.mentions).find((one) => isHome(model, one.token))?.label ?? ""
@@ -819,7 +852,15 @@ const machineProblem = (model: CreatorModel, props: typeof CreatorProps.Type) =>
 }
 
 const launchProblem = (model: CreatorModel, props: typeof CreatorProps.Type) => {
-  const issue = machineProblem(model, props)
+  const lead = props.kind === "terminal" ? undefined : leadingModel(model.prompt, model.mentions)
+  // From a kept draft, by its token alone: without its list, which model that is is not known.
+  const unknown =
+    lead && modelValue(lead) === undefined
+      ? model.models.claude.length === 0
+        ? "Reading the models…"
+        : `@${lead.label} is not a model throne offers now. Pick another, or take it out.`
+      : null
+  const issue = machineProblem(model, props) ?? unknown
   if (issue || isLocal(model, props.machines) || props.kind === "terminal") return issue
   if (model.harness === "claude-sdk")
     return "API credits require the local machine. Change the machine in Advanced or choose a different agent."
@@ -851,7 +892,12 @@ const labelOf = (model: CreatorModel, path: string) =>
   Object.values(model.mentions).find((one) => repoPath(one.token) === path)?.label ?? path
 
 /** Where it works, as the prompt says: `project` for one repository, `trees` for several. */
-const placedIn = (model: CreatorModel, again: boolean): CreatorModel => {
+const placedIn = (given: CreatorModel, again: boolean): CreatorModel => {
+  // What an earlier prompt said does not outlive it: one too short to read says nothing.
+  const model =
+    given.says !== null && askOf(given, { kind: "git" }) === undefined
+      ? { ...given, says: null, readFor: "" }
+      : given
   const repos = reposIn(model.prompt, model.mentions)
   // Of several, the one picked by hand, else the one the prompt says most of the work is in.
   const home = model.home ?? model.says?.home ?? ""
@@ -865,7 +911,11 @@ const placedIn = (model: CreatorModel, again: boolean): CreatorModel => {
             (path): Tree =>
               (again ? undefined : model.trees.find((one) => one.project === path)) ?? {
                 project: path,
-                base: model.projectDefaults[path]?.base ?? "",
+                // The one it worked in till now keeps the start picked for it.
+                base:
+                  !again && path === model.project
+                    ? model.base
+                    : (model.projectDefaults[path]?.base ?? ""),
                 branches: [],
                 current: "",
                 status: null,
@@ -875,9 +925,18 @@ const placedIn = (model: CreatorModel, again: boolean): CreatorModel => {
     trees.length === model.trees.length && trees.every((one, at) => one === model.trees[at])
       ? model
       : { ...model, trees, asking: false }
+  // Among several till now, with a start picked for it there.
+  const was = model.trees.find((one) => one.project === project)
   return project === model.project && !again
     ? next
-    : { ...next, ...withProject(next, project), branches: [], current: "", asking: false }
+    : {
+        ...next,
+        ...withProject(next, project),
+        ...(was === undefined || again ? {} : { base: was.base }),
+        branches: [],
+        current: "",
+        asking: false,
+      }
 }
 
 /**
@@ -890,9 +949,16 @@ const runOn = (model: CreatorModel): CreatorModel => {
     harness: model.harness,
     ompModel: model.ompModel,
     ompEffort: model.ompEffort,
+    ompPreset: model.ompPreset,
+    extraArgs: model.extraArgs,
   }
   if (named.length === 0)
-    return model.chosen === null ? model : { ...model, ...chosen, chosen: null }
+    return model.chosen === null
+      ? model
+      : model.harness === chosen.harness
+        ? // What was set meanwhile was for this same harness: only the model was the prompt's.
+          { ...model, ompModel: chosen.ompModel, chosen: null }
+        : { ...model, ...chosen, chosen: null }
   const harness = harnessOf(named[0]!.token)
   const lead = leadingModel(model.prompt, model.mentions)
   const same = chosen.harness === harness
@@ -906,15 +972,20 @@ const runOn = (model: CreatorModel): CreatorModel => {
     ompEffort: switched ? (same ? chosen.ompEffort : "") : model.ompEffort,
     ...(switched
       ? {
-          extraArgs: "",
-          ompPreset:
-            harness === "omp" && model.ompPresets.includes(model.presetDefault)
+          extraArgs: same ? chosen.extraArgs : argsFor(model, harness),
+          ompPreset: same
+            ? chosen.ompPreset
+            : harness === "omp" && model.ompPresets.includes(model.presetDefault)
               ? model.presetDefault
               : "",
         }
       : {}),
   }
 }
+
+/** The flags a harness starts with: only the default one has any kept. */
+const argsFor = (model: CreatorModel, harness: CreatorModel["harness"]): string =>
+  harness === model.defaultHarness ? model.defaultArgs : ""
 
 /** The model with what its prompt says of where it works and what runs it. `again` reads the projects' defaults anew. */
 const placed = (model: CreatorModel, again = false): CreatorModel => runOn(placedIn(model, again))
@@ -962,7 +1033,14 @@ const askOf = (model: CreatorModel, props: { readonly kind: AgentKind }) => {
   const helpers = modelsIn(model.prompt, mentions)
     .filter((one) => one.token !== lead)
     .map((one) => one.label)
-  const chosen = model.touched.includes("readers") ? { readers } : {}
+  // Only what was switched here: Settings say the rest, which this may not have read.
+  const switched = (["decision", "endpoint"] as const).filter((one) =>
+    model.touched.includes(`readers.${one}`),
+  )
+  const chosen =
+    switched.length === 0
+      ? {}
+      : { readers: Object.fromEntries(switched.map((one) => [one, readers[one]])) }
   return {
     key: JSON.stringify([prompt, repositories, helpers, chosen]),
     prompt,
@@ -1021,6 +1099,10 @@ const change = (model: CreatorModel, ...fields: ReadonlyArray<string>) => [
   ...fields.filter((field) => !model.changed.includes(field)),
 ]
 
+/** Whether its flags are the default harness's to keep: not before throne has said which that is. */
+const keepsArgs = (model: CreatorModel): boolean =>
+  model.defaultsState === "loaded" && model.harness === model.defaultHarness
+
 /**
  * What this opening changed, as a change to throne's defaults: only those
  * fields, so a pick made before the defaults came never clears the rest.
@@ -1032,8 +1114,8 @@ const changesOf = (model: CreatorModel, kind: AgentKind): client.AgentDefaultsCh
   const agent = kind !== "terminal"
   const git = kind === "git" && model.project !== ""
   const out: Record<string, unknown> = {
-    ...(agent && has("harness") ? { harness: model.harness } : {}),
-    ...(agent && has("extraArgs") && model.harness !== "claude-sdk"
+    // Flags typed for another harness than the default are for this launch.
+    ...(agent && has("extraArgs") && keepsArgs(model) && model.harness !== "claude-sdk"
       ? { extraArgs: empty(model.extraArgs.trim()) }
       : {}),
     ...(git && (has("base") || has("prefix")) ? { for_project: model.project } : {}),
@@ -1059,6 +1141,7 @@ const agentCreated = (
   const project = git ? nameOf(projects, model.project) || repoLabelIn(model) : "scratch"
   // The server makes the worktree (or the scratch folder) and says where it went.
   const cwd = git ? model.project : name
+  const late = behinds(model).filter(updatable)
   return CreatorEvents.Created({
     kind,
     title,
@@ -1071,8 +1154,7 @@ const agentCreated = (
     repos: model.trees.map(({ project, base }) => ({
       project,
       base: base.trim(),
-      updateBase:
-        updateBase && behinds(model).some((one) => one.project === project && updatable(one)),
+      updateBase: updateBase && late.some((one) => one.project === project),
     })),
     machine: model.machine,
     // A model profile is Claude Code's environment; omp brings its own providers,
@@ -1082,6 +1164,7 @@ const agentCreated = (
     prefix: git ? model.prefix.trim() : "",
     pickedProfile: model.profile,
     harness: model.harness,
+    keepArgs: keepsArgs(model),
     model: model.ompModel.trim(),
     effort: model.ompEffort,
     preset:
@@ -1093,13 +1176,14 @@ const agentCreated = (
     extraArgs: model.harness === "claude-sdk" ? "" : model.extraArgs.trim(),
     attachments: [...model.attachments],
     openAfter: model.openAfter,
-    updateBase,
+    // Each repository that is behind, and no other: one started from a remote branch has none to update.
+    updateBase: updateBase && late.some((one) => one.project === model.project),
   })
 }
 
 /** Whether the prompt has changed since throne last kept it as the draft. */
 const draftOwed = (model: CreatorModel) =>
-  model.draftLoaded && draftText(model) !== model.savedDraft
+  model.draftLoaded && draftText(model) !== model.savedDraft && draftText(model) !== model.asOpened
 
 /** Hands what this opening changed to the App to save, when it changed anything. */
 const keep = <S extends { emit: (event: typeof CreatorEvents.Type) => S }>(
@@ -1208,6 +1292,7 @@ export const Creator = Html.component({
       prompt: "",
       mentions: {},
       mention: null,
+      files: [],
       tip: null,
       models: { claude: [], omp: [], ompSource: "" },
       project: "",
@@ -1217,8 +1302,11 @@ export const Creator = Html.component({
       says: null,
       readFor: "",
       readers: { decision: true, endpoint: true },
+      readersSetting: { decision: true, endpoint: true },
       byHand: [],
       holding: false,
+      holds: 0,
+      update: null,
       dropped: [],
       plain: [],
       prefilled: project,
@@ -1234,6 +1322,8 @@ export const Creator = Html.component({
       defaultsState: "loading",
       profile,
       harness: "claude",
+      defaultHarness: "claude",
+      defaultArgs: "",
       ompModel: "",
       ompEffort: "",
       planMode: false,
@@ -1267,6 +1357,7 @@ export const Creator = Html.component({
       asking: false,
       draftLoaded: false,
       savedDraft: "",
+      asOpened: "",
       edits: 0,
     }
     const start = $.set(project === "" ? empty : placed(withRepo(empty, $.props.projects, project)))
@@ -1294,7 +1385,12 @@ export const Creator = Html.component({
     // Closing keeps what was changed, typed fields too, as a Create would.
     // The prompt too: what was typed since the last pause is kept as the draft.
     Cancelled: ($) => {
-      const step = keep($.set({ ...$.model, savedDraft: draftText($.model) }), $.model, $.props)
+      // A Create still waiting goes with the form it was pressed in.
+      const step = keep(
+        $.set({ ...$.model, savedDraft: draftText($.model), holding: false, update: null }),
+        $.model,
+        $.props,
+      )
       const saved = draftOwed($.model)
         ? step.run(SaveDraft.make({ draft: draftText($.model) }))
         : step
@@ -1304,10 +1400,22 @@ export const Creator = Html.component({
       const ask = askOf($.model, $.props)
       return ask && ask.key !== $.model.readFor ? $.run(ReadPrompt.make(ask)) : $.model
     },
-    HeldLongEnough: ($, { key }) =>
-      $.model.holding && askOf($.model, $.props)?.key === key
-        ? $.evolve({ holding: false, readFor: key }).run(Resubmit.make())
-        : $.model,
+    // Whatever the prompt has become since, this Create has waited its time: it goes unread.
+    HeldLongEnough: ($, { hold }) => {
+      const model = $.model
+      if (!model.holding || model.holds !== hold) return model
+      // The form is New terminal's now: what was asked for was an agent.
+      if ($.props.kind === "terminal") return $.evolve({ holding: false })
+      const next = placed({
+        ...model,
+        says: null,
+        readFor: askOf(model, $.props)?.key ?? "",
+        holding: false,
+      })
+      return $.set(next)
+        .run(...reads(model, next))
+        .run(Resubmit.make())
+    },
     HeardPrompt: ($, { key, says }) => {
       const model = $.model
       const ask = askOf(model, $.props)
@@ -1333,7 +1441,8 @@ export const Creator = Html.component({
     },
     // ⌘⇧O puts the last repository in a prompt that names none; ⌘⇧P takes them all out.
     AskedKind: ($) => {
-      const model = $.model
+      // Another form was asked for: a Create still waiting was for this one as it stood.
+      const model: CreatorModel = { ...$.model, holding: false, update: null }
       const named = reposIn(model.prompt, model.mentions).length > 0
       if ($.props.kind === "git" && !named && model.lastProject !== "") {
         const next = placed({
@@ -1386,6 +1495,7 @@ export const Creator = Html.component({
         known(defaults.project) || (props.projectsLoaded === false && defaults.project)
           ? defaults.project!
           : ""
+      const untouched = !draftOwed($.model)
       // The last repository goes in the prompt of a Git agent that names none. One opened as
       // "last" leaves the kept draft as it was: with a repository, or without.
       const wants =
@@ -1435,12 +1545,16 @@ export const Creator = Html.component({
         machine,
         profile,
         harness,
+        defaultHarness: defaults.harness ?? "claude",
+        defaultArgs: defaults.extraArgs ?? "",
         ompModel,
         ompEffort,
         ompPreset,
         presetDefault,
         extraArgs:
-          !model.touched.includes("extraArgs") && defaults.extraArgs !== undefined
+          !model.touched.includes("extraArgs") &&
+          defaults.extraArgs !== undefined &&
+          harness === (defaults.harness ?? "claude")
             ? defaults.extraArgs
             : model.extraArgs,
         // Settings decides whether agents are named from their prompt; the switch starts there.
@@ -1448,14 +1562,22 @@ export const Creator = Html.component({
         autoTitle: model.touched.includes("autoTitle")
           ? model.autoTitle
           : (defaults.autoTitle ?? true),
-        readers: model.touched.includes("readers")
-          ? model.readers
-          : {
-              decision: defaults.readWithDecision ?? true,
-              endpoint: defaults.readWithEndpoint ?? true,
-            },
+        readersSetting: {
+          decision: defaults.readWithDecision ?? true,
+          endpoint: defaults.readWithEndpoint ?? true,
+        },
+        readers: {
+          decision: model.touched.includes("readers.decision")
+            ? model.readers.decision
+            : (defaults.readWithDecision ?? true),
+          endpoint: model.touched.includes("readers.endpoint")
+            ? model.readers.endpoint
+            : (defaults.readWithEndpoint ?? true),
+        },
       })
-      const branched = $.set(next).run(...reads(model, next))
+      const branched = $.set(untouched ? { ...next, asOpened: draftText(next) } : next).run(
+        ...reads(model, next),
+      )
       // Another machine: omp's models are that machine's.
       return machine !== model.machine
         ? branched.run(
@@ -1474,6 +1596,7 @@ export const Creator = Html.component({
             prompt: value,
             asking: false,
             holding: false,
+            update: null,
             dropped: [],
             edits: model.edits + 1,
           },
@@ -1501,6 +1624,7 @@ export const Creator = Html.component({
           : { ...$.model.models, claude: [...models] },
       }
       // A kept draft's models are only tokens until their list says which they are, and by what name.
+      const taken = new Set(Object.keys(now.mentions))
       const found = Object.entries(now.mentions).flatMap(([label, one]) => {
         const known =
           one.kind === "model" && one.detail === ""
@@ -1508,7 +1632,9 @@ export const Creator = Html.component({
             : undefined
         if (!known) return []
         // Not under the person's hands: a prompt they have edited keeps the name it shows.
-        const free = now.edits === 0 && now.mentions[known.label] === undefined
+        // Nor when another has the name: two providers can offer one model.
+        const free = now.edits === 0 && !taken.has(known.label)
+        if (free) taken.add(known.label)
         return [{ was: label, one: { ...known, label: free ? known.label : label } }]
       })
       if (found.length === 0) return now
@@ -1645,23 +1771,31 @@ export const Creator = Html.component({
     },
     // A prompt typed before the draft came stays; else the draft fills the empty one.
     LoadedDraft: ($, { draft }) => {
-      const model: CreatorModel = { ...$.model, savedDraft: draft, draftLoaded: true }
+      const model: CreatorModel = {
+        ...$.model,
+        savedDraft: draft,
+        asOpened: draft,
+        draftLoaded: true,
+      }
       if (draft === "" || draftText($.model) !== "") return model
       // Either harness's models: which one it runs may not be known yet.
       const claude = toDraft(draft, false, [])
-      const { draft: prompt, mentions } = toDraft(claude.draft, true, [], claude.mentions)
-      const kept = { ...model, prompt, mentions: { ...model.mentions, ...mentions } }
+      const { draft: words, mentions } = toDraft(claude.draft, true, [], claude.mentions)
+      const { text: prompt, files } = readFiles(words)
+      const kept = { ...model, prompt, files, mentions: { ...model.mentions, ...mentions } }
       const { preset, lastKind, kind } = $.props
       const repos = reposIn(prompt, kept.mentions)
       const first = preset === "" ? model.prefilled : preset
-      const next = placed(
+      const placedDraft = placed(
         kind === "scratch" && !lastKind
           ? { ...kept, prompt: withoutRepos(kept) }
           : first !== "" &&
               (preset === "" ? !lastKind && repos.length === 0 : !repos.includes(first))
-            ? withRepo(kept, $.props.projects, first)
+            ? // Opened on a repository: the draft's words, there and not where they were for.
+              withRepo({ ...kept, prompt: withoutRepos(kept) }, $.props.projects, first)
             : kept,
       )
+      const next = { ...placedDraft, asOpened: draftText(placedDraft) }
       // Its models are tokens until their lists are read.
       const read = $.set(next).run(...reads($.model, next))
       return modelsIn(next.prompt, next.mentions).length > 0
@@ -1670,25 +1804,48 @@ export const Creator = Html.component({
     },
     PausedTyping: ($) =>
       draftOwed($.model)
-        ? $.evolve({ savedDraft: draftText($.model) }).run(
+        ? $.evolve({ savedDraft: draftText($.model), asOpened: draftText($.model) }).run(
             SaveDraft.make({ draft: draftText($.model) }),
           )
         : $.model,
-    // The path goes on its own line where the paste landed, as today's throne puts it.
-    PastedFile: ($, { state, text, start, end }) => {
-      if (state === "sending") return $.evolve({ uploading: (n) => n + 1, pasteNote: null })
-      const uploading = Math.max(0, $.model.uploading - 1)
-      if (state === "failed")
-        return $.evolve({ uploading, pasteNote: `Could not paste it: ${text}` })
-      const prompt = $.model.prompt
-      const before = prompt.slice(0, start)
-      const after = prompt.slice(end)
-      const prefix = before && !before.endsWith("\n") ? "\n" : ""
-      const suffix = after && !after.startsWith("\n") ? "\n" : ""
+    PastedFile: ($, { event }) => {
+      const model = $.model
+      if (event.phase === "sending") {
+        const { text, files } = addFiles(model.prompt, model.files, event)
+        // The words after the paste are as they were: the caret goes in front of them.
+        const caret = text.length - (model.prompt.length - event.end)
+        return $.set(
+          placed({
+            ...model,
+            prompt: text,
+            files: [...files],
+            mention: null,
+            holding: false,
+            update: null,
+            uploading: model.uploading + event.files.length,
+            pasteNote: null,
+            edits: model.edits + 1,
+          }),
+        ).run(promptCaret(caret))
+      }
+      const uploading = Math.max(0, model.uploading - (event.id === "" ? 0 : 1))
+      // The draft is kept anew: with the path now, or without the file.
+      const edits = model.edits + 1
+      if (event.phase === "landed")
+        return $.evolve({
+          uploading,
+          edits,
+          files: model.files.map((one) =>
+            one.id === event.id ? { ...one, path: event.path } : one,
+          ),
+        })
+      const { text, files } = dropFile(model.prompt, model.files, event.id)
       return $.evolve({
-        prompt: `${before}${prefix}${text}${suffix}${after}`,
         uploading,
-        edits: (n) => n + 1,
+        edits,
+        prompt: text,
+        files: [...files],
+        pasteNote: `Could not paste it: ${event.reason}`,
       })
     },
     FocusedProject: ($) => $.evolve({ picking: true, filter: "", highlighted: 0 }),
@@ -1749,12 +1906,13 @@ export const Creator = Html.component({
       $.evolve({
         profile: value,
         ...(leadingModel($.model.prompt, $.model.mentions) ? {} : { ompModel: "" }),
+        chosen: $.model.chosen && { ...$.model.chosen, ompModel: "" },
         touched: touch($.model, "profile", "ompModel"),
       }),
     // Models and efforts are each harness's own (claude's "opus" means nothing to omp): a switch
     // goes back to the new one's default effort, and a model the prompt names of the other one
-    // back to words. The one it opens with gives way to the one picked here. The model holds for
-    // this opening only: never kept as a default.
+    // back to words. The one it opens with gives way to the one picked here. Both hold for
+    // this opening only: the default harness is Settings'.
     PickedRunner: ($, { value }) => {
       const { harness, model: picked } = readRunner(value)
       const was = $.model
@@ -1798,16 +1956,15 @@ export const Creator = Html.component({
                 harness === "omp" && was.ompPresets.includes(was.presetDefault)
                   ? was.presetDefault
                   : "",
-              extraArgs: "",
-              touched: touch(was, "harness", "ompModel", "ompEffort", "ompPreset", "extraArgs"),
-              changed: [
-                ...was.changed.filter((field) => field !== "extraArgs"),
-                ...(was.changed.includes("harness") ? [] : ["harness"]),
-              ],
+              extraArgs: argsFor(was, harness),
+              touched: touch(was, "harness", "ompModel", "ompEffort", "ompPreset").filter(
+                (field) => field !== "extraArgs",
+              ),
+              changed: was.changed.filter((field) => field !== "extraArgs"),
             }
           : { touched: touch(was, "ompModel") }),
       })
-      return switched ? keep($.set(model), model, $.props) : model
+      return model
     },
     PickedOmpEffort: ($, { value }) =>
       $.evolve({
@@ -1841,7 +1998,7 @@ export const Creator = Html.component({
       const next = placed({
         ...model,
         readers: { ...model.readers, [which]: !model.readers[which] },
-        touched: touch(model, "readers"),
+        touched: touch(model, `readers.${which}`),
         says: null,
         readFor: "",
         holding: false,
@@ -1866,11 +2023,17 @@ export const Creator = Html.component({
       const again = placed(project === "" ? blank : withRepo(blank, $.props.projects, project))
       const cleared = $.evolve({
         machine: $.model.defaultMachine,
+        // Its flags were kept as it started.
+        ...(keepsArgs($.model) ? { defaultArgs: $.model.extraArgs.trim() } : {}),
         ...(reset ? { ompModels: [], ompAliases: {}, ompPresets: [], ompEfforts: [] } : {}),
-        touched: $.model.touched.filter((field) => field !== "machine"),
+        touched: $.model.touched.filter(
+          (field) => field !== "machine" && !field.startsWith("readers."),
+        ),
+        readers: $.model.readersSetting,
         prompt: again.prompt,
         mentions: again.mentions,
         mention: null,
+        files: [],
         prefilled: project,
         home: null,
         trees: [],
@@ -1882,6 +2045,8 @@ export const Creator = Html.component({
         harness: again.harness,
         ompModel: again.ompModel,
         ompEffort: again.ompEffort,
+        ompPreset: again.ompPreset,
+        extraArgs: again.extraArgs,
         dropped: [],
         plain: [],
         attachments: [],
@@ -1934,9 +2099,10 @@ export const Creator = Html.component({
     Submitted: ($) => {
       // A file still uploading has no path in the prompt yet: the agent would start without it.
       if (
+        !$.props.open ||
         $.props.busy ||
         $.model.uploading > 0 ||
-        $.model.holding ||
+        ($.model.holding && $.props.kind !== "terminal") ||
         launchProblem(heard($.model), $.props)
       )
         return $.model
@@ -1964,6 +2130,7 @@ export const Creator = Html.component({
             prefix: "",
             pickedProfile: "",
             harness: "claude",
+            keepArgs: false,
             model: "",
             effort: "",
             preset: "",
@@ -1980,25 +2147,29 @@ export const Creator = Html.component({
       }
       // A repository's name that was never picked: which one, or none, is the person's to say.
       if (unpicked({ ...model, asking: true }, $.props) !== undefined)
-        return $.evolve({ asking: true, mention: null })
+        return $.evolve({ asking: true, mention: null, update: null })
       // What it says of the settings is not known yet: Create waits for that, not for long.
       const ask = askOf(model, $.props)
       if (ask && ask.key !== model.readFor)
-        return $.evolve({ holding: true })
+        return $.evolve({ holding: true, holds: model.holds + 1 })
           .run(ReadPrompt.make(ask))
-          .run(StopHolding.make({ key: ask.key }))
+          .run(StopHolding.make({ hold: model.holds + 1 }))
       // Behind its upstream and able to fast-forward: Create waits for the person's answer.
-      if (isLocal(model, $.props.machines) && behinds(model).some(updatable)) {
+      if (
+        model.update === null &&
+        isLocal(model, $.props.machines) &&
+        behinds(model).some(updatable)
+      ) {
         return $.evolve({ asking: true }).run(HtmlCommand.focus(UpdateButton, () => Component.noop))
       }
       // The draft stays until the agent starts (the App clears it then): a refused Create loses nothing.
-      return $.emit(agentCreated(model, $.props, false))
+      return $.evolve({ asking: false, update: null }).emit(
+        agentCreated(model, $.props, model.update === true),
+      )
     },
-    ChoseUpdate: ($, { update }) => {
-      if ($.props.busy || $.model.uploading > 0 || launchProblem(heard($.model), $.props))
-        return $.model
-      return $.evolve({ asking: false }).emit(agentCreated($.model, $.props, update))
-    },
+    // The same Create, its question answered: it is still read, and still asks what else it must.
+    ChoseUpdate: ($, { update }) =>
+      $.model.holding ? $.model : $.evolve({ asking: false, update }).run(Resubmit.make()),
   },
   // Each start with "Go to" off counts up `made`: a new key, so one Made for each.
   subscriptions: ({ props, model }) => [
@@ -2033,6 +2204,7 @@ export const Creator = Html.component({
     // Every field shows what will be used: what the prompt says, unless set by hand.
     const model = heard(set)
     const kind = kindOf(model, h.props)
+    const held = model.holding && kind !== "terminal"
     const { projects, machines, profiles, providers, opened } = h.props
     const git = kind === "git"
     const terminal = kind === "terminal"
@@ -2042,7 +2214,10 @@ export const Creator = Html.component({
 
     const title = promptTitle(wordsOf(model))
     const pictures = [
-      ...new Set([...imagePaths(model.prompt), ...model.attachments.filter(isImagePath)]),
+      ...new Set([
+        ...imagePaths(resolveFiles(model.prompt, model.files).text),
+        ...model.attachments.filter(isImagePath),
+      ]),
     ]
     const pictureHost = model.machine === (machines[0]?.name ?? "") ? "" : model.machine
     const pictureSrc = (path: string) =>
@@ -2729,7 +2904,12 @@ export const Creator = Html.component({
       h.div
         .class("creator-grid grid grid-cols-2 gap-x-4 gap-y-3 max-md:grid-cols-1")
         .children(...cells)
-    const drawn = terminal ? [] : draftSegments(model.prompt, model.mentions)
+    const drawn = terminal
+      ? []
+      : draftSegments(model.prompt, model.mentions).flatMap(
+          (one): ReadonlyArray<Segment | FileSegment> =>
+            typeof one === "string" ? fileSegments(one, model.files) : [one],
+        )
     const chips = drawn.some((one) => typeof one !== "string")
     const rows = terminal ? [] : rowsOf(model, h.props)
     const picked = Math.min(model.mention?.index ?? 0, rows.length - 1)
@@ -2748,7 +2928,14 @@ export const Creator = Html.component({
       }
       if (press.key !== "Backspace" || press.selectionStart === null) return undefined
       if (press.selectionStart !== press.selectionEnd) return undefined
-      const whole = mentionBefore(model.prompt, model.mentions, press.selectionStart)
+      const caret = press.selectionStart
+      const file = fileSegments(model.prompt, model.files).find(
+        (one) => typeof one !== "string" && one.at + one.file.length === caret,
+      )
+      const whole =
+        typeof file === "object"
+          ? { start: file.at, end: caret }
+          : mentionBefore(model.prompt, model.mentions, caret)
       return whole && CreatorMessage.ErasedMention(whole)
     }
     // The dialog opens on its first field: a terminal's command, an agent's prompt.
@@ -2800,7 +2987,7 @@ export const Creator = Html.component({
                     .class("compose-chips text-13 text-strong")
                     .attr("aria-hidden", "true")
                     .onMount(ScrollsWithField())
-                    .children(Words(h, drawn), model.prompt.endsWith("\n") && " "),
+                    .children(Words(h, drawn, true), model.prompt.endsWith("\n") && " "),
                 dialog
                   .initialFocus(h.textarea)
                   .key("field")
@@ -2823,7 +3010,7 @@ export const Creator = Html.component({
                   .attr("data-upload-blocked", uploadBlocked ? "" : undefined)
                   .attr(
                     "placeholder",
-                    "What would you like the agent to do? @ names a repository to work in",
+                    "What would you like the agent to do? @ to mention repos, models, agents, bots or machines",
                   )
                   .value(model.prompt)
                   .on("input", ({ value, selectionStart }) =>
@@ -2841,7 +3028,7 @@ export const Creator = Html.component({
                     PromptPaste({
                       machine:
                         model.machine === (h.props.machines[0]?.name ?? "") ? "" : model.machine,
-                    }).pipe(Mount.map((pasted) => CreatorMessage.PastedFile(pasted))),
+                    }).pipe(Mount.map((pasted) => CreatorMessage.PastedFile({ event: pasted }))),
                   ),
               ),
             rows.length > 0 &&
@@ -3027,11 +3214,9 @@ export const Creator = Html.component({
                             ? "Open terminal"
                             : "Create agent",
                     type: "submit",
-                    pending: h.props.busy || model.holding || model.uploading > 0,
+                    pending: h.props.busy || held || model.uploading > 0,
                   })
-                    .disabled(
-                      h.props.busy || model.holding || model.uploading > 0 || unavailable !== null,
-                    )
+                    .disabled(h.props.busy || held || model.uploading > 0 || unavailable !== null)
                     .on("mousedown", () => CreatorMessage.PressedCreate(), {
                       preventDefault: true,
                     }),

@@ -140,8 +140,8 @@ export function decisionActions({
           }),
         ),
         readers: optional(
-          S.Struct({ decision: S.Boolean, endpoint: S.Boolean }).annotate({
-            description: "Who may read it this once, in place of what Settings say.",
+          S.Struct({ decision: optional(S.Boolean), endpoint: optional(S.Boolean) }).annotate({
+            description: "Who may read it this once; one not given is as Settings say.",
           }),
         ),
       }),
@@ -151,7 +151,8 @@ export function decisionActions({
         // The form goes on without an answer, so nothing here may fail it or keep it waiting.
         const soon = <T>(ms: number, run: () => Promise<T>): Promise<T | null> =>
           Promise.race([run(), Bun.sleep(ms).then(() => null)]).catch(() => null)
-        const readers = chosen ?? (await soon(1000, readersNow))
+        const settled = await soon(1000, readersNow)
+        const readers = settled && { ...settled, ...chosen }
         if (readers === null || (!readers.decision && !readers.endpoint)) return none
         const text = await soon(1000, () => outside(prompt.slice(0, 8000)))
         if (text === null) return none
