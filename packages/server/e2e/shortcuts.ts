@@ -153,6 +153,12 @@ async function backdrop({ base, page, api }: System) {
   expect(overPicture[0]).toMatchObject({
     backgroundImage: expect.stringContaining("radial-gradient"),
   })
+  // Another view's header is a new one, and has it too.
+  await page.click(".rail-places a:nth-child(4)")
+  await page.waitForSelector(".backdrops", { hidden: true })
+  await waters("another view")
+  await page.goBack()
+  await page.waitForSelector("#tide")
   // How strongly is the person's, and kept.
   const strength = () => page.$eval(".bar .tide", (tide) => Number(getComputedStyle(tide).opacity))
   const before = await strength()

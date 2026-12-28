@@ -516,6 +516,24 @@ test("the appearance is kept for every browser, and checked", async () => {
   ).toBe(400)
 })
 
+test("a page still open from before Intro and Outro saves its appearance in their names", async () => {
+  const w = await world()
+  const look = (dim: number) => ({ texture: "subtle", backdrop: "field", dim })
+  const appearance = {
+    mode: "system",
+    light: "ocai",
+    dark: "execution-associates",
+    prefs: { ocai: look(0.4), "execution-associates": look(0.5), outro: look(0.6) },
+  }
+  expect((await w.http("PUT", "appearance", { appearance, themes: [] })).status).toBe(200)
+  expect((await w.http("GET", "appearance")).json.appearance).toEqual({
+    mode: "system",
+    light: "intro",
+    dark: "outro",
+    prefs: { intro: look(0.4), outro: look(0.6) },
+  })
+})
+
 test("chat and terminal text ride with the appearance, within their ranges", async () => {
   const w = await world()
   const base = { mode: "system", light: "intro", dark: "outro", prefs: {} }

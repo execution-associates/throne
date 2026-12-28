@@ -638,7 +638,8 @@ export const steps: readonly string[] = [
       'prefs', jsonb_strip_nulls(jsonb_build_object('intro', p->'ocai', 'outro', p->'execution-associates'))
         || (p - 'ocai' - 'execution-associates')))::text
     FROM (SELECT key AS k, value::jsonb->'appearance' AS a,
-        COALESCE(value::jsonb->'appearance'->'prefs', '{}') AS p
+        CASE jsonb_typeof(value::jsonb->'appearance'->'prefs') WHEN 'object'
+          THEN value::jsonb->'appearance'->'prefs' ELSE '{}' END AS p
       FROM kv WHERE key = 'appearance') AS kept
     WHERE key = k AND a->>'light' IS NOT NULL AND a->>'dark' IS NOT NULL;`,
 ]

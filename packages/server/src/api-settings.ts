@@ -95,6 +95,19 @@ const Theme = S.Record(S.String, S.Unknown)
 const appearanceKey = "appearance"
 
 /**
+ * An appearance from a page opened before the built-in themes were Intro and Outro, in
+ * their names (schema.ts renames the kept one): such a tab saves it whole.
+ */
+const renamed = { ocai: "intro", "execution-associates": "outro" } as const
+const inCurrentNames = (appearance: typeof Appearance.Type): typeof Appearance.Type => {
+  const nameOf = (id: string) => (id in renamed ? renamed[id as keyof typeof renamed] : id)
+  const prefs: Record<string, (typeof appearance.prefs)[string]> = {}
+  for (const [id, look] of Object.entries(appearance.prefs))
+    if (nameOf(id) === id || appearance.prefs[nameOf(id)] === undefined) prefs[nameOf(id)] = look
+  return { ...appearance, light: nameOf(appearance.light), dark: nameOf(appearance.dark), prefs }
+}
+
+/**
  * The appearance as the database keeps it. Themes once lived beside it there; they
  * are files now, and the first read moves any that are left (each written
  * before the row lets it go).
@@ -595,7 +608,8 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
       method: "PUT",
       path: "appearance",
       input: S.Struct({ appearance: Appearance, themes: S.Array(Theme) }),
-      run: async ({ appearance, themes }) => {
+      run: async ({ appearance: sent, themes }) => {
+        const appearance = inCurrentNames(sent)
         if (themes.length > themesLimit) throw new ActionError(`at most ${themesLimit} themes`)
         const wrong = textProblem(appearance.text)
         if (wrong) throw new ActionError(wrong)

@@ -6377,6 +6377,7 @@ export const App = Html.component({
           }),
         // The header's and footer's tide and the sidebar's glyphs, over the field and a picture alike.
         whole &&
+          prefs.tide !== 0 &&
           h.span
             .key("water")
             .class("hidden")
