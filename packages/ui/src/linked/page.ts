@@ -13,6 +13,7 @@ import { linksToBrowser } from "../desktop.ts"
 import { followMedia } from "../embed/media.ts"
 import { bridgedEventSource, bridgedFetch, bridgedWebSocket } from "../embed/shims.ts"
 import { AppRoute } from "../routes.ts"
+import { atmosphere } from "../spindrift/atmosphere.ts"
 import { followKeyboard } from "../ui/keyboard.ts"
 import { longPressMenus } from "../ui/longPress.ts"
 import { focusUnderOutsidePress } from "../ui/pressThrough.ts"
@@ -68,6 +69,7 @@ const followDownloads = () =>
 export const start = async (host: Host) => {
   ;(globalThis as { __throneLinked?: boolean }).__throneLinked = true
   Reflect.deleteProperty(window, "PushManager")
+  atmosphere()
   // Where an assistant's sign-in sends the browser, to be let into a machine from here.
   const request = host.assistants && new URL(location.href).searchParams.get("request")
   if (request) return void (await letAssistantIn(host, request))

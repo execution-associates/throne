@@ -210,6 +210,17 @@ const paint = (entry: Entry, now: number) => {
   }
 }
 
+/** One picture on a context of its own, for a script that keeps it (scripts/look.ts). */
+export const drawOnce = (
+  canvas: HTMLCanvasElement,
+  draw: (frame: Pick<Frame, "dpr" | "gl" | "height" | "program" | "width">) => void,
+) => {
+  const g = canvas.getContext("webgl2", { preserveDrawingBuffer: true })!
+  programs = new Map()
+  g.viewport(0, 0, canvas.width, canvas.height)
+  draw({ gl: g, width: canvas.width, height: canvas.height, dpr: 1, program: programFor(g) })
+}
+
 const tick = (ms: number) => {
   raf = 0
   const now = ms / 1000

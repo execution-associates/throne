@@ -432,8 +432,19 @@ const letIn = async (machine: Machine, key: KeyPair, name: string, level: Assist
   }
 }
 
+/** The sign-in, and back to where this page is. */
+const toSignIn = () =>
+  location.assign(`/api/signin/start?to=${encodeURIComponent(location.pathname + location.search)}`)
+
 const assistants: Assistants = {
-  ask: (request) => json("/api/assistant/ask", post({ request })),
+  ask: async (request) => {
+    // Signed in where assistants ask, and not yet here: that takes no tap.
+    if (!(await user())) {
+      toSignIn()
+      return new Promise<never>(() => undefined)
+    }
+    return json("/api/assistant/ask", post({ request }))
+  },
   allow: async (request, machine, name, level) => {
     const kept = (await machinesOf(here())).find((one) => one.id === machine.id)
     if (!kept) throw new Error("signed-out")
@@ -522,7 +533,7 @@ export const web: Host = {
     who: async () => (await user())?.email ?? null,
     start: async () => {
       const one = await user()
-      if (!one) return location.assign("/login?to=open")
+      if (!one) return toSignIn()
       const made = toBase64url(randomBytes(32))
       await json("/api/link/browser", post({ request: tokenHash(made), name: browserName() }))
       await keepToken({ user: one.id, token: made })

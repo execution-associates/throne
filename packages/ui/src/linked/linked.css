@@ -1,74 +1,101 @@
-/* The app's own words before and over a machine's page: they come before any theme does. */
-#gate {
-  --g-ground: #16161a;
-  --g-panel: #1f1f25;
-  --g-line: #36363f;
-  --g-text: #ececf1;
-  --g-soft: #a5a5b2;
-  --g-act: #ececf1;
-  --g-on-act: #16161a;
-  --g-bad: #ff9a8f;
-  --g-good: #7fd6a4;
-  font-family: "Host Grotesk", system-ui, sans-serif;
-  color: var(--g-text);
+/* The app's own words before and over a machine's page, in throne's default look (gate.ts wears it;
+   the site's own pages wear the same, spindrift/look.css). */
+@import "../spindrift/look.css";
+
+/* The ground before any script runs, in the system's scheme. */
+:root[data-look="throne"] {
+  --ink: var(--t-ink);
+  background: var(--t-ink);
 }
-@media (prefers-color-scheme: light) {
+#gate {
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: var(--weight);
+  color: var(--text);
+  /* One thing to do on a page: a size up from a panel's own controls. */
+  --control-h: 32px;
+}
+@media (pointer: coarse) {
   #gate {
-    --g-ground: #f7f7f5;
-    --g-panel: #fff;
-    --g-line: #dcdcd6;
-    --g-text: #1c1c20;
-    --g-soft: #62626c;
-    --g-act: #1c1c20;
-    --g-on-act: #fff;
-    --g-bad: #b3261e;
-    --g-good: #1a7f4b;
+    --control-h: 44px;
   }
 }
 #gate[data-as="page"] {
   position: fixed;
   inset: 0;
   z-index: 2000;
-  overflow: auto;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: var(--g-ground);
+  display: flex;
+  flex-direction: column;
+  background: var(--ink);
 }
 #gate[data-as="bar"] {
   position: fixed;
   inset: auto 0 0;
   z-index: 2000;
   padding: 12px 16px;
-  font-size: 14px;
-  line-height: 20px;
-  background: var(--g-panel);
-  border-top: 1px solid var(--g-line);
+  background: var(--ink-deep);
+  border-top: 1px solid var(--rule);
 }
 #gate[data-as="none"] {
   display: none;
 }
+.gate-scrim {
+  background: var(--scrim);
+}
+#gate .bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: calc(46px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 16px 0;
+  border-bottom: 1px solid var(--rule);
+}
 #gate main {
-  width: min(460px, 100%);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
+  padding: clamp(24px, 8vh, 88px) max(16px, (100% - 560px) / 2) 48px;
+}
+#gate main > * {
+  flex: none;
+}
+.gate-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#gate section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-surface);
+  background-color: var(--plate);
 }
 #gate h1 {
-  margin: 0;
   font-size: 22px;
   line-height: 28px;
   font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--white);
   text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 #gate p {
-  margin: 0;
-  font-size: 15px;
-  line-height: 22px;
-  color: var(--g-soft);
+  color: var(--muted);
+  text-wrap: pretty;
+}
+/* Nothing to say yet takes no room, and is still there for a screen reader to hear change. */
+#gate p:empty {
+  position: absolute;
 }
 #gate p.bad {
-  color: var(--g-bad);
+  color: var(--bad-words);
 }
 #gate form,
 #gate .row {
@@ -78,94 +105,54 @@
 }
 #gate label {
   flex-basis: 100%;
-  font-size: 14px;
-  line-height: 20px;
+  color: var(--text);
 }
-#gate input {
+#gate form input {
   flex: 1 1 260px;
-  min-width: 0;
-  min-height: 44px;
-  padding: 0 12px;
-  font: inherit;
-  font-size: 16px;
-  color: inherit;
-  background: var(--g-panel);
-  border: 1px solid var(--g-line);
-  border-radius: 8px;
+  width: auto;
 }
 #gate input.code {
-  font-family: "Martian Mono", ui-monospace, monospace;
-  font-size: 14px;
+  font-family: var(--label);
+  font-size: 13px;
 }
-#gate button {
-  min-height: 44px;
-  padding: 0 16px;
-  font: inherit;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-  color: inherit;
-  background: transparent;
-  border: 1px solid var(--g-line);
-  border-radius: 8px;
+/* A phone zooms into a field whose text is smaller. */
+@media (pointer: coarse) {
+  #gate form input {
+    font-size: 16px;
+  }
 }
-#gate button.act {
-  color: var(--g-on-act);
-  background: var(--g-act);
-  border-color: var(--g-act);
-}
-#gate button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-#gate button:focus-visible,
-#gate input:focus-visible {
-  outline: 2px solid var(--g-act);
-  outline-offset: 2px;
+#gate code,
+#gate ol.words {
+  font-family: var(--label);
+  color: var(--white);
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  border-radius: var(--r-control);
 }
 #gate code {
   display: block;
-  padding: 12px;
-  font-family: "Martian Mono", ui-monospace, monospace;
+  padding: 10px 12px;
   font-size: 13px;
-  line-height: 20px;
   overflow-wrap: anywhere;
   user-select: all;
-  color: var(--g-text);
-  background: var(--g-panel);
-  border: 1px solid var(--g-line);
-  border-radius: 8px;
 }
 #gate ol.words {
-  margin: 0;
-  padding: 16px;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px 16px;
-  list-style: none;
-  font-family: "Martian Mono", ui-monospace, monospace;
+  padding: 16px;
   font-size: 15px;
   line-height: 24px;
-  background: var(--g-panel);
-  border: 1px solid var(--g-line);
-  border-radius: 8px;
 }
-#gate ul.machines {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border: 1px solid var(--g-line);
-  border-radius: 10px;
-  background: var(--g-panel);
+#gate section:has(> ul.machines) {
+  padding-top: 4px;
 }
 #gate ul.machines li {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 16px;
-}
-#gate ul.machines li + li {
-  border-top: 1px solid var(--g-line);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
 }
 #gate ul.machines div {
   flex: 1;
@@ -174,31 +161,25 @@
 #gate ul.machines strong {
   display: block;
   font-size: 15px;
-  line-height: 22px;
   font-weight: 600;
+  color: var(--white);
   overflow-wrap: anywhere;
 }
 #gate ul.machines span {
-  font-size: 14px;
-  line-height: 20px;
-  color: var(--g-soft);
+  color: var(--muted);
 }
 #gate ul.machines span[data-on="true"] {
-  color: var(--g-good);
+  color: var(--good-words);
 }
 #gate label.check {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
-  font-size: 15px;
-  color: var(--g-soft);
+  min-height: var(--control-h);
+  color: var(--muted);
 }
 #gate label.check input {
   flex: none;
-  width: 20px;
-  min-height: 20px;
-  height: 20px;
 }
 #gate fieldset {
   margin: 0;
@@ -210,50 +191,33 @@
 }
 #gate legend {
   padding: 0 0 8px;
-  font-size: 14px;
-  line-height: 20px;
 }
 #gate label.choice {
   display: flex;
   gap: 12px;
   padding: 12px 16px;
-  font-size: 15px;
-  line-height: 22px;
   cursor: pointer;
-  background: var(--g-panel);
-  border: 1px solid var(--g-line);
-  border-radius: 10px;
+  background: var(--well);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-control);
 }
 #gate label.choice:has(input:checked) {
-  border-color: var(--g-act);
+  border-color: var(--white);
 }
 #gate label.choice input {
   flex: none;
-  width: 18px;
-  min-height: 18px;
-  height: 18px;
-  margin: 2px 0 0;
+  margin: 3px 0 0;
 }
 #gate label.choice span span {
   display: block;
-  color: var(--g-soft);
+  color: var(--muted);
 }
-#gate select {
-  width: 100%;
-  min-height: 44px;
-  padding: 0 12px;
-  font: inherit;
-  font-size: 16px;
-  color: inherit;
-  background: var(--g-panel);
-  border: 1px solid var(--g-line);
-  border-radius: 8px;
-}
-@media (max-width: 480px) {
-  #gate[data-as="page"] {
-    place-items: start stretch;
-    padding: 24px 16px;
+@media (width < 860px) {
+  #gate main {
+    padding-block: 24px;
   }
+}
+@media (width < 480px) {
   #gate ol.words {
     grid-template-columns: repeat(2, 1fr);
   }

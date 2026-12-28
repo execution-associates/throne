@@ -1,6 +1,8 @@
 // The look over every theme: its text holds on what it is set on, over the
 // brightest ink the field can put behind it, and its shaders get real colours.
 import { describe, expect, it } from "vitest"
+import { readFileSync } from "node:fs"
+import { defaultThemes, dress, grounds, lookSheet } from "../domain/dress.ts"
 import { FIELD_SURFACE } from "../domain/character.ts"
 import {
   builtInThemes,
@@ -75,6 +77,22 @@ describe("the look", () => {
         }
       }
     }
+  })
+
+  it("reads at AA in every word a page outside the app sets over the field", () => {
+    for (const theme of Object.values(defaultThemes)) {
+      const worn = dress(theme)
+      for (const words of ["--text", "--muted", "--bad-words", "--good-words"])
+        for (const ground of grounds(theme))
+          expect(
+            contrast(worn[words]!, ground),
+            `${theme.id} ${words} on ${ground}`,
+          ).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it("has the sheet the site and the linked page start with in step (bun run look)", () => {
+    expect(readFileSync(`${import.meta.dirname}/look.css`, "utf8")).toBe(lookSheet())
   })
 
   it("is the backdrop of throne's own themes, but for the one worn inside Claude", () => {

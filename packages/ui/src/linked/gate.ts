@@ -1,10 +1,16 @@
 // The linked page's own screens, in the app and in a browser, for machines behind a site: signing in to it, letting a machine in, and
 // what stands over a machine's page while it cannot be reached. Plain elements: they are there
-// before the UI is, and when nothing of the machine's can be asked for.
+// before the UI is, and when nothing of the machine's can be asked for. They wear throne's default
+// look, as the site's own pages do, so that nothing changes on the way from there into throne.
 import type { AssistantLevel, InviteTold, PasskeyProof, SessionProve } from "@throne/link/talk"
 import { inFours } from "@throne/link"
 import type { Asking, Chosen, Host, Machine, Seen, Told } from "./host.ts"
 import type { Link, LinkState } from "./wire.ts"
+import { FIELD_GRAIN } from "../domain/character.ts"
+import { defaultThemes, dress } from "../domain/dress.ts"
+import { attachField } from "../spindrift/paint.ts"
+import { buttonClass } from "../ui/Button.ts"
+import { fieldClass } from "../ui/Field.ts"
 
 const gate = () => document.getElementById("gate")!
 
@@ -26,18 +32,94 @@ const button = (label: string, press: () => void, act = false) =>
   element("button", {
     type: "button",
     textContent: label,
-    className: act ? "act" : "",
+    className: buttonClass(act ? "primary" : "secondary"),
     onclick: press,
   })
+
+/** The system's scheme, worn at once and whenever it changes. */
+const light = matchMedia("(prefers-color-scheme: light)")
+const wear = () => {
+  const at = gate()
+  const theme = defaultThemes[light.matches ? "light" : "dark"]
+  Object.assign(at.dataset, { theme: theme.id, scheme: theme.scheme, backdrop: "whole", field: "" })
+  for (const [name, value] of Object.entries(dress(theme))) at.style.setProperty(name, value)
+}
+
+/** The field under a page, one for as long as pages follow each other. */
+let ground: { node: HTMLElement; remove: () => void } | undefined
+const underPage = () => {
+  if (ground) return ground.node
+  const canvas = element("canvas", { className: "field-canvas" })
+  const node = element(
+    "div",
+    { className: "field-ground", ariaHidden: "true" },
+    canvas,
+    element("div", { className: "gate-scrim" }),
+  )
+  wear()
+  light.addEventListener("change", wear)
+  gate().prepend(node)
+  const field = attachField(canvas, {
+    fps: 12,
+    grain: FIELD_GRAIN[defaultThemes.dark.texture],
+    pointer: false,
+    settled: true,
+  })
+  ground = {
+    node,
+    remove: () => {
+      light.removeEventListener("change", wear)
+      field.remove()
+      node.remove()
+    },
+  }
+  return node
+}
+
+/** What a page asks or lists is on a panel, under its title and first words; a row of buttons alone is not. */
+const page = (children: ReadonlyArray<Node | string>) => {
+  const [title, first, ...rest] = children
+  const led = first instanceof HTMLParagraphElement && first.className === ""
+  const head = led ? [title!, first] : [title!]
+  const body = led ? rest : children.slice(1)
+  const asks = body.some(
+    (one) => one instanceof Element && one.matches("form, code, ol, ul, .check"),
+  )
+  return element(
+    "main",
+    {},
+    element("div", { className: "gate-head" }, ...head),
+    ...(asks ? [element("section", { data: { panel: "" } }, ...body)] : body),
+  )
+}
 
 const show = (as: "page" | "bar" | "none", ...children: Array<Node | string>) => {
   const at = gate()
   at.dataset.as = as
-  at.replaceChildren(...(as === "page" ? [element("main", {}, ...children)] : children))
+  at.classList.toggle("app", as !== "none")
+  if (as === "page")
+    at.replaceChildren(
+      underPage(),
+      element(
+        "header",
+        { className: "bar" },
+        element("span", {
+          className: "font-display text-18 font-bold uppercase tracking-label text-strong",
+          textContent: "Throne",
+        }),
+      ),
+      page(children),
+    )
+  else {
+    ground?.remove()
+    ground = undefined
+    wear()
+    at.replaceChildren(...children)
+  }
   // A page over the machine's own keeps the keyboard out of what is under it.
   document.getElementById("app")!.inert = as === "page"
   if (as === "page")
-    at.querySelector<HTMLElement>("input, button.act")?.focus({ preventScroll: true })
+    at.querySelector<HTMLElement>("input, button.control-primary")?.focus({ preventScroll: true })
 }
 
 const title = (text: string) => element("h1", { textContent: text })
@@ -109,6 +191,7 @@ export const choose = (
       const wrong = problem()
       const address = element("input", {
         id: "site",
+        className: fieldClass(),
         type: "text",
         inputMode: "url",
         autocapitalize: "off",
@@ -117,7 +200,11 @@ export const choose = (
         placeholder: "https://",
         required: true,
       })
-      const go = element("button", { type: "submit", className: "act", textContent: "Sign in" })
+      const go = element("button", {
+        type: "submit",
+        className: buttonClass("primary"),
+        textContent: "Sign in",
+      })
       const form = element(
         "form",
         {},
@@ -210,7 +297,7 @@ export const choose = (
       const wrong = problem()
       const code = element("input", {
         id: "code",
-        className: "code",
+        className: fieldClass("code"),
         type: "text",
         autocapitalize: "characters",
         autocomplete: "off",
@@ -218,7 +305,11 @@ export const choose = (
         placeholder: "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX",
         required: true,
       })
-      const go = element("button", { type: "submit", className: "act", textContent: "Connect" })
+      const go = element("button", {
+        type: "submit",
+        className: buttonClass("primary"),
+        textContent: "Connect",
+      })
       const form = element(
         "form",
         {},
@@ -654,7 +745,7 @@ export const letAssistantIn = async (host: Host, request: string) => {
       ),
     )
   })
-  const which = element("select", { id: "machine" })
+  const which = element("select", { id: "machine", className: fieldClass() })
   which.append(
     ...told.machines.map((one) => element("option", { value: one.id, textContent: one.name })),
   )
