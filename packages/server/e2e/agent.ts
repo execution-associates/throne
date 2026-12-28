@@ -1060,6 +1060,8 @@ async function repositories(s: System) {
   await page.waitForSelector('select[id$="harness"]')
   await page.select('select[id$="harness"]', "omp")
   await page.waitForSelector("xpath///a[contains(.,'Oh My Pi on')]")
+  // Off while it saves.
+  await page.waitForSelector('select[id$="harness"]:not([disabled])')
   assert.equal((await s.api<Kept>("agents/defaults")).harness, "omp")
   await s.tool("set_agent_defaults", { extraArgs: "--verbose" })
   await page.goto(`${base}/agents`)
