@@ -41,7 +41,10 @@ const why = (method: string, path: string) => {
 
 test("only what is listed as open goes through, however its address is spelled", () => {
   expect(why("GET", "/api/plan/tasks?a=1")).toBe("/api/plan/tasks?a=1")
-  expect(why("HEAD", "/api/plan/tasks")).toBe("/api/plan/tasks")
+  // A HEAD is its own question, which the page asks of a page alone.
+  expect(why("HEAD", "/api/plan/tasks")).toBe("unknown")
+  expect(why("HEAD", "/api/file/raw?path=/x")).toBe("unknown")
+  expect(why("HEAD", "/api/pages/t1/p1")).toBe("/api/pages/t1/p1")
   expect(why("PATCH", "/api/plan/tasks/a%2Fb")).toBe("/api/plan/tasks/a%2Fb")
   expect(why("POST", "/api/plan/tasks")).toBe("unknown")
   // One nobody decided on is refused, and so is every spelling of one that was refused.
@@ -154,7 +157,7 @@ test("the checked-in decisions name every route by method, and none that throne 
     lines.length,
   )
   for (const line of lines)
-    expect(line).toMatch(/^\/\S* (?:GET|POST|PUT|PATCH|DELETE) (?:open|refused: [a-z]+)$/)
+    expect(line).toMatch(/^\/\S* (?:GET|HEAD|POST|PUT|PATCH|DELETE) (?:open|refused: [a-z]+)$/)
   // Nobody has yet to decide on an action, and nothing outside /api is ever open.
   expect(lines.filter((line) => line.endsWith("undecided"))).toEqual([])
   expect(lines.filter((line) => line.endsWith("open") && !line.startsWith("/api/"))).toEqual([])

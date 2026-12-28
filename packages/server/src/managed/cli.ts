@@ -7,7 +7,15 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { inFours, toBase64url } from "@throne/link"
 import { stateDir } from "../store.ts"
-import { IdentityFile, keysOf, newIdentity, siteOf } from "./identity.ts"
+import {
+  type Device,
+  type Identity,
+  IdentityError,
+  IdentityFile,
+  keysOf,
+  newIdentity,
+  siteOf,
+} from "./identity.ts"
 import type { LinkStatus } from "./link.ts"
 import { pair, PairingError, plainName } from "./pairing.ts"
 
@@ -111,27 +119,21 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
           return /^y(?:es)?$/i.test(typed.trim())
         },
       },
-      ({ key, name }) => {
-        // Read again: another shell may have changed it meanwhile.
-        const now = file.read() ?? identity
-        if (now.secret !== identity.secret)
-          throw new PairingError(
-            "This machine's identity changed meanwhile. Run throne join again.",
-          )
-        file.write({
-          ...now,
-          devices: [
-            ...now.devices.filter((one) => one.key !== key),
-            { id: `d_${toBase64url(randomBytes(6))}`, name, key, addedAt: Date.now() },
-          ],
-        })
-      },
+      ({ key, name }) =>
+        file.admit(kept, identity, {
+          id: `d_${toBase64url(randomBytes(6))}`,
+          name,
+          key,
+          addedAt: Date.now(),
+        }),
     )
     say()
     say(`Done. ${added.name} can open this machine. throne devices lists the apps that can.`)
     return 0
   } catch (error) {
-    if (!(error instanceof PairingError)) throw error
+    if (!(error instanceof PairingError || error instanceof IdentityError)) throw error
+    // A machine that has no place here is not to keep one at the site.
+    if (!kept) await forgetAt(identity).catch(() => undefined)
     say()
     say(error.message)
     return 1
@@ -140,25 +142,33 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
   }
 }
 
+/** Tells the site that the machine is gone from it. */
+async function forgetAt({ site, machine, token }: Identity) {
+  const answer = await fetch(`${site}/api/link/machine/leave`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${machine}.${token}` },
+    signal: AbortSignal.timeout(10_000),
+  })
+  if (!answer.ok) throw new Error(`the site answered ${answer.status}`)
+}
+
 async function leave(file: IdentityFile) {
-  const kept = file.read()
-  if (!kept) {
+  // Here first: from now on nobody gets in, whatever the site says or does.
+  let gone: Identity | undefined
+  file.change((now) => {
+    gone = now
+    return undefined
+  })
+  if (!gone) {
     say("This machine is on no site.")
     return 0
   }
-  // Here first: from now on nobody gets in, whatever the site says or does.
-  file.remove()
   say("No app can open this machine any more.")
   try {
-    const answer = await fetch(`${kept.site}/api/link/machine/leave`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${kept.machine}.${kept.token}` },
-      signal: AbortSignal.timeout(10_000),
-    })
-    if (!answer.ok) throw new Error()
-    say(`${kept.site} has forgotten it.`)
+    await forgetAt(gone)
+    say(`${gone.site} has forgotten it.`)
   } catch {
-    say(`${kept.site} could not be told. Its page may still list the machine: remove it there.`)
+    say(`${gone.site} could not be told. Its page may still list the machine: remove it there.`)
   }
   return 0
 }
@@ -167,12 +177,15 @@ function devices(file: IdentityFile, dir: string, rest: ReadonlyArray<string>) {
   const kept = file.read()
   if (rest[0] === "remove") {
     const id = rest[1] ?? ""
-    const gone = kept?.devices.find((one) => one.id === id)
-    if (!kept || !gone) {
+    let gone: Device | undefined
+    file.change((now) => {
+      gone = now?.devices.find((one) => one.id === id)
+      return now && gone ? { ...now, devices: now.devices.filter((one) => one !== gone) } : now
+    })
+    if (!gone) {
       console.error(`throne: no device ${JSON.stringify(id)}; throne devices lists them`)
       return 1
     }
-    file.write({ ...kept, devices: kept.devices.filter((one) => one !== gone) })
     say(`${gone.name} can not open this machine any more. What it had open is closed.`)
     return 0
   }

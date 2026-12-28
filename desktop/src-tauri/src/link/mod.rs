@@ -108,10 +108,7 @@ impl Link {
         let mut next = kept.clone();
         change(&mut next);
         let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
-        if let Some(folder) = self.file.parent() {
-            let _ = std::fs::create_dir_all(folder);
-        }
-        std::fs::write(&self.file, bytes)
+        replace(&self.file, &bytes)
             .map_err(|_| "What this app remembers could not be saved.".to_string())?;
         *kept = next;
         Ok(())
@@ -141,6 +138,21 @@ impl Link {
             .ok_or("This app's key for the machine is gone. Connect the machine again.")?;
         Ok((machine, ours, theirs))
     }
+}
+
+/// Puts a file in the place of another in one step: a crash leaves the old one or the new one,
+/// never a part.
+fn replace(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if let Some(folder) = file.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let new = file.with_extension("json.new");
+    let mut out = std::fs::File::create(&new)?;
+    out.write_all(bytes)?;
+    out.sync_all()?;
+    drop(out);
+    std::fs::rename(&new, file)
 }
 
 /// The site's origin: https, or http on this computer.
@@ -573,8 +585,12 @@ pub fn window(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// The app's own pages, and nothing a machine, an agent or a site could name.
+/// The one document this window shows: no other page of the app's, and nothing a machine, an
+/// agent or a site could name.
 fn is_bundled(url: &url::Url) -> bool {
+    if url.path() != "/linked/index.html" {
+        return false;
+    }
     match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
         "http" | "https" => url.host_str() == Some("tauri.localhost"),
@@ -598,7 +614,13 @@ mod tests {
         assert!(bundled("http://tauri.localhost/linked/index.html"));
         for other in [
             "https://throne.example.com/",
-            "tauri://elsewhere/",
+            "tauri://localhost/index.html",
+            "tauri://localhost/linked/",
+            "tauri://localhost/linked/assets/other.html",
+            "tauri://localhost/linked/../index.html",
+            "http://tauri.localhost/index.html?pick",
+            "tauri://elsewhere/linked/index.html",
+            "https://throne.example.com/linked/index.html",
             "http://localhost:5173/",
             "file:///etc/passwd",
             "data:text/html,hi",
@@ -626,6 +648,36 @@ mod tests {
     fn a_name_is_a_line_of_text() {
         assert_eq!(plain_name("home\u{1b}[31m\n<b>"), "home31mb");
         assert_eq!(plain_name(&"x".repeat(99)).len(), 60);
+    }
+
+    #[test]
+    fn what_is_remembered_is_replaced_whole() {
+        let folder = std::env::temp_dir().join(format!("throne-link-{}", std::process::id()));
+        let file = folder.join("link.json");
+        replace(&file, b"before").unwrap();
+        // Another name for the file that was there: writing in place would change it too.
+        let kept = folder.join("kept");
+        std::fs::hard_link(&file, &kept).unwrap();
+        replace(&file, b"after").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"after");
+        assert_eq!(std::fs::read(&kept).unwrap(), b"before");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_page_may_ask_for_what_it_uses_and_no_more() {
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("../../capabilities/linked.json")).unwrap();
+        assert_eq!(file["windows"], serde_json::json!(["linked"]));
+        assert!(file.get("remote").is_none());
+        for one in file["permissions"].as_array().unwrap() {
+            let name = one.as_str().unwrap();
+            assert!(
+                !name.ends_with(":default"),
+                "{name} is a bundle of permissions"
+            );
+        }
     }
 
     /// Both ends here are snow; the journeys have the app meet the machine's own implementation.

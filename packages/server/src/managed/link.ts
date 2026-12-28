@@ -4,7 +4,7 @@
 import { mkdirSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { closed } from "@throne/link"
-import { type Identity, IdentityFile, keysOf } from "./identity.ts"
+import { type Identity, IdentityFile, isSame, keysOf } from "./identity.ts"
 import { policyLines } from "./policy.ts"
 import { RelayLink } from "./relay.ts"
 import { type ManagedDeps, ManagedSession, type SessionView } from "./session.ts"
@@ -63,13 +63,7 @@ export class ManagedLink {
     }
     const before = this.identity
     this.identity = next
-    if (
-      before &&
-      next &&
-      before.site === next.site &&
-      before.token === next.token &&
-      before.secret === next.secret
-    ) {
+    if (before && next && isSame(before, next)) {
       const kept = new Set(next.devices.map((one) => one.key))
       for (const session of this.sessions.values())
         if (session.device && !kept.has(session.device.key)) session.end("revoked")

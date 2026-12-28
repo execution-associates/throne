@@ -221,7 +221,22 @@ export async function run(s: System) {
       "the agent to finish",
     )
 
+    // A second app is being let in when another shell leaves the site: it is not let in after all.
+    const second = shell(s, "join")
+    second.type("yes")
+    const code2 = await s.until(
+      async () => /^ {4}((?:[0-9A-Z]{4}-){6}[0-9A-Z]{2})$/m.exec(second.said())?.[1],
+      "the second code",
+    )
+    const late = pairWith(relay.site, code2.replaceAll("-", ""), { name: "tablet" })
+    void late.catch(() => undefined)
+    await s.until(async () => second.said().includes("[y/N]"), "the second question")
     const left = await throne(s, ["throne", "leave"])
+    second.type("y")
+    assert.equal(await second.ended, 1)
+    assert.match(second.said(), /left its site.*Nothing was changed/s)
+    await assert.rejects(late)
+    assert.match((await throne(s, ["throne", "devices"])).out, /No app can open this machine/)
     assert.match(left.out, /No app can open this machine/)
     assert.equal(relay.left.length, 1)
 

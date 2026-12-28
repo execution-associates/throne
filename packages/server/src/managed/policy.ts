@@ -6,7 +6,7 @@ import type { ThroneAction } from "../actions.ts"
 import type { Registered } from "../http.ts"
 import { decide, linkRoutes } from "./routes.ts"
 
-const methods = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const
+const methods = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"] as const
 
 /** An address the pattern matches; below a wildcard, one that nothing lists. */
 const example = (pattern: string) =>

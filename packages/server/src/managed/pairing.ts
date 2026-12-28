@@ -145,7 +145,12 @@ export const pair = (
       if (said.t === "differ")
         return finish(new PairingError("The app says the words differ. Nothing was changed."))
       if (said.t === "kept" && agreed) {
-        keep(paired!)
+        try {
+          keep(paired!)
+        } catch (error) {
+          tell({ t: "refused" })
+          return finish(error instanceof Error ? error : new PairingError("It could not be kept."))
+        }
         tell({ t: "done" })
         return finish()
       }

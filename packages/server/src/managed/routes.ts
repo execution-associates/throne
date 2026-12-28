@@ -360,11 +360,12 @@ export const linkAccess: Readonly<Record<string, LinkAccess>> = {
 }
 
 interface Special {
-  readonly method: Method
+  /** HEAD only where the page asks with it: it is served as itself, never as a GET. */
+  readonly method: Method | "HEAD"
   /** Below /api/; `:name` is any one segment, and a last `*` the rest. */
   readonly path: string
 }
-const on = (path: string, ...methods: Method[]): ReadonlyArray<Special> =>
+const on = (path: string, ...methods: Special["method"][]): ReadonlyArray<Special> =>
   methods.map((method) => ({ method, path }))
 
 /** Routes that are no action of throne's (`notActions`, and chat's own table). */
@@ -375,7 +376,7 @@ export const linkRoutes: ReadonlyArray<Special> = [
   ...on("jobs/:name/ui", "GET"),
   ...on("page-pictures/*", "GET"),
   ...on("pages/viewer", "GET"),
-  ...on("pages/:page/:id", "GET"),
+  ...on("pages/:page/:id", "GET", "HEAD"),
   ...on("pages/:page/:id/events", "POST"),
   ...on("pages/:page/:id/state", "POST"),
   ...on("pages/:page/:id/receipt", "POST"),
@@ -479,13 +480,11 @@ export const decide = (
   const url = new URL(base)
   url.pathname = `/api/${segments.map(encodeURIComponent).join("/")}`
   url.search = given.search
-  // A HEAD is answered as its GET is.
-  const verb = method === "HEAD" ? "GET" : method
   // Throne's own routes come before its actions in one place: an agent's own queue.
   const why = refusedRoutes[segments.join("/")] ?? refusedRoutes[segments[0]!]
   if (why) return refused(why)
-  if (special(verb, segments)) return { ok: true, url }
-  const found = matchAction(actions, verb, segments)
+  if (special(method, segments)) return { ok: true, url }
+  const found = matchAction(actions, method, segments)
   if (!found) return refused("unknown")
   const access = linkAccess[found.action.name] ?? "undecided"
   return access === open ? { ok: true, url } : refused(access)

@@ -134,5 +134,5 @@ test("a machine is said to be offline since when, or never to have been online",
   const text = offline({ id: "m", online: false, since: at.getTime() }, "home")
   expect(text).toMatch(/^home has been offline since .*2/)
   expect(offline({ id: "m", online: false, since: null }, "home")).toMatch(/not been online yet/)
-  expect(offline(undefined, "home")).toMatch(/not in your account/)
+  expect(offline(undefined, "home")).toMatch(/taken off your account/)
 })

@@ -116,7 +116,8 @@ function machineAt(relay: TestRelay, name = "home") {
   cleanups.push(() => link.stop())
   /** `throne join` with somebody at the shell. */
   const join_ = (answer: (meeting: Meeting) => boolean | Promise<boolean> = () => true) => {
-    const identity = file.read() ?? newIdentity(relay.site, name)
+    const started = file.read()
+    const identity = started ?? newIdentity(relay.site, name)
     const shown = Promise.withResolvers<string>()
     const wrong: number[] = []
     const ended = pair(
@@ -127,13 +128,8 @@ function machineAt(relay: TestRelay, name = "home") {
         wrong: () => void wrong.push(1),
         ask: async (meeting) => answer(meeting),
       },
-      ({ key, name: app }) => {
-        const now = file.read() ?? identity
-        file.write({
-          ...now,
-          devices: [...now.devices, { id: `d_${now.devices.length}`, name: app, key, addedAt: 0 }],
-        })
-      },
+      ({ key, name: app }) =>
+        file.admit(started, identity, { id: `d_${key.slice(0, 6)}`, name: app, key, addedAt: 0 }),
     )
     ended.catch(() => undefined)
     return { code: shown.promise, ended, wrong, identity }
@@ -462,7 +458,7 @@ test("a device taken away at the shell: within one second of it, all it had open
   expect(machine.aborted).toEqual([])
 
   const removed = Date.now()
-  machine.file.write({ ...machine.file.read()!, devices: [] })
+  machine.file.change((now) => ({ ...now!, devices: [] }))
   const all = Promise.all([
     app.closed,
     terminal.over,
@@ -492,7 +488,7 @@ test("leaving the site ends the link, and joining again keeps nobody from before
   const machine = machineAt(relay)
   const pinned = await machine.joined()
   const app = await TestApp.open(relay.site, pinned)
-  machine.file.remove()
+  machine.file.change(() => undefined)
   await app.closed
   await until(() => !machine.link.status().connected)
   const again = await machine.joined()
@@ -580,4 +576,65 @@ test("the code names the machine's key: another key does not fit it", async () =
   expect(commits(shown, remote, fromBase64url(opening))).toBe(true)
   expect(commits(shown, newKeyPair().public, fromBase64url(opening))).toBe(false)
   void ended
+})
+
+// ---- two shells at once -----------------------------------------------------------------------
+
+test("a join that waits brings nothing back: neither an identity that left, nor an app taken away", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  await machine.joined()
+  // Taken away while the second person compares words.
+  const compared = Promise.withResolvers<boolean>()
+  const second = machine.join(() => compared.promise)
+  const app = pairWith(relay.site, await second.code)
+  await Bun.sleep(100)
+  machine.file.change((now) => ({ ...now!, devices: [] }))
+  compared.resolve(true)
+  await app
+  await second.ended
+  expect(machine.file.read()!.devices).toHaveLength(1)
+  expect(machine.file.read()!.devices[0]!.name).toBe("test app")
+
+  // The machine leaves meanwhile: the join is refused, at both ends.
+  for (const meanwhile of [
+    () => machine.file.change(() => undefined),
+    () => machine.file.change(() => newIdentity(relay.site, "another")),
+  ]) {
+    if (!machine.file.read()) machine.file.change(() => newIdentity(relay.site, "home"))
+    const waits = Promise.withResolvers<boolean>()
+    const late = machine.join(() => waits.promise)
+    const paired = pairWith(relay.site, await late.code)
+    await Bun.sleep(100)
+    meanwhile()
+    const after = machine.file.read()
+    waits.resolve(true)
+    await expect(paired).rejects.toThrow("refused")
+    await expect(late.ended).rejects.toThrow("left its site")
+    expect(machine.file.read()).toEqual(after)
+  }
+})
+
+test("many shells at once lose nothing of each other's", async () => {
+  const dir = mkdtempSync(join(homedir(), "throne-link-test-"))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  const file = new IdentityFile(dir)
+  file.change(() => newIdentity("https://throne.example.com", "home"))
+  const source = join(import.meta.dir, "../../src/managed/identity.ts")
+  const shells = Array.from({ length: 6 }, (_, shell) =>
+    Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `import { IdentityFile } from ${JSON.stringify(source)}
+         const file = new IdentityFile(${JSON.stringify(dir)})
+         for (let at = 0; at < 15; at++)
+           file.change((now) => ({ ...now, devices: [...now.devices, { id: "${shell}-" + at, name: "x", key: "${shell}-" + at, addedAt: 0 }] }))`,
+      ],
+      { stdout: "inherit", stderr: "inherit" },
+    ),
+  )
+  expect(await Promise.all(shells.map((one) => one.exited))).toEqual(Array(6).fill(0))
+  expect(new Set(file.read()!.devices.map((one) => one.id)).size).toBe(90)
+  expect(statSync(join(dir, "identity.json")).mode & 0o777).toBe(0o600)
 })
