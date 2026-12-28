@@ -1516,20 +1516,22 @@ select.caret {
   color: var(--fg);
   translate: -60% -50%;
 }
-/* Over a field a chip takes no room of its own (its edge is a shadow), so it lies
-   exactly where the field's words are. The spaces are wider there, and in the field
-   alike, for air between chips; so are the lines. */
+/* Over a field a chip takes no room of its own, so it lies exactly where the field's
+   words are, a whole space off its neighbours. Only its top and bottom reach past its
+   text, as shadows. The lines are taller for it, there and in the field alike; the
+   spaces stay as they are, since a field can only widen all of them at once. */
 .compose-chips,
 .compose-field-chips {
   line-height: 1.75;
-  word-spacing: 0.25em;
 }
 .compose-chips .mention {
   position: relative;
   margin: 0;
   padding: 0;
   border-radius: 3px;
-  box-shadow: 0 0 0 2.5px var(--chip);
+  box-shadow:
+    0 -2.5px 0 var(--chip),
+    0 2.5px 0 var(--chip);
   font-size: inherit;
 }
 .compose-chips .mention:not([data-split]) > .mention-held {
@@ -1560,11 +1562,10 @@ select.caret {
 /* The draft drawn again under the field, once it holds a chip: same box, same wrapping. */
 .compose-chips {
   position: absolute;
-  /* Out past the words by a chip's edge, which it would else cut off at a line's start. */
-  inset: 0 -3px;
+  inset: 0;
   overflow: hidden;
   padding-block: 0.25rem;
-  padding-inline: calc(var(--words-pad, 0px) + 3px);
+  padding-inline: var(--words-pad, 0px);
   white-space: pre-wrap;
   overflow-wrap: break-word;
   pointer-events: none;
@@ -1578,7 +1579,6 @@ select.caret {
 
 /* The new-agent form's prompt: its chips stand in the field's own box, which then lets them through. */
 .creator-words > .compose-chips {
-  inset-inline: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-input);
   padding-inline: 0.5rem;

@@ -53,6 +53,7 @@ import {
   LoadUsage,
   LoadMeeting,
   MarkSeen,
+  SaveAskMinimized,
   SaveUiState,
   RenderTexture,
   SavePinOrder,
@@ -2037,6 +2038,11 @@ describe("an ask in an agent's Chat", () => {
         const yes = Locator.inside(card, button("Yes"))
         s.expect(yes).toExist()
         s.click(Locator.inside(card, button(/^Minimize .+ question$/)))
+        // A poll begun before throne kept it leaves it down.
+        s.keepPending(SaveAskMinimized)
+        s.subscription('ui-state:"5 seconds"', AppMessage.TickedUiState())
+        s.resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null }))
+        s.resolve(SaveAskMinimized, AppMessage.SavedAskMinimized({ ask: "a1" }))
         s.expect(yes)
           .toBeAbsent()
           .expect(card)
@@ -2045,7 +2051,15 @@ describe("an ask in an agent's Chat", () => {
           .expect(Locator.inside(card, button(/^Dismiss .+ question$/)))
           .toExist()
         s.click(Locator.inside(card, button(/^Expand .+ question$/)))
+        s.resolve(SaveAskMinimized, AppMessage.SavedAskMinimized({ ask: "a1" }))
         s.expect(yes).toExist()
+        // Minimized on another device.
+        s.subscription('ui-state:"5 seconds"', AppMessage.TickedUiState())
+        s.resolve(
+          LoadUiState,
+          AppMessage.LoadedUiState({ folded: {}, agentOrder: null, minimizedAsks: { a1: true } }),
+        )
+        s.expect(yes).toBeAbsent()
       }),
   )
 
