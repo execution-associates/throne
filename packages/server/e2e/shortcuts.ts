@@ -299,6 +299,28 @@ async function arrives({ base, page, api, tool }: System) {
 
   // For a second after typing in a field, a row is its result and not news.
   await Bun.sleep(1000)
+  // A row added to a doc's table is its editor's own: the page goes on answering.
+  const table = await tool<{ doc: { id: string } }>("create_doc", {
+    title: "Soundings by hour",
+    text: "| Hour | Depth |\n| --- | --- |\n| Noon | Four |",
+  })
+  await page.goto(`${base}/library/${table.doc.id}`)
+  await page.waitForSelector('[aria-label="Document body"][contenteditable="true"] td')
+  const cells = await page.$$('[aria-label="Document body"] td')
+  await cells.at(-1)!.click()
+  await page.keyboard.press("Tab")
+  await page.waitForFunction(
+    () => document.querySelectorAll('[aria-label="Document body"] tr').length === 3,
+  )
+  await page.keyboard.type("Dusk")
+  await page.waitForFunction(
+    () =>
+      document.querySelector('[aria-label="Document body"] tr:last-child')?.textContent === "Dusk",
+  )
+  await page.click('.rail a[href="/now"]')
+  await page.waitForSelector(".view-now")
+  await settled()
+
   // A new ask is a toast and a card on Now; the next one's card comes without the first's.
   const ask = (question: string) => tool<{ ask_id: string }>("ask_user", { question })
   const deep = await ask("Is the harbor bar deep enough at noon?")
@@ -310,7 +332,8 @@ async function arrives({ base, page, api, tool }: System) {
   await ran("fx-fill", "cards-slide", "pier lamp")
   expect(await ranOn("harbor bar")).toEqual([])
   for (const { ask_id } of [deep, lamp]) await tool("withdraw_ask", { ask_id })
-  for (const id of [doc.id, other.doc.id]) await api(`docs/${id}`, undefined, "DELETE")
+  for (const id of [doc.id, other.doc.id, table.doc.id])
+    await api(`docs/${id}`, undefined, "DELETE")
 }
 
 /** EXA's wordmark stands in the footer, and Settings takes it away for good. */
