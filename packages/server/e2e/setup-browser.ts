@@ -36,7 +36,10 @@ export async function run(s: System) {
   const shown = (text: string, within: string) =>
     page
       .waitForFunction(
-        (needle, at) => document.querySelector<HTMLElement>(at)?.innerText.includes(needle),
+        (needle, at) =>
+          [...document.querySelectorAll<HTMLElement>(at)].some((one) =>
+            one.innerText.includes(needle),
+          ),
         { timeout: 20_000 },
         text,
         within,
@@ -81,7 +84,7 @@ export async function run(s: System) {
     }
     await press(".setup-add-provider")
     await connect("sk-not-the-key-000")
-    await shown("refused the key", form)
+    await shown("refused us", form)
     await connect(key)
     await shown("accepted the key", ".setup-model")
     await page.click(".setup-model input", { count: 3 })

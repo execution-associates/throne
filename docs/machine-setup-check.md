@@ -35,15 +35,18 @@ six words on both screens), or as an address through ssh:
 `ssh -L 8290:127.0.0.1:8290 root@<server>`, then `http://127.0.0.1:8290`.
 
 **See:** "Set up this machine", without going anywhere. Claude, Codex and Another provider, each with
-one button. Continue is off. Under each Install button is the address the installer comes from.
+one button on the same line (one under another on a narrow window). Continue is off. **Details** under
+each says where its installer comes from. Claude and Another provider say that secrets are hidden from
+the model, Codex that they are not. No unit has failed: `systemctl --failed`, and
+`systemctl show throne-llm -p NRestarts` is 0.
 
 ## 3. B: Claude
 
-Above Claude's button, **see** what Throne does with Claude Code's traffic: it reads what goes to and
-comes from Anthropic, to show replies live and hide saved secrets, and sends it to nobody else. If it
-says that Throne's tap is not running, stop: A looks at `journalctl -u throne-tap`.
+In Claude's **Details**, **see** what Throne does with Claude Code's traffic: it reads what goes to and
+comes from Anthropic, to show replies live and hide saved secrets, and sends it to nobody else. If the
+column says that the tap is down, stop: A looks at `journalctl -u throne-tap`.
 
-1. Press **Install Claude Code**. **See:** "Installing Claude Code…", then **Sign in**, within a minute.
+1. Press **Install**. **See:** "Installing Claude Code…", then **Sign in**, within a minute.
 2. Press **Sign in**. **See:** "Open Anthropic's sign-in page", and a terminal with `Paste code here`.
 3. Open the page, sign in, approve. It is Anthropic's own page, in B's own browser.
 4. The page shows a code. Copy it, click in the terminal, paste, Enter.
@@ -67,9 +70,9 @@ listed; `0`; `active`.
 
 ## 4. B: Codex
 
-1. Press **Install Codex CLI and Oh My Pi**. **See:** both installing, then **Sign in**.
+1. Press **Install**. **See:** Codex CLI and Oh My Pi installing, then **Sign in**.
 2. Press **Sign in**. **See:** "Open OpenAI's sign-in page" and a code. Open the page, type the code, approve.
-3. **See:** "One of two sign-ins done" and **Sign Oh My Pi in**. Press it: the same page, a new code.
+3. **See:** "Signed in, 1 of 2" and **Sign in** again, for Oh My Pi. Press it: the same page, a new code.
 4. **See:** "Signed in". "New agents use" still says Claude Code, and now lists Oh My Pi's models too.
 
 If OpenAI's page says device codes are off, turn them on in ChatGPT's security settings; the page
@@ -78,9 +81,9 @@ says so as well when the sign-in fails.
 ## 5. B: another provider
 
 1. **Set up**. Type the address with one letter wrong. **See:** "could not be reached".
-2. The right address, a wrong key. **See:** "refused the key".
+2. The right address, a wrong key. **See:** "refused us. Check the key first, then the address.".
 3. The address without its `/v1` (when it has one). **See:** "The address often ends in /v1".
-4. Both right. **See:** "accepted the key" and its models. Pick one, **Use this model**.
+4. Both right. **See:** "accepted the key" and its models. Pick or type one, **Use this model**.
    **See:** the provider with the model it uses, Change and Remove.
 
 **A checks** that the key is in no file and no log (B types it at A's prompt, where it is not shown):
@@ -108,7 +111,8 @@ On the Claude plan, the reply appears as it is written, not all at once. Then th
 secret `CHECK_WORD` with a made-up value of ten letters or more (Settings › Connections › Secrets, on the
 machine's own address, since the link refuses it), and asks each of the four agents to run
 `throne secret get CHECK_WORD` and repeat what it printed. **See:** both on the provider and the one on
-the Claude plan say `⟨secret CHECK_WORD⟩`, never the value. Oh My Pi on the ChatGPT plan does see it, and
+the Claude plan say `⟨secret CHECK_WORD⟩`, never the value. That is the exact value only: one an
+agent has reversed or split is not recognized. Oh My Pi on the ChatGPT plan does see it, and
 its page says at the top that secrets are not hidden there, as the setup did before that sign-in.
 
 A stops and starts Throne while an agent works (`systemctl restart throne`). **See:** the agent goes on.
@@ -117,8 +121,8 @@ B looks at each account's usage page: the plan or the credit used is the one cho
 
 ## 7. Take it down
 
-B: Settings › Agents › What agents run on: **Remove** the provider, **Sign out** of Codex and Claude.
-**See:** each row back at its first button. Then end the sessions at claude.ai and ChatGPT as well,
+B: Settings › Agents › What agents run on: **Manage** and **Remove** the provider, **Sign out** of Codex and Claude.
+**See:** each column back at its first button. Then end the sessions at claude.ai and ChatGPT as well,
 and revoke the provider's key. A: delete the server.
 
 Write down, for each step, what was seen when it was not what is said here, with the program's version

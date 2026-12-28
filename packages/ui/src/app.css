@@ -385,12 +385,12 @@
   max-height: calc(8 * var(--row-h, 30px) + 8px);
 }
 
-/* A job step's log or output on its run's page: most of a screen, then it scrolls. */
 /* A sign-in's terminal in the machine's setup: a short screen, with room for one long address. */
 @utility h-sign-in {
   height: 240px;
 }
 
+/* A job step's log or output on its run's page: most of a screen, then it scrolls. */
 @utility max-h-log {
   max-height: min(60dvh, 560px);
 }
@@ -2114,4 +2114,72 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
    of the other scheme gets an opaque canvas of its own from the browser. */
 .page-frame {
   background-color: Canvas;
+}
+
+/* The machine's setup: three ways, alike (setup/SetupPage.ts). One under another they are built the
+   same; with the room they are columns whose parts share their rows, so that the buttons are on one
+   line whatever the words above them. What the chosen one is at is below it, or below all three,
+   with a tip that points at it. */
+.setup-ways {
+  container-type: inline-size;
+}
+.setup-grid {
+  display: grid;
+  gap: 12px;
+}
+.setup-way {
+  display: grid;
+  row-gap: 12px;
+  align-content: start;
+}
+.setup-act {
+  width: 100%;
+}
+.setup-below {
+  position: relative;
+}
+.setup-below::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: var(--tip, 50%);
+  width: 12px;
+  height: 12px;
+  border: 1px solid;
+  border-color: inherit;
+  border-right: 0;
+  border-bottom: 0;
+  background: var(--ink);
+  transform: translateX(-50%) rotate(45deg);
+}
+@container (min-width: 780px) {
+  .setup-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: repeat(5, auto);
+    gap: 0 16px;
+  }
+  .setup-way {
+    grid-row: 1 / span 5;
+    grid-template-rows: subgrid;
+  }
+  .setup-way[data-at="0"] {
+    grid-column: 1;
+  }
+  .setup-way[data-at="1"] {
+    grid-column: 2;
+  }
+  .setup-way[data-at="2"] {
+    grid-column: 3;
+  }
+  .setup-below {
+    grid-row: 6;
+    grid-column: 1 / -1;
+    margin-top: 16px;
+  }
+  .setup-below[data-at="0"] {
+    --tip: calc((100% - 32px) / 6);
+  }
+  .setup-below[data-at="2"] {
+    --tip: calc(100% - (100% - 32px) / 6);
+  }
 }

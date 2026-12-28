@@ -801,7 +801,7 @@ Throne keeps the keys agents, bots, jobs and scripts need, one kind of secret (`
 - `read_login` (`login`: an id or words of the title or url, `reveal`, `otp`, `terminal`) answers a linked login's username and urls; with `reveal` its password, from then on masked by the tap in every throne and after restarts (the login is kept as revealed in kv `secret_links`, never its value; `extraMasks`), the tap handed it before the answer; with `otp` its current one-time code, which throne computes from the item's `otpauth://` seed (`totp.ts`, RFC 6238), so a code costs no call. `search_secrets` lists the logins that match too (`logins`, `loginsTotal`). `throne secret otp LOGIN` and `throne secret login LOGIN [--password]` print them.
 - `search_secrets` (`query`, `limit` 20, at most 100) finds secrets whose name, note, reference or send host hold every word (case ignored, `_` and `-` as spaces), a name equal to the query first, then one starting with it, then names holding every word; Settings › Connections › Secrets has the same search above its list, which shows the first 100.
 - Who may read one: everything that reaches throne is trusted (its own agents and bots on any machine, the person's shell, claude.ai), so there is no gate by caller. `throne secret get NAME` and `throne secret exec [NAME | VAR=NAME]... -- cmd` read through `POST /api/secrets/values` on the local listener, saying who reads (`x-throne-reader`: the session's terminal, its bot, else your shell). `read_secret` is the tool any session may call, a bot's too.
-- What guards a value is where it ends up. `read_secret` answers `⟨secret NAME⟩` unless asked `reveal: true`. And throne masks (`mask-book.ts`): every value of 8 characters or more is replaced with `⟨secret NAME⟩` (as typed, as JSON writes it in a string, and as JSON inside that does) in every request on its way to a model, tool results included, so the model never reads a key a command printed or a file held. The tap does it for Claude Code on its own login. The model gateway (`llm/gateway.ts`) does it for every model it serves: Claude Code on another provider or on Codex, subagents' models, and omp on a provider connected in the setup, which reaches it at `/llm/openai/<provider>/chat/completions` in omp's own format and streams back untouched. Decision models, and what naming sends, go through the same. A session can see one with `unmask_secret` (or `read_secret` with reveal and its terminal) until throne restarts: Claude Code's by its session id, omp's by its terminal (`x-throne-terminal`).
+- What guards a value is where it ends up. `read_secret` answers `⟨secret NAME⟩` unless asked `reveal: true`. And throne masks (`mask-book.ts`): every value of 8 characters or more is replaced with `⟨secret NAME⟩` (as typed, as JSON writes it in a string, and as JSON inside that does) in every request on its way to a model, tool results included, so the model never reads a key a command printed or a file held. The tap does it for Claude Code on its own login. The model gateway (`llm/gateway.ts`) does it for every model it serves: Claude Code on another provider or on Codex, subagents' models, and omp on a provider connected in the setup, which reaches it at `/llm/openai/<provider>/chat/completions` in omp's own format and streams back untouched. Decision models, and what naming sends, go through the same. It is the value itself that is found: one an agent has altered (reversed, split, encoded) goes through as it is. A session can see one with `unmask_secret` (or `read_secret` with reveal and its terminal) until throne restarts: Claude Code's by its session id, omp's by its terminal (`x-throne-terminal`).
 - Neither sends a request while it does not know the secrets. Throne tells the tap (`tap.sock`) and `throne llm` (`llm.sock`) at each change and within 5 s of their start (`network-secrets.ts`). While throne is down, as in a deploy, they keep what they were last told, and one that starts then reads `<state>/masks.sealed`, which throne seals with the key it seals the database's secrets with. With neither, a request waits 10 s after the start and is then refused with a 503 that says to start throne, which Claude Code tries again by itself.
 - Every session that nothing masks says so on its page, with why (`unmaskedLabel`, `throne.unmasked`): the tap was down as it started, omp on a login or provider of its own, a profile's endpoint that is not throne's, another machine, the Agent SDK, or an environment of its own that goes around the tap. Bots too. `THRONE_TAP=0` is the person's own choice and is not said. Also not masked: a value re-encoded (base64, URL encoding) or cut by line breaks.
 - Each value served is a row in `secret_reads` (name, reader, when; 90 days), so `list_secrets` and Settings say how often each was served and to whom last; the tap's own reads are not counted. `list_secrets` also names the jobs that read each.
@@ -1798,7 +1798,7 @@ here, one checked and not used yet, and how far the person went. So the app can
 be closed at any point.
 
 - **Installs** run the vendor's own installer, unchanged, as the user agents run
-  as, after a press on the button that names it: `https://claude.ai/install.sh`
+  as, after a press on Install, under which the page names what it installs: `https://claude.ai/install.sh`
   (code.claude.com/docs/en/setup), `https://chatgpt.com/codex/install.sh`
   (learn.chatgpt.com/docs/codex/cli) and `https://omp.sh/install` (its README).
   Each is downloaded whole before it runs. It is done when a login shell, which
@@ -1817,7 +1817,7 @@ be closed at any point.
   Every request of Claude Code's to Anthropic passes through it with the login in
   its headers, which goes into the request to `api.anthropic.com` and nowhere else:
   it is in no file, log, answer to throne or error
-  (`packages/server/test/tap-proxy.test.ts`). The page says before the sign-in what
+  (`packages/server/test/tap-proxy.test.ts`). Claude's Details on the page say what
   the tap does. That is a decision of the owner's, made knowing that Anthropic's terms
   (code.claude.com/docs/en/legal-and-compliance) say that nobody else may intermediate
   a Claude account's token.
@@ -1843,6 +1843,10 @@ be closed at any point.
   `hasCompletedOnboarding`, and starts omp agents with `OMP_SKIP_SETUP`. Claude
   Code's warning about bypass permissions mode is the person's to accept: until they
   have, a session on a gateway model asks before it acts (`gateway-mode.ts`).
+
+The three ways are alike: a column each, whose parts share the grid's rows, or one under
+another where there is no room. What one of them is doing or asks (a terminal, a form, its
+details) is full width under them, so that nothing beside it moves.
 
 The `setup` journey goes through all of it with stand-ins for the vendors and
 the provider. `docs/machine-setup-check.md` is the same with the real ones.

@@ -9,6 +9,7 @@ import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { linked } from "../linked/marker.ts"
 import { ErrorLine, State } from "../settings/parts.ts"
+import { Mark, type MarkKind } from "../ui.ts"
 import { ompUnmasked, tapDown } from "../ui/unmasked.ts"
 import { writeClipboard } from "../terminal/clipboard.ts"
 import { TerminalPane } from "../terminal/TerminalPane.ts"
@@ -72,6 +73,10 @@ export const SetupView = Schema.Struct({
 export type SetupView = typeof SetupView.Type
 const decodeView = Schema.decodeUnknownSync(SetupView)
 
+/** The three ways side by side. */
+const Way = Schema.Literals(["claude", "codex", "provider"])
+type Way = typeof Way.Type
+
 const prompts = ["Explain this project to me", "Find a bug and suggest a fix"] as const
 
 export const SetupMessage = UiSchema.TaggedEnum({
@@ -82,6 +87,8 @@ export const SetupMessage = UiSchema.TaggedEnum({
   Asked: { of: Schema.String, method: Schema.String, path: Schema.String, body: Schema.String },
   ToggledTerminal: {},
   Copied: { text: Schema.String },
+  /** One of the three, to look at below them: what it is doing, or its details. */
+  Chose: { way: Way, details: Schema.Boolean },
   AskedRemove: { what: Schema.NullOr(Schema.String) },
   OpenedForm: { changes: Schema.NullOr(Schema.String) },
   ClosedForm: {},
@@ -174,6 +181,9 @@ const SetupModel = Schema.Struct({
   terminal: Schema.Boolean,
   copied: Schema.NullOr(Schema.String),
   removing: Schema.NullOr(Schema.String),
+  /** The way shown below the three, and whether its details are. */
+  open: Schema.NullOr(Way),
+  details: Schema.Boolean,
   form: Schema.NullOr(
     Schema.Struct({
       changes: Schema.NullOr(Schema.String),
@@ -191,19 +201,25 @@ const SetupModel = Schema.Struct({
 type SetupModel = typeof SetupModel.Type
 
 /**
- * What throne does with Claude Code's traffic, said before the sign-in (the tap, tap.ts). Over the
- * link the chats a person opens cross it, encrypted between this app and the machine.
+ * What throne does with Claude Code's traffic (the tap, tap.ts). Over the link the chats a person
+ * opens cross it, encrypted between this app and the machine.
  */
-const ClaudeTraffic = <Message>(h: Html.H<Message>, tap: SetupView["tap"]) =>
+const claudeTraffic = (tap: SetupView["tap"]): string =>
   tap === "off"
-    ? false
+    ? "Throne's tap is switched off on this machine, so your saved secrets are not hidden from the model and replies show only once they are whole."
     : tap === "down"
-      ? h.p.class("setup-tap text-13 text-warn").attr("role", "alert").children(tapDown)
-      : h.p
-          .class("setup-tap text-12 text-muted")
-          .children(
-            `Throne on this machine reads Claude Code's traffic with Anthropic, to show replies live and hide your saved secrets from the model, and sends it to nobody but Anthropic, apart from the chats you open${linked() ? ", which reach this app encrypted" : " in Throne"}.`,
-          )
+      ? tapDown
+      : `Throne on this machine reads Claude Code's traffic with Anthropic, to show replies live and hide your saved secrets from the model, and sends it to nobody but Anthropic, apart from the chats you open${linked() ? ", which reach this app encrypted" : " in Throne"}.`
+
+/** Where an answer belongs: Oh My Pi is Codex's once Codex CLI is here, else the other provider's. */
+const wayOf = (of: string, view: SetupView | null): Way | null =>
+  of === "claude" || of === "codex"
+    ? of
+    : of === "omp"
+      ? view?.tools.some((one) => one.id === "codex" && one.installed)
+        ? "codex"
+        : "provider"
+      : null
 
 const optionsOf = (model: SetupModel) => {
   const groups = new Map<string, Array<SetupView["options"][number]>>()
@@ -235,6 +251,8 @@ export const SetupPage = Html.component({
       terminal: false,
       copied: null,
       removing: null,
+      open: null,
+      details: false,
       form: null,
       model: "",
       folder: "",
@@ -266,7 +284,7 @@ export const SetupPage = Html.component({
         ...(mine && of === "provider" ? { form: null } : {}),
         ...(view.pending !== null &&
         JSON.stringify(before?.pending) !== JSON.stringify(view.pending)
-          ? { model: view.pending.models[0] ?? "" }
+          ? { model: "" }
           : {}),
         ...($.model.folder === "" && $.props.folders[0] ? { folder: $.props.folders[0] } : {}),
       })
@@ -288,17 +306,37 @@ export const SetupPage = Html.component({
     Ticked: ($) =>
       $.model.reading ? $.model : $.evolve({ reading: true }).run(read($.model.epoch)),
     Asked: ($, { of, method, path, body }) =>
-      $.evolve({ busy: of, error: null, terminal: false, epoch: $.model.epoch + 1 }).run(
-        AskSetup.make({ of, method, path, body }),
-      ),
+      $.evolve({
+        busy: of,
+        error: null,
+        terminal: false,
+        epoch: $.model.epoch + 1,
+        details: false,
+        open: wayOf(of, $.model.view) ?? $.model.open,
+      }).run(AskSetup.make({ of, method, path, body })),
     ToggledTerminal: ($) => $.evolve({ terminal: !$.model.terminal }),
     Copied: ($, { text }) => $.evolve({ copied: text }).run(CopyCode.make({ text })),
-    AskedRemove: ($, { what }) => $.evolve({ removing: what }),
+    Chose: ($, { way, details }) =>
+      // Pressed again, it closes.
+      $.evolve({
+        open: $.model.open === way && $.model.details === details ? null : way,
+        details: details && !($.model.open === way && $.model.details),
+        removing: null,
+      }),
+    AskedRemove: ($, { what }) =>
+      $.evolve({
+        removing: what,
+        details: false,
+        open:
+          what === null ? $.model.open : what === "claude" || what === "codex" ? what : "provider",
+      }),
     OpenedForm: ($, { changes }) =>
       $.evolve({
         form: { changes, baseUrl: "", key: "", shown: false, local: null },
         error: null,
         removing: null,
+        open: "provider",
+        details: false,
       }),
     ClosedForm: ($) => $.evolve({ form: null, error: null }),
     EditedUrl: ($, { value }) =>
@@ -331,9 +369,13 @@ export const SetupPage = Html.component({
       }),
     EditedModel: ($, { value }) => $.evolve({ model: value }),
     SubmittedModel: ($) =>
-      $.evolve({ busy: "provider", error: null, epoch: $.model.epoch + 1 }).run(
-        post("provider", "/provider", { model: $.model.model }),
-      ),
+      $.evolve({
+        busy: "provider",
+        error: null,
+        epoch: $.model.epoch + 1,
+        open: "provider",
+        details: false,
+      }).run(post("provider", "/provider", { model: $.model.model })),
     Leave: ($) => $.evolve({ busy: "page", error: null }).run(LeaveSetup.make()),
     Skipped: ($) => $.emit(SetupEvents.Left()),
     EditedFolder: ($, { value }) => $.evolve({ folder: value }),
@@ -351,6 +393,8 @@ export const SetupPage = Html.component({
   view: (h, model) => {
     const view = model.view
     const errorAt = (of: string) => model.error?.of === of && ErrorLine(h, model.error.reason)
+    // The three ways need the room; a form reads better narrower.
+    const wide = view !== null && view.at !== "agent"
     const page = (...body: View.Children<SetupMessage, never>) =>
       h.div.class("view ground setup-page flex min-h-full flex-col").children(
         HeaderBar(h, {
@@ -366,7 +410,10 @@ export const SetupPage = Html.component({
           ],
         }),
         h.div
-          .class("mx-auto flex w-full max-w-chat flex-col gap-4 px-page pb-6 pt-4 max-md:px-3")
+          .class(
+            "mx-auto flex w-full flex-col gap-4 px-page pb-6 pt-4 max-md:px-3",
+            wide ? "max-w-page" : "max-w-chat",
+          )
           .children(...body),
       )
     if (view === null)
@@ -381,37 +428,6 @@ export const SetupPage = Html.component({
       view.steps.find((one) => one.tool === id && one.kind === kind)
     const waiting = (of: string) => model.busy === of
     const locked = model.busy !== null
-
-    const line = (options: {
-      readonly name: string
-      readonly about: string
-      readonly key: string
-      readonly state?: View.Input<SetupMessage, never>
-      readonly actions: View.Children<SetupMessage, never>
-      readonly body?: View.Children<SetupMessage, never>
-    }) =>
-      h.section
-        .key(options.key)
-        .class(
-          "setup-way flex flex-col gap-3 border-b border-line py-3 first:pt-0 last:border-0 last:pb-0",
-        )
-        .attr("aria-label", options.name)
-        .attr("data-way", options.key)
-        .children(
-          h.div
-            .class("flex flex-wrap items-center gap-x-4 gap-y-2")
-            .children(
-              h.div
-                .class("flex min-w-0 flex-1 flex-col gap-1 max-md:basis-full")
-                .children(
-                  h.h3.class("text-14 font-medium text-strong").children(options.name),
-                  h.p.class("text-13 text-muted").children(options.about),
-                ),
-              options.state ?? false,
-              h.div.class("flex flex-wrap items-center gap-2").children(...options.actions),
-            ),
-          ...(options.body ?? []),
-        )
 
     const terminal = (address: string) =>
       h.div
@@ -466,12 +482,7 @@ export const SetupPage = Html.component({
               h,
               "If the page said that device codes are off, turn on device code sign-in in ChatGPT's security settings (a workspace's admin does it there), then try again.",
             ),
-          h.div.class("flex flex-wrap items-center gap-2").children(
-            Button(h, { label: "Try again" })
-              .disabled(locked)
-              .on("click", asked(one.tool, "/steps", { step: one.kind, tools: [one.tool] })),
-            stop(one, "Not now"),
-          ),
+          h.div.class("flex flex-wrap items-center gap-2").children(stop(one, "Not now")),
         ]
       if (one.kind === "install")
         return [
@@ -493,7 +504,7 @@ export const SetupPage = Html.component({
               .children(Spinner(h), `Starting ${label}'s own sign-in…`)
           : h.ol.class("setup-do flex list-decimal flex-col gap-3 pl-6 text-13 text-ink").children(
               h.li.children(
-                h.div.class("flex flex-wrap items-center gap-2").children(
+                h.div.class("flex flex-wrap items-baseline gap-2").children(
                   ButtonLink(h, one.url, {
                     kind: "primary",
                     icon: "external",
@@ -547,65 +558,156 @@ export const SetupPage = Html.component({
       ]
     }
 
-    const installHint = (ids: ReadonlyArray<ToolId>) =>
-      Hint(
-        h,
-        `Runs ${ids.map((id) => `${tool(id).label}'s own installer (${tool(id).installer})`).join(" and ")} as ${view.user} on this machine.`,
+    const installWords = (ids: ReadonlyArray<ToolId>) =>
+      `Install runs ${ids.map((id) => `${tool(id).label}'s own installer (${tool(id).installer})`).join(" and ")} as ${view.user} on this machine.`
+    /** "Remove x?" with its two answers, below the three. */
+    const confirm = (what: string, words: string, go: SetupMessage, label = "Sign out") =>
+      model.removing === what &&
+      h.div.class("setup-confirm flex flex-wrap items-center gap-2").children(
+        h.span.class("text-13 text-ink").children(words),
+        Button(h, { kind: "danger", label, pending: waiting(what) })
+          .disabled(locked)
+          .on("click", go),
+        Button(h, { kind: "quiet", label: "Keep" }).on("click", M.AskedRemove({ what: null })),
       )
+    /** The one button each way has, the same width in all three. */
+    const act = (options: {
+      readonly label: string
+      readonly go: SetupMessage
+      readonly hook: string
+      readonly quiet?: boolean
+      readonly pending?: boolean
+      readonly free?: boolean
+    }) => {
+      const button = Button(h, {
+        kind: options.quiet ? "secondary" : "primary",
+        label: options.label,
+        pending: options.pending === true,
+        hook: `setup-act ${options.hook}`,
+      }).on("click", options.go)
+      return options.free ? button : button.disabled(locked)
+    }
+    const steps = (kind: Step["kind"], of: string, tools: ReadonlyArray<ToolId>) =>
+      asked(of, "/steps", { step: kind, tools })
     const install = (of: string, ids: ReadonlyArray<ToolId>) =>
-      Button(h, {
-        kind: "primary",
-        label: `Install ${ids.map((id) => tool(id).label).join(" and ")}`,
-        pending: waiting(of),
+      act({
+        label: "Install",
+        go: steps("install", of, ids),
         hook: "setup-install",
+        pending: waiting(of),
       })
-        .disabled(locked)
-        .on("click", asked(of, "/steps", { step: "install", tools: ids }))
-    const signIn = (id: ToolId, label = "Sign in") =>
-      Button(h, { kind: "primary", label, pending: waiting(id), hook: "setup-sign" })
-        .disabled(locked)
-        .on("click", asked(id, "/steps", { step: "sign_in", tools: [id] }))
-    const remove = (what: string, words: string, go: SetupMessage, label = "Sign out") =>
-      model.removing === what
-        ? [
-            h.span.class("text-13 text-ink").children(words),
-            Button(h, { kind: "danger", label, pending: waiting(what) })
-              .disabled(locked)
-              .on("click", go),
-            Button(h, { kind: "quiet", label: "Keep" }).on("click", M.AskedRemove({ what: null })),
-          ]
-        : [
-            Button(h, { kind: "quiet", label })
-              .disabled(locked)
-              .on("click", M.AskedRemove({ what })),
-          ]
+    const signIn = (id: ToolId) =>
+      act({
+        label: "Sign in",
+        go: steps("sign_in", id, [id]),
+        hook: "setup-sign",
+        pending: waiting(id),
+      })
+    /** While something of a way is under way or failed, its button leads to it or tries it again. */
+    const actOn = (way: Way, all: ReadonlyArray<Step>) => {
+      const running = all.find((one) => one.state === "running")
+      if (running)
+        return act({
+          label: running.kind === "install" ? "Installing…" : "Signing in…",
+          go: M.Chose({ way, details: false }),
+          hook: "setup-show",
+          quiet: true,
+          free: true,
+        })
+      const { kind, tool: id } = all[0]!
+      return act({
+        label: "Try again",
+        go: steps(
+          kind,
+          id,
+          kind === "install" ? all.filter((one) => one.kind === kind).map((one) => one.tool) : [id],
+        ),
+        hook: "setup-again",
+        pending: waiting(id),
+      })
+    }
+    const stateOf = (all: ReadonlyArray<Step>): readonly [MarkKind | null, string] | undefined => {
+      if (all.length === 0) return undefined
+      const running = all.find((one) => one.state === "running")
+      if (running)
+        return [
+          "starting",
+          running.kind === "install"
+            ? `Installing ${tool(running.tool).label}`
+            : "Waiting for you to sign in",
+        ]
+      return ["error", all[0]!.kind === "install" ? "Not installed" : "Sign-in did not finish"]
+    }
+
+    interface WayView {
+      readonly key: Way
+      readonly name: string
+      readonly about: string
+      readonly state: readonly [MarkKind | null, string]
+      readonly act: View.Input<SetupMessage, never>
+      /** Whether the secrets are hidden from its models: the one line said of all three. */
+      readonly hidden: readonly [boolean, string]
+      readonly runs: string
+      readonly details: ReadonlyArray<string>
+      /** What it is doing or asks, full width below the three; false parts are nothing. */
+      readonly work: View.Children<SetupMessage, never>
+    }
+    // What hiding does and does not (mask-book.ts), said where it is promised.
+    const exactly =
+      "Hiding a saved secret means that its exact value, of 8 characters or more, is replaced by its name before the model reads it. A value that an agent has altered, such as reversed or split, is not recognized."
+    const hides = [true, "Secrets are hidden from the model."] as const
 
     // ---- Claude ----
     const claude = tool("claude")
     const claudeStep = step("claude", "install") ?? step("claude", "sign_in")
-    const claudeRow = line({
+    const claudeSteps = claudeStep ? [claudeStep] : []
+    const claudeWay: WayView = {
       key: "claude",
       name: "Claude",
-      about: "Use your own Claude plan, in Claude Code.",
+      about: "Your own Claude plan.",
       state:
-        claude.signedIn &&
-        State(h, "running", claude.email ? `Signed in as ${claude.email}` : "Signed in"),
-      actions: claudeStep
-        ? []
+        stateOf(claudeSteps) ??
+        (claude.signedIn
+          ? ["running", claude.email ? `Signed in as ${claude.email}` : "Signed in"]
+          : [null, claude.installed ? "Not signed in" : "Not installed"]),
+      act: claudeStep
+        ? actOn("claude", claudeSteps)
         : claude.signedIn
-          ? remove(
-              "claude",
-              "Sign Claude Code out on this machine?",
-              asked("claude", "/steps", { step: "sign_out", tools: ["claude"] }),
-            )
-          : [claude.installed ? signIn("claude") : install("claude", ["claude"])],
-      body: [
-        !claude.installed && !claudeStep && installHint(["claude"]),
-        !claude.signedIn && claudeStep?.state !== "failed" && ClaudeTraffic(h, view.tap),
-        ...(claudeStep ? progress(claudeStep) : []),
+          ? act({
+              label: "Sign out",
+              go: M.AskedRemove({ what: "claude" }),
+              hook: "setup-sign-out",
+              quiet: true,
+            })
+          : claude.installed
+            ? signIn("claude")
+            : install("claude", ["claude"]),
+      hidden:
+        view.tap === "up"
+          ? hides
+          : [
+              false,
+              view.tap === "down"
+                ? "Secrets are not hidden: the tap is down."
+                : "Secrets are not hidden from the model.",
+            ],
+      runs: claude.installed ? "Runs in Claude Code." : "Installs Claude Code.",
+      details: [
+        ...(claude.installed ? [] : [installWords(["claude"])]),
+        claudeTraffic(view.tap),
+        ...(view.tap === "up" ? [exactly] : []),
+        "Claude Code keeps the login on this machine. Throne does not open or keep it.",
+      ],
+      work: [
+        confirm(
+          "claude",
+          "Sign Claude Code out on this machine?",
+          asked("claude", "/steps", { step: "sign_out", tools: ["claude"] }),
+        ),
+        ...claudeSteps.flatMap(progress),
         errorAt("claude"),
       ],
-    })
+    }
 
     // ---- Codex, in its own CLI and in Oh My Pi ----
     const codex = tool("codex")
@@ -618,54 +720,70 @@ export const SetupPage = Html.component({
     const ompInstall = step("omp", "install")
     const ofCodex = codex.installed || step("codex", "install") !== undefined
     const both = codex.signedIn && omp.signedIn
-    const codexRow = line({
+    const ofPlan = [...codexSteps, ...(ompInstall && ofCodex ? [ompInstall] : [])]
+    const half = codex.signedIn && omp.installed && !omp.signedIn && ofPlan.length === 0
+    const codexWay: WayView = {
       key: "codex",
       name: "Codex",
-      about: "Use your own ChatGPT plan, in Oh My Pi.",
-      state: both
-        ? State(h, "running", "Signed in")
-        : codex.signedIn && !omp.signedIn && State(h, null, "One of two sign-ins done"),
-      actions:
-        codexSteps.length > 0 || (ompInstall && ofCodex)
-          ? []
+      about: "Your own ChatGPT plan.",
+      state:
+        stateOf(ofPlan) ??
+        (both
+          ? ["running", "Signed in"]
+          : half
+            ? [null, "Signed in, 1 of 2"]
+            : [null, lacking.length > 0 ? "Not installed" : "Not signed in"]),
+      act:
+        ofPlan.length > 0
+          ? actOn("codex", ofPlan)
           : both
-            ? remove(
-                "codex",
-                "Sign Codex CLI and Oh My Pi out on this machine?",
-                asked("codex", "/steps", { step: "sign_out", tools: ["codex", "omp"] }),
-              )
+            ? act({
+                label: "Sign out",
+                go: M.AskedRemove({ what: "codex" }),
+                hook: "setup-sign-out",
+                quiet: true,
+              })
             : lacking.length > 0
-              ? [install("codex", lacking)]
-              : codex.signedIn
-                ? [
-                    signIn("omp", "Sign Oh My Pi in"),
-                    ...remove(
-                      "codex",
-                      "Sign Codex CLI out on this machine?",
-                      asked("codex", "/steps", { step: "sign_out", tools: ["codex"] }),
-                    ),
-                  ]
-                : [signIn("codex")],
-      body: [
-        h.p.class("setup-omp text-13 text-warn").children(ompUnmasked),
-        lacking.length > 0 &&
-          codexSteps.length === 0 &&
-          !(ompInstall && ofCodex) &&
-          installHint(lacking),
-        codex.signedIn &&
-          !omp.signedIn &&
-          omp.installed &&
-          !step("omp", "sign_in") &&
-          Hint(
-            h,
-            "Codex CLI is signed in. Oh My Pi, which your agents run in, keeps a sign-in of its own: the same page once more, with a new code.",
-          ),
-        ...codexSteps.flatMap(progress),
-        ...(ompInstall && ofCodex ? progress(ompInstall) : []),
+              ? install("codex", lacking)
+              : signIn(codex.signedIn ? "omp" : "codex"),
+      hidden: [false, "Secrets are not hidden from the model."],
+      runs:
+        lacking.length > 0
+          ? `Installs ${lacking.map((id) => tool(id).label).join(" and ")}.`
+          : "Runs in Oh My Pi.",
+      details: [
+        ...(lacking.length > 0 ? [installWords(lacking)] : []),
+        "Codex CLI and Oh My Pi each keep a sign-in of their own on this machine, so you sign in twice, on the same page.",
+        ompUnmasked,
+      ],
+      work: [
+        confirm(
+          "codex",
+          both
+            ? "Sign Codex CLI and Oh My Pi out on this machine?"
+            : "Sign Codex CLI out on this machine?",
+          asked("codex", "/steps", {
+            step: "sign_out",
+            tools: both ? ["codex", "omp"] : ["codex"],
+          }),
+        ),
+        ...ofPlan.flatMap(progress),
+        half &&
+          model.removing !== "codex" &&
+          h.div
+            .class("setup-half flex flex-wrap items-center gap-x-3 gap-y-2 text-13 text-ink")
+            .children(
+              h.p.children(
+                "Codex CLI is signed in. Now Oh My Pi, which your agents run in: press Sign in again for the same page and a new code.",
+              ),
+              Button(h, { kind: "quiet", label: "Sign Codex CLI out" })
+                .disabled(locked)
+                .on("click", M.AskedRemove({ what: "codex" })),
+            ),
         errorAt("codex"),
         ofCodex && errorAt("omp"),
       ],
-    })
+    }
 
     // ---- Another provider ----
     const form = model.form
@@ -772,6 +890,10 @@ export const SetupPage = Html.component({
                 .attr("autocomplete", "off")
                 .attr("autocapitalize", "none")
                 .attr("spellcheck", "false")
+                .attr(
+                  "placeholder",
+                  pending.models[0] ? `Such as ${pending.models[0]}` : "The model's name",
+                )
                 .value(model.model)
                 .on("input", ({ value }) => M.EditedModel({ value })),
               h.datalist
@@ -800,68 +922,193 @@ export const SetupPage = Html.component({
               .on("click", asked("provider-drop", "/provider/drop")),
           ),
         )
-    const providerRow = line({
+    const connected = view.providers
+    const ofProvider = ompInstall && !ofCodex ? [ompInstall] : []
+    const homeless = connected.length > 0 && runs.length === 0 && ofProvider.length === 0
+    const providerWay: WayView = {
       key: "provider",
       name: "Another provider",
-      about: "Use an address and a key of your own.",
-      actions:
-        form !== null || pending !== null
-          ? []
-          : [
-              Button(h, {
-                kind: view.providers.length === 0 ? "primary" : "secondary",
-                label: view.providers.length === 0 ? "Set up" : "Add another",
+      about: "An address and a key of your own.",
+      state:
+        stateOf(ofProvider) ??
+        (pending !== null && form === null
+          ? [null, "Key accepted, pick a model"]
+          : connected.length === 0
+            ? [null, "Not set up"]
+            : [
+                homeless ? null : "running",
+                connected.length === 1
+                  ? `${connected[0]!.host}, ${connected[0]!.model}`
+                  : `${connected.length} connected`,
+              ]),
+      act:
+        ofProvider.length > 0
+          ? actOn("provider", ofProvider)
+          : connected.length === 0
+            ? act({
+                label: "Set up",
+                go:
+                  form !== null || pending !== null
+                    ? M.Chose({ way: "provider", details: false })
+                    : M.OpenedForm({ changes: null }),
                 hook: "setup-add-provider",
+                free: form !== null || pending !== null,
+                quiet: form !== null || pending !== null,
               })
-                .disabled(locked)
-                .on("click", M.OpenedForm({ changes: null })),
-            ],
-      body: [
-        ...view.providers.map((one) =>
-          h.div
-            .key(one.name)
-            .class("setup-connected flex flex-wrap items-center gap-2")
-            .attr("data-provider", one.name)
-            .children(
-              State(h, "running", `${one.host}, using ${one.model}`),
-              h.div.class("ml-auto flex flex-wrap items-center gap-2").children(
-                ...(model.removing === one.name
-                  ? []
-                  : [
-                      Button(h, { kind: "quiet", label: "Change" })
-                        .disabled(locked)
-                        .on("click", M.OpenedForm({ changes: one.name })),
-                    ]),
-                ...remove(
-                  one.name,
-                  `Remove ${one.host} and its key from this machine?`,
-                  asked(one.name, `/provider/${encodeURIComponent(one.name)}`, {}, "DELETE"),
-                  "Remove",
-                ),
+            : act({
+                label: "Manage",
+                go: M.Chose({ way: "provider", details: false }),
+                hook: "setup-manage",
+                quiet: true,
+                free: true,
+              }),
+      hidden: hides,
+      runs: runs.length > 0 ? `Runs in ${runs.join(" or ")}.` : "Installs Oh My Pi, if needed.",
+      details: [
+        "Any OpenAI-compatible API. The key stays on this machine, and Throne sends it to that address only.",
+        "Your agents reach it through Throne on this machine, which hides your saved secrets in what they send.",
+        exactly,
+        runs.length > 0
+          ? "Oh My Pi and Claude Code can both run on it."
+          : `Your agents need a program to run in, so Oh My Pi is offered once it is connected. ${installWords(["omp"])}`,
+      ],
+      work: [
+        ...(form === null && pending === null && model.open === "provider" && !model.details
+          ? [
+              ...connected.map((one) =>
+                h.div
+                  .key(one.name)
+                  .class("setup-connected flex flex-wrap items-center gap-2")
+                  .attr("data-provider", one.name)
+                  .children(
+                    State(h, "running", `${one.host}, using ${one.model}`),
+                    h.div.class("ml-auto flex flex-wrap items-center gap-2 max-md:ml-0").children(
+                      ...(model.removing === one.name
+                        ? [
+                            confirm(
+                              one.name,
+                              `Remove ${one.host} and its key from this machine?`,
+                              asked(
+                                one.name,
+                                `/provider/${encodeURIComponent(one.name)}`,
+                                {},
+                                "DELETE",
+                              ),
+                              "Remove",
+                            ),
+                          ]
+                        : [
+                            Button(h, { kind: "quiet", label: "Change" })
+                              .disabled(locked)
+                              .on("click", M.OpenedForm({ changes: one.name })),
+                            Button(h, { kind: "quiet", label: "Remove" })
+                              .disabled(locked)
+                              .on("click", M.AskedRemove({ what: one.name })),
+                          ]),
+                    ),
+                    errorAt(one.name),
+                  ),
               ),
-              errorAt(one.name),
-            ),
-        ),
+              connected.length > 0 &&
+                h.div.class("flex").children(
+                  Button(h, { label: "Add another", hook: "setup-add-another" })
+                    .disabled(locked)
+                    .on("click", M.OpenedForm({ changes: null })),
+                ),
+            ]
+          : []),
         providerForm,
         pick,
         // An address and a key alone run nothing: a program has to be here as well.
-        view.providers.length > 0 && runs.length === 0 && !(ompInstall && !ofCodex)
-          ? h.div
-              .class("flex flex-col gap-2")
-              .children(
-                h.p
-                  .class("text-13 text-warn")
-                  .children(
-                    "Your agents need a program to run in. Oh My Pi works with any provider.",
-                  ),
-                h.div.class("flex").children(install("omp", ["omp"])),
-                installHint(["omp"]),
-              )
-          : false,
-        ...(ompInstall && !ofCodex ? progress(ompInstall) : []),
+        homeless &&
+          h.div.class("setup-homeless flex flex-wrap items-center gap-3").children(
+            h.p
+              .class("text-13 text-warn")
+              .children("Your agents need a program to run in. Oh My Pi works with any provider."),
+            Button(h, {
+              kind: "primary",
+              label: "Install Oh My Pi",
+              pending: waiting("omp"),
+              hook: "setup-install-omp",
+            })
+              .disabled(locked)
+              .on("click", steps("install", "omp", ["omp"])),
+          ),
+        ...ofProvider.flatMap(progress),
         !ofCodex && errorAt("omp"),
       ],
-    })
+    }
+
+    // ---- the three, and what the chosen one is at, below them ----
+    const ways = [claudeWay, codexWay, providerWay]
+    const busyWith = (one: WayView) => one.work.some((part) => part !== false && part !== null)
+    const open =
+      ways.find((one) => one.key === model.open && (model.details || busyWith(one))) ??
+      ways.find(busyWith)
+    const detailed = open !== undefined && open.key === model.open && model.details
+    const card = (one: WayView, at: number) => {
+      const [mark, text] = one.state
+      const shown = open?.key === one.key
+      return h.section
+        .key(one.key)
+        .class(
+          "setup-way min-w-0 rounded-surface border bg-plate p-4 shadow-lift",
+          shown ? "setup-chosen border-outline" : "border-line",
+        )
+        .attr("aria-label", one.name)
+        .attr("data-way", one.key)
+        .attr("data-at", String(at))
+        .children(
+          h.div
+            .class("flex min-w-0 flex-col gap-1")
+            .children(
+              h.h3.class("text-16 font-medium text-strong").children(one.name),
+              h.p.class("text-13 text-muted").children(one.about),
+            ),
+          h.p
+            .class("setup-state flex min-w-0 items-center gap-2 text-13 text-ink")
+            .attr("title", text)
+            .children(
+              mark !== null && Mark(h, mark, false),
+              h.span.class("min-w-0 truncate-1").children(text),
+            ),
+          one.act,
+          h.div
+            .class("setup-print flex flex-col gap-1 text-12")
+            .children(
+              h.p.class(one.hidden[0] ? "text-muted" : "text-warn").children(one.hidden[1]),
+              h.p.class("text-muted").children(one.runs),
+            ),
+          h.div.class("flex").children(
+            Button(h, { kind: "link", label: "Details", hook: "setup-details" })
+              .attr("aria-expanded", detailed && shown ? "true" : "false")
+              .attr("aria-label", `Details of ${one.name}`)
+              .on("click", M.Chose({ way: one.key, details: true })),
+          ),
+        )
+    }
+    const below = (one: WayView, at: number) =>
+      h.section
+        .key("below")
+        .class("setup-below min-w-0 rounded-surface border border-outline bg-plate p-4 shadow-lift")
+        .attr("aria-label", `${one.name}, open`)
+        .attr("data-way", one.key)
+        .attr("data-at", String(at))
+        .children(
+          h.div
+            .class("@container/panel flex min-w-0 flex-col gap-3")
+            .children(
+              h.h3.class("text-13 font-medium text-strong").children(one.name),
+              ...(detailed
+                ? [
+                    h.div
+                      .class("setup-detail flex max-w-prose flex-col gap-2 text-13 text-muted")
+                      .children(...one.details.map((text) => h.p.key(text).children(text))),
+                  ]
+                : []),
+              ...one.work,
+            ),
+        )
 
     const groups = optionsOf(model)
     const uses = h.div.class("setup-default flex flex-col gap-2").children(
@@ -905,11 +1152,25 @@ export const SetupPage = Html.component({
     if (view.at !== "agent") {
       const ready = view.options.length > 0
       return page(
-        Panel(
-          h,
-          { title: "What should your agents run on?", hook: "setup-models" },
-          Intro(h, "Pick one to go on, or connect several. Each can be changed or removed later."),
-          h.div.class("flex flex-col").children(claudeRow, codexRow, providerRow),
+        h.div
+          .class("setup-models flex flex-col gap-1")
+          .children(
+            h.h2
+              .class("text-18 font-medium text-strong")
+              .children("What should your agents run on?"),
+            Intro(
+              h,
+              "Pick one to go on, or connect several. Each can be changed or removed later.",
+            ),
+          ),
+        h.div.class("setup-ways").children(
+          h.div.class("setup-grid").children(
+            // What a way is at comes right after it, so that it is read there too; in columns it
+            // is drawn under all three.
+            ...ways.flatMap((one, at) =>
+              open?.key === one.key ? [card(one, at), below(one, at)] : [card(one, at)],
+            ),
+          ),
         ),
         ready && Panel(h, { label: "What new agents use" }, uses),
         errorAt("page"),

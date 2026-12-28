@@ -132,7 +132,11 @@ export async function run(s: System) {
   }
   const shown = (text: string, within = "body") =>
     page.waitForFunction(
-      (needle, at) => document.querySelector<HTMLElement>(at)?.innerText.includes(needle),
+      // A way is its column and, while it is open, what is below the columns.
+      (needle, at) =>
+        [...document.querySelectorAll<HTMLElement>(at)].some((one) =>
+          one.innerText.includes(needle),
+        ),
       { timeout: 20_000 },
       text,
       within,
@@ -145,6 +149,7 @@ export async function run(s: System) {
     await s.api("setup/at", { at: "models" })
     await page.goto(`${base}/now`)
     await page.waitForFunction(() => location.pathname === "/setup")
+    await click(way("claude", ".setup-details"))
     await shown("https://claude.ai/install.sh", way("claude"))
     assert.equal(
       await page.$eval(".setup-continue", (node) => (node as HTMLButtonElement).disabled),
@@ -152,7 +157,8 @@ export async function run(s: System) {
     )
 
     // What throne reads of Claude Code's is said before there is a login, and so is a tap that is down.
-    await shown("Throne's tap is not running", way("claude"))
+    await shown("Secrets are not hidden: the tap is down", way("claude"))
+    await shown("sudo systemctl restart throne-tap", way("claude"))
     tap = Bun.spawn([Bun.which("throne", { PATH: s.env.PATH! })!, "tap"], {
       env: s.env,
       stdout: "ignore",
@@ -160,7 +166,35 @@ export async function run(s: System) {
     })
     await s.until(async () => (await setup()).tap === "up", "the tap told what to mask")
     await page.goto(`${base}/setup`)
+    await shown("Secrets are hidden from the model", way("claude"))
+    await click(way("claude", ".setup-details"))
     await shown("reads Claude Code's traffic with Anthropic", way("claude"))
+    await shown("Secrets are not hidden from the model", way("codex"))
+    // Three alike: with the room their buttons are on one line and as wide, and what one of them
+    // opens moves none of them. Without it they are one under another, as wide.
+    const buttons = () =>
+      page.$$eval(".setup-act", (all) =>
+        all.map((one) => {
+          const { x, y, width } = one.getBoundingClientRect()
+          return { x: Math.round(x), y: Math.round(y), width: Math.round(width) }
+        }),
+      )
+    const open = await buttons()
+    assert.equal(open.length, 3)
+    assert.equal(new Set(open.map((one) => one.y)).size, 1)
+    assert.equal(new Set(open.map((one) => one.width)).size, 1)
+    await click(way("claude", ".setup-details"))
+    await page.waitForFunction(() => document.querySelector(".setup-below") === null)
+    assert.deepEqual(await buttons(), open)
+    await page.setViewport({ width: 390, height: 844 })
+    await page.waitForFunction(
+      () =>
+        new Set(
+          [...document.querySelectorAll(".setup-act")].map((one) => one.getBoundingClientRect().x),
+        ).size === 1,
+    )
+    assert.equal(new Set((await buttons()).map((one) => one.width)).size, 1)
+    await page.setViewport({ width: 1360, height: 900 })
 
     // The installer cannot be fetched: said, with what curl said, and tried again.
     await writeFile(join(dir, "down"), "")
@@ -214,7 +248,8 @@ export async function run(s: System) {
     await button(way("codex"), "Try again")
     await shown("QDC2-Z8HHS", way("codex", ".setup-code"))
     await writeFile(join(s.home, ".stand-in/codex-answer"), "yes")
-    await button(way("codex"), "Sign Oh My Pi in")
+    await shown("Signed in, 1 of 2", way("codex"))
+    await click(way("codex", ".setup-sign"))
     await shown("QDCE-0SXXK", way("codex", ".setup-code"))
     await writeFile(join(s.home, ".stand-in/omp-answer"), "yes")
     await shown("Sign out", way("codex"))
@@ -275,7 +310,7 @@ export async function run(s: System) {
     await shown("on the machine's own network (127.0.0.1)", form)
     assert.equal(api.asked.length, 0, "nothing was asked before that")
     await button(form, "Yes, connect to it")
-    await shown("refused the key", form)
+    await shown("refused us", form)
     await connect(api.url.slice(0, -3), key)
     await button(form, "Yes, connect to it")
     await shown("The address often ends in /v1", form)
@@ -290,6 +325,7 @@ export async function run(s: System) {
     await shown("accepted the key", pick)
     await page.goto(`${base}/setup`)
     await shown("Pick one of its 2", pick)
+    assert.equal(await page.$eval(`${pick} input`, (node) => (node as HTMLInputElement).value), "")
     await fill(`${pick} input`, "example-imaginary")
     await button(pick, "Use this model")
     await shown("No model example-imaginary", pick)
@@ -344,6 +380,7 @@ export async function run(s: System) {
     await page.goto(`${base}/settings/agents/setup`)
     await click('a[href="/setup"]')
     await has(".setup-done")
+    await click(".setup-manage")
     await button('[data-provider="local"]', "Change")
     api.rekey(secondKey)
     await fill(`${form} input[type="password"]`, secondKey)
@@ -364,8 +401,8 @@ export async function run(s: System) {
     )
     const secrets = await s.api<{ secrets: Array<{ name: string }> }>("secrets")
     assert.deepEqual(secrets.secrets, [])
-    await button(way("claude"), "Sign out")
-    await button(way("claude"), "Sign out")
+    await click(way("claude", ".setup-sign-out"))
+    await button(way("claude", ".setup-confirm"), "Sign out")
     await has(way("claude", ".setup-sign"))
     assert.match((await setup()).default!, /^omp:openai-codex\//)
 
