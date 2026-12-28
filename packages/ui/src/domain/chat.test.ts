@@ -19,13 +19,13 @@ const names = (terminals: ReadonlyArray<Terminal>, asks: Parameters<typeof waiti
   )
 
 describe("the Needs you queue", () => {
-  it("orders asks and agent questions together, the longest wait first", () => {
+  it("orders asks and agent questions together, newest first", () => {
     expect(
       names(
         [blocked("t-late", epoch + 300_000, "answer: Ship? (Yes · No)"), blocked("t-early", epoch)],
         [ask("a-mid", 120), ask("a-last", 600)],
       ),
-    ).toEqual(["t-early", "a-mid", "t-late", "a-last"])
+    ).toEqual(["a-last", "t-late", "a-mid", "t-early"])
   })
 
   it("puts money, people and permission asks first within the same minute", () => {
@@ -39,14 +39,13 @@ describe("the Needs you queue", () => {
           ask("permission", 30, { category: "permission" }),
         ],
       ),
-    ).toEqual(["permission", "people", "money", "plain", "t1"])
+    ).toEqual(["money", "people", "permission", "t1", "plain"])
   })
 
-  it("never lets a pressing ask jump an older minute", () => {
-    expect(names([blocked("old", epoch)], [ask("money", 61, { category: "money" })])).toEqual([
-      "old",
-      "money",
-    ])
+  it("never lets a pressing ask jump a newer minute", () => {
+    expect(
+      names([blocked("new", epoch + 61_000)], [ask("money", 1, { category: "money" })]),
+    ).toEqual(["new", "money"])
   })
 
   it("holds only open asks", () => {

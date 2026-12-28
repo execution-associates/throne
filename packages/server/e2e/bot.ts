@@ -178,7 +178,7 @@ export async function run(s: System) {
       .filter((one) => one.ask_id === fromAgent || one.ask_id === fromBot)
       .map((one) => [one.from, one.question])
   const agentEntry = ["agent", "Which mooring should the agent take?"]
-  const both = [agentEntry, ["bot", "Which sail should we raise?"]]
+  const both = [["bot", "Which sail should we raise?"], agentEntry]
   expect(ours((await s.tool<{ items: Entry[] }>("inbox", {})).items)).toEqual(both)
   const needs = await s.tool<{ inbox: { items: Entry[] } }>("needs_me", {})
   expect(ours(needs.inbox.items)).toEqual(both)
@@ -200,7 +200,7 @@ export async function run(s: System) {
   expect(ours((await s.tool<{ items: Entry[] }>("inbox", {})).items)).toEqual([agentEntry])
   await s.tool("inbox_drop", { ask_id: fromAgent })
   const closed = await s.tool<{ items: Entry[] }>("inbox", { state: "closed" })
-  expect(ours(closed.items).toSorted()).toEqual(both)
+  expect(ours(closed.items).toSorted()).toEqual(both.toSorted())
 
   // Each event is one line typed into the bot's terminal: the program there
   // logs every line it took, and the journey reads them back.

@@ -41,7 +41,7 @@ describe("an ask's notification", () => {
   })
 
   it("focuses its card in Now's carousel on a phone, with no Inbox over it", () => {
-    const next = openedAsk(opened("a3", "now", { fleetLoaded: true, chat: "present", asks }))
+    const next = openedAsk(opened("a1", "now", { fleetLoaded: true, chat: "present", asks }))
     expect(next.focusCard).toBe(2)
     expect(next.inbox).toBe(false)
     expect(next.openAsk).toBeNull()

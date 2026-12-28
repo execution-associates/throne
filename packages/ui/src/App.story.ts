@@ -208,6 +208,54 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("a newer ask goes in ahead of the card being read, which stays the focused one", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const focused = () => {
+        const one = waiting(shownWorld(s.model))[s.model.focusCard]
+        return one?.kind === "ask" ? one.ask.id : undefined
+      }
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf() }))
+      s.send(AppMessage.LoadedAsks({ rev: 0, asks: [ask("old", 0), ask("mid", 120)], now: 0 }))
+      assert.strictEqual(focused(), "mid")
+      s.send(AppMessage.ChangedAsk({ ask: ask("new", 240), now: 0 }))
+      assert.strictEqual(s.model.focusCard, 1)
+      assert.strictEqual(focused(), "mid")
+      // Withdrawn while it was read: the one after it takes its place.
+      s.send(
+        AppMessage.ChangedAsk({
+          ask: ask("mid", 120, { state: "withdrawn", revision: 2 }),
+          now: 0,
+        }),
+      )
+      assert.strictEqual(focused(), "old")
+      // Away from Now with the first card focused, an arrival takes its place.
+      s.send(AppMessage.MovedInbox({ by: -1 }))
+      assert.strictEqual(focused(), "new")
+      s.send(AppMessage.ChangedVisibility({ visible: false }))
+      s.send(AppMessage.ChangedAsk({ ask: ask("newest", 360), now: 0 }))
+      assert.strictEqual(focused(), "newest")
+    }),
+  )
+
+  it.effect("Undo brings a dismissed ask back as the focused card, its stream event first", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf() }))
+      s.send(AppMessage.LoadedAsks({ rev: 0, asks: [ask("a", 120), ask("b", 0)], now: 0 }))
+      s.send(AppMessage.PressedDrop())
+      const until = new Date(Date.now() + 60_000).toISOString()
+      const dropped = ask("a", 120, { state: "dropped", reopen_until: until, revision: 2 })
+      s.resolve(DropAskNow, AppMessage.SettledDrop({ ask: dropped }))
+      s.send(AppMessage.PressedUndoDrop()).keepPending(ReopenAskNow)
+      const back = ask("a", 120, { revision: 3 })
+      s.send(AppMessage.ChangedAsk({ ask: back, now: 0 }))
+      s.resolve(ReopenAskNow, AppMessage.SettledAsk({ ask: back }))
+      const one = waiting(shownWorld(s.model))[s.model.focusCard]
+      assert.strictEqual(one?.kind === "ask" ? one.ask.id : "", "a")
+    }),
+  )
+
   it.effect(
     "the Inbox opened on an agent's page starts at that agent's ask; with none waiting, at the first",
     () =>
