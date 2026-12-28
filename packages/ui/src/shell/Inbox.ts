@@ -73,6 +73,9 @@ const carousel = (name: string) =>
             Queue.offerUnsafe(selected, wanted)
           })
           embla.on("reInit", () => {
+            // The slide on screen was answered away: the one in its place is shown now.
+            if (!shown || !embla.containerNode().contains(shown))
+              shown = embla.slideNodes()[embla.selectedScrollSnap()]
             if (wanted < embla.scrollSnapList().length && embla.selectedScrollSnap() !== wanted)
               embla.scrollTo(wanted, true)
           })

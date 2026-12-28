@@ -4960,7 +4960,16 @@ export const App = Html.component({
         const answeredAsks = Object.fromEntries(
           Object.entries(model.answeredAsks).filter(([id]) => id !== message.ask.id),
         )
-        return $.set({ ...withWorld(asksWith(message.ask, 0)), answeredAsks })
+        const settled = { ...withWorld(asksWith(message.ask, 0)), answeredAsks }
+        // Brought back by an Undo: it is the focused card again, whichever of this
+        // and its own event on the stream comes first.
+        const back =
+          message.ask.state === "open"
+            ? waiting(shownWorld(settled)).findIndex(
+                (one) => one.kind === "ask" && one.ask.id === message.ask.id,
+              )
+            : -1
+        return $.set(back < 0 ? settled : { ...settled, focusCard: back })
       }
       case "FailedAsk": {
         const answeredAsks = Object.fromEntries(

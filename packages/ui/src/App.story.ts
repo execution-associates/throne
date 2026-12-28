@@ -238,6 +238,24 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("Undo brings a dismissed ask back as the focused card, its stream event first", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf() }))
+      s.send(AppMessage.LoadedAsks({ rev: 0, asks: [ask("a", 120), ask("b", 0)], now: 0 }))
+      s.send(AppMessage.PressedDrop())
+      const until = new Date(Date.now() + 60_000).toISOString()
+      const dropped = ask("a", 120, { state: "dropped", reopen_until: until, revision: 2 })
+      s.resolve(DropAskNow, AppMessage.SettledDrop({ ask: dropped }))
+      s.send(AppMessage.PressedUndoDrop()).keepPending(ReopenAskNow)
+      const back = ask("a", 120, { revision: 3 })
+      s.send(AppMessage.ChangedAsk({ ask: back, now: 0 }))
+      s.resolve(ReopenAskNow, AppMessage.SettledAsk({ ask: back }))
+      const one = waiting(shownWorld(s.model))[s.model.focusCard]
+      assert.strictEqual(one?.kind === "ask" ? one.ask.id : "", "a")
+    }),
+  )
+
   it.effect(
     "the Inbox opened on an agent's page starts at that agent's ask; with none waiting, at the first",
     () =>
