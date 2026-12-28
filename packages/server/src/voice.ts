@@ -11,7 +11,7 @@ import { action, ActionError, type ThroneAction, runAction } from "./actions.ts"
 import { agentEntry, findAgent, machineArg } from "./agents-find.ts"
 import type { Notice, PushKind } from "./push.ts"
 import { gatewayContext } from "./gateway/http.ts"
-import { type ReplyInbox, replyOwner, replyWait } from "./replies.ts"
+import { callerOwner, type ReplyInbox, replyWait } from "./replies.ts"
 
 const S = Schema
 const optional = Schema.optionalKey
@@ -334,10 +334,13 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<ThroneAction> {
         ),
       }),
       run: async ({ message_id, include_read, list_uncollected, timeout_seconds }) => {
-        if (message_id !== undefined && !(await deps.replies.known(message_id))) {
+        const caller = gatewayContext.getStore()
+        const owner = callerOwner(caller, deps.fleet().terminals)
+        // An assistant collects what it asked for and hears of nothing else.
+        const alone = caller?.assistant === undefined ? undefined : owner
+        if (message_id !== undefined && !(await deps.replies.known(message_id, alone))) {
           throw new ActionError("no message has that id", 404)
         }
-        const owner = replyOwner(gatewayContext.getStore()?.principal, deps.fleet().terminals)
         const scope =
           message_id !== undefined
             ? { messageId: message_id }
@@ -345,7 +348,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<ThroneAction> {
               ? undefined
               : { owner }
         if (!scope) {
-          const { messages, total } = await deps.replies.uncollected(include_read)
+          const { messages, total } = await deps.replies.uncollected(include_read, alone)
           const more =
             total > messages.length
               ? `; only the newest ${messages.length} of ${total} are listed`

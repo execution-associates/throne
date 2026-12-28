@@ -327,6 +327,54 @@ export async function run(s: System) {
         (await call("read_agent", { agent: address })).content[0]!.text.includes("Count the gulls"),
       "the assistant reads its agent",
     )
+    // A message, and its answer: this assistant's to read, and no other message's.
+    const sent = await call("send_agent", { agent: address, message: "And the terns?" })
+    assert.ok(!sent.isError, sent.content[0]!.text)
+    const mine = JSON.parse(sent.content[0]!.text) as { message_id: string }
+    assert.ok(!(await call("get_replies", { message_id: mine.message_id })).isError)
+    const persons = await s.tool<{ message_id: string }>("send_agent", {
+      agent: address,
+      message: "Mine",
+    })
+    assert.equal((await call("get_replies", { message_id: persons.message_id })).isError, true)
+    // A permission that its agent waits for is this one's to give.
+    await call("send_agent", {
+      agent: address,
+      message: "PERMIT: rm -rf gulls",
+      expect_reply: false,
+    })
+    const waiting = await s.until(async () => {
+      const { terminals: now } = await s.api<{ terminals: Terminal[] }>("fleet")
+      const one = now.find((terminal) => terminal.address === address)
+      return one?.status?.kind === "permission" ? one.status : undefined
+    }, "the permission prompt")
+    const allowed_ = await call("answer_permission", {
+      agent: address,
+      allow: true,
+      expect: waiting.msg,
+    })
+    assert.ok(!allowed_.isError, allowed_.content[0]!.text)
+    await s.until(
+      async () =>
+        (await call("read_agent", { agent: address })).content[0]!.text.includes(
+          "Allowed rm -rf gulls",
+        ),
+      "the agent went on",
+    )
+    // A shell is nothing to it, by address or by name.
+    const shellAt = await s.tool<{ address: string }>("start_terminal", {})
+    for (const [name, more] of [
+      ["get_agent", {}],
+      ["read_agent", {}],
+      ["wait_agent", {}],
+      ["send_agent", { message: "touch /tmp/no" }],
+      ["archive_agent", {}],
+      ["resume_agent", {}],
+    ] as const)
+      for (const agent of [shellAt.address, ` ${shellAt.address} `])
+        assert.equal((await call(name, { agent, ...more })).isError, true, `${name} ${agent}`)
+    assert.equal((await call("interrupt_terminal", { address: shellAt.address })).isError, true)
+    assert.ok(!(await call("list_agents", {})).content[0]!.text.includes(`"${shellAt.address}"`))
     for (const name of ["read_secret", "update_access", "send_terminal", "write_file"])
       assert.equal((await call(name, {})).isError, true, name)
     const shown = await throne(s, ["throne", "devices"])

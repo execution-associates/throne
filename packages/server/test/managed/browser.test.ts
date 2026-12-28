@@ -9,10 +9,12 @@ import {
   newKeyPair,
   type SessionProve,
   toBase64url,
+  tokenHash,
 } from "@throne/link"
 import { provesPasskey } from "../../src/managed/passkey.ts"
 import { pairWith, type PinnedMachine, TestApp } from "./app.ts"
-import { clean, type Machine, machineAt, relayFor, until } from "./machine.ts"
+import { clean, cleanups, type Machine, machineAt, relayFor, until } from "./machine.ts"
+import { TestRelay } from "./relay.ts"
 import { type Asked, TestPasskey } from "./passkey.ts"
 
 const { idle: idleMs, longest: sessionMs } = defaultTimes
@@ -367,15 +369,36 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
       isError: true,
     },
   )
+  // However it is named: what is looked at is what the tool gets.
+  for (const ask_id of [" shares-1", "shares-1\n", "\tshares-1 "])
+    expect(await call(acts, "inbox_answer", { ask_id, choice: "approve" })).toMatchObject({
+      isError: true,
+    })
   expect(machine.called).toHaveLength(before_)
+  await call(acts, "inbox_answer", { ask_id: " other-1 ", choice: "approve" })
+  expect(machine.called.at(-1)!.args).toEqual({ ask_id: "other-1", choice: "approve" })
+  // And each is told apart from the other.
+  expect(new Set(machine.askedBy).size).toBe(2)
+  expect(
+    (await acts.request("POST", "/call", { name: "list_agents", arguments: ["x"] })).status,
+  ).toBe(400)
   // Nor anything a browser may: no route, no stream, no letting in, no times.
   expect((await acts.request("GET", "/api/plan/tasks")).status).toBe(404)
-  const stream = acts.open("/api/fleet")
-  expect(await stream.over).toBe(1008)
-  acts.control({ t: "invite" })
-  await until(() => acts.said.find((one) => one.t === "invite-over"))
-  acts.control({ t: "times", idle: 60 * 60_000 * 24, longest: 60 * 60_000 * 24 * 60 } as never)
-  await until(() => acts.said.find((one) => one.t === "times-refused"))
+  for (const said of [
+    { t: "open", id: 99, path: "/api/fleet" },
+    { t: "invite" },
+    { t: "times", idle: 60 * 60_000 * 24, longest: 60 * 60_000 * 24 * 60 },
+    { t: "active", since: 0 },
+    { t: "lock" },
+    { t: "turn-away" },
+    { t: "anything" },
+  ]) {
+    const one = await TestApp.open(relay.site, actor.as)
+    one.control(said as never)
+    // It is hung up on, and answered nothing.
+    await one.closed
+    expect(one.said.map((message) => message.t)).toEqual(["opened"])
+  }
   expect(machine.served).toEqual([])
   expect(machine.file.read()!.devices).toHaveLength(3)
 
@@ -388,6 +411,49 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
   await acts.closed
   expect(await why(TestApp.open(relay.site, actor.as))).toBe("refused: apps-only")
 }, 25_000)
+
+test("an assistant that was disconnected at the site leaves the machine by itself, and nothing else can", async () => {
+  let gone: string[] = []
+  const told: Array<{ as: string | null; keys: string[] }> = []
+  const relay = new TestRelay(async (request, url) => {
+    if (url.pathname !== "/api/link/machine/gone") return undefined
+    if (request.method === "GET") return Response.json({ keys: gone })
+    const { keys } = (await request.json()) as { keys: string[] }
+    told.push({ as: request.headers.get("authorization"), keys })
+    return Response.json({ taken: true })
+  })
+  cleanups.push(() => relay.stop())
+  const machine = machineAt(relay)
+  const { pinned } = await letIn(machine, relay.site)
+  const devices = () => machine.file.read()!.devices
+  const add = (name: string, kind?: "assistant") => {
+    const key = toBase64url(newKeyPair().public)
+    machine.file.change((now) => ({
+      ...now!,
+      devices: [
+        ...now!.devices,
+        {
+          id: `d_${name}`,
+          name,
+          key,
+          addedAt: 1,
+          ...(kind ? { kind, level: "act" as const } : {}),
+        },
+      ],
+    }))
+    return tokenHash(key)
+  }
+  const assistant = add("claude", "assistant")
+  add("codex", "assistant")
+  const app = add("laptop")
+  // A site that names a browser and an app too, whose word takes neither away.
+  gone = [assistant, app, tokenHash(toBase64url(pinned.app.public)), "nonsense"]
+  relay.cut()
+  await until(() => told.length > 0, 10_000)
+  expect(devices().map((one) => one.name)).toEqual([expect.any(String), "codex", "laptop"])
+  expect(told[0]!.keys).toEqual(gone)
+  expect(told[0]!.as).toMatch(/^Bearer m_[\w-]+\.[\w-]+$/)
+}, 20_000)
 
 test("a passkey of the sign-in's own site counts, on throne's page or the sign-in's, and nowhere else", async () => {
   const relay = relayFor()

@@ -1,8 +1,9 @@
 // What an assistant that was let in may do: claude.ai, Claude Code, Codex and the like, which reach
 // this machine through the site's /mcp. The site reads what they say while it passes it on, so the
 // list is short and closed: one of throne's own MCP tools that is not here does not exist for them.
-// Never here: a secret's value, who and what reaches throne, letting anybody in, updates, raw
-// terminals and files, and a yes to an agent's permission prompt.
+// Never here: a secret's value, who and what reaches throne, letting anybody in, updates, and raw
+// terminals and files. What is no agent's or bot's terminal is not even known to them
+// (agents-find.ts, fleetForCaller).
 import type { AssistantLevel } from "@throne/link"
 import type { Tool } from "../mcp.ts"
 import type { AskAct } from "./asks.ts"
@@ -14,7 +15,6 @@ export const assistantTools: Readonly<Record<string, AssistantLevel>> = {
   get_agent: "read",
   read_agent: "read",
   wait_agent: "read",
-  get_replies: "read",
   list_hosts: "read",
   list_repos: "read",
   plan: "read",
@@ -27,10 +27,15 @@ export const assistantTools: Readonly<Record<string, AssistantLevel>> = {
   // Agents run commands, so these run code on the machine.
   create_agent: "act",
   send_agent: "act",
+  // The answers to its own messages alone (replies.ts, callerOwner).
+  get_replies: "act",
   interrupt_terminal: "act",
   archive_agent: "act",
   resume_agent: "act",
   answer_question: "act",
+  answer_questions: "act",
+  // Act is running code here already, and most of what waits is a permission.
+  answer_permission: "act",
   inbox_answer: "act",
   inbox_drop: "act",
   add_task: "act",
@@ -42,8 +47,8 @@ export const assistantTools: Readonly<Record<string, AssistantLevel>> = {
 export interface AssistantDeps {
   /** Throne's MCP tools, as somebody who is not at this machine has them. */
   readonly tools: () => Promise<ReadonlyArray<Tool>>
-  /** Runs one as the owner over the link. */
-  readonly run: <A>(work: () => Promise<A>) => Promise<A>
+  /** Runs one as the owner's assistant, over the link: which one, by its device's id. */
+  readonly run: <A>(assistant: string, work: () => Promise<A>) => Promise<A>
 }
 
 const allows = (level: AssistantLevel, name: string) => {
@@ -56,6 +61,34 @@ export interface AssistantCall {
   readonly arguments?: Record<string, unknown>
 }
 
+/** Arguments that name something. A tool trims these, so what is checked is trimmed before it. */
+const names = new Set([
+  "ask_id",
+  "choice",
+  "agent",
+  "agent_id",
+  "to",
+  "terminal",
+  "machine",
+  "host",
+  "parent",
+  "message_id",
+  "id",
+  "doc",
+])
+/** A call's arguments, put right once: what is looked at is what the tool then gets. */
+const argumentsOf = (given: unknown): Record<string, unknown> | undefined =>
+  given === undefined || given === null
+    ? {}
+    : typeof given !== "object" || Array.isArray(given)
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(given).map(([name, value]) => [
+            name,
+            names.has(name) && typeof value === "string" ? value.trim() : value,
+          ]),
+        )
+
 const failed = (text: string) => ({ content: [{ type: "text", text }], isError: true })
 
 /** `GET /tools` and `POST /call`: all there is. */
@@ -63,7 +96,16 @@ export const serveAssistant = async (
   level: AssistantLevel,
   asked: string,
   body: Uint8Array | undefined,
-  { assistant, acts }: { readonly assistant: AssistantDeps; readonly acts: ReadonlyArray<AskAct> },
+  {
+    assistant,
+    acts,
+    device,
+  }: {
+    readonly assistant: AssistantDeps
+    readonly acts: ReadonlyArray<AskAct>
+    /** Which assistant it is. */
+    readonly device: string
+  },
 ): Promise<{ readonly status: number; readonly answer: unknown }> => {
   const own = async () => (await assistant.tools()).filter((one) => allows(level, one.name))
   if (asked === "GET /tools")
@@ -96,14 +138,15 @@ export const serveAssistant = async (
           : `There is no tool ${name.slice(0, 60)} here.`,
       ),
     }
-  const args = call.arguments ?? {}
+  const args = argumentsOf(call.arguments)
+  if (!args) return { status: 400, answer: { error: "not a call" } }
   if (name === "inbox_answer")
     // A yes that would do something: share a page, say. That is given at the machine.
     for (const act of acts)
       if (args.choice !== act.no && (await act.holds(String(args.ask_id))))
         return { status: 200, answer: failed("This can only be approved at the machine itself.") }
   try {
-    const text = await assistant.run(() => tool.run(args))
+    const text = await assistant.run(device, () => tool.run(args))
     return { status: 200, answer: { content: [{ type: "text", text: plain(text) }] } }
   } catch (error) {
     return { status: 200, answer: failed(error instanceof Error ? error.message : "It failed.") }

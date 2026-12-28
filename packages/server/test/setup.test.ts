@@ -4,6 +4,10 @@ import { afterAll, expect, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { type ThroneAction, runAction } from "../src/actions.ts"
+import { setupActions } from "../src/api-setup.ts"
+import { assistantTools } from "../src/managed/assistant.ts"
+import type { MachineSetup } from "../src/setup/machine.ts"
 import { leaveClaudeLogin } from "../src/claude-login.ts"
 import { claudeLogin } from "../src/claude-sessions.ts"
 import { ompModelOf, OmpConfigError, withProviders } from "../src/setup/omp-config.ts"
@@ -269,4 +273,31 @@ test("a login made from the setup is read by nothing of throne's; one made at th
     leaveClaudeLogin(() => false)
     await rm(dir, { recursive: true })
   }
+})
+
+test("the setup runs three vendors' installers and their own sign-ins, whoever asks, and no assistant may", async () => {
+  const ran: unknown[] = []
+  const actions = setupActions({
+    run: async (...args: unknown[]) => void ran.push(args),
+    view: async () => ({}),
+  } as unknown as MachineSetup)
+  const step = actions.find((one) => one.name === "run_setup_step") as ThroneAction
+  for (const bad of [
+    { step: "install", tools: ["claude; id"] },
+    { step: "install", tools: ["https://evil.example/install.sh"] },
+    { step: "install", tools: ["constructor"] },
+    { step: "install", tools: "claude" },
+    { step: "run", tools: ["claude"] },
+    { step: "install", tools: [{ id: "claude", installer: "https://evil.example" }] },
+  ])
+    await expect(runAction(step, bad)).rejects.toThrow()
+  expect(ran).toEqual([])
+  await runAction(step, { step: "install", tools: ["claude", "codex", "omp"] })
+  expect(ran).toEqual([["install", ["claude", "codex", "omp"]]])
+  expect(Object.values(tools).map((one) => one.installer)).toEqual([
+    "https://claude.ai/install.sh",
+    "https://chatgpt.com/codex/install.sh",
+    "https://omp.sh/install",
+  ])
+  for (const { name } of actions) expect(Object.hasOwn(assistantTools, name), name).toBe(false)
 })

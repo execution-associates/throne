@@ -5,10 +5,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Fleet, Terminal } from "@throne/protocol"
 import { action, actionTools, type ThroneAction } from "../src/actions.ts"
-import { findAgent, plainScreen } from "../src/agents-find.ts"
+import { fleetForCaller, findAgent, plainScreen } from "../src/agents-find.ts"
 import { handleRpc } from "./mcp-client.ts"
-import { replyFooter, ReplyInbox, replyOwner } from "../src/replies.ts"
-import { gatewayContext } from "../src/gateway/http.ts"
+import { callerOwner, replyFooter, ReplyInbox, replyOwner } from "../src/replies.ts"
+import { gatewayContext, linkCaller } from "../src/gateway/http.ts"
 import { owner as shellCaller } from "../src/gateway/registry.ts"
 import { memoryStore } from "../src/store.ts"
 import { voiceActions } from "../src/voice.ts"
@@ -452,4 +452,60 @@ test("get_replies and reply_message are the reply inbox's", async () => {
     to: "Hello agent (t1)",
   })
   expect((await tool("get_replies", { message_id: "msg_nope" })).error).toBe(true)
+})
+
+// ---- an assistant over the link ---------------------------------------------------------------
+
+test("to an assistant there are agents and bots alone: no shell by any name, nor one an agent left", () => {
+  const terminals = [
+    terminal("t1", { title: "Fix the login page" }),
+    terminal("t2", { title: "a bot", labels: { "throne.kind": "bot", "throne.bot": "jess" } }),
+    terminal("t3", { title: "prod shell", program: "bash", labels: { "throne.kind": "terminal" } }),
+    terminal("t4", { title: "typed by hand", program: "bash", labels: {} }),
+    // Its agent exited and the shell under it stayed: what is sent there is run.
+    terminal("t5", { title: "an old agent", program: "zsh" }),
+    terminal("t6", { title: "nobody knows", program: null, labels: {} }),
+    terminal("t7", { title: "started by hand", labels: {} }),
+    terminal("t8", { title: "ended agent", program: "zsh", live: false }),
+    terminal("t9", { title: "ended shell", program: null, live: false, labels: {} }),
+  ]
+  const fleet: Fleet = { core: "test", connected: true, terminals }
+  const seen = gatewayContext.run({ ...linkCaller, assistant: "d_1" }, () => fleetForCaller(fleet))
+  expect(seen.terminals.map((one) => one.address)).toEqual(["t1", "t2", "t7", "t8"])
+  for (const name of ["t3", " t3 ", "prod shell", "the prod shell", "t4", "t5", "t6"])
+    expect(() => findAgent(seen.terminals, name), name).toThrow("no agent matches")
+  // The person themself, here or over the link, has them all.
+  expect(fleetForCaller(fleet)).toBe(fleet)
+  expect(gatewayContext.run(linkCaller, () => fleetForCaller(fleet))).toBe(fleet)
+})
+
+test("an assistant collects the answers to its own messages, and hears of no others", async () => {
+  const { tool, replies, terminals } = await voiceWorld()
+  const as = (assistant: string) => ({ ...linkCaller, assistant })
+  const open = async (assistant?: string) => {
+    const caller = assistant === undefined ? undefined : as(assistant)
+    const one = await replies.open({
+      machine: null,
+      terminal: "t1",
+      title: "x",
+      owner: callerOwner(caller, terminals),
+    })
+    await replies.answer(one.token, `for ${assistant ?? "the person"}`)
+    return one
+  }
+  const [mine, theirs, persons] = [await open("d_1"), await open("d_2"), await open()]
+  const ask = (args: Record<string, unknown> = {}) =>
+    gatewayContext.run(as("d_1"), () => tool("get_replies", args))
+  for (const message_id of [theirs!.id, persons!.id]) {
+    const refused = await ask({ message_id })
+    expect(refused).toMatchObject({ error: true, text: "no message has that id" })
+  }
+  const listed = (await ask({ list_uncollected: true })).json()
+  expect(listed.uncollected.map((one: { message_id: string }) => one.message_id)).toEqual([
+    mine!.id,
+  ])
+  expect(JSON.stringify(listed)).not.toContain(persons!.id)
+  expect((await ask()).json().replies.map((one: { text: string }) => one.text)).toEqual(["for d_1"])
+  // Theirs are still there to be read.
+  expect((await tool("get_replies", { message_id: persons!.id })).json().replies).toHaveLength(1)
 })
