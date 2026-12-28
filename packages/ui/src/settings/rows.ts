@@ -64,7 +64,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   row("appearance", "codex-usage", "Show Codex usage", ["Footer"]),
   row("appearance", "exa-mark", "Show EXA wordmark", ["Footer", "Execution Associates"]),
 
-  row("agents", "new", "New agents", ["Default machine", "Default view"]),
+  row("agents", "new", "New agents", ["Default agent", "Default machine", "Default view"]),
   row("agents", "repos", "Repo folders", ["Git repos directories"]),
   row("agents", "naming", "Naming", [
     "Auto-title new agents and terminals",

@@ -1118,9 +1118,8 @@ select.caret {
 
 /* The backdrop across the whole window (Appearance; data-backdrop="whole"):
    one picture under everything, as herdr draws its theme. The rail, bars and
-   footers are solid (spindrift.css); panels and the chat are --plate-a opaque,
-   Appearance's Surface opacity; the work
-   areas (terminals, diffs) have no surface at all: their text sits on the
+   footers are solid (spindrift.css); panels are --plate-a opaque, Appearance's
+   Surface opacity; the work areas (chats, terminals, diffs) have no surface at all: their text sits on the
    picture under the scrim, which wholeDim raises as far as that needs. What
    floats over the page (dialogs, menus, tooltips, lists, notices) keeps a
    solid ground. */

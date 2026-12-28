@@ -119,6 +119,12 @@
 .app[data-field] :is(.view-plan, .chat-view) {
   background-color: var(--wash);
 }
+/* A chat is a work area, as the terminal it stands in for is: over a picture it has no
+   surface either, whatever Surface opacity gives the panels. */
+.app[data-backdrop="whole"]:not([data-field]) .chat-view,
+.app[data-backdrop="whole"] .work.chat {
+  background-color: transparent;
+}
 .app[data-backdrop="whole"]
   :is(.rail, .rail-strip, .bar, .usage, .tabbar, .pane-tabs, .pane-switch) {
   background-color: var(--ink-deep);

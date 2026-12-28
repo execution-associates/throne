@@ -381,13 +381,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     prefix: Schema.String,
     pickedProfile: Schema.String,
     harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
-    /** What the form itself chose, when the prompt settled another harness. */
-    kept: Schema.NullOr(
-      Schema.Struct({
-        harness: Schema.Literals(["claude", "omp", "claude-sdk"]),
-        extraArgs: Schema.String,
-      }),
-    ),
+    /** It runs the default harness, so its flags are kept as the next one's. */
+    keepArgs: Schema.Boolean,
     model: Schema.String,
     effort: Schema.String,
     preset: Schema.String,

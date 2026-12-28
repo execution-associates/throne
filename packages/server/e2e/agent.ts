@@ -962,6 +962,22 @@ async function repositories(s: System) {
   await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(app)')
   await page.keyboard.press("Enter")
   assert.equal(await written(), "Port the retry from @old/lib into @app ")
+  // A pasted picture reads "[Image 1]", Backspace takes it whole, and the agent is sent its path.
+  const paste = () =>
+    page.$eval(prompt, (node) => {
+      const data = new DataTransfer()
+      data.items.add(new File([new Uint8Array([1])], "shot.png", { type: "image/png" }))
+      node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }))
+    })
+  await paste()
+  await page.waitForSelector(".creator-image")
+  assert.equal(await written(), "Port the retry from @old/lib into @app [Image 1]")
+  await page.keyboard.press("Backspace")
+  await page.waitForFunction(() => !document.querySelector(".creator-image"))
+  assert.equal(await written(), "Port the retry from @old/lib into @app ")
+  await paste()
+  await page.waitForSelector(".creator-image")
+  assert.equal(await written(), "Port the retry from @old/lib into @app [Image 2]")
   // The chips lie on the field's own words: the same box, wrapped the same.
   const boxes = await page.evaluate(() =>
     [".creator-words textarea", ".creator-words .compose-chips"].map((one) => {
@@ -994,6 +1010,9 @@ async function repositories(s: System) {
     (text) => document.body.innerText.includes(text),
     {},
     `./lib: ${s.home}/checkouts/lib/${name}, a worktree of ${s.home}/projects/old/lib`,
+  )
+  await page.waitForFunction(() =>
+    /uploads\/dropped-files\/[\w-]+shot\.png/.test(document.body.innerText.replace(/\s+/g, "")),
   )
   // Both go with the agent, holding nothing.
   await s.tool("delete_agent", { agent: address })
