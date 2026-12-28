@@ -50,7 +50,8 @@ export type PairingTold =
       readonly t: "agreed"
       readonly tokenHash: string
     }
-  | { readonly t: "done" }
+  /** A browser gets a ticket for its first opening: its person has just shown the passkey here. */
+  | { readonly t: "done"; readonly ticket?: string }
   | { readonly t: "refused"; readonly why?: "apps-only" | "passkey" }
 
 /** A session: the first thing the machine says on it. */

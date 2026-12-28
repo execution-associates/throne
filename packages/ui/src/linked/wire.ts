@@ -81,7 +81,11 @@ export class Link {
     private readonly now: () => number = Date.now,
     /** Shows the person's passkey; only a browser is asked. */
     private readonly prove?: (asked: SessionProve) => Promise<PasskeyProof>,
-  ) {}
+    /** A browser's first, from its pairing. */
+    ticket?: string,
+  ) {
+    this.ticket = ticket
+  }
 
   private set(state: LinkState) {
     this.state = state

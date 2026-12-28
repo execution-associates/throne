@@ -84,6 +84,8 @@ export interface Trust {
   readonly devices: () => ReadonlyArray<Device>
   readonly appsOnly: () => boolean
   readonly tickets: Tickets
+  /** Takes the ticket a browser was given as it was let in: once, and soon after. */
+  readonly first: (device: Device, ticket: string) => Span | undefined
   /** Lets one more in, as `throne join` does, from here; undefined while another is being let in. */
   readonly invite: (screen: PairingScreen, signal: AbortSignal) => Promise<Paired> | undefined
 }
@@ -212,7 +214,9 @@ export class ManagedSession {
     const asked = this.proving
     if (!asked || asked.used) return this.close(closed.refused)
     if (message.t === "resume") {
-      const span = this.trust.tickets.take(String(message.ticket), asked.device.id)
+      const ticket = String(message.ticket)
+      const span =
+        this.trust.tickets.take(ticket, asked.device.id) ?? this.trust.first(asked.device, ticket)
       // One that is spent or too old costs a tap, no more.
       if (span) {
         // It goes on from its person's last touch, and a later one is news.

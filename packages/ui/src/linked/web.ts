@@ -320,7 +320,8 @@ const paired: Host["paired"] = async (tap) => {
     kept = false
     // Asked for once there is something to lose: some browsers clear what a site kept.
     void navigator.storage?.persist?.().catch(() => false)
-    return { id: machine.id, name: machine.name }
+    const { ticket } = done
+    return { id: machine.id, name: machine.name, ...(ticket ? { ticket } : {}) }
   } finally {
     // The machine did not take it after all.
     if (kept) await dropMachine(here(), at.machine.id)

@@ -1,6 +1,8 @@
 // A browser that was let in: its key and its person's passkey, both, over one channel at a time.
 import { afterEach, expect, test } from "bun:test"
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { idleMs, newKeyPair, type SessionProve, sessionMs, toBase64url } from "@throne/link"
 import { provesPasskey } from "../../src/managed/passkey.ts"
 import { pairWith, type PinnedMachine, TestApp } from "./app.ts"
@@ -352,3 +354,51 @@ test("each kind of key a passkey has is checked, and what only looks like one is
     expect(await check(other, signature)).toBe(false)
   }
 })
+
+test("the tap that lets a browser in opens it too: once, for that browser, within the minute", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  /** Whether a ticket opens, or the passkey is asked for all the same. */
+  const opens = async (pinned: PinnedMachine, ticket: string) => {
+    let asked = 0
+    try {
+      const app = await TestApp.open(relay.site, pinned, {
+        prove: (_asked, one) => {
+          if (++asked === 1) return { t: "resume", ticket }
+          one.control({ t: "nothing" })
+          return undefined
+        },
+      })
+      return app
+    } catch {
+      return undefined
+    }
+  }
+  const { pinned, browser } = await letIn(machine, relay.site)
+  const ticket = pinned.ticket!
+  // The machine keeps no more of it than its hash.
+  const kept = () => readFileSync(join(machine.dir, "identity.json"), "utf8")
+  expect(kept()).toContain('"first"')
+  expect(kept()).not.toContain(ticket)
+  // Another browser of the same person's cannot use it, nor does trying spend it.
+  const other = await letIn(machine, relay.site, browser)
+  expect(await opens(other.pinned, ticket)).toBeUndefined()
+  const app = (await opens(pinned, ticket))!
+  expect((await app.request("GET", "/api/plan/tasks")).status).toBe(200)
+  // Its limits count from the tap, and it comes back as any session does.
+  const { lasts } = app.said.find((one) => one.t === "opened") as unknown as { lasts: number }
+  expect(lasts).toBeLessThanOrEqual(sessionMs)
+  const next = ticketOf(app)
+  app.close()
+  ;(await opens(pinned, next))!.close()
+  // Used, it is gone from the file as well.
+  expect(await opens(pinned, ticket)).toBeUndefined()
+  expect(JSON.parse(kept()).devices[0].first).toBeUndefined()
+  // A minute later it is the passkey again.
+  machine.pass(60_000)
+  expect(await opens(other.pinned, other.pinned.ticket!)).toBeUndefined()
+  expect(await why(browser.open(other.pinned))).toBe("opened")
+  // An app is given none: it has nothing to be spared.
+  const joining = machine.join()
+  expect((await pairWith(relay.site, await joining.code)).ticket).toBeUndefined()
+}, 20_000)

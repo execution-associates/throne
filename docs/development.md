@@ -1747,7 +1747,8 @@ on` leaves only that one.
   joined, the challenge, the key it keeps and that the person was verified. After
   a lost connection either comes back by itself, until either limit; a browser by
   a ticket that is in its page's memory alone and good for one use
-  (`managed/tickets.ts`).
+  (`managed/tickets.ts`). Its pairing ends with such a ticket too, good for a
+  minute, so that the tap that lets it in also opens it the first time.
 - **What crosses** (`managed/routes.ts`) is a list: each action of throne's is
   `open` or refused with a reason, an action in no list is refused, and the
   journey fails on it. Secrets' values, who reaches throne, new machines and

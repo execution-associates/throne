@@ -65,6 +65,8 @@ export interface PinnedMachine {
   readonly id: string
   readonly key: Uint8Array
   readonly app: KeyPair
+  /** What a browser's first session opens with. */
+  readonly ticket?: string
 }
 
 /** Meets the machine that shows `code`; `compare` decides at the app's screen. */
@@ -123,7 +125,12 @@ export async function pairWith(
     socket.send(secure.seal(toJson({ t: "kept" })))
     const done = await told()
     if (done.t !== "done") throw new Error(done.t)
-    return { id: offer.machine, key: remote, app }
+    return {
+      id: offer.machine,
+      key: remote,
+      app,
+      ...(done.ticket ? { ticket: done.ticket } : {}),
+    }
   } finally {
     socket.close()
   }

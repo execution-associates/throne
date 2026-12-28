@@ -3,7 +3,7 @@
 // before the UI is, and when nothing of the machine's can be asked for.
 import type { InviteTold, PasskeyProof, SessionProve } from "@throne/link/talk"
 import { inFours } from "@throne/link"
-import type { Host, Machine, Seen, Told } from "./host.ts"
+import type { Chosen, Host, Machine, Seen, Told } from "./host.ts"
 import type { Link, LinkState } from "./wire.ts"
 
 const gate = () => document.getElementById("gate")!
@@ -87,7 +87,7 @@ export const offline = (one: Seen | undefined, name: string): string =>
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Resolves with the machine the person opens. */
-export const choose = (app: Host): Promise<Machine> =>
+export const choose = (app: Host): Promise<Chosen> =>
   new Promise((open) => {
     let screen = 0
 

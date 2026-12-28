@@ -37,6 +37,11 @@ export interface Device {
   /** A page in an ordinary browser; the app says nothing. It opens this machine with the passkey. */
   readonly kind?: "browser"
   readonly passkey?: Passkey
+  /**
+   * The ticket it was given as it was let in, by its hash: it opens once without another tap,
+   * within the minute. `throne join` is another process than the server, so it is said here.
+   */
+  readonly first?: { readonly hash: string; readonly at: number }
 }
 export interface Identity {
   readonly version: 1

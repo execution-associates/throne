@@ -7,6 +7,10 @@ export interface Machine {
   readonly id: string
   readonly name: string
 }
+/** One to open, and what a browser that was just let in opens it with: its passkey was shown. */
+export interface Chosen extends Machine {
+  readonly ticket?: string
+}
 export interface Told {
   readonly site: string | null
   readonly signed_in: boolean
@@ -46,7 +50,7 @@ export interface Host {
   readonly pair: (typed: string) => Promise<{ name: string; words: ReadonlyArray<string> }>
   readonly answer: (same: boolean) => Promise<unknown>
   /** `tap` is called when a passkey is wanted, with what a press of the person's then does. */
-  readonly paired: (tap: (go: () => Promise<void>) => void) => Promise<Machine>
+  readonly paired: (tap: (go: () => Promise<void>) => void) => Promise<Chosen>
   readonly sessions: (id: string) => OpenSession
   readonly prove?: (asked: SessionProve) => Promise<PasskeyProof>
 }
