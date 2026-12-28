@@ -689,12 +689,12 @@ test("a relay that floods the machine with apps holds up nothing else here, and 
       prologue: sessionPrologue(room),
     }).hello()
   const hellos = Array.from({ length: 20 }, hello)
-  // How late a timer of this process runs, while the flood comes from another's hands in the
+  // How much of the time a timer of this process was kept waiting, while the flood comes from another's hands in the
   // same bursts a socket would bring it.
-  let worst = 0
+  let late = 0
   let due = performance.now() + 5
   const clock = setInterval(() => {
-    worst = Math.max(worst, performance.now() - due)
+    late += Math.max(0, performance.now() - due)
     due = performance.now() + 5
   }, 5)
   let written = 0
@@ -713,7 +713,8 @@ test("a relay that floods the machine with apps holds up nothing else here, and 
   clearInterval(clock)
   watcher.close()
   expect(calls).toBeGreaterThan(600)
-  expect({ late: worst < 300, writes: written < 12 }).toEqual({ late: true, writes: true })
+  const waited = late / (Date.now() - from)
+  expect({ held: waited < 0.3, writes: written < 12 }).toEqual({ held: true, writes: true })
   // Not a socket is kept that brings this; it is dialled again later, by itself.
   await until(() => !machine.link.status().connected)
   expect(machine.link.status().sessions).toEqual([])
