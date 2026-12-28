@@ -155,6 +155,17 @@ export const foundOf = (tool: ToolId, code: number, out: string): Found => {
   return { ...found, signedIn: models.length > 0, models }
 }
 
+/**
+ * A ChatGPT plan's models as the picker lists them, the first being what new agents start on:
+ * the newest of the line throne already starts omp on elsewhere (harness.ts), then by age.
+ */
+export const newestFirst = (models: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const usual = (one: string) => (/-sol$/.test(one) ? 0 : 1)
+  return models.toSorted(
+    (a, b) => usual(a) - usual(b) || b.localeCompare(a, "en", { numeric: true }),
+  )
+}
+
 export interface SignInScreen {
   readonly url: string | null
   readonly code: string | null

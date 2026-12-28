@@ -17,7 +17,15 @@ import {
   reachOf,
 } from "../src/setup/provider-check.ts"
 import { claudeToken } from "../src/usage.ts"
-import { foundOf, installLine, lastWords, mark, signInScreen, tools } from "../src/setup/tools.ts"
+import {
+  foundOf,
+  installLine,
+  lastWords,
+  mark,
+  newestFirst,
+  signInScreen,
+  tools,
+} from "../src/setup/tools.ts"
 
 const trouble = async (run: Promise<unknown>) => {
   try {
@@ -173,6 +181,17 @@ test("the programs' answers are read as a state, past what a shell's own files p
     { provider: "anthropic", kind: "chat", selector: "anthropic/c" },
   ]
   expect(foundOf("omp", 0, out(JSON.stringify({ models }))).models).toEqual(["openai-codex/a"])
+})
+
+test("a plan's newest model is offered first, of the line omp is started on elsewhere", () => {
+  const names = ["gpt-5.6-sol", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-sol", "gpt-10-terra"]
+  expect(newestFirst(names)).toEqual([
+    "gpt-6.2-sol",
+    "gpt-6-sol",
+    "gpt-5.6-sol",
+    "gpt-10-terra",
+    "gpt-6.3-astra",
+  ])
 })
 
 test("a sign-in's address and code are taken from its screen, and only its vendor's", () => {

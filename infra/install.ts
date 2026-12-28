@@ -108,8 +108,6 @@ main(async () => {
   console.log(`
 throne runs on ${url}, on this machine only. From another one, with your ssh login here:
   ssh -L 8290:${url.slice("http://".length)} <login>@<this machine>   # then open http://127.0.0.1:8290
-Its agents are Claude Code, installed and signed in as ${user}${process.env.SUDO_USER ? ` (sudo -iu ${user})` : ""}:
-  curl -fsSL https://claude.ai/install.sh | bash
-  claude
+It opens on what its agents run on (Claude, Codex or another provider), and sets that up for ${user}.
 Settings: ${deployEnvFile()}. Run the installer again to update throne.`)
 })

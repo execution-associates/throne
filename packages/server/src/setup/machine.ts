@@ -8,7 +8,6 @@ import type { Provider, ProviderModel } from "@throne/protocol"
 import type { AgentDefaults, AgentDefaultsStore } from "../agent-defaults.ts"
 import type { AgentSecrets } from "../agent-secrets.ts"
 import { ActionError } from "../actions.ts"
-import { ompFallbackModels } from "../harness.ts"
 import { forgetKeys, listProviders, saveProviders } from "../llm/providers.ts"
 import { ompModelOf, type OmpProvider, withProviders } from "./omp-config.ts"
 import {
@@ -26,6 +25,7 @@ import {
   foundOf,
   installLine,
   lastWords,
+  newestFirst,
   signInScreen,
   type ToolId,
   toolIds,
@@ -361,8 +361,7 @@ export class MachineSetup {
         add(group, "claude", alias, alias[0]!.toUpperCase() + alias.slice(1))
     }
     if (found.omp.signedIn) {
-      const known = ompFallbackModels.filter((one) => found.omp.models.includes(one))
-      for (const model of [...known, ...found.omp.models.filter((one) => !known.includes(one))])
+      for (const model of newestFirst(found.omp.models))
         add("Oh My Pi, on your ChatGPT plan", "omp", model, model.slice(model.indexOf("/") + 1))
     }
     const saved = await listProviders(this.deps.db)
