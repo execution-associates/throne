@@ -25,6 +25,7 @@ interface Agent {
   readonly for: number
   readonly says?: string
   readonly model?: string
+  readonly program?: "claude" | "omp"
   /** The agent that started it. */
   readonly parent?: string
   /** What Claude Code asks leave to run. */
@@ -36,7 +37,7 @@ const terminal = (one: Agent): Terminal => ({
   name: one.at,
   title: one.title,
   cwd: `/home/ada/.throne/checkouts/${one.project}/${one.at.replace("/", "-")}`,
-  program: "claude",
+  program: one.program ?? "claude",
   live: true,
   status:
     one.permission !== undefined
@@ -50,6 +51,7 @@ const terminal = (one: Agent): Terminal => ({
     "throne.kind": "agent",
     ...(one.parent ? { "throne.parent": one.parent } : {}),
     ...(one.model ? { "throne.model": one.model } : {}),
+    ...(one.program === "omp" ? { "throne.harness": "omp" } : {}),
   },
   cols: 120,
   rows: 40,
@@ -344,13 +346,14 @@ const cart: Agent = {
   for: 1,
   says: "Fixed.",
 }
-const chatOn = (model: string): Frame => ({
+/** Claude Code has its own; every other model here is Oh My Pi's. */
+const chatOn = (model: string, program: "claude" | "omp"): Frame => ({
   route: "/agent/t4",
-  fleet: fleet([{ ...cart, model }]),
+  fleet: fleet([{ ...cart, model, program }]),
   transcript: said(model),
 })
 export const chat: Record<string, Frame> = {
-  claude: chatOn("claude-opus-5-6"),
-  codex: chatOn("codex/gpt-6.1-sol"),
-  own: chatOn("example/qwen4-coder"),
+  claude: chatOn("claude-opus-5-6", "claude"),
+  codex: chatOn("openai-codex/gpt-6.1-sol", "omp"),
+  own: chatOn("example/qwen4-coder", "omp"),
 }
