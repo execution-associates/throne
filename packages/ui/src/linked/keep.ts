@@ -21,16 +21,19 @@ export interface KeptToken {
 
 const database = () =>
   new Promise<IDBDatabase>((resolve, reject) => {
-    const asked = indexedDB.open("throne-open", 1)
-    asked.onupgradeneeded = () => {
-      asked.result.createObjectStore("machines", { keyPath: ["user", "id"] })
-      asked.result.createObjectStore("tokens", { keyPath: "user" })
+    const asked = indexedDB.open("throne-open", 2)
+    asked.onupgradeneeded = ({ oldVersion }) => {
+      if (oldVersion < 1) {
+        asked.result.createObjectStore("machines", { keyPath: ["user", "id"] })
+        asked.result.createObjectStore("tokens", { keyPath: "user" })
+      }
+      if (oldVersion < 2) asked.result.createObjectStore("tickets", { autoIncrement: true })
     }
     asked.onsuccess = () => resolve(asked.result)
     asked.onerror = () => reject(asked.error ?? new Error("this browser keeps nothing"))
   })
 
-type Store = "machines" | "tokens"
+type Store = "machines" | "tokens" | "tickets"
 const run = async <T>(
   name: Store,
   mode: IDBTransactionMode,
@@ -63,6 +66,45 @@ export const keepToken = (token: KeptToken) =>
   run<unknown>("tokens", "readwrite", (store) => store.put(token))
 export const dropToken = (user: string) =>
   run<unknown>("tokens", "readwrite", (store) => store.delete(user))
+
+/**
+ * What the machine gave this browser to come back with, for a page loaded anew: each good for
+ * once, with this browser's own key, and only as long as the machine's own times allow.
+ */
+interface KeptTicket {
+  readonly machine: string
+  readonly ticket: string
+}
+/** Takes one out, so that no other tab finds the same; the rest too when `all`. */
+const takeTickets = async (machine: string, all: boolean): Promise<string | undefined> => {
+  const db = await database()
+  try {
+    return await new Promise((resolve, reject) => {
+      let found: string | undefined
+      const change = db.transaction("tickets", "readwrite")
+      const walk = change.objectStore("tickets").openCursor(null, "prev")
+      walk.onsuccess = () => {
+        const at = walk.result
+        if (!at) return
+        const kept = at.value as KeptTicket
+        if (kept.machine === machine) {
+          found ??= kept.ticket
+          at.delete()
+          if (!all) return
+        }
+        at.continue()
+      }
+      change.oncomplete = () => resolve(found)
+      change.onerror = change.onabort = () => reject(change.error ?? new Error("not read"))
+    })
+  } finally {
+    db.close()
+  }
+}
+export const takeTicket = (machine: string) => takeTickets(machine, false)
+export const dropTickets = (machine: string) => takeTickets(machine, true)
+export const keepTicket = (machine: string, ticket: string) =>
+  run<unknown>("tickets", "readwrite", (store) => store.add({ machine, ticket }))
 
 export const newOwnKey = async (): Promise<CryptoKeyPair> => {
   try {

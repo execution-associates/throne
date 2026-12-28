@@ -1,6 +1,6 @@
 // Checking what a person's passkey signed, against the public key this machine keeps: WebAuthn's
 // rules for an assertion (its section 7.2), the ones that hold where nothing is optional. Which
-// site it was made on is this machine's own knowledge, the site it joined, and never a message's.
+// site it was made on is this machine's own knowledge, since it joined, and never a message's.
 // The signature itself is OpenSSL's to check.
 import {
   createHash,
@@ -9,7 +9,13 @@ import {
   type KeyObject,
   verify,
 } from "node:crypto"
-import { fromBase64url, type Passkey, type PasskeyProof, same } from "@throne/link"
+import {
+  challengeElsewhere,
+  fromBase64url,
+  type Passkey,
+  type PasskeyProof,
+  same,
+} from "@throne/link"
 
 const sha256 = (data: string | Uint8Array) => createHash("sha256").update(data).digest()
 
@@ -75,15 +81,35 @@ const verified = 0x04
 
 export const provesPasskey = async (
   proof: PasskeyProof,
-  { challenge, passkey, site }: { challenge: string; passkey: Passkey; site: string },
+  {
+    challenge,
+    passkey,
+    site,
+    passkeys = site,
+  }: {
+    challenge: string
+    passkey: Passkey
+    /** Where throne's page is. */
+    site: string
+    /** Whose passkey it is: the sign-in's own origin, when that is another. */
+    passkeys?: string | undefined
+  },
 ): Promise<boolean> => {
   try {
     if (proof.id !== passkey.id) return false
-    const { origin, hostname } = new URL(site)
+    // Asked on throne's page for the sign-in's passkey, or in the sign-in's own window, which signs
+    // under this page's name. Exactly those two: another host beside them is a stranger.
+    const { origin: home, hostname } = new URL(passkeys)
+    const page = new URL(site).origin
     const clientData = fromBase64url(proof.response.clientDataJSON)
     const told = JSON.parse(new TextDecoder().decode(clientData)) as Record<string, unknown>
-    if (told.type !== "webauthn.get" || told.challenge !== challenge || told.origin !== origin)
-      return false
+    if (told.type !== "webauthn.get") return false
+    const here = told.origin === page && told.challenge === challenge
+    const there =
+      home !== page &&
+      told.origin === home &&
+      told.challenge === challengeElsewhere(page, challenge)
+    if (!here && !there) return false
     // Asked for inside another site's frame.
     if (told.crossOrigin === true || told.topOrigin !== undefined) return false
     const data = fromBase64url(proof.response.authenticatorData)

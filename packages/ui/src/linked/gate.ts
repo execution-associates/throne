@@ -1,9 +1,9 @@
 // The linked page's own screens, in the app and in a browser, for machines behind a site: signing in to it, letting a machine in, and
 // what stands over a machine's page while it cannot be reached. Plain elements: they are there
 // before the UI is, and when nothing of the machine's can be asked for.
-import type { InviteTold, PasskeyProof, SessionProve } from "@throne/link/talk"
+import type { AssistantLevel, InviteTold, PasskeyProof, SessionProve } from "@throne/link/talk"
 import { inFours } from "@throne/link"
-import type { Chosen, Host, Machine, Seen, Told } from "./host.ts"
+import type { Asking, Chosen, Host, Machine, Seen, Told } from "./host.ts"
 import type { Link, LinkState } from "./wire.ts"
 
 const gate = () => document.getElementById("gate")!
@@ -48,6 +48,12 @@ const reasons: Record<string, string> = {
   "wrong-code":
     "No machine is waiting with that code. Check it against the machine's terminal. A code works once, for 10 minutes: throne join gives a new one.",
   unreachable: "The site can't be reached. Check this computer's connection and try again.",
+  "no-window":
+    "Your browser held back the window that asks for your passkey. Allow it, and try again.",
+  bad: "Those times can't be used here.",
+  "browsers-only": "Longer times are set at the machine: throne devices times.",
+  offline: "That machine is offline. Start it, and try again.",
+  revoked: "That machine no longer lets this browser in. Run throne join there first.",
   "no-passkey":
     "That passkey isn't one of your account's. Try again with the one you sign in with.",
   passkey: "The machine did not take the passkey, so nothing was connected. Run throne join again.",
@@ -87,7 +93,11 @@ export const offline = (one: Seen | undefined, name: string): string =>
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Resolves with the machine the person opens. */
-export const choose = (app: Host): Promise<Chosen> =>
+export const choose = (
+  app: Host,
+  /** The one this tab had open, which is opened again. */
+  again: string | null = null,
+): Promise<Chosen> =>
   new Promise((open) => {
     let screen = 0
 
@@ -332,6 +342,9 @@ export const choose = (app: Host): Promise<Chosen> =>
       const told = await app.state()
       if (screen !== at) return
       if (!told.signed_in) return signIn(told)
+      const last = told.machines.find((one) => one.id === again)
+      again = null
+      if (last) return open(last)
       if (told.machines.length === 0) return connect(told)
       const wrong = problem()
       const rows = told.machines.map((machine) => {
@@ -430,7 +443,7 @@ export const cover = (
       return show(
         "page",
         title("Locked"),
-        words(`You were away, so ${machine.name} was closed here. Your agents went on.`),
+        words(`${machine.name} was closed here. Your agents went on.`),
         element(
           "div",
           { className: "row" },
@@ -576,4 +589,105 @@ export const letAnotherIn = (link: Link, prove: (asked: SessionProve) => Promise
     }
   }
   link.invite(heard)
+}
+
+/** What an assistant may do, in the person's words. The machine holds it to that. */
+const levels = [
+  {
+    level: "read",
+    title: "Read",
+    text: "See your agents, what they answer and what is on their screens, and your tasks, asks and docs.",
+  },
+  {
+    level: "act",
+    title: "Act",
+    text: "Also start agents and write to them, answer asks, and change tasks and docs. Agents run commands, so this is running code on your machine.",
+  },
+] as const
+
+/** An assistant that asks to be let in: which machine, what it may do, and one tap. */
+export const letAssistantIn = async (host: Host, request: string) => {
+  const { assistants } = host
+  const stop = (why: string) =>
+    show(
+      "page",
+      title("Nothing was connected"),
+      element("p", { className: "bad", role: "alert", textContent: why }),
+    )
+  const go = (url: string) => location.assign(url)
+  let asking: Asking
+  try {
+    asking = await assistants!.ask(request)
+  } catch (error) {
+    const text = error instanceof Error ? error.message : ""
+    return stop(
+      text === "signed-out"
+        ? "You have been signed out. Start connecting again from the assistant."
+        : "This request has expired. Start connecting again from the assistant.",
+    )
+  }
+  let told = await host.state()
+  // A browser that has no machine yet is let in to one first, and then goes on here.
+  if (!told.signed_in || told.machines.length === 0) {
+    await choose(host)
+    told = await host.state()
+  }
+  const wrong = problem()
+  let level: AssistantLevel = "read"
+  const choices = levels.map((one) => {
+    const box = element("input", {
+      type: "radio",
+      name: "level",
+      value: one.level,
+      checked: one.level === level,
+    })
+    box.addEventListener("change", () => (level = one.level))
+    return element(
+      "label",
+      { className: "choice" },
+      box,
+      element(
+        "span",
+        {},
+        element("strong", { textContent: one.title }),
+        element("span", { textContent: one.text }),
+      ),
+    )
+  })
+  const which = element("select", { id: "machine" })
+  which.append(
+    ...told.machines.map((one) => element("option", { value: one.id, textContent: one.name })),
+  )
+  const allow = button(
+    "Allow with your passkey",
+    () => {
+      const machine = told.machines.find((one) => one.id === which.value)!
+      allow.disabled = refuse.disabled = true
+      wrong.textContent = ""
+      void assistants!.allow(request, machine, asking.name, level).then(go, (error: unknown) => {
+        allow.disabled = refuse.disabled = false
+        wrong.textContent = said(error)
+      })
+    },
+    true,
+  )
+  const refuse = button("Don't allow", () => {
+    void assistants!.refuse(request).then(go, (error: unknown) => (wrong.textContent = said(error)))
+  })
+  show(
+    "page",
+    title(`Let ${asking.name} into your machine?`),
+    words(
+      `${asking.name} is what it calls itself. You go back to ${asking.host}. Allow it only if you just started connecting it.`,
+    ),
+    element("fieldset", {}, element("legend", { textContent: "What it may do" }), ...choices),
+    ...(told.machines.length > 1
+      ? [element("div", {}, element("label", { htmlFor: "machine", textContent: "On" }), which)]
+      : [words(`On ${told.machines[0]?.name ?? ""}.`)]),
+    words(
+      "What it asks and what it is told pass through this site, which can read them on the way and keeps none of it. Your secrets, who gets in and updates are out of its reach.",
+    ),
+    wrong,
+    element("div", { className: "row" }, allow, refuse),
+  )
 }

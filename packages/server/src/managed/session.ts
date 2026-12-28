@@ -5,11 +5,12 @@
 // session. What the relay or the site says about the app counts for nothing.
 import { randomBytes } from "node:crypto"
 import {
+  type AssistantIn,
+  type AssistantLevel,
   type Control,
   challengeMs,
   closed,
   fromBase64url,
-  idleMs,
   type InviteTold,
   type KeyPair,
   type Message,
@@ -17,15 +18,17 @@ import {
   newChallenge,
   type PasskeyProof,
   payloadLimit,
+  readTimes,
   Responder,
   same,
   type Secure,
   type SessionEnded,
   type SessionOpened,
   type SessionProve,
-  sessionMs,
   sessionPattern,
   sessionPrologue,
+  type Times,
+  type TimesTold,
   toBase64url,
   windowBytes,
 } from "@throne/link"
@@ -35,12 +38,16 @@ import type { Connection, Peer } from "../app-bridge.ts"
 import { type AskAct, refusedAnswer } from "./asks.ts"
 import type { Device, Identity } from "./identity.ts"
 import { masked, maskedEvents } from "./masks.ts"
-import type { Paired, PairingScreen } from "./pairing.ts"
+import { type AssistantDeps, serveAssistant } from "./assistant.ts"
+import { type Paired, type PairingScreen, plainName } from "./pairing.ts"
 import { provesPasskey } from "./passkey.ts"
 import { type Decision, decide, linkSocket, type Refusal } from "./routes.ts"
 import type { Span, Tickets } from "./tickets.ts"
 
 export interface ManagedDeps {
+  /** Throne's own MCP tools, for an assistant. */
+  readonly assistant: AssistantDeps
+
   /** Throne's routes for somebody who is not at this machine: the Access listener's own. */
   readonly serve: (request: Request, url: URL) => Promise<Response>
   /** Opens one of the UI's sockets, or undefined for an address that is none. */
@@ -83,9 +90,17 @@ interface Live {
 export interface Trust {
   readonly devices: () => ReadonlyArray<Device>
   readonly appsOnly: () => boolean
+  /** This machine's own, as they are now: a change counts for what is open too. */
+  readonly times: () => Times
+  /** Changes them; longer ones only once the passkey signed for exactly those. */
+  readonly setTimes: (times: Times) => void
   readonly tickets: Tickets
+  /** Ends everything one unlock opened, in whichever tab. */
+  readonly lock: (span: Span) => void
   /** Takes the ticket a browser was given as it was let in: once, and soon after. */
   readonly first: (device: Device, ticket: string) => Span | undefined
+  /** Lets an assistant in, which the person's passkey has just signed for. */
+  readonly assistant: (one: { key: string; name: string; level: AssistantLevel }) => Device
   /** Lets one more in, as `throne join` does, from here; undefined while another is being let in. */
   readonly invite: (screen: PairingScreen, signal: AbortSignal) => Promise<Paired> | undefined
 }
@@ -103,10 +118,18 @@ export class ManagedSession {
   device: Device | undefined
   /** A browser that has shown its key, and is still to show its person's passkey. */
   private proving:
-    | { readonly device: Device; readonly challenge: string; readonly until: number; used: boolean }
+    | {
+        readonly device: Device
+        readonly challenge: string
+        readonly until: number
+        used: boolean
+        /** What the passkey is asked for instead of opening. */
+        readonly assistant?: { key: string; name: string; level: AssistantLevel }
+      }
     | undefined
   private span: Span | undefined
   private inviting: Inviting | undefined
+  private lengthening: { readonly challenge: string; readonly times: Times } | undefined
   /** When the app was told that it is let in; its touches are counted from then. */
   private admitted = 0
   private touched = false
@@ -116,6 +139,11 @@ export class ManagedSession {
   private readonly live = new Map<number, Live>()
   private readonly used = new Set<number>()
   private over = false
+  /** What it was opened by, which other tabs of the same browser may share. */
+  opens(span: Span): boolean {
+    return this.span === span
+  }
+
   /** When the channel came. */
   private readonly began: number
   private readonly now: () => number
@@ -175,11 +203,11 @@ export class ManagedSession {
       broken: () => this.close(closed.refused),
     })
     if (!device) return this.end("revoked")
+    if (device.kind && this.trust.appsOnly()) return this.end("apps-only")
     if (device.kind !== "browser") {
       const now = this.now()
       return this.let(device, { device: device.id, started: now, active: now })
     }
-    if (this.trust.appsOnly()) return this.end("apps-only")
     // Its key alone opens nothing: whoever copied the browser's files may have that.
     if (!device.passkey) return this.end("revoked")
     const { machine } = this.identity
@@ -200,11 +228,15 @@ export class ManagedSession {
     this.mux!.control({
       t: "opened",
       session: this.id,
-      until: span.started + sessionMs,
-      lasts: span.started + sessionMs - this.now(),
+      until: span.started + this.trust.times().longest,
+      lasts: span.started + this.trust.times().longest - this.now(),
+      idle: this.trust.times().idle,
+      times: this.trust.times(),
       version: this.deps.version,
       name: this.identity.name,
-      ...(device.kind === "browser" ? { ticket: this.trust.tickets.issue(span) } : {}),
+      ...(device.kind === "browser"
+        ? { ticket: this.trust.tickets.issue(span), spare: this.trust.tickets.issue(span) }
+        : {}),
     } satisfies SessionOpened)
     this.opened(this)
   }
@@ -215,8 +247,16 @@ export class ManagedSession {
     if (!asked || asked.used) return this.close(closed.refused)
     if (message.t === "resume") {
       const ticket = String(message.ticket)
+      const taken = this.trust.tickets.take(ticket, asked.device.id)
+      // Shown twice: a copy of it is about, or an answer was lost. What it opened ends, and the
+      // person says who they are.
+      if (taken?.again) this.trust.lock(taken.span)
       const span =
-        this.trust.tickets.take(ticket, asked.device.id) ?? this.trust.first(asked.device, ticket)
+        taken && !taken.again
+          ? taken.span
+          : taken
+            ? undefined
+            : this.trust.first(asked.device, ticket)
       // One that is spent or too old costs a tap, no more.
       if (span) {
         // It goes on from its person's last touch, and a later one is news.
@@ -229,6 +269,7 @@ export class ManagedSession {
         passkey: asked.device.passkey!.id,
       } satisfies SessionProve)
     }
+    if (message.t === "assistant" && !asked.assistant) return this.askForAssistant(asked, message)
     if (message.t !== "proof") return this.close(closed.refused)
     asked.used = true
     const yes =
@@ -237,11 +278,47 @@ export class ManagedSession {
         challenge: asked.challenge,
         passkey: asked.device.passkey!,
         site: this.identity.site,
+        passkeys: this.identity.passkeys,
       }))
     if (this.over) return
     if (!yes) return this.end("unproved")
+    if (asked.assistant) {
+      // The browser wanted no more than this: nothing of the machine is opened to it.
+      try {
+        const { id } = this.trust.assistant(asked.assistant)
+        this.mux!.control({ t: "assistant-in", id } satisfies AssistantIn)
+      } catch {
+        return this.end("unproved")
+      }
+      this.proving = undefined
+      return
+    }
     const now = this.now()
     this.let(asked.device, { device: asked.device.id, started: now, active: now })
+  }
+
+  /** The one tap that lets an assistant in: over this channel, and naming it, its level and its key. */
+  private askForAssistant(
+    { device, until }: { readonly device: Device; readonly until: number },
+    message: Control,
+  ) {
+    const { key, level } = message
+    const name = plainName(message.name)
+    if (
+      typeof key !== "string" ||
+      !/^[\w-]{43}$/.test(key) ||
+      (level !== "read" && level !== "act") ||
+      this.trust.devices().some((one) => one.key === key)
+    )
+      return this.close(closed.refused)
+    const { machine } = this.identity
+    const challenge = newChallenge("assistant", machine, this.secure!.binding, key, name, level)
+    this.proving = { device, challenge, until, used: false, assistant: { key, name, level } }
+    this.mux!.control({
+      t: "prove",
+      challenge,
+      passkey: device.passkey!.id,
+    } satisfies SessionProve)
   }
 
   /** Ends a session that has lasted as long as it may, or whose person has gone. */
@@ -253,8 +330,9 @@ export class ManagedSession {
       return
     }
     const { started, active } = this.span!
-    if (this.now() - started >= sessionMs) this.end("expired")
-    else if (this.now() - active >= idleMs) this.end("idle")
+    const { idle, longest } = this.trust.times()
+    if (this.now() - started >= longest) this.end("expired")
+    else if (this.now() - active >= idle) this.end("idle")
   }
 
   /** Says why, and closes everything this session has open. */
@@ -293,7 +371,11 @@ export class ManagedSession {
       case "active":
         return this.touch(message.since)
       case "lock":
-        return this.end("idle")
+        return this.trust.lock(this.span!)
+      case "times":
+        return this.times(message)
+      case "times-proof":
+        return void this.longer(message.proof as PasskeyProof)
       case "invite":
         return this.invite()
       case "let-in":
@@ -309,6 +391,10 @@ export class ManagedSession {
         this.used.add(id)
         const path = String(message.path)
         if (this.live.size >= streamLimit) return this.mux!.control({ t: "closed", id, code: 1013 })
+        if (this.device.kind === "assistant")
+          return message.t === "open"
+            ? this.mux!.control({ t: "closed", id, code: 1008 })
+            : this.assist(id, path, message)
         return message.t === "open" ? this.open(id, path) : this.request(id, path, message)
       }
       case "close": {
@@ -332,7 +418,50 @@ export class ManagedSession {
     const at = Math.min(this.admitted + since, this.now())
     const span = this.span!
     span.active = this.touched ? Math.max(span.active, at) : at
+    this.trust.tickets.touched()
     this.touched = true
+  }
+
+  /** Shorter times count at once. Longer ones are the person's to say, and the site can't for them. */
+  private times(message: Control) {
+    const mux = this.mux!
+    const times = readTimes(message)
+    const refuse = (why: "passkey" | "browsers-only" | "bad") =>
+      mux.control({ t: "times-refused", why } satisfies TimesTold)
+    if (!times) return refuse("bad")
+    const now = this.trust.times()
+    if (times.idle <= now.idle && times.longest <= now.longest) return this.setTimes(times)
+    const { passkey } = this.device!
+    if (!passkey) return refuse("browsers-only")
+    const challenge = newChallenge(
+      "times",
+      this.identity.machine,
+      this.secure!.binding,
+      String(times.idle),
+      String(times.longest),
+    )
+    this.lengthening = { challenge, times }
+    mux.control({ t: "times-prove", challenge, passkey: passkey.id } satisfies TimesTold)
+  }
+
+  private setTimes(times: Times) {
+    this.trust.setTimes(times)
+    this.mux!.control({ t: "times-set", times } satisfies TimesTold)
+  }
+
+  private async longer(proof: PasskeyProof) {
+    const asked = this.lengthening
+    this.lengthening = undefined
+    if (!asked || !this.device?.passkey) return
+    const yes = await provesPasskey(proof, {
+      challenge: asked.challenge,
+      passkey: this.device.passkey,
+      site: this.identity.site,
+      passkeys: this.identity.passkeys,
+    })
+    if (this.over) return
+    if (yes) this.setTimes(asked.times)
+    else this.mux!.control({ t: "times-refused", why: "passkey" } satisfies TimesTold)
   }
 
   /**
@@ -395,8 +524,34 @@ export class ManagedSession {
       challenge: asked.challenge,
       passkey: this.device!.passkey!,
       site: this.identity.site,
+      passkeys: this.identity.passkeys,
     })
     asked.answer(yes && !this.over)
+  }
+
+  /** An assistant asks for its tools and calls them. No route of throne's is within its reach. */
+  private assist(id: number, path: string, asked: Control) {
+    const mux = this.mux!
+    const stop = new AbortController()
+    const run = async (body: Message | undefined) => {
+      const { status, answer } = await serveAssistant(
+        this.device!.level ?? "read",
+        `${String(asked.method).toUpperCase()} ${path}`,
+        body?.bytes,
+        this.deps,
+      )
+      this.live.delete(id)
+      if (stop.signal.aborted) return
+      mux.control({ t: "answer", id, status, headers: [["content-type", "application/json"]] })
+      mux.send(id, JSON.stringify(answer))
+      mux.finish(id)
+    }
+    this.live.set(id, {
+      message: (message) => void (asked.body === true && run(message)),
+      stop: () => stop.abort(),
+    })
+    if (asked.body === true) mux.hear(id)
+    else void run(undefined)
   }
 
   private request(id: number, path: string, asked: Control) {

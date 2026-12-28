@@ -273,16 +273,28 @@ export async function run(s: System) {
     await phone.evaluate(() => void (location.hash = "#/agents"))
     await shows(phone, "scratch")
 
-    // Whoever has the browser's files and not the passkey: the same profile, and nobody to tap.
-    await own.chrome.send("WebAuthn.clearCredentials", { authenticatorId: own.authenticatorId })
-    const before = relay.passed.length
+    // Loaded anew, it is where it was, without a tap; and so is another tab.
     await page.reload()
-    await press(page, "Open")
+    await isOpen(page)
+    assert.equal(await page.evaluate(() => location.hash), "#/settings/connections")
+    assert.equal(own.taps(), 2)
+
+    // Longer times take a tap, and the machine keeps them.
+    await page.select('select[aria-label="Lock when untouched for"]', String(24 * 60 * 60_000))
+    await s.until(
+      async () => /locks after 1 day untouched/.test((await throne(s, ["throne", "devices"])).out),
+      "the machine's own times",
+    )
+    assert.equal(own.taps(), 3)
+
+    // Locked: whoever has the browser, and not the passkey, opens nothing.
+    await press(page, "Lock now")
+    await shows(page, "Locked")
+    await own.chrome.send("WebAuthn.clearCredentials", { authenticatorId: own.authenticatorId })
+    await page.reload()
     await shows(page, "The machine checks your passkey itself")
     await Bun.sleep(2000)
     assert.equal(await page.$("#app .app"), null, "nothing of the machine's is drawn")
-    // Three messages of the handshake, and the question: nothing else came from the machine.
-    assert.ok(relay.passed.slice(before).filter((one) => one.from === "machine").length < 400)
 
     // At the shell: which are browsers, and apps only.
     const listed = await throne(s, ["throne", "devices"])
@@ -290,12 +302,10 @@ export async function run(s: System) {
     assert.equal((await throne(s, ["throne", "devices", "apps-only", "on"])).code, 0)
     await shows(phone, "takes the throne app only")
     await phone.reload()
-    await press(phone, "Open")
     await shows(phone, "takes the throne app only")
     assert.equal((await throne(s, ["throne", "devices", "apps-only", "off"])).code, 0)
     await Bun.sleep(700)
     await phone.reload()
-    await press(phone, "Open")
     await isOpen(phone)
 
     // The relay carried all of it and can read none.

@@ -1,10 +1,11 @@
 // The link, for as long as this machine has an identity (identity.ts): the socket to the relay
 // and the apps on it. The identity file is looked at twice a second, so what the machine's shell
 // decides, a device removed or the link ended, closes what it must within a second.
+import { randomBytes } from "node:crypto"
 import { mkdirSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { closed, type KeyPair, tokenHash } from "@throne/link"
-import { type Identity, IdentityFile, isSame, keysOf } from "./identity.ts"
+import { closed, defaultTimes, type KeyPair, toBase64url, tokenHash } from "@throne/link"
+import { type Device, type Identity, IdentityFile, isSame, keysOf } from "./identity.ts"
 import { policyLines } from "./policy.ts"
 import { RelayLink } from "./relay.ts"
 import { admit, pair } from "./pairing.ts"
@@ -36,6 +37,8 @@ export interface LinkStatus {
 
 export class ManagedLink {
   private readonly file: IdentityFile
+  private readonly tickets: Tickets
+  private readonly trust: Trust
   private stamp = ""
   private identity: Identity | undefined
   private relay: RelayLink | undefined
@@ -55,6 +58,12 @@ export class ManagedLink {
     private readonly deps: ManagedDeps,
   ) {
     this.file = new IdentityFile(dir)
+    this.tickets = new Tickets(
+      () => (deps.now ?? Date.now)(),
+      () => this.identity?.times ?? defaultTimes,
+      join(dir, "sessions.json"),
+    )
+    this.trust = this.trustOf()
     this.publish()
     this.look()
     this.timers = [
@@ -88,10 +97,11 @@ export class ManagedLink {
     this.identity = next
     if (before && next && isSame(before, next)) {
       const kept = new Set(next.devices.map((one) => one.key))
+      this.tickets.keep(new Set(next.devices.map((one) => one.id)))
       for (const session of this.sessions.values()) {
         if (!session.device) continue
         if (!kept.has(session.device.key)) session.end("revoked")
-        else if (next.appsOnly && session.device.kind === "browser") session.end("apps-only")
+        else if (next.appsOnly && session.device.kind) session.end("apps-only")
       }
       this.relay?.now()
       return
@@ -122,14 +132,23 @@ export class ManagedLink {
   }
 
   /** What a session asks of this machine's decisions, always as they are now. */
-  private readonly trust: Trust = {
+  private trustOf = (): Trust => ({
+    times: () => this.identity?.times ?? defaultTimes,
+    setTimes: (times) => {
+      this.file.change((now) => now && { ...now, times })
+      this.look()
+    },
+    lock: (span) => {
+      this.tickets.drop(span)
+      for (const session of this.sessions.values()) if (session.opens(span)) session.end("idle")
+    },
     devices: () => {
       // One that was let in a moment ago comes before the file is looked at again.
       this.look()
       return this.identity?.devices ?? []
     },
     appsOnly: () => this.identity?.appsOnly === true,
-    tickets: new Tickets(() => (this.deps.now ?? Date.now)()),
+    tickets: this.tickets,
     first: ({ id, first }, ticket) => {
       const now = (this.deps.now ?? Date.now)()
       if (first?.hash !== tokenHash(ticket) || now - first.at >= firstMs) return undefined
@@ -145,6 +164,20 @@ export class ManagedLink {
       })
       return spent ? { device: id, started: first.at, active: first.at } : undefined
     },
+    assistant: ({ key, name, level }) => {
+      const { identity } = this
+      if (!identity) throw new Error("this machine is on no site")
+      const device: Device = {
+        id: `d_${toBase64url(randomBytes(6))}`,
+        name,
+        key,
+        addedAt: Date.now(),
+        kind: "assistant",
+        level,
+      }
+      this.file.admit(identity, identity, device)
+      return device
+    },
     invite: (screen, signal) => {
       const { identity, keys } = this
       if (this.inviting || !identity || !keys) return undefined
@@ -159,7 +192,7 @@ export class ManagedLink {
         },
       ).finally(() => (this.inviting = false))
     },
-  }
+  })
 
   private dial(identity: Identity): RelayLink {
     const drop = () => {
@@ -236,5 +269,6 @@ export class ManagedLink {
     clearTimeout(this.telling)
     for (const session of this.sessions.values()) session.gone()
     this.relay?.stop()
+    this.tickets.stop()
   }
 }

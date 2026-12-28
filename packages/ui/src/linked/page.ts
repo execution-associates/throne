@@ -16,13 +16,16 @@ import { AppRoute } from "../routes.ts"
 import { followKeyboard } from "../ui/keyboard.ts"
 import { longPressMenus } from "../ui/longPress.ts"
 import { focusUnderOutsidePress } from "../ui/pressThrough.ts"
-import { choose, cover, letAnotherIn, tapToOpen } from "./gate.ts"
+import { choose, cover, letAnotherIn, letAssistantIn, tapToOpen } from "./gate.ts"
 import type { Host } from "./host.ts"
 import { setLinkControls } from "./marker.ts"
 import { Link } from "./wire.ts"
 
 /** Throne's own faces and backdrops are the app's; the rest of its addresses are the machine's. */
 const bundled = /^\/(?:fonts|wallpapers)\//
+
+/** The machine this tab has open, for when it is loaded anew. */
+const openKey = "throne-open-machine"
 
 const mount = () => {
   const props = Router.currentRoute(AppRoute).pipe(
@@ -65,9 +68,14 @@ const followDownloads = () =>
 export const start = async (host: Host) => {
   ;(globalThis as { __throneLinked?: boolean }).__throneLinked = true
   Reflect.deleteProperty(window, "PushManager")
-  const machine = await choose(host)
+  // Where an assistant's sign-in sends the browser, to be let into a machine from here.
+  const request = host.assistants && new URL(location.href).searchParams.get("request")
+  if (request) return void (await letAssistantIn(host, request))
+  const machine = await choose(host, sessionStorage.getItem(openKey))
+  sessionStorage.setItem(openKey, machine.id)
   let opened = false
   const leave = () => {
+    sessionStorage.removeItem(openKey)
     history.replaceState(null, "", location.pathname)
     location.reload()
   }
@@ -77,19 +85,25 @@ export const start = async (host: Host) => {
     (state) => {
       if (state.at === "open" && !opened) {
         opened = true
-        history.replaceState(null, "", "#/now")
+        if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/now")
         mount()
       }
       cover(state, machine, host, { opened, unlock: () => link.unlock(), leave })
     },
     Date.now,
     prove && ((asked) => tapToOpen(machine, () => prove(asked), leave)),
-    machine.ticket,
+    host.tickets && {
+      first: machine.ticket ?? (await host.tickets.take(machine.id).catch(() => undefined)),
+      keep: (ticket) => void host.tickets!.keep(machine.id, ticket).catch(() => undefined),
+      drop: () => void host.tickets!.drop(machine.id).catch(() => undefined),
+    },
   )
   setLinkControls({
     name: host.name,
     invite: () => prove && letAnotherIn(link, prove),
     lock: () => link.lock(),
+    times: () => link.times,
+    setTimes: (times) => link.setTimes(times, prove),
     leave,
   })
   const bridge = {

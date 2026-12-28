@@ -3,12 +3,15 @@
 // never sees; what the site serves besides the relay is this page itself (docs/development.md,
 // The link: what that means).
 import {
+  type AssistantLevel,
   codeParts,
   commits,
   deadMs,
   fromBase64url,
   fromJson,
   Initiator,
+  type KeyPair,
+  newKeyPair,
   type PairingOffer,
   type PairingSaid,
   type PairingTold,
@@ -21,6 +24,7 @@ import {
   randomBytes,
   readCode,
   type Secure,
+  type SessionProve,
   sessionPattern,
   sessionPrologue,
   sixWords,
@@ -28,19 +32,23 @@ import {
   toJson,
   tokenHash,
 } from "@throne/link"
-import type { Host, Machine, Seen } from "./host.ts"
+import { type Control, Mux } from "@throne/link/mux"
+import type { Assistants, Host, Machine, Seen } from "./host.ts"
 import {
   dropMachine,
   dropToken,
+  dropTickets,
   keepMachine,
+  keepTicket,
   keepToken,
   machinesOf,
   newOwnKey,
   place,
+  takeTicket,
   tokenOf,
   usable,
 } from "./keep.ts"
-import type { OpenSession } from "./wire.ts"
+import type { OpenSession, Session } from "./wire.ts"
 
 /** The browser's own ways, from before the page's are put over the link. */
 const ask = window.fetch.bind(window)
@@ -178,17 +186,68 @@ const within = async <T>(ms: number, work: Promise<T>): Promise<T> => {
   }
 }
 
+/** Where the person's passkey is at home: the sign-in's own address, or this one. */
+let home: Promise<string> | undefined
+const passkeysAt = () =>
+  (home ??= json<{ passkeys?: string }>("/.well-known/throne").then(
+    ({ passkeys }) => passkeys ?? location.origin,
+    () => {
+      home = undefined
+      return location.origin
+    },
+  ))
+
+/**
+ * For a browser that shows a passkey only on its own site: a small window there asks for it and
+ * hands back what it signed. The machine takes it from that address as from this one.
+ */
+const signElsewhere = (at: string, challenge: string, ids: ReadonlyArray<string>) =>
+  new Promise<PasskeyProof>((resolve, reject) => {
+    const id = toBase64url(randomBytes(9))
+    const opened = window.open(`${at}/sign`, "throne-passkey", "popup,width=440,height=560")
+    if (!opened) return reject(new Error("no-window"))
+    const done = (settle: () => void) => {
+      clearInterval(watch)
+      window.removeEventListener("message", hear)
+      opened.close()
+      settle()
+    }
+    const hear = ({ origin, source, data }: MessageEvent) => {
+      if (origin !== at || source !== opened) return
+      const said = data as { type?: unknown; id?: unknown; credential?: PasskeyProof }
+      if (said.type === "passkey-ready")
+        return opened.postMessage({ type: "passkey-sign", id, challenge, allow: ids }, at)
+      if (said.id !== id) return
+      if (said.type === "passkey-signed" && said.credential) done(() => resolve(said.credential!))
+      if (said.type === "passkey-failed")
+        done(() => reject(new DOMException("closed", "NotAllowedError")))
+    }
+    const watch = setInterval(() => {
+      if (opened.closed) done(() => reject(new DOMException("closed", "NotAllowedError")))
+    }, 500)
+    window.addEventListener("message", hear)
+  })
+
 /** The person's passkey over one challenge of a machine's. Needs a press in some browsers. */
 const sign = async (challenge: string, ids: ReadonlyArray<string>): Promise<PasskeyProof> => {
-  const given = (await navigator.credentials.get({
-    publicKey: {
-      challenge: fromBase64url(challenge),
-      rpId: location.hostname,
-      userVerification: "required",
-      timeout: 110_000,
-      allowCredentials: ids.map((id) => ({ type: "public-key", id: fromBase64url(id) })),
-    },
-  })) as PublicKeyCredential | null
+  const at = await passkeysAt()
+  let given: PublicKeyCredential | null
+  try {
+    given = (await navigator.credentials.get({
+      publicKey: {
+        challenge: fromBase64url(challenge),
+        rpId: new URL(at).hostname,
+        userVerification: "required",
+        timeout: 110_000,
+        allowCredentials: ids.map((id) => ({ type: "public-key", id: fromBase64url(id) })),
+      },
+    })) as PublicKeyCredential | null
+  } catch (error) {
+    // This browser does not know that the two addresses belong together.
+    if (at !== location.origin && error instanceof DOMException && error.name === "SecurityError")
+      return signElsewhere(at, challenge, ids)
+    throw error
+  }
   if (!given) throw new Error("no-passkey")
   const { clientDataJSON, authenticatorData, signature } =
     given.response as AuthenticatorAssertionResponse
@@ -330,6 +389,73 @@ const paired: Host["paired"] = async (tap) => {
   }
 }
 
+/**
+ * An assistant's way in: a key made here, which the machine is asked to let in with one tap, and
+ * the site then holds sealed, so that only the assistant's own token opens it.
+ */
+const letIn = async (machine: Machine, key: KeyPair, name: string, level: AssistantLevel) => {
+  let session: Session | undefined
+  const end = Promise.withResolvers<string>()
+  let first = true
+  const early: Uint8Array[] = []
+  let mux: Mux | undefined
+  session = await sessions(machine.id)({
+    plain: (plain) => (mux ? mux.receive(plain) : void early.push(plain)),
+    over: () => end.reject(new Error("unreachable")),
+  })
+  mux = new Mux((plain) => session!.send(plain), {
+    control: (message) => {
+      if (message.t === "assistant-in") return end.resolve(String(message.id))
+      if (message.t === "ended")
+        return end.reject(new Error(message.why === "unproved" ? "passkey" : String(message.why)))
+      if (message.t !== "prove") return
+      if (first) {
+        first = false
+        return mux!.control({ t: "assistant", key: toBase64url(key.public), name, level })
+      }
+      const { challenge, passkey } = message as unknown as SessionProve
+      sign(challenge, [passkey]).then(
+        (proof) => mux!.control({ t: "proof", proof } as unknown as Control),
+        (error: unknown) => end.reject(error),
+      )
+    },
+    message: () => undefined,
+    over: () => undefined,
+    broken: () => session!.close(),
+  })
+  for (const plain of early) mux.receive(plain)
+  try {
+    return await end.promise
+  } finally {
+    mux.end()
+    session.close()
+  }
+}
+
+const assistants: Assistants = {
+  ask: (request) => json("/api/assistant/ask", post({ request })),
+  allow: async (request, machine, name, level) => {
+    const kept = (await machinesOf(here())).find((one) => one.id === machine.id)
+    if (!kept) throw new Error("signed-out")
+    const key = newKeyPair()
+    await letIn(machine, key, name, level)
+    const { url } = await json<{ url: string }>(
+      "/api/assistant/allow",
+      post({
+        request,
+        level,
+        machine: machine.id,
+        machineName: machine.name,
+        machineKey: toBase64url(kept.key),
+        key: toBase64url(key.secret),
+      }),
+    )
+    return url
+  },
+  refuse: async (request) =>
+    (await json<{ url: string }>("/api/assistant/refuse", post({ request }))).url,
+}
+
 const seen = async (): Promise<ReadonlyArray<Seen>> =>
   json("/api/link/app/machines", await authorized())
 
@@ -417,10 +543,15 @@ export const web: Host = {
     await dropToken(here())
   },
   seen,
-  forget: (id) => dropMachine(here(), id),
+  forget: async (id) => {
+    await dropTickets(id)
+    await dropMachine(here(), id)
+  },
   pair,
   answer,
   paired,
   sessions,
   prove: ({ challenge, passkey }) => sign(challenge, [passkey]),
+  tickets: { take: takeTicket, keep: keepTicket, drop: dropTickets },
+  assistants,
 }

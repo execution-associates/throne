@@ -3,12 +3,15 @@
 // (desktop/src-tauri/src/link). The page's own `fetch`, `EventSource` and `WebSocket` are put
 // over it (embed/shims.ts), so the rest of the UI asks as it does everywhere.
 import { type Control, Mux } from "@throne/link/mux"
+import { defaultTimes } from "@throne/link/talk"
 import type {
   InviteTold,
   PasskeyProof,
   SessionEnded,
   SessionOpened,
   SessionProve,
+  Times,
+  TimesTold,
 } from "@throne/link/talk"
 import type { Arrived } from "../embed/bridge.ts"
 
@@ -51,9 +54,6 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const bodyless = [101, 204, 205, 304]
 /** The person's touch is told this often, while they touch. */
 const activeMs = 20_000
-/** How long a page may be left before it asks again whether it is they. */
-const idleMs = 30 * 60_000
-const sessionMs = 12 * 60 * 60_000
 
 export class Link {
   private mux: Mux | undefined
@@ -67,10 +67,10 @@ export class Link {
   private opened = 0
   private unlocked = Date.now()
   private working = false
-  /**
-   * The way back after a lost connection without another tap, once. Here in memory and nowhere
-   * else: a page that is loaded anew shows the passkey anew.
-   */
+  /** How long the machine stays open, as it said last. It is the one that counts them. */
+  times: Times = defaultTimes
+  private hearTimes: ((told: TimesTold) => void) | undefined
+  /** The way back after a lost connection without another tap, once. */
   private ticket: string | undefined
   private hearInvite: ((told: InviteTold) => void) | undefined
   state: LinkState = { at: "opening" }
@@ -81,10 +81,14 @@ export class Link {
     private readonly now: () => number = Date.now,
     /** Shows the person's passkey; only a browser is asked. */
     private readonly prove?: (asked: SessionProve) => Promise<PasskeyProof>,
-    /** A browser's first, from its pairing. */
-    ticket?: string,
+    /** A browser's: what it comes back with now, and where a page loaded anew finds the next. */
+    private readonly tickets?: {
+      readonly first: string | undefined
+      readonly keep: (ticket: string) => void
+      readonly drop: () => void
+    },
   ) {
-    this.ticket = ticket
+    this.ticket = tickets?.first
   }
 
   private set(state: LinkState) {
@@ -101,6 +105,7 @@ export class Link {
   /** Closes it until the person opens it again. */
   lock() {
     this.ticket = undefined
+    this.tickets?.drop()
     this.mux?.control({ t: "lock" })
     this.set({ at: "locked" })
     this.fell()
@@ -130,7 +135,10 @@ export class Link {
         if (tried > 0) await pause(Math.min(500 * 2 ** (tried - 1), 10_000))
         const { at } = this.state
         if (at === "locked" && tried > 0) return
-        if (this.now() - this.touched >= idleMs || this.now() - this.unlocked >= sessionMs)
+        if (
+          this.now() - this.touched >= this.times.idle ||
+          this.now() - this.unlocked >= this.times.longest
+        )
           return this.set({ at: "locked" })
         if (tried === 0 && at !== "lost") this.set({ at: "opening" })
         try {
@@ -197,12 +205,18 @@ export class Link {
         if (message.t === "ended") {
           ended = message.why as SessionEnded["why"]
           this.ticket = undefined
+          this.tickets?.drop()
           if (over_(ended) !== "locked") this.set({ at: over_(ended) })
           return
         }
         if (message.t === "prove") return show(message as unknown as SessionProve)
         if (["invited", "meeting", "invite-over"].includes(message.t))
           return this.hearInvite?.(message as unknown as InviteTold)
+        if (message.t.startsWith("times-")) {
+          const told = message as unknown as TimesTold
+          if (told.t === "times-set") this.times = told.times
+          return this.hearTimes?.(told)
+        }
         this.live.get(Number(message.id))?.control(message)
       },
       message: (stream, message) => this.live.get(stream)?.message(message),
@@ -216,8 +230,10 @@ export class Link {
     timer = setTimeout(() => opened.reject(new Error("unreachable")), 20_000)
     for (const plain of early) mux.receive(plain)
     try {
-      const { name, version, ticket } = await opened.promise
+      const { name, version, ticket, spare, times } = await opened.promise
       this.ticket = ticket
+      if (spare) this.tickets?.keep(spare)
+      if (times) this.times = times
       this.mux = mux
       this.session = session
       // Numbers are a session's own.
@@ -246,6 +262,25 @@ export class Link {
     mux.end()
     session?.close()
     for (const one of all) one.over(1006)
+  }
+
+  /** Asks the machine for other times; longer ones take a tap, for which the press is fresh. */
+  async setTimes(
+    times: Times,
+    prove: ((asked: SessionProve) => Promise<PasskeyProof>) | undefined,
+  ): Promise<void> {
+    const said = (says: Control) =>
+      new Promise<TimesTold>((resolve) => {
+        this.hearTimes = resolve
+        this.mux?.control(says)
+      })
+    let told = await said({ t: "times", idle: times.idle, longest: times.longest })
+    if (told.t === "times-prove") {
+      const { challenge, passkey } = told
+      const proof = await prove!({ t: "prove", challenge, passkey })
+      told = await said({ t: "times-proof", proof } as unknown as Control)
+    }
+    if (told.t === "times-refused") throw new Error(told.why)
   }
 
   /** Lets another browser or phone in from here; what comes of it is told as it comes. */

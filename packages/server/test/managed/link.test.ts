@@ -18,14 +18,13 @@ import {
   commits,
   fromBase64url,
   fromJson,
-  idleMs,
+  defaultTimes,
   Initiator,
   newKeyPair,
   type PairingOffer,
   pairingPattern,
   pairingPrologue,
   Responder,
-  sessionMs,
   sessionPrologue,
   toJson,
 } from "@throne/link"
@@ -33,6 +32,8 @@ import { IdentityFile, keysOf, newIdentity, siteOf } from "../../src/managed/ide
 import { pairWith, type PinnedMachine, TestApp } from "./app.ts"
 import { clean, cleanups, machineAt, relayFor, until } from "./machine.ts"
 import { TestRelay } from "./relay.ts"
+
+const { idle: idleMs, longest: sessionMs } = defaultTimes
 
 afterEach(clean)
 
@@ -399,6 +400,8 @@ test("a session ends without its person, and at its longest, whatever its page g
 }, 10_000)
 
 test("a touch that the relay held back is as old as it is, and a session begins no younger than its person", async () => {
+  // The idle time in thirty parts.
+  const part = idleMs / 30
   const relay = relayFor()
   const machine = machineAt(relay)
   const pinned = await machine.joined()
@@ -406,18 +409,18 @@ test("a touch that the relay held back is as old as it is, and a session begins 
     await app.closed
     return app.said.at(-1)
   }
-  // Touched ten minutes in, and let through at twenty-nine.
+  // Touched ten parts in, and let through at twenty-nine.
   const held = await TestApp.open(relay.site, pinned)
-  machine.pass(29 * 60_000)
-  held.control({ t: "active", since: 10 * 60_000 })
+  machine.pass(29 * part)
+  held.control({ t: "active", since: 10 * part })
   await held.request("GET", "/api/plan/tasks")
-  expect(machine.link.status().sessions[0]!.activeAt).toBeLessThan(Date.now() + 11 * 60_000)
+  expect(machine.link.status().sessions[0]!.activeAt).toBeLessThan(Date.now() + 11 * part)
   // An older one after it takes nothing back, and one from ahead of time is now.
   held.control({ t: "active", since: 0 })
   held.control({ t: "active", since: "soon" })
   held.control({ t: "active" })
   await held.request("GET", "/api/plan/tasks")
-  machine.pass(12 * 60_000)
+  machine.pass(12 * part)
   expect(await gone(held)).toEqual({ t: "ended", why: "idle" })
 
   const ahead = await TestApp.open(relay.site, pinned)
@@ -426,11 +429,11 @@ test("a touch that the relay held back is as old as it is, and a session begins 
   machine.pass(idleMs + 1000)
   expect(await gone(ahead)).toEqual({ t: "ended", why: "idle" })
 
-  // A page that came back by itself, whose person was last there twenty-five minutes ago.
+  // A page that came back by itself, whose person was last there twenty-five parts ago.
   const back = await TestApp.open(relay.site, pinned)
-  back.control({ t: "active", since: -25 * 60_000 })
+  back.control({ t: "active", since: -25 * part })
   await back.request("GET", "/api/plan/tasks")
-  machine.pass(6 * 60_000)
+  machine.pass(6 * part)
   expect(await gone(back)).toEqual({ t: "ended", why: "idle" })
 }, 15_000)
 

@@ -2894,6 +2894,13 @@ const managedLink = runsLoops
       connect: (url, peer) => connectApp(url, "owner", peer),
       actions: () => actions,
       acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
+      assistant: {
+        tools: mcpTools("access"),
+        run: (work) =>
+          gatewayContext.run(linkCaller, () =>
+            actionContext.run({ local: false, caller: "owner" }, work),
+          ),
+      },
       registered: () => [...handlers.access.registered, ...chatRoutes(personActions)],
       version: throneVersion,
     })

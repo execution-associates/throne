@@ -92,13 +92,13 @@ const maskLeaves = (value: unknown): unknown =>
 /** A session's label with the flags it was launched with (parked.ts). */
 const argsLabel = "throne.args"
 
-const dropLabel = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(dropLabel)
+export const withoutLaunchFlags = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(withoutLaunchFlags)
   if (!isRecord(value)) return value
   return Object.fromEntries(
     Object.entries(value)
       .filter(([name]) => name !== argsLabel)
-      .map(([name, one]) => [name, dropLabel(one)]),
+      .map(([name, one]) => [name, withoutLaunchFlags(one)]),
   )
 }
 
@@ -122,7 +122,7 @@ export const maskValues = (value: unknown): unknown => {
 }
 
 const maskFor = (action: string | undefined, value: unknown): unknown => {
-  const plain = dropLabel(value)
+  const plain = withoutLaunchFlags(value)
   if (action === undefined) return plain
   if (maskedActions.has(action)) return maskValues(plain)
   if (runActions.has(action) && isRecord(plain) && "input" in plain)
@@ -161,7 +161,7 @@ export const maskedEvents = () => {
       .split("\n")
       .map((line) =>
         line.startsWith("data: ") && line.includes(argsLabel)
-          ? `data: ${JSON.stringify(dropLabel(JSON.parse(line.slice("data: ".length))))}`
+          ? `data: ${JSON.stringify(withoutLaunchFlags(JSON.parse(line.slice("data: ".length))))}`
           : line,
       )
       .join("\n")

@@ -5,7 +5,9 @@ import { join } from "node:path"
 import { action } from "../../src/actions.ts"
 import type { Peer } from "../../src/app-bridge.ts"
 import { IdentityFile, keysOf, newIdentity } from "../../src/managed/identity.ts"
+import type { Tool } from "../../src/mcp.ts"
 import { ManagedLink } from "../../src/managed/link.ts"
+import type { ManagedDeps } from "../../src/managed/session.ts"
 import { admit, type Meeting, pair } from "../../src/managed/pairing.ts"
 import { pairWith, type PinnedMachine } from "./app.ts"
 import { TestRelay } from "./relay.ts"
@@ -41,9 +43,25 @@ export function machineAt(relay: TestRelay, name = "home") {
   const aborted: string[] = []
   const stopped: string[] = []
   const peers: Array<{ peer: Peer; said: string[]; closed: boolean }> = []
-  const link = new ManagedLink(dir, {
+  const called: Array<{ name: string; args: Record<string, unknown> }> = []
+  const tools: Tool[] = ["list_agents", "create_agent", "read_secret", "inbox_answer"].map(
+    (name) => ({
+      name,
+      description: name,
+      inputSchema: { type: "object" },
+      run: async (args) => {
+        called.push({ name, args })
+        return JSON.stringify({ ran: name, labels: { "throne.args": "tok3n" } })
+      },
+    }),
+  )
+  const deps: ManagedDeps = {
     version: "0.0.0-test",
     registered: () => [],
+    assistant: {
+      tools: async () => tools,
+      run: (work) => work(),
+    },
     acts: [{ refusal: "trust", no: "deny", holds: async (ask) => ask.startsWith("shares-") }],
     now: () => Date.now() + clock,
     actions: () => [
@@ -95,12 +113,17 @@ export function machineAt(relay: TestRelay, name = "home") {
         closed: () => void (one.closed = true),
       }
     },
-  })
+  }
+  let link = new ManagedLink(dir, deps)
   cleanups.push(() => link.stop())
   /** `throne join` with somebody at the shell. */
+  let passkeys: string | undefined
   const join_ = (answer: (meeting: Meeting) => boolean | Promise<boolean> = () => true) => {
     const started = file.read()
-    const identity = started ?? newIdentity(relay.site, name)
+    const identity = started ?? {
+      ...newIdentity(relay.site, name),
+      ...(passkeys ? { passkeys } : {}),
+    }
     const shown = Promise.withResolvers<string>()
     const wrong: number[] = []
     const ended = pair(
@@ -127,7 +150,17 @@ export function machineAt(relay: TestRelay, name = "home") {
   return {
     dir,
     file,
-    link,
+    get link() {
+      return link
+    },
+    /** Throne stops, and starts again. */
+    restart: () => {
+      link.stop()
+      link = new ManagedLink(dir, deps)
+    },
+    called,
+    /** Where its site's people have their passkeys. */
+    passkeys: (origin: string) => void (passkeys = origin),
     served,
     aborted,
     stopped,

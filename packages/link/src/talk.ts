@@ -63,8 +63,15 @@ export interface SessionOpened {
   readonly lasts: number
   readonly version: string
   readonly name: string
-  /** A browser's way back after a lost connection, once, without the passkey. Kept in memory alone. */
+  /** How long it stays open untouched. */
+  readonly idle: number
+  readonly times: Times
+  /**
+   * A browser's way back without the passkey, inside the same times, each good for once: one for
+   * this page after a lost connection, and one for the browser to keep, for a page loaded anew.
+   */
   readonly ticket?: string
+  readonly spare?: string
 }
 /** Before that, to a browser: the passkey that opens it, over this channel and no other. */
 export interface SessionProve {
@@ -72,10 +79,41 @@ export interface SessionProve {
   readonly challenge: string
   readonly passkey: string
 }
+/**
+ * What an assistant may do on a machine: see how things stand, or start and message agents too,
+ * which is to run code there. The machine holds it to that (server/src/managed/assistant.ts).
+ */
+export type AssistantLevel = "read" | "act"
+
+/** Once the passkey signed for exactly that one. The machine then ends the channel. */
+export interface AssistantIn {
+  readonly t: "assistant-in"
+  readonly id: string
+}
+
 /** What the browser answers. */
 export type SessionShown =
+  /**
+   * Instead of opening the machine: lets an assistant in, whose key somebody else holds. The
+   * machine asks for the passkey anew, over a challenge that names all of this.
+   */
+  | {
+      readonly t: "assistant"
+      readonly key: string
+      readonly name: string
+      readonly level: AssistantLevel
+    }
   | { readonly t: "proof"; readonly proof: PasskeyProof }
   | { readonly t: "resume"; readonly ticket: string }
+
+/** Other times for this machine. Longer ones take the passkey, over a challenge that names them. */
+export type TimesSaid =
+  | { readonly t: "times"; readonly idle: number; readonly longest: number }
+  | { readonly t: "times-proof"; readonly proof: PasskeyProof }
+export type TimesTold =
+  | { readonly t: "times-prove"; readonly challenge: string; readonly passkey: string }
+  | { readonly t: "times-set"; readonly times: Times }
+  | { readonly t: "times-refused"; readonly why: "passkey" | "browsers-only" | "bad" }
 
 /** Letting another browser or phone in, from a browser that is open, with a fresh tap. */
 export type InviteSaid =
@@ -100,9 +138,27 @@ export interface SessionEnded {
   readonly why: "idle" | "expired" | "revoked" | "apps-only" | "unproved"
 }
 
-/** How long a session lasts, however busy, and without its person touching the page. */
-export const sessionMs = 12 * 60 * 60_000
-export const idleMs = 30 * 60_000
+/** How long a machine stays open: without its person touching the page, and after one unlock. */
+export interface Times {
+  readonly idle: number
+  readonly longest: number
+}
+const hour = 60 * 60_000
+/** Unless its person chose others. The machine keeps its own, and only it counts them. */
+export const defaultTimes: Times = { idle: 12 * hour, longest: 30 * 24 * hour }
+
+/** Times that may be chosen: from five minutes to a year, and no idle time past the longest. */
+export const readTimes = (given: Readonly<Record<string, unknown>>): Times | undefined => {
+  const { idle, longest } = given
+  const fits = (value: unknown, least: number): value is number =>
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= least &&
+    value <= 365 * 24 * hour
+  return fits(idle, 5 * 60_000) && fits(longest, hour) && idle <= longest
+    ? { idle, longest }
+    : undefined
+}
 
 export const toJson = (value: unknown): Bytes => utf8(JSON.stringify(value))
 export const fromJson = <T>(bytes: Uint8Array): T => {

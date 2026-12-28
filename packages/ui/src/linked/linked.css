@@ -200,6 +200,55 @@
   min-height: 20px;
   height: 20px;
 }
+#gate fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#gate legend {
+  padding: 0 0 8px;
+  font-size: 14px;
+  line-height: 20px;
+}
+#gate label.choice {
+  display: flex;
+  gap: 12px;
+  padding: 12px 16px;
+  font-size: 15px;
+  line-height: 22px;
+  cursor: pointer;
+  background: var(--g-panel);
+  border: 1px solid var(--g-line);
+  border-radius: 10px;
+}
+#gate label.choice:has(input:checked) {
+  border-color: var(--g-act);
+}
+#gate label.choice input {
+  flex: none;
+  width: 18px;
+  min-height: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+}
+#gate label.choice span span {
+  display: block;
+  color: var(--g-soft);
+}
+#gate select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 16px;
+  color: inherit;
+  background: var(--g-panel);
+  border: 1px solid var(--g-line);
+  border-radius: 8px;
+}
 @media (max-width: 480px) {
   #gate[data-as="page"] {
     place-items: start stretch;

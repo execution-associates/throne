@@ -191,18 +191,21 @@ export const pair = (
         const asked = challenge
         // Once: a second answer finds no challenge.
         challenge = undefined
-        void provesPasskey(said.proof, { challenge: asked, passkey, site: identity.site }).then(
-          (yes) => {
-            if (settled) return
-            if (!yes)
-              return refuse(
-                "The browser's passkey did not check out. Nothing was changed.",
-                "passkey",
-              )
-            paired = { ...paired!, passkey }
-            settle()
-          },
-        )
+        void provesPasskey(said.proof, {
+          challenge: asked,
+          passkey,
+          site: identity.site,
+          passkeys: identity.passkeys,
+        }).then((yes) => {
+          if (settled) return
+          if (!yes)
+            return refuse(
+              "The browser's passkey did not check out. Nothing was changed.",
+              "passkey",
+            )
+          paired = { ...paired!, passkey }
+          settle()
+        })
         return
       }
       if (said.t === "kept" && agreed) {

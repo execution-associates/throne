@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { hostname } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
-import { inFours } from "@throne/link"
+import { defaultTimes, inFours, readTimes } from "@throne/link"
 import { stateDir } from "../store.ts"
 import {
   type Device,
@@ -23,6 +23,22 @@ const warning = `Agents on this machine run as the same user as throne. So any a
 program one of them runs, can read this machine's link key, let another app in, and read what
 throne keeps. The link protects this machine from everybody outside it, the site and the relay
 included. It does not protect it from its own agents.`
+
+const units = { m: 60_000, h: 60 * 60_000, d: 24 * 60 * 60_000 } as const
+const readSpan = (given: string | undefined) => {
+  const [, count, unit] = /^(\d{1,5})([mhd])$/.exec(given ?? "") ?? []
+  return count ? Number(count) * units[unit as keyof typeof units] : undefined
+}
+const inWords = (ms: number) => {
+  const [size, name] =
+    ms % units.d === 0
+      ? [units.d, "day"]
+      : ms % units.h === 0
+        ? [units.h, "hour"]
+        : [units.m, "minute"]
+  const count = Math.round(ms / size)
+  return `${count} ${name}${count === 1 ? "" : "s"}`
+}
 
 const say = (text = "") => process.stdout.write(`${text}\n`)
 
@@ -51,7 +67,8 @@ const answers = () => {
 const usage = `throne join [<site>]              let a browser or the app open this machine (again for another)
 throne devices                    what may, and what is open now
 throne devices remove <id>        take one away: what it has open closes at once
-throne devices apps-only on|off   refuse browsers, or take them again
+throne devices apps-only on|off   refuse browsers and assistants, or take them again
+throne devices times <idle> <longest>   how long it stays open: 12h 30d, say
 throne devices routes             everything of this throne, and what they may ask of it
 throne leave                      take them all away, and leave the site
 
@@ -84,7 +101,12 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
     console.error(`throne: this machine is on ${kept.site}. Run throne leave first.`)
     return 1
   }
-  const identity = kept ?? newIdentity(site, plainName(hostname().split(".")[0]))
+  const identity =
+    kept ??
+    withPasskeysOf(
+      newIdentity(site, plainName(hostname().split(".")[0])),
+      await passkeysOf(site).catch(() => undefined),
+    )
   const keys = keysOf(identity)
   const person = answers()
   try {
@@ -94,6 +116,8 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
         ? `This lets the throne app on another computer open this machine, through ${site}.`
         : `This lets a browser, or the throne app, open this machine from anywhere, through ${site}.`,
     )
+    if (!only && identity.passkeys)
+      say(`A browser also shows its person's passkey, the one for ${identity.passkeys}.`)
     say()
     say(warning)
     say()
@@ -146,6 +170,23 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
     person.close()
   }
 }
+
+/**
+ * Where the site's people have their passkeys, when that is an address of its own: asked once, as
+ * the machine joins, shown to the person and then kept.
+ */
+export async function passkeysOf(site: string): Promise<string | undefined> {
+  const answer = await fetch(`${site}/.well-known/throne`, {
+    signal: AbortSignal.timeout(10_000),
+    redirect: "error",
+  })
+  if (!answer.ok) return undefined
+  const { passkeys } = (await answer.json()) as { passkeys?: unknown }
+  const origin = typeof passkeys === "string" ? siteOf(passkeys) : undefined
+  return origin === passkeys && origin !== site ? origin : undefined
+}
+const withPasskeysOf = (identity: Identity, passkeys: string | undefined): Identity =>
+  passkeys ? { ...identity, passkeys } : identity
 
 /** Tells the site that the machine is gone from it. */
 async function forgetAt({ site, machine, token }: Identity) {
@@ -207,9 +248,24 @@ function devices(file: IdentityFile, dir: string, rest: ReadonlyArray<string>) {
     })
     say(
       on
-        ? "Browsers are refused from now on, and what they had open is closed. The throne app goes on."
-        : "Browsers that were let in can open this machine again.",
+        ? "Browsers and assistants are refused from now on, and what they had open is closed. The throne app goes on."
+        : "Browsers and assistants that were let in can open this machine again.",
     )
+    return 0
+  }
+  if (rest[0] === "times") {
+    const [idle, longest] = [readSpan(rest[1]), readSpan(rest[2])]
+    const times = readTimes({ idle, longest })
+    if (!kept || !times || rest.length > 3) {
+      console.error(
+        kept
+          ? "throne: two times, such as 12h 30d: how long untouched, and at most after one unlock. From 5m to 365d."
+          : "throne: this machine is on no site yet: throne join first",
+      )
+      return 2
+    }
+    file.change((now) => now && { ...now, times })
+    say(`It locks after ${inWords(times.idle)} untouched, and ${inWords(times.longest)} at most.`)
     return 0
   }
   if (rest[0] === "routes") {
@@ -237,10 +293,12 @@ function devices(file: IdentityFile, dir: string, rest: ReadonlyArray<string>) {
   for (const one of kept.devices) {
     const now = status?.sessions.filter((session) => session.device === one.id).length ?? 0
     say(
-      `${one.id}  ${one.name}  ${one.kind ?? "app"}  since ${new Date(one.addedAt).toISOString().slice(0, 10)}${now > 0 ? "  open now" : ""}`,
+      `${one.id}  ${one.name}  ${one.kind === "assistant" ? `assistant (${one.level})` : (one.kind ?? "app")}  since ${new Date(one.addedAt).toISOString().slice(0, 10)}${now > 0 ? "  open now" : ""}`,
     )
   }
   if (kept.devices.length === 0) say("Nothing is let in.")
-  if (kept.appsOnly) say("Apps only: browsers are refused.")
+  const { idle, longest } = kept.times ?? defaultTimes
+  say(`It locks after ${inWords(idle)} untouched, and ${inWords(longest)} at most.`)
+  if (kept.appsOnly) say("Apps only: browsers and assistants are refused.")
   return 0
 }

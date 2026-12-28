@@ -1,13 +1,21 @@
 // A browser that was let in: its key and its person's passkey, both, over one channel at a time.
 import { afterEach, expect, test } from "bun:test"
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { idleMs, newKeyPair, type SessionProve, sessionMs, toBase64url } from "@throne/link"
+import {
+  challengeElsewhere,
+  defaultTimes,
+  newKeyPair,
+  type SessionProve,
+  toBase64url,
+} from "@throne/link"
 import { provesPasskey } from "../../src/managed/passkey.ts"
 import { pairWith, type PinnedMachine, TestApp } from "./app.ts"
 import { clean, type Machine, machineAt, relayFor, until } from "./machine.ts"
 import { type Asked, TestPasskey } from "./passkey.ts"
+
+const { idle: idleMs, longest: sessionMs } = defaultTimes
 
 afterEach(clean)
 
@@ -147,57 +155,283 @@ test("a passkey's word from another site, channel, challenge or person is refuse
   expect(machine.served).toEqual([])
 }, 15_000)
 
-test("after a lost connection the page comes back once without a tap, within the same limits", async () => {
+/** Shows a ticket: the session it opens, or undefined when the passkey is asked for all the same. */
+const back = async (site: string, pinned: PinnedMachine, ticket: string) => {
+  let asked = 0
+  try {
+    return await TestApp.open(site, pinned, {
+      prove: (_asked, one) => {
+        if (++asked === 1) return { t: "resume", ticket }
+        one.control({ t: "nothing" })
+        return undefined
+      },
+    })
+  } catch {
+    return undefined
+  }
+}
+const openedOf = (app: TestApp) =>
+  app.said.find((one) => one.t === "opened") as unknown as {
+    ticket: string
+    spare: string
+    lasts: number
+    idle: number
+  }
+
+test("one unlock lasts through lost connections, new pages and a restart, within its times", async () => {
   const relay = relayFor()
   const machine = machineAt(relay)
   const { pinned, browser } = await letIn(machine, relay.site)
-  const back = (ticket: string) =>
-    TestApp.open(relay.site, pinned, { prove: () => ({ t: "resume", ticket }) })
-  /** Whether a ticket is refused: the machine asks for the passkey all the same. */
-  const spent = (ticket: string, as = pinned) =>
-    new Promise<boolean>((resolve) => {
-      let asked = 0
-      TestApp.open(relay.site, as, {
-        prove: (_asked, app) => {
-          if (++asked === 1) return { t: "resume", ticket }
-          resolve(true)
-          app.control({ t: "nothing" })
-          return undefined
-        },
-      }).then(
-        () => resolve(false),
-        () => resolve(asked === 2),
-      )
-    })
+  const hour = 60 * 60_000
   const first = await browser.open(pinned)
-  const ticket = ticketOf(first)
-  machine.pass(10 * 60_000)
+  expect(openedOf(first)).toMatchObject({ idle: idleMs })
+  machine.pass(5 * hour)
+  first.control({ t: "active", since: 5 * hour })
+  await first.request("GET", "/api/plan/tasks")
   first.close()
-  const second = await back(ticket)
-  expect((await second.request("GET", "/api/plan/tasks")).status).toBe(200)
-  // The limits are the first one's: ten minutes of its thirty are gone, and of its twelve hours.
-  const { lasts } = second.said.find((one) => one.t === "opened") as unknown as { lasts: number }
-  expect(lasts).toBeLessThanOrEqual(sessionMs - 10 * 60_000)
-  machine.pass(idleMs - 10 * 60_000)
-  await second.closed
-  expect(second.said.at(-1)).toEqual({ t: "ended", why: "idle" })
-  // Spent, and one whose session was ended rather than lost.
-  expect(await spent(ticket)).toBe(true)
-  expect(await spent(ticketOf(second))).toBe(true)
-  // Another browser of the same person's has another key, and no use for it.
-  const third = await browser.open(pinned)
-  const other = await letIn(machine, relay.site, browser)
-  const theirs = ticketOf(third)
-  expect(await spent(theirs, other.pinned)).toBe(true)
-  expect(await spent(theirs)).toBe(true)
-  // Too old.
-  const fourth = await browser.open(pinned)
-  const old = ticketOf(fourth)
-  fourth.close()
-  await Bun.sleep(50)
+  // The page itself comes back, and a page loaded anew by the ticket the browser kept.
+  const second = (await back(relay.site, pinned, openedOf(first).ticket))!
+  const tab = (await back(relay.site, pinned, openedOf(first).spare))!
+  expect((await tab.request("GET", "/api/plan/tasks")).status).toBe(200)
+  // The limits are the unlock's, whoever comes back by it.
+  expect(openedOf(tab).lasts).toBeLessThanOrEqual(sessionMs - 5 * hour)
+  // Throne starts again, and knows them still; it keeps no ticket, only hashes.
+  const kept = openedOf(tab).spare
+  machine.restart()
+  expect(readFileSync(join(machine.dir, "sessions.json"), "utf8")).not.toContain(kept)
+  expect(statSync(join(machine.dir, "sessions.json")).mode & 0o777).toBe(0o600)
+  await until(() => machine.link.status().connected)
+  const third = (await back(relay.site, pinned, kept))!
+  // Untouched for as long as it may be: the passkey, however it is asked.
   machine.pass(idleMs)
-  expect(await spent(old)).toBe(true)
+  await third.closed
+  expect(third.said.at(-1)).toEqual({ t: "ended", why: "idle" })
+  expect(await back(relay.site, pinned, openedOf(third).ticket)).toBeUndefined()
+  second.close()
+
+  // And at the longest, however busy.
+  const long = await browser.open(pinned)
+  let since = 0
+  for (let day = 0; day < 61; day++) {
+    machine.pass(sessionMs / 60)
+    since += sessionMs / 60
+    if (day < 59) {
+      long.control({ t: "active", since })
+      await long.request("GET", "/api/plan/tasks")
+    }
+  }
+  await long.closed
+  expect(long.said.at(-1)).toEqual({ t: "ended", why: "expired" })
+}, 25_000)
+
+test("a ticket shown twice, or by another browser, opens nothing, and locking ends every tab", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const { pinned, browser } = await letIn(machine, relay.site)
+  const first = await browser.open(pinned)
+  const other = await letIn(machine, relay.site, browser)
+  expect(await back(relay.site, other.pinned, openedOf(first).ticket)).toBeUndefined()
+  // Whoever copied it was first: when the browser shows it too, both are out.
+  const thief = (await back(relay.site, pinned, openedOf(first).ticket))!
+  expect(await back(relay.site, pinned, openedOf(first).ticket)).toBeUndefined()
+  await thief.closed
+  await first.closed
+  expect(await back(relay.site, pinned, openedOf(thief).ticket)).toBeUndefined()
+
+  const one = await browser.open(pinned)
+  const two = (await back(relay.site, pinned, openedOf(one).spare))!
+  one.control({ t: "lock" })
+  await Promise.all([one.closed, two.closed])
+  expect(await back(relay.site, pinned, openedOf(two).spare)).toBeUndefined()
+  // One that was taken away has nothing left to come back by.
+  const gone = await browser.open(pinned)
+  machine.file.change((now) => ({ ...now!, devices: [] }))
+  await gone.closed
+  expect(JSON.parse(readFileSync(join(machine.dir, "sessions.json"), "utf8"))).toEqual([])
+}, 25_000)
+
+test("this machine keeps its own times: shorter at once, longer only by the passkey for just those", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const { pinned, browser } = await letIn(machine, relay.site)
+  const page = await browser.open(pinned)
+  const hour = 60 * 60_000
+  const told = async (says: Record<string, unknown>) => {
+    const from = page.said.length
+    page.control(says as never)
+    return until(() => page.said.slice(from).find((one) => one.t.startsWith("times-")))
+  }
+  const kept = () => machine.file.read()!.times
+  expect(await told({ t: "times", idle: hour, longest: 24 * hour })).toMatchObject({
+    t: "times-set",
+  })
+  expect(kept()).toEqual({ idle: hour, longest: 24 * hour })
+  for (const bad of [
+    { idle: 0, longest: hour },
+    { idle: 2 * hour, longest: hour },
+    { idle: hour, longest: 366 * 24 * hour },
+    { idle: "1", longest: hour },
+  ])
+    expect(await told({ t: "times", ...bad })).toEqual({ t: "times-refused", why: "bad" })
+
+  const longer = { idle: 24 * hour, longest: 90 * 24 * hour }
+  const asked = (await told({ t: "times", ...longer })) as unknown as SessionProve
+  expect(asked).toMatchObject({ t: "times-prove" })
+  expect(kept()).toEqual({ idle: hour, longest: 24 * hour })
+  // A signature for something else, or for the times before.
+  const wrong = browser.signs({ challenge: "AAAA" })
+  expect(await told({ t: "times-proof", proof: wrong })).toEqual({
+    t: "times-refused",
+    why: "passkey",
+  })
+  const again = (await told({ t: "times", ...longer })) as unknown as SessionProve
+  page.control({ t: "times-proof", proof: browser.signs(asked) } as never)
+  await Bun.sleep(100)
+  expect(kept()).toEqual({ idle: hour, longest: 24 * hour })
+  void again
+  const last = (await told({ t: "times", ...longer })) as unknown as SessionProve
+  expect(await told({ t: "times-proof", proof: browser.signs(last) })).toMatchObject({
+    t: "times-set",
+    times: longer,
+  })
+  expect(kept()).toEqual(longer)
+  // An app has no passkey to show for longer ones.
+  const joining = machine.join()
+  const theApp = await TestApp.open(relay.site, await pairWith(relay.site, await joining.code))
+  theApp.control({ t: "times", idle: 48 * hour, longest: 90 * 24 * hour } as never)
+  await until(() => theApp.said.find((one) => one.t === "times-refused"))
+  expect(theApp.said.at(-1)).toMatchObject({ why: "browsers-only" })
 }, 20_000)
+
+test("an assistant is let in by one tap for exactly it, and gets the tools of its level alone", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const { pinned, browser } = await letIn(machine, relay.site)
+  /** As the page does: the machine is asked for this instead of being opened. */
+  const let_ = async (level: string, how: (asked: SessionProve) => { challenge: string }) => {
+    const key = newKeyPair()
+    let first: SessionProve | undefined
+    let app: TestApp | undefined
+    const opening = TestApp.open(relay.site, pinned, {
+      prove: (asked, one) => {
+        app = one
+        if (first) return { t: "proof", proof: browser.signs(how(asked)) }
+        first = asked
+        return { t: "assistant", key: toBase64url(key.public), name: "Claude", level } as never
+      },
+    })
+    opening.catch(() => undefined)
+    const added = await until(
+      () => app?.said.find((one) => one.t === "assistant-in" || one.t === "ended") ?? undefined,
+    )
+    // It asked for this, so nothing of the machine is open to it.
+    expect(app!.said.some((one) => one.t === "opened")).toBe(false)
+    app!.close()
+    return { added, as: { ...pinned, app: key }, first: first! }
+  }
+  // Signed for opening the machine, and not for the assistant.
+  let before: SessionProve | undefined
+  const wrong = await let_("act", (asked) => ((before = asked), { challenge: "AAAA" }))
+  expect(wrong.added).toEqual({ t: "ended", why: "unproved" })
+  expect(before!.challenge).not.toBe(wrong.first.challenge)
+  expect(machine.file.read()!.devices).toHaveLength(1)
+
+  const call = async (app: TestApp, name: string, args: object = {}) => {
+    const answer = await app.request("POST", "/call", { name, arguments: args })
+    return answer.json<{ content: Array<{ text: string }>; isError?: boolean }>()
+  }
+  const reader = await let_("read", (asked) => asked)
+  expect(reader.added).toMatchObject({ t: "assistant-in" })
+  expect(machine.file.read()!.devices[1]).toMatchObject({ kind: "assistant", level: "read" })
+  const reads = await TestApp.open(relay.site, reader.as)
+  const names = async (app: TestApp) =>
+    (await app.request("GET", "/tools"))
+      .json<{ tools: Array<{ name: string }> }>()
+      .tools.map((one) => one.name)
+  expect(await names(reads)).toEqual(["list_agents"])
+  const listed = await call(reads, "list_agents")
+  expect(listed.content[0]!.text).toBe('{"ran":"list_agents","labels":{}}')
+  expect(await call(reads, "create_agent")).toMatchObject({ isError: true })
+  expect((await call(reads, "create_agent")).content[0]!.text).toContain("may only read")
+
+  const actor = await let_("act", (asked) => asked)
+  const acts = await TestApp.open(relay.site, actor.as)
+  expect(await names(acts)).toEqual(["list_agents", "create_agent", "inbox_answer"])
+  await call(acts, "create_agent", { prompt: "x" })
+  expect(machine.called.at(-1)).toEqual({ name: "create_agent", args: { prompt: "x" } })
+  // Never, at any level; nor a yes that would share something.
+  const before_ = machine.called.length
+  expect((await call(acts, "read_secret")).content[0]!.text).toContain("no tool read_secret")
+  expect(await call(acts, "inbox_answer", { ask_id: "shares-1", choice: "approve" })).toMatchObject(
+    {
+      isError: true,
+    },
+  )
+  expect(machine.called).toHaveLength(before_)
+  // Nor anything a browser may: no route, no stream, no letting in, no times.
+  expect((await acts.request("GET", "/api/plan/tasks")).status).toBe(404)
+  const stream = acts.open("/api/fleet")
+  expect(await stream.over).toBe(1008)
+  acts.control({ t: "invite" })
+  await until(() => acts.said.find((one) => one.t === "invite-over"))
+  acts.control({ t: "times", idle: 60 * 60_000 * 24, longest: 60 * 60_000 * 24 * 60 } as never)
+  await until(() => acts.said.find((one) => one.t === "times-refused"))
+  expect(machine.served).toEqual([])
+  expect(machine.file.read()!.devices).toHaveLength(3)
+
+  // Taken away at the shell, or refused with browsers.
+  const id = (reader.added as unknown as { id: string }).id
+  machine.file.change((now) => ({ ...now!, devices: now!.devices.filter((one) => one.id !== id) }))
+  await reads.closed
+  expect(await why(TestApp.open(relay.site, reader.as))).toBe("refused: revoked")
+  machine.file.change((now) => ({ ...now!, appsOnly: true }))
+  await acts.closed
+  expect(await why(TestApp.open(relay.site, actor.as))).toBe("refused: apps-only")
+}, 25_000)
+
+test("a passkey of the sign-in's own site counts, on throne's page or the sign-in's, and nowhere else", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const home = "https://auth.example.test"
+  machine.passkeys(home)
+  const passkey = new TestPasskey()
+  const signs = (challenge: string, how: Partial<Asked> = {}) =>
+    passkey.prove({ challenge, origin: relay.site, rpId: "auth.example.test", ...how })
+  const { code, ended } = machine.join()
+  const pinned = await pairWith(relay.site, await code, {
+    browser: (challenge) => ({ passkey: passkey.passkey, proof: signs(challenge) }),
+  })
+  await ended
+  await until(() => machine.link.status().connected)
+  const open = (how: Partial<Asked>) =>
+    why(
+      TestApp.open(relay.site, pinned, {
+        prove: (asked) => ({ t: "proof", proof: signs(asked.challenge, how) }),
+      }),
+    )
+  expect(await open({})).toBe("opened")
+  // In the sign-in's own window, under this page's name and no other.
+  const there = (page: string) =>
+    why(
+      TestApp.open(relay.site, pinned, {
+        prove: ({ challenge }) => ({
+          t: "proof",
+          proof: signs(challengeElsewhere(page, challenge), { origin: home }),
+        }),
+      }),
+    )
+  expect(await there(relay.site)).toBe("opened")
+  expect(await there("https://other.example.test")).toBe("refused: unproved")
+  for (const how of [
+    // The page's own challenge, shown as the sign-in's: what a sign-in there would look like.
+    { origin: home },
+    { rpId: new URL(relay.site).hostname },
+    { rpId: "example.test" },
+    { origin: "https://other.example.test" },
+    { origin: "https://example.test" },
+  ])
+    expect(await open(how)).toBe("refused: unproved")
+}, 15_000)
 
 test("apps only: a browser is turned away and what it has open ends, and the app goes on", async () => {
   const relay = relayFor()

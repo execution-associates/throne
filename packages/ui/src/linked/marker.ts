@@ -1,3 +1,4 @@
+import type { Times } from "@throne/link/talk"
 import { inClaude } from "../embed/marker.ts"
 
 /** Whether this page is the app's own, showing a machine behind a site (linked/main.ts). */
@@ -16,6 +17,9 @@ export interface LinkControls {
   /** Lets another browser or phone in, from here. */
   readonly invite: () => void
   readonly lock: () => void
+  /** How long the machine stays open, by its own word. */
+  readonly times: () => Times
+  readonly setTimes: (times: Times) => Promise<void>
   /** Back to the list of machines. */
   readonly leave: () => void
 }

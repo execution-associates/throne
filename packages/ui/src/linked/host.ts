@@ -1,6 +1,6 @@
 // What the page needs from wherever it runs: the desktop app, which keeps the keys in its own
 // part (app.ts), or an ordinary browser, where the page holds them as far as a page can (web.ts).
-import type { PasskeyProof, SessionProve } from "@throne/link/talk"
+import type { AssistantLevel, PasskeyProof, SessionProve } from "@throne/link/talk"
 import type { OpenSession } from "./wire.ts"
 
 export interface Machine {
@@ -38,6 +38,25 @@ export type SignIn =
       readonly start: () => Promise<void>
     }
 
+/** Who asks to be let in: what the sign-in says of it. */
+export interface Asking {
+  /** What it calls itself. */
+  readonly name: string
+  /** Where the browser goes back to. */
+  readonly host: string
+}
+export interface Assistants {
+  readonly ask: (request: string) => Promise<Asking>
+  /** Each answers where the browser goes on to. */
+  readonly allow: (
+    request: string,
+    machine: Machine,
+    name: string,
+    level: AssistantLevel,
+  ) => Promise<string>
+  readonly refuse: (request: string) => Promise<string>
+}
+
 export interface Host {
   /** What this is, in a sentence: "this app". */
   readonly name: "app" | "browser"
@@ -53,4 +72,12 @@ export interface Host {
   readonly paired: (tap: (go: () => Promise<void>) => void) => Promise<Chosen>
   readonly sessions: (id: string) => OpenSession
   readonly prove?: (asked: SessionProve) => Promise<PasskeyProof>
+  /** What a browser keeps for a page loaded anew: takes one out, puts one in, drops them all. */
+  readonly tickets?: {
+    readonly take: (id: string) => Promise<string | undefined>
+    readonly keep: (id: string, ticket: string) => Promise<unknown>
+    readonly drop: (id: string) => Promise<unknown>
+  }
+  /** Lets an assistant into a machine with one tap, and says so to the site. */
+  readonly assistants?: Assistants
 }

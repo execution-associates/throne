@@ -20,11 +20,13 @@ import {
 } from "node:fs"
 import { join } from "node:path"
 import {
+  type AssistantLevel,
   type Bytes,
   fromBase64url,
   newKeyPair,
   type Passkey,
   publicKeyOf,
+  type Times,
   toBase64url,
 } from "@throne/link"
 
@@ -34,8 +36,13 @@ export interface Device {
   /** The app's public key, base64url. */
   readonly key: string
   readonly addedAt: number
-  /** A page in an ordinary browser; the app says nothing. It opens this machine with the passkey. */
-  readonly kind?: "browser"
+  /**
+   * A page in an ordinary browser, which opens this machine with the passkey; or an assistant,
+   * which gets the tools of its level and nothing else. The app says nothing.
+   */
+  readonly kind?: "browser" | "assistant"
+  /** An assistant's. */
+  readonly level?: AssistantLevel
   readonly passkey?: Passkey
   /**
    * The ticket it was given as it was let in, by its hash: it opens once without another tap,
@@ -54,8 +61,15 @@ export interface Identity {
   /** The machine's secret key, base64url. */
   readonly secret: string
   readonly devices: ReadonlyArray<Device>
-  /** Browsers are refused, whatever let them in (`throne devices apps-only on`). */
+  /** Browsers and assistants are refused, whatever let them in (`throne devices apps-only on`). */
   readonly appsOnly?: boolean
+  /**
+   * Where passkeys are made and asked for, when that is not the site itself: an origin, as the site
+   * named it when this machine joined and its shell showed it. Never changed by a message.
+   */
+  readonly passkeys?: string
+  /** How long it stays open, when its person chose other than the usual (talk.ts). */
+  readonly times?: Times
 }
 
 export const newIdentity = (site: string, name: string): Identity => ({
@@ -172,7 +186,7 @@ export class IdentityFile {
           "This machine left its site, or joined one anew, while you were asked. Nothing was changed: run throne join again.",
         )
       const base = now ?? joining
-      if (device.kind === "browser" && base.appsOnly)
+      if (device.kind && base.appsOnly)
         throw new IdentityError("This machine takes apps only. Nothing was changed.")
       return { ...base, devices: [...base.devices.filter((one) => one.key !== device.key), device] }
     })
