@@ -206,6 +206,15 @@ describe("Settings › Appearance › Show Codex usage", () => {
 })
 
 describe("the footer's usage", () => {
+  it.effect("nothing stands for a program nobody is signed in to", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [], [], undefined, [
+        { name: "Claude Code", limits: [], err: "not signed in" },
+      ])
+      s.expect(withClass("usage-metrics")).toHaveText("")
+    }),
+  )
+
   const read = (asOf: string, percent: number): ReadonlyArray<UsageProvider> => [
     { name: "Claude Code", asOf, limits: [{ label: "7-Day Rolling", percent, elapsedPct: 50 }] },
   ]
