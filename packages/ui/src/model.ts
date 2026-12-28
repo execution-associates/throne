@@ -71,6 +71,8 @@ export const Appearance = Schema.Struct({
       dim: Schema.Number,
       /** How opaque the surfaces are with the backdrop across the whole window. */
       surface: Schema.optionalKey(Schema.Number),
+      /** How much the page's own colour covers it behind text set straight on it (a chat, a terminal). */
+      cover: Schema.optionalKey(Schema.Number),
     }),
   ),
   /** The backdrop under the whole window, every theme: absent is on. */

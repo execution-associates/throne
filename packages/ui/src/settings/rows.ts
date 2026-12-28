@@ -54,6 +54,8 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Moving backdrop",
     "React to the cursor",
     "Surface opacity",
+    "Text background",
+    "Transparency",
     "Dimming",
   ]),
   row("appearance", "chat-text", "Chat text", [...text, "Line length"]),

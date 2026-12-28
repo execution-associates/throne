@@ -97,7 +97,7 @@
    sheets with some of its ink soaked into their corners. A panel inside another is only
    a line on it. The sidebar and bars are solid and soaked over any whole-window backdrop,
    the field or a picture. */
-.app[data-field] {
+.app[data-backdrop="whole"] {
   --wash: color-mix(in srgb, var(--ink) var(--wash-a), transparent);
 }
 .app[data-backdrop="whole"] {
@@ -113,15 +113,14 @@
       transparent 74%
     );
 }
-.app[data-field][data-backdrop="whole"] .main {
+.app[data-backdrop="whole"] .main {
   --stage: var(--wash);
 }
-.app[data-field] :is(.view-plan, .chat-view) {
+.app[data-field] .view-plan,
+.app[data-backdrop="whole"] .chat-view {
   background-color: var(--wash);
 }
-/* A chat is a work area, as the terminal it stands in for is: over a picture it has no
-   surface either, whatever Surface opacity gives the panels. */
-.app[data-backdrop="whole"]:not([data-field]) .chat-view,
+/* The chat inside has the wash; a second ground would hide the backdrop. */
 .app[data-backdrop="whole"] .work.chat {
   background-color: transparent;
 }
