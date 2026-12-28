@@ -687,12 +687,12 @@ const levels = [
   {
     level: "read",
     title: "Read",
-    text: "See your agents, what they answer and what is on their screens, and your tasks, asks and docs.",
+    text: "See your agents and what is on their screens, and your tasks, asks and docs. Answer nothing.",
   },
   {
     level: "act",
     title: "Act",
-    text: "Also start agents and write to them, answer asks, and change tasks and docs. Agents run commands, so this is running code on your machine.",
+    text: "Start and message agents, and answer their questions and permission requests. That means running code on this machine. Change tasks and docs too, and see all that Read does.",
   },
 ] as const
 

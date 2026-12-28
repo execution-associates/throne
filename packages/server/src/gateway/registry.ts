@@ -34,6 +34,8 @@ export type Caller = {
   access?: boolean
   /** The owner's own app over the link (managed/), which some fields of an open action are refused to. */
   link?: true
+  /** An assistant that this machine let in over the link, by its device's id (managed/assistant.ts). */
+  assistant?: string
   email?: string
   credential?: string
   signal?: AbortSignal

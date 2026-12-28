@@ -29,6 +29,8 @@ export function botCaller(bot: string, token: string): Caller {
 export const linkCaller: Caller = { ...owner, access: true, link: true }
 /** Whether what runs now was asked for over the link. */
 export const overLink = (): boolean => gatewayContext.getStore()?.link === true
+/** The assistant that what runs now was asked for by, or undefined. */
+export const overAssistant = (): string | undefined => gatewayContext.getStore()?.assistant
 
 export function gatewayCaller(
   request: Request,

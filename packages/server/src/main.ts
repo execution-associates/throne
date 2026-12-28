@@ -118,7 +118,14 @@ import {
   shutdownLive,
   startRuntime,
 } from "./runtime.ts"
-import { gatewayCaller, linkCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
+import { fleetForCaller } from "./agents-find.ts"
+import {
+  gatewayCaller,
+  linkCaller,
+  gatewayContext,
+  gatewayRoute,
+  overLink,
+} from "./gateway/http.ts"
 import type { Runtime as EventRuntime } from "./gateway/events/model.ts"
 import { policyActions } from "./gateway/events/policy.ts"
 import { AgentHistory, pruneNative } from "./gateway/events/native.ts"
@@ -679,6 +686,11 @@ let askTerminals = fleet.snapshot().terminals
 // Every permission prompt as an ask (permission-asks.ts); set once the fleet's calls exist.
 let permissionAsks: PermissionAsks | undefined
 const agentAsks = new AgentAsks(store, {
+  // A yes that shares something is given at this machine, however the ask was named on its way here.
+  refused: async (ask, choice) =>
+    overLink() && choice !== "deny" && (await shares.proposed(ask))
+      ? "This can only be approved at the machine itself."
+      : undefined,
   terminals: () => askTerminals,
   changed: (ask) => {
     if (ask.task) store.afterCommit(refreshPlan)
@@ -1713,7 +1725,7 @@ const deps: ApiDeps = {
     terminals: () => fleet.snapshot().terminals,
     log: (line) => console.log(line),
   }),
-  fleet: () => fleet.snapshot(),
+  fleet: () => fleetForCaller(fleet.snapshot()),
   call,
   runProgram,
   // Claude Code's own folder here: its theme follows throne's (claude-theme.ts).
@@ -2215,7 +2227,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
   }),
   // What claude.ai's voice workflow uses, by today's throne's names (voice.ts).
   ...voiceActions({
-    fleet: () => fleet.snapshot(),
+    fleet: () => fleetForCaller(fleet.snapshot()),
     call,
     replies,
     push: (kind, notice) => adminPush.send(kind, notice),
@@ -2896,8 +2908,8 @@ const managedLink = runsLoops
       acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
       assistant: {
         tools: mcpTools("access"),
-        run: (work) =>
-          gatewayContext.run(linkCaller, () =>
+        run: (assistant, work) =>
+          gatewayContext.run({ ...linkCaller, assistant }, () =>
             actionContext.run({ local: false, caller: "owner" }, work),
           ),
       },

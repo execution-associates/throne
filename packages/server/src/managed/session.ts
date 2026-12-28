@@ -366,6 +366,9 @@ export class ManagedSession {
 
   private control(message: Control) {
     if (!this.device) return void this.shown(message)
+    // An assistant asks and lets go: nothing else of what a person's page may say is its to say.
+    if (this.device.kind === "assistant" && !["request", "close"].includes(message.t))
+      return this.close(closed.refused)
     switch (message.t) {
       // The person touched the page: nothing else keeps a session from going idle.
       case "active":
@@ -391,10 +394,7 @@ export class ManagedSession {
         this.used.add(id)
         const path = String(message.path)
         if (this.live.size >= streamLimit) return this.mux!.control({ t: "closed", id, code: 1013 })
-        if (this.device.kind === "assistant")
-          return message.t === "open"
-            ? this.mux!.control({ t: "closed", id, code: 1008 })
-            : this.assist(id, path, message)
+        if (this.device.kind === "assistant") return this.assist(id, path, message)
         return message.t === "open" ? this.open(id, path) : this.request(id, path, message)
       }
       case "close": {
@@ -538,7 +538,7 @@ export class ManagedSession {
         this.device!.level ?? "read",
         `${String(asked.method).toUpperCase()} ${path}`,
         body?.bytes,
-        this.deps,
+        { ...this.deps, device: this.device!.id },
       )
       this.live.delete(id)
       if (stop.signal.aborted) return

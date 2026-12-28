@@ -26,6 +26,8 @@ const floodLimit = 100
 const floodPauseMs = 60_000
 /** How long after it was let in a browser may open without showing the passkey again. */
 const firstMs = 60_000
+/** How often a connected machine asks which assistants were let go at the site. */
+const goneMs = 10 * 60_000
 /** How often the status file is written, at most. */
 const statusMs = 1000
 
@@ -52,6 +54,7 @@ export class ManagedLink {
   private told = 0
   private inviting = false
   private telling: ReturnType<typeof setTimeout> | undefined
+  private askedGone = 0
 
   constructor(
     private readonly dir: string,
@@ -70,6 +73,7 @@ export class ManagedLink {
       setInterval(() => this.look(), 500),
       setInterval(() => {
         for (const session of this.sessions.values()) session.tick()
+        if (this.relay?.connected && Date.now() - this.askedGone >= goneMs) void this.letGo()
       }, 1000),
     ]
   }
@@ -111,6 +115,51 @@ export class ManagedLink {
     this.keys = next && keysOf(next)
     this.relay = next && this.dial(next)
     this.tell()
+  }
+
+  /**
+   * Takes away the assistants that their person disconnected at the site, which deleted their keys.
+   * The site names each by the hash of its key. All that its word can do here is take an assistant
+   * away: a browser or an app is not its to name, and it lets nobody in.
+   */
+  private async letGo(): Promise<void> {
+    this.askedGone = Date.now()
+    const { identity } = this
+    if (!identity) return
+    const site = `${identity.site}/api/link/machine/gone`
+    const as = { authorization: `Bearer ${identity.machine}.${identity.token}` }
+    try {
+      const answer = await fetch(site, {
+        headers: as,
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      })
+      // A site that says nothing of the kind.
+      if (!answer.ok) return
+      const { keys } = (await answer.json()) as { keys?: unknown }
+      const gone = new Set(Array.isArray(keys) ? keys.slice(0, 1000).map(String) : [])
+      if (gone.size === 0) return
+      this.file.change((now) =>
+        now && isSame(now, identity)
+          ? {
+              ...now,
+              devices: now.devices.filter(
+                (one) => one.kind !== "assistant" || !gone.has(tokenHash(one.key)),
+              ),
+            }
+          : now,
+      )
+      this.look()
+      await fetch(site, {
+        method: "POST",
+        headers: { ...as, "content-type": "application/json" },
+        body: JSON.stringify({ keys: [...gone] }),
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      })
+    } catch {
+      // Asked again later.
+    }
   }
 
   /** Whether another app may come now. A flood of them ends the socket it comes on for a while. */
@@ -229,10 +278,11 @@ export class ManagedLink {
       },
       data: (channel, payload) => this.sessions.get(channel)?.receive(payload),
       close: (channel) => this.sessions.get(channel)?.gone(),
-      state: () => {
+      state: (connected) => {
         this.since = Date.now()
         drop()
         this.tell()
+        if (connected) void this.letGo()
       },
     })
     return relay
