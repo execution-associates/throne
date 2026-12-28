@@ -3,7 +3,8 @@
    at 8e430d7), drawn at throne's density and in the theme's own colours.
 
    - Effects belong to arrival, change and touch. Nothing being read moves.
-   - Grain never crosses a label. Small controls move cleanly; big surfaces dissolve.
+   - What arrives comes in as grain: a surface, what was loaded, a new row, a picture, a toast
+     (arrivals.ts). Menus, pickers, tooltips and controls move cleanly.
    - A press stays inside what was pressed.
    - A drawn ::before or ::after says it is only decoration (content: "" / ""): inside a
      button, Chrome otherwise lists it to a screen reader.
@@ -511,7 +512,7 @@ header > .tide > .tide-water {
     scale: 1;
   }
 }
-/* What arrives in a place already there (a terminal's screen, a chat) fills in
+/* What arrives in a place already there (a terminal's screen, a chat, a list) fills in
    as the same grain, without moving. */
 @keyframes fx-fill {
   0% {
@@ -604,6 +605,38 @@ header > .tide > .tide-water {
     :is(.xterm-host, .chat-scroll)[data-drawn] {
     animation: fx-fill 320ms linear;
   }
+  html[data-dissolve] .app:not([data-theme^="anthropocentric"]) {
+    /* arrivals.ts marks these. */
+    [data-arrived] {
+      animation: fx-fill 320ms linear;
+      mask-clip: no-clip;
+    }
+    :is(.row, .card, .cards-slide, .chat-card, .job-card, tr, li)[data-arrived] {
+      animation-duration: 220ms;
+    }
+    [data-arrived="fade"] {
+      animation: fade-fill 220ms ease-out;
+    }
+    :is(.toast, .notice, .plan-bulk) {
+      animation: fx-in 220ms var(--settle);
+      mask-clip: no-clip;
+    }
+    .loading-reveal {
+      animation:
+        loading-reveal 0s linear 150ms both,
+        fx-fill 320ms linear 150ms;
+    }
+    .job-shape > * {
+      transition: none;
+    }
+    .job-shape[data-ready] > * {
+      animation: fx-fill 320ms linear;
+    }
+    .creator-advanced {
+      transition: none;
+      animation: fx-fill 220ms linear;
+    }
+  }
   .app input[type="checkbox"]::before {
     transition:
       scale 300ms var(--settle),
@@ -678,7 +711,14 @@ header > .tide > .tide-water {
   .modal-popup,
   .modal-backdrop,
   .xterm-host,
-  .chat-scroll {
+  .chat-scroll,
+  .toast,
+  .notice,
+  .plan-bulk,
+  .loading-reveal,
+  .job-shape > *,
+  .creator-advanced,
+  [data-arrived] {
     mask-size: 36px 36px;
   }
 }

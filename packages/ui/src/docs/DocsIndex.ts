@@ -7,6 +7,7 @@ import { AppRoute, docRoute, libraryPageRoute, href } from "../routes.ts"
 import { RowMenu, type MenuItem } from "../shell/Menu.ts"
 import { remember, remembered } from "../storage.ts"
 import { buttonClass } from "../ui/Button.ts"
+import { Skeleton } from "../ui/Loading.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 import { Modal } from "../ui/Modal.ts"
@@ -907,7 +908,7 @@ export const DocsIndex = Html.component({
               h.p.class("py-2 text-12 text-bad").attr("role", "alert").children(model.error),
             h.div.class("pt-6").children(
               (model.tab === "pages" ? model.stored === null : model.docs === null)
-                ? model.error === null && h.p.class("py-4 text-13 text-muted").children("Loading…")
+                ? model.error === null && Skeleton(h, { label: "Loading the Library…", rows: 4 })
                 : entries.length === 0
                   ? empty
                   : model.layout === "grid"

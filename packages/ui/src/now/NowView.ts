@@ -62,7 +62,9 @@ const ListPanel = (
   },
 ) => {
   const actions = (options.actions ?? []).filter((one) => one !== false)
+  // Its own section, never another that was in its place, so it comes in as what it is.
   return h.section
+    .key(options.label)
     .class("list list-panel clip-rows", panelClass)
     .attr("aria-label", options.label)
     .children(
@@ -327,6 +329,7 @@ const Cards = (
 ) => {
   const count = blocked.length
   return h.section
+    .key("cards")
     .class("cards")
     .attr("aria-label", "Needs you")
     .children(
