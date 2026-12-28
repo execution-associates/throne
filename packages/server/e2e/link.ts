@@ -430,8 +430,11 @@ export default Script.make("ebb", { run: () => Effect.succeed(null) })`,
     assert.equal(await second.ended, 1)
     assert.match(second.said(), /left its site.*Nothing was changed/s)
     await assert.rejects(late)
-    assert.match((await throne(s, ["throne", "devices"])).out, /No app can open this machine/)
-    assert.match(left.out, /No app can open this machine/)
+    assert.match(
+      (await throne(s, ["throne", "devices"])).out,
+      /Nothing can open this machine from outside/,
+    )
+    assert.match(left.out, /Nothing can open this machine from outside/)
     assert.equal(relay.left.length, 1)
 
     // All the relay ever carried, against what was said.

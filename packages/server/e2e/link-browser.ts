@@ -107,9 +107,8 @@ const isOpen = (page: Page) =>
       )
     })
 
-export async function run(s: System) {
-  await installCli(s.home, "agent")
-  await installThrone(s.home)
+/** A person's browser with the machine open in it: let in at the shell, and by their passkey. */
+export async function openInBrowser(s: System) {
   const { relay, known, site } = siteFor()
   const mistakes: string[] = []
   const watch = (page: Page) => {
@@ -118,68 +117,75 @@ export async function run(s: System) {
       if (/Content Security Policy|Refused to/.test(one.text())) mistakes.push(one.text())
     })
   }
+  // The person's passkey at the site, as signing up there made it.
+  const page = await (await s.browser.createBrowserContext()).newPage()
+  watch(page)
+  await page.setViewport({ width: 1280, height: 820 })
+  await page.goto(`${site}/blank`)
+  const own = await authenticator(page)
+  known.push(
+    await page.evaluate(async () => {
+      const made = (await navigator.credentials.create({
+        publicKey: {
+          challenge: new Uint8Array(32),
+          rp: { id: location.hostname, name: "site" },
+          user: { id: new Uint8Array(16), name: "ada", displayName: "ada" },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          authenticatorSelection: { residentKey: "required", userVerification: "required" },
+        },
+      })) as PublicKeyCredential
+      const data = new Uint8Array(
+        (made.response as AuthenticatorAttestationResponse).getAuthenticatorData(),
+      )
+      // The public key follows the id, which follows 53 bytes and its own length in two.
+      const cose = data.slice(55 + ((data[53]! << 8) | data[54]!))
+      const text = btoa(String.fromCharCode(...cose))
+      return {
+        id: made.id,
+        publicKey: text.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
+      }
+    }),
+  )
+
+  // In the browser: this one may use the relay, and a machine is connected with its code.
+  await page.goto(`${site}/open/`)
+  await shows(page, "Signed in as ada@example.test")
+  await press(page, "Use throne in this browser")
+  await shows(page, `throne join ${site}`)
+  const joining = shell(s, "join", site)
+  joining.type("yes")
+  const code = await s.until(
+    async () => /^ {4}((?:[0-9A-Z]{4}-){6}[0-9A-Z]{2})$/m.exec(joining.said())?.[1],
+    "the code",
+  )
+  await page.type("#code", code)
+  await press(page, "Connect")
+  await page.waitForSelector("[data-testid=words] li")
+  const six = await words(page)
+  await s.until(async () => joining.said().includes("[y/N]"), "the question")
+  assert.match(joining.said(), /A browser that calls itself "Chrome on Linux"/)
+  assert.ok(joining.said().includes(six.join("  ")), "both screens show the same six words")
+  await press(page, "They match")
+  joining.type("y")
+  await press(page, "Show your passkey")
+  assert.equal(await joining.ended, 0, joining.said())
+  assert.equal(own.taps(), 1)
+
+  // And opened, with the passkey again: the machine's own question, on this channel. The press
+  // is still fresh, so the page asks for no other.
+  await isOpen(page)
+  assert.equal(own.taps(), 2)
+  /** One of throne's own pages, by the address it has there. */
+  const go = (hash: string) => page.evaluate((to) => void (location.hash = to), hash)
+  return { relay, site, page, own, code, mistakes, watch, go }
+}
+
+export async function run(s: System) {
+  await installCli(s.home, "agent")
+  await installThrone(s.home)
+  const { relay, site, page, own, code, mistakes, watch, go } = await openInBrowser(s)
   try {
-    // The person's passkey at the site, as signing up there made it.
-    const page = await (await s.browser.createBrowserContext()).newPage()
-    watch(page)
-    await page.setViewport({ width: 1280, height: 820 })
-    await page.goto(`${site}/blank`)
-    const own = await authenticator(page)
-    known.push(
-      await page.evaluate(async () => {
-        const made = (await navigator.credentials.create({
-          publicKey: {
-            challenge: new Uint8Array(32),
-            rp: { id: location.hostname, name: "site" },
-            user: { id: new Uint8Array(16), name: "ada", displayName: "ada" },
-            pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-            authenticatorSelection: { residentKey: "required", userVerification: "required" },
-          },
-        })) as PublicKeyCredential
-        const data = new Uint8Array(
-          (made.response as AuthenticatorAttestationResponse).getAuthenticatorData(),
-        )
-        // The public key follows the id, which follows 53 bytes and its own length in two.
-        const cose = data.slice(55 + ((data[53]! << 8) | data[54]!))
-        const text = btoa(String.fromCharCode(...cose))
-        return {
-          id: made.id,
-          publicKey: text.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
-        }
-      }),
-    )
-
-    // In the browser: this one may use the relay, and a machine is connected with its code.
-    await page.goto(`${site}/open/`)
-    await shows(page, "Signed in as ada@example.test")
-    await press(page, "Use throne in this browser")
-    await shows(page, `throne join ${site}`)
-    const joining = shell(s, "join", site)
-    joining.type("yes")
-    const code = await s.until(
-      async () => /^ {4}((?:[0-9A-Z]{4}-){6}[0-9A-Z]{2})$/m.exec(joining.said())?.[1],
-      "the code",
-    )
-    await page.type("#code", code)
-    await press(page, "Connect")
-    await page.waitForSelector("[data-testid=words] li")
-    const six = await words(page)
-    await s.until(async () => joining.said().includes("[y/N]"), "the question")
-    assert.match(joining.said(), /A browser that calls itself "Chrome on Linux"/)
-    assert.ok(joining.said().includes(six.join("  ")), "both screens show the same six words")
-    await press(page, "They match")
-    joining.type("y")
-    await press(page, "Show your passkey")
-    assert.equal(await joining.ended, 0, joining.said())
-    assert.equal(own.taps(), 1)
-
-    // And opened, with the passkey again: the machine's own question, on this channel. The press
-    // is still fresh, so the page asks for no other.
-    await isOpen(page)
-    assert.equal(own.taps(), 2)
-
     // The day's work, by the page's own screens.
-    const go = (hash: string) => page.evaluate((to) => void (location.hash = to), hash)
     await go("#/agents")
     await (await page.waitForSelector('button[aria-label="New agent"]', { visible: true }))!.click()
     const prompt = await page.waitForSelector('textarea[aria-label="Prompt (optional)"]')
