@@ -1,15 +1,18 @@
 /* DELETE refused: unknown
 /* GET refused: unknown
+/* HEAD refused: unknown
 /* PATCH refused: unknown
 /* POST refused: unknown
 /* PUT refused: unknown
 /api DELETE refused: unknown
 /api GET refused: unknown
+/api HEAD refused: unknown
 /api PATCH refused: unknown
 /api POST refused: unknown
 /api PUT refused: unknown
 /api/* DELETE refused: unknown
 /api/* GET refused: unknown
+/api/* HEAD refused: unknown
 /api/* PATCH refused: unknown
 /api/* POST refused: unknown
 /api/* PUT refused: unknown
@@ -19,36 +22,43 @@
 /api/access/reconnect POST refused: trust
 /api/agent-asks DELETE refused: unknown
 /api/agent-asks GET open
+/api/agent-asks HEAD refused: unknown
 /api/agent-asks PATCH refused: unknown
 /api/agent-asks POST refused: unknown
 /api/agent-asks PUT refused: unknown
 /api/agent-asks/* DELETE refused: unknown
 /api/agent-asks/* GET refused: unknown
+/api/agent-asks/* HEAD refused: unknown
 /api/agent-asks/* PATCH refused: unknown
 /api/agent-asks/* POST refused: unknown
 /api/agent-asks/* PUT refused: unknown
 /api/agent-asks/:id/answer DELETE refused: unknown
 /api/agent-asks/:id/answer GET refused: unknown
+/api/agent-asks/:id/answer HEAD refused: unknown
 /api/agent-asks/:id/answer PATCH refused: unknown
 /api/agent-asks/:id/answer POST open
 /api/agent-asks/:id/answer PUT refused: unknown
 /api/agent-asks/:id/drop DELETE refused: unknown
 /api/agent-asks/:id/drop GET refused: unknown
+/api/agent-asks/:id/drop HEAD refused: unknown
 /api/agent-asks/:id/drop PATCH refused: unknown
 /api/agent-asks/:id/drop POST open
 /api/agent-asks/:id/drop PUT refused: unknown
 /api/agent-asks/:id/reopen DELETE refused: unknown
 /api/agent-asks/:id/reopen GET refused: unknown
+/api/agent-asks/:id/reopen HEAD refused: unknown
 /api/agent-asks/:id/reopen PATCH refused: unknown
 /api/agent-asks/:id/reopen POST open
 /api/agent-asks/:id/reopen PUT refused: unknown
 /api/agent-asks/answers DELETE refused: unknown
 /api/agent-asks/answers GET refused: unknown
+/api/agent-asks/answers HEAD refused: unknown
 /api/agent-asks/answers PATCH refused: unknown
 /api/agent-asks/answers POST open
 /api/agent-asks/answers PUT refused: unknown
 /api/agent-asks/viewed DELETE refused: unknown
 /api/agent-asks/viewed GET refused: unknown
+/api/agent-asks/viewed HEAD refused: unknown
 /api/agent-asks/viewed PATCH refused: unknown
 /api/agent-asks/viewed POST open
 /api/agent-asks/viewed PUT refused: unknown
@@ -93,6 +103,7 @@
 /api/bots/:name/answer POST open
 /api/bots/:name/avatar DELETE refused: unknown
 /api/bots/:name/avatar GET open
+/api/bots/:name/avatar HEAD refused: unknown
 /api/bots/:name/avatar PATCH refused: unknown
 /api/bots/:name/avatar POST refused: unknown
 /api/bots/:name/avatar PUT refused: unknown
@@ -127,67 +138,80 @@
 /api/chat-queue/mine/turn POST refused: agents
 /api/chat/* DELETE refused: unknown
 /api/chat/* GET refused: unknown
+/api/chat/* HEAD refused: unknown
 /api/chat/* PATCH refused: unknown
 /api/chat/* POST refused: unknown
 /api/chat/* PUT refused: unknown
 /api/chat/asks DELETE refused: unknown
 /api/chat/asks GET open
+/api/chat/asks HEAD refused: unknown
 /api/chat/asks PATCH refused: unknown
 /api/chat/asks POST refused: unknown
 /api/chat/asks PUT refused: unknown
 /api/chat/asks/:ask DELETE refused: unknown
 /api/chat/asks/:ask GET open
+/api/chat/asks/:ask HEAD refused: unknown
 /api/chat/asks/:ask PATCH refused: unknown
 /api/chat/asks/:ask POST refused: unknown
 /api/chat/asks/:ask PUT refused: unknown
 /api/chat/asks/:ask/answer DELETE refused: unknown
 /api/chat/asks/:ask/answer GET refused: unknown
+/api/chat/asks/:ask/answer HEAD refused: unknown
 /api/chat/asks/:ask/answer PATCH refused: unknown
 /api/chat/asks/:ask/answer POST open
 /api/chat/asks/:ask/answer PUT refused: unknown
 /api/chat/asks/:ask/drop DELETE refused: unknown
 /api/chat/asks/:ask/drop GET refused: unknown
+/api/chat/asks/:ask/drop HEAD refused: unknown
 /api/chat/asks/:ask/drop PATCH refused: unknown
 /api/chat/asks/:ask/drop POST open
 /api/chat/asks/:ask/drop PUT refused: unknown
 /api/chat/asks/:ask/reopen DELETE refused: unknown
 /api/chat/asks/:ask/reopen GET refused: unknown
+/api/chat/asks/:ask/reopen HEAD refused: unknown
 /api/chat/asks/:ask/reopen PATCH refused: unknown
 /api/chat/asks/:ask/reopen POST open
 /api/chat/asks/:ask/reopen PUT refused: unknown
 /api/chat/attachments DELETE refused: unknown
 /api/chat/attachments GET refused: unknown
+/api/chat/attachments HEAD refused: unknown
 /api/chat/attachments PATCH refused: unknown
 /api/chat/attachments POST open
 /api/chat/attachments PUT refused: unknown
 /api/chat/attachments/:attachment DELETE open
 /api/chat/attachments/:id DELETE open
 /api/chat/attachments/:id GET open
+/api/chat/attachments/:id HEAD refused: unknown
 /api/chat/attachments/:id PATCH refused: unknown
 /api/chat/attachments/:id POST refused: unknown
 /api/chat/attachments/:id PUT refused: unknown
 /api/chat/bots DELETE refused: unknown
 /api/chat/bots GET open
+/api/chat/bots HEAD refused: unknown
 /api/chat/bots PATCH refused: unknown
 /api/chat/bots POST refused: unknown
 /api/chat/bots PUT refused: unknown
 /api/chat/bots/:bot DELETE refused: unknown
 /api/chat/bots/:bot GET refused: unknown
+/api/chat/bots/:bot HEAD refused: unknown
 /api/chat/bots/:bot PATCH open
 /api/chat/bots/:bot POST refused: unknown
 /api/chat/bots/:bot PUT refused: unknown
 /api/chat/bots/:bot/messages DELETE refused: unknown
 /api/chat/bots/:bot/messages GET open
+/api/chat/bots/:bot/messages HEAD refused: unknown
 /api/chat/bots/:bot/messages PATCH refused: unknown
 /api/chat/bots/:bot/messages POST open
 /api/chat/bots/:bot/messages PUT refused: unknown
 /api/chat/me DELETE refused: unknown
 /api/chat/me GET open
+/api/chat/me HEAD refused: unknown
 /api/chat/me PATCH refused: unknown
 /api/chat/me POST refused: unknown
 /api/chat/me PUT refused: unknown
 /api/chat/me/settings DELETE refused: unknown
 /api/chat/me/settings GET refused: unknown
+/api/chat/me/settings HEAD refused: unknown
 /api/chat/me/settings PATCH refused: unknown
 /api/chat/me/settings POST refused: unknown
 /api/chat/me/settings PUT open
@@ -197,6 +221,7 @@
 /api/chat/push/subscription PUT refused: trust
 /api/chat/stream DELETE refused: unknown
 /api/chat/stream GET open
+/api/chat/stream HEAD refused: unknown
 /api/chat/stream PATCH refused: unknown
 /api/chat/stream POST refused: unknown
 /api/chat/stream PUT refused: unknown
@@ -207,6 +232,7 @@
 /api/claude-updates PATCH refused: updates
 /api/cloudflare DELETE refused: trust
 /api/cloudflare GET refused: trust
+/api/cloudflare HEAD refused: trust
 /api/cloudflare PATCH refused: trust
 /api/cloudflare POST refused: trust
 /api/cloudflare PUT refused: trust
@@ -229,16 +255,19 @@
 /api/docs/:id/unarchive POST open
 /api/draft DELETE refused: unknown
 /api/draft GET refused: unknown
+/api/draft HEAD refused: unknown
 /api/draft PATCH refused: unknown
 /api/draft POST refused: unknown
 /api/draft PUT refused: unknown
 /api/draft/* DELETE refused: unknown
 /api/draft/* GET refused: unknown
+/api/draft/* HEAD refused: unknown
 /api/draft/* PATCH refused: unknown
 /api/draft/* POST refused: unknown
 /api/draft/* PUT refused: unknown
 /api/draft/:terminal DELETE refused: unknown
 /api/draft/:terminal GET refused: unknown
+/api/draft/:terminal HEAD refused: unknown
 /api/draft/:terminal PATCH refused: unknown
 /api/draft/:terminal POST open
 /api/draft/:terminal PUT refused: unknown
@@ -251,6 +280,7 @@
 /api/file PUT open
 /api/file/raw DELETE refused: unknown
 /api/file/raw GET open
+/api/file/raw HEAD refused: unknown
 /api/file/raw PATCH refused: unknown
 /api/file/raw POST refused: unknown
 /api/file/raw PUT refused: unknown
@@ -258,11 +288,13 @@
 /api/files/find GET open
 /api/files/opened DELETE refused: unknown
 /api/files/opened GET open
+/api/files/opened HEAD refused: unknown
 /api/files/opened PATCH refused: unknown
 /api/files/opened POST refused: unknown
 /api/files/opened PUT refused: unknown
 /api/fleet DELETE refused: unknown
 /api/fleet GET open
+/api/fleet HEAD refused: unknown
 /api/fleet PATCH refused: unknown
 /api/fleet POST refused: unknown
 /api/fleet PUT refused: unknown
@@ -296,6 +328,7 @@
 /api/job-alerts/:rule DELETE refused: setup
 /api/job-sdk/* DELETE refused: agents
 /api/job-sdk/* GET refused: agents
+/api/job-sdk/* HEAD refused: agents
 /api/job-sdk/* PATCH refused: agents
 /api/job-sdk/* POST refused: agents
 /api/job-sdk/* PUT refused: agents
@@ -312,6 +345,7 @@
 /api/jobs/:job/triggers POST refused: trust
 /api/jobs/:name/ui DELETE refused: unknown
 /api/jobs/:name/ui GET open
+/api/jobs/:name/ui HEAD refused: unknown
 /api/jobs/:name/ui PATCH refused: unknown
 /api/jobs/:name/ui POST refused: unknown
 /api/jobs/:name/ui PUT refused: unknown
@@ -352,42 +386,50 @@
 /api/page-events POST refused: agents
 /api/page-pictures/* DELETE refused: unknown
 /api/page-pictures/* GET open
+/api/page-pictures/* HEAD refused: unknown
 /api/page-pictures/* PATCH refused: unknown
 /api/page-pictures/* POST refused: unknown
 /api/page-pictures/* PUT refused: unknown
 /api/page-state POST refused: agents
 /api/pages DELETE refused: unknown
 /api/pages GET refused: unknown
+/api/pages HEAD refused: unknown
 /api/pages PATCH refused: unknown
 /api/pages POST refused: unknown
 /api/pages PUT refused: unknown
 /api/pages/* DELETE refused: unknown
 /api/pages/* GET refused: unknown
+/api/pages/* HEAD refused: unknown
 /api/pages/* PATCH refused: unknown
 /api/pages/* POST refused: unknown
 /api/pages/* PUT refused: unknown
 /api/pages/:page/:id DELETE refused: unknown
 /api/pages/:page/:id GET open
+/api/pages/:page/:id HEAD open
 /api/pages/:page/:id PATCH refused: unknown
 /api/pages/:page/:id POST refused: unknown
 /api/pages/:page/:id PUT refused: unknown
 /api/pages/:page/:id/events DELETE refused: unknown
 /api/pages/:page/:id/events GET refused: unknown
+/api/pages/:page/:id/events HEAD refused: unknown
 /api/pages/:page/:id/events PATCH refused: unknown
 /api/pages/:page/:id/events POST open
 /api/pages/:page/:id/events PUT refused: unknown
 /api/pages/:page/:id/receipt DELETE refused: unknown
 /api/pages/:page/:id/receipt GET refused: unknown
+/api/pages/:page/:id/receipt HEAD refused: unknown
 /api/pages/:page/:id/receipt PATCH refused: unknown
 /api/pages/:page/:id/receipt POST open
 /api/pages/:page/:id/receipt PUT refused: unknown
 /api/pages/:page/:id/state DELETE refused: unknown
 /api/pages/:page/:id/state GET refused: unknown
+/api/pages/:page/:id/state HEAD refused: unknown
 /api/pages/:page/:id/state PATCH refused: unknown
 /api/pages/:page/:id/state POST open
 /api/pages/:page/:id/state PUT refused: unknown
 /api/pages/viewer DELETE refused: unknown
 /api/pages/viewer GET open
+/api/pages/viewer HEAD refused: unknown
 /api/pages/viewer PATCH refused: unknown
 /api/pages/viewer POST refused: unknown
 /api/pages/viewer PUT refused: unknown
@@ -399,31 +441,37 @@
 /api/parked/:id/transcript GET open
 /api/parked/:id/transcript/image DELETE refused: unknown
 /api/parked/:id/transcript/image GET open
+/api/parked/:id/transcript/image HEAD refused: unknown
 /api/parked/:id/transcript/image PATCH refused: unknown
 /api/parked/:id/transcript/image POST refused: unknown
 /api/parked/:id/transcript/image PUT refused: unknown
 /api/paste-file DELETE refused: unknown
 /api/paste-file GET refused: unknown
+/api/paste-file HEAD refused: unknown
 /api/paste-file PATCH refused: unknown
 /api/paste-file POST open
 /api/paste-file PUT refused: unknown
 /api/paste-file/* DELETE refused: unknown
 /api/paste-file/* GET refused: unknown
+/api/paste-file/* HEAD refused: unknown
 /api/paste-file/* PATCH refused: unknown
 /api/paste-file/* POST refused: unknown
 /api/paste-file/* PUT refused: unknown
 /api/paste-file/uploads DELETE refused: unknown
 /api/paste-file/uploads GET refused: unknown
+/api/paste-file/uploads HEAD refused: unknown
 /api/paste-file/uploads PATCH refused: unknown
 /api/paste-file/uploads POST open
 /api/paste-file/uploads PUT refused: unknown
 /api/paste-file/uploads/:id DELETE open
 /api/paste-file/uploads/:id GET refused: unknown
+/api/paste-file/uploads/:id HEAD refused: unknown
 /api/paste-file/uploads/:id PATCH refused: unknown
 /api/paste-file/uploads/:id POST refused: unknown
 /api/paste-file/uploads/:id PUT open
 /api/paste-file/uploads/:id/finish DELETE refused: unknown
 /api/paste-file/uploads/:id/finish GET refused: unknown
+/api/paste-file/uploads/:id/finish HEAD refused: unknown
 /api/paste-file/uploads/:id/finish PATCH refused: unknown
 /api/paste-file/uploads/:id/finish POST open
 /api/paste-file/uploads/:id/finish PUT refused: unknown
@@ -514,6 +562,7 @@
 /api/secrets/unmask POST refused: secret
 /api/secrets/values DELETE refused: secret
 /api/secrets/values GET refused: secret
+/api/secrets/values HEAD refused: secret
 /api/secrets/values PATCH refused: secret
 /api/secrets/values POST refused: secret
 /api/secrets/values PUT refused: secret
@@ -529,6 +578,7 @@
 /api/share POST refused: trust
 /api/shares DELETE refused: trust
 /api/shares GET refused: trust
+/api/shares HEAD refused: trust
 /api/shares PATCH refused: trust
 /api/shares POST refused: trust
 /api/shares PUT refused: trust
@@ -551,6 +601,7 @@
 /api/terminals/:address/transcript GET open
 /api/terminals/:address/transcript/image DELETE refused: unknown
 /api/terminals/:address/transcript/image GET open
+/api/terminals/:address/transcript/image HEAD refused: unknown
 /api/terminals/:address/transcript/image PATCH refused: unknown
 /api/terminals/:address/transcript/image POST refused: unknown
 /api/terminals/:address/transcript/image PUT refused: unknown
@@ -568,6 +619,7 @@
 /api/themes/:id/brief GET open
 /api/themes/stream DELETE open
 /api/themes/stream GET open
+/api/themes/stream HEAD refused: unknown
 /api/themes/stream PATCH refused: unknown
 /api/themes/stream POST refused: unknown
 /api/themes/stream PUT open
@@ -584,46 +636,55 @@
 /api/webhooks/:id/log GET refused: trust
 /gw DELETE refused: unknown
 /gw GET refused: unknown
+/gw HEAD refused: unknown
 /gw PATCH refused: unknown
 /gw POST refused: unknown
 /gw PUT refused: unknown
 /gw/* DELETE refused: unknown
 /gw/* GET refused: unknown
+/gw/* HEAD refused: unknown
 /gw/* PATCH refused: unknown
 /gw/* POST refused: unknown
 /gw/* PUT refused: unknown
 /hooks/in/* DELETE refused: unknown
 /hooks/in/* GET refused: unknown
+/hooks/in/* HEAD refused: unknown
 /hooks/in/* PATCH refused: unknown
 /hooks/in/* POST refused: unknown
 /hooks/in/* PUT refused: unknown
 /hooks/jobs/* DELETE refused: unknown
 /hooks/jobs/* GET refused: unknown
+/hooks/jobs/* HEAD refused: unknown
 /hooks/jobs/* PATCH refused: unknown
 /hooks/jobs/* POST refused: unknown
 /hooks/jobs/* PUT refused: unknown
 /hooks/mcp-events/* DELETE refused: unknown
 /hooks/mcp-events/* GET refused: unknown
+/hooks/mcp-events/* HEAD refused: unknown
 /hooks/mcp-events/* PATCH refused: unknown
 /hooks/mcp-events/* POST refused: unknown
 /hooks/mcp-events/* PUT refused: unknown
 /llm DELETE refused: unknown
 /llm GET refused: unknown
+/llm HEAD refused: unknown
 /llm PATCH refused: unknown
 /llm POST refused: unknown
 /llm PUT refused: unknown
 /llm/* DELETE refused: unknown
 /llm/* GET refused: unknown
+/llm/* HEAD refused: unknown
 /llm/* PATCH refused: unknown
 /llm/* POST refused: unknown
 /llm/* PUT refused: unknown
 /mcp DELETE refused: unknown
 /mcp GET refused: unknown
+/mcp HEAD refused: unknown
 /mcp PATCH refused: unknown
 /mcp POST refused: unknown
 /mcp PUT refused: unknown
 /page-files/* DELETE refused: unknown
 /page-files/* GET refused: unknown
+/page-files/* HEAD refused: unknown
 /page-files/* PATCH refused: unknown
 /page-files/* POST refused: unknown
 /page-files/* PUT refused: unknown
