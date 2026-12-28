@@ -56,9 +56,12 @@ function machineAt(relay: TestRelay, name = "home") {
   const file = new IdentityFile(dir)
   let clock = 0
   const served: string[] = []
+  const aborted: string[] = []
+  const stopped: string[] = []
   const peers: Array<{ peer: Peer; said: string[]; closed: boolean }> = []
   const link = new ManagedLink(dir, {
     version: "0.0.0-test",
+    registered: () => [],
     now: () => Date.now() + clock,
     actions: () => [
       action({
@@ -78,6 +81,27 @@ function machineAt(relay: TestRelay, name = "home") {
     ],
     serve: async (request, url) => {
       served.push(`${request.method} ${url.pathname}${url.search}`)
+      if (url.searchParams.has("never")) {
+        // An answer that would take for ever, and a stream that goes on for ever.
+        const ended = new Promise<void>((resolve) =>
+          request.signal.addEventListener("abort", () => (aborted.push(url.search), resolve())),
+        )
+        if (request.headers.get("accept") !== "text/event-stream") {
+          await ended
+          return Response.json({})
+        }
+        let timer: ReturnType<typeof setInterval>
+        const body = new ReadableStream<Uint8Array>({
+          start(out) {
+            timer = setInterval(() => out.enqueue(Buffer.from("data: tick\n\n")), 20)
+          },
+          cancel() {
+            clearInterval(timer)
+            stopped.push(url.search)
+          },
+        })
+        return new Response(body, { headers: { "content-type": "text/event-stream" } })
+      }
       return Response.json({ tasks: ["the-plan-nobody-else-reads"] })
     },
     connect: (_url, peer) => {
@@ -127,6 +151,8 @@ function machineAt(relay: TestRelay, name = "home") {
     file,
     link,
     served,
+    aborted,
+    stopped,
     peers,
     join: join_,
     joined,
@@ -416,21 +442,49 @@ test("one owner's app opens no other owner's machine", async () => {
 
 // ---- the ends of a session --------------------------------------------------------------------
 
-test("a device taken away at the shell closes everything it has open, within a second", async () => {
+test("a device taken away at the shell: within one second of it, all it had open has ended at both ends", async () => {
   const relay = relayFor()
   const machine = machineAt(relay)
-  const app = await TestApp.open(relay.site, await machine.joined())
+  const pinned = await machine.joined()
+  const app = await TestApp.open(relay.site, pinned)
   const terminal = app.open("/ws/term?t=t1")
-  await until(() => machine.peers.length === 1)
-  const at = Date.now()
-  const kept = machine.file.read()!
-  machine.file.write({ ...kept, devices: [] })
-  await app.closed
-  expect(Date.now() - at).toBeLessThan(1000)
-  await until(() => machine.peers[0]!.closed)
-  expect(machine.peers[0]!.peer.open).toBe(false)
+  const stream = app.open("/api/plan/tasks?never=stream")
+  const asked = app.request("GET", "/api/plan/tasks?never=answer").then(
+    () => "answered",
+    () => "ended",
+  )
+  const upload = app.request("GET", "/api/plan/tasks?never=second").then(
+    () => "answered",
+    () => "ended",
+  )
+  await until(() => machine.peers.length === 1 && machine.served.length === 3)
+  await until(() => stream.heard().includes("tick"))
+  expect(machine.aborted).toEqual([])
+
+  const removed = Date.now()
+  machine.file.write({ ...machine.file.read()!, devices: [] })
+  const all = Promise.all([
+    app.closed,
+    terminal.over,
+    stream.over,
+    asked,
+    upload,
+    until(() => machine.peers[0]!.closed && !machine.peers[0]!.peer.open),
+    until(() => machine.aborted.length === 3 && machine.stopped.length === 1),
+    until(() => machine.link.status().sessions.length === 0),
+  ])
+  const late = Bun.sleep(removed + 1000 - Date.now()).then(() => "late")
+  expect(await Promise.race([all.then(() => "ended"), late])).toBe("ended")
+  expect(await asked).toBe("ended")
   expect(app.said.at(-1)).toEqual({ t: "ended", why: "revoked" })
+
+  // Nothing more comes of any of it, and it does not get back in.
+  const heard = stream.heard()
+  machine.peers[0]!.peer.send("after")
+  await Bun.sleep(100)
+  expect(stream.heard()).toBe(heard)
   expect(terminal.heard()).toBe("")
+  await expect(TestApp.open(relay.site, pinned)).rejects.toThrow("revoked")
 })
 
 test("leaving the site ends the link, and joining again keeps nobody from before", async () => {

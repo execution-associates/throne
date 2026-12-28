@@ -3,6 +3,8 @@
 // app away. The app's own half, its window and its keystore are the desktop journey's
 // (docs/development.md, The link).
 import assert from "node:assert/strict"
+import { readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { mcpHeaders, modernParams, type Terminal } from "@throne/protocol"
 import type { AgentAskView } from "../src/agent-asks.ts"
 import { linkAccess } from "../src/managed/routes.ts"
@@ -64,6 +66,19 @@ export async function run(s: System) {
       "decisions about actions this throne does not have",
     )
 
+    // And every method of every route, as it is registered here, has the decision that is checked in.
+    const policy = join(import.meta.dir, "../test/managed/policy.txt")
+    const now = await s.until(
+      () => readFile(join(s.home, "state/managed/routes.txt"), "utf8").catch(() => undefined),
+      "the server's list of routes",
+    )
+    if (process.env.THRONE_WRITE_POLICY === "1") await writeFile(policy, now)
+    assert.deepEqual(
+      now.split("\n"),
+      (await readFile(policy, "utf8")).split("\n"),
+      "a route changed: decide on it in managed/routes.ts, then in test/managed/policy.txt",
+    )
+
     // A person who does not say yes changes nothing.
     const no = shell(s, "join", relay.site)
     await s.until(async () => no.said().includes("Type yes to go on"), "the warning")
@@ -71,22 +86,22 @@ export async function run(s: System) {
     no.type("no")
     assert.equal(await no.ended, 1)
 
-    const join = shell(s, "join", relay.site)
-    join.type("yes")
+    const joining = shell(s, "join", relay.site)
+    joining.type("yes")
     const code = await s.until(
-      async () => /^ {4}((?:[0-9A-Z]{4}-){6}[0-9A-Z]{2})$/m.exec(join.said())?.[1],
+      async () => /^ {4}((?:[0-9A-Z]{4}-){6}[0-9A-Z]{2})$/m.exec(joining.said())?.[1],
       "the code",
     )
     const pinned = await pairWith(relay.site, code.replaceAll("-", ""), {
       name: "laptop",
       compare: async (words) => {
-        await s.until(async () => join.said().includes("[y/N]"), "the question")
-        assert.ok(join.said().includes(words.join("  ")), "both screens show the same six words")
-        join.type("y")
+        await s.until(async () => joining.said().includes("[y/N]"), "the question")
+        assert.ok(joining.said().includes(words.join("  ")), "both screens show the same six words")
+        joining.type("y")
         return true
       },
     })
-    assert.equal(await join.ended, 0)
+    assert.equal(await joining.ended, 0)
     const app = await s.until(
       () => TestApp.open(relay.site, pinned).catch(() => undefined),
       "the server to take up its new identity",
@@ -151,19 +166,59 @@ export async function run(s: System) {
     const back = again.open(`/ws/term?t=${shellAt}&cols=100&rows=30`)
     await s.until(async () => back.heard().includes("tide-42"), "the shell as it was left")
 
-    // Taken away at the shell: everything it had open closes at once, and it stays out.
+    // Taken away at the shell. From when the list changes there is one second, for the channel, a
+    // terminal, a stream and a request that is waiting for its answer. The agents go on.
     const listing = await throne(s, ["throne", "devices"])
     assert.match(listing.out, /laptop.*open now/)
     const id = /^(d_\S+) {2}laptop/m.exec(listing.out)![1]!
-    const at = Date.now()
-    assert.equal((await throne(s, ["throne", "devices", "remove", id])).code, 0)
-    await again.closed
-    assert.ok(Date.now() - at < 2500, `closed after ${Date.now() - at} ms, the command included`)
+    const fleetStream = again.open("/api/fleet")
+    await s.until(async () => fleetStream.heard().includes(shellAt), "a stream that is open")
+    // The agent is at work for some seconds, and a request waits for it to stop.
+    const sent = await again.request("POST", `/api/terminals/${address}/send`, {
+      text: "PONDER: 6",
+    })
+    assert.equal(sent.status, 200, sent.text)
+    await s.until(
+      async () =>
+        (await s.api<{ terminals: Terminal[] }>("fleet")).terminals.some(
+          (one) => one.address === address && one.status?.state === "working",
+        ),
+      "the agent to be at work",
+    )
+    const waiting = again.request("POST", "/api/agents/wait", { agent: address, seconds: 45 }).then(
+      (answer) => `answered ${answer.status} ${answer.text}`,
+      () => "ended",
+    )
+    assert.equal(await Promise.race([waiting, Bun.sleep(700).then(() => "waiting")]), "waiting")
+    const identity = join(s.home, "state/managed/identity.json")
+    const removal = throne(s, ["throne", "devices", "remove", id])
+    await s.until(
+      async () => !(await readFile(identity, "utf8")).includes(id),
+      "the list to change",
+    )
+    const removed = Date.now()
+    const ended = await Promise.race([
+      Promise.all([again.closed, back.over, fleetStream.over, waiting]),
+      Bun.sleep(1000).then(() => undefined),
+    ])
+    assert.ok(ended, "something was still open a second after the app was taken away")
+    assert.equal(ended[3], "ended")
+    console.log(`the app's channel and all in it ended ${Date.now() - removed} ms after`)
+    assert.equal((await removal).code, 0)
     await assert.rejects(TestApp.open(relay.site, pinned), /revoked/)
     const fleet = await s.api<{ terminals: Terminal[] }>("fleet")
-    assert.ok(
-      fleet.terminals.some((one) => one.address === shellAt && one.live),
-      "agents go on",
+    for (const one of [shellAt, address])
+      assert.ok(
+        fleet.terminals.some((terminal) => terminal.address === one && terminal.live),
+        `${one} goes on`,
+      )
+    // The one that was at work was not disturbed: it finishes what it was doing.
+    await s.until(
+      async () =>
+        (await s.api<{ text: string }>(`terminals/${address}/read`, {})).text.includes(
+          "Pondered it",
+        ),
+      "the agent to finish",
     )
 
     const left = await throne(s, ["throne", "leave"])

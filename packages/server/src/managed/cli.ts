@@ -44,6 +44,7 @@ const answers = () => {
 const usage = `throne join [<site>]              let an app open this machine (again for another app)
 throne devices                    the apps that may, and which are open now
 throne devices remove <id>        take one away: what it has open closes at once
+throne devices routes             everything of this throne, and what an app may ask of it
 throne leave                      take them all away, and leave the site`
 
 export async function runLinkCli(args: ReadonlyArray<string>, dir = join(stateDir(), "managed")) {
@@ -174,6 +175,15 @@ function devices(file: IdentityFile, dir: string, rest: ReadonlyArray<string>) {
     file.write({ ...kept, devices: kept.devices.filter((one) => one !== gone) })
     say(`${gone.name} can not open this machine any more. What it had open is closed.`)
     return 0
+  }
+  if (rest[0] === "routes") {
+    try {
+      say(readFileSync(join(dir, "routes.txt"), "utf8").trimEnd())
+      return 0
+    } catch {
+      console.error("throne: the server writes this list as it starts, and has not yet")
+      return 1
+    }
   }
   if (rest.length > 0) {
     console.error(usage)

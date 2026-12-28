@@ -440,11 +440,20 @@ export type Decision =
 
 const refused = (why: Refusal | "unknown"): Decision => ({ ok: false, why })
 
-/** Throne's sockets, by path. */
+/** Throne's sockets that the app may open, and why any other may not be. */
+export const linkSockets: Readonly<Record<string, LinkAccess>> = {
+  "/ws/term": open,
+  "/ws/mods": open,
+  "/ws/docs/:doc": open,
+}
+
+/** Whether an address is one of them. */
 export const linkSocket = (url: URL): boolean =>
-  url.pathname === "/ws/term" ||
-  url.pathname === "/ws/mods" ||
-  /^\/ws\/docs\/[\w-]+$/.test(url.pathname)
+  Object.entries(linkSockets).some(
+    ([pattern, access]) =>
+      access === open &&
+      new RegExp(`^${pattern.replaceAll(/:\w+/g, "[\\w-]+")}$`).test(url.pathname),
+  )
 
 const base = "https://throne"
 

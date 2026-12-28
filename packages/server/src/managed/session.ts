@@ -24,6 +24,7 @@ import {
   windowBytes,
 } from "@throne/link"
 import type { ThroneAction } from "../actions.ts"
+import type { Registered } from "../http.ts"
 import type { Connection, Peer } from "../app-bridge.ts"
 import type { Device, Identity } from "./identity.ts"
 import { decide, linkSocket } from "./routes.ts"
@@ -34,6 +35,8 @@ export interface ManagedDeps {
   /** Opens one of the UI's sockets, or undefined for an address that is none. */
   readonly connect: (url: URL, peer: Peer) => Connection | undefined
   readonly actions: () => ReadonlyArray<ThroneAction>
+  /** Every route `serve` has. */
+  readonly registered: () => ReadonlyArray<Registered>
   readonly version: string
   readonly now?: () => number
 }

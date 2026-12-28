@@ -1,6 +1,6 @@
 // `throne secret`: how an agent, a script or a job on this machine reads the
 // secrets throne keeps (agent-secrets.ts), from throne at $THRONE_URL, else this
-// machine's (127.0.0.1:$THRONE_PORT, 8390 by default). A value goes to stdout or
+// machine's (local-base.ts). A value goes to stdout or
 // into one command's environment, never to an argument or a log.
 //
 // Whoever runs it here is trusted: the person, or a session throne started
@@ -9,6 +9,7 @@
 // reaches the model only masked as ⟨secret NAME⟩ (throne's tap), unless the
 // session unmasked it (unmask_secret).
 import { envNameRule } from "./fnox.ts"
+import { localBase } from "./local-base.ts"
 
 export const usage = `throne secret: the secrets throne keeps, on this machine.
 
@@ -28,12 +29,6 @@ export const usage = `throne secret: the secrets throne keeps, on this machine.
 
   --fresh (get, exec) asks 1Password again rather than throne's hour-old copy.
 `
-
-const base = (): string => {
-  const url = process.env.THRONE_URL?.trim()
-  if (url) return url.replace(/\/+$/, "")
-  return `http://127.0.0.1:${process.env.THRONE_PORT?.trim() || "8390"}`
-}
 
 /** Who is reading, for throne's read log: a session's terminal, a bot, else your shell. */
 export function readerOf(env: Record<string, string | undefined> = process.env): string {
@@ -55,7 +50,7 @@ class CliError extends Error {
 async function call(method: string, path: string, body?: unknown): Promise<unknown> {
   let answer: Response
   try {
-    answer = await fetch(`${base()}/api/${path}`, {
+    answer = await fetch(`${localBase()}/api/${path}`, {
       method,
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json" }),
@@ -65,7 +60,7 @@ async function call(method: string, path: string, body?: unknown): Promise<unkno
       signal: AbortSignal.timeout(60_000),
     })
   } catch {
-    throw new CliError(`throne does not answer at ${base()}`)
+    throw new CliError(`throne does not answer at ${localBase()}`)
   }
   const parsed = (await answer.json().catch(() => ({}))) as { error?: unknown }
   if (!answer.ok && answer.status !== 404) {

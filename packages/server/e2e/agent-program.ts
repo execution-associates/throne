@@ -35,6 +35,10 @@ async function respond(input: string) {
     permissionPrompt(asking)
   } else if (input.startsWith("/pet ")) {
     ran("pet", input.slice(5), "Pick a companion.\n  1  Pebble\n  2  Fern")
+  } else if (input.startsWith("PONDER: ")) {
+    // At work for as long as it is told, and then it answers.
+    await Bun.sleep(Number(input.slice(8)) * 1000)
+    turn(input, "Pondered it")
   } else if (input === "Which mod?") {
     const mod = process.argv.find((one) => one.startsWith("--plugin-dir="))
     turn(input, `Mod ${mod ?? "missing"}`)

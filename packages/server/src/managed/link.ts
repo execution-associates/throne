@@ -5,6 +5,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { closed } from "@throne/link"
 import { type Identity, IdentityFile, keysOf } from "./identity.ts"
+import { policyLines } from "./policy.ts"
 import { RelayLink } from "./relay.ts"
 import { type ManagedDeps, ManagedSession, type SessionView } from "./session.ts"
 
@@ -31,6 +32,7 @@ export class ManagedLink {
     private readonly deps: ManagedDeps,
   ) {
     this.file = new IdentityFile(dir)
+    this.publish()
     this.look()
     this.timers = [
       setInterval(() => this.look(), 500),
@@ -119,6 +121,15 @@ export class ManagedLink {
       },
     })
     return relay
+  }
+
+  /** Every route of this throne with what the link makes of it, for `throne devices routes`. */
+  private publish() {
+    try {
+      mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+      const lines = policyLines(this.deps.registered(), this.deps.actions())
+      writeFileSync(join(this.dir, "routes.txt"), `${lines.join("\n")}\n`, { mode: 0o600 })
+    } catch {}
   }
 
   /** For `throne devices`, which another process runs. */
