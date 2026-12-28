@@ -1545,6 +1545,7 @@ select.caret {
 /* One line of it is as tall as the buttons beside it, so its words are level with their glyphs
    at a thumb's size as at a mouse's, and with a chip's taller lines. */
 :is(.compose-box, .compose-words) > :is(.compose-field, .compose-chips) {
+  padding-block: 0.25rem; /* before Safari 16.4, which has no lh */
   padding-block: max(0px, (var(--control-h, 28px) - 1lh) / 2);
 }
 
