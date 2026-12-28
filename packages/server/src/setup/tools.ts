@@ -160,7 +160,7 @@ export const foundOf = (tool: ToolId, code: number, out: string): Found => {
  * the newest of the line throne already starts omp on elsewhere (harness.ts), then by age.
  */
 export const newestFirst = (models: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const usual = (one: string) => (/-sol$/.test(one) ? 0 : 1)
+  const usual = (one: string) => (one.endsWith("-sol") ? 0 : 1)
   return models.toSorted(
     (a, b) => usual(a) - usual(b) || b.localeCompare(a, "en", { numeric: true }),
   )
