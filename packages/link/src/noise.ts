@@ -17,7 +17,7 @@ import {
   type Nonce,
   type TransportState,
 } from "salty-crypto"
-import { type Bytes, fields } from "./bytes.ts"
+import { type Bytes, fields, toBase64url } from "./bytes.ts"
 
 export interface KeyPair {
   readonly public: Bytes
@@ -32,12 +32,36 @@ export const newKeyPair = (): KeyPair => {
   return { secret, public: publicKeyOf(secret) }
 }
 
+/**
+ * A key pair whose secret nobody can read, the page that uses it included: a browser's own
+ * (WebCrypto, not extractable). It is only ever asked for one thing, and answers later.
+ */
+export interface HeldKey {
+  readonly public: Bytes
+  readonly secret: Bytes
+  readonly agree: (remote: Bytes) => Promise<Bytes>
+}
+export const heldKey = (own: Uint8Array, agree: HeldKey["agree"]): HeldKey => ({
+  public: new Uint8Array(own),
+  secret: new Uint8Array(),
+  agree,
+})
+const isHeld = (pair: KeyPair): pair is HeldKey => "agree" in pair
+
+/** What held keys agreed on, ahead of the step that needs it: the handshake's own code cannot wait. */
+const agreed = new WeakMap<object, Map<string, Bytes>>()
+
 const dh: DH = {
   NAME: "25519",
   DHLEN: 32,
   generateKeypair: newKeyPair,
   // Refuses a public key that would make the shared secret all zeros.
-  dh: (pair, key) => x25519.getSharedSecret(pair.secret, key),
+  dh: (pair, key) => {
+    const ready = agreed.get(pair)?.get(toBase64url(key))
+    if (ready) return ready
+    if (pair.secret.byteLength !== 32) throw new Error("the key was not asked in time")
+    return x25519.getSharedSecret(pair.secret, key)
+  },
 }
 
 const nonceBytes = (nonce: Nonce) => {
@@ -113,6 +137,17 @@ export class Initiator {
     if (this.step++ !== 1) throw new Error("a handshake is used once")
     const { message } = this.handshake.readMessage(reply)
     return { message, remote: new Uint8Array(this.handshake.remoteStaticPublicKey!) }
+  }
+  /**
+   * With a held key, between `read` and `finish`. In both patterns the initiator's own key is
+   * used once, in the last message, with the machine's fresh key from the reply.
+   */
+  async prepare(): Promise<void> {
+    const { staticKeypair: own, remoteEphemeralPublicKey: remote } = this.handshake
+    if (!isHeld(own as KeyPair) || !remote) return
+    const known = agreed.get(own) ?? new Map<string, Bytes>()
+    agreed.set(own, known)
+    known.set(toBase64url(remote), await (own as HeldKey).agree(new Uint8Array(remote)))
   }
   finish(message: Uint8Array): { secure: Secure; last: Bytes } {
     if (this.step++ !== 2) throw new Error("a handshake is used once")

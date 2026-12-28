@@ -1,22 +1,28 @@
 // One app's channel to this machine, from its first byte to its last. The handshake proves that
-// it holds the key of a device this machine's shell let in; then every request, stream and
+// it holds the key of a device this machine let in, and a browser shows its person's passkey as
+// well; then every request, stream and
 // socket is answered here, each against the list in routes.ts, and all of them end with the
 // session. What the relay or the site says about the app counts for nothing.
 import { randomBytes } from "node:crypto"
 import {
   type Control,
+  challengeMs,
   closed,
   fromBase64url,
   idleMs,
+  type InviteTold,
   type KeyPair,
   type Message,
   Mux,
+  newChallenge,
+  type PasskeyProof,
   payloadLimit,
   Responder,
   same,
   type Secure,
   type SessionEnded,
   type SessionOpened,
+  type SessionProve,
   sessionMs,
   sessionPattern,
   sessionPrologue,
@@ -29,7 +35,10 @@ import type { Connection, Peer } from "../app-bridge.ts"
 import { type AskAct, refusedAnswer } from "./asks.ts"
 import type { Device, Identity } from "./identity.ts"
 import { masked, maskedEvents } from "./masks.ts"
+import type { Paired, PairingScreen } from "./pairing.ts"
+import { provesPasskey } from "./passkey.ts"
 import { type Decision, decide, linkSocket, type Refusal } from "./routes.ts"
+import type { Span, Tickets } from "./tickets.ts"
 
 export interface ManagedDeps {
   /** Throne's routes for somebody who is not at this machine: the Access listener's own. */
@@ -59,10 +68,24 @@ const streamLimit = 128
 const behindLimit = 8 * 1024 * 1024
 const answerPart = 256 * 1024
 
+interface Inviting {
+  readonly stop: AbortController
+  asked?: { readonly challenge: string; readonly answer: (yes: boolean) => void } | undefined
+}
+
 interface Live {
   message(message: Message): void
   /** The page let it go. */
   stop(): void
+}
+
+/** What this machine decided, as it is now: it may have changed since a channel began. */
+export interface Trust {
+  readonly devices: () => ReadonlyArray<Device>
+  readonly appsOnly: () => boolean
+  readonly tickets: Tickets
+  /** Lets one more in, as `throne join` does, from here; undefined while another is being let in. */
+  readonly invite: (screen: PairingScreen, signal: AbortSignal) => Promise<Paired> | undefined
 }
 
 export interface SessionView {
@@ -76,8 +99,12 @@ export interface SessionView {
 export class ManagedSession {
   readonly id = toBase64url(randomBytes(9))
   device: Device | undefined
-  private readonly started: number
-  private active: number
+  /** A browser that has shown its key, and is still to show its person's passkey. */
+  private proving:
+    | { readonly device: Device; readonly challenge: string; readonly until: number; used: boolean }
+    | undefined
+  private span: Span | undefined
+  private inviting: Inviting | undefined
   /** When the app was told that it is let in; its touches are counted from then. */
   private admitted = 0
   private touched = false
@@ -87,29 +114,30 @@ export class ManagedSession {
   private readonly live = new Map<number, Live>()
   private readonly used = new Set<number>()
   private over = false
+  /** When the channel came. */
+  private readonly began: number
   private readonly now: () => number
 
   constructor(
     private readonly wire: Wire,
     private readonly identity: Identity,
     private readonly keys: KeyPair,
-    /** The devices let in now, which may have changed since the channel began. */
-    private readonly devices: () => ReadonlyArray<Device>,
+    private readonly trust: Trust,
     private readonly deps: ManagedDeps,
     private readonly opened: (session: ManagedSession) => void,
   ) {
     this.now = deps.now ?? Date.now
-    this.started = this.active = this.now()
+    this.began = this.now()
   }
 
   view(): SessionView | undefined {
-    return this.device
+    return this.device && this.span
       ? {
           id: this.id,
           device: this.device.id,
           name: this.device.name,
-          startedAt: this.started,
-          activeAt: this.active,
+          startedAt: this.span.started,
+          activeAt: this.span.active,
         }
       : undefined
   }
@@ -135,7 +163,7 @@ export class ManagedSession {
 
   private admit(last: Uint8Array) {
     const { secure } = this.handshake!.finish(last)
-    const device = this.devices().find((one) => same(fromBase64url(one.key), secure.remote))
+    const device = this.trust.devices().find((one) => same(fromBase64url(one.key), secure.remote))
     // The key is real and nobody here let it in. It is told so where only its holder can read.
     this.secure = secure
     this.mux = new Mux((plain) => this.wire.send(secure.seal(plain)), {
@@ -145,33 +173,90 @@ export class ManagedSession {
       broken: () => this.close(closed.refused),
     })
     if (!device) return this.end("revoked")
-    this.device = device
-    this.admitted = this.now()
+    if (device.kind !== "browser") {
+      const now = this.now()
+      return this.let(device, { device: device.id, started: now, active: now })
+    }
+    if (this.trust.appsOnly()) return this.end("apps-only")
+    // Its key alone opens nothing: whoever copied the browser's files may have that.
+    if (!device.passkey) return this.end("revoked")
+    const { machine } = this.identity
+    const challenge = newChallenge("open", machine, secure.binding)
+    this.proving = { device, challenge, until: this.now() + challengeMs, used: false }
     this.mux.control({
+      t: "prove",
+      challenge,
+      passkey: device.passkey.id,
+    } satisfies SessionProve)
+  }
+
+  private let(device: Device, span: Span) {
+    this.proving = undefined
+    this.device = device
+    this.span = span
+    this.admitted = this.now()
+    this.mux!.control({
       t: "opened",
       session: this.id,
-      until: this.started + sessionMs,
-      lasts: this.started + sessionMs - this.now(),
+      until: span.started + sessionMs,
+      lasts: span.started + sessionMs - this.now(),
       version: this.deps.version,
       name: this.identity.name,
+      ...(device.kind === "browser" ? { ticket: this.trust.tickets.issue(span) } : {}),
     } satisfies SessionOpened)
     this.opened(this)
+  }
+
+  /** What a browser shows before anything of this machine is its to ask for: one answer. */
+  private async shown(message: Control) {
+    const asked = this.proving
+    if (!asked || asked.used) return this.close(closed.refused)
+    if (message.t === "resume") {
+      const span = this.trust.tickets.take(String(message.ticket), asked.device.id)
+      // One that is spent or too old costs a tap, no more.
+      if (span) {
+        // It goes on from its person's last touch, and a later one is news.
+        this.touched = true
+        return this.let(asked.device, span)
+      }
+      return this.mux!.control({
+        t: "prove",
+        challenge: asked.challenge,
+        passkey: asked.device.passkey!.id,
+      } satisfies SessionProve)
+    }
+    if (message.t !== "proof") return this.close(closed.refused)
+    asked.used = true
+    const yes =
+      this.now() < asked.until &&
+      (await provesPasskey(message.proof as PasskeyProof, {
+        challenge: asked.challenge,
+        passkey: asked.device.passkey!,
+        site: this.identity.site,
+      }))
+    if (this.over) return
+    if (!yes) return this.end("unproved")
+    const now = this.now()
+    this.let(asked.device, { device: asked.device.id, started: now, active: now })
   }
 
   /** Ends a session that has lasted as long as it may, or whose person has gone. */
   tick() {
     if (this.over || !this.device) {
       // A channel that has not shown its key by now will not.
-      if (!this.over && this.now() - this.started > 15_000) this.close(closed.refused)
+      const until = this.proving?.until ?? this.began + 15_000
+      if (!this.over && this.now() > until) this.close(closed.refused)
       return
     }
-    if (this.now() - this.started >= sessionMs) this.end("expired")
-    else if (this.now() - this.active >= idleMs) this.end("idle")
+    const { started, active } = this.span!
+    if (this.now() - started >= sessionMs) this.end("expired")
+    else if (this.now() - active >= idleMs) this.end("idle")
   }
 
   /** Says why, and closes everything this session has open. */
   end(why: SessionEnded["why"]) {
     if (this.over) return
+    if (this.span) this.trust.tickets.drop(this.span)
     this.stopAll()
     this.mux?.control({ t: "ended", why } satisfies SessionEnded)
     this.close(closed.ended)
@@ -180,6 +265,8 @@ export class ManagedSession {
   private stopAll() {
     for (const one of this.live.values()) one.stop()
     this.live.clear()
+    this.inviting?.stop.abort()
+    this.inviting = undefined
   }
 
   close(code: number) {
@@ -196,13 +283,19 @@ export class ManagedSession {
   }
 
   private control(message: Control) {
-    if (!this.device) return
+    if (!this.device) return void this.shown(message)
     switch (message.t) {
       // The person touched the page: nothing else keeps a session from going idle.
       case "active":
         return this.touch(message.since)
       case "lock":
         return this.end("idle")
+      case "invite":
+        return this.invite()
+      case "let-in":
+        return void this.letIn(message.proof as PasskeyProof)
+      case "turn-away":
+        return this.inviting?.stop.abort()
       case "request":
       case "open": {
         const id = Number(message.id)
@@ -233,8 +326,73 @@ export class ManagedSession {
   private touch(since: unknown) {
     if (typeof since !== "number" || !Number.isFinite(since)) return
     const at = Math.min(this.admitted + since, this.now())
-    this.active = this.touched ? Math.max(this.active, at) : at
+    const span = this.span!
+    span.active = this.touched ? Math.max(span.active, at) : at
     this.touched = true
+  }
+
+  /**
+   * Another browser or phone, let in from here: the same pairing as at the shell, with the code and
+   * the words on this page, and this person's passkey for exactly the one that came. An app has no
+   * passkey to show, so it lets nobody in.
+   */
+  private invite() {
+    const mux = this.mux!
+    const own = this.device!
+    const over = (told: Omit<Extract<InviteTold, { t: "invite-over" }>, "t">) =>
+      this.over || mux.control({ t: "invite-over", ...told } satisfies InviteTold)
+    if (own.kind !== "browser" || !own.passkey) return void over({ why: "browsers-only" })
+    if (this.inviting) return void over({ why: "busy" })
+    const inviting: Inviting = { stop: new AbortController() }
+    const paired = this.trust.invite(
+      {
+        code: (code) => this.over || mux.control({ t: "invited", code } satisfies InviteTold),
+        wrong: () => undefined,
+        ask: (meeting) =>
+          new Promise((resolve) => {
+            const challenge = newChallenge(
+              "let-in",
+              this.identity.machine,
+              this.secure!.binding,
+              meeting.appKey,
+              ...meeting.words,
+            )
+            inviting.asked = { challenge, answer: resolve }
+            mux.control({
+              t: "meeting",
+              name: meeting.appName,
+              kind: meeting.kind,
+              words: meeting.words,
+              challenge,
+              passkey: own.passkey!.id,
+            } satisfies InviteTold)
+          }),
+      },
+      inviting.stop.signal,
+    )
+    if (!paired) return void over({ why: "busy" })
+    this.inviting = inviting
+    void paired
+      .then(
+        ({ name }) => over({ name }),
+        (error: unknown) => over({ why: error instanceof Error ? error.message : "" }),
+      )
+      .finally(() => {
+        if (this.inviting === inviting) this.inviting = undefined
+      })
+  }
+
+  private async letIn(proof: PasskeyProof) {
+    const inviting = this.inviting
+    const asked = inviting?.asked
+    if (!inviting || !asked) return
+    inviting.asked = undefined
+    const yes = await provesPasskey(proof, {
+      challenge: asked.challenge,
+      passkey: this.device!.passkey!,
+      site: this.identity.site,
+    })
+    asked.answer(yes && !this.over)
   }
 
   private request(id: number, path: string, asked: Control) {

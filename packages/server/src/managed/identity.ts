@@ -19,7 +19,14 @@ import {
   writeFileSync,
 } from "node:fs"
 import { join } from "node:path"
-import { type Bytes, fromBase64url, newKeyPair, publicKeyOf, toBase64url } from "@throne/link"
+import {
+  type Bytes,
+  fromBase64url,
+  newKeyPair,
+  type Passkey,
+  publicKeyOf,
+  toBase64url,
+} from "@throne/link"
 
 export interface Device {
   readonly id: string
@@ -27,6 +34,9 @@ export interface Device {
   /** The app's public key, base64url. */
   readonly key: string
   readonly addedAt: number
+  /** A page in an ordinary browser; the app says nothing. It opens this machine with the passkey. */
+  readonly kind?: "browser"
+  readonly passkey?: Passkey
 }
 export interface Identity {
   readonly version: 1
@@ -39,6 +49,8 @@ export interface Identity {
   /** The machine's secret key, base64url. */
   readonly secret: string
   readonly devices: ReadonlyArray<Device>
+  /** Browsers are refused, whatever let them in (`throne devices apps-only on`). */
+  readonly appsOnly?: boolean
 }
 
 export const newIdentity = (site: string, name: string): Identity => ({
@@ -155,6 +167,8 @@ export class IdentityFile {
           "This machine left its site, or joined one anew, while you were asked. Nothing was changed: run throne join again.",
         )
       const base = now ?? joining
+      if (device.kind === "browser" && base.appsOnly)
+        throw new IdentityError("This machine takes apps only. Nothing was changed.")
       return { ...base, devices: [...base.devices.filter((one) => one.key !== device.key), device] }
     })
   }

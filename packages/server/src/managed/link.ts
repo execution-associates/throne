@@ -7,7 +7,9 @@ import { closed, type KeyPair } from "@throne/link"
 import { type Identity, IdentityFile, isSame, keysOf } from "./identity.ts"
 import { policyLines } from "./policy.ts"
 import { RelayLink } from "./relay.ts"
-import { type ManagedDeps, ManagedSession, type SessionView } from "./session.ts"
+import { admit, pair } from "./pairing.ts"
+import { type ManagedDeps, ManagedSession, type SessionView, type Trust } from "./session.ts"
+import { Tickets } from "./tickets.ts"
 
 /** Channels that may be open at once; a relay that makes up more gets no more. */
 const channelLimit = 32
@@ -43,6 +45,7 @@ export class ManagedLink {
   private refilled = Date.now()
   private turnedAway = 0
   private told = 0
+  private inviting = false
   private telling: ReturnType<typeof setTimeout> | undefined
 
   constructor(
@@ -83,8 +86,11 @@ export class ManagedLink {
     this.identity = next
     if (before && next && isSame(before, next)) {
       const kept = new Set(next.devices.map((one) => one.key))
-      for (const session of this.sessions.values())
-        if (session.device && !kept.has(session.device.key)) session.end("revoked")
+      for (const session of this.sessions.values()) {
+        if (!session.device) continue
+        if (!kept.has(session.device.key)) session.end("revoked")
+        else if (next.appsOnly && session.device.kind === "browser") session.end("apps-only")
+      }
       this.relay?.now()
       return
     }
@@ -111,6 +117,27 @@ export class ManagedLink {
       relay.pause(floodPauseMs)
     }
     return false
+  }
+
+  /** What a session asks of this machine's decisions, always as they are now. */
+  private readonly trust: Trust = {
+    devices: () => this.identity?.devices ?? [],
+    appsOnly: () => this.identity?.appsOnly === true,
+    tickets: new Tickets(() => (this.deps.now ?? Date.now)()),
+    invite: (screen, signal) => {
+      const { identity, keys } = this
+      if (this.inviting || !identity || !keys) return undefined
+      this.inviting = true
+      return pair(
+        identity,
+        keys,
+        screen,
+        (paired) => admit(this.file, identity, identity, paired),
+        {
+          signal,
+        },
+      ).finally(() => (this.inviting = false))
+    },
   }
 
   private dial(identity: Identity): RelayLink {
@@ -140,7 +167,7 @@ export class ManagedLink {
             },
             now,
             keys,
-            () => this.identity?.devices ?? [],
+            this.trust,
             this.deps,
             () => this.tell(),
           ),

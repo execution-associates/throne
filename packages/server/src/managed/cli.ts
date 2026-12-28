@@ -1,11 +1,10 @@
 // `throne join`, `throne leave` and `throne devices`: who may open this machine from an app, as
 // decided at this machine's own shell. The only way in there is.
-import { randomBytes } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { hostname } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
-import { inFours, toBase64url } from "@throne/link"
+import { inFours } from "@throne/link"
 import { stateDir } from "../store.ts"
 import {
   type Device,
@@ -17,7 +16,7 @@ import {
   siteOf,
 } from "./identity.ts"
 import type { LinkStatus } from "./link.ts"
-import { pair, PairingError, plainName } from "./pairing.ts"
+import { admit, pair, PairingError, plainName } from "./pairing.ts"
 
 /** What is not so yet, said every time somebody relies on it (U in the security spec). */
 const warning = `Agents on this machine run as the same user as throne. So any agent here, and any
@@ -49,13 +48,14 @@ const answers = () => {
   }
 }
 
-const usage = `throne join [<site>]              let an app open this machine (again for another app)
-throne devices                    the apps that may, and which are open now
+const usage = `throne join [<site>]              let a browser or the app open this machine (again for another)
+throne devices                    what may, and what is open now
 throne devices remove <id>        take one away: what it has open closes at once
-throne devices routes             everything of this throne, and what an app may ask of it
+throne devices apps-only on|off   refuse browsers, or take them again
+throne devices routes             everything of this throne, and what they may ask of it
 throne leave                      take them all away, and leave the site
 
-Taking an app off the site is not enough: this machine still knows it until it is removed here.`
+Taking one off the site is not enough: this machine still knows it until it is removed here.`
 
 export async function runLinkCli(args: ReadonlyArray<string>, dir = join(stateDir(), "managed")) {
   const file = new IdentityFile(dir)
@@ -88,7 +88,12 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
   const keys = keysOf(identity)
   const person = answers()
   try {
-    say(`This lets the throne app on another computer open this machine, through ${site}.`)
+    const only = kept?.appsOnly === true
+    say(
+      only
+        ? `This lets the throne app on another computer open this machine, through ${site}.`
+        : `This lets a browser, or the throne app, open this machine from anywhere, through ${site}.`,
+    )
     say()
     say(warning)
     say()
@@ -103,7 +108,9 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
         code: (code) => {
           say()
           say(
-            "In the throne app, choose Connect a machine and type this code. Never type it on a web page.",
+            only
+              ? "In the throne app, choose Connect a machine and type this code."
+              : `Open ${site}/open in a browser, or the throne app, choose Connect a machine and type this code. Type it nowhere else.`,
           )
           say()
           say(`    ${inFours(code)}`)
@@ -111,9 +118,11 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
           say("It works once, for 10 minutes.")
         },
         wrong: () => say("Somebody tried with a wrong code. Still waiting."),
-        ask: async ({ appName, words }) => {
+        ask: async ({ appName, kind, words }) => {
           say()
-          say(`An app that calls itself "${appName}" has the code. It must show these six words:`)
+          say(
+            `${kind === "browser" ? "A browser" : "A throne app"} that calls itself "${appName}" has the code. It must show these six words:`,
+          )
           say()
           say(`    ${words.join("  ")}`)
           say()
@@ -121,16 +130,10 @@ async function joinSite(file: IdentityFile, [given, ...more]: ReadonlyArray<stri
           return /^y(?:es)?$/i.test(typed.trim())
         },
       },
-      ({ key, name }) =>
-        file.admit(kept, identity, {
-          id: `d_${toBase64url(randomBytes(6))}`,
-          name,
-          key,
-          addedAt: Date.now(),
-        }),
+      (paired) => admit(file, kept, identity, paired),
     )
     say()
-    say(`Done. ${added.name} can open this machine. throne devices lists the apps that can.`)
+    say(`Done. ${added.name} can open this machine. throne devices lists what can.`)
     return 0
   } catch (error) {
     if (!(error instanceof PairingError || error instanceof IdentityError)) throw error
@@ -165,7 +168,7 @@ async function leave(file: IdentityFile) {
     say("This machine is on no site.")
     return 0
   }
-  say("No app can open this machine any more.")
+  say("Nothing can open this machine from outside any more.")
   try {
     await forgetAt(gone)
     say(`${gone.site} has forgotten it.`)
@@ -191,6 +194,24 @@ function devices(file: IdentityFile, dir: string, rest: ReadonlyArray<string>) {
     say(`${gone.name} can not open this machine any more. What it had open is closed.`)
     return 0
   }
+  if (rest[0] === "apps-only" && (rest[1] === "on" || rest[1] === "off")) {
+    const on = rest[1] === "on"
+    if (!kept) {
+      console.error("throne: this machine is on no site yet: throne join first")
+      return 1
+    }
+    file.change((now) => {
+      if (!now) return now
+      const { appsOnly: _was, ...rest_ } = now
+      return on ? { ...rest_, appsOnly: true } : rest_
+    })
+    say(
+      on
+        ? "Browsers are refused from now on, and what they had open is closed. The throne app goes on."
+        : "Browsers that were let in can open this machine again.",
+    )
+    return 0
+  }
   if (rest[0] === "routes") {
     try {
       say(readFileSync(join(dir, "routes.txt"), "utf8").trimEnd())
@@ -205,7 +226,7 @@ function devices(file: IdentityFile, dir: string, rest: ReadonlyArray<string>) {
     return 2
   }
   if (!kept) {
-    say("No app can open this machine. throne join lets one in.")
+    say("Nothing can open this machine from outside. throne join lets a browser or the app in.")
     return 0
   }
   let status: LinkStatus | undefined
@@ -216,9 +237,10 @@ function devices(file: IdentityFile, dir: string, rest: ReadonlyArray<string>) {
   for (const one of kept.devices) {
     const now = status?.sessions.filter((session) => session.device === one.id).length ?? 0
     say(
-      `${one.id}  ${one.name}  since ${new Date(one.addedAt).toISOString().slice(0, 10)}${now > 0 ? "  open now" : ""}`,
+      `${one.id}  ${one.name}  ${one.kind ?? "app"}  since ${new Date(one.addedAt).toISOString().slice(0, 10)}${now > 0 ? "  open now" : ""}`,
     )
   }
-  if (kept.devices.length === 0) say("No apps.")
+  if (kept.devices.length === 0) say("Nothing is let in.")
+  if (kept.appsOnly) say("Apps only: browsers are refused.")
   return 0
 }

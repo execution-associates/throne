@@ -15,8 +15,12 @@ import {
   pairingPattern,
   pairingPrologue,
   type PairingTold,
+  type Passkey,
+  type PasskeyProof,
   sessionPattern,
   sessionPrologue,
+  type SessionProve,
+  type SessionShown,
   sixWords,
   toJson,
 } from "@throne/link"
@@ -71,10 +75,13 @@ export async function pairWith(
     name = "test app",
     compare = () => true,
     app = newKeyPair(),
+    browser,
   }: {
     name?: string
     compare?: (words: ReadonlyArray<string>) => boolean | Promise<boolean>
     app?: KeyPair
+    /** A browser's: its passkey, or what it answers when it is asked for one. */
+    browser?: (challenge: string) => { passkey: Passkey; proof: PasskeyProof }
   } = {},
 ): Promise<PinnedMachine> {
   const { room, key } = codeParts(code)
@@ -94,7 +101,9 @@ export async function pairWith(
     const offer = fromJson<PairingOffer>(message)
     if (!commits(code, remote, fromBase64url(offer.opening)))
       throw new Error("not the code's machine")
-    const { secure, last } = handshake.finish(toJson({ name }))
+    const { secure, last } = handshake.finish(
+      toJson({ name, ...(browser ? { kind: "browser" } : {}) }),
+    )
     socket.send(last)
     const words = sixWords({ machineKey: remote, appKey: app.public, binding: secure.binding })
     const same = await compare(words)
@@ -105,7 +114,11 @@ export async function pairWith(
       if (!sealed) throw new Error("the machine left")
       return fromJson<PairingTold>(secure.open(sealed))
     }
-    const agreed = await told()
+    let agreed = await told()
+    if (agreed.t === "passkey" && browser) {
+      socket.send(secure.seal(toJson({ t: "passkey", ...browser(agreed.challenge) })))
+      agreed = await told()
+    }
     if (agreed.t !== "agreed") throw new Error(agreed.t)
     socket.send(secure.seal(toJson({ t: "kept" })))
     const done = await told()
@@ -128,6 +141,8 @@ export class TestApp {
     }
   >()
   private next = 1
+  /** This channel's handshake, which a challenge on it is bound to. */
+  binding: Uint8Array = none
   private constructor(
     private readonly socket: WebSocket,
     readonly mux: Mux,
@@ -137,7 +152,14 @@ export class TestApp {
   static async open(
     site: string,
     { id, key, app }: PinnedMachine,
-    { as = id }: { as?: string } = {},
+    {
+      as = id,
+      prove,
+    }: {
+      as?: string
+      /** A browser's answer to what it is asked before it is let in; undefined says nothing. */
+      prove?: (asked: SessionProve, app: TestApp) => SessionShown | undefined
+    } = {},
   ): Promise<TestApp> {
     const socket = dial(site, `connect?machine=${id}`)
     const coming = payloads(socket)
@@ -160,6 +182,10 @@ export class TestApp {
       control: (message) => {
         one.app!.said.push(message)
         if (message.t === "opened") ready.resolve()
+        if (message.t === "prove") {
+          const shown = prove?.(message as unknown as SessionProve, one.app!)
+          if (shown) one.app!.control(shown as Control)
+        }
         one.app!.streams.get(Number(message.id))?.control(message)
       },
       message: (stream, message) => one.app!.streams.get(stream)?.message(message),
@@ -167,6 +193,7 @@ export class TestApp {
       broken: () => socket.close(),
     })
     const made = (one.app = new TestApp(socket, mux, over.promise))
+    made.binding = secure.binding
     void (async () => {
       for (;;) {
         const sealed = await coming.next()

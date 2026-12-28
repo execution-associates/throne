@@ -1,4 +1,5 @@
-// Letting one app in, from this machine's own shell (`throne join`). The code on the screen is
+// Letting one app or browser in, from this machine's own shell (`throne join`) or from a browser
+// that is open here already, with its person's passkey (session.ts). The code on the screen is
 // this machine's word on its key and a secret only the app is told, by the person; the relay
 // sees neither (packages/link/src/code.ts). What decides is at both screens: the same six words,
 // and a yes at each. Until then nothing is kept, so one that is abandoned changes nothing.
@@ -9,6 +10,7 @@ import {
   closed,
   fromJson,
   type KeyPair,
+  newChallenge,
   newCode,
   type PairingAccepted,
   type PairingOffer,
@@ -16,6 +18,7 @@ import {
   type PairingTold,
   pairingPattern,
   pairingPrologue,
+  type Passkey,
   Responder,
   type Secure,
   sixWords,
@@ -23,7 +26,9 @@ import {
   tokenHash,
   toJson,
 } from "@throne/link"
-import type { Identity } from "./identity.ts"
+import { randomBytes } from "node:crypto"
+import type { Identity, IdentityFile } from "./identity.ts"
+import { provesPasskey } from "./passkey.ts"
 import { RelayLink } from "./relay.ts"
 
 /**
@@ -35,6 +40,7 @@ const triesLimit = 5
 export interface Meeting {
   readonly appKey: string
   readonly appName: string
+  readonly kind: "app" | "browser"
   readonly words: ReadonlyArray<string>
 }
 
@@ -46,7 +52,12 @@ export interface PairingScreen {
   readonly ask: (meeting: Meeting) => Promise<boolean>
 }
 
-export type Paired = { readonly key: string; readonly name: string }
+export interface Paired {
+  readonly key: string
+  readonly name: string
+  readonly kind?: "browser"
+  readonly passkey?: Passkey
+}
 
 export class PairingError extends Error {}
 
@@ -65,7 +76,14 @@ export const pair = (
   screen: PairingScreen,
   /** Keeps the app, after the last word was said and before the app hears so. */
   keep: (paired: Paired) => void,
-  { now = Date.now }: { now?: () => number } = {},
+  {
+    now = Date.now,
+    signal,
+  }: {
+    now?: () => number
+    /** Ends it from outside, with nothing changed. */
+    signal?: AbortSignal
+  } = {},
 ): Promise<Paired> =>
   new Promise((resolve, reject) => {
     const { code, opening } = newCode(keys.public)
@@ -78,6 +96,8 @@ export const pair = (
     let here = false
     let there = false
     let agreed = false
+    /** What the browser's passkey is to sign, from when both people said yes. */
+    let challenge: string | undefined
 
     const finish = (error?: Error) => {
       if (settled) return
@@ -97,11 +117,16 @@ export const pair = (
       relay.send(current.channel, current.secure.seal(toJson(message as Control)))
     const settle = () => {
       if (!here || !there || agreed) return
+      if (paired?.kind === "browser" && !paired.passkey) {
+        if (challenge) return
+        challenge = newChallenge("pair", identity.machine, current!.secure!.binding)
+        return tell({ t: "passkey", challenge })
+      }
       agreed = true
       tell({ t: "agreed", tokenHash: tokenHash(`${identity.machine}.${identity.token}`) })
     }
-    const refuse = (why: string) => {
-      tell({ t: "refused" })
+    const refuse = (why: string, said?: "apps-only" | "passkey") => {
+      tell({ t: "refused", ...(said ? { why: said } : {}) })
       finish(new PairingError(why))
     }
 
@@ -126,13 +151,24 @@ export const pair = (
         at.secure = secure
         // From here on it is somebody with the code, and the code is spent.
         const appKey = toBase64url(secure.remote)
-        paired = { key: appKey, name: plainName(fromJson<PairingAccepted>(message).name) }
+        const accepted = fromJson<PairingAccepted>(message)
+        const kind = accepted.kind === "browser" ? "browser" : "app"
+        paired = {
+          key: appKey,
+          name: plainName(accepted.name),
+          ...(kind === "browser" ? { kind } : {}),
+        }
+        if (kind === "browser" && identity.appsOnly)
+          return refuse(
+            "A browser has the code, and this machine takes apps only. Nothing was changed.",
+            "apps-only",
+          )
         const words = sixWords({
           machineKey: keys.public,
           appKey: secure.remote,
           binding: secure.binding,
         })
-        void screen.ask({ appKey, appName: paired.name, words }).then((yes) => {
+        void screen.ask({ appKey, appName: paired.name, kind, words }).then((yes) => {
           if (settled) return
           if (!yes) return refuse("Nothing was changed.")
           here = true
@@ -147,6 +183,26 @@ export const pair = (
       }
       if (said.t === "differ")
         return finish(new PairingError("The app says the words differ. Nothing was changed."))
+      if (said.t === "passkey" && challenge && !agreed && !paired!.passkey) {
+        const { id, publicKey } = said.passkey
+        const passkey = { id: String(id), publicKey: String(publicKey) }
+        const asked = challenge
+        // Once: a second answer finds no challenge.
+        challenge = undefined
+        void provesPasskey(said.proof, { challenge: asked, passkey, site: identity.site }).then(
+          (yes) => {
+            if (settled) return
+            if (!yes)
+              return refuse(
+                "The browser's passkey did not check out. Nothing was changed.",
+                "passkey",
+              )
+            paired = { ...paired!, passkey }
+            settle()
+          },
+        )
+        return
+      }
       if (said.t === "kept" && agreed) {
         try {
           keep(paired!)
@@ -195,5 +251,24 @@ export const pair = (
         if (!connected) current = undefined
       },
     })
+    const stop = () => finish(new PairingError("It was called off. Nothing was changed."))
+    if (signal?.aborted) return stop()
+    signal?.addEventListener("abort", stop, { once: true })
     screen.code(code)
+  })
+
+/** Keeps what was paired in this machine's file. */
+export const admit = (
+  file: IdentityFile,
+  started: Identity | undefined,
+  joining: Identity,
+  { key, name, kind, passkey }: Paired,
+): void =>
+  file.admit(started, joining, {
+    id: `d_${toBase64url(randomBytes(6))}`,
+    name,
+    key,
+    addedAt: Date.now(),
+    ...(kind ? { kind } : {}),
+    ...(passkey ? { passkey } : {}),
   })
