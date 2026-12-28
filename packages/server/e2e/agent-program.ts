@@ -39,6 +39,9 @@ async function respond(input: string) {
     // At work for as long as it is told, and then it answers.
     await Bun.sleep(Number(input.slice(8)) * 1000)
     turn(input, "Pondered it")
+  } else if (input.startsWith("FINISH: ")) {
+    // A turn that ends as done, for the person to look at.
+    turn(input, `Finished ${input.slice(8)}`, "done")
   } else if (input === "Which mod?") {
     const mod = process.argv.find((one) => one.startsWith("--plugin-dir="))
     turn(input, `Mod ${mod ?? "missing"}`)

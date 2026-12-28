@@ -43,7 +43,7 @@ writeFileSync(
   JSON.stringify({ sessionId, cwd, pid: process.pid }),
 )
 
-export function status(state: "idle" | "working") {
+export function status(state: "idle" | "working" | "done") {
   process.stdout.write(`\x1b]7501;state=${state}:app=claude\x1b\\`)
 }
 
@@ -78,7 +78,7 @@ const record = (type: string, message: object) =>
     timestamp: new Date().toISOString(),
   })
 
-export function turn(input: string, reply: string) {
+export function turn(input: string, reply: string, end: "idle" | "done" = "idle") {
   appendFileSync(
     file,
     [
@@ -93,7 +93,7 @@ export function turn(input: string, reply: string) {
     ].join("\n") + "\n",
   )
   console.log(reply)
-  status("idle")
+  status(end)
 }
 
 /** A slash command Claude Code runs itself, with an answer for the person alone: two system records, no turn. */
