@@ -1067,6 +1067,31 @@ describe("a kept draft the form opens differently", () => {
     }),
   )
 
+  it.effect("two providers' models of one name stay two when the draft comes back", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      s.resolve(
+        LoadDraft,
+        CreatorMessage.LoadedDraft({
+          draft: "@agent-throne:one-flash fix it, with @agent-throne:two-flash",
+        }),
+      )
+      s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults }))
+      s.resolve(
+        LoadModels,
+        CreatorMessage.LoadedModels({
+          source: "claude",
+          models: ["one", "two"].map((provider) =>
+            subagentModel({ name: `${provider}-flash`, model: `${provider}/flash`, provider }),
+          ),
+        }),
+      )
+      settled(s)
+      s.expect(field("Prompt (optional)")).toHaveValue("@flash fix it, with @two-flash")
+      s.expect(Locator.text("Runs on Claude Code (one/flash)", { exact: false })).toExist()
+    }),
+  )
+
   it.effect("a leading model no list has holds Create, and never runs another in its place", () =>
     Effect.gen(function* () {
       const s = yield* open()
@@ -1383,6 +1408,32 @@ describe("what the prompt says of the settings", () => {
         }),
       )
       s.resolve(ReadPrompt, CreatorMessage.HeardPrompt({ key, says: said }))
+    }),
+  )
+
+  it.effect("a Create that waits never runs the terminal form switched to meanwhile", () =>
+    Effect.gen(function* () {
+      const s = yield* opened()
+      const { key } = held(s)
+      s.props({ ...props, kind: "terminal", asked: 1 })
+      s.expectMount(FocusAndSelect())
+      s.type(field("Command"), "rm -r build")
+      s.resolve(StopHolding, CreatorMessage.HeldLongEnough({ hold: 1 }))
+      s.resolve(ReadPrompt, CreatorMessage.HeardPrompt({ key, says: said }))
+      assert.isUndefined(s.pending.find((one) => one.command.name === Resubmit.name))
+      s.expect(HtmlLocator.role("button", { name: "Open terminal" })).toBeDisabled(false)
+    }),
+  )
+
+  it.effect("a base picked for a repository stays with it when the prompt makes it home", () =>
+    Effect.gen(function* () {
+      const s = yield* opened()
+      advanced(s)
+      settled(
+        s.childEmit(PickerField, "base:/w/throne", PickerEvents.Chose({ value: "origin/release" })),
+      )
+      heard(s)
+      s.expect(Locator.text("in a new worktree from origin/release", { exact: false })).toExist()
     }),
   )
 

@@ -351,6 +351,7 @@ const CreatorModel = Schema.Struct({
   readFor: Schema.String,
   /** Who may read it: what Settings say, until changed here for this launch. */
   readers: Readers,
+  readersSetting: Readers,
   /** The settings set by hand, which what the prompt says leaves alone. */
   byHand: Schema.Array(Schema.String),
   /** Create was pressed before the prompt was read: it goes once it is. */
@@ -904,7 +905,11 @@ const placedIn = (given: CreatorModel, again: boolean): CreatorModel => {
             (path): Tree =>
               (again ? undefined : model.trees.find((one) => one.project === path)) ?? {
                 project: path,
-                base: model.projectDefaults[path]?.base ?? "",
+                // The one it worked in till now keeps the start picked for it.
+                base:
+                  !again && path === model.project
+                    ? model.base
+                    : (model.projectDefaults[path]?.base ?? ""),
                 branches: [],
                 current: "",
                 status: null,
@@ -914,9 +919,18 @@ const placedIn = (given: CreatorModel, again: boolean): CreatorModel => {
     trees.length === model.trees.length && trees.every((one, at) => one === model.trees[at])
       ? model
       : { ...model, trees, asking: false }
+  // Among several till now, with a start picked for it there.
+  const was = model.trees.find((one) => one.project === project)
   return project === model.project && !again
     ? next
-    : { ...next, ...withProject(next, project), branches: [], current: "", asking: false }
+    : {
+        ...next,
+        ...withProject(next, project),
+        ...(was === undefined || again ? {} : { base: was.base }),
+        branches: [],
+        current: "",
+        asking: false,
+      }
 }
 
 /**
@@ -1117,6 +1131,7 @@ const agentCreated = (
   const project = git ? nameOf(projects, model.project) || repoLabelIn(model) : "scratch"
   // The server makes the worktree (or the scratch folder) and says where it went.
   const cwd = git ? model.project : name
+  const late = behinds(model).filter(updatable)
   return CreatorEvents.Created({
     kind,
     title,
@@ -1129,8 +1144,7 @@ const agentCreated = (
     repos: model.trees.map(({ project, base }) => ({
       project,
       base: base.trim(),
-      updateBase:
-        updateBase && behinds(model).some((one) => one.project === project && updatable(one)),
+      updateBase: updateBase && late.some((one) => one.project === project),
     })),
     machine: model.machine,
     // A model profile is Claude Code's environment; omp brings its own providers,
@@ -1155,7 +1169,8 @@ const agentCreated = (
     extraArgs: model.harness === "claude-sdk" ? "" : model.extraArgs.trim(),
     attachments: [...model.attachments],
     openAfter: model.openAfter,
-    updateBase,
+    // Each repository that is behind, and no other: one started from a remote branch has none to update.
+    updateBase: updateBase && late.some((one) => one.project === model.project),
   })
 }
 
@@ -1279,6 +1294,7 @@ export const Creator = Html.component({
       says: null,
       readFor: "",
       readers: { decision: true, endpoint: true },
+      readersSetting: { decision: true, endpoint: true },
       byHand: [],
       holding: false,
       holds: 0,
@@ -1378,6 +1394,8 @@ export const Creator = Html.component({
     HeldLongEnough: ($, { hold }) => {
       const model = $.model
       if (!model.holding || model.holds !== hold) return model
+      // The form is New terminal's now: what was asked for was an agent.
+      if ($.props.kind === "terminal") return $.evolve({ holding: false })
       const next = placed({
         ...model,
         says: null,
@@ -1413,7 +1431,8 @@ export const Creator = Html.component({
     },
     // ⌘⇧O puts the last repository in a prompt that names none; ⌘⇧P takes them all out.
     AskedKind: ($) => {
-      const model = $.model
+      // Another form was asked for: a Create still waiting was for this one as it stood.
+      const model: CreatorModel = { ...$.model, holding: false, update: null }
       const named = reposIn(model.prompt, model.mentions).length > 0
       if ($.props.kind === "git" && !named && model.lastProject !== "") {
         const next = placed({
@@ -1529,6 +1548,10 @@ export const Creator = Html.component({
         autoTitle: model.touched.includes("autoTitle")
           ? model.autoTitle
           : (defaults.autoTitle ?? true),
+        readersSetting: {
+          decision: defaults.readWithDecision ?? true,
+          endpoint: defaults.readWithEndpoint ?? true,
+        },
         readers: {
           decision: model.touched.includes("readers.decision")
             ? model.readers.decision
@@ -1587,6 +1610,7 @@ export const Creator = Html.component({
           : { ...$.model.models, claude: [...models] },
       }
       // A kept draft's models are only tokens until their list says which they are, and by what name.
+      const taken = new Set(Object.keys(now.mentions))
       const found = Object.entries(now.mentions).flatMap(([label, one]) => {
         const known =
           one.kind === "model" && one.detail === ""
@@ -1594,7 +1618,9 @@ export const Creator = Html.component({
             : undefined
         if (!known) return []
         // Not under the person's hands: a prompt they have edited keeps the name it shows.
-        const free = now.edits === 0 && now.mentions[known.label] === undefined
+        // Nor when another has the name: two providers can offer one model.
+        const free = now.edits === 0 && !taken.has(known.label)
+        if (free) taken.add(known.label)
         return [{ was: label, one: { ...known, label: free ? known.label : label } }]
       })
       if (found.length === 0) return now
@@ -1961,7 +1987,10 @@ export const Creator = Html.component({
       const cleared = $.evolve({
         machine: $.model.defaultMachine,
         ...(reset ? { ompModels: [], ompAliases: {}, ompPresets: [], ompEfforts: [] } : {}),
-        touched: $.model.touched.filter((field) => field !== "machine"),
+        touched: $.model.touched.filter(
+          (field) => field !== "machine" && !field.startsWith("readers."),
+        ),
+        readers: $.model.readersSetting,
         prompt: again.prompt,
         mentions: again.mentions,
         mention: null,
@@ -1976,6 +2005,8 @@ export const Creator = Html.component({
         harness: again.harness,
         ompModel: again.ompModel,
         ompEffort: again.ompEffort,
+        ompPreset: again.ompPreset,
+        extraArgs: again.extraArgs,
         dropped: [],
         plain: [],
         attachments: [],

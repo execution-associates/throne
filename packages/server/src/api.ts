@@ -95,6 +95,7 @@ import { botLabel, type Bots } from "./bots.ts"
 import { readChanges } from "./changes.ts"
 import type { DevServers } from "./dev-servers.ts"
 import {
+  type Checkout,
   branchName,
   CheckoutError,
   branchStatus,
@@ -2106,6 +2107,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           const file = await readMcpFile(await folderOf(bot)).catch(() => undefined)
           return Object.keys(file?.mcpServers ?? {})
         }
+        // Set as its terminal is asked for: from then on it may be at work, whatever fails.
+        let begun = false
         const launch = async (cwd: string) => {
           if (preset !== "") {
             // Reject typos before opening a terminal. omp resolves the preset's contents.
@@ -2152,6 +2155,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
               ]
             : await argvFor(overlay)
           if (omp) await ompShellEnv(env, machine, labels)
+          begun = true
           const ran = await handed.run({
             argv,
             cwd,
@@ -2171,6 +2175,16 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           return address
         }
 
+        /** Launches it, and takes back the worktrees made for it when it never began. */
+        const launchIn = (cwd: string, made: ReadonlyArray<Worktree | Checkout>) =>
+          launch(cwd).catch(async (error: unknown) => {
+            if (!begun)
+              for (const one of made) {
+                await discardCheckout(one).catch(() => undefined)
+                if ("link" in one) await unlinkWorktree(one).catch(() => undefined)
+              }
+            throw error
+          })
         const repos = args.repos ?? []
         if (repos.length > 0) {
           if (repos.length > 8) throw new ActionError("repos: at most 8")
@@ -2250,7 +2264,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             placesNote = worktreesText(worktrees)
             labels[worktreesLabel] = JSON.stringify(worktrees)
           }
-          const address = await launch(folder)
+          const address = await launchIn(folder, worktrees)
           return {
             address,
             ...linkToNew(address),
@@ -2308,7 +2322,10 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             placesNote = worktreesText(worktrees)
             labels[worktreesLabel] = JSON.stringify(worktrees)
           }
-          const address = await launch(checkout.path)
+          const address = await launchIn(checkout.path, [
+            ...worktrees,
+            ...(checkout.kind === "worktree" ? [checkout] : []),
+          ])
           return {
             address,
             ...linkToNew(address),
@@ -3200,7 +3217,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           if (machine === null)
             for (const one of worktreesOf(labels)) {
               await restoreCheckout(one)
-              await linkWorktree(one).catch(() => undefined)
+              await linkWorktree(one)
             }
           const handed = await handAgent(
             machine,

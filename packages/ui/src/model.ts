@@ -242,7 +242,12 @@ export const AppModel = Schema.Struct({
   /** Visible until the terminal or the queue acknowledges this send. */
   chatSending: Schema.Record(
     Schema.String,
-    Schema.Struct({ text: Schema.String, files: Schema.Array(ChatFile) }),
+    Schema.Struct({
+      text: Schema.String,
+      files: Schema.Array(ChatFile),
+      /** What its names stood for, for the words to come back with. */
+      mentions: DraftMentions,
+    }),
   ),
   /** Agents whose view was just switched here and is still on its way to throne: a poll leaves them be. */
   agentViewSaving: Schema.Record(Schema.String, Schema.Boolean),

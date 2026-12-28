@@ -1040,5 +1040,14 @@ async function repositories(s: System) {
       prompt: "Fail",
     }),
   )
+  // Nor does one that never got as far as its terminal leave any.
+  await assert.rejects(
+    s.tool("create_agent", {
+      repos: [{ project: `${s.home}/projects/app` }, { project: `${s.home}/projects/lib` }],
+      harness: "omp",
+      preset: "no-such-preset",
+      prompt: "Fail",
+    }),
+  )
   assert.deepEqual([await made("app"), (await made("lib")).length], [[], 1])
 }

@@ -191,6 +191,8 @@ export async function checkoutPosition(
   path: string,
   run: Run = spawn,
 ): Promise<{ readonly branch: string | null; readonly head: string } | undefined> {
+  // A folder deleted by hand has no position; git cannot even start there.
+  if (!existsSync(path)) return undefined
   const head = await run(["git", "rev-parse", "HEAD"], path)
   if (head.code !== 0) return undefined
   const branch = (await run(["git", "branch", "--show-current"], path)).stdout.trim()

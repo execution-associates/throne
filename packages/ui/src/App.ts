@@ -4342,6 +4342,8 @@ export const App = Html.component({
         const sent = {
           ...model,
           drafts: { ...model.drafts, [key]: "" },
+          // The next message's names are its own: one typed there is not this one's.
+          draftMentions: { ...model.draftMentions, [key]: {} },
           chatFiles: { ...model.chatFiles, [message.id]: [] },
           mention: null,
         }
@@ -4356,7 +4358,10 @@ export const App = Html.component({
         if (!terminal || text === "") return model
         return $.set({
           ...sent,
-          chatSending: { ...model.chatSending, [message.id]: { text, files } },
+          chatSending: {
+            ...model.chatSending,
+            [message.id]: { text, files, mentions: mentionsOf(model, key) },
+          },
         }).run(
           // A slash command is the session's own to run, even mid-turn: queued, the
           // mod would hand its words to the model instead.
@@ -4438,6 +4443,10 @@ export const App = Html.component({
               ...model,
               chatSending,
               drafts: { ...model.drafts, [key]: value },
+              draftMentions: {
+                ...model.draftMentions,
+                [key]: { ...pending?.mentions, ...mentionsOf(model, key) },
+              },
               chatFiles: {
                 ...model.chatFiles,
                 [message.id]: [...(pending?.files ?? []), ...(model.chatFiles[message.id] ?? [])],
