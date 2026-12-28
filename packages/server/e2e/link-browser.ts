@@ -6,6 +6,8 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import type { Terminal } from "@throne/protocol"
 import type { CDPSession, Page } from "puppeteer-core"
+import { fromBase64url, publicKeyOf } from "@throne/link"
+import { TestApp } from "../test/managed/app.ts"
 import { TestRelay } from "../test/managed/relay.ts"
 import { shell } from "./link.ts"
 import { installCli, installThrone, type System, throne } from "./system.ts"
@@ -15,7 +17,16 @@ const built = resolve(import.meta.dir, "../../../.dev/open")
 const policy =
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
+/** What the page hands the site for an assistant that was let in. */
+interface Allowed {
+  readonly level: string
+  readonly machine: string
+  readonly machineKey: string
+  readonly key: string
+}
+
 function siteFor() {
+  const allowed: Allowed[] = []
   const known: Array<{ id: string; publicKey: string }> = []
   const machines = new Map<string, string>()
   const tokens = new Set<string>()
@@ -25,13 +36,21 @@ function siteFor() {
         headers: { "content-type": "text/html" },
       })
     if (url.pathname.startsWith("/open/")) {
-      const name = url.pathname.slice("/open/".length) || "index.html"
+      const asked = url.pathname.slice("/open/".length)
+      const name = asked === "" || asked === "connect" ? "index.html" : asked
       const file = Bun.file(join(built, name))
       if (!(await file.exists())) return new Response("not found", { status: 404 })
       return new Response(file, { headers: { "content-security-policy": policy } })
     }
     if (url.pathname === "/api/me")
       return Response.json({ user: { id: "u1", email: "ada@example.test" } })
+    // An assistant such as claude.ai, as far as the site knows it.
+    if (url.pathname === "/api/assistant/ask")
+      return Response.json({ name: "Claude", host: "claude.example" })
+    if (url.pathname === "/api/assistant/allow") {
+      allowed.push((await request.json()) as Allowed)
+      return Response.json({ url: "/blank?code=1" })
+    }
     if (url.pathname === "/api/link/passkeys") return Response.json(known)
     if (url.pathname === "/api/link/browser") {
       tokens.add(((await request.json()) as { request: string }).request)
@@ -54,7 +73,7 @@ function siteFor() {
     }
     return undefined
   })
-  return { relay, known, site: `http://localhost:${relay.server.port}` }
+  return { relay, known, allowed, site: `http://localhost:${relay.server.port}` }
 }
 
 const authenticator = async (page: Page) => {
@@ -109,7 +128,7 @@ const isOpen = (page: Page) =>
 
 /** A person's browser with the machine open in it: let in at the shell, and by their passkey. */
 export async function openInBrowser(s: System) {
-  const { relay, known, site } = siteFor()
+  const { relay, known, allowed, site } = siteFor()
   const mistakes: string[] = []
   const watch = (page: Page) => {
     page.on("pageerror", (error) => mistakes.push(String(error)))
@@ -175,13 +194,13 @@ export async function openInBrowser(s: System) {
   assert.equal(own.taps(), 1, "one tap lets a new browser in and opens it")
   /** One of throne's own pages, by the address it has there. */
   const go = (hash: string) => page.evaluate((to) => void (location.hash = to), hash)
-  return { relay, site, page, own, code, mistakes, watch, go }
+  return { relay, site, page, own, code, mistakes, watch, go, allowed }
 }
 
 export async function run(s: System) {
   await installCli(s.home, "agent")
   await installThrone(s.home)
-  const { relay, site, page, own, code, mistakes, watch, go } = await openInBrowser(s)
+  const { relay, site, page, own, code, mistakes, watch, go, allowed } = await openInBrowser(s)
   try {
     // The day's work, by the page's own screens.
     await go("#/agents")
@@ -273,11 +292,57 @@ export async function run(s: System) {
     await phone.evaluate(() => void (location.hash = "#/agents"))
     await shows(phone, "scratch")
 
+    // An assistant is let in from here with one tap, and works on the machine by its own key.
+    await page.goto(`${site}/open/connect?request=r1`)
+    await shows(page, "Let Claude into your machine?")
+    await shows(page, "You go back to claude.example")
+    await page.click('input[name="level"][value="act"]')
+    await press(page, "Allow with your passkey")
+    await page.waitForFunction(() => location.pathname === "/blank")
+    assert.equal(own.taps(), 3)
+    const { level, machine, machineKey, key } = allowed[0]!
+    assert.equal(level, "act")
+    const secret = fromBase64url(key)
+    const assistant = await TestApp.open(site, {
+      id: machine,
+      key: fromBase64url(machineKey),
+      app: { secret, public: publicKeyOf(secret) },
+    } as never)
+    const { tools } = (await assistant.request("GET", "/tools")).json<{
+      tools: Array<{ name: string }>
+    }>()
+    const names = tools.map((one) => one.name)
+    for (const name of ["list_agents", "create_agent", "send_agent", "get_replies", "read_doc"])
+      assert.ok(names.includes(name), name)
+    const call = async (name: string, args: Record<string, unknown>) =>
+      (await assistant.request("POST", "/call", { name, arguments: args })).json<{
+        content: Array<{ text: string }>
+        isError?: boolean
+      }>()
+    const made = await call("create_agent", { scratch: true, prompt: "Count the gulls" })
+    assert.ok(!made.isError, made.content[0]!.text)
+    const { address } = JSON.parse(made.content[0]!.text) as { address: string }
+    await s.until(
+      async () =>
+        (await call("read_agent", { agent: address })).content[0]!.text.includes("Count the gulls"),
+      "the assistant reads its agent",
+    )
+    for (const name of ["read_secret", "update_access", "send_terminal", "write_file"])
+      assert.equal((await call(name, {})).isError, true, name)
+    const shown = await throne(s, ["throne", "devices"])
+    const [, id] = /^(\S+) {2}Claude {2}assistant \(act\)/m.exec(shown.out) ?? []
+    assert.ok(id, shown.out)
+    assert.equal((await throne(s, ["throne", "devices", "remove", id])).code, 0)
+    await assistant.closed
+
+    // Back where it was, without a tap; and so when loaded anew.
+    await page.goto(`${site}/open/#/settings/connections`)
+    await isOpen(page)
     // Loaded anew, it is where it was, without a tap; and so is another tab.
     await page.reload()
     await isOpen(page)
     assert.equal(await page.evaluate(() => location.hash), "#/settings/connections")
-    assert.equal(own.taps(), 2)
+    assert.equal(own.taps(), 3)
 
     // Longer times take a tap, and the machine keeps them.
     await page.select('select[aria-label="Lock when untouched for"]', String(24 * 60 * 60_000))
@@ -285,7 +350,7 @@ export async function run(s: System) {
       async () => /locks after 1 day untouched/.test((await throne(s, ["throne", "devices"])).out),
       "the machine's own times",
     )
-    assert.equal(own.taps(), 3)
+    assert.equal(own.taps(), 4)
 
     // Locked: whoever has the browser, and not the passkey, opens nothing.
     await press(page, "Lock now")

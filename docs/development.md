@@ -1740,15 +1740,38 @@ on` leaves only that one.
   same code and words, and the passkey for exactly the one that came. Nothing
   else over the link, and nothing at the site, lets anybody in.
 - **Sessions** (`managed/session.ts`) are `Noise_XK` between the two pinned
-  keys: 12 hours at most, 30 minutes without the person touching the page.
-  Every request, stream and socket belongs to one and ends with it. Before a
+  keys. A machine stays open to one browser or app for 30 days after the passkey
+  was used, or until nobody has touched the page for 12 hours; its person picks
+  other times in Settings › Connections, or with `throne devices times` at the
+  shell. The machine keeps its own times and nobody else counts them
+  (`Identity.times`): longer ones, asked for over the link, take the passkey over
+  a challenge that names them, and no longer ones are taken from the site.
+  Every request, stream and socket belongs to a session and ends with it. Before a
   browser is told or served anything, the machine asks for the passkey over that
   very channel, once, and checks it itself (`managed/passkey.ts`): the site it
-  joined, the challenge, the key it keeps and that the person was verified. After
-  a lost connection either comes back by itself, until either limit; a browser by
-  a ticket that is in its page's memory alone and good for one use
-  (`managed/tickets.ts`). Its pairing ends with such a ticket too, good for a
-  minute, so that the tap that lets it in also opens it the first time.
+  joined, the challenge, the key it keeps and that the person was verified. A site
+  whose people sign in elsewhere says so once, as the machine joins it
+  (`/.well-known/throne`, `{"passkeys": "<origin>"}`): then the passkey is one of
+  that origin's, asked for on the site's page (WebAuthn's related origins) or, in
+  a browser that can't, in a small window there, which signs a challenge that
+  names the page it is for (`challengeElsewhere`, `packages/link/src/passkey.ts`).
+  Until either limit a browser comes back without the passkey, after a lost
+  connection, a page loaded anew or a restart of throne: with a ticket good for
+  one use, of which it keeps one for its page and one in IndexedDB. The machine
+  keeps their hashes (`managed/tickets.ts`), and one shown twice ends everything
+  that the tap opened, since one of the two who had it stole it. "Lock now" ends
+  it too. Pairing ends with a ticket, so the tap that lets a browser in also
+  opens it the first time.
+- **Assistants** (`managed/assistant.ts`) such as claude.ai or Claude Code reach
+  a machine through the site's own `/mcp`, which speaks the sealed channel for
+  them with a key of the assistant's own. A browser that is paired lets one in:
+  the machine asks for the passkey over a challenge that names the key, the
+  assistant and what it may do, `read` or `act`. It has throne's MCP tools that
+  are on a short list for that level and nothing else: no route, no stream, no
+  secret, nothing about who gets in, no update. The site can read what an
+  assistant says and is told while it passes. `throne devices` lists assistants
+  beside the browsers and removes them, and `throne devices apps-only on` keeps
+  them out.
 - **What crosses** (`managed/routes.ts`) is a list: each action of throne's is
   `open` or refused with a reason, an action in no list is refused, and the
   journey fails on it. Secrets' values, who reaches throne, new machines and
