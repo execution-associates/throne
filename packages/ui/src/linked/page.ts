@@ -84,6 +84,7 @@ export const start = async (host: Host) => {
     },
     Date.now,
     prove && ((asked) => tapToOpen(machine, () => prove(asked), leave)),
+    machine.ticket,
   )
   setLinkControls({
     name: host.name,

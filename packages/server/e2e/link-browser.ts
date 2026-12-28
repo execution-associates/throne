@@ -169,12 +169,10 @@ export async function openInBrowser(s: System) {
   joining.type("y")
   await press(page, "Show your passkey")
   assert.equal(await joining.ended, 0, joining.said())
-  assert.equal(own.taps(), 1)
 
-  // And opened, with the passkey again: the machine's own question, on this channel. The press
-  // is still fresh, so the page asks for no other.
+  // And opened, by the same tap.
   await isOpen(page)
-  assert.equal(own.taps(), 2)
+  assert.equal(own.taps(), 1, "one tap lets a new browser in and opens it")
   /** One of throne's own pages, by the address it has there. */
   const go = (hash: string) => page.evaluate((to) => void (location.hash = to), hash)
   return { relay, site, page, own, code, mistakes, watch, go }
@@ -234,7 +232,7 @@ export async function run(s: System) {
     relay.cut()
     await page.waitForFunction(() => document.getElementById("gate")!.dataset.as === "bar")
     await isOpen(page)
-    assert.equal(own.taps(), 2)
+    assert.equal(own.taps(), 1)
     await go("#/agents")
     await shows(page, "scratch")
 
@@ -268,9 +266,10 @@ export async function run(s: System) {
     await press(page, "They match, let it in")
     await press(phone, "Show your passkey")
     await shows(page, "is connected")
-    assert.equal(own.taps(), 3)
+    assert.equal(own.taps(), 2)
     await press(page, "Done")
     await isOpen(phone)
+    assert.equal(synced.taps(), 1)
     await phone.evaluate(() => void (location.hash = "#/agents"))
     await shows(phone, "scratch")
 

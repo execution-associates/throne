@@ -57,6 +57,8 @@ export interface Paired {
   readonly name: string
   readonly kind?: "browser"
   readonly passkey?: Passkey
+  /** What opens a browser's first session, kept by its hash. */
+  readonly first?: { readonly hash: string; readonly at: number }
 }
 
 export class PairingError extends Error {}
@@ -204,13 +206,14 @@ export const pair = (
         return
       }
       if (said.t === "kept" && agreed) {
+        const ticket = paired!.kind === "browser" ? toBase64url(randomBytes(32)) : undefined
         try {
-          keep(paired!)
+          keep(ticket ? { ...paired!, first: { hash: tokenHash(ticket), at: now() } } : paired!)
         } catch (error) {
           tell({ t: "refused" })
           return finish(error instanceof Error ? error : new PairingError("It could not be kept."))
         }
-        tell({ t: "done" })
+        tell({ t: "done", ...(ticket ? { ticket } : {}) })
         return finish()
       }
       throw new Error("not in this order")
@@ -262,7 +265,7 @@ export const admit = (
   file: IdentityFile,
   started: Identity | undefined,
   joining: Identity,
-  { key, name, kind, passkey }: Paired,
+  { key, name, kind, passkey, first }: Paired,
 ): void =>
   file.admit(started, joining, {
     id: `d_${toBase64url(randomBytes(6))}`,
@@ -271,4 +274,5 @@ export const admit = (
     addedAt: Date.now(),
     ...(kind ? { kind } : {}),
     ...(passkey ? { passkey } : {}),
+    ...(first ? { first } : {}),
   })

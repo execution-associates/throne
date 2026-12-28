@@ -3,7 +3,7 @@
 // decides, a device removed or the link ended, closes what it must within a second.
 import { mkdirSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { closed, type KeyPair } from "@throne/link"
+import { closed, type KeyPair, tokenHash } from "@throne/link"
 import { type Identity, IdentityFile, isSame, keysOf } from "./identity.ts"
 import { policyLines } from "./policy.ts"
 import { RelayLink } from "./relay.ts"
@@ -23,6 +23,8 @@ const opensAtOnce = 16
 /** So many turned away in a second is a relay to leave alone for a while. */
 const floodLimit = 100
 const floodPauseMs = 60_000
+/** How long after it was let in a browser may open without showing the passkey again. */
+const firstMs = 60_000
 /** How often the status file is written, at most. */
 const statusMs = 1000
 
@@ -128,6 +130,21 @@ export class ManagedLink {
     },
     appsOnly: () => this.identity?.appsOnly === true,
     tickets: new Tickets(() => (this.deps.now ?? Date.now)()),
+    first: ({ id, first }, ticket) => {
+      const now = (this.deps.now ?? Date.now)()
+      if (first?.hash !== tokenHash(ticket) || now - first.at >= firstMs) return undefined
+      // Spent in the file before anything opens by it, so that no restart and no second channel
+      // finds it there again.
+      let spent = false
+      this.file.change((kept) => {
+        const device = kept?.devices.find((one) => one.id === id)
+        if (!kept || device?.first?.hash !== first.hash) return kept
+        spent = true
+        const { first: _spent, ...rest } = device
+        return { ...kept, devices: kept.devices.map((one) => (one === device ? rest : one)) }
+      })
+      return spent ? { device: id, started: first.at, active: first.at } : undefined
+    },
     invite: (screen, signal) => {
       const { identity, keys } = this
       if (this.inviting || !identity || !keys) return undefined
