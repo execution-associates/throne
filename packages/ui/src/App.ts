@@ -123,6 +123,7 @@ import {
   SaveUiState,
   SaveAgentDefaults,
   SaveAgentView,
+  SaveAskMinimized,
   ExchangeDraft,
   SavePane,
   openFileAsks,
@@ -1324,6 +1325,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   focusCard: 0,
   openAsk: null,
   expanded: {},
+  minimizedAsks: {},
+  minimizedAsksSaving: {},
   folded: {},
   help: false,
   helpQuery: "",
@@ -3621,8 +3624,11 @@ export const App = Html.component({
         const order = model.agentOrder === "priority" ? "grouped" : "priority"
         return $.set({ ...model, agentOrder: order }).run(SaveUiState.make({ agentOrder: order }))
       }
-      case "OpenedTip":
-        return $.set({ ...model, tip: message.id })
+      case "OpenedTip": {
+        const opened = $.set({ ...model, tip: message.id })
+        // What uses the machine is read as its tip opens, over what the last read said.
+        return message.id.startsWith("host:") ? opened.run(LoadUsage.make()) : opened
+      }
       case "ClosedTip":
         return model.tip === message.id ? $.set({ ...model, tip: null }) : $.model
       case "ClosedHelp":
@@ -3632,6 +3638,18 @@ export const App = Html.component({
           ...model,
           expanded: { ...model.expanded, [message.key]: !model.expanded[message.key] },
         })
+      case "ToggledAskMinimized": {
+        const minimized = model.minimizedAsks[message.ask] !== true
+        return $.set({
+          ...model,
+          minimizedAsks: { ...model.minimizedAsks, [message.ask]: minimized },
+          minimizedAsksSaving: { ...model.minimizedAsksSaving, [message.ask]: true },
+        }).run(SaveAskMinimized.make({ ask: message.ask, minimized }))
+      }
+      case "SavedAskMinimized": {
+        const { [message.ask]: _, ...rest } = model.minimizedAsksSaving
+        return $.set({ ...model, minimizedAsksSaving: rest })
+      }
       case "ToggledRailSection": {
         const folded = !model.folded[message.section]
         const next = $.set({
@@ -3786,9 +3804,16 @@ export const App = Html.component({
             return view === undefined ? [] : [[id, view] as const]
           }),
         )
+        const minimizing = Object.fromEntries(
+          Object.keys(model.minimizedAsksSaving).map((id) => [
+            id,
+            model.minimizedAsks[id] === true,
+          ]),
+        )
         const read: AppModel = {
           ...model,
           uiStateRead: true,
+          minimizedAsks: { ...message.minimizedAsks, ...minimizing },
           folded: message.folded,
           agentOrder: message.agentOrder ?? "priority",
           agentView: { ...message.agentView, ...saving },

@@ -20,6 +20,7 @@ import { memoryStore } from "../src/store.ts"
 import { ThemeStore } from "../src/themes.ts"
 import { Transcripts } from "../src/transcript.ts"
 import { claudeLimits, Usage } from "../src/usage.ts"
+import { HostTop } from "../src/host-top.ts"
 
 const dirs: Array<string> = []
 const dbs: Array<Db> = []
@@ -114,6 +115,7 @@ async function world(
     },
     settings: {
       usage: options.usage ?? new Usage({ credentials: async () => undefined }),
+      hostTop: new HostTop(),
       projectList,
       access: new Access(
         db,
@@ -607,6 +609,8 @@ test("usage: Claude Code's windows, cached, and the last good reading through a 
   const { host, ...first } = (await w.http("GET", "usage")).json
   expect(host).toEqual({
     cpu: expect.any(Number),
+    // Nothing read yet: every list is still to come.
+    top: {},
     ram: expect.any(Number),
     disk: expect.any(Number),
   })

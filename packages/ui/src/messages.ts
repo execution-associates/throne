@@ -218,8 +218,14 @@ export const AppMessage = UiSchema.TaggedEnum({
     newAgentView: Schema.optionalKey(Schema.Literals(["chat", "terminal"])),
     /** Each page's pane as throne keeps it, by agent id or `bot:<name>`. */
     panes: Schema.optionalKey(Schema.Record(Schema.String, PaneKept)),
+    /** The asks minimized in their agents' Chats, by ask id. */
+    minimizedAsks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   },
   TickedUiState: {},
+  /** An ask in an agent's Chat put down to one line, or back. */
+  ToggledAskMinimized: { ask: Schema.String },
+  /** That reached throne (or did not): a poll may now take it over. */
+  SavedAskMinimized: { ask: Schema.String },
   /** An agent's view reached throne (or did not): a poll may now take it over. */
   SavedAgentView: { id: Schema.String, ok: Schema.Boolean },
   ExchangedDraft: {

@@ -14,6 +14,7 @@ import { Projects } from "../src/projects.ts"
 import { AdminPush } from "../src/push.ts"
 import { memoryStore } from "../src/store.ts"
 import { Usage } from "../src/usage.ts"
+import { HostTop } from "../src/host-top.ts"
 
 const token = "a1".repeat(32)
 const sub: Subscription = { endpoint: token, p256dh: "production", auth: "https://throne.example" }
@@ -177,6 +178,7 @@ test("the iPhone app: added from its token, the same token is the same device, p
   const actions = settingsActions({
     store: db,
     usage: new Usage({ credentials: async () => undefined }),
+    hostTop: new HostTop(),
     projectList: new Projects(db, async () => []),
     push,
     access: new Access(

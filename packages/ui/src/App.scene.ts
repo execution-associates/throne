@@ -15,7 +15,7 @@ import { AnswerPastes } from "./now/answerFiles.ts"
 import { ModelPickerEvents, ModelPicker } from "./ui/ModelPicker.ts"
 import { FocusAndSelect } from "./ui/HeaderBar.ts"
 import { Component, Router } from "effect/ui"
-import { Dialog, Menu, MenuEvents } from "effect/ui/kit"
+import { Dialog, Menu, MenuEvents, Tooltip, TooltipEvents } from "effect/ui/kit"
 import { ModPanes, PromptSlots } from "./agent/ModPanes.ts"
 import { PaintChrome } from "./shell/chrome.ts"
 import { pageMotion } from "./shell/navigation.ts"
@@ -53,6 +53,7 @@ import {
   LoadUsage,
   LoadMeeting,
   MarkSeen,
+  SaveAskMinimized,
   SaveUiState,
   RenderTexture,
   SavePinOrder,
@@ -231,6 +232,16 @@ describe("the footer's usage", () => {
     }),
   )
 
+  it.effect("a quota's tip has a bar: used as its fill, the clock as its notch", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [], [], undefined, read("1969-12-31T23:55:00.000Z", 63))
+      s.expect(withClass("pace-bar-used")).toHaveText("63% used")
+      s.expect(withClass("pace-bar-through")).toHaveText("50% through")
+      s.expect(withClass("pace-bar-notch")).toHaveAttribute("style", "left:50%")
+      s.expect(withClass("gauge-bar-pace")).toHaveAttribute("style", "--on:50%;--gauge:63%")
+    }),
+  )
+
   it.effect("current figures say nothing of their age", () =>
     Effect.gen(function* () {
       const s = yield* scene(nowRoute, [], [], undefined, read("1969-12-31T23:55:00.000Z", 63))
@@ -248,7 +259,47 @@ describe("the footer's server figures", () => {
         ram: 34,
         disk: 91,
       })
-      s.expect(HtmlLocator.role("group", { name: "This server" })).toHaveText("CPU12%RAM34%Disk91%")
+      for (const [name, text] of [
+        ["CPU, 12% in use", "CPU12%"],
+        ["RAM, 34% in use", "RAM34%"],
+        ["Disk, 91% in use", "Disk91%"],
+      ] as const)
+        s.expect(
+          Locator.inside(HtmlLocator.role("group", { name: "This server" }), button(name)),
+        ).toHaveText(text)
+    }),
+  )
+
+  it.effect("each one's tip says what uses it, or that it is still being read", () =>
+    Effect.gen(function* () {
+      const host = { cpu: 12, ram: 34, disk: 91 }
+      const s = yield* scene(nowRoute, [], [], undefined, [], undefined, host)
+      const open = (id: string) =>
+        s.childEmit(Tooltip, id, TooltipEvents.RequestedOpen({ triggerId: null }))
+      const again = (top: HostStats["top"]) =>
+        s.resolve(LoadUsage, AppMessage.LoadedUsage({ usage: [], host: { ...host, top: top! } }))
+      const ram = {
+        asOf: "1970-01-01T00:00:00.000Z",
+        rows: [
+          { name: "billing-dev", detail: "container", percent: 20, bytes: 12.4 * 1024 ** 3 },
+          { name: "bun", detail: "3 processes", percent: 5, bytes: 700 * 1024 ** 2 },
+        ],
+      }
+      // A scene draws the three tips whether open or not.
+      open("host:ram")
+      s.expect(withClass("host-wait")).toHaveCount(3)
+      again({ ram })
+      s.expect(withClass("host-top")).toHaveText("billing-devcontainer12 GBbun3 processes700 MB")
+      // The folders are still being read, and come in while their tip is up.
+      open("host:disk")
+      s.expect(withClass("host-wait")).toHaveCount(2)
+      again({
+        disk: {
+          asOf: "1970-01-01T00:00:00.000Z",
+          rows: [{ name: "~/scratch", percent: 9, bytes: 84 * 1024 ** 3 }],
+        },
+      })
+      s.expect(withClass("host-top")).toHaveText("~/scratch84 GB")
     }),
   )
 })
@@ -2018,6 +2069,11 @@ describe("an ask in an agent's Chat", () => {
         const yes = Locator.inside(card, button("Yes"))
         s.expect(yes).toExist()
         s.click(Locator.inside(card, button(/^Minimize .+ question$/)))
+        // A poll begun before throne kept it leaves it down.
+        s.keepPending(SaveAskMinimized)
+        s.subscription('ui-state:"5 seconds"', AppMessage.TickedUiState())
+        s.resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null }))
+        s.resolve(SaveAskMinimized, AppMessage.SavedAskMinimized({ ask: "a1" }))
         s.expect(yes)
           .toBeAbsent()
           .expect(card)
@@ -2026,7 +2082,15 @@ describe("an ask in an agent's Chat", () => {
           .expect(Locator.inside(card, button(/^Dismiss .+ question$/)))
           .toExist()
         s.click(Locator.inside(card, button(/^Expand .+ question$/)))
+        s.resolve(SaveAskMinimized, AppMessage.SavedAskMinimized({ ask: "a1" }))
         s.expect(yes).toExist()
+        // Minimized on another device.
+        s.subscription('ui-state:"5 seconds"', AppMessage.TickedUiState())
+        s.resolve(
+          LoadUiState,
+          AppMessage.LoadedUiState({ folded: {}, agentOrder: null, minimizedAsks: { a1: true } }),
+        )
+        s.expect(yes).toBeAbsent()
       }),
   )
 

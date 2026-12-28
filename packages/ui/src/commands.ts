@@ -1013,6 +1013,7 @@ const UiState = Schema.Struct({
   ),
   newAgentView: Schema.optionalKey(Schema.Literals(["chat", "terminal"])),
   panes: Schema.optionalKey(Schema.Record(Schema.String, PaneKept)),
+  minimizedAsks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
 })
 const decodeUiState = Schema.decodeUnknownSync(UiState)
 
@@ -1029,6 +1030,7 @@ export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
         agentView: state.agentView ?? {},
         ...(state.newAgentView ? { newAgentView: state.newAgentView } : {}),
         ...(state.panes ? { panes: state.panes } : {}),
+        minimizedAsks: state.minimizedAsks ?? {},
       })
     } catch {
       return Component.noop
@@ -1293,6 +1295,17 @@ export const ExchangeDraft = Command.make(
         action,
         ...(result.ok ? result.value : { status: "unavailable" as const, text: "", cursor: 0 }),
       })
+    }),
+)
+
+/** One ask in its agent's Chat, minimized or not, kept by throne for every reload and device. */
+export const SaveAskMinimized = Command.make(
+  "app/SaveAskMinimized",
+  { args: { ask: Schema.String, minimized: Schema.Boolean } },
+  ({ ask, minimized }) =>
+    Effect.promise(async () => {
+      await request("PATCH", "/api/ui-state", { minimizedAsks: { [ask]: minimized } })
+      return AppMessage.SavedAskMinimized({ ask })
     }),
 )
 
