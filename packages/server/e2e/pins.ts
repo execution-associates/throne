@@ -170,7 +170,7 @@ export async function run(s: System) {
 }
 
 /**
- * A sidebar row's peek: shown after a moment on its button and gone as the pointer leaves;
+ * A sidebar row's peek: shown after a moment on its button and gone as the pointer leaves both;
  * kept by a click, answered in, and its title goes to the agent's page.
  */
 async function peek(s: System, address: string) {
@@ -196,7 +196,21 @@ async function peek(s: System, address: string) {
     [".peek", button].map(async (one) => (await page.$(one))!.boundingBox()),
   )
   assert.ok(box!.x >= eye!.x + eye!.width, "its button stays in sight")
-  await page.mouse.move(700, 400)
+  // It stays as the pointer goes over to it, past the other rows, and goes once that is off both.
+  await page.mouse.move(700, 400, { steps: 12 })
+  await Bun.sleep(600)
+  assert.ok(await page.$(".peek:not([aria-modal])"), "open under the pointer, the page not taken")
+  await page.mouse.move(100, 700)
+  await gone()
+  // A click in it keeps it, with the keys where the click was.
+  await rest()
+  await remembered()
+  await page.click(".peek textarea.compose-field")
+  await page.waitForSelector('.peek[aria-modal="true"]')
+  await page.mouse.move(100, 700)
+  await Bun.sleep(600)
+  assert.ok(await page.evaluate(() => document.activeElement?.matches(".peek textarea")))
+  await page.keyboard.press("Escape")
   await gone()
 
   await rest()
@@ -277,7 +291,7 @@ async function peek(s: System, address: string) {
   await page.waitForFunction(
     () => document.querySelector(".peek-title")?.textContent === "Reef samples",
   )
-  await page.mouse.move(700, 400)
+  await page.mouse.move(100, 700)
   await gone()
   await page.goto(at)
   row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')

@@ -611,7 +611,7 @@ describe("the app on screen", () => {
       s.expect(shown).toBeAbsent()
       rested()
       s.expect(shown).toExist()
-      s.subscription('peek-left:"agent:t1"', AppMessage.LeftPeek({ target }))
+      s.subscription('peek-left-shown:"agent:t1"', AppMessage.LeftPeek({ target, onto: null }))
       s.expect(shown).toBeAbsent()
       // Put away with the pointer still on its button, it does not come back by itself.
       s.fire(button("Peek at Login fix"), "pointerenter")
@@ -619,7 +619,7 @@ describe("the app on screen", () => {
       s.childEmit(Dialog, "peek", { _tag: "RequestedClose", reason: "escape-key" })
       s.fire(button("Peek at Login fix"), "pointerenter")
       s.expect(shown).toBeAbsent()
-      s.subscription('peek-left:"agent:t1"', AppMessage.LeftPeek({ target }))
+      s.subscription('peek-left-button:"agent:t1"', AppMessage.LeftPeek({ target, onto: null }))
       // One whose terminal ends goes with it, and is not back when its id is.
       const fleet = (...all: Fleet["terminals"]) =>
         s.subscription('fleet:"live"', AppMessage.ChangedFleet({ fleet: fleetOf(...all) }))

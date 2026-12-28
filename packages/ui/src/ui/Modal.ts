@@ -34,8 +34,8 @@ export interface ModalOptions<Msg> {
   /** The control to return focus to, including when a pointer press did not focus it. */
   readonly triggerId?: string
   /**
-   * Only to be looked at: the page behind keeps the pointer, the keys and the
-   * focus, and there is no backdrop. Escape still closes it. Turned off while
+   * Over the page without taking it: outside the popup the page keeps the
+   * pointer, the keys and the focus, and there is no backdrop. Escape still closes it. Turned off while
    * open, it becomes a modal like any other with its content as it was.
    */
   readonly passive?: boolean
@@ -85,7 +85,11 @@ export const Modal = <Msg>(h: Html.H<Msg>, options: ModalOptions<Msg>) =>
             .attr("data-place", options.place ?? "center")
             .children(
               dialog
-                .popup(h.div.class(cx("modal-popup", modalPopupClass, options.popupClass)))
+                .popup(
+                  h.div.class(
+                    cx("modal-popup pointer-events-auto", modalPopupClass, options.popupClass),
+                  ),
+                )
                 .children(options.content(dialog) as View.Content<Msg, never>),
             ),
         ),

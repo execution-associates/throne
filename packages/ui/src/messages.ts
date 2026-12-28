@@ -54,7 +54,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   EnteredPeek: { target: Schema.String },
   /** It stayed there long enough. */
   RestedOnPeek: { target: Schema.String },
-  LeftPeek: { target: Schema.String },
+  /** The pointer left it, for another row's peek button when `onto` names one. */
+  LeftPeek: { target: Schema.String, onto: Schema.NullOr(Schema.String) },
+  /** Something in it was clicked or took the focus: it is kept. */
+  UsedPeek: { target: Schema.String },
   /** The button was clicked: the peek stays until it is closed. */
   KeptPeek: { target: Schema.String },
   ClosedPeek: {},

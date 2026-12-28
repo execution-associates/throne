@@ -1,7 +1,7 @@
 // A peek: an agent, a bot or a terminal over the page, from the button that a
 // sidebar row shows under the pointer. A moment on the button shows it, and it
-// goes as the pointer leaves the button. A click on the button keeps it open,
-// to scroll and type in, until it is closed. It holds the chat or the terminal
+// stays while the pointer is on the button or on the peek itself. A click on
+// either keeps it open, to type in, until it is closed. It holds the chat or the terminal
 // alone, one or the other as on its page, and its title goes to the page itself.
 import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
@@ -38,28 +38,51 @@ export const PeekButton = (h: Html.H<AppMessage>, title: string, target: string)
     .on("click", AppMessage.KeptPeek({ target }))
     .children(Icon(h, "eye"))
 
+/** How long the pointer has to get from the button to the peek, or back, before the peek goes. */
+const crossingMs = 300
+
 /**
- * Says once the pointer is off a target's button. The page is watched, not the
- * button: a row that moves or goes as its list changes never says it was left.
+ * Says when the pointer has left: a peek still waiting, as soon as it is off the
+ * button; one on screen, once it has been off both the button and the peek for a
+ * moment, with the other row's button it is on by then, if any. The page is
+ * watched, not the button: a row that moves or goes as its list changes never
+ * says it was left.
  */
-export const leftPeek = (target: string) =>
+export const leftPeek = (target: string, shown: boolean) =>
   Stream.callback<ReturnType<typeof AppMessage.LeftPeek>>(
     Effect.fnUntraced(function* (left) {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          const say = () => Queue.offerUnsafe(left, AppMessage.LeftPeek({ target }))
+          let going: ReturnType<typeof setTimeout> | undefined
+          let onto: string | null = null
+          const say = () => Queue.offerUnsafe(left, AppMessage.LeftPeek({ target, onto }))
+          const off = () => {
+            if (!shown) say()
+            else going ??= setTimeout(say, crossingMs)
+          }
           const moved = (event: PointerEvent) => {
-            const over =
-              event.target instanceof Element ? event.target.closest("[data-peek]") : null
-            if (over?.getAttribute("data-peek") !== target) say()
+            const at = event.target instanceof Element ? event.target : null
+            const button = at?.closest("[data-peek]")?.getAttribute("data-peek") ?? null
+            if (button === target || (shown && at?.closest(".peek"))) {
+              clearTimeout(going)
+              going = undefined
+              return
+            }
+            onto = button
+            off()
+          }
+          const out = () => {
+            onto = null
+            off()
           }
           document.addEventListener("pointermove", moved, { capture: true, passive: true })
-          document.documentElement.addEventListener("pointerleave", say)
-          window.addEventListener("blur", say)
+          document.documentElement.addEventListener("pointerleave", out)
+          window.addEventListener("blur", out)
           return () => {
+            clearTimeout(going)
             document.removeEventListener("pointermove", moved, { capture: true })
-            document.documentElement.removeEventListener("pointerleave", say)
-            window.removeEventListener("blur", say)
+            document.documentElement.removeEventListener("pointerleave", out)
+            window.removeEventListener("blur", out)
           }
         }),
         (stop) => Effect.sync(stop),
@@ -95,6 +118,8 @@ export const PeekView = (
     open: shown !== undefined,
     onClose: AppMessage.ClosedPeek(),
     passive: !kept,
+    // The keys go where the click that kept it went (FocusLanding for its button's).
+    initialFocus: false,
     popupClass: "peek flex flex-col overflow-hidden",
     content: (dialog) => {
       if (peek === null || shown === undefined) return []
@@ -103,12 +128,16 @@ export const PeekView = (
         .attr("href", shown.href)
         .attr("title", `Open ${shown.title}`)
       const views = shown.views
+      // Used, by a click or the keys: it stays.
+      const used = () => (kept ? undefined : AppMessage.UsedPeek({ target: peek.target }))
       return [
         ground,
         h.header
           .class(
             "bar peek-head isolate relative flex h-bar flex-none items-center gap-2 border-b border-line bg-plate-deep pl-4 pr-3",
           )
+          .on("focusin", used)
+          .on("click", used)
           .children(
             Tide(h),
             dialog.title(h.h2.class("flex min-w-0 flex-1")).children(
@@ -135,8 +164,8 @@ export const PeekView = (
           .key(peek.target)
           .class("peek-body ground flex min-h-0 min-w-0 flex-1 flex-col")
           .attr("data-landing", peekLanding(peek.target))
-          // Only looked at until it is kept: nothing in it takes the keys.
-          .attr("inert", kept ? undefined : "")
+          .on("focusin", used)
+          .on("click", used)
           .children(shown.body),
       ]
     },

@@ -2690,8 +2690,9 @@ export const App = Html.component({
           peek: model.peek?.stage === "kept" ? model.peek : null,
         })
       case "EnteredPeek":
-        // Back under the pointer as a kept one closes, or already on its way.
-        return model.peek !== null && model.peek.target === message.target
+        // Back under the pointer as a kept one closes, or already on its way; and one on
+        // screen is not lost to a button crossed on the way to it (LeftPeek's `onto`).
+        return model.peek !== null && (model.peek.target === message.target || peekOpen(model.peek))
           ? model
           : $.set({ ...model, peek: { target: message.target, stage: "waiting" } })
       case "RestedOnPeek":
@@ -2700,7 +2701,14 @@ export const App = Html.component({
           : model
       case "LeftPeek":
         return model.peek?.target === message.target && model.peek.stage !== "kept"
-          ? $.set({ ...model, peek: null })
+          ? $.set({
+              ...model,
+              peek: message.onto === null ? null : { target: message.onto, stage: "waiting" },
+            })
+          : model
+      case "UsedPeek":
+        return model.peek?.target === message.target && model.peek.stage === "shown"
+          ? showPeek("kept", message.target)
           : model
       case "KeptPeek": {
         const kept = showPeek("kept", message.target)
@@ -6075,7 +6083,7 @@ export const App = Html.component({
           )
         : false
     })(),
-    // A peek: shown after a moment on its button, gone as the pointer leaves it.
+    // A peek: shown after a moment on its button, gone as the pointer leaves it and its button.
     model.peek?.stage === "waiting" &&
       Subscription.make("peek-rest", model.peek.target, (target) =>
         Stream.tick(peekAfter).pipe(
@@ -6086,7 +6094,11 @@ export const App = Html.component({
       ),
     model.peek !== null &&
       model.peek.stage !== "kept" &&
-      Subscription.make("peek-left", model.peek.target, leftPeek),
+      Subscription.make(
+        `peek-left-${model.peek.stage === "shown" ? "shown" : "button"}`,
+        model.peek.target,
+        (target) => leftPeek(target, model.peek?.stage === "shown"),
+      ),
     // Its chat is read as a page's is: the session, the reply as it streams, and its words.
     ...(() => {
       const terminal = peekChat(model)
