@@ -20,7 +20,7 @@
 #
 # THRONE_REF names another tag or branch to install, THRONE_REPO_URL another
 # repository to take it from. A tag is installed as it was published; a branch is
-# built on the machine, which takes a few minutes and about 3 GB of memory.
+# built on the machine, which takes a few minutes and about 2 GB of free memory.
 set -eu
 
 REPO="execution-associates/throne"
