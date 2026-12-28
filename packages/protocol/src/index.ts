@@ -177,6 +177,8 @@ export type StartAgent = typeof StartAgent.Type
 
 /** A terminal throne started carries this label; its value is the kind. */
 export const kindLabel = "throne.kind"
+/** On a Claude Code agent started while the tap was down: no live replies, no secret masked. */
+export const untappedLabel = "throne.untapped"
 /** The repository's name, which groups its agents. */
 export const projectLabel = "throne.project"
 /** The repository an agent's checkout was made from. */

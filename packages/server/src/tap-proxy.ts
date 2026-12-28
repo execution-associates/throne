@@ -441,13 +441,24 @@ export function rulesOf(body: unknown):
   return { generation, rules: kept, masks: keptMasks, unmasked: keptUnmasked }
 }
 
+/** How long a request waits, on a tap just started, for throne to say what to mask. */
+const masksWaitMs = 20_000
+
 /** The process `throne tap` runs: until it is stopped. */
 export async function runTap(): Promise<void> {
-  const dir = tapDir()
-  const certs = ensureCertificates(dir)
-  const tap = new Tap()
   const port = Number(process.env.THRONE_TAP_PORT ?? defaultTapPort)
-  const control = tapSocket()
+  startTap({ dir: tapDir(), port, tap: new Tap(undefined, undefined, masksWaitMs) })
+  console.log(`throne tap: proxy on 127.0.0.1:${port}, control on ${tapSocket()}`)
+  // The listeners keep the process alive.
+  await new Promise(() => {})
+}
+
+/** The tap's listeners: the proxy, Anthropic decrypted behind it, and throne's socket. */
+export function startTap({ dir, port, tap }: { dir: string; port: number; tap: Tap }): {
+  readonly stop: () => void
+} {
+  const certs = ensureCertificates(dir)
+  const control = join(dir, "tap.sock")
   rmSync(control, { force: true })
 
   // api.anthropic.com as a session reaches it, decrypted. A stream may stay
@@ -469,7 +480,7 @@ export async function runTap(): Promise<void> {
     hosts: network.hosts(),
     generation: network.generation,
   })
-  Bun.serve({
+  const controls = Bun.serve({
     unix: control,
     fetch: async (request) => {
       const url = new URL(request.url)
@@ -514,7 +525,7 @@ export async function runTap(): Promise<void> {
       },
     })
 
-  Bun.listen<Client>({
+  const proxy = Bun.listen<Client>({
     hostname: "127.0.0.1",
     port,
     socket: {
@@ -577,7 +588,12 @@ export async function runTap(): Promise<void> {
       },
     },
   })
-  console.log(`throne tap: proxy on 127.0.0.1:${port}, control on ${control}`)
-  // The listeners keep the process alive.
-  await new Promise(() => {})
+  return {
+    stop: () => {
+      proxy.stop(true)
+      controls.stop(true)
+      inner.stop(true)
+      network.stop()
+    },
+  }
 }

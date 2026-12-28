@@ -148,7 +148,7 @@ import { deliverBots, wakeProvider } from "./gateway/events/wakes.ts"
 import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
 import { publicHostname } from "./cloudflare.ts"
-import { claudeLoginLeftAlone, leaveClaudeLogin } from "./claude-login.ts"
+import { leaveClaudeLogin } from "./claude-login.ts"
 import { IdentityFile } from "./managed/identity.ts"
 import { ManagedLink } from "./managed/link.ts"
 import { throneVersion } from "./version.ts"
@@ -488,6 +488,8 @@ if (runsLoops) {
 // What the tap sends to hosts and masks from models (network-secrets.ts): handed
 // to it by the throne that runs the loops, again whenever it restarts.
 const networkSecrets = new NetworkSecretsSync(agentSecrets, tap)
+/** The tap, for a session to start through: up, and told what to mask. */
+const tapReady = () => networkSecrets.ready(!runsLoops).catch(() => undefined)
 // Everything that passes through throne, searchable (log/log.ts).
 const eventLog = new EventLog(
   store,
@@ -746,9 +748,8 @@ const bots = new Bots(store, {
   // A bot on this machine goes out through the tap as an agent does, so its
   // calls to allow-listed hosts carry their network secrets.
   tap: async (bot: BotSpec) => {
-    if (bot.machine !== null || process.env.THRONE_TAP === "0" || claudeLoginLeftAlone())
-      return undefined
-    const status = await tap.status()
+    if (bot.machine !== null || process.env.THRONE_TAP === "0") return undefined
+    const status = await tapReady()
     return status ? tapEnv(status) : undefined
   },
   profileEnv: async (bot: BotSpec) => {
@@ -1625,6 +1626,7 @@ const listening = Promise.withResolvers<void>()
 const ompCatalogs: OmpCatalogs = new Map()
 const deps: ApiDeps = {
   ompCatalogs,
+  tapReady,
   channelWatch,
   watchFleet: (listener) => void listening.promise.then(() => fleet.watch(listener)),
   gateway,
@@ -1934,6 +1936,7 @@ const machineSetup = new MachineSetup({
     return runAction(createAgentAction, args)
   },
   forgetOmpModels: () => ompCatalogs.clear(),
+  tap: async () => (process.env.THRONE_TAP === "0" ? "off" : (await tapReady()) ? "up" : "down"),
 })
 // Before an agent or a page can start: whether the Claude login here is Claude Code's alone.
 await machineSetup.load()

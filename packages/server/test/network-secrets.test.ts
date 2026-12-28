@@ -121,6 +121,29 @@ describe("one kind of secret", () => {
     expect((await secrets.values(["EXAMPLE_KEY"])).values.EXAMPLE_KEY).toBe(key)
   })
 
+  test("a session starts through a tap that knows the secrets, never one that is down or was just started", async () => {
+    const secrets = new AgentSecrets(await fresh())
+    await secrets.set({ name: "EXAMPLE_KEY", value: key })
+    const held = fakeTap()
+    const sync = new NetworkSecretsSync(secrets, held.tap)
+    expect((await sync.ready())?.generation).toBe((await held.tap.status()).generation!)
+    expect(held.pushes.at(-1)?.masks).toEqual([{ name: "EXAMPLE_KEY", value: key }])
+    // Restarted, it holds nothing: it is told first.
+    held.restart()
+    expect((await sync.ready())?.generation).toBeTruthy()
+    expect(held.pushes.length).toBe(2)
+    // One that does not take them, and none at all.
+    const deaf = { ...held.tap, push: async () => undefined }
+    held.restart()
+    expect(await new NetworkSecretsSync(secrets, deaf).ready()).toBeUndefined()
+    const gone = { status: async () => undefined, push: async () => undefined }
+    expect(await new NetworkSecretsSync(secrets, gone).ready()).toBeUndefined()
+    // A dev server beside the throne that tells the tap.
+    expect(await new NetworkSecretsSync(secrets, deaf).ready(true)).toBeUndefined()
+    await held.tap.push("theirs", [])
+    expect((await new NetworkSecretsSync(secrets, deaf).ready(true))?.generation).toBe("theirs")
+  })
+
   test("the tap gets each send rule with its value and every value long enough as a mask, again after a change", async () => {
     const db = await fresh()
     let rotated: string | undefined

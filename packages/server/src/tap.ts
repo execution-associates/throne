@@ -105,6 +105,7 @@ export class Tap {
     unmasked: Readonly<Record<string, ReadonlyArray<string>>>,
   ): void {
     this.masks = masks
+    this.told()
     this.unmasked = new Map(
       Object.entries(unmasked).map(([session, names]) => [session, new Set(names)]),
     )
@@ -113,7 +114,24 @@ export class Tap {
   constructor(
     private readonly upstream: string = anthropicUpstream,
     private readonly now: () => number = Date.now,
+    /**
+     * A tap that has just started does not know the secrets yet: a request waits this long for
+     * throne to hand them over (every few seconds) before it goes on as it is.
+     */
+    private readonly waitMs = 0,
   ) {}
+
+  private told: () => void = () => {}
+  private readonly handed = new Promise<void>((resolve) => {
+    this.told = resolve
+  })
+  private waited = false
+
+  private async masksKnown(): Promise<void> {
+    if (this.waitMs === 0 || this.waited) return
+    await Promise.race([this.handed, Bun.sleep(this.waitMs)])
+    this.waited = true
+  }
 
   /** A request's body with the secrets masked, as the session it names may see them. */
   private masked(body: ArrayBuffer | undefined, headers: Headers): ArrayBuffer | undefined {
@@ -147,6 +165,7 @@ export class Tap {
       request.method === "GET" || request.method === "HEAD"
         ? undefined
         : await request.arrayBuffer()
+    if (sent !== undefined) await this.masksKnown()
     const body = this.masked(sent, request.headers)
     let upstream: Response
     try {

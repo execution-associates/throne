@@ -7,7 +7,9 @@ import { Command, Component, Subscription, UiSchema, type View } from "effect/ui
 import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
+import { linked } from "../linked/marker.ts"
 import { ErrorLine, State } from "../settings/parts.ts"
+import { tapDown } from "../ui/tapDown.ts"
 import { writeClipboard } from "../terminal/clipboard.ts"
 import { TerminalPane } from "../terminal/TerminalPane.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
@@ -67,6 +69,7 @@ export const SetupView = Schema.Struct({
     Schema.Struct({ id: Schema.String, group: Schema.String, label: Schema.String }),
   ),
   default: Schema.NullOr(Schema.String),
+  tap: Schema.Literals(["up", "down", "off"]),
 })
 export type SetupView = typeof SetupView.Type
 const decodeView = Schema.decodeUnknownSync(SetupView)
@@ -188,6 +191,21 @@ const SetupModel = Schema.Struct({
   prompt: Schema.String,
 })
 type SetupModel = typeof SetupModel.Type
+
+/**
+ * What throne does with Claude Code's traffic, said before the sign-in (the tap, tap.ts). Over the
+ * link the chats a person opens cross it, encrypted between this app and the machine.
+ */
+const ClaudeTraffic = <Message>(h: Html.H<Message>, tap: SetupView["tap"]) =>
+  tap === "off"
+    ? false
+    : tap === "down"
+      ? h.p.class("setup-tap text-13 text-warn").attr("role", "alert").children(tapDown)
+      : h.p
+          .class("setup-tap text-12 text-muted")
+          .children(
+            `Throne on this machine reads what Claude Code sends Anthropic and gets back, to show replies as they are written and hide your saved secrets from the model; it sends that to nobody but Anthropic, and the chats you open to ${linked() ? "this app, encrypted all the way" : "you, here"}.`,
+          )
 
 const optionsOf = (model: SetupModel) => {
   const groups = new Map<string, Array<SetupView["options"][number]>>()
@@ -514,7 +532,7 @@ export const SetupPage = Html.component({
               ? "Oh My Pi keeps this sign-in on this machine. Throne does not read or copy it."
               : one.tool === "codex"
                 ? "Codex CLI keeps the login on this machine."
-                : "Claude Code keeps the login on this machine, for itself alone. Throne does not read, copy or pass it on.",
+                : "Claude Code keeps the login on this machine. Throne does not open or keep it.",
           ),
         h.div
           .class("flex flex-wrap items-center gap-3")
@@ -584,6 +602,7 @@ export const SetupPage = Html.component({
           : [claude.installed ? signIn("claude") : install("claude", ["claude"])],
       body: [
         !claude.installed && !claudeStep && installHint(["claude"]),
+        !claude.signedIn && claudeStep?.state !== "failed" && ClaudeTraffic(h, view.tap),
         ...(claudeStep ? progress(claudeStep) : []),
         errorAt("claude"),
       ],
@@ -981,6 +1000,9 @@ export const SetupPage = Html.component({
                   view.default?.startsWith("omp:") === true &&
                     " Oh My Pi runs commands without asking first.",
                 ),
+            view.tap === "down" &&
+              (view.default === "claude:" || /^claude:[^/]+$/.test(view.default ?? "")) &&
+              h.p.class("setup-tap text-13 text-warn").attr("role", "alert").children(tapDown),
             errorAt("agent-start"),
             h.div.class("flex flex-wrap items-center gap-2").children(
               Button(h, {

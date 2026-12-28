@@ -3122,3 +3122,24 @@ test("a permission is answered only while its screen shows the dialog the card s
   expect(later.error).not.toBe(true)
   expect(pressed).toEqual([["1"], ["1"]])
 })
+
+test("a Claude Code agent started while the tap is down is labelled so, and one started after is not", async () => {
+  let up = false
+  const status = { proxy: "http://127.0.0.1:8380", ca: "/t/trust.pem" }
+  const { tool, runs } = await world({
+    tap: { status: async () => status, read: async () => ({ events: [], next: 0 }) },
+    tapReady: async () => (up ? status : undefined),
+  })
+  const start = async () => {
+    await tool("create_agent", { project: "throne", prompt: "go", checkout: "none" })
+    return runs.at(-1) as { labels: Record<string, string>; env?: Record<string, string> }
+  }
+  const down = await start()
+  expect(down.labels["throne.untapped"]).toBe("1")
+  expect(down.env?.HTTPS_PROXY).toBeUndefined()
+  up = true
+  const after = await start()
+  expect(after.labels["throne.untapped"]).toBeUndefined()
+  expect(after.labels["throne.tap"]).toBe("1")
+  expect(after.env?.HTTPS_PROXY).toBe(status.proxy)
+})

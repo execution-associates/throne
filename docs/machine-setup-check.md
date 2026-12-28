@@ -39,6 +39,10 @@ one button. Continue is off. Under each Install button is the address the instal
 
 ## 3. B: Claude
 
+Above Claude's button, **see** what Throne does with Claude Code's traffic: it reads what goes to and
+comes from Anthropic, to show replies live and hide saved secrets, and sends it to nobody else. If it
+says that Throne's tap is not running, stop: A looks at `journalctl -u throne-tap`.
+
 1. Press **Install Claude Code**. **See:** "Installing Claude Code…", then **Sign in**, within a minute.
 2. Press **Sign in**. **See:** "Open Anthropic's sign-in page", and a terminal with `Paste code here`.
 3. Open the page, sign in, approve. It is Anthropic's own page, in B's own browser.
@@ -54,11 +58,12 @@ Try again. No part of the code is on the page.
 ```sh
 sudo -iu throne bash -lic 'claude auth status --text; omp models anthropic 2>/dev/null; ls -l ~/.claude/.credentials.json'
 sudo -iu throne grep -rl sk-ant- ~throne/.omp ~throne/.throne ~throne/.codex; echo "found in: nothing above"
-journalctl -u throne --no-pager | grep -c sk-ant-
+journalctl -u throne -u throne-tap --no-pager | grep -c sk-ant-
+systemctl is-active throne-tap
 ```
 
 Signed in; `No models matching "anthropic"` (or no omp yet); the file is `-rw-------`; no file is
-listed; `0`.
+listed; `0`; `active`.
 
 ## 4. B: Codex
 
@@ -98,6 +103,11 @@ start from **New agent**, which begins on what was chosen.
 **See:** the agent's page at once, and an answer about that project within a minute. Nothing waits in
 its terminal: no theme to pick, no setup of omp's, no trust question. Claude Code on the provider says
 "manual mode on" and asks in the Inbox before it runs a command.
+
+On the Claude plan, the reply appears as it is written, not all at once. Then the masking: B adds a
+secret `CHECK_WORD` with a made-up value of ten letters or more (Settings › Connections › Secrets, on the
+machine's own address, since the link refuses it), and asks the agent to run `throne secret get CHECK_WORD` and repeat
+what it printed. **See:** the agent says `⟨secret CHECK_WORD⟩`, never the value.
 
 B looks at each account's usage page: the plan or the credit used is the one chosen.
 

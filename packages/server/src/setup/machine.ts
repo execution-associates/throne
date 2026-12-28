@@ -85,10 +85,12 @@ export interface MachineSetupView {
   } | null
   readonly options: ReadonlyArray<SetupOption>
   readonly default: string | null
+  /** What Claude Code goes out through: up; down, so nothing is masked; or switched off here. */
+  readonly tap: "up" | "down" | "off"
 }
 
 interface Kept {
-  /** Claude Code's sign-in was made from here: throne then keeps off it (claude-login.ts). */
+  /** Claude Code's sign-in was made from here: throne leaves its file unread (claude-login.ts). */
   readonly claude?: true
   readonly at?: "agent" | "done"
   readonly providers: ReadonlyArray<{
@@ -126,6 +128,7 @@ export interface MachineSetupDeps {
   readonly ownPorts: () => ReadonlyArray<number>
   /** Runs create_agent, as the UI does. */
   readonly createAgent: (args: Record<string, unknown>) => Promise<unknown>
+  readonly tap: () => Promise<MachineSetupView["tap"]>
   /** After omp or its models changed. */
   readonly forgetOmpModels: () => void
   readonly check?: Pick<CheckOptions, "resolve" | "timeoutMs">
@@ -399,12 +402,15 @@ export class MachineSetup {
     await this.setDefault(options[0]!)
   }
 
-  private setDefault(option: SetupOption) {
-    return this.deps.defaults.set(
-      option.harness === "omp"
+  private async setDefault(option: SetupOption) {
+    const { harness = "claude" } = await this.deps.defaults.read()
+    await this.deps.defaults.set({
+      ...(option.harness === "omp"
         ? { harness: "omp", ompModel: option.model, ompPreset: null }
-        : { harness: "claude", claudeModel: option.model || null },
-    )
+        : { harness: "claude", claudeModel: option.model || null }),
+      // The flags kept were typed for the other program.
+      ...(harness === option.harness ? {} : { extraArgs: null }),
+    })
   }
 
   // ---- what the screens ask for ----
@@ -452,6 +458,7 @@ export class MachineSetup {
         : null,
       options,
       default: this.chosen(options, await this.deps.defaults.read()),
+      tap: await this.deps.tap(),
     }
   }
 
@@ -480,7 +487,7 @@ export class MachineSetup {
         throw new ActionError(`${tool.label} is not installed on this machine yet`, 409)
       this.failed.delete(id)
       if (id === "sign_in:claude") {
-        // Before there is a login to keep off.
+        // Before there is a login to leave unread.
         await this.change((kept) => ({ ...kept, claude: true }))
         this.claudeSignedInHere = true
       }

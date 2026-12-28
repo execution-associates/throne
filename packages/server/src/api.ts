@@ -7,6 +7,8 @@ import { ownerIdentity } from "./page-owner.ts"
 // send_agent, read_agent, wait_agent, list_projects) keep their names and
 // arguments.
 import { type TapReader, tapEnv } from "./tap-client.ts"
+import type { TapStatus } from "./tap-proxy.ts"
+import { untappedLabel } from "@throne/protocol"
 import type { Db } from "@throne/chat-server/pg"
 import { basename, isAbsolute } from "node:path"
 import {
@@ -117,7 +119,6 @@ import {
   worktreesOf,
   worktreesText,
 } from "./worktrees.ts"
-import { claudeLoginLeftAlone } from "./claude-login.ts"
 import { codexName, codexProvider } from "./llm/codex.ts"
 import { FallbackError, FallbackState, writeFallbacks } from "./llm/fallbacks.ts"
 import { listedProviders, subscriptionProvider } from "./llm/gateway.ts"
@@ -227,6 +228,8 @@ export interface ApiDeps {
   readonly llmService?: { readonly url: string; current(): string | undefined }
   /** The tap Claude Code agents here go out through, so their Chats stream (tap-client.ts). */
   readonly tap?: TapReader
+  /** The tap once it holds the secrets to mask; `tap.status` when not given. */
+  readonly tapReady?: () => Promise<TapStatus | undefined>
   /** Reads a profile's auth token reference; `resolveRef` when not given. */
   readonly resolve?: (reference: string) => Promise<string>
   /** Mints each local agent its token for the secrets for agents (agent-secrets.ts). */
@@ -1105,8 +1108,9 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   /**
    * Claude Code on this machine goes out through throne's tap (tap-proxy.ts),
    * so its Chat streams and its calls to allow-listed hosts carry their
-   * network secrets, while the tap is up: a session started while it is
-   * down goes out directly, as it always did. Its base URL stays Anthropic's
+   * network secrets and no secret reaches the model. A session started while the
+   * tap is down, or does not know the secrets yet, goes out directly, and is
+   * labelled so: its page says what it goes without. Its base URL stays Anthropic's
    * (Remote Control needs that). Not one on a profile's endpoint, nor one on
    * another machine, which does not reach this one's loopback.
    */
@@ -1116,10 +1120,14 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     labels: Record<string, string>,
   ) => {
     delete labels["throne.tap"]
+    delete labels[untappedLabel]
     if (machine !== null || env.ANTHROPIC_BASE_URL !== undefined || !deps.tap) return
-    if (process.env.THRONE_TAP === "0" || claudeLoginLeftAlone()) return
-    const tap = await deps.tap.status()
-    if (!tap) return
+    if (process.env.THRONE_TAP === "0") return
+    const tap = await (deps.tapReady ? deps.tapReady() : deps.tap.status())
+    if (!tap) {
+      labels[untappedLabel] = "1"
+      return
+    }
     Object.assign(env, tapEnv(tap))
     labels["throne.tap"] = "1"
   }

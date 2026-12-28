@@ -373,7 +373,7 @@ granted to each caller.
     secret to a host, below), masks every secret in what a session sends its
     model (Secrets, below), and tunnels every other host unread. A Claude
     Code agent started or resumed on this machine while the tap answers on
-    `tap.sock`, and a bot started on this machine, gets `HTTPS_PROXY`,
+    `tap.sock` and holds throne's secrets, and a bot started on this machine, gets `HTTPS_PROXY`,
     `NO_PROXY` (loopback) and `NODE_EXTRA_CA_CERTS` (`tap-client.ts`
     `tapEnv`), and the label `throne.tap`; its base URL stays Anthropic's,
     which Remote Control needs. A bot whose profile or fnox store sets
@@ -1776,13 +1776,23 @@ be closed at any point.
   from the terminal's screen, the address only when it is its vendor's. A code
   Claude's page gives is pasted into the terminal, never into a field of
   throne's.
-- **A Claude login is Claude Code's alone.** Nothing here gives it to omp or to
-  anything else, and Oh My Pi 19.8 does not find it by itself. When it was made from this page, or the
-  machine is on the link, throne also keeps off it (`claude-login.ts`): no usage
-  windows, no claude.ai sessions, and no tap, so Chats there show a message once
-  it is whole and secrets are not masked on their way to the model. Anthropic's
-  terms (code.claude.com/docs/en/legal-and-compliance) let nobody else collect,
-  keep or pass on a Claude account's token.
+- **A Claude login is used by Claude Code only.** Nothing here gives it to omp or
+  to anything else, and Oh My Pi 19.8 does not find it by itself. When it was made
+  from this page, or the machine is on the link, throne also leaves Claude Code's
+  login file unread (`claude-login.ts`): no usage windows and no claude.ai sessions.
+- **The tap is on**, as on any throne, so Chats stream and saved secrets are masked.
+  Every request of Claude Code's to Anthropic passes through it with the login in
+  its headers, which goes into the request to `api.anthropic.com` and nowhere else:
+  it is in no file, log, answer to throne or error
+  (`packages/server/test/tap-proxy.test.ts`). The page says before the sign-in what
+  the tap does. That is a decision of the owner's, made knowing that Anthropic's terms
+  (code.claude.com/docs/en/legal-and-compliance) say that nobody else may intermediate
+  a Claude account's token.
+- **No agent starts unmasked in silence.** A session goes through the tap only once
+  that holds the secrets as throne last read them (`NetworkSecretsSync.ready`). One
+  started while the tap is down or does not hold them goes out directly, gets the label
+  `throne.untapped`, and its page says so, as this page does. A tap that has just
+  started holds a request up to 20 s until throne has handed it the secrets.
 - **Codex takes two sign-ins**, since omp does not take over Codex CLI's login
   and keeps its own. Codex CLI's is what throne's gateway offers as `codex/…`.
   Whether OpenAI's terms allow a ChatGPT plan to be used in another program, and

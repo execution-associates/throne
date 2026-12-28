@@ -19,6 +19,7 @@ import { randomUUID } from "node:crypto"
 import type { AgentSecrets } from "./agent-secrets.ts"
 import { readSecret, writeSecret } from "./secrets.ts"
 import type { TapMask, TapRules } from "./tap-client.ts"
+import type { TapStatus } from "./tap-proxy.ts"
 import { anthropicHost, reservedHeaders, ruleHeader, ruleHost, type TapRule } from "./tap-inject.ts"
 
 const placeholder = "{secret}"
@@ -189,6 +190,25 @@ export class NetworkSecretsSync {
       this.running = undefined
     })
     return this.running
+  }
+
+  /**
+   * The tap while it is up and holds what throne last read, which a tap just started does not:
+   * what a session has to start through to be masked. A throne that does not run the loops
+   * (`theirs`) hands it nothing, and takes the rules another handed it for good.
+   */
+  async ready(theirs = false): Promise<TapStatus | undefined> {
+    const now = await this.tap.status()
+    if (!now) return undefined
+    if (theirs) return now.generation === null ? undefined : now
+    if (this.generation !== "" && now.generation === this.generation) return now
+    await this.tick()
+    const after = await this.tap.status()
+    // A tap from before there were rules names no generation: it masks nothing.
+    return after?.generation === this.generation ||
+      (after?.generation === undefined && this.masks.length === 0)
+      ? after
+      : undefined
   }
 
   /** After a change here: read the secrets again and hand them over now. */

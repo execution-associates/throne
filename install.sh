@@ -136,10 +136,11 @@ service() {
     set -- "$@" openssh-server
   fi
   command -v jq >/dev/null 2>&1 || set -- "$@" jq
+  # The tap makes its certificates with it.
+  command -v openssl >/dev/null 2>&1 || set -- "$@" openssl
   isb=""
   if lacks_isb; then
     isb=install
-    command -v openssl >/dev/null 2>&1 || set -- "$@" openssl
     command -v skopeo >/dev/null 2>&1 || set -- "$@" skopeo
     if ! command -v incus >/dev/null 2>&1; then
       incus_packages

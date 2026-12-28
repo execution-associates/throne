@@ -97,6 +97,11 @@ export async function run(s: System) {
   const dir = await vendors(s)
   const api = provider()
   const { page, base } = s
+  // With throne's tap, as an installed throne has it, on a port of the journey's own; not up yet.
+  delete s.env.THRONE_TAP
+  s.env.THRONE_TAP_PORT = String(ownPort())
+  await s.restart()
+  let tap: Bun.Subprocess | undefined
   const has = (selector: string) => page.waitForSelector(selector, { visible: true })
   const way = (name: string, rest = "") => `[data-way="${name}"] ${rest}`
   // Found and pressed in one go: the page follows the machine, so what is above it, and the button
@@ -145,6 +150,17 @@ export async function run(s: System) {
       await page.$eval(".setup-continue", (node) => (node as HTMLButtonElement).disabled),
       true,
     )
+
+    // What throne reads of Claude Code's is said before there is a login, and so is a tap that is down.
+    await shown("Throne's tap is not running", way("claude"))
+    tap = Bun.spawn([Bun.which("throne", { PATH: s.env.PATH! })!, "tap"], {
+      env: s.env,
+      stdout: "ignore",
+      stderr: "inherit",
+    })
+    await s.until(async () => (await setup()).tap === "up", "the tap told what to mask")
+    await page.goto(`${base}/setup`)
+    await shown("reads what Claude Code sends Anthropic and gets back", way("claude"))
 
     // The installer cannot be fetched: said, with what curl said, and tried again.
     await writeFile(join(dir, "down"), "")
@@ -213,6 +229,32 @@ export async function run(s: System) {
       both.options.every((one) => one.harness !== "omp" || one.model.startsWith("openai-codex/")),
     )
     assert.equal(both.default, "claude:", "what new agents use stays as it was")
+
+    // An agent on the Claude plan goes out through the tap. With the tap down, its page says so.
+    type Started = { address: string }
+    const claudeAgent = () =>
+      s.api<Started>("agents", { scratch: true, prompt: "Survey the harbor" })
+    const labels = async ({ address }: Started) => {
+      const { terminals } = await s.api<{
+        terminals: Array<{ address: string; labels: Record<string, string> }>
+      }>("fleet")
+      return terminals.find((one) => one.address === address)?.labels
+    }
+    const tapped = await claudeAgent()
+    await s.until(async () => (await labels(tapped))?.["throne.tap"] === "1", "a tapped agent")
+    tap.kill()
+    await tap.exited
+    tap = undefined
+    const untapped = await claudeAgent()
+    await s.until(async () => labels(untapped), "the agent")
+    await page.goto(`${base}/agent/${untapped.address}`)
+    await shown("your saved secrets are not hidden from the model", ".agent-untapped")
+    await page.goto(`${base}/agent/${tapped.address}`)
+    await shown("Survey the harbor")
+    assert.equal(await page.$(".agent-untapped"), null)
+    for (const { address } of [tapped, untapped])
+      await s.api("terminals/close", { terminal: address })
+    await page.goto(`${base}/setup`)
 
     // Another provider: each way it goes wrong says what to do.
     const form = '.setup-provider[aria-label="Another provider"]'
@@ -332,6 +374,7 @@ export async function run(s: System) {
         .text()
     assert.equal(written, "")
   } finally {
+    tap?.kill()
     api.stop()
   }
 }
