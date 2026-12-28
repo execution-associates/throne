@@ -2,6 +2,8 @@
 // triggers, and their runs with steps and logs. A webhook's key or secret is
 // answered once, when it is made, rotated or given another auth kind, and
 // never listed.
+import { overLink } from "../gateway/http.ts"
+import { isMasked, maskRefusal } from "../managed/masks.ts"
 import { jobUiHelp, type JobUi } from "@throne/protocol"
 import { randomBytes } from "node:crypto"
 import { Schema } from "effect"
@@ -718,9 +720,10 @@ export function jobActions(deps: {
       method: "POST",
       path: "jobs/:job/runs",
       input: S.Struct({ job: S.String, input: optional(S.Unknown) }),
-      run: guarded(async ({ job, input }) => ({
-        run: await runner.startRun(job, { trigger_kind: "manual", input }),
-      })),
+      run: guarded(async ({ job, input }) => {
+        if (overLink() && isMasked(input)) throw new JobError(maskRefusal, 400)
+        return { run: await runner.startRun(job, { trigger_kind: "manual", input }) }
+      }),
     }),
     action({
       name: "list_runs",

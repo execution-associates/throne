@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test"
 import { linkAccess } from "../../src/managed/routes.ts"
-import { masked, maskedActions, maskValues } from "../../src/managed/masks.ts"
+import {
+  isMasked,
+  masked,
+  maskedActions,
+  maskedEvents,
+  maskValues,
+} from "../../src/managed/masks.ts"
 
 test("the names stay and the values go, wherever they are in an answer", () => {
   expect(
@@ -52,4 +58,89 @@ test("only the answers that hold such values are changed, and one that can't be 
   await expect(masked("get_calendar", new Response("tok3n"))).rejects.toThrow()
   // Each is an action the link opens: a name that no action has would mask nothing.
   expect([...maskedActions].filter((name) => linkAccess[name] !== "open")).toEqual([])
+})
+
+test("an argument is shown only when it is a name and nothing more", () => {
+  const { args } = maskValues({
+    args: [
+      "--debug",
+      "-v",
+      "-HAuthorization: tok3n",
+      "-ptok3n",
+      "--token:tok3n",
+      "--k=tok3n",
+      "--k=",
+      "tok3n",
+      "-",
+      "--",
+      7,
+    ],
+  }) as { args: string[] }
+  expect(args).toEqual([
+    "--debug",
+    "-v",
+    "-H••••",
+    "-p••••",
+    "--token••••",
+    "--k=••••",
+    "--k=••••",
+    "••••",
+    "••••",
+    "••••",
+    "••••",
+  ])
+})
+
+test("a run's input, a watch's command and a job's own input keep their shape alone", async () => {
+  expect(
+    maskValues({
+      job: {
+        spec: {
+          bot: { command: "curl -H tok3n", message: "Look" },
+          settings: { retries: 2, input: { a: ["tok3n", 7, null] } },
+        },
+      },
+    }),
+  ).toEqual({
+    job: {
+      spec: {
+        bot: { command: "••••", message: "Look" },
+        settings: { retries: 2, input: { a: ["••••", "••••", null] } },
+      },
+    },
+  })
+  const run = await masked(
+    "get_run",
+    Response.json({ run: { n: 1 }, input: "tok3n", output: { url: "kept" } }),
+  )
+  expect(await run.json()).toEqual({ run: { n: 1 }, input: "••••", output: { url: "kept" } })
+})
+
+test("default flags are left out, so that nothing can hand them back changed", async () => {
+  for (const name of ["get_agent_defaults", "set_agent_defaults"]) {
+    const answer = await masked(name, Response.json({ kind: "git", extraArgs: "--k tok3n" }))
+    expect(await answer.json()).toEqual({ kind: "git" })
+  }
+  expect([
+    isMasked("--k=••••"),
+    isMasked({ a: ["••••"] }),
+    isMasked("--k"),
+    isMasked(undefined),
+    isMasked(null),
+  ]).toEqual([true, true, false, false, false])
+})
+
+test("the flags a session was launched with are in no answer and no event, however it is cut up", async () => {
+  const fleet = {
+    terminals: [
+      { address: "t1", labels: { "throne.args": '["--k=tok3n"]', "throne.kind": "agent" } },
+    ],
+  }
+  const plain = { terminals: [{ address: "t1", labels: { "throne.kind": "agent" } }] }
+  expect(await (await masked("get_fleet", Response.json(fleet))).json()).toEqual(plain)
+  const text = `data: ${JSON.stringify(fleet)}\n\n: beat\n\n`
+  const events = maskedEvents()
+  let said = ""
+  for (const char of text) said += events(char)
+  expect(said).toBe(`data: ${JSON.stringify(plain)}\n\n: beat\n\n`)
 })
