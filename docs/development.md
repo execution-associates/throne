@@ -1757,7 +1757,8 @@ on` leaves only that one.
   very channel, once, and checks it itself (`managed/passkey.ts`): the site it
   joined, the challenge, the key it keeps and that the person was verified. A site
   whose people sign in elsewhere says so once, as the machine joins it
-  (`/.well-known/throne`, `{"passkeys": "<origin>"}`): then the passkey is one of
+  (`/.well-known/throne`, `{"passkeys": "<origin>"}`; a 404 says they sign in there,
+  and any other failure ends the join): then the passkey is one of
   that origin's, asked for on the site's page (WebAuthn's related origins) or, in
   a browser that can't, in a small window there, which signs a challenge that
   names the page it is for (`challengeElsewhere`, `packages/link/src/passkey.ts`).
@@ -1823,8 +1824,8 @@ built app through WebDriver.
 
 ## Setting a machine up
 
-A throne nobody has started an agent or a bot on opens at `/setup`: what its
-agents run on, then the first of them. Settings › Agents › What agents run on
+A throne nobody has used yet, for agents, bots, terminals, jobs, docs or the plan
+(`usedBefore`), opens at `/setup`: what its agents run on, then the first of them. Settings › Agents › What agents run on
 leads back to it. The page (`packages/ui/src/setup/SetupPage.ts`) is part of
 the ordinary App, so it works over the link too. Its actions are
 `packages/server/src/api-setup.ts`, and `setup/machine.ts` does the work.
@@ -1856,16 +1857,11 @@ be closed at any point.
   its headers, which goes into the request to `api.anthropic.com` and nowhere else:
   it is in no file, log, answer to throne or error
   (`packages/server/test/tap-proxy.test.ts`). Claude's Details on the page say what
-  the tap does. That is a decision of the owner's, made knowing that Anthropic's terms
-  (code.claude.com/docs/en/legal-and-compliance) say that nobody else may intermediate
-  a Claude account's token.
+  the tap does.
 - **No agent starts unmasked in silence** (Secrets, above). omp on its own ChatGPT login
   is the one way here that nothing masks, and the page says so before that sign-in.
 - **Codex takes two sign-ins**, since omp does not take over Codex CLI's login
   and keeps its own. Codex CLI's is what throne's gateway offers as `codex/…`.
-  Whether OpenAI's terms allow a ChatGPT plan to be used in another program, and
-  through throne's gateway, for people other than ourselves is **not checked
-  yet**, and has to be before this is offered to them.
 - **Another provider** is checked before it is kept (`setup/provider-check.ts`):
   its list of models, an empty chat (a public list says nothing of the key), and
   one short message to the model chosen. The name is resolved once and that very
