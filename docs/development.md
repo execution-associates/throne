@@ -1768,10 +1768,18 @@ on` leaves only that one.
   the machine asks for the passkey over a challenge that names the key, the
   assistant and what it may do, `read` or `act`. It has throne's MCP tools that
   are on a short list for that level and nothing else: no route, no stream, no
-  secret, nothing about who gets in, no update. The site can read what an
-  assistant says and is told while it passes. `throne devices` lists assistants
-  beside the browsers and removes them, and `throne devices apps-only on` keeps
-  them out.
+  secret, nothing about who gets in, no setup, no update. Arguments that name
+  something are trimmed once, before anything is checked, and the tool gets those.
+  While one of its calls runs, `gatewayContext` says which assistant asked
+  (`overAssistant`): the fleet then holds agents and bots alone
+  (`fleetForCaller`, `agents-find.ts`), so a new tool that takes an agent finds no
+  shell either, and replies are those to its own messages (`callerOwner`,
+  `replies.ts`). `act` answers questions and permission requests. The site can read
+  what an assistant says and is told while it passes. `throne devices` lists
+  assistants beside the browsers and removes them, and `throne devices apps-only
+  on` keeps them out. One that was disconnected at the site leaves the list by
+  itself: the machine asks the site, as it connects and every ten minutes, which are
+  gone (`GET /api/link/machine/gone`), a word that can take only assistants away.
 - **What crosses** (`managed/routes.ts`) is a list: each action of throne's is
   `open` or refused with a reason, an action in no list is refused, and the
   journey fails on it. Secrets' values, who reaches throne, new machines and
