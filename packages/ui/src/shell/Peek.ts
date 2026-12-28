@@ -49,10 +49,10 @@ export const PeekButton = (h: Html.H<AppMessage>, title: string, target: string,
     .on(
       "click",
       ({ pointerType, alt, ctrl, meta, shift }) =>
-        pointerType === "touch" || pointerType === ""
-          ? AppMessage.KeptPeek({ target })
-          : alt || ctrl || meta || shift
-            ? undefined
+        alt || ctrl || meta || shift
+          ? undefined
+          : pointerType === "touch" || pointerType === ""
+            ? AppMessage.KeptPeek({ target })
             : AppMessage.LeftForPeeked({ target }),
       { preventDefault: true },
     )

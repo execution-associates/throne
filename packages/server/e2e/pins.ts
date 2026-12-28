@@ -164,6 +164,8 @@ export async function run(s: System) {
     return text.includes("Remembered Chart the reef.")
   }, "its conversation resumed")
   await peek(s, restarted.address)
+  await s.tool("move_agent", { agent: samples.address, parent: null })
+  await peekInOrder(s, [samples.address, tide.address])
   // samples goes back under the bot: still itself, not the bot, to the inbox.
   await s.tool("move_agent", { agent: samples.address, parent: "ada" })
   await replyOwnership(s, restarted.address, [samples.address, tide.address])
@@ -331,6 +333,73 @@ async function peek(s: System, address: string) {
   await there()
   await Bun.sleep(600)
   assert.equal(await page.$(".peek"), null)
+}
+
+/**
+ * In the priority order, where a seen agent drops below an unseen one: the rows stay put
+ * while the pointer is on a peek button, so looking at one never opens or sees the next.
+ */
+async function peekInOrder(s: System, [first, second]: readonly [string, string]) {
+  const { page } = s
+  const list = '[aria-label="By priority"]'
+  const marks = () =>
+    page.$$eval(`${list} li.row`, (rows) =>
+      rows.map((row) => [
+        row.querySelector("a[title]")?.getAttribute("title"),
+        row.querySelector(".mark")?.getAttribute("data-kind"),
+      ]),
+    )
+  const finish = async (...agents: ReadonlyArray<string>) => {
+    // The last to finish is on top.
+    for (const agent of agents) {
+      await s.tool("send_agent", { agent, message: "FINISH: sounding" })
+      await s.until(
+        async () =>
+          (await marks()).some(
+            ([title, kind]) =>
+              title === (agent === first ? "Reef samples" : "Tide log") && kind === "done",
+          ),
+        "its row's check",
+      )
+    }
+    assert.deepEqual((await marks()).slice(0, 2), [
+      ["Reef samples", "done"],
+      ["Tide log", "done"],
+    ])
+  }
+  const button = `${list} [aria-label="Peek at Reef samples"]`
+  const rest = async () => {
+    await page.hover(`${list} a[title="Reef samples"]`)
+    await page.hover(button)
+  }
+  const still = [
+    ["Reef samples", "quiet"],
+    ["Tide log", "done"],
+  ]
+  await page.goto(`${s.base}/now`)
+  await page.waitForSelector(`${list} a[title="Tide log"]`)
+  await finish(second, first)
+  await rest()
+  await s.until(async () => (await marks())[0]![1] === "quiet", "seen in its peek")
+  const box = (await (await page.$(button))!.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2 + 2, box.y + box.height / 2 + 2, { steps: 2 })
+  await Bun.sleep(800)
+  assert.deepEqual((await marks()).slice(0, 2), still)
+  assert.equal(await page.$eval(".peek-title", (node) => node.textContent), "Reef samples")
+  // It takes its place once the pointer has gone.
+  await page.mouse.move(700, 5)
+  await s.until(async () => (await marks())[0]![0] === "Tide log", "the unseen one first")
+
+  await finish(first)
+  await rest()
+  await page.click(button)
+  await page.waitForFunction((path) => location.pathname === path, {}, `/agent/${first}`)
+  await Bun.sleep(1000)
+  assert.equal(await page.$(".peek"), null, "no other peek opens under the pointer")
+  assert.deepEqual((await marks()).slice(0, 2), still)
+  await page.mouse.move(700, 5)
+  await s.until(async () => (await marks())[0]![0] === "Tide log", "the unseen one first")
+  await page.goto(`${s.base}/now`)
 }
 
 /**

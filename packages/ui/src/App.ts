@@ -369,7 +369,7 @@ import { dayLabel, dayOf, zoneOf } from "./plan/days.ts"
 import { sectionLabel, settingsRows, settingsSections } from "./settings/rows.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
-import { endPeek, leavePeek, peekEnding, peekOpen } from "./domain/peek.ts"
+import { endPeek, leavePeek, peekEnding, peekOpen, turnPeek } from "./domain/peek.ts"
 import {
   leftPeek,
   peekAfter,
@@ -1373,6 +1373,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   palette: false,
   menu: null,
   peek: null,
+  peekSaw: {},
   menus: 0,
   confirm: null,
   deletingBot: null,
@@ -1957,9 +1958,12 @@ export const App = Html.component({
     const look = (base: AppModel, address: string) => {
       const mark = unseen(base.world.terminals, seenOf(base), address)
       return mark
-        ? $.set({ ...base, marking: { ...base.marking, [mark.terminal]: mark.turn } }).run(
-            MarkSeen.make(mark),
-          )
+        ? $.set({
+            ...base,
+            marking: { ...base.marking, [mark.terminal]: mark.turn },
+            peekSaw:
+              base.peek === null ? base.peekSaw : { ...base.peekSaw, [mark.terminal]: mark.turn },
+          }).run(MarkSeen.make(mark))
         : $.set(base)
     }
 
@@ -1983,7 +1987,12 @@ export const App = Html.component({
 
     /** Puts a peek on screen. One that is kept counts at once as having looked at its agent. */
     const showPeek = (stage: "shown" | "kept", target: string) => {
-      const next: AppModel = { ...model, peek: { target, stage }, menu: null }
+      const next: AppModel = {
+        ...model,
+        peek: { target, stage },
+        peekSaw: model.peek === null ? {} : model.peekSaw,
+        menu: null,
+      }
       const terminal = peekTerminal(next)
       return terminal !== undefined && stage === "kept" ? look(next, terminal.address) : $.set(next)
     }
@@ -2519,7 +2528,7 @@ export const App = Html.component({
           jobTabs:
             place.kind === "job" ? { ...model.jobTabs, [place.name]: place.tab } : model.jobTabs,
           menu: null,
-          peek: leavePeek(model.peek),
+          peek: turnPeek(model.peek),
           palette: false,
           help: false,
           inbox: false,
@@ -2727,7 +2736,11 @@ export const App = Html.component({
         return peekOpen(model.peek) ||
           (model.peek?.target === message.target && model.peek.stage !== "leaving")
           ? model
-          : $.set({ ...model, peek: { target: message.target, stage: "waiting" } })
+          : $.set({
+              ...model,
+              peek: { target: message.target, stage: "waiting" },
+              peekSaw: model.peek === null ? {} : model.peekSaw,
+            })
       case "RestedOnPeek":
         return model.peek?.target === message.target && model.peek.stage === "waiting"
           ? showPeek("shown", message.target)
@@ -2752,10 +2765,12 @@ export const App = Html.component({
       }
       case "LeftForPeeked": {
         const { target } = message
-        // Put away as by its close button: over its own page, which going to moves nothing,
-        // it is not back until the pointer has left. One not yet on screen has nothing to end.
-        const peek =
-          peekOpen(model.peek) || peekEnding(model.peek) ? endPeek(model.peek, "closed") : null
+        // Put away until the pointer has left the button, which it is still on: neither this
+        // peek nor another row's shows under it before that. One not on screen has no way out.
+        const peek: AppModel["peek"] =
+          peekOpen(model.peek) || peekEnding(model.peek)
+            ? endPeek(model.peek, "closed")
+            : { target, stage: "away" }
         const open = (step: ReturnType<typeof $.set>, route: AppRoute) =>
           AppRoute.print(route) === AppRoute.print(model.route) ? step : step.run(go(route))
         if (target.startsWith("bot:"))

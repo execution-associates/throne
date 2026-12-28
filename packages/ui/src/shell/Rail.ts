@@ -32,7 +32,7 @@ import {
 import { dropOf } from "../domain/pinOrder.ts"
 import { ago, elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
-import { type AppModel } from "../model.ts"
+import { type AppModel, orderSeen } from "../model.ts"
 import {
   agentRoute,
   agentsRoute,
@@ -453,7 +453,7 @@ export const AgentGroups = (
             List(
               h,
               { hook: "rows" },
-              ...byPriority(listed, model.seen).flatMap((terminal) =>
+              ...byPriority(listed, orderSeen(model)).flatMap((terminal) =>
                 AgentRow(h, model, terminal, place, inset, true),
               ),
             ),
