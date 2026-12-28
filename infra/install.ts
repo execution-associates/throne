@@ -1,6 +1,6 @@
 // What install.sh runs on the machine it installs throne on, as the user throne
 // runs as, from the checkout it made: what a deploy needs once (a key for ssh to
-// this machine, deploy.env), then the deploy (infra/deploy.ts --release). Every
+// this machine, deploy.env), then the deploy (infra/deploy.ts --release, or --source for a branch). Every
 // step keeps what is there, so running it again updates throne.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
@@ -97,7 +97,10 @@ main(async () => {
   deployEnv()
   loadDeployEnv()
   installIsb()
-  await must([process.execPath, "infra/deploy.ts", "--release"])
+  // A branch has no release to fetch: it is built here.
+  const how = process.env.THRONE_INSTALL_SOURCE === "yes" ? "--source" : "--release"
+  if (how === "--source") console.error("install: building this branch here, a few minutes")
+  await must([process.execPath, "infra/deploy.ts", how])
   const url = `http://127.0.0.1:${process.env.THRONE_ENV_THRONE_PORT || "8290"}`
   if (!(await answers(url)))
     return fail(`install: throne does not answer on ${url}: journalctl -u throne says why`)

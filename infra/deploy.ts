@@ -6,17 +6,18 @@
 //   bun infra/deploy.ts            build, then deploy      (bun run deploy:script)
 //   bun infra/deploy.ts --plan     build, then show what a deploy would change
 //   bun infra/deploy.ts --release  deploy this version as published, with no isb (bun run deploy:release)
+//   bun infra/deploy.ts --source   build this checkout on this machine, with no isb and no checks (install.sh, for a branch)
 //   bun infra/deploy.ts --hotfix   priority install after targeted checks (wrap skill)
 //
 // The checks and tests run first, in the sandbox, unless `bun run verify`
 // already passed on this very tree (its stamp).
-import { fail, main, mustIsb, notInCloud, root, tree, verified } from "./src/checkout.ts"
+import { fail, main, must, mustIsb, notInCloud, root, tree, verified } from "./src/checkout.ts"
 import { loadDeployEnv } from "./src/deploy-env.ts"
 import { deployLock } from "./src/lock.ts"
 import { fetchPublished } from "./src/published.ts"
 import { host } from "./host.ts"
 
-// In the sandbox: the checks unless skipped, the UI, the binary with the UI in
+// In the sandbox, or here for --source: the checks unless skipped, the UI, the binary with the UI in
 // it, and the model gateway's bundle (its sum says whether the gateway changed).
 const build = `
   set -e
@@ -39,14 +40,29 @@ main(async () => {
   notInCloud("deploy:script", "ssh to the machine throne runs on and its secrets")
   const flag = process.argv.slice(2).join(" ")
   const action = (
-    { "": "deploy", "--plan": "plan", "--hotfix": "hotfix", "--release": "release" } as const
+    {
+      "": "deploy",
+      "--plan": "plan",
+      "--hotfix": "hotfix",
+      "--release": "release",
+      "--source": "source",
+    } as const
   )[flag]
-  if (action === undefined) fail("usage: bun infra/deploy.ts [--plan|--hotfix|--release]", 2)
+  if (action === undefined) fail("usage: bun infra/deploy.ts [--plan|--hotfix|--release|--source]", 2)
 
   if (action === "release") {
     loadDeployEnv()
     deployLock()
     await fetchPublished(root)
+    process.env.THRONE_DEPLOY_YES = "1"
+    return host("deploy")
+  }
+
+  // A branch that was never published, on a machine of its own: what its author trusts it with.
+  if (action === "source") {
+    loadDeployEnv()
+    deployLock()
+    await must(["bash", "-c", build, "deploy", "yes"])
     process.env.THRONE_DEPLOY_YES = "1"
     return host("deploy")
   }

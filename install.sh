@@ -19,7 +19,8 @@
 # machine makes it a service after all.
 #
 # THRONE_REF names another tag or branch to install, THRONE_REPO_URL another
-# repository to take it from.
+# repository to take it from. A tag is installed as it was published; a branch is
+# built on the machine, which takes a few minutes and about 3 GB of memory.
 set -eu
 
 REPO="execution-associates/throne"
@@ -177,6 +178,7 @@ service() {
 
   ref="${THRONE_REF:-}"
   [ -n "$ref" ] || { newest && ref="$tag"; }
+  case "$ref" in v[0-9]*) built="" ;; *) built=yes ;; esac
   say "fetching ${ref}"
   as_user git init -q "$source"
   as_user git -C "$source" fetch -q --depth 1 "${THRONE_REPO_URL:-https://github.com/${REPO}}" "$ref"
@@ -187,7 +189,7 @@ service() {
   # bash and not sh: scripts/toolchain.sh, which puts the pinned bun on PATH, is bash.
   # The URL goes in on stdin: it may hold a password, and sudo logs its arguments.
   printf '%s\n' "${THRONE_DATABASE_URL:-}" |
-    as_user env THRONE_INSTALL_ISB="$isb" bash -c \
+    as_user env THRONE_INSTALL_ISB="$isb" THRONE_INSTALL_SOURCE="$built" bash -c \
       'IFS= read -r THRONE_DATABASE_URL && export THRONE_DATABASE_URL && cd "$1" &&
         . scripts/toolchain.sh && exec bun infra/install.ts </dev/null' install "$source"
 }
