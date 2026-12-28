@@ -131,7 +131,7 @@ test("what answers decides: a key refused, an API without a list, and what is no
     ),
   ).toBe("none")
   expect(await ask(() => new Response("<html>", { status: 200 }))).toBe("incompatible")
-  expect(await ask(() => new Response("<html>", { status: 403 }))).toBe("incompatible")
+  expect(await ask(() => new Response("<html>", { status: 403 }))).toBe("key")
   expect(await ask(() => Response.json({ detail: "Not Found" }, { status: 404 }))).toBe(
     "incompatible",
   )
@@ -158,6 +158,11 @@ test("a model is asked once, and why it did not run is said without the key", as
   )
   expect(said).toContain("Over quota for")
   expect(said).not.toContain("abcdef")
+  // Its own words end as they end: one full stop, not two.
+  const unknown = await run(() => error(404, "Unknown model.")).catch(
+    (cause: Error) => cause.message,
+  )
+  expect(unknown).toEndWith("did not run m: Unknown model. Pick or type another model.")
 })
 
 test("the programs' answers are read as a state, past what a shell's own files print", () => {

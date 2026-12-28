@@ -134,8 +134,9 @@ const incompatible = (host: string, what: string) =>
     "incompatible",
     `${host} is not a compatible API at this address: ${what}. The address often ends in /v1.`,
   )
-const refusedKey = (host: string) =>
-  new CheckError("key", `${host} refused the key. Check the key and try again.`)
+/** A 403 may be a firewall's before the API: it refuses an unknown key as it does a wrong address. */
+const refused = (host: string) =>
+  new CheckError("key", `${host} refused us. Check the key first, then the address.`)
 
 interface Reply {
   readonly status: number
@@ -223,9 +224,8 @@ const said = (reply: Reply, key: string): string => {
   return typeof message === "string" ? scrub(message, key) : ""
 }
 
-/** A 403 that is a web page is a firewall's, not the API's word on the key. */
-const keyRefused = (reply: Reply): boolean =>
-  reply.status === 401 || (reply.status === 403 && jsonOf(reply) !== undefined)
+/** Whatever its body: some providers' bot protection answers an unknown key with a web page. */
+const isRefusal = (reply: Reply): boolean => reply.status === 401 || reply.status === 403
 
 export interface Checked {
   /** The models it lists; empty when it has no list. */
@@ -248,7 +248,7 @@ export const checkProvider = async (
     ask(to, address, key, "GET", "/models", undefined, timeoutMs),
     ask(to, address, key, "POST", "/chat/completions", { model: "", messages: [] }, timeoutMs),
   ])
-  if (keyRefused(list) || keyRefused(chat)) throw refusedKey(to.host)
+  if (isRefusal(list) || isRefusal(chat)) throw refused(to.host)
   if ([list, chat].every((one) => one.status >= 300 && one.status < 400))
     throw incompatible(to.host, "it sends every request elsewhere")
   let models: ReadonlyArray<ProviderModel> = []
@@ -293,13 +293,16 @@ export const checkModel = async (
   // Newer models take the limit under its other name only.
   if (reply.status === 400 && /max_completion_tokens/.test(reply.body))
     reply = await send({ max_completion_tokens: 16 })
-  if (keyRefused(reply)) throw refusedKey(to.host)
+  if (isRefusal(reply)) throw refused(to.host)
   if (reply.status === 200) {
     const answer = jsonOf(reply) as { choices?: unknown } | undefined
     if (Array.isArray(answer?.choices)) return
     throw incompatible(to.host, "its answer to a chat is not one")
   }
+  // Into a sentence of its own, which ends with a full stop already.
   const words = said(reply, key)
+    .trim()
+    .replace(/[.\s]+$/, "")
   throw new CheckError(
     "model",
     reply.status === 402 || reply.status === 429

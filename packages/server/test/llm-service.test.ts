@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test"
-import { LlmService, llmHealth, sessionGateway } from "../src/llm-service.ts"
+import { memoryDb } from "@throne/chat-server/pg"
+import { LlmService, llmHealth, sessionGateway, untilTables } from "../src/llm-service.ts"
+import { schemaReady } from "../src/schema.ts"
+import { migrateAll } from "../src/store.ts"
 
 const ours = llmHealth("postgresql://throne@127.0.0.1:5432/throne")
 
@@ -35,4 +38,19 @@ test("a session goes to throne llm while it answers, else to throne's own gatewa
   expect(sessionGateway(own, "http://127.0.0.1:8381")).toBe("http://127.0.0.1:8381/llm")
   expect(sessionGateway(own, undefined)).toBe(own)
   expect(sessionGateway(undefined, "http://127.0.0.1:8381")).toBeUndefined()
+})
+
+test("throne llm waits on a new machine until throne has made its tables", async () => {
+  const db = await memoryDb(async () => {})
+  try {
+    let through = false
+    const waiting = untilTables(() => schemaReady(db), 5).then(() => (through = true))
+    await Bun.sleep(50)
+    expect(through).toBe(false)
+    await migrateAll(db)
+    await waiting
+    expect(await schemaReady(db)).toBe(true)
+  } finally {
+    await db.close()
+  }
 })

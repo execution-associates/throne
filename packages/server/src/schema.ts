@@ -633,4 +633,14 @@ export const steps: readonly string[] = [
 ]
 
 /** Brings throne's tables up to date. Safe on every start. */
+/** Whether a throne has made its tables here, up to the newest this code knows. */
+export const schemaReady = async (db: Db): Promise<boolean> => {
+  const made = await db.get<{ there: string | null }>(
+    "SELECT to_regclass('schema_migrations')::text AS there",
+  )
+  if (!made?.there) return false
+  const row = await db.get<{ v: number | null }>("SELECT MAX(version) AS v FROM schema_migrations")
+  return Number(row?.v ?? 0) >= steps.length
+}
+
 export const migrateThrone = (db: Db): Promise<void> => migrate(db, "schema_migrations", steps)
