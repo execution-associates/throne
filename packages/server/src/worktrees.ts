@@ -3,6 +3,7 @@
 // folder that holds a link to each.
 import { lstat, readlink, rm, symlink } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
+import { CheckoutError } from "./checkouts.ts"
 
 /** The worktrees made for it, as JSON, so they go and come back with the agent. */
 export const worktreesLabel = "throne.worktrees"
@@ -59,10 +60,14 @@ export const worktreesOf = (labels: Readonly<Record<string, string>>): ReadonlyA
   }
 }
 
-/** Links a worktree into the scratch folder; a link already there to it stays. */
+/** Links a worktree into the scratch folder; a link already there to it stays, and anything else there is an error. */
 export const linkWorktree = async ({ link, path }: Worktree): Promise<void> => {
   if (link === null) return
   if ((await readlink(link).catch(() => undefined)) === path) return
+  if (await lstat(link).catch(() => undefined))
+    throw new CheckoutError(
+      `${link} is something else now: move it away, and its worktree is linked there`,
+    )
   await symlink(path, link)
 }
 

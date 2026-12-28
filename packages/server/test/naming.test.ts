@@ -24,12 +24,14 @@ import { memoryStore } from "../src/store.ts"
 // ---- a fake OpenAI-compatible endpoint ------------------------------------------------
 
 process.env.NAMING_TEST_KEY = "sk-naming-test-key"
-const asked: Array<{ model: string; text: string }> = []
+const asked: Array<{ model: string; text: string; effort?: string }> = []
 let reply: () => Response = () =>
   Response.json({
     choices: [{ message: { role: "assistant", content: "Title: Fix the login redirect." } }],
     usage: { prompt_tokens: 10, completion_tokens: 5 },
   })
+/** An endpoint that does not know `reasoning_effort`. */
+let refusesEffort = false
 const provider = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -41,13 +43,17 @@ const provider = Bun.serve({
     }
     const body = (await request.json()) as {
       model: string
+      reasoning_effort?: string
       messages: Array<{ content: string | Array<{ text?: string }> }>
     }
     const content = body.messages.at(-1)?.content
     asked.push({
       model: body.model,
       text: typeof content === "string" ? content : (content ?? []).map((one) => one.text).join(""),
+      ...(body.reasoning_effort === undefined ? {} : { effort: body.reasoning_effort }),
     })
+    if (body.reasoning_effort !== undefined && refusesEffort)
+      return Response.json({ error: { message: "unknown field" } }, { status: 400 })
     return reply()
   },
 })
@@ -451,4 +457,22 @@ test("a long session keeps its start and its end", () => {
   expect(text).toContain("message 199 ")
   expect(text).toContain("\n…\n")
   expect(text.length).toBeLessThan(4100)
+})
+
+test("a short question is asked without thinking, and again plainly where that word is refused", async () => {
+  const db = await fresh()
+  const one = new Namer({ store: db, askClaude: null })
+  // The CLIs are never asked: with no endpoint there is no answer.
+  expect(await one.ask("Which?")).toBeNull()
+  await one.save({ ...defaultNaming, llm: fake() })
+  asked.length = 0
+  expect(await one.ask("Which?")).toContain("Fix the login")
+  expect(asked.map(({ effort }) => effort)).toEqual(["none"])
+  refusesEffort = true
+  try {
+    expect(await one.ask("Which?")).toContain("Fix the login")
+  } finally {
+    refusesEffort = false
+  }
+  expect(asked.map(({ effort }) => effort)).toEqual(["none", "none", undefined])
 })
