@@ -30,6 +30,7 @@ import {
 } from "@throne/link"
 import { IdentityFile, keysOf, newIdentity, siteOf } from "../../src/managed/identity.ts"
 import { pairWith, type PinnedMachine, TestApp } from "./app.ts"
+import { markFor } from "../../src/managed/mark.ts"
 import { clean, cleanups, machineAt, relayFor, until } from "./machine.ts"
 import { TestRelay } from "./relay.ts"
 
@@ -648,3 +649,22 @@ test("an app let in after the site was down opens at once, not when the machine 
   await until(() => machine.link.status().connected, 10_000)
   expect(Date.now() - from).toBeLessThan(2500)
 }, 25_000)
+
+test("a site knows a machine that left it and joined anew by its mark, and learns nothing else by it", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  await machine.joined()
+  // throne leave
+  machine.file.change(() => undefined)
+  await until(() => !machine.link.status().connected)
+  await machine.joined()
+  const [before, after] = [relay.tokens[0]!, relay.tokens.at(-1)!]
+  expect(after.split(".")[0]).not.toBe(before.split(".")[0])
+  expect(relay.marks).toEqual(relay.marks.map(() => relay.marks[0]!))
+  expect(relay.marks[0]).toMatch(/^[\w-]{43}$/)
+
+  // another site gets another, and a machine whose system has no number shows none
+  expect(markFor("https://a.example", "one")).not.toBe(markFor("https://b.example", "one"))
+  expect(markFor("https://a.example", "one")).not.toBe(markFor("https://a.example", "two"))
+  expect(markFor("https://a.example", "")).toBeUndefined()
+})

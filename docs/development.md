@@ -1718,6 +1718,12 @@ on` leaves only that one.
   over `@noble`'s primitives. The primitives are audited; neither Noise
   implementation is. Both are held to the same whole handshakes, byte for byte
   (`packages/link/test/production.json`).
+- **The mark** (`managed/mark.ts`). As it connects, a machine shows the site a
+  hash of the site's address and of the system's own number for this machine
+  (`/etc/machine-id`, or the Mac's hardware UUID). It is the same after `throne
+  leave` and a new `throne join`, so a site can tell that it knows the machine
+  already. The number itself is not sent, and two sites cannot compare theirs.
+  Nothing is let in by it.
 - **Pairing** (`throne join <site>`, `managed/pairing.ts`) is decided at the
   machine's own shell. The code it shows is 128 bits of a hash of the machine's
   key and 32 random bytes. It is the handshake's pre-shared key
