@@ -171,13 +171,14 @@ export async function run(s: System) {
 
 /**
  * A sidebar row's peek: shown after a moment on its button and gone as the pointer leaves both;
- * kept by a click, answered in, and its title goes to the agent's page.
+ * kept by a click in it, or the keyboard on its button, and answered in. Its title and a click on
+ * its button go to the agent's page, and a finished turn it has shown for a while is seen.
  */
 async function peek(s: System, address: string) {
   const { page } = s
   await page.goto(`${s.base}/now`)
   const at = page.url()
-  const button = 'button[aria-label="Peek at Reef survey"]'
+  const button = '[aria-label="Peek at Reef survey"]'
   let row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
   const rest = async () => {
     await row!.hover()
@@ -213,11 +214,14 @@ async function peek(s: System, address: string) {
   await page.keyboard.press("Escape")
   await gone()
 
-  await rest()
+  // The keyboard, which can't rest on the button, opens it kept.
+  const press = async () => {
+    await page.focus(button)
+    await page.keyboard.press("Enter")
+    await page.waitForSelector('.peek[aria-modal="true"]')
+  }
+  await press()
   await remembered()
-  await page.click(button)
-  await page.waitForSelector('.peek[aria-modal="true"]')
-  await page.mouse.move(700, 400)
   await page.waitForFunction(() => document.activeElement?.matches(".peek textarea") === true)
   await page.keyboard.type("Sound the reef")
   await page.click(".peek .compose-send:not([disabled])")
@@ -229,8 +233,7 @@ async function peek(s: System, address: string) {
   await gone()
 
   // A kept one switches between its Chat and its Terminal, in place.
-  await row!.hover()
-  await page.click(button)
+  await press()
   await page.waitForSelector(".peek textarea.compose-field")
   await page.click('.peek .mode-toggle [aria-label="Terminal"]')
   await page.waitForSelector(".peek .xterm-screen")
@@ -255,7 +258,7 @@ async function peek(s: System, address: string) {
   }))
   assert.equal(drawn.font, "14px")
   assert.ok(Math.abs(drawn.scale - 1) < 0.01, "not shrunk")
-  await page.click(button)
+  await page.click(".peek .xterm-screen")
   await page.waitForFunction(() => document.activeElement?.matches(".peek textarea") === true)
   // Escape is the terminal's there; a press outside closes it.
   await page.mouse.click(20, 450)
@@ -281,14 +284,13 @@ async function peek(s: System, address: string) {
   )
   row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
   const own = await size()
-  await row!.hover()
-  await page.click(button)
+  await rest()
   await s.until(async () => (await size()) !== own, "its terminal at the peek's size")
   await page.click(".peek-title")
   await gone()
   await s.until(async () => (await size()) === own, "its page's terminal at its own size again")
   await page.hover('[aria-label="Pinned"] a[title="Reef samples"]')
-  await page.hover('button[aria-label="Peek at Reef samples"]')
+  await page.hover('[aria-label="Peek at Reef samples"]')
   await page.waitForFunction(
     () => document.querySelector(".peek-title")?.textContent === "Reef samples",
   )
@@ -297,13 +299,38 @@ async function peek(s: System, address: string) {
   await page.goto(at)
   row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
 
-  // A click needs no wait.
-  await row!.hover()
+  // A finished turn is seen once its peek has shown it for a few seconds, and not at a glance.
+  const mark = () =>
+    page.$eval('[aria-label="Pinned"] li.row:has(a[title="Reef survey"]) .mark', (node) =>
+      node.getAttribute("data-kind"),
+    )
+  await s.tool("send_agent", { agent: address, message: "FINISH: sounding" })
+  await s.until(async () => (await mark()) === "done", "its row's check")
+  await rest()
+  await page.waitForSelector(".peek")
+  assert.equal(await mark(), "done", "a glance is not a look")
+  await s.until(async () => (await mark()) === "quiet", "its check gone, the peek still open")
+  assert.ok(await page.$(".peek:not([aria-modal])"), "seen without a click")
+
+  // A click on its button is one on its row: the peek goes and the agent's page opens.
+  const there = () =>
+    page.waitForFunction((path) => location.pathname === path, {}, `/agent/${address}`)
   await page.click(button)
-  await page.waitForSelector('.peek[aria-modal="true"]')
-  await page.click(".peek-title")
-  await page.waitForFunction((path) => location.pathname === path, {}, `/agent/${address}`)
+  await there()
   await gone()
+  // Over that page too, and with no wait for the peek.
+  await page.mouse.move(100, 700)
+  await rest()
+  await page.waitForSelector(".peek")
+  await page.click(button)
+  await gone()
+  assert.equal(page.url(), `${s.base}/agent/${address}`)
+  await page.goto(at)
+  await (await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]'))!.hover()
+  await page.click(button)
+  await there()
+  await Bun.sleep(600)
+  assert.equal(await page.$(".peek"), null)
 }
 
 /**

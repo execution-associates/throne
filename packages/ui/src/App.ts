@@ -370,7 +370,14 @@ import { sectionLabel, settingsRows, settingsSections } from "./settings/rows.ts
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { endPeek, leavePeek, peekEnding, peekOpen } from "./domain/peek.ts"
-import { leftPeek, peekAfter, peekLanding, PeekView, type PeekViewOptions } from "./shell/Peek.ts"
+import {
+  leftPeek,
+  peekAfter,
+  peekLanding,
+  peekSeenAfter,
+  PeekView,
+  type PeekViewOptions,
+} from "./shell/Peek.ts"
 import { ExitedView } from "./agent/Exited.ts"
 import { ParkedView, parkedAddress, parkedByAgentId, parkedTerminal } from "./agent/Parked.ts"
 import { AgentsList, BotsList } from "./shell/Lists.ts"
@@ -637,6 +644,23 @@ const peekChat = (model: AppModel): Terminal | undefined => {
   return terminal !== undefined && showsChat(model, terminal) ? terminal : undefined
 }
 
+/** The agent whose page has this terminal as a tab: a split's, unless a bot started it. */
+const splitHost = (model: AppModel, terminal: Terminal): Terminal | undefined => {
+  const parent = isTerminal(terminal) ? parentOf(terminal) : undefined
+  const host =
+    parent === undefined
+      ? undefined
+      : model.world.terminals.find((one) => one.live && one.address === parent)
+  return host !== undefined && botOf(host) === null ? host : undefined
+}
+
+/** The peeked agent, while its row has the mark of a finished turn (a bot's row never does). */
+const peekUnread = (model: AppModel): Terminal | undefined => {
+  const terminal =
+    peekOpen(model.peek) && model.peek.target.startsWith("agent:") ? peekTerminal(model) : undefined
+  return terminal !== undefined && markOf(terminal, seenOf(model)) === "done" ? terminal : undefined
+}
+
 /** What a peek draws: the chat or the terminal its page would show, and the way to that page. */
 const peekShown = (h: Html.H<AppMessage>, model: AppModel): PeekViewOptions | undefined => {
   if (!peekOpen(model.peek) && !peekEnding(model.peek)) return undefined
@@ -664,12 +688,7 @@ const peekShown = (h: Html.H<AppMessage>, model: AppModel): PeekViewOptions | un
     }
   }
   if (terminal === undefined) return undefined
-  const parent = isTerminal(terminal) ? parentOf(terminal) : undefined
-  const host =
-    parent === undefined
-      ? undefined
-      : model.world.terminals.find((one) => one.live && one.address === parent)
-  const page = host !== undefined && botOf(host) === null ? host : undefined
+  const page = splitHost(model, terminal)
   return {
     title: titleOf(terminal),
     href: AppRoute.print(agentRoute(idOf(page ?? terminal))),
@@ -1944,6 +1963,14 @@ export const App = Html.component({
         : $.set(base)
     }
 
+    /** Shows a split as its tab on its agent's page, with the keys in it. */
+    const openChild = (base: AppModel, host: Terminal, address: string) => {
+      const page = pageOf(host)
+      const { next, kept } = showTab(base, page, terminalTab(address))
+      const run = $.set(next).run(savePane(page, kept))
+      return base.narrow ? run : run.run(FocusLanding.make({ key: page, pane: address }))
+    }
+
     /** Reads what is new in a terminal's session, unless throne has said it has none. */
     const readChat = (step: ReturnType<typeof $.set>, terminal: Terminal) => {
       const transcript = world.transcripts[terminal.address]
@@ -1954,7 +1981,7 @@ export const App = Html.component({
           )
     }
 
-    /** Puts a peek on screen. Only one that is kept counts as having looked at its agent. */
+    /** Puts a peek on screen. One that is kept counts at once as having looked at its agent. */
     const showPeek = (stage: "shown" | "kept", target: string) => {
       const next: AppModel = { ...model, peek: { target, stage }, menu: null }
       const terminal = peekTerminal(next)
@@ -2722,6 +2749,27 @@ export const App = Html.component({
       case "KeptPeek": {
         const kept = showPeek("kept", message.target)
         return kept.run(FocusLanding.make({ key: peekLanding(message.target), pane: null }))
+      }
+      case "LeftForPeeked": {
+        const { target } = message
+        // Put away as by its close button: over its own page, which going to moves nothing,
+        // it is not back until the pointer has left. One not yet on screen has nothing to end.
+        const peek =
+          peekOpen(model.peek) || peekEnding(model.peek) ? endPeek(model.peek, "closed") : null
+        const open = (step: ReturnType<typeof $.set>, route: AppRoute) =>
+          AppRoute.print(route) === AppRoute.print(model.route) ? step : step.run(go(route))
+        if (target.startsWith("bot:"))
+          return open($.set({ ...model, peek }), botRoute(target.slice("bot:".length)))
+        const terminal = agentById(world, target.slice("agent:".length))
+        if (terminal === undefined) return $.set({ ...model, peek })
+        const host = splitHost(model, terminal)
+        return host === undefined
+          ? open($.set({ ...model, peek }), agentRoute(idOf(terminal)))
+          : open(openChild({ ...model, peek }, host, terminal.address), agentRoute(idOf(host)))
+      }
+      case "SawPeeked": {
+        const terminal = model.peek?.target === message.target ? peekUnread(model) : undefined
+        return terminal === undefined ? model : look(model, terminal.address)
       }
       case "ClosedPeek":
         return model.peek === null
@@ -5049,16 +5097,7 @@ export const App = Html.component({
           !childrenOf(world, host.address).some((kid) => kid.address === message.address)
         )
           return model
-        const page = pageOf(host)
-        const { next, kept } = showTab(
-          { ...model, peek: leavePeek(model.peek) },
-          page,
-          terminalTab(message.address),
-        )
-        const run = $.set(next).run(savePane(page, kept))
-        return model.narrow
-          ? run
-          : run.run(FocusLanding.make({ key: message.id, pane: message.address }))
+        return openChild({ ...model, peek: leavePeek(model.peek) }, host, message.address)
       }
       case "UpdatedDraft": {
         const next = { ...model, drafts: { ...model.drafts, [message.key]: message.value } }
@@ -6136,6 +6175,20 @@ export const App = Html.component({
         model.peek.target,
         (target) => leftPeek(target, model.peek?.stage === "shown"),
       ),
+    // A finished turn it has shown for a few seconds is seen; one that ends meanwhile has its own.
+    (() => {
+      const terminal = model.visible ? peekUnread(model) : undefined
+      const target = model.peek?.target
+      return terminal !== undefined && target !== undefined
+        ? Subscription.make("peek-seen", `${target}@${terminal.turn}`, () =>
+            Stream.tick(peekSeenAfter).pipe(
+              Stream.drop(1),
+              Stream.take(1),
+              Stream.map(() => AppMessage.SawPeeked({ target })),
+            ),
+          )
+        : false
+    })(),
     // Its chat is read as a page's is: the session, the reply as it streams, and its words.
     ...(() => {
       const terminal = peekChat(model)

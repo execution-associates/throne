@@ -104,9 +104,11 @@ const rowActions = (
   o: {
     readonly title: string
     readonly target: string
+    readonly href: string
     readonly inset: Inset
   },
-) => (o.inset === "page" ? [More(h, o.title, o.target)] : [PeekButton(h, o.title, o.target)])
+) =>
+  o.inset === "page" ? [More(h, o.title, o.target)] : [PeekButton(h, o.title, o.target, o.href)]
 
 /** The menu a right click on a row opens. */
 const contextOf = (target: string) => (x: number, y: number) =>
@@ -179,6 +181,7 @@ export const AgentRow = (
     actions: rowActions(h, {
       title,
       target,
+      href: href(agentRoute(id)),
       inset,
     }),
     gutter:
@@ -272,6 +275,7 @@ const NestedRow = (
     actions: rowActions(h, {
       title: childTitle,
       target: childTarget,
+      href: href(agentRoute(agentChild ? idOf(child) : host)),
       inset,
     }),
     gutter: true,
@@ -617,6 +621,7 @@ const BotRow = (
     actions: rowActions(h, {
       title: bot.name,
       target,
+      href: href(botRoute(bot.name)),
       inset,
     }),
     gutter: pin ? { fold: pin.grip } : true,

@@ -58,8 +58,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   LeftPeek: { target: Schema.String, onto: Schema.NullOr(Schema.String) },
   /** Something in it was clicked or took the focus: it is kept. */
   UsedPeek: { target: Schema.String },
-  /** The button was clicked: the peek stays until it is closed. */
+  /** The button was tapped, or pressed from the keyboard: the peek stays until it is closed. */
   KeptPeek: { target: Schema.String },
+  /** The button was clicked with a mouse: its page opens, as from the rest of its row. */
+  LeftForPeeked: { target: Schema.String },
+  /** A finished turn was on screen in the peek long enough to have been read. */
+  SawPeeked: { target: Schema.String },
   ClosedPeek: {},
   /** It has gone from the screen. */
   GonePeek: {},
