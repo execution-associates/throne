@@ -25,6 +25,13 @@ export function botCaller(bot: string, token: string): Caller {
   return { ...owner, principal: `bot:${bot}`, credential }
 }
 
+/** The owner over the link (managed/): themself, and not at this machine. */
+export const linkCaller: Caller = { ...owner, access: true, link: true }
+/** Whether what runs now was asked for over the link. */
+export const overLink = (): boolean => gatewayContext.getStore()?.link === true
+/** The assistant that what runs now was asked for by, or undefined. */
+export const overAssistant = (): string | undefined => gatewayContext.getStore()?.assistant
+
 export function gatewayCaller(
   request: Request,
   role: "local" | "access" | "bots",

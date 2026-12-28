@@ -320,7 +320,7 @@ const live = (motion: boolean) =>
               "--disable-background-networking",
               // Drawing what moves takes most of a CPU here, and a page's waits look once a frame.
               ...(motion ? [] : ["--force-prefers-reduced-motion"]),
-              "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+              "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost",
             ],
           }),
         ),
@@ -329,6 +329,12 @@ const live = (motion: boolean) =>
       const page = yield* Effect.promise(() => browser.newPage())
       page.setDefaultTimeout(15000)
       yield* Effect.promise(async () => {
+        // Its machine is new: the app would open on setting it up, which is the setup journey's.
+        await fetch(`${base}/api/setup/at`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ at: "done" }),
+        })
         await page.goto(`${base}/now`, { waitUntil: "domcontentloaded" })
         await page.waitForSelector("#app button")
       })

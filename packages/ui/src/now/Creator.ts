@@ -62,6 +62,7 @@ import {
   ScrollsWithField,
   Words,
 } from "../ui/Mentions.ts"
+import { linked } from "../linked/marker.ts"
 
 // Machine overrides belong to one launch. Only Settings changes the saved machine.
 // An agent's prompt says where it works: a repository named in it with "@" makes a
@@ -1099,9 +1100,12 @@ const change = (model: CreatorModel, ...fields: ReadonlyArray<string>) => [
   ...fields.filter((field) => !model.changed.includes(field)),
 ]
 
-/** Whether its flags are the default harness's to keep: not before throne has said which that is. */
+/**
+ * Whether its flags are the default harness's to keep: not before throne has said which that is,
+ * and never in the linked app, which is not shown the ones there are.
+ */
 const keepsArgs = (model: CreatorModel): boolean =>
-  model.defaultsState === "loaded" && model.harness === model.defaultHarness
+  !linked() && model.defaultsState === "loaded" && model.harness === model.defaultHarness
 
 /**
  * What this opening changed, as a change to throne's defaults: only those
@@ -2875,7 +2879,12 @@ export const Creator = Html.component({
                 .class(fieldClass("mono font-mono"))
                 .attr("spellcheck", "false")
                 .attr("autocomplete", "off")
-                .attr("placeholder", "appended to the launch command")
+                .attr(
+                  "placeholder",
+                  linked()
+                    ? "for this agent alone: the usual ones are kept at the machine"
+                    : "appended to the launch command",
+                )
                 .value(model.extraArgs)
                 .on("input", ({ value }) => CreatorMessage.UpdatedExtraArgs({ value })),
             ),

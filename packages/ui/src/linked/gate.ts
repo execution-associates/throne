@@ -1,0 +1,788 @@
+// The linked page's own screens, in the app and in a browser, for machines behind a site: signing in to it, letting a machine in, and
+// what stands over a machine's page while it cannot be reached. Plain elements: they are there
+// before the UI is, and when nothing of the machine's can be asked for. They wear throne's default
+// look, as the site's own pages do, so that nothing changes on the way from there into throne.
+import type { AssistantLevel, InviteTold, PasskeyProof, SessionProve } from "@throne/link/talk"
+import { inFours } from "@throne/link"
+import type { Asking, Chosen, Host, Machine, Seen, Told } from "./host.ts"
+import type { Link, LinkState } from "./wire.ts"
+import { FIELD_GRAIN } from "../domain/character.ts"
+import { defaultThemes, dress } from "../domain/dress.ts"
+import { attachField } from "../spindrift/paint.ts"
+import { buttonClass } from "../ui/Button.ts"
+import { fieldClass } from "../ui/Field.ts"
+
+const gate = () => document.getElementById("gate")!
+
+const element = <K extends keyof HTMLElementTagNameMap>(
+  name: K,
+  given: Partial<Omit<HTMLElementTagNameMap[K], "children" | "dataset">> & {
+    data?: Record<string, string>
+  } = {},
+  ...children: Array<Node | string>
+): HTMLElementTagNameMap[K] => {
+  const { data, ...rest } = given
+  const node = Object.assign(document.createElement(name), rest)
+  Object.assign(node.dataset, data)
+  node.append(...children)
+  return node
+}
+
+const button = (label: string, press: () => void, act = false) =>
+  element("button", {
+    type: "button",
+    textContent: label,
+    className: buttonClass(act ? "primary" : "secondary"),
+    onclick: press,
+  })
+
+/** The system's scheme, worn at once and whenever it changes. */
+const light = matchMedia("(prefers-color-scheme: light)")
+const wear = () => {
+  const at = gate()
+  const theme = defaultThemes[light.matches ? "light" : "dark"]
+  Object.assign(at.dataset, { theme: theme.id, scheme: theme.scheme, backdrop: "whole", field: "" })
+  for (const [name, value] of Object.entries(dress(theme))) at.style.setProperty(name, value)
+}
+
+/** The field under a page, one for as long as pages follow each other. */
+let ground: { node: HTMLElement; remove: () => void } | undefined
+const underPage = () => {
+  if (ground) return ground.node
+  const canvas = element("canvas", { className: "field-canvas" })
+  const node = element(
+    "div",
+    { className: "field-ground", ariaHidden: "true" },
+    canvas,
+    element("div", { className: "gate-scrim" }),
+  )
+  wear()
+  light.addEventListener("change", wear)
+  gate().prepend(node)
+  const field = attachField(canvas, {
+    fps: 12,
+    grain: FIELD_GRAIN[defaultThemes.dark.texture],
+    pointer: false,
+    settled: true,
+  })
+  ground = {
+    node,
+    remove: () => {
+      light.removeEventListener("change", wear)
+      field.remove()
+      node.remove()
+    },
+  }
+  return node
+}
+
+/** What a page asks or lists is on a panel, under its title and first words; a row of buttons alone is not. */
+const page = (children: ReadonlyArray<Node | string>) => {
+  const [title, first, ...rest] = children
+  const led = first instanceof HTMLParagraphElement && first.className === ""
+  const head = led ? [title!, first] : [title!]
+  const body = led ? rest : children.slice(1)
+  const asks = body.some(
+    (one) => one instanceof Element && one.matches("form, code, ol, ul, .check"),
+  )
+  return element(
+    "main",
+    {},
+    element("div", { className: "gate-head" }, ...head),
+    ...(asks ? [element("section", { data: { panel: "" } }, ...body)] : body),
+  )
+}
+
+const show = (as: "page" | "bar" | "none", ...children: Array<Node | string>) => {
+  const at = gate()
+  at.dataset.as = as
+  at.classList.toggle("app", as !== "none")
+  if (as === "page")
+    at.replaceChildren(
+      underPage(),
+      element(
+        "header",
+        { className: "bar" },
+        element("span", {
+          className: "font-display text-18 font-bold uppercase tracking-label text-strong",
+          textContent: "Throne",
+        }),
+      ),
+      page(children),
+    )
+  else {
+    ground?.remove()
+    ground = undefined
+    wear()
+    at.replaceChildren(...children)
+  }
+  // A page over the machine's own keeps the keyboard out of what is under it.
+  document.getElementById("app")!.inert = as === "page"
+  if (as === "page")
+    at.querySelector<HTMLElement>("input, button.control-primary")?.focus({ preventScroll: true })
+}
+
+const title = (text: string) => element("h1", { textContent: text })
+const words = (text: string) => element("p", { textContent: text })
+const problem = () => element("p", { className: "bad", role: "alert" })
+
+const reasons: Record<string, string> = {
+  "wrong-code":
+    "No machine is waiting with that code. Check it against the machine's terminal. A code works once, for 10 minutes: throne join gives a new one.",
+  unreachable: "The site can't be reached. Check this computer's connection and try again.",
+  "no-window":
+    "Your browser held back the window that asks for your passkey. Allow it, and try again.",
+  bad: "Those times can't be used here.",
+  "browsers-only": "Longer times are set at the machine: throne devices times.",
+  offline: "That machine is offline. Start it, and try again.",
+  revoked: "That machine no longer lets this browser in. Run throne join there first.",
+  "no-passkey":
+    "That passkey isn't one of your account's. Try again with the one you sign in with.",
+  passkey: "The machine did not take the passkey, so nothing was connected. Run throne join again.",
+  "apps-only":
+    "That machine takes the throne app only. At its terminal, throne devices apps-only off changes it.",
+  "not-a-machine": "What answered is no machine of throne's. Nothing was connected.",
+  "old-browser":
+    "This browser can't keep a key that stays unreadable, which opening a machine needs. A current Chrome, Edge, Safari or Firefox can.",
+  "signed-out": "You are signed out of the site. Sign in again to go on.",
+  "other-account": "That machine is in somebody else's account at the site.",
+  differ:
+    "The words differ, so nothing was connected. Run throne join again. If they differ again, stop and try from another network.",
+}
+const said = (error: unknown) => {
+  if (error instanceof DOMException && error.name === "NotAllowedError")
+    return "The passkey window was closed or ran out of time. Try again when you are ready."
+  const text = error instanceof Error ? error.message : String(error)
+  return reasons[text] ?? text
+}
+
+export const since = (at: number, now = Date.now()): string => {
+  const then = new Date(at)
+  const time = then.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+  return new Date(now).toDateString() === then.toDateString()
+    ? time
+    : `${then.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`
+}
+export const offline = (one: Seen | undefined, name: string): string =>
+  one === undefined
+    ? `${name} was taken off your account at the site, so it can't be reached. throne join there brings it back.`
+    : one.online
+      ? `${name} is connected to the site.`
+      : one.since === null
+        ? `${name} has not been online yet.`
+        : `${name} has been offline since ${since(one.since)}.`
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Resolves with the machine the person opens. */
+export const choose = (
+  app: Host,
+  /** The one this tab had open, which is opened again. */
+  again: string | null = null,
+): Promise<Chosen> =>
+  new Promise((open) => {
+    let screen = 0
+
+    const signIn = (told: Told) => {
+      if (app.signIn.at === "here") return void signInHere(app.signIn)
+      const { start, done } = app.signIn
+      screen++
+      const at = screen
+      const wrong = problem()
+      const address = element("input", {
+        id: "site",
+        className: fieldClass(),
+        type: "text",
+        inputMode: "url",
+        autocapitalize: "off",
+        spellcheck: false,
+        value: told.site ?? "",
+        placeholder: "https://",
+        required: true,
+      })
+      const go = element("button", {
+        type: "submit",
+        className: buttonClass("primary"),
+        textContent: "Sign in",
+      })
+      const form = element(
+        "form",
+        {},
+        element("label", { htmlFor: "site", textContent: "The site's address" }),
+        address,
+        go,
+      )
+      form.addEventListener("submit", (event) => {
+        event.preventDefault()
+        wrong.textContent = ""
+        void start(address.value).then(
+          (code) => waitForSite(code, at, done),
+          (error: unknown) => (wrong.textContent = said(error)),
+        )
+      })
+      show(
+        "page",
+        title("Sign in to your site"),
+        words(
+          "The site passes messages between this app and your machine. It can't read them, and it can't open the machine.",
+        ),
+        form,
+        wrong,
+      )
+    }
+
+    /** A browser at the site: whoever is signed in there says that this one may reach machines. */
+    const signInHere = async ({ who, start }: Extract<Host["signIn"], { at: "here" }>) => {
+      const at = ++screen
+      const wrong = problem()
+      const email = await who().catch((error: unknown) => {
+        wrong.textContent = said(error)
+        return null
+      })
+      if (screen !== at) return
+      const go = button(
+        email === null ? "Sign in" : "Use throne in this browser",
+        () => {
+          go.disabled = true
+          wrong.textContent = ""
+          void start().then(home, (error: unknown) => {
+            go.disabled = false
+            wrong.textContent = said(error)
+          })
+        },
+        true,
+      )
+      show(
+        "page",
+        title("Your machines, in this browser"),
+        words(
+          email === null
+            ? "Sign in to this site first. Then connect a machine, once, with a code that it shows."
+            : `Signed in as ${email}. The site passes messages between this browser and your machine and can't read them. Each machine decides for itself who it lets in.`,
+        ),
+        wrong,
+        element("div", { className: "row" }, go),
+      )
+    }
+
+    const waitForSite = async (code: string, from: number, done: () => Promise<boolean>) => {
+      if (screen !== from) return
+      const at = ++screen
+      const wrong = problem()
+      show(
+        "page",
+        title("Approve this app in your browser"),
+        words("Your browser opened the site. Approve only if it shows this:"),
+        element("code", { textContent: code, data: { testid: "site-code" } }),
+        wrong,
+        element(
+          "div",
+          { className: "row" },
+          button("Back", () => void home()),
+        ),
+      )
+      while (screen === at) {
+        await pause(1500)
+        try {
+          if (await done()) return void (screen === at && home())
+          wrong.textContent = ""
+        } catch (error) {
+          wrong.textContent = said(error)
+        }
+      }
+    }
+
+    const connect = (told: Told) => {
+      screen++
+      const wrong = problem()
+      const code = element("input", {
+        id: "code",
+        className: fieldClass("code"),
+        type: "text",
+        autocapitalize: "characters",
+        autocomplete: "off",
+        spellcheck: false,
+        placeholder: "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX",
+        required: true,
+      })
+      const go = element("button", {
+        type: "submit",
+        className: buttonClass("primary"),
+        textContent: "Connect",
+      })
+      const form = element(
+        "form",
+        {},
+        element("label", { htmlFor: "code", textContent: "The code it shows" }),
+        code,
+        go,
+      )
+      form.addEventListener("submit", (event) => {
+        event.preventDefault()
+        wrong.textContent = ""
+        go.disabled = true
+        void app.pair(code.value).then(compare, (error: unknown) => {
+          go.disabled = false
+          wrong.textContent = said(error)
+        })
+      })
+      show(
+        "page",
+        title("Connect a machine"),
+        words("On the machine, where throne is installed, run this in a terminal:"),
+        element("code", { textContent: `throne join ${told.site}` }),
+        form,
+        wrong,
+        element(
+          "div",
+          { className: "row" },
+          button("Back", () => void home()),
+        ),
+      )
+    }
+
+    const compare = (met: { name: string; words: ReadonlyArray<string> }) => {
+      const at = ++screen
+      const wait = element("p", { role: "status" })
+      const row = element(
+        "div",
+        { className: "row" },
+        button(
+          "They match",
+          () => {
+            void app.answer(true)
+            row.replaceChildren()
+            wait.textContent = "Now answer in the machine's terminal…"
+          },
+          true,
+        ),
+        button("They don't match", () => void app.answer(false)),
+      )
+      show(
+        "page",
+        title(`Does ${met.name} show the same six words?`),
+        element(
+          "ol",
+          { className: "words", data: { testid: "words" } },
+          ...met.words.map((word) => element("li", { textContent: word })),
+        ),
+        words(
+          `If they match, only this ${app.name} and that machine can read what passes between them.`,
+        ),
+        row,
+        wait,
+      )
+      const tap = (go: () => Promise<void>) => {
+        if (screen !== at) return
+        const wrong = problem()
+        const press = button(
+          "Show your passkey",
+          () => {
+            press.disabled = true
+            wrong.textContent = ""
+            void go().then(
+              () => (wait.textContent = "The machine is checking it…"),
+              (error: unknown) => {
+                press.disabled = false
+                wrong.textContent = said(error)
+              },
+            )
+          },
+          true,
+        )
+        show(
+          "page",
+          title(`${met.name} asks for your passkey`),
+          words(
+            "It keeps the passkey's public half, and asks for it each time this browser opens it. So nobody opens your machine with a copy of this browser.",
+          ),
+          wrong,
+          element("div", { className: "row" }, press),
+          wait,
+        )
+      }
+      void app.paired(tap).then(
+        (machine) => screen === at && open(machine),
+        (error: unknown) => {
+          if (screen !== at) return
+          screen++
+          show(
+            "page",
+            title("Nothing was connected"),
+            element("p", { className: "bad", role: "alert", textContent: said(error) }),
+            element(
+              "div",
+              { className: "row" },
+              button("Start over", () => void home(), true),
+            ),
+          )
+        },
+      )
+    }
+
+    const updates = (told: Told, hold: (hold: boolean) => Promise<unknown>) => {
+      const box = element("input", { type: "checkbox", checked: told.holds_updates === true })
+      box.addEventListener("change", () => {
+        void hold(box.checked).catch(() => (box.checked = !box.checked))
+      })
+      return element("label", { className: "check" }, box, "Hold the app's updates until I say")
+    }
+
+    const home = async () => {
+      const at = ++screen
+      const told = await app.state()
+      if (screen !== at) return
+      if (!told.signed_in) return signIn(told)
+      const last = told.machines.find((one) => one.id === again)
+      again = null
+      if (last) return open(last)
+      if (told.machines.length === 0) return connect(told)
+      const wrong = problem()
+      const rows = told.machines.map((machine) => {
+        const status = element("span", { textContent: "Looking…" })
+        const row = element(
+          "li",
+          { data: { machine: machine.id } },
+          element("div", {}, element("strong", { textContent: machine.name }), status),
+          button("Open", () => {
+            screen++
+            open(machine)
+          }),
+        )
+        return { machine, status, row }
+      })
+      show(
+        "page",
+        title("Your machines"),
+        element("ul", { className: "machines" }, ...rows.map((one) => one.row)),
+        wrong,
+        element(
+          "div",
+          { className: "row" },
+          button("Connect a machine", () => connect(told)),
+          button("Sign out", () => void app.signOut().then(home)),
+        ),
+        ...(told.keys === null ? [] : [words(told.keys)]),
+        ...(app.holdUpdates ? [updates(told, app.holdUpdates)] : []),
+      )
+      while (screen === at) {
+        try {
+          const all = await app.seen()
+          if (screen !== at) return
+          wrong.textContent = ""
+          for (const { machine, status } of rows) {
+            const one = all.find((seen) => seen.id === machine.id)
+            status.textContent = one?.online ? "Online" : offline(one, "It")
+            status.dataset.on = String(one?.online ?? false)
+          }
+        } catch (error) {
+          if (screen !== at) return
+          if (String(error) === "signed-out") return signIn({ ...told, signed_in: false })
+          wrong.textContent = said(error)
+        }
+        await pause(5000)
+      }
+    }
+    void home()
+  })
+
+/** What stands over the machine's page for a state of the link. */
+export const cover = (
+  state: LinkState,
+  machine: Machine,
+  app: Host,
+  { opened, unlock, leave }: { opened: boolean; unlock: () => void; leave: () => void },
+) => {
+  const back = element("div", { className: "row" }, button("Your machines", leave))
+  switch (state.at) {
+    case "open":
+      return show("none")
+    case "opening":
+      return opened
+        ? show("bar", "Connecting…")
+        : show("page", title(`Opening ${machine.name}…`), back)
+    case "lost": {
+      const why = words(said(state.why === "offline" ? "" : state.why))
+      const text = element("span", {
+        role: "status",
+        textContent: "Connection lost. Trying again…",
+      })
+      if (opened) show("bar", text)
+      else
+        show(
+          "page",
+          title(`${machine.name} can't be opened now`),
+          why,
+          words("Trying again…"),
+          back,
+        )
+      if (state.why === "offline")
+        void app.seen().then(
+          (all) => {
+            const words_ = offline(
+              all.find((one) => one.id === machine.id),
+              machine.name,
+            )
+            why.textContent = words_
+            text.textContent = `${words_} Trying again…`
+          },
+          () => undefined,
+        )
+      return
+    }
+    case "locked":
+      return show(
+        "page",
+        title("Locked"),
+        words(`${machine.name} was closed here. Your agents went on.`),
+        element(
+          "div",
+          { className: "row" },
+          button("Unlock", unlock, true),
+          button("Your machines", leave),
+        ),
+      )
+    case "passkey":
+      // Drawn by `tapToOpen`, which has what a press does.
+      return
+    case "apps-only":
+      return show(
+        "page",
+        title(`${machine.name} takes the throne app only`),
+        words("At its terminal, throne devices apps-only off lets browsers in again."),
+        back,
+      )
+    case "revoked":
+      return show(
+        "page",
+        title(`${machine.name} no longer lets this ${app.name} in`),
+        words(
+          `Somebody took this ${app.name} off its list, at the machine. Run throne join there to let it in again.`,
+        ),
+        element(
+          "div",
+          { className: "row" },
+          button("Forget this machine", () => void app.forget(machine.id).then(leave), true),
+          button("Your machines", leave),
+        ),
+      )
+  }
+}
+
+/** The passkey a machine asks for before it opens. Asked for at once where the press for it is fresh. */
+export const tapToOpen = (
+  machine: Machine,
+  prove: () => Promise<PasskeyProof>,
+  leave: () => void,
+): Promise<PasskeyProof> =>
+  new Promise((resolve) => {
+    const wrong = problem()
+    const go = button(
+      "Open with your passkey",
+      () => {
+        go.disabled = true
+        wrong.textContent = ""
+        void prove().then(resolve, (error: unknown) => {
+          go.disabled = false
+          wrong.textContent = said(error)
+        })
+      },
+      true,
+    )
+    show(
+      "page",
+      title(`Open ${machine.name}`),
+      words(
+        "The machine checks your passkey itself. The site can't open it for you, or for anybody.",
+      ),
+      wrong,
+      element("div", { className: "row" }, go, button("Your machines", leave)),
+    )
+    if (navigator.userActivation?.isActive) go.click()
+  })
+
+/** Another browser or phone, let in from this one while it is open. */
+export const letAnotherIn = (link: Link, prove: (asked: SessionProve) => Promise<PasskeyProof>) => {
+  const done = (label: string) =>
+    element(
+      "div",
+      { className: "row" },
+      button(label, () => {
+        link.turnAway()
+        show("none")
+      }),
+    )
+  const whys: Record<string, string> = {
+    busy: "Another one is being let in already. Finish or cancel that first.",
+    "browsers-only": "Only a browser can let another in. At the machine, run throne join.",
+  }
+  const heard = (told: InviteTold) => {
+    switch (told.t) {
+      case "invited":
+        return show(
+          "page",
+          title("Connect another browser or phone"),
+          words(
+            `On it, open ${location.host}/open, sign in and choose Connect a machine. Then type this:`,
+          ),
+          element("code", { textContent: inFours(told.code), data: { testid: "invite-code" } }),
+          words("It works once, for 10 minutes."),
+          done("Cancel"),
+        )
+      case "meeting": {
+        const wrong = problem()
+        const go = button(
+          "They match, let it in",
+          () => {
+            go.disabled = true
+            wrong.textContent = ""
+            void prove({ t: "prove", challenge: told.challenge, passkey: told.passkey }).then(
+              (proof) => link.letIn(proof),
+              (error: unknown) => {
+                go.disabled = false
+                wrong.textContent = said(error)
+              },
+            )
+          },
+          true,
+        )
+        return show(
+          "page",
+          title(`Does ${told.name} show the same six words?`),
+          element(
+            "ol",
+            { className: "words", data: { testid: "words" } },
+            ...told.words.map((word) => element("li", { textContent: word })),
+          ),
+          words(
+            "It will be able to do everything here that this browser can. Your passkey confirms it.",
+          ),
+          wrong,
+          element(
+            "div",
+            { className: "row" },
+            go,
+            button("They don't match", () => link.turnAway()),
+          ),
+        )
+      }
+      case "invite-over":
+        return show(
+          "page",
+          title(told.name === undefined ? "Nothing was connected" : `${told.name} is connected`),
+          words(
+            told.name === undefined
+              ? (whys[told.why ?? ""] ?? told.why ?? "")
+              : "It opens this machine with your passkey, from anywhere. throne devices remove, at the machine's terminal, takes it away.",
+          ),
+          done("Done"),
+        )
+    }
+  }
+  link.invite(heard)
+}
+
+/** What an assistant may do, in the person's words. The machine holds it to that. */
+const levels = [
+  {
+    level: "read",
+    title: "Read",
+    text: "See your agents and what is on their screens, and your tasks, asks and docs. Answer nothing.",
+  },
+  {
+    level: "act",
+    title: "Act",
+    text: "Start and message agents, and answer their questions and permission requests. That means running code on this machine. Change tasks and docs too, and see all that Read does.",
+  },
+] as const
+
+/** A host, "this computer", or the scheme of a link that an app of the person's opens. */
+export const goesTo = (host: string) =>
+  /^[a-z][a-z0-9+.-]*:$/i.test(host) ? `the app here that opens ${host} links` : host
+
+/** An assistant that asks to be let in: which machine, what it may do, and one tap. */
+export const letAssistantIn = async (host: Host, request: string) => {
+  const { assistants } = host
+  const stop = (why: string) =>
+    show(
+      "page",
+      title("Nothing was connected"),
+      element("p", { className: "bad", role: "alert", textContent: why }),
+    )
+  const go = (url: string) => location.assign(url)
+  let asking: Asking
+  try {
+    asking = await assistants!.ask(request)
+  } catch (error) {
+    const text = error instanceof Error ? error.message : ""
+    return stop(
+      text === "signed-out"
+        ? "You have been signed out. Start connecting again from the assistant."
+        : "This request has expired. Start connecting again from the assistant.",
+    )
+  }
+  let told = await host.state()
+  // A browser that has no machine yet is let in to one first, and then goes on here.
+  if (!told.signed_in || told.machines.length === 0) {
+    await choose(host)
+    told = await host.state()
+  }
+  const wrong = problem()
+  let level: AssistantLevel = "read"
+  const choices = levels.map((one) => {
+    const box = element("input", {
+      type: "radio",
+      name: "level",
+      value: one.level,
+      checked: one.level === level,
+    })
+    box.addEventListener("change", () => (level = one.level))
+    return element(
+      "label",
+      { className: "choice" },
+      box,
+      element(
+        "span",
+        {},
+        element("strong", { textContent: one.title }),
+        element("span", { textContent: one.text }),
+      ),
+    )
+  })
+  const which = element("select", { id: "machine", className: fieldClass() })
+  which.append(
+    ...told.machines.map((one) => element("option", { value: one.id, textContent: one.name })),
+  )
+  const allow = button(
+    "Allow with your passkey",
+    () => {
+      const machine = told.machines.find((one) => one.id === which.value)!
+      allow.disabled = refuse.disabled = true
+      wrong.textContent = ""
+      void assistants!.allow(request, machine, asking.name, level).then(go, (error: unknown) => {
+        allow.disabled = refuse.disabled = false
+        wrong.textContent = said(error)
+      })
+    },
+    true,
+  )
+  const refuse = button("Don't allow", () => {
+    void assistants!.refuse(request).then(go, (error: unknown) => (wrong.textContent = said(error)))
+  })
+  show(
+    "page",
+    title(`Let ${asking.name} into your machine?`),
+    words(
+      `${asking.name} is what it calls itself. You go back to ${goesTo(asking.host)}. Allow it only if you just started connecting it.`,
+    ),
+    element("fieldset", {}, element("legend", { textContent: "What it may do" }), ...choices),
+    ...(told.machines.length > 1
+      ? [element("div", {}, element("label", { htmlFor: "machine", textContent: "On" }), which)]
+      : [words(`On ${told.machines[0]?.name ?? ""}.`)]),
+    words(
+      "What it asks and what it is told pass through this site, which can read them on the way and keeps none of it. Your secrets, who gets in and updates are out of its reach.",
+    ),
+    wrong,
+    element("div", { className: "row" }, allow, refuse),
+  )
+}

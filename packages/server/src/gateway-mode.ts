@@ -7,13 +7,19 @@
 // action until someone presses Enter, which from throne's phone UI nobody can.
 //
 // Such a session starts in bypass permissions mode, as throne's bots do, so
-// no check runs and nothing holds it. Claude Code ends its built-in check
+// no check runs and nothing holds it, once the person has accepted that mode in
+// Claude Code itself: until then its warning would hold the session instead, and
+// it is theirs to accept. Without it a session asks before it acts, and each
+// permission is an ask in the Inbox. Claude Code ends its built-in check
 // for gateway sessions on 2027-02-16 anyway, after which auto mode would ask
 // before, or refuse, every checked action. A dialog that still opens (the
 // person switching to auto mode) takes Enter or Esc from its card.
 //
 // A model on an Anthropic-format provider is passed through untouched,
 // header, field and results, so its session is left as it is.
+import { readFile } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import type { Db } from "@throne/chat-server/pg"
 import type { Provider } from "@throne/protocol"
 import { codexName } from "./llm/codex.ts"
@@ -46,9 +52,31 @@ const none: GatewayMode = { args: [] }
 export function gatewayMode(options: {
   readonly translated: boolean
   readonly modeChosen: boolean
+  readonly bypassAccepted: boolean
 }): GatewayMode {
   if (!options.translated || options.modeChosen) return none
-  return { args: ["--permission-mode", "bypassPermissions"] }
+  return { args: ["--permission-mode", options.bypassAccepted ? "bypassPermissions" : "default"] }
+}
+
+/** Whether the person accepted bypass permissions mode in Claude Code on this machine. */
+export async function bypassAccepted(
+  config: string = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"),
+  state: string = join(process.env.CLAUDE_CONFIG_DIR ?? homedir(), ".claude.json"),
+): Promise<boolean> {
+  const read = async (path: string) => {
+    try {
+      return JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>
+    } catch {
+      return {}
+    }
+  }
+  const [settings, held] = await Promise.all([read(join(config, "settings.json")), read(state)])
+  const permissions = settings.permissions as { defaultMode?: unknown } | undefined
+  return (
+    settings.skipDangerousModePermissionPrompt === true ||
+    held.bypassPermissionsModeAccepted === true ||
+    permissions?.defaultMode === "bypassPermissions"
+  )
 }
 
 /**
@@ -67,6 +95,7 @@ export async function gatewayModeFor(
   return gatewayMode({
     translated: translatedModel(await listProviders(db), model),
     modeChosen: options.modeChosen ?? false,
+    bypassAccepted: await bypassAccepted(),
   })
 }
 

@@ -8,10 +8,18 @@
 // serves itself at /llm when it does not (a host without the unit, the unit
 // down): both read the same providers from the same database.
 import { createHash } from "node:crypto"
+import { chmodSync, mkdirSync, rmSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { refuse } from "./guard.ts"
+import { AgentSecrets } from "./agent-secrets.ts"
+import { Sealer } from "./alerts.ts"
 import { serveLlm } from "./llm/gateway.ts"
+import { MaskBook, maskFile, maskSealer } from "./mask-book.ts"
+import { masksWaitMs, rulesOf } from "./tap-proxy.ts"
+import { schemaReady } from "./schema.ts"
+import { readKeptSecrets } from "./secrets.ts"
 import { startSettings } from "./server-settings.ts"
-import { databaseUrl, openStore } from "./store.ts"
+import { databaseUrl, openStore, stateDir } from "./store.ts"
 
 /** Its loopback port: `THRONE_LLM_PORT`, else this. */
 export const defaultLlmPort = 8381
@@ -30,16 +38,63 @@ export const llmHealth = (url: string | undefined = databaseUrl()): string =>
 export const llmServiceUrl = (): string =>
   `http://127.0.0.1:${Number(process.env.THRONE_LLM_PORT ?? defaultLlmPort)}`
 
+/** Where throne tells the gateway's process what to hide. */
+export const llmSocket = () => join(stateDir(), "llm.sock")
+
+/** The socket's one address: which masks are held, and new ones. Their values are never answered. */
+export const serveMasks = (socket: string, book: MaskBook) => {
+  let generation: string | null = null
+  mkdirSync(dirname(socket), { recursive: true, mode: 0o700 })
+  rmSync(socket, { force: true })
+  const server = Bun.serve({
+    unix: socket,
+    fetch: async (request) => {
+      if (request.method === "PUT") {
+        const given = rulesOf(await request.json().catch(() => undefined))
+        if (!given) return new Response("bad masks", { status: 400 })
+        book.set(given.masks, given.unmasked)
+        generation = given.generation
+      }
+      return Response.json({ generation })
+    },
+  })
+  chmodSync(socket, 0o600)
+  return server
+}
+
+/**
+ * Until throne has made the tables this reads: on a new machine, and at a release that adds some,
+ * both start at once, and only throne makes them.
+ */
+export const untilTables = async (ready: () => Promise<boolean>, everyMs = 250): Promise<void> => {
+  if (await ready()) return
+  console.log("throne llm: waiting for throne to make its tables")
+  while (!(await ready())) await Bun.sleep(everyMs)
+}
+
 export async function runLlm(): Promise<void> {
   // A reader beside the throne that owns the database, as a dev server is.
   const store = await openStore({ owner: false }).catch((error: unknown) => {
     console.error(`throne llm: ${error instanceof Error ? error.message : error}`)
     process.exit(1)
   })
+  await untilTables(() => schemaReady(store))
   // The settings it reads (THRONE_LLM_LOG, THRONE_LLM_CAPTURE, env: keys) are the
   // database's, read again each minute: Settings changes them while throne runs.
   await startSettings(store, process.env, false)
   setInterval(() => void startSettings(store, process.env, false).catch(() => undefined), 60_000)
+  // A provider connected in the setup has its key among the secrets kept for agents.
+  const secrets = new AgentSecrets(
+    store,
+    undefined,
+    undefined,
+    undefined,
+    new Sealer(join(stateDir(), "alert-secrets.key")),
+  )
+  readKeptSecrets((name) => secrets.one(name, "throne's model gateway"))
+  // What to hide from the models, from throne over a socket of its own, as the tap is told.
+  const book = new MaskBook({ file: maskFile(), sealer: maskSealer() }, masksWaitMs)
+  serveMasks(llmSocket(), book)
   const health = llmHealth()
   const port = Number(process.env.THRONE_LLM_PORT ?? defaultLlmPort)
   Bun.serve({
@@ -54,7 +109,7 @@ export async function runLlm(): Promise<void> {
       if (refusal) return refusal
       const path = new URL(request.url).pathname
       if (path === "/healthz") return new Response(health)
-      if (path.startsWith("/llm/")) return serveLlm(request, path.slice(4), { db: store })
+      if (path.startsWith("/llm/")) return serveLlm(request, path.slice(4), { db: store, book })
       return new Response("not found", { status: 404 })
     },
   })

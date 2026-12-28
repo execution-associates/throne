@@ -83,6 +83,15 @@ export function replyOwner(
   return `agent:${ownerIdentity(found)}`
 }
 
+/** Whose the messages of whoever asks now are. An assistant's are its own, and nobody else's. */
+export const callerOwner = (
+  caller: { readonly principal?: string; readonly assistant?: string } | undefined,
+  terminals: ReadonlyArray<Terminal>,
+): string | undefined =>
+  caller?.assistant === undefined
+    ? replyOwner(caller?.principal, terminals)
+    : `assistant:${caller.assistant}`
+
 /** Whose replies: one message's, or those to everything one owner sent. */
 export type ReplyScope = { readonly messageId: string } | { readonly owner: string }
 
@@ -287,6 +296,7 @@ export class ReplyInbox {
    */
   async uncollected(
     includeRead = false,
+    owner?: string,
   ): Promise<{ readonly messages: ReadonlyArray<Uncollected>; readonly total: number }> {
     const timeout = Promise.withResolvers<void>()
     const timer = setTimeout(timeout.resolve, listWaitMs)
@@ -306,8 +316,9 @@ export class ReplyInbox {
       `SELECT m.id, m.terminal, m.title, m.created_ms, COUNT(*) AS replies,
          COUNT(*) OVER () AS total
        FROM agent_replies r JOIN agent_messages m ON m.id = r.message_id
-       ${includeRead ? "" : "WHERE r.read = 0"}
+       WHERE ${includeRead ? "TRUE" : "r.read = 0"}${owner === undefined ? "" : " AND m.owner = ?"}
        GROUP BY m.id ORDER BY m.created_ms DESC LIMIT ${listCap}`,
+      ...(owner === undefined ? [] : [owner]),
     )
     return {
       messages: rows.map((row) => ({
@@ -320,8 +331,15 @@ export class ReplyInbox {
     }
   }
 
-  async known(messageId: string): Promise<boolean> {
-    return (await this.db.get("SELECT 1 FROM agent_messages WHERE id = ?", messageId)) !== undefined
+  /** Whether there is such a message, of this owner's where one is named. */
+  async known(messageId: string, owner?: string): Promise<boolean> {
+    return (
+      (await this.db.get(
+        `SELECT 1 FROM agent_messages WHERE id = ?${owner === undefined ? "" : " AND owner = ?"}`,
+        messageId,
+        ...(owner === undefined ? [] : [owner]),
+      )) !== undefined
+    )
   }
 
   /** Waits up to `seconds` for a reply, reading the files every second and a half. */

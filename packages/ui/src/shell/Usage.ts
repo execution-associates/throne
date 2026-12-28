@@ -251,11 +251,9 @@ const Provider = (
             .class("usage-name-short", narrowOnly)
             .children(shortNames[provider.name] ?? provider.name.toUpperCase()),
         ),
-      provider.err
-        ? h.span.class("text-muted").children("—")
-        : provider.limits.map((limit) =>
-            Metric(h, provider.name, limit, now, tip, labelAmong(limit, provider.limits), where),
-          ),
+      provider.limits.map((limit) =>
+        Metric(h, provider.name, limit, now, tip, labelAmong(limit, provider.limits), where),
+      ),
       Age(h, provider, now),
     )
 
@@ -268,10 +266,12 @@ const reading = (model: AppModel, name: string): UsageProvider =>
   }
 
 /** What the footer and the phone's strip show: Claude Code's quotas, and Codex's when it is on. */
-const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
-  reading(model, "Claude Code"),
-  ...(model.appearance.codexUsage === true ? [reading(model, "Codex")] : []),
-]
+const providers = (model: AppModel): ReadonlyArray<UsageProvider> =>
+  [
+    reading(model, "Claude Code"),
+    ...(model.appearance.codexUsage === true ? [reading(model, "Codex")] : []),
+    // With no figure to show (nobody signed in to it here, or none read yet) it is left out.
+  ].filter((one) => one.limits.length > 0)
 
 /**
  * A phone's thin usage bar above its tab bar, on every page: the footer's meters (the
@@ -280,6 +280,7 @@ const providers = (model: AppModel): ReadonlyArray<UsageProvider> => [
  * not all fit, the bar scrolls sideways.
  */
 export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
+  providers(model).length > 0 &&
   h.div
     .class(
       "usage-strip flex h-8 flex-none items-center justify-center-safe gap-2 overflow-x-auto scrollbar-none border-t border-line bg-plate-deep px-page",
@@ -301,20 +302,18 @@ export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
             h.span
               .class("usage-name font-medium text-strong")
               .children(shortNames[provider.name] ?? provider.name.toUpperCase()),
-            provider.err
-              ? h.span.children("—")
-              : provider.limits.map((limit) =>
-                  Metric(
-                    h,
-                    provider.name,
-                    limit,
-                    model.now,
-                    model.tip,
-                    labelAmong(limit, provider.limits),
-                    "strip",
-                    true,
-                  ),
-                ),
+            provider.limits.map((limit) =>
+              Metric(
+                h,
+                provider.name,
+                limit,
+                model.now,
+                model.tip,
+                labelAmong(limit, provider.limits),
+                "strip",
+                true,
+              ),
+            ),
             Age(h, provider, model.now),
           ),
       ),
@@ -445,7 +444,7 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
           "usage-metrics flex min-w-0 flex-1 items-center gap-6 self-stretch overflow-x-auto px-1 scrollbar-none max-lg:gap-4",
         )
         .children(
-          // Claude Code's quotas, and Codex's when on; one the server cannot read shows a dash.
+          // Claude Code's quotas, and Codex's when on; one with no figures is left out.
           ...providers(model).map((one) => Provider(h, one, model.now, model.tip)),
         ),
       model.appearance.exaMark !== false &&

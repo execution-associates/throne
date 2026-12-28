@@ -21,6 +21,8 @@ import { LogPanel, LogRow } from "./LogPanel.ts"
 import { MoveToDuetPanel } from "./MoveToDuetPanel.ts"
 import { NotificationsSection } from "./NotificationsSection.ts"
 import { sectionLabel, type SettingsRow, settingsRowOf } from "./rows.ts"
+import { LinkPanel } from "./LinkPanel.ts"
+import { linked } from "../linked/marker.ts"
 import { ServerPanel } from "./ServerPanel.ts"
 import { SettingList } from "./Setting.ts"
 import { SettingsFind } from "./SettingsFind.ts"
@@ -90,6 +92,7 @@ const Section = (
     case "connections":
       return SettingList(
         h,
+        linked() && LinkPanel(h, { props: {} }),
         ConnectionPages(h, { props: {} }),
         LinkedVaultsPanel(h, { props: { open }, onEmit }),
         CalendarPanel(h, { props: { open, now: model.now }, onEmit }),

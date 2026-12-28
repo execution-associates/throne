@@ -11,7 +11,7 @@ import { Schema } from "effect"
 import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { AgentSecretError, type AgentSecrets } from "./agent-secrets.ts"
 import { SecretLinkError, type LoginSummary } from "./secret-links.ts"
-import { maskOf } from "./tap.ts"
+import { maskOf } from "./mask-book.ts"
 
 const S = Schema
 const optional = Schema.optionalKey
@@ -197,7 +197,7 @@ export function agentSecretActions(
     action({
       name: "unmask_secret",
       description:
-        "Stop throne's tap masking one secret in your own session from now on (until throne restarts): its value then reaches your model wherever it shows up (a command's output, a file). Logged as read by you. terminal: your $HC_TERMINAL_ID. Only for a session throne started on this machine; anywhere else nothing masks it but read_secret.",
+        "Stop throne masking one secret in your own session from now on (until throne restarts): its value then reaches your model wherever it shows up (a command's output, a file). Logged as read by you. terminal: your $HC_TERMINAL_ID. Only for a session throne started on this machine that goes through its tap or its model gateway; anywhere else nothing masks it but read_secret.",
       method: "POST",
       path: "secrets/unmask",
       input: S.Struct({ name: S.String, terminal: Terminal }),
@@ -206,7 +206,7 @@ export function agentSecretActions(
         if (!known) throw new ActionError(`no secret ${name}`, 404)
         if (!(await unmasked(terminal, name))) {
           throw new ActionError(
-            `${terminal} is no Claude Code session throne started on this machine; nothing masks it there`,
+            `${terminal} is no session throne masks: one it started on this machine, through its tap or its model gateway`,
             409,
           )
         }

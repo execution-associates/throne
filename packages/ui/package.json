@@ -16,7 +16,9 @@
     "@codemirror/view": "6.44.3",
     "@json-render/core": "0.24.0",
     "@lezer/highlight": "1.2.5",
+    "@tauri-apps/api": "2.13.0",
     "@throne/docs": "workspace:*",
+    "@throne/link": "workspace:*",
     "@throne/protocol": "workspace:*",
     "@tiptap/core": "3.35.2",
     "@tiptap/extension-collaboration": "3.35.2",
@@ -48,6 +50,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "happy-dom": "^21.0.4",
+    "puppeteer-core": "^26.2.0",
     "tailwindcss": "4.3.5",
     "vite": "latest",
     "vitest": "^5.1.2"

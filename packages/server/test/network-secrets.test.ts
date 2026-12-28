@@ -1,9 +1,10 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test"
 import type { Db } from "@throne/chat-server/pg"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ThroneAction } from "../src/actions.ts"
+import { Sealer } from "../src/alerts.ts"
 import { AgentSecrets } from "../src/agent-secrets.ts"
 import { agentSecretActions } from "../src/api-agent-secrets.ts"
 import { refusedRoute, toolsFor } from "../src/api-server-settings.ts"
@@ -18,10 +19,12 @@ import {
   hostDir,
   NetworkHosts,
   rulesOf,
+  startTap,
   type TapStatus,
   writeTrust,
 } from "../src/tap-proxy.ts"
-import { maskText, Tap } from "../src/tap.ts"
+import { MaskBook, maskText, openMasks, sealMasks } from "../src/mask-book.ts"
+import { Tap } from "../src/tap.ts"
 
 const key = "sk-live-0123456789abcdef"
 
@@ -121,6 +124,29 @@ describe("one kind of secret", () => {
     expect((await secrets.values(["EXAMPLE_KEY"])).values.EXAMPLE_KEY).toBe(key)
   })
 
+  test("a session starts through a tap that knows the secrets, never one that is down or was just started", async () => {
+    const secrets = new AgentSecrets(await fresh())
+    await secrets.set({ name: "EXAMPLE_KEY", value: key })
+    const held = fakeTap()
+    const sync = new NetworkSecretsSync(secrets, held.tap)
+    expect((await sync.ready())?.generation).toBe((await held.tap.status()).generation!)
+    expect(held.pushes.at(-1)?.masks).toEqual([{ name: "EXAMPLE_KEY", value: key }])
+    // Restarted, it holds nothing: it is told first.
+    held.restart()
+    expect((await sync.ready())?.generation).toBeTruthy()
+    expect(held.pushes.length).toBe(2)
+    // One that does not take them, and none at all.
+    const deaf = { ...held.tap, push: async () => undefined }
+    held.restart()
+    expect(await new NetworkSecretsSync(secrets, deaf).ready()).toBeUndefined()
+    const gone = { status: async () => undefined, push: async () => undefined }
+    expect(await new NetworkSecretsSync(secrets, gone).ready()).toBeUndefined()
+    // A dev server beside the throne that tells the tap.
+    expect(await new NetworkSecretsSync(secrets, deaf).ready(true)).toBeUndefined()
+    await held.tap.push("theirs", [])
+    expect((await new NetworkSecretsSync(secrets, deaf).ready(true))?.generation).toBe("theirs")
+  })
+
   test("the tap gets each send rule with its value and every value long enough as a mask, again after a change", async () => {
     const db = await fresh()
     let rotated: string | undefined
@@ -168,6 +194,80 @@ describe("one kind of secret", () => {
     await sync.unmask("session-1", "STRIPE")
     expect(fake.pushes.at(-1)!.unmasked).toEqual({ "session-1": ["STRIPE"] })
     expect(sync.unmaskedIn("session-1")).toEqual(["STRIPE"])
+  })
+
+  test("a secret that cannot be read just after a restart stays masked by its sealed value", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "masks-"))
+    const file = join(dir, "masks.sealed")
+    const sealer = new Sealer(join(dir, "masks.key"))
+    let down = false
+    let clock = 0
+    const secrets = new AgentSecrets(
+      await fresh(),
+      async (one) => {
+        if (down) throw new Error("1Password does not answer")
+        return `read:${one}`
+      },
+      () => clock,
+    )
+    try {
+      await secrets.set({ name: "TYPED", value: key })
+      await secrets.set({ name: "VAULTED", value: "op://titan/vaulted/key" })
+      const start = () => {
+        const held = fakeTap()
+        return {
+          held,
+          sync: new NetworkSecretsSync(secrets, held.tap, () => clock, undefined, undefined, {
+            seal: (masks, unmasked) => sealMasks(file, sealer, masks, unmasked),
+            sealed: () => openMasks(file, sealer)?.masks,
+          }),
+        }
+      }
+      await start().sync.tick()
+      const all = ["TYPED", "VAULTED"]
+      const names = (masks: ReadonlyArray<TapMask> | undefined) =>
+        masks?.map((one) => one.name).sort()
+      expect(names(openMasks(file, sealer)?.masks)).toEqual(all)
+      // Throne starts again, long after, while the vault is away.
+      down = true
+      clock += 24 * 3600_000
+      const again = start()
+      await again.sync.tick()
+      expect(names(again.held.pushes.at(-1)?.masks)).toEqual(all)
+      expect(again.held.pushes.at(-1)?.masks).toContainEqual({
+        name: "VAULTED",
+        value: "read:op://titan/vaulted/key",
+      })
+      expect(names(openMasks(file, sealer)?.masks)).toEqual(all)
+      // One that was deleted is not brought back.
+      await secrets.remove("VAULTED")
+      const after = start()
+      await after.sync.tick()
+      expect(names(after.held.pushes.at(-1)?.masks)).toEqual(["TYPED"])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("the tap and the gateway are told even when the sealed copy cannot be written", async () => {
+    const secrets = new AgentSecrets(await fresh())
+    await secrets.set({ name: "EXAMPLE_KEY", value: key })
+    const held = fakeTap()
+    const told: Array<number> = []
+    const sync = new NetworkSecretsSync(secrets, held.tap, undefined, undefined, undefined, {
+      gateway: {
+        generation: async () => null,
+        tell: async (_generation: string, masks: ReadonlyArray<TapMask>) =>
+          void told.push(masks.length),
+      },
+      seal: () => {
+        throw new Error("the disk is full")
+      },
+    } as never)
+    await sync.tick()
+    expect(held.pushes.at(-1)?.masks).toEqual([{ name: "EXAMPLE_KEY", value: key }])
+    expect((await sync.ready())?.generation).toBeTruthy()
+    expect(told).toEqual([1])
   })
 
   test("network secrets from before are folded in once: sent where they were, an env: reference read", async () => {
@@ -238,7 +338,7 @@ describe("one kind of secret", () => {
     const unmask = named(actions, "unmask_secret")
     expect(
       await settled(unmask({ name: "DEPLOY_KEY", terminal: "elsewhere/t1" }) as Promise<unknown>),
-    ).toThrow("nothing masks it there")
+    ).toThrow("is no session throne masks")
     const list = (await secrets.list()).find((one) => one.name === "DEPLOY_KEY")!
     expect(list.served).toBe(2)
     expect(list.readBy).toBe("owner")
@@ -288,8 +388,9 @@ describe("masking", () => {
       },
     })
     try {
-      const tap = new Tap(`http://127.0.0.1:${upstream.port}`)
-      tap.setMasks([{ name: "DEPLOY_KEY", value: key }], { "session-b": ["DEPLOY_KEY"] })
+      const book = new MaskBook()
+      const tap = new Tap(`http://127.0.0.1:${upstream.port}`, undefined, book)
+      book.set([{ name: "DEPLOY_KEY", value: key }], { "session-b": ["DEPLOY_KEY"] })
       const send = (session: string) =>
         tap.serve(
           new Request("https://api.anthropic.com/v1/messages", {
@@ -565,7 +666,7 @@ describe.if(hasOpenssl)("the tap's authorities", () => {
     }
   })
 
-  test("rules the tap cannot take leave it as it was, no host left half up", () => {
+  test("one host whose certificate cannot be made is refused by itself, and is served once it can be", () => {
     const dir = mkdtempSync(join(tmpdir(), "tap-"))
     ensureCertificates(dir)
     const hosts = new NetworkHosts(dir, [])
@@ -574,19 +675,62 @@ describe.if(hasOpenssl)("the tap's authorities", () => {
       const kept = hosts.portOf("api.example.com")
       // A file where a host's folder goes: its authority cannot be made.
       writeFileSync(hostDir(dir, "api.broken.com"), "")
-      expect(() =>
-        hosts.apply("g2", [
-          { host: "api.example.com", header: "x-api-key", value: key },
-          { host: "api.new.com", header: "x-api-key", value: key },
-          { host: "api.broken.com", header: "x-api-key", value: key },
-        ]),
-      ).toThrow()
-      expect(hosts.generation).toBe("g1")
-      expect(hosts.hosts()).toEqual(["api.example.com"])
+      hosts.apply("g2", [
+        { host: "api.example.com", header: "x-api-key", value: key },
+        { host: "api.broken.com", header: "x-api-key", value: key },
+        { host: "api.new.com", header: "x-api-key", value: key },
+      ])
+      // The tap has taken them, so sessions go on starting through it.
+      expect(hosts.generation).toBe("g2")
+      expect(hosts.hosts()).toEqual(["api.example.com", "api.new.com"])
       expect(hosts.portOf("api.example.com")).toBe(kept)
-      expect(hosts.portOf("api.new.com")).toBeUndefined()
+      // Never tunnelled as it is: the request would go without its credential.
+      expect(() => hosts.portOf("api.broken.com")).toThrow()
+      expect(hosts.portOf("api.other.com")).toBeUndefined()
+      rmSync(hostDir(dir, "api.broken.com"))
+      expect(hosts.portOf("api.broken.com")).toBeNumber()
+      expect(readFileSync(hosts.trust.ca, "utf8")).toContain(
+        readFileSync(join(hostDir(dir, "api.broken.com"), "ca.crt"), "utf8"),
+      )
     } finally {
       hosts.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("a bad host leaves the running tap masking, told of the rules, and refusing that host alone", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tap-"))
+    mkdirSync(join(dir, "hosts"))
+    writeFileSync(hostDir(dir, "api.broken.com"), "")
+    const book = new MaskBook()
+    const free = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
+    const port = free.port!
+    await free.stop(true)
+    const running = startTap({ dir, port, tap: new Tap(undefined, undefined, book) })
+    try {
+      const answer = await fetch("http://tap/rules", {
+        unix: join(dir, "tap.sock"),
+        method: "PUT",
+        body: JSON.stringify({
+          generation: "g1",
+          rules: [{ host: "api.broken.com", header: "x-api-key", value: key }],
+          masks: [{ name: "EXAMPLE_KEY", value: key }],
+          unmasked: {},
+        }),
+      } as RequestInit)
+      expect(await answer.json()).toMatchObject({ generation: "g1", hosts: [] })
+      expect(book.mask(`it is ${key}`)).toBe("it is ⟨secret EXAMPLE_KEY⟩")
+      const said = Promise.withResolvers<string>()
+      const socket = await Bun.connect({
+        hostname: "127.0.0.1",
+        port,
+        socket: { data: (_socket, bytes) => said.resolve(bytes.toString()) },
+      })
+      socket.write("CONNECT api.broken.com:443 HTTP/1.1\r\n\r\n")
+      expect(await said.promise).toStartWith("HTTP/1.1 502")
+      socket.end()
+    } finally {
+      running.stop()
       rmSync(dir, { recursive: true, force: true })
     }
   })

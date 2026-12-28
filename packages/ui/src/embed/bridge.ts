@@ -25,6 +25,8 @@ export const fromBase64 = (text: string): Uint8Array<ArrayBuffer> => {
 export interface Arrived {
   readonly type: "open" | "text" | "bytes" | "close"
   readonly data?: string
+  /** A frame of bytes as it is, from a way that carries bytes; `data` has them in base64. */
+  readonly bytes?: Uint8Array<ArrayBuffer>
   readonly code?: number
 }
 type Said =

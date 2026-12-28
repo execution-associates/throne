@@ -791,3 +791,27 @@ test("throne's own alert takes no answer, lists below every ask, and is only thr
   ])
   expect((await asks.drop(alert.id)).state).toBe("dropped")
 })
+
+test("an answer that whoever gives it may not is refused where it is given, by itself or in a group", async () => {
+  const asks = new AgentAsks(await freshDb(), {
+    refused: async (ask, choice) =>
+      ask === first.id && choice !== "deny" ? "not from here" : undefined,
+  })
+  const { ask: first } = await asks.create(
+    { address: "t7", title: "x" },
+    {
+      question: "Share it?",
+      options: [
+        { id: "approve", label: "Yes" },
+        { id: "deny", label: "No" },
+      ],
+    },
+  )
+  for (const answer of [{ choice: "approve" }, { other: "go on" }])
+    await expect(asks.answer(first.id, answer)).rejects.toThrow("not from here")
+  await expect(asks.answerGroup([{ ask: first.id, choice: "approve" }])).rejects.toThrow(
+    "not from here",
+  )
+  expect((await asks.get(first.id)).state).toBe("open")
+  expect((await asks.answer(first.id, { choice: "deny" })).state).toBe("answered")
+})

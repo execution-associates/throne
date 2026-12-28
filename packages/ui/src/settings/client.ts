@@ -146,7 +146,7 @@ export const testDevice = (id: string) =>
 /**
  * Naming as the panel edits it, as today's throne's Internal AI: an
  * OpenAI-compatible endpoint (base URL, model and key reference; an empty base
- * URL is none), asked first, then the local agent CLIs; and whether agents and
+ * URL is none), asked first, then each agent's own provider; and whether agents and
  * terminals are named.
  */
 export const NamingSettings = Schema.Struct({

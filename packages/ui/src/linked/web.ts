@@ -1,0 +1,568 @@
+// The page in an ordinary browser, at the site that carries its messages. It speaks the same
+// sealed channel as the desktop app does, from its first byte to its last, with keys the site
+// never sees; what the site serves besides the relay is this page itself (docs/development.md,
+// The link: what that means).
+import {
+  type AssistantLevel,
+  codeParts,
+  commits,
+  deadMs,
+  fromBase64url,
+  fromJson,
+  Initiator,
+  type KeyPair,
+  newKeyPair,
+  type PairingOffer,
+  type PairingSaid,
+  type PairingTold,
+  pairingPattern,
+  pairingPrologue,
+  type Passkey,
+  type PasskeyProof,
+  ping,
+  pingMs,
+  randomBytes,
+  readCode,
+  type Secure,
+  type SessionProve,
+  sessionPattern,
+  sessionPrologue,
+  sixWords,
+  toBase64url,
+  toJson,
+  tokenHash,
+} from "@throne/link"
+import { type Control, Mux } from "@throne/link/mux"
+import type { Assistants, Host, Machine, Seen } from "./host.ts"
+import {
+  dropMachine,
+  dropToken,
+  dropTickets,
+  keepMachine,
+  keepTicket,
+  keepToken,
+  machinesOf,
+  newOwnKey,
+  place,
+  takeTicket,
+  tokenOf,
+  usable,
+} from "./keep.ts"
+import type { OpenSession, Session } from "./wire.ts"
+
+/** The browser's own ways, from before the page's are put over the link. */
+const ask = window.fetch.bind(window)
+const Socket = window.WebSocket
+
+const json = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
+  let answer: Response
+  try {
+    answer = await ask(path, { ...init, signal: AbortSignal.timeout(20_000) })
+  } catch {
+    throw new Error("unreachable")
+  }
+  if (answer.status === 401) throw new Error("signed-out")
+  if (!answer.ok) throw new Error(answer.status === 409 ? "other-account" : "unreachable")
+  return (await answer.json()) as T
+}
+const post = (body: unknown): RequestInit => ({
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(body),
+})
+
+interface User {
+  readonly id: string
+  readonly email: string
+}
+/** Who is signed in at the site here. Kept after that has ended: the relay's token is its own. */
+const lastUser = "throne-open-user"
+const user = async (): Promise<User | null> => {
+  const told = await json<{ user: User | null }>("/api/me").catch((error: unknown) => {
+    if ((error as Error).message === "signed-out") return { user: null }
+    throw error
+  })
+  if (told.user) localStorage.setItem(lastUser, told.user.id)
+  return told.user
+}
+const here = () => localStorage.getItem(lastUser) ?? ""
+
+const token = async () => {
+  const kept = await tokenOf(here())
+  if (!kept) throw new Error("signed-out")
+  return kept.token
+}
+const authorized = async (init: RequestInit = {}): Promise<RequestInit> => ({
+  ...init,
+  headers: {
+    ...(init.headers as Record<string, string>),
+    authorization: `Bearer ${await token()}`,
+  },
+  credentials: "omit",
+})
+
+/** What this browser calls itself, for the lists it shows up in. */
+export const browserName = (agent = navigator.userAgent): string => {
+  const of = (pairs: ReadonlyArray<readonly [RegExp, string]>) =>
+    pairs.find(([pattern]) => pattern.test(agent))?.[1]
+  const browser =
+    of([
+      [/Edg/, "Edge"],
+      [/Firefox|FxiOS/, "Firefox"],
+      [/Chrome|CriOS/, "Chrome"],
+      [/Safari/, "Safari"],
+    ]) ?? "A browser"
+  const system = of([
+    [/iPhone/, "iPhone"],
+    [/iPad/, "iPad"],
+    [/Android/, "Android"],
+    [/Mac/, "Mac"],
+    [/Windows/, "Windows"],
+    [/Linux/, "Linux"],
+  ])
+  return system ? `${browser} on ${system}` : browser
+}
+
+/** Payloads from the relay, one after another; null once it is over. */
+const connect = async (path: string) => {
+  const url = new URL(path, location.href)
+  url.protocol = url.protocol.replace("http", "ws")
+  // A page can send no header with a socket but this one, and an address would be logged.
+  const socket = new Socket(url, ["throne-link", await token()])
+  socket.binaryType = "arraybuffer"
+  const come: Array<Uint8Array | null> = []
+  let hear: ((payload: Uint8Array | null) => void) | undefined
+  let heard = Date.now()
+  const put = (payload: Uint8Array | null) => (hear ? hear(payload) : void come.push(payload))
+  const beat = setInterval(() => {
+    if (Date.now() - heard > deadMs) return socket.close()
+    if (socket.readyState === 1) socket.send(ping)
+  }, pingMs)
+  socket.addEventListener("message", ({ data }) => {
+    heard = Date.now()
+    if (typeof data !== "string") put(new Uint8Array(data as ArrayBuffer))
+  })
+  socket.addEventListener("close", () => {
+    clearInterval(beat)
+    put(null)
+  })
+  await new Promise<void>((resolve, reject) => {
+    socket.addEventListener("open", () => resolve())
+    // Why is not said to a page.
+    socket.addEventListener("error", () => reject(new Error("refused")))
+  })
+  return {
+    send: (payload: Uint8Array<ArrayBuffer>) => socket.send(payload),
+    close: () => socket.close(),
+    next: () =>
+      come.length > 0
+        ? Promise.resolve(come.shift()!)
+        : new Promise<Uint8Array | null>((resolve) => {
+            hear = (payload) => {
+              hear = undefined
+              resolve(payload)
+            }
+          }),
+    /** From now on each as it comes. */
+    each: (take: (payload: Uint8Array | null) => void) => {
+      hear = take
+      for (const payload of come.splice(0)) take(payload)
+    },
+  }
+}
+type Line = Awaited<ReturnType<typeof connect>>
+
+const within = async <T>(ms: number, work: Promise<T>): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("unreachable")), ms)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Where the person's passkey is at home: the sign-in's own address, or this one. */
+let home: Promise<string> | undefined
+const passkeysAt = () =>
+  (home ??= json<{ passkeys?: string }>("/.well-known/throne").then(
+    ({ passkeys }) => passkeys ?? location.origin,
+    () => {
+      home = undefined
+      return location.origin
+    },
+  ))
+
+/**
+ * For a browser that shows a passkey only on its own site: a small window there asks for it and
+ * hands back what it signed. The machine takes it from that address as from this one.
+ */
+const signElsewhere = (at: string, challenge: string, ids: ReadonlyArray<string>) =>
+  new Promise<PasskeyProof>((resolve, reject) => {
+    const id = toBase64url(randomBytes(9))
+    const opened = window.open(`${at}/sign`, "throne-passkey", "popup,width=440,height=560")
+    if (!opened) return reject(new Error("no-window"))
+    const done = (settle: () => void) => {
+      clearInterval(watch)
+      window.removeEventListener("message", hear)
+      opened.close()
+      settle()
+    }
+    const hear = ({ origin, source, data }: MessageEvent) => {
+      if (origin !== at || source !== opened) return
+      const said = data as { type?: unknown; id?: unknown; credential?: PasskeyProof }
+      if (said.type === "passkey-ready")
+        return opened.postMessage({ type: "passkey-sign", id, challenge, allow: ids }, at)
+      if (said.id !== id) return
+      if (said.type === "passkey-signed" && said.credential) done(() => resolve(said.credential!))
+      if (said.type === "passkey-failed")
+        done(() => reject(new DOMException("closed", "NotAllowedError")))
+    }
+    const watch = setInterval(() => {
+      if (opened.closed) done(() => reject(new DOMException("closed", "NotAllowedError")))
+    }, 500)
+    window.addEventListener("message", hear)
+  })
+
+/** The person's passkey over one challenge of a machine's. Needs a press in some browsers. */
+const sign = async (challenge: string, ids: ReadonlyArray<string>): Promise<PasskeyProof> => {
+  const at = await passkeysAt()
+  let given: PublicKeyCredential | null
+  try {
+    given = (await navigator.credentials.get({
+      publicKey: {
+        challenge: fromBase64url(challenge),
+        rpId: new URL(at).hostname,
+        userVerification: "required",
+        timeout: 110_000,
+        allowCredentials: ids.map((id) => ({ type: "public-key", id: fromBase64url(id) })),
+      },
+    })) as PublicKeyCredential | null
+  } catch (error) {
+    // This browser does not know that the two addresses belong together.
+    if (at !== location.origin && error instanceof DOMException && error.name === "SecurityError")
+      return signElsewhere(at, challenge, ids)
+    throw error
+  }
+  if (!given) throw new Error("no-passkey")
+  const { clientDataJSON, authenticatorData, signature } =
+    given.response as AuthenticatorAssertionResponse
+  const text = (bytes: ArrayBuffer) => toBase64url(new Uint8Array(bytes))
+  return {
+    id: given.id,
+    rawId: given.id,
+    type: "public-key",
+    response: {
+      clientDataJSON: text(clientDataJSON),
+      authenticatorData: text(authenticatorData),
+      signature: text(signature),
+    },
+    clientExtensionResults: {},
+  }
+}
+
+/** A pairing whose words are on both screens. */
+interface Meeting {
+  readonly line: Line
+  readonly secure: Secure
+  readonly machine: {
+    readonly id: string
+    readonly name: string
+    readonly key: Uint8Array<ArrayBuffer>
+  }
+  readonly own: CryptoKeyPair
+}
+let meeting: Meeting | undefined
+
+const pair: Host["pair"] = async (typed) => {
+  const code = readCode(typed)
+  if (!code) throw new Error("wrong-code")
+  const { room, key } = codeParts(code)
+  const own = await newOwnKey()
+  const held = await usable(own)
+  let line: Line
+  try {
+    line = await connect(`/api/link/app/pair?room=${room}`)
+  } catch (error) {
+    if ((error as Error).message === "signed-out") throw error
+    // Nobody is in that room, or the site is not there at all.
+    await json("/api/link/app/me", await authorized())
+    throw new Error("wrong-code")
+  }
+  try {
+    const handshake = new Initiator(pairingPattern, {
+      staticKeypair: held,
+      preSharedKeys: [key],
+      prologue: pairingPrologue,
+    })
+    line.send(handshake.hello())
+    const reply = await within(20_000, line.next())
+    if (!reply) throw new Error("wrong-code")
+    const { message, remote } = handshake.read(reply)
+    const offer = fromJson<PairingOffer>(message)
+    if (!commits(code, remote, fromBase64url(offer.opening)))
+      throw new Error("The machine that answered is not the one with that code.")
+    // Before anything is kept, and before the machine is told who this is.
+    const name = place(await machinesOf(here()), {
+      id: offer.machine,
+      name: offer.name,
+      key: remote,
+    })
+    await handshake.prepare()
+    const { secure, last } = handshake.finish(toJson({ name: browserName(), kind: "browser" }))
+    line.send(last)
+    meeting = { line, secure, own, machine: { id: offer.machine, name, key: remote } }
+    return {
+      name,
+      words: sixWords({ machineKey: remote, appKey: held.public, binding: secure.binding }),
+    }
+  } catch (error) {
+    line.close()
+    throw error
+  }
+}
+
+const say = ({ line, secure }: Meeting, said: PairingSaid) => line.send(secure.seal(toJson(said)))
+
+const answer: Host["answer"] = async (same) => {
+  if (meeting) say(meeting, { t: same ? "same" : "differ" })
+}
+
+const paired: Host["paired"] = async (tap) => {
+  const at = meeting
+  if (!at) throw new Error("differ")
+  const told = async (): Promise<PairingTold> => {
+    const sealed = await at.line.next()
+    if (!sealed) throw new Error("differ")
+    return fromJson<PairingTold>(at.secure.open(sealed))
+  }
+  const refused = (one: PairingTold) => {
+    const why = one.t === "refused" ? one.why : undefined
+    return new Error(why ?? "differ")
+  }
+  let kept = false
+  try {
+    let next = await told()
+    if (next.t === "passkey") {
+      const { challenge } = next
+      // The machine checks these against what the passkey signs, so a wrong one lets nobody in.
+      const known = await json<ReadonlyArray<Passkey>>("/api/link/passkeys")
+      await new Promise<void>((resolve) =>
+        tap(async () => {
+          const proof = await sign(
+            challenge,
+            known.map((one) => one.id),
+          )
+          const passkey = known.find((one) => one.id === proof.id)
+          if (!passkey) throw new Error("no-passkey")
+          say(at, { t: "passkey", passkey, proof })
+          resolve()
+        }),
+      )
+      next = await told()
+    }
+    if (next.t !== "agreed") throw refused(next)
+    const { machine, own } = at
+    await json(
+      "/api/link/app/machines",
+      await authorized(post({ id: machine.id, name: machine.name, tokenHash: next.tokenHash })),
+    )
+    await keepMachine({ user: here(), ...machine, own })
+    kept = true
+    say(at, { t: "kept" })
+    const done = await told()
+    if (done.t !== "done") throw refused(done)
+    kept = false
+    // Asked for once there is something to lose: some browsers clear what a site kept.
+    void navigator.storage?.persist?.().catch(() => false)
+    const { ticket } = done
+    return { id: machine.id, name: machine.name, ...(ticket ? { ticket } : {}) }
+  } finally {
+    // The machine did not take it after all.
+    if (kept) await dropMachine(here(), at.machine.id)
+    meeting = undefined
+    at.line.close()
+  }
+}
+
+/**
+ * An assistant's way in: a key made here, which the machine is asked to let in with one tap, and
+ * the site then holds sealed, so that only the assistant's own token opens it.
+ */
+const letIn = async (machine: Machine, key: KeyPair, name: string, level: AssistantLevel) => {
+  let session: Session | undefined
+  const end = Promise.withResolvers<string>()
+  let first = true
+  const early: Uint8Array[] = []
+  let mux: Mux | undefined
+  session = await sessions(machine.id)({
+    plain: (plain) => (mux ? mux.receive(plain) : void early.push(plain)),
+    over: () => end.reject(new Error("unreachable")),
+  })
+  mux = new Mux((plain) => session!.send(plain), {
+    control: (message) => {
+      if (message.t === "assistant-in") return end.resolve(String(message.id))
+      if (message.t === "ended")
+        return end.reject(new Error(message.why === "unproved" ? "passkey" : String(message.why)))
+      if (message.t !== "prove") return
+      if (first) {
+        first = false
+        return mux!.control({ t: "assistant", key: toBase64url(key.public), name, level })
+      }
+      const { challenge, passkey } = message as unknown as SessionProve
+      sign(challenge, [passkey]).then(
+        (proof) => mux!.control({ t: "proof", proof } as unknown as Control),
+        (error: unknown) => end.reject(error),
+      )
+    },
+    message: () => undefined,
+    over: () => undefined,
+    broken: () => session!.close(),
+  })
+  for (const plain of early) mux.receive(plain)
+  try {
+    return await end.promise
+  } finally {
+    mux.end()
+    session.close()
+  }
+}
+
+/** The sign-in, and back to where this page is. */
+const toSignIn = () =>
+  location.assign(`/api/signin/start?to=${encodeURIComponent(location.pathname + location.search)}`)
+
+const assistants: Assistants = {
+  ask: async (request) => {
+    // Signed in where assistants ask, and not yet here: that takes no tap.
+    if (!(await user())) {
+      toSignIn()
+      return new Promise<never>(() => undefined)
+    }
+    return json("/api/assistant/ask", post({ request }))
+  },
+  allow: async (request, machine, name, level) => {
+    const kept = (await machinesOf(here())).find((one) => one.id === machine.id)
+    if (!kept) throw new Error("signed-out")
+    const key = newKeyPair()
+    await letIn(machine, key, name, level)
+    const { url } = await json<{ url: string }>(
+      "/api/assistant/allow",
+      post({
+        request,
+        level,
+        machine: machine.id,
+        machineName: machine.name,
+        machineKey: toBase64url(kept.key),
+        key: toBase64url(key.secret),
+      }),
+    )
+    return url
+  },
+  refuse: async (request) =>
+    (await json<{ url: string }>("/api/assistant/refuse", post({ request }))).url,
+}
+
+const seen = async (): Promise<ReadonlyArray<Seen>> =>
+  json("/api/link/app/machines", await authorized())
+
+const sessions =
+  (id: string): OpenSession =>
+  async ({ plain, over }) => {
+    const machine = (await machinesOf(here())).find((one) => one.id === id)
+    if (!machine) throw new Error("signed-out")
+    let line: Line
+    try {
+      line = await connect(`/api/link/app/connect?machine=${id}`)
+    } catch (error) {
+      if ((error as Error).message === "signed-out") throw error
+      // A socket that was refused says nothing: the site is asked.
+      throw new Error(
+        (await seen()).find((one) => one.id === id)?.online ? "unreachable" : "offline",
+      )
+    }
+    try {
+      const handshake = new Initiator(sessionPattern, {
+        staticKeypair: await usable(machine.own),
+        remoteStaticPublicKey: machine.key,
+        prologue: sessionPrologue(id),
+      })
+      line.send(handshake.hello())
+      const reply = await within(20_000, line.next())
+      if (!reply) throw new Error("offline")
+      handshake.read(reply)
+      await handshake.prepare()
+      const { secure, last } = handshake.finish(new Uint8Array())
+      line.send(last)
+      let open = true
+      const end = () => {
+        if (!open) return
+        open = false
+        line.close()
+        over()
+      }
+      line.each((sealed) => {
+        if (!open) return
+        if (!sealed) return end()
+        try {
+          plain(secure.open(sealed))
+        } catch {
+          // Changed, repeated or left out on its way: nothing after it is worth hearing.
+          end()
+        }
+      })
+      return {
+        send: (one) => open && line.send(secure.seal(one)),
+        // What was said last goes first: the word that a page is locked, say.
+        close: () => setTimeout(end, 50),
+      }
+    } catch (error) {
+      line.close()
+      throw error
+    }
+  }
+
+export const web: Host = {
+  name: "browser",
+  signIn: {
+    at: "here",
+    who: async () => (await user())?.email ?? null,
+    start: async () => {
+      const one = await user()
+      if (!one) return toSignIn()
+      const made = toBase64url(randomBytes(32))
+      await json("/api/link/browser", post({ request: tokenHash(made), name: browserName() }))
+      await keepToken({ user: one.id, token: made })
+    },
+  },
+  state: async () => {
+    await user().catch(() => null)
+    const own = here()
+    return {
+      site: location.origin,
+      signed_in: own !== "" && (await tokenOf(own)) !== undefined,
+      machines: (await machinesOf(own)).map(({ id, name }): Machine => ({ id, name })),
+      keys: null,
+    }
+  },
+  signOut: async () => {
+    await json("/api/link/app/leave", await authorized({ method: "POST" })).catch(() => undefined)
+    await dropToken(here())
+  },
+  seen,
+  forget: async (id) => {
+    await dropTickets(id)
+    await dropMachine(here(), id)
+  },
+  pair,
+  answer,
+  paired,
+  sessions,
+  prove: ({ challenge, passkey }) => sign(challenge, [passkey]),
+  tickets: { take: takeTicket, keep: keepTicket, drop: dropTickets },
+  assistants,
+}

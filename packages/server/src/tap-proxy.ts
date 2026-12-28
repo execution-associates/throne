@@ -36,6 +36,7 @@ import {
 import { join } from "node:path"
 import type { Socket } from "bun"
 import { stateDir } from "./store.ts"
+import { MaskBook, maskFile, maskSealer } from "./mask-book.ts"
 import { Tap } from "./tap.ts"
 import { anthropicHost, forwardInjected, rulesByHost, type TapRule } from "./tap-inject.ts"
 
@@ -338,55 +339,69 @@ export class NetworkHosts {
 
   /** The hosts decrypted now. */
   hosts(): ReadonlyArray<string> {
-    return [...this.rules.keys()].sort()
-  }
-
-  /** The loopback port a CONNECT to `host`:443 is decrypted on, or undefined to tunnel it. */
-  portOf(host: string): number | undefined {
-    return this.servers.get(host.toLowerCase())?.server.port
+    return [...this.servers.keys()].sort()
   }
 
   /**
-   * Takes throne's rules: a host no rule names any more loses its authority,
-   * its key with it. Every host's authority and server is made first; only
-   * when all are up do the rules change, so a failure leaves the tap as it was.
+   * The loopback port a CONNECT to `host`:443 is decrypted on, or undefined to tunnel it. One that
+   * a rule names and that could not be served is tried again, and throws: a request to it would
+   * go on without its credential.
+   */
+  portOf(host: string): number | undefined {
+    const name = host.toLowerCase()
+    if (!this.servers.has(name) && this.rules.has(name)) {
+      this.serve(name)
+      this.trust = writeTrust(this.dir, this.hosts(), this.system)
+    }
+    return this.servers.get(name)?.server.port
+  }
+
+  /** Serves one host with a certificate of its own, in place of what served it with an older one. */
+  private serve(host: string): void {
+    const certs = ensureCertificates(hostDir(this.dir, host), host)
+    const cert = readFileSync(certs.cert, "utf8")
+    const held = this.servers.get(host)
+    if (held?.cert === cert) return
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      // An API may stream its answer for as long as it likes.
+      idleTimeout: 0,
+      tls: { cert, key: readFileSync(certs.key) },
+      fetch: (request) =>
+        forwardInjected(request, host, this.rules.get(host) ?? [], this.origin?.(host)),
+    })
+    held?.server.stop(true)
+    this.servers.set(host, { server, cert })
+  }
+
+  /**
+   * Takes throne's rules: a host no rule names any more loses its authority, its key with it. One
+   * host whose certificate cannot be made holds up none of the others, nor the sessions that
+   * start through the tap: it alone is refused until it can be (`portOf`).
    */
   apply(generation: string, given: ReadonlyArray<TapRule>): void {
-    const byHost = rulesByHost(given)
-    mkdirSync(join(this.dir, "hosts"), { recursive: true, mode: 0o700 })
-    const started = new Map<string, { server: Bun.Server<undefined>; cert: string }>()
-    try {
-      for (const host of byHost.keys()) {
-        const certs = ensureCertificates(hostDir(this.dir, host), host)
-        const cert = readFileSync(certs.cert, "utf8")
-        if (this.servers.get(host)?.cert === cert) continue
-        const server = Bun.serve({
-          hostname: "127.0.0.1",
-          port: 0,
-          // An API may stream its answer for as long as it likes.
-          idleTimeout: 0,
-          tls: { cert, key: readFileSync(certs.key) },
-          fetch: (request) =>
-            forwardInjected(request, host, this.rules.get(host) ?? [], this.origin?.(host)),
-        })
-        started.set(host, { server, cert })
-      }
-    } catch (error) {
-      for (const held of started.values()) held.server.stop(true)
-      throw error
-    }
+    this.rules = rulesByHost(given)
+    this.generation = generation
     for (const [host, held] of this.servers) {
-      if (byHost.has(host) && !started.has(host)) continue
+      if (this.rules.has(host)) continue
       held.server.stop(true)
       this.servers.delete(host)
     }
-    for (const [host, held] of started) this.servers.set(host, held)
-    for (const host of keptHosts(this.dir)) {
-      if (!byHost.has(host)) rmSync(hostDir(this.dir, host), { recursive: true, force: true })
+    for (const host of this.rules.keys()) {
+      try {
+        mkdirSync(join(this.dir, "hosts"), { recursive: true, mode: 0o700 })
+        this.serve(host)
+      } catch (error) {
+        console.log(
+          `throne tap: ${host} is not served: ${error instanceof Error ? error.message : error}`,
+        )
+      }
     }
-    this.rules = byHost
-    this.generation = generation
-    this.trust = writeTrust(this.dir, [...byHost.keys()], this.system)
+    for (const host of keptHosts(this.dir)) {
+      if (!this.rules.has(host)) rmSync(hostDir(this.dir, host), { recursive: true, force: true })
+    }
+    this.trust = writeTrust(this.dir, this.hosts(), this.system)
   }
 
   stop(): void {
@@ -441,13 +456,25 @@ export function rulesOf(body: unknown):
   return { generation, rules: kept, masks: keptMasks, unmasked: keptUnmasked }
 }
 
+/** Just started, a request waits this long for throne to say what to hide, then is refused. */
+export const masksWaitMs = 10_000
+
 /** The process `throne tap` runs: until it is stopped. */
 export async function runTap(): Promise<void> {
-  const dir = tapDir()
-  const certs = ensureCertificates(dir)
-  const tap = new Tap()
   const port = Number(process.env.THRONE_TAP_PORT ?? defaultTapPort)
-  const control = tapSocket()
+  const book = new MaskBook({ file: maskFile(), sealer: maskSealer() }, masksWaitMs)
+  startTap({ dir: tapDir(), port, tap: new Tap(undefined, undefined, book) })
+  console.log(`throne tap: proxy on 127.0.0.1:${port}, control on ${tapSocket()}`)
+  // The listeners keep the process alive.
+  await new Promise(() => {})
+}
+
+/** The tap's listeners: the proxy, Anthropic decrypted behind it, and throne's socket. */
+export function startTap({ dir, port, tap }: { dir: string; port: number; tap: Tap }): {
+  readonly stop: () => void
+} {
+  const certs = ensureCertificates(dir)
+  const control = join(dir, "tap.sock")
   rmSync(control, { force: true })
 
   // api.anthropic.com as a session reaches it, decrypted. A stream may stay
@@ -469,7 +496,7 @@ export async function runTap(): Promise<void> {
     hosts: network.hosts(),
     generation: network.generation,
   })
-  Bun.serve({
+  const controls = Bun.serve({
     unix: control,
     fetch: async (request) => {
       const url = new URL(request.url)
@@ -479,8 +506,9 @@ export async function runTap(): Promise<void> {
         const given = rulesOf(await request.json().catch(() => undefined))
         if (!given) return new Response("bad rules", { status: 400 })
         try {
+          // The masks first: whatever becomes of the hosts, what they hide is hidden.
+          tap.book?.set(given.masks, given.unmasked)
           network.apply(given.generation, given.rules)
-          tap.setMasks(given.masks, given.unmasked)
         } catch (error) {
           return new Response(error instanceof Error ? error.message : "could not apply", {
             status: 500,
@@ -514,7 +542,7 @@ export async function runTap(): Promise<void> {
       },
     })
 
-  Bun.listen<Client>({
+  const proxy = Bun.listen<Client>({
     hostname: "127.0.0.1",
     port,
     socket: {
@@ -545,12 +573,12 @@ export async function runTap(): Promise<void> {
         client.state = "opening"
         if (after.length > 0) client.early.push(new Uint8Array(after))
         const tls = route.kind === "connect" && route.port === 443
-        const decrypt = !tls
-          ? undefined
-          : route.host.toLowerCase() === anthropic
-            ? (inner.port ?? 0)
-            : network.portOf(route.host)
         try {
+          const decrypt = !tls
+            ? undefined
+            : route.host.toLowerCase() === anthropic
+              ? (inner.port ?? 0)
+              : network.portOf(route.host)
           const far = await open(socket, route.host, route.port, decrypt)
           client.peer = new Side(far as Socket<unknown>)
           if (route.kind === "connect")
@@ -577,7 +605,12 @@ export async function runTap(): Promise<void> {
       },
     },
   })
-  console.log(`throne tap: proxy on 127.0.0.1:${port}, control on ${control}`)
-  // The listeners keep the process alive.
-  await new Promise(() => {})
+  return {
+    stop: () => {
+      proxy.stop(true)
+      controls.stop(true)
+      inner.stop(true)
+      network.stop()
+    },
+  }
 }

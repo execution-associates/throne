@@ -80,6 +80,7 @@ import {
   LoadParked,
   LoadProjects,
   LoadProviders,
+  LoadSetupNeed,
   LoadSeen,
   LoadOlderTranscript,
   LoadTranscript,
@@ -231,6 +232,7 @@ import {
   TIDE,
   TIDE_STRENGTH,
   wholeDim,
+  xtermTheme,
 } from "./domain/themes.ts"
 import { emptyWorld, type World } from "./domain/world.ts"
 import { AppMessage } from "./messages.ts"
@@ -293,6 +295,7 @@ import { JobNew } from "./jobs/JobNew.ts"
 import { JobPage } from "./jobs/JobPage.ts"
 import { JobsIndex, JobsTabs } from "./jobs/JobsIndex.ts"
 import { LogPage } from "./log/LogPage.ts"
+import { SetupPage } from "./setup/SetupPage.ts"
 import { bodyClass, pageClass } from "./jobs/parts.ts"
 import { Webhooks } from "./webhooks/Webhooks.ts"
 import { Bar } from "./ui.ts"
@@ -311,6 +314,7 @@ import {
   jobsRoute,
   logRoute,
   nowRoute,
+  setupRoute,
   docRoute,
   parkedRoute,
   placeOf,
@@ -1777,6 +1781,7 @@ export const App = Html.component({
       .run(LoadPlan.make())
       .run(LoadNeedsMe.make())
       .run(LoadJobRuns.make())
+      .run(LoadSetupNeed.make())
     const tag = $.props.route._tag
     if (fromChanges && onChanges) {
       return start.run(savePane(first.id, onChanges.kept)).run(replace(agentRoute(first.id)))
@@ -5288,6 +5293,20 @@ export const App = Html.component({
         return bot(message.name, "restart")
       case "DismissedBotAlert":
         return dismissBot(message.name)
+      case "NeedsSetup":
+        // Only a page opened on Now, as a fresh machine's is: a link still leads where it says.
+        return placeOf(model.route).kind === "now" && model.openAsk === null
+          ? $.set(model).run(replace(setupRoute))
+          : model
+      case "ChangedSetup":
+        return $.run(LoadProviders.make()).run(LoadModels.make())
+      case "LeftSetup":
+        return $.set(model).run(replace(nowRoute))
+      case "CreatedFirstAgent":
+        // Not listed yet: its page waits for the fleet rather than saying it is gone.
+        return $.set({ ...model, awaiting: message.address }).run(
+          replace(agentRoute(message.address.replaceAll("/", "~"))),
+        )
       case "ChangedBot":
         return $.run(LoadBots.make())
       case "PressedForkBot":
@@ -6384,6 +6403,19 @@ export const App = Html.component({
           return AgentsList(h, model, place)
         case "bots":
           return BotsList(h, model, place)
+        case "setup":
+          return SetupPage(h, {
+            key: "setup",
+            props: {
+              painting: xtermTheme(theme, model.appearance.text),
+              folders: world.projects.map((one) => one.path),
+            },
+            onEmit: {
+              Changed: () => AppMessage.ChangedSetup(),
+              StartedAgent: ({ address }) => AppMessage.CreatedFirstAgent({ address }),
+              Left: () => AppMessage.LeftSetup(),
+            },
+          })
         case "parked": {
           const parked = world.parked.find((one) => one.id === place.id)
           return parked ? ParkedView(h, model, parked) : gone("This done agent")

@@ -940,6 +940,10 @@ export class Shares {
     const r = await this.row(page, id)
     if (r) await (await this.edge(r)).post("signout")
   }
+  /** Whether an ask's yes would share something: throne's own ask, for an agent's proposal. */
+  async proposed(ask: string): Promise<boolean> {
+    return (await this.db.get("SELECT 1 FROM share_requests WHERE ask=?", ask)) !== undefined
+  }
   private async settle(req: Proposal) {
     let done = true
     try {

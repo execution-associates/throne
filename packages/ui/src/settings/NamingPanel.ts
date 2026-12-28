@@ -141,8 +141,8 @@ const sourceWords = (source: string, naming: NamingSettings): string =>
 /**
  * Settings › Agents › Naming, as today's throne's Internal AI: the
  * OpenAI-compatible endpoint throne asks first to name new agents (from their
- * prompt) and terminals (from their command and folder), then the local agent
- * CLIs (claude, codex, opencode, omp, pi), whichever answers first. Each field
+ * prompt) and terminals (from their command and folder), then each agent's own
+ * provider and no other (naming-source.ts). Each field
  * is saved when it loses focus; the model list is a hint, since any id can be
  * typed in.
  */
@@ -274,7 +274,7 @@ export const NamingPanel = Html.component({
           : !on
             ? "Off"
             : model.naming.baseUrl === ""
-              ? "On, by this machine's agent CLIs"
+              ? "On, by each agent's own provider"
               : `On, by ${model.naming.model || "an endpoint with no model chosen"}`,
       warn: on && model.naming?.baseUrl !== "" && model.naming?.model === "",
       title: "Naming",
@@ -333,7 +333,7 @@ export const NamingPanel = Html.component({
             message: M.ToggledNaming(),
           }),
           hint(
-            "Asks the endpoint below first when one is set, then the first local CLI that answers (claude, codex, opencode, omp, pi).",
+            "Asks the endpoint below when one is set. Else the provider the agent runs on, and no other; if that fails, the name is made from the prompt's first words.",
           ),
         ),
         FormRow(

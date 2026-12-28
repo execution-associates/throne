@@ -3,14 +3,44 @@
 // ("the hello agent"), as a voice assistant passes them on. And the one row
 // every agent tool answers with, so list_agents, get_agent and whoami agree.
 import { hostname } from "node:os"
-import { botParentOf, pageOf, parentOf, terminalKind, type Terminal } from "@throne/protocol"
+import {
+  agentPrograms,
+  botParentOf,
+  type Fleet,
+  pageOf,
+  parentOf,
+  terminalKind,
+  type Terminal,
+} from "@throne/protocol"
 import { ActionError } from "./actions.ts"
 import { publicHostname } from "./cloudflare.ts"
 import { channelsFromLabels } from "./dev-channels.ts"
+import { overAssistant } from "./gateway/http.ts"
 
 /** The machine a terminal runs on: null for this one. */
 export const machineOfAddress = (address: string): string | null =>
   address.includes("/") ? address.slice(0, address.indexOf("/")) : null
+
+/**
+ * Whether a terminal is an agent's or a bot's beyond doubt: one that runs now runs such a program,
+ * and so is no shell that an agent left behind, whatever its label still says.
+ */
+const surelyAgent = (terminal: Terminal): boolean => {
+  const labelled = ["agent", "bot"].includes(terminal.labels["throne.kind"] ?? "")
+  return terminal.live
+    ? terminalKind(terminal) !== "terminal" &&
+        (labelled || agentPrograms.has(terminal.program ?? ""))
+    : labelled
+}
+
+/**
+ * The terminals as whoever asks now may know them. For an assistant over the link there are agents
+ * and bots and nothing else, so no tool of its can name a shell, by address, name or title.
+ */
+export const fleetForCaller = (fleet: Fleet): Fleet =>
+  overAssistant() === undefined
+    ? fleet
+    : { ...fleet, terminals: fleet.terminals.filter(surelyAgent) }
 
 /** This machine's own names: what a caller may say for it. */
 export const thisMachineNames = (): ReadonlyArray<string> => {

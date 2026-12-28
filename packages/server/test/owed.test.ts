@@ -408,7 +408,8 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
   expect(started).toMatchObject({ status: 200, json: { address: "t9" } })
   expect(w.runs[0]).toMatchObject({
     // A profile on throne's gateway, with a model it translates (gateway-mode.ts).
-    argv: ["claude", "--permission-mode", "bypassPermissions"],
+    // Nobody accepted bypass permissions mode in the Claude Code of a test's machine.
+    argv: ["claude", "--permission-mode", "default"],
     cwd: "/p/throne",
     labels: {
       "throne.kind": "agent",

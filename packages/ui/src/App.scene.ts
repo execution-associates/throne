@@ -61,6 +61,7 @@ import {
   SavePane,
   DeleteBot,
   ForkAgent,
+  LoadSetupNeed,
 } from "./commands.ts"
 import { ask } from "./domain/chat.fixtures.ts"
 import type { Ask } from "./domain/chat.ts"
@@ -144,6 +145,7 @@ const scene = (
       .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
+      .resolve(LoadSetupNeed, Component.noop)
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
       s.resolve(RenderTexture, Component.noop)
     // The page root painted in the theme (the iOS status bar strip).
@@ -207,6 +209,15 @@ describe("Settings › Appearance › Show Codex usage", () => {
 })
 
 describe("the footer's usage", () => {
+  it.effect("nothing stands for a program nobody is signed in to", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute, [], [], undefined, [
+        { name: "Claude Code", limits: [], err: "not signed in" },
+      ])
+      s.expect(withClass("usage-metrics")).toHaveText("")
+    }),
+  )
+
   const read = (asOf: string, percent: number): ReadonlyArray<UsageProvider> => [
     { name: "Claude Code", asOf, limits: [{ label: "7-Day Rolling", percent, elapsedPct: 50 }] },
   ]

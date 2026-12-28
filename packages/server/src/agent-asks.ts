@@ -323,6 +323,8 @@ export interface AgentAsksOptions {
   readonly now?: () => number
   /** How long a dismissal can be undone before the agent hears of it. */
   readonly undoMs?: number
+  /** Why whoever asks now may not give this answer, for one whose yes does something. */
+  readonly refused?: (ask: string, choice: string | undefined) => Promise<string | undefined>
   /** Called after any change to an ask, with its view (the UI's stream). */
   readonly changed?: (ask: AgentAskView) => void
   /** How long a line handed to a pull waits for its acknowledgement. */
@@ -1002,6 +1004,12 @@ export class AgentAsks {
 
   // ---- the person's side
 
+  /** Refuses an answer that whoever gives it now may not, where the deed is done. */
+  private async mayAnswer(ask: string, choice: string | undefined): Promise<void> {
+    const why = await this.options.refused?.(ask, choice)
+    if (why !== undefined) throw new AskError(why, 403)
+  }
+
   async answer(
     id: string,
     req: { choice?: string | undefined; other?: string | undefined },
@@ -1012,6 +1020,7 @@ export class AgentAsks {
     await this.sweep()
     const row = await this.row(id)
     if (!row) throw new AskError("no ask has that id", 404)
+    await this.mayAnswer(row.id, req.choice)
     if (row.state !== "open") {
       // Answering again what was answered the same way is no error.
       if (row.state === "answered") return this.view(row)
@@ -1049,6 +1058,7 @@ export class AgentAsks {
         throw new AskError("give exactly one of choice and other for each question")
       }
     }
+    for (const one of answers) await this.mayAnswer(one.ask, one.choice)
     await this.sweep()
     const now = this.now()
     const { members, changed } = await this.db.tx(async () => {

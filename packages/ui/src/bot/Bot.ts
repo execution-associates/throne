@@ -20,6 +20,7 @@ import { Tag } from "../ui/Badge.ts"
 import { PaneToggle } from "../ui/PaneToggle.ts"
 import { Button, ButtonLink, HeaderMenuButton, RemoteLink } from "../ui/Button.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
+import { Unmasked } from "../ui/unmasked.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
 import { emptyClass, errorClass } from "./parts.ts"
@@ -558,6 +559,7 @@ export const BotPage = Html.component({
         typeof bot.error === "string" &&
         bot.error !== "" &&
         notice("status", bot.error),
+      Unmasked(h, h.props.terminal),
       body,
     )
   },

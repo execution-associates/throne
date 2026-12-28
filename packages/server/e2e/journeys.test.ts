@@ -9,11 +9,15 @@ import { run as bot } from "./bot.ts"
 import { run as library } from "./library.ts"
 import { run as pins } from "./pins.ts"
 import { run as jobs } from "./jobs.ts"
+import { run as link } from "./link.ts"
+import { run as linkBrowser } from "./link-browser.ts"
 import { run as log } from "./log.ts"
 import { run as mcpEvents } from "./mcp-events.ts"
 import { run as plan } from "./plan.ts"
 import { run as jobLibrary, saves } from "./job-library.ts"
 import { calls, controls as pipelineControls, run as pipelines } from "./pipelines.ts"
+import { run as setup } from "./setup.ts"
+import { run as setupBrowser } from "./setup-browser.ts"
 import { run as push } from "./push.ts"
 import { run as formerName } from "./former-name.ts"
 import { run as gatewaySignIn } from "./gateway-signin.ts"
@@ -29,6 +33,7 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     await Bun.$`bunx vite build --outDir ../../.dev/e2e/ui --emptyOutDir --logLevel error`.cwd(
       resolve(import.meta.dir, "../../ui"),
     )
+    await Bun.$`bun run build:open`.cwd(resolve(import.meta.dir, "../../.."))
   }, 180_000)
 
   // The longest first: they run side by side, and one begun late would be waited for alone.
@@ -86,6 +91,26 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     "throne's page inside Claude answers an ask, chats, types in a terminal and edits a Doc over the connector",
     () => journey("claude-view", claudeView),
     120_000,
+  )
+  test(
+    "a browser opens the machine with its person's passkey, lets a phone in, and apps only refuses both",
+    () => journey("link-browser", linkBrowser),
+    180_000,
+  )
+  test(
+    "an app let in at the shell works over a relay that reads nothing, until the shell takes it away",
+    () => journey("link", link),
+    120_000,
+  )
+  test(
+    "a new machine is set up from an ordinary browser, over the link",
+    () => journey("setup-browser", setupBrowser),
+    180_000,
+  )
+  test(
+    "a fresh machine is set up in the app, and its first agent runs on what was connected",
+    () => journey("setup", setup),
+    180_000,
   )
   test(
     "pinned bots keep their order, and agents move under bots and agents",

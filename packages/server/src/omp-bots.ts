@@ -4,6 +4,7 @@
 // omp, takes each event on its private socket instead and hands it to the
 // session as a user turn (`channel` in omp-extension.js). Only the bot's own
 // terminal's omp is asked, and only while the bot's relay holds its events.
+import { isThroneOmpModel, ompRolesOn } from "./setup/omp-config.ts"
 import { mkdir, readdir, rename, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -28,15 +29,21 @@ export const ompBotNote = [
 export const ompBotOverlay = { mcp: { shared: false, idleStopMinutes: 30000 } }
 
 /** Writes the overlay where omp on this machine reads it (`--config`), and answers its path. */
-export async function prepareOmpBotOverlay(home = process.env.HOME ?? homedir()): Promise<string> {
+export async function prepareOmpBotOverlay(
+  home = process.env.HOME ?? homedir(),
+  /** The bot's model: on a provider connected in the setup, all of its work runs there (omp-config.ts). */
+  model = "",
+): Promise<string> {
   const dir = join(home, ".throne", "omp")
   await mkdir(dir, { recursive: true, mode: 0o700 })
-  const path = join(dir, "bot.yml")
+  const own = isThroneOmpModel(model)
+  const path = join(dir, own ? `bot-${Bun.hash(model).toString(36)}.yml` : "bot.yml")
+  const overlay = own ? { ...ompBotOverlay, modelRoles: ompRolesOn(model) } : ompBotOverlay
   const temp = `${path}.${crypto.randomUUID()}`
   // JSON is YAML.
   await writeFile(
     temp,
-    `# throne's omp settings for bots (omp-bots.ts)\n${JSON.stringify(ompBotOverlay, null, 2)}\n`,
+    `# throne's omp settings for bots (omp-bots.ts)\n${JSON.stringify(overlay, null, 2)}\n`,
     {
       mode: 0o600,
     },

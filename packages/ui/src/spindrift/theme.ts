@@ -38,9 +38,9 @@ const parseColor = (css: string): Rgb => {
 export const css = ([r, g, b]: Rgb) =>
   `rgb(${Math.round(r * 255)} ${Math.round(g * 255)} ${Math.round(b * 255)})`
 
-export const readTheme = (node: Element): FxTheme => {
-  const style = getComputedStyle(node)
-  const c = (name: string) => parseColor(style.getPropertyValue(name).trim())
+/** The shaders' colours, from whatever holds them by name. */
+export const themeOf = (value: (name: string) => string): FxTheme => {
+  const c = (name: string) => parseColor(value(name).trim())
   const paper = c("--fx-paper")
   const dark = paper[0] * 0.3 + paper[1] * 0.6 + paper[2] * 0.1 < 0.45
   return {
@@ -51,6 +51,11 @@ export const readTheme = (node: Element): FxTheme => {
     glow: c("--fx-glow"),
     dark,
   }
+}
+
+export const readTheme = (node: Element): FxTheme => {
+  const style = getComputedStyle(node)
+  return themeOf((name) => style.getPropertyValue(name))
 }
 
 /**
@@ -70,8 +75,12 @@ export const onThemeChange = (node: Element, changed: () => void) => {
     })
   const reduced = matchMedia("(prefers-reduced-motion: reduce)")
   reduced.addEventListener("change", fire)
+  // Outside the app the colours are a stylesheet's, by the system's scheme (look.css).
+  const light = matchMedia("(prefers-color-scheme: light)")
+  if (!root) light.addEventListener("change", fire)
   return () => {
     watch.disconnect()
+    light.removeEventListener("change", fire)
     reduced.removeEventListener("change", fire)
   }
 }

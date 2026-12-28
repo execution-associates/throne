@@ -8,7 +8,7 @@
 import { Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
-import { phone } from "./Field.ts"
+import { phone } from "./paint.ts"
 import { drift, glyphs } from "./glsl.ts"
 import { addSurface, fullscreen, type Handle, quality } from "./stage.ts"
 import { onThemeChange, readTheme } from "./theme.ts"

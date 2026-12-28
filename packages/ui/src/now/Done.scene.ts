@@ -27,6 +27,7 @@ import {
   RenderTexture,
   ReopenAskNow,
   ResumeParked,
+  LoadSetupNeed,
 } from "../commands.ts"
 import { Menu, MenuEvents } from "effect/ui/kit"
 import { ask, at, epoch } from "../domain/chat.fixtures.ts"
@@ -109,6 +110,7 @@ const scene = () =>
       .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
+      .resolve(LoadSetupNeed, Component.noop)
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
       s.resolve(RenderTexture, Component.noop)
     s.expectMount(PaintChrome({ color: "#15101d", scheme: "dark" }))

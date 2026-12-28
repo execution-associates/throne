@@ -177,6 +177,16 @@ export type StartAgent = typeof StartAgent.Type
 
 /** A terminal throne started carries this label; its value is the kind. */
 export const kindLabel = "throne.kind"
+/** On a session whose requests to its model throne's gateway masks. The tap's own say `throne.tap`. */
+export const maskedLabel = "throne.masked"
+/** On a session nothing masks: why (`UnmaskedWhy`), which its page puts in words. */
+export const unmaskedLabel = "throne.unmasked"
+/**
+ * tap: the tap was down as it started; omp: a login or provider of omp's own; endpoint: a model
+ * endpoint that is not throne's gateway; machine: it runs on another machine; sdk: the Agent SDK on
+ * the Claude API key; environment: its own environment settings go around the tap.
+ */
+export type UnmaskedWhy = "tap" | "omp" | "endpoint" | "machine" | "sdk" | "environment"
 /** The repository's name, which groups its agents. */
 export const projectLabel = "throne.project"
 /** The repository an agent's checkout was made from. */
@@ -561,13 +571,15 @@ export const ProviderModel = Schema.Struct({
   addedAt: Schema.optional(Schema.String),
   /** The provider's model list stopped offering it: kept so nothing naming it breaks silently. */
   gone: Schema.optional(Schema.Boolean),
+  /** Named by hand though the provider does not list it, and answered: a refresh never marks it gone. */
+  typed: Schema.optional(Schema.Boolean),
 })
 export type ProviderModel = typeof ProviderModel.Type
 
 /**
  * A model provider behind throne's model gateway (`/llm`). A session asks for
- * `<name>/<model id>`. `key` is a secret reference (`op://vault/item/field` or
- * `env:NAME`), never the key. The `codex` provider is detected, not saved.
+ * `<name>/<model id>`. `key` is a secret reference (`op://vault/item/field`,
+ * `env:NAME` or `secret:NAME`), never the key. The `codex` provider is detected, not saved.
  */
 export const Provider = Schema.Struct({
   name: Schema.String,
@@ -620,7 +632,7 @@ export type NamingLlm = typeof NamingLlm.Type
 export const NamingSettings = Schema.Struct({
   /** The OpenAI-compatible endpoint asked first (today's throne's Internal AI); null for none. */
   llm: Schema.NullOr(NamingLlm),
-  /** claude: then the local agent CLIs in turn (claude, codex, opencode, omp, pi); none: the endpoint alone. */
+  /** claude: then the agent's own provider and no other, then a name made here; none: the endpoint alone. */
   fallback: Schema.Literals(["claude", "none"]),
   agents: Schema.Boolean,
   terminals: Schema.Boolean,

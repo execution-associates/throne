@@ -69,6 +69,49 @@ export interface TapRules {
   ): Promise<TapStatus | undefined>
 }
 
+/** A process that masks what goes to models beside the tap: the gateway's own (llm-service.ts). */
+export interface MaskHolder {
+  /** What it was last told, null for nothing yet; undefined while it is down. */
+  generation(): Promise<string | null | undefined>
+  tell(
+    generation: string,
+    masks: ReadonlyArray<TapMask>,
+    unmasked: Readonly<Record<string, ReadonlyArray<string>>>,
+  ): Promise<void>
+}
+
+/** The gateway's process, over its socket in throne's state folder. */
+export class GatewayMasks implements MaskHolder {
+  constructor(private readonly socket: string) {}
+
+  private ask(init: RequestInit = {}): Promise<Response | undefined> {
+    return fetch("http://llm/masks", {
+      unix: this.socket,
+      signal: AbortSignal.timeout(5000),
+      ...init,
+    } as RequestInit).catch(() => undefined)
+  }
+
+  async generation(): Promise<string | null | undefined> {
+    const answer = await this.ask()
+    if (!answer?.ok) return undefined
+    const { generation } = (await answer.json()) as { generation?: unknown }
+    return typeof generation === "string" ? generation : null
+  }
+
+  async tell(
+    generation: string,
+    masks: ReadonlyArray<TapMask>,
+    unmasked: Readonly<Record<string, ReadonlyArray<string>>>,
+  ): Promise<void> {
+    await this.ask({
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ generation, rules: [], masks, unmasked }),
+    })
+  }
+}
+
 export class TapClient implements TapReader, TapRules {
   constructor(private readonly socket: string = tapSocket()) {}
 

@@ -14,12 +14,13 @@
 //       it is; --json prints the whole result. A tool's error exits 1.
 //
 // The default server is throne at $THRONE_URL, else this machine's
-// (127.0.0.1:$THRONE_PORT, 8390 by default), as this terminal
+// (local-base.ts), as this terminal
 // ($HC_TERMINAL_ID) when there is one. A header's value can be env:NAME or
 // file:PATH, so a token stays out of the command line.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { readFileSync } from "node:fs"
+import { localBase } from "./local-base.ts"
 import { throneVersion } from "./version.ts"
 
 type Env = Record<string, string | undefined>
@@ -37,14 +38,8 @@ export class McpCliError extends Error {
 
 const usageError = (message: string) => new McpCliError(message, 2)
 
-/** This throne's /mcp: $THRONE_URL, else 127.0.0.1:$THRONE_PORT (8390). */
-export const localMcp = (env: Env = process.env): string => {
-  const url = env.THRONE_URL?.trim()
-  const base = url
-    ? url.replace(/\/+$/, "")
-    : `http://127.0.0.1:${env.THRONE_PORT?.trim() || "8390"}`
-  return `${base}/mcp`
-}
+/** This throne's /mcp. */
+export const localMcp = (env: Env = process.env): string => `${localBase(env)}/mcp`
 
 /** snake_case and camelCase to kebab-case, as mcp2cli names commands and flags. */
 export function kebab(name: string): string {

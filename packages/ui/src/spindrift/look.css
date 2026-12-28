@@ -1,0 +1,101 @@
+/* Throne's default look, light and dark, for a page that is not the app: the linked page before
+   its script runs, and the site's own pages. Made from the themes by `bun run look`
+   (packages/ui/scripts/look.ts); never edited. */
+:root[data-look="throne"] {
+  color-scheme: dark;
+  --t-ink: #15101d;
+  --t-ink-deep: #100c16;
+  --t-panel: #1e1828;
+  --t-fg: #ede4eb;
+  --t-text: #dcd3db;
+  --t-muted: #c9bdc9;
+  --t-peach: #febe75;
+  --t-coral: #f2607a;
+  --t-good: #6fc7d1;
+  --t-warn: #febe75;
+  --t-bad-words: #f0a2b3;
+  --t-good-words: #6fc7d1;
+  --t-fx-ink: #08060c;
+  --t-fx-paper: #15101d;
+  --t-fx-core: #363458;
+  --t-fx-cool: #8a8ff0;
+  --t-fx-warm: #f78478;
+  --t-fx-glow: #febe75;
+  --t-scrim: color-mix(in srgb, #15101d 70%, transparent);
+  --t-plate-a: 55%;
+  --t-wash-a: 21%;
+  --t-soak-a: 18%;
+  --t-weight: 450;
+  --t-sans: "Host Grotesk", system-ui, sans-serif;
+  --t-label: "Martian Mono", "JetBrains Mono", ui-monospace, monospace;
+  --t-r-control: 8px;
+  --t-r-surface: 14px;
+  --t-lines: 0.6;
+  --t-ring: 2px;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-look="throne"]:not([data-theme="dark"]) {
+    color-scheme: only light;
+    --t-ink: #edd0a1;
+    --t-ink-deep: #e8c896;
+    --t-panel: #e2c08c;
+    --t-fg: #172d3c;
+    --t-text: #283a44;
+    --t-muted: #314451;
+    --t-peach: #a23516;
+    --t-coral: #a8231a;
+    --t-good: #245e5e;
+    --t-warn: #75510c;
+    --t-bad-words: #752726;
+    --t-good-words: #1e484f;
+    --t-fx-ink: #6b5e48;
+    --t-fx-paper: #edd0a1;
+    --t-fx-core: #acab97;
+    --t-fx-cool: #2f6385;
+    --t-fx-warm: #c23f1b;
+    --t-fx-glow: #dc966b;
+    --t-scrim: color-mix(in srgb, #edd0a1 70%, transparent);
+    --t-plate-a: 49%;
+    --t-wash-a: 21%;
+    --t-soak-a: 18%;
+    --t-weight: 450;
+    --t-sans: "Host Grotesk", system-ui, sans-serif;
+    --t-label: "Martian Mono", "JetBrains Mono", ui-monospace, monospace;
+    --t-r-control: 8px;
+    --t-r-surface: 14px;
+    --t-lines: 0.6;
+    --t-ring: 2px;
+  }
+}
+:root[data-look="throne"][data-theme="light"] {
+  color-scheme: only light;
+  --t-ink: #edd0a1;
+  --t-ink-deep: #e8c896;
+  --t-panel: #e2c08c;
+  --t-fg: #172d3c;
+  --t-text: #283a44;
+  --t-muted: #314451;
+  --t-peach: #a23516;
+  --t-coral: #a8231a;
+  --t-good: #245e5e;
+  --t-warn: #75510c;
+  --t-bad-words: #752726;
+  --t-good-words: #1e484f;
+  --t-fx-ink: #6b5e48;
+  --t-fx-paper: #edd0a1;
+  --t-fx-core: #acab97;
+  --t-fx-cool: #2f6385;
+  --t-fx-warm: #c23f1b;
+  --t-fx-glow: #dc966b;
+  --t-scrim: color-mix(in srgb, #edd0a1 70%, transparent);
+  --t-plate-a: 49%;
+  --t-wash-a: 21%;
+  --t-soak-a: 18%;
+  --t-weight: 450;
+  --t-sans: "Host Grotesk", system-ui, sans-serif;
+  --t-label: "Martian Mono", "JetBrains Mono", ui-monospace, monospace;
+  --t-r-control: 8px;
+  --t-r-surface: 14px;
+  --t-lines: 0.6;
+  --t-ring: 2px;
+}

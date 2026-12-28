@@ -16,6 +16,11 @@ export interface Admitted {
   readonly request: Request
   readonly url: URL
   readonly caller: AccessIdentity | undefined
+  /**
+   * The person's own app, whose key this machine's shell let in (managed/). Said only by the link
+   * itself, in this process: nothing a request holds sets it.
+   */
+  readonly link?: true
 }
 
 // Never reconstruct the caller from headers inside a route. The native listener
@@ -104,5 +109,15 @@ export function httpHandler(routes: ReadonlyArray<Route>) {
     // registry normalizes alternate spellings, for both policy and execution.
     routerConfig: { ...FindMyWay.strictConfig, maxParamLength: Number.MAX_SAFE_INTEGER },
   })
-  return (entry: Admitted) => app.handler(entry.request, Context.make(Admission, entry))
+  return Object.assign(
+    (entry: Admitted) => app.handler(entry.request, Context.make(Admission, entry)),
+    // What was registered, for whoever has to decide about every route (managed/policy.ts).
+    { registered: routes.map(({ method, path }): Registered => ({ method, path })) },
+  )
+}
+
+export interface Registered {
+  /** `*` for a route that looks at the method itself. */
+  readonly method: string
+  readonly path: string
 }
