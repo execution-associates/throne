@@ -19,14 +19,14 @@ const sending = (ids: ReadonlyArray<string>, start: number, end = start, image =
 describe("files pasted into an answer", () => {
   it("puts the shorthand where the paste landed and numbers on from the last", () => {
     const first = addFiles("see this", [], sending(["a"], 8))
-    expect(first.text).toBe("see this [Image 1]")
+    expect(first.text).toBe("see this [Image\u00a01]")
     const second = addFiles(first.text, first.files, sending(["b", "c"], 0))
-    expect(second.text).toBe("[Image 2] [Image 3] see this [Image 1]")
+    expect(second.text).toBe("[Image\u00a02] [Image\u00a03] see this [Image\u00a01]")
     expect(second.files.map((one) => one.n)).toEqual([1, 2, 3])
   })
 
   it("calls a file that is not an image an Attachment", () => {
-    expect(addFiles("", [], sending(["a"], 0, 0, false)).text).toBe("[Attachment 1]")
+    expect(addFiles("", [], sending(["a"], 0, 0, false)).text).toBe("[Attachment\u00a01]")
   })
 
   it("sends each shorthand as its path, and waits for one still going", () => {
@@ -34,18 +34,18 @@ describe("files pasted into an answer", () => {
       { id: "a", n: 1, kind: "Image", path: "/home/me/.throne/uploads/a.png" },
       { id: "b", n: 2, kind: "Image", path: null },
     ]
-    expect(resolveFiles("look [Image 1]", files)).toEqual({
+    expect(resolveFiles("look [Image\u00a01]", files)).toEqual({
       text: "look /home/me/.throne/uploads/a.png",
       waiting: false,
     })
-    expect(resolveFiles("look [Image 1] and [Image 2]", files).waiting).toBe(true)
+    expect(resolveFiles("look [Image\u00a01] and [Image\u00a02]", files).waiting).toBe(true)
     // A shorthand the person typed with no file behind it stays as typed.
-    expect(resolveFiles("[Image 9]", files).text).toBe("[Image 9]")
+    expect(resolveFiles("[Image\u00a09]", files).text).toBe("[Image\u00a09]")
   })
 
   it("takes a refused file's shorthand out", () => {
     const added = addFiles("a b", [], sending(["x"], 1))
-    expect(added.text).toBe("a [Image 1] b")
+    expect(added.text).toBe("a [Image\u00a01] b")
     expect(dropFile(added.text, added.files, "x")).toEqual({ text: "a b", files: [] })
   })
 
@@ -53,7 +53,9 @@ describe("files pasted into an answer", () => {
     const at = "/home/me/.throne/uploads/dropped-files"
     const kept = `see ${at}/1-a.png, ${at}/2-c++.pdf\n  and ${at}/1-a.png but not /srv/c.png`
     const { text, files } = readFiles(kept)
-    expect(text).toBe("see [Image 1], [Attachment 2]\n  and [Image 1] but not /srv/c.png")
+    expect(text).toBe(
+      "see [Image\u00a01], [Attachment\u00a02]\n  and [Image\u00a01] but not /srv/c.png",
+    )
     expect(resolveFiles(text, files).text).toBe(kept)
   })
 

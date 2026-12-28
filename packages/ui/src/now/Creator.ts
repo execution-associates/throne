@@ -2987,7 +2987,7 @@ export const Creator = Html.component({
                     .class("compose-chips text-13 text-strong")
                     .attr("aria-hidden", "true")
                     .onMount(ScrollsWithField())
-                    .children(Words(h, drawn), model.prompt.endsWith("\n") && " "),
+                    .children(Words(h, drawn, true), model.prompt.endsWith("\n") && " "),
                 dialog
                   .initialFocus(h.textarea)
                   .key("field")

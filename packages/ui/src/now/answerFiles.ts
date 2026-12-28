@@ -29,7 +29,9 @@ export const AnswerFileEvent = Schema.Union([
 ])
 export type AnswerFileEvent = typeof AnswerFileEvent.Type
 
-export const shorthand = (file: Pick<DraftFile, "kind" | "n">): string => `[${file.kind} ${file.n}]`
+/** Its space doesn't break, so its chip never splits across two lines. */
+export const shorthand = (file: Pick<DraftFile, "kind" | "n">): string =>
+  `[${file.kind}\u00a0${file.n}]`
 
 /**
  * The draft with new files' shorthand put where they were pasted, and the
@@ -66,7 +68,7 @@ export const dropFile = (
   const gone = files.find((one) => one.id === id)
   if (!gone) return { text, files }
   return {
-    text: text.replace(`${shorthand(gone)} `, "").replace(shorthand(gone), ""),
+    text: text.replace(new RegExp(`\\[${gone.kind}\\s${gone.n}\\] ?`), ""),
     files: files.filter((one) => one.id !== id),
   }
 }
@@ -81,7 +83,7 @@ export const resolveFiles = (
 ): { readonly text: string; readonly waiting: boolean } => {
   let waiting = false
   const resolved = text.replace(
-    /\[(Image|Attachment) (\d+)\]/g,
+    /\[(Image|Attachment)\s(\d+)\]/g,
     (whole, kind: string, n: string) => {
       const file = files.find((one) => one.kind === kind && one.n === Number(n))
       if (!file) return whole
@@ -139,8 +141,9 @@ export const fileSegments = (
 ): ReadonlyArray<string | FileSegment> => {
   const out: Array<string | FileSegment> = []
   let at = 0
-  for (const match of text.matchAll(/\[(?:Image|Attachment) \d+\]/g)) {
-    if (!files.some((one) => shorthand(one) === match[0])) continue
+  for (const match of text.matchAll(/\[(?:Image|Attachment)\s\d+\]/g)) {
+    // Typed by hand its space is an ordinary one.
+    if (!files.some((one) => shorthand(one) === match[0].replace(" ", "\u00a0"))) continue
     if (match.index > at) out.push(text.slice(at, match.index))
     out.push({ file: match[0], at: match.index })
     at = match.index + match[0].length
