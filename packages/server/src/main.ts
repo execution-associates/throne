@@ -2769,6 +2769,7 @@ const managedLink = runsLoops
         ),
       connect: (url, peer) => connectApp(url, "owner", peer),
       actions: () => actions,
+      acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
       registered: () => [
         ...handlers.access.registered,
         ...personActions.map(({ method, path }) => ({ method, path: `/api/chat/${path}` })),

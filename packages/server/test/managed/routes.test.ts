@@ -162,3 +162,23 @@ test("the checked-in decisions name every route by method, and none that throne 
   expect(lines.filter((line) => line.endsWith("undecided"))).toEqual([])
   expect(lines.filter((line) => line.endsWith("open") && !line.startsWith("/api/"))).toEqual([])
 })
+
+test("each place that files an ask of throne's own is decided on: whether its yes does something", () => {
+  const root = join(import.meta.dir, "../../src")
+  const found = [...new Bun.Glob("**/*.ts").scanSync(root)]
+    .flatMap((file) => {
+      const calls = readFileSync(join(root, file), "utf8").match(/(?:[aA]sks|agentAsks)\.create\(/g)
+      return calls ? [`${file} ${calls.length}`] : []
+    })
+    .sort()
+  expect(found).toEqual([
+    // An agent's: the answer is typed to it.
+    "agent-asks-http.ts 2",
+    // Alerts, which only say something.
+    "main.ts 3",
+    // An agent's own permission prompt, which the link may answer (answer_permission).
+    "permission-asks.ts 1",
+    // A yes shares: refused over the link (main.ts, `acts`).
+    "shares.ts 1",
+  ])
+})

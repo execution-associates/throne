@@ -3,7 +3,7 @@
 // decides, a device removed or the link ended, closes what it must within a second.
 import { mkdirSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { closed } from "@throne/link"
+import { closed, type KeyPair } from "@throne/link"
 import { type Identity, IdentityFile, isSame, keysOf } from "./identity.ts"
 import { policyLines } from "./policy.ts"
 import { RelayLink } from "./relay.ts"
@@ -11,6 +11,18 @@ import { type ManagedDeps, ManagedSession, type SessionView } from "./session.ts
 
 /** Channels that may be open at once; a relay that makes up more gets no more. */
 const channelLimit = 32
+/**
+ * Apps that may come in a second, and at once. Each costs this process some milliseconds of
+ * arithmetic, which throne's own page, jobs and bots wait for. An app opens one channel and
+ * keeps it, so nobody honest comes near this.
+ */
+const opensPerSecond = 8
+const opensAtOnce = 16
+/** So many turned away in a second is a relay to leave alone for a while. */
+const floodLimit = 100
+const floodPauseMs = 60_000
+/** How often the status file is written, at most. */
+const statusMs = 1000
 
 export interface LinkStatus {
   readonly connected: boolean
@@ -26,6 +38,12 @@ export class ManagedLink {
   private readonly sessions = new Map<number, ManagedSession>()
   private readonly timers: Array<ReturnType<typeof setInterval>>
   private since = Date.now()
+  private keys: KeyPair | undefined
+  private opens = opensAtOnce
+  private refilled = Date.now()
+  private turnedAway = 0
+  private told = 0
+  private telling: ReturnType<typeof setTimeout> | undefined
 
   constructor(
     private readonly dir: string,
@@ -71,8 +89,27 @@ export class ManagedLink {
     }
     for (const session of this.sessions.values()) session.end("revoked")
     this.relay?.stop()
+    this.keys = next && keysOf(next)
     this.relay = next && this.dial(next)
     this.tell()
+  }
+
+  /** Whether another app may come now. A flood of them ends the socket it comes on for a while. */
+  private admits(relay: RelayLink): boolean {
+    const now = Date.now()
+    const passed = now - this.refilled
+    if (passed >= 1000) this.turnedAway = 0
+    this.opens = Math.min(opensAtOnce, this.opens + (passed / 1000) * opensPerSecond)
+    this.refilled = passed >= 1000 || this.opens >= 1 ? now : this.refilled
+    if (this.opens >= 1) {
+      this.opens--
+      return true
+    }
+    if (++this.turnedAway >= floodLimit) {
+      this.turnedAway = 0
+      relay.pause(floodPauseMs)
+    }
+    return false
   }
 
   private dial(identity: Identity): RelayLink {
@@ -83,10 +120,12 @@ export class ManagedLink {
     }
     const relay = new RelayLink(identity.site, "machine", `${identity.machine}.${identity.token}`, {
       open: (channel) => {
+        // Not even answered: an answer to each would be a flood of our own.
+        if (!this.admits(relay)) return
         this.sessions.get(channel)?.gone()
         if (this.sessions.size >= channelLimit) return relay.close(channel, closed.refused)
-        const now = this.identity
-        if (!now) return relay.close(channel, closed.ended)
+        const { identity: now, keys } = this
+        if (!now || !keys) return relay.close(channel, closed.ended)
         this.sessions.set(
           channel,
           new ManagedSession(
@@ -99,7 +138,7 @@ export class ManagedLink {
               },
             },
             now,
-            keysOf(now),
+            keys,
             () => this.identity?.devices ?? [],
             this.deps,
             () => this.tell(),
@@ -126,18 +165,26 @@ export class ManagedLink {
     } catch {}
   }
 
-  /** For `throne devices`, which another process runs. */
+  /** For `throne devices`, which another process runs: soon, and once however much changes. */
   private tell() {
-    try {
-      mkdirSync(this.dir, { recursive: true, mode: 0o700 })
-      const file = join(this.dir, "status.json")
-      writeFileSync(`${file}.new`, JSON.stringify(this.status()), { mode: 0o600 })
-      renameSync(`${file}.new`, file)
-    } catch {}
+    this.telling ??= setTimeout(
+      () => {
+        this.telling = undefined
+        this.told = Date.now()
+        try {
+          mkdirSync(this.dir, { recursive: true, mode: 0o700 })
+          const file = join(this.dir, "status.json")
+          writeFileSync(`${file}.new`, JSON.stringify(this.status()), { mode: 0o600 })
+          renameSync(`${file}.new`, file)
+        } catch {}
+      },
+      Math.max(0, this.told + statusMs - Date.now()),
+    )
   }
 
   stop() {
     for (const timer of this.timers) clearInterval(timer)
+    clearTimeout(this.telling)
     for (const session of this.sessions.values()) session.gone()
     this.relay?.stop()
   }

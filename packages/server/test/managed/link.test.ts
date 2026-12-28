@@ -2,7 +2,15 @@
 // and its pages can do to a machine, which is to be nothing. The journey (packages/server/e2e)
 // has the whole of throne behind it.
 import { afterEach, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  watch,
+  writeFileSync,
+} from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import {
@@ -18,6 +26,7 @@ import {
   pairingPrologue,
   Responder,
   sessionMs,
+  sessionPrologue,
   toJson,
 } from "@throne/link"
 import type { Peer } from "../../src/app-bridge.ts"
@@ -62,6 +71,7 @@ function machineAt(relay: TestRelay, name = "home") {
   const link = new ManagedLink(dir, {
     version: "0.0.0-test",
     registered: () => [],
+    acts: [{ refusal: "trust", no: "deny", holds: async (ask) => ask.startsWith("shares-") }],
     now: () => Date.now() + clock,
     actions: () => [
       action({
@@ -638,3 +648,74 @@ test("many shells at once lose nothing of each other's", async () => {
   expect(new Set(file.read()!.devices.map((one) => one.id)).size).toBe(90)
   expect(statSync(join(dir, "identity.json")).mode & 0o777).toBe(0o600)
 })
+
+test("an answer that would do what the link refuses is refused, however it is given", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const app = await TestApp.open(relay.site, await machine.joined())
+  const say = async (path: string, body: unknown) =>
+    (await app.request("POST", `/api/agent-asks/${path}`, body)).status
+  expect(await say("shares-1/answer", { choice: "approve" })).toBe(403)
+  expect(await say("shares-1/answer", { choice: "Share" })).toBe(403)
+  expect(await say("shares-1/answer", { other: "approve" })).toBe(403)
+  expect(await say("shares%2D1/answer", { choice: "approve" })).toBe(403)
+  expect(
+    await say("answers", {
+      answers: [
+        { ask: "a", choice: "x" },
+        { ask: "shares-1", choice: "approve" },
+      ],
+    }),
+  ).toBe(403)
+  expect(machine.served).toEqual([])
+  // Its no goes through, and so does any answer that only an agent hears.
+  expect(await say("shares-1/answer", { choice: "deny" })).toBe(200)
+  expect(await say("shares-1/drop", {})).toBe(200)
+  expect(await say("plain-1/answer", { choice: "approve" })).toBe(200)
+  expect(machine.served).toHaveLength(3)
+  app.close()
+})
+
+test("a relay that floods the machine with apps holds up nothing else here, and is left alone", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const pinned = await machine.joined()
+  const app = await TestApp.open(relay.site, pinned)
+  const room = machine.file.read()!.machine
+  const hello = () =>
+    new Initiator("XK", {
+      staticKeypair: newKeyPair(),
+      remoteStaticPublicKey: pinned.key,
+      prologue: sessionPrologue(room),
+    }).hello()
+  const hellos = Array.from({ length: 20 }, hello)
+  // How late a timer of this process runs, while the flood comes from another's hands in the
+  // same bursts a socket would bring it.
+  let worst = 0
+  let due = performance.now() + 5
+  const clock = setInterval(() => {
+    worst = Math.max(worst, performance.now() - due)
+    due = performance.now() + 5
+  }, 5)
+  let written = 0
+  const watcher = watch(machine.dir, (_, name) => void (name === "status.json" && written++))
+  let calls = 0
+  const from = Date.now()
+  while (Date.now() - from < 2500) {
+    // Each comes, begins a handshake and goes, so that no limit on how many are open helps.
+    for (let at = 0; at < 30; at++) {
+      const call = relay.call(room, () => undefined)
+      call.say(hellos[calls++ % 20]!)
+      call.close()
+    }
+    await Bun.sleep(50)
+  }
+  clearInterval(clock)
+  watcher.close()
+  expect(calls).toBeGreaterThan(600)
+  expect({ late: worst < 300, writes: written < 12 }).toEqual({ late: true, writes: true })
+  // Not a socket is kept that brings this; it is dialled again later, by itself.
+  await until(() => !machine.link.status().connected)
+  expect(machine.link.status().sessions).toEqual([])
+  await app.closed
+}, 15_000)

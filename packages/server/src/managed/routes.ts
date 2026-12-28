@@ -9,7 +9,7 @@ import { apiSegments, matchAction, type Method, type ThroneAction } from "../act
 
 /** A refusal's reason, or `open`. */
 export type LinkAccess = "open" | Refusal
-type Refusal =
+export type Refusal =
   /** It answers with a secret's value, or sets one. */
   | "secret"
   /** It decides who or what reaches throne, or where its data goes. */

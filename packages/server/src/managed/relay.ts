@@ -39,6 +39,8 @@ export class RelayLink {
   private tries = 0
   private stopped = false
   private heard = 0
+  private pausing = 0
+  private lose: (() => void) | undefined
   connected = false
 
   constructor(
@@ -66,9 +68,11 @@ export class RelayLink {
       if (was) this.on.state(false)
       if (this.stopped) return
       // Soon at first, then each half minute or so: never in step with other machines.
-      const wait = Math.min(30_000, 500 * 2 ** Math.min(this.tries++, 10))
+      const wait = this.pausing || Math.min(30_000, 500 * 2 ** Math.min(this.tries++, 10))
+      this.pausing = 0
       this.timer = setTimeout(() => this.connect(), wait * (0.5 + Math.random() / 2))
     }
+    this.lose = lost
     socket.addEventListener("open", () => {
       if (this.socket !== socket) return
       clearTimeout(opening)
@@ -104,6 +108,14 @@ export class RelayLink {
     const reason = new Uint8Array(2)
     new DataView(reason.buffer).setUint16(0, code)
     this.socket?.send(packFrame(channel, frameClose, reason))
+  }
+
+  /** Leaves the relay alone for a while, and then tries again. */
+  pause(ms: number) {
+    const { socket } = this
+    if (this.stopped || !socket) return
+    this.pausing = ms
+    this.lose?.()
   }
 
   stop() {
