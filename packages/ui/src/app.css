@@ -1542,6 +1542,12 @@ select.caret {
   max-height: 40vh;
 }
 
+/* One line of it is as tall as the buttons beside it, so its words are level with their glyphs
+   at a thumb's size as at a mouse's, and with a chip's taller lines. */
+:is(.compose-box, .compose-words) > :is(.compose-field, .compose-chips) {
+  padding-block: max(0px, (var(--control-h, 28px) - 1lh) / 2);
+}
+
 /* What the composer offers as "/" or "@" is typed: never taller than the room over it. */
 .slash-list,
 .mention-list {
