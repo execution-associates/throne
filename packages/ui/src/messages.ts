@@ -602,6 +602,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   PickedSendKey: { send: Schema.Literals(["mod-enter", "enter"]) },
   ChangedSurface: { id: Schema.String, surface: Schema.Number },
   ChangedCover: { id: Schema.String, cover: Schema.Number },
+  ChangedTide: { id: Schema.String, tide: Schema.Number },
   /** Settings › Appearance › Chat text or Terminal text: one field of the chat's or the terminal's text. */
   ChangedText: {
     part: Schema.Literals(["chat", "terminal"]),

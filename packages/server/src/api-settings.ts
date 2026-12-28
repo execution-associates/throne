@@ -62,6 +62,8 @@ const Appearance = S.Struct({
       surface: S.optional(S.Number),
       /** How much the page's own colour covers it behind chats and terminals, 0 to 1. */
       cover: S.optional(S.Number),
+      /** How strongly the pattern in the header, footer and sidebar is drawn over a backdrop across the whole window, 0 to 1. */
+      tide: S.optional(S.Number),
     }),
   ),
   /** The backdrop under the whole window (the rail, bars and work areas see-through), or only at its edges. */

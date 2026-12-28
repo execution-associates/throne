@@ -455,8 +455,18 @@ export const PICTURE_WASH = 0.5
 /** How much of the field's ink soaks into a panel's corners (spindrift.css). */
 export const FIELD_SOAK = 0.18
 
-/** How strongly the tide is drawn behind the header's and the footer's text (spindrift/Tide.ts). */
-export const TIDE = { light: 0.3, dark: 0.3 } as const
+/**
+ * How strongly the water is drawn behind the header's, the footer's and the sidebar's text
+ * (spindrift/Tide.ts) at Settings' 100%, where text still reads over its every ink; and
+ * where that setting stands until it is changed.
+ */
+export const TIDE = 0.4
+export const TIDE_STRENGTH = 0.6
+/** The sidebar's share of it (spindrift.css). */
+export const SIDE_TIDE = 0.75
+/** The footer's share of that, and of a status's own colour in its small text (spindrift.css). */
+export const FOOTER_TIDE = 0.8
+export const FOOTER_LIFT = 0.65
 
 /**
  * The scrim over the field: the person's dim, raised only as far as it takes for text set

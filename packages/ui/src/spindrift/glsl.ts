@@ -62,24 +62,37 @@ void main(){
   o = vec4(c, 1.);
 }`
 
-// Tide: Spindrift's pigment, its tide line alone, for a bar: dye settling along a slow
-// wave, cool above it and warm below, its edge breaking into grain. It is measured along
-// the window (uAt), so a bar beside another carries the wave on, and it keeps to the
-// bar's foot, under the text. Drawn on nothing: the bar's own ground shows.
-export const tide =
+// Glyphs: Spindrift's raster, its slow relief alone, for the sidebar. Each cell answers how
+// high the water stands there with a glyph: a dot, a slash, a cross, a ring, a crate. It
+// thins out toward the top, and is drawn on nothing: the sidebar's own ground shows.
+export const glyphs =
   head +
   `
-uniform vec2 uAt;
+float seg(vec2 p, vec2 a, vec2 b){ vec2 pa=p-a, ba=b-a; return length(pa - ba*clamp(dot(pa,ba)/dot(ba,ba),0.,1.)); }
+float glyph(vec2 q, float lv, float w, float aa){
+  float s = 9.;
+  if (lv < .5) return 0.;
+  if (lv < 1.5) s = length(q) - .07;
+  else if (lv < 2.5) s = seg(q, vec2(-.3,-.3), vec2(.3,.3)) - w;
+  else if (lv < 3.5) s = min(seg(q, vec2(-.3,-.3), vec2(.3,.3)), seg(q, vec2(-.3,.3), vec2(.3,-.3))) - w;
+  else if (lv < 4.5) s = abs(length(q) - .3) - w;
+  else { vec2 b = abs(q) - .37; s = abs(max(b.x,b.y)) - w; s = min(s, seg(q, vec2(-.36,-.36), vec2(.36,.36)) - w); s = min(s, seg(q, vec2(-.36,.36), vec2(.36,-.36)) - w); }
+  return smoothstep(aa, -aa, s);
+}
 void main(){
-  vec2 px = gl_FragCoord.xy; float x = (px.x/uDpr + uAt.x)/260., y = px.y/uRes.y - .5, t = uT*.22;
-  float n = fbm(vec2(x*2.3 + t*.6, y*1.2 - t*.35 + uAt.y)), n2 = fbm(vec2(x*4.1 - t*.4, y*2. + 9.));
-  float s = y - (-.30 + .15*sin(x*1.3 + t*1.7 + uAt.y*.01) + .07*sin(x*3.1 - t*2.3)) + (n-.5)*.4;
-  float d = s > 0. ? exp(-pow(s/(.16+.20*n2), 1.5)) : exp(-pow(-s/(.30+.2*n2), 1.35));
-  d *= .4 + 1.1*fbm(vec2(x*.9 - t*.5, 3. + uAt.y));
-  d = clamp(d*uDensity, 0., 1.) * smoothstep(0., 1., uEnter*1.7 - (1.-d)*.7);
-  float hue = smoothstep(.12, -.12, s + (n2-.5)*.2);
-  float a = step(h21(floor(px/max(1., uDpr*.8)) + .5), d*.95);
-  o = vec4(mix(uCool, uWarm, hue)*a, a);
+  float cell = uCell * uDpr;
+  vec2 at = gl_FragCoord.xy; vec2 id = floor(at / cell), q = fract(at / cell) - .5;
+  vec2 p = ((id + .5)*uCell) / 300.;
+  float t = uT;
+  float f = fbm(p*vec2(1.5,2.2) + vec2(t*.05, -t*.03)); f = fbm(p*1.6 + f*1.5 + t*.04);
+  float I = smoothstep(.34, .80, f) * uDensity * mix(1., .35, gl_FragCoord.y/uRes.y), hue = smoothstep(.3, .7, fbm(p*1.1 + 5.));
+  float wake = uEnter*1.5 - .5*h21(id*1.7);
+  I *= smoothstep(0., .22, wake);
+  float lv = clamp(floor(I*6.4 + (h21(id) - .5)*.9*uGrain), 0., 5.);
+  if (lv < .5 && h21(id*3.1) < .18) lv = 1.;
+  float a = glyph(q, lv, .045, 1.2/cell + .01) * (lv < 1.5 ? .5 : 1.);
+  vec3 c = mix(uCool, uWarm, hue); c = mix(c, uGlow, smoothstep(.55, .95, clamp(I,0.,1.)));
+  o = vec4(c*a, a);
 }`
 
 // The grains of a wait: matter that has not settled. Stateless, a position is

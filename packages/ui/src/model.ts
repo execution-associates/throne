@@ -73,6 +73,8 @@ export const Appearance = Schema.Struct({
       surface: Schema.optionalKey(Schema.Number),
       /** How much the page's own colour covers it behind text set straight on it (a chat, a terminal). */
       cover: Schema.optionalKey(Schema.Number),
+      /** How strongly the pattern in the header, footer and sidebar is drawn over a backdrop across the whole window, 0 to 1. */
+      tide: Schema.optionalKey(Schema.Number),
     }),
   ),
   /** The backdrop under the whole window, every theme: absent is on. */

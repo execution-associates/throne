@@ -34,7 +34,11 @@ async function backdrop({ base, page, api }: System) {
   const kept = async () =>
     (
       await api<{
-        appearance: { motion?: boolean; light: string; prefs: Record<string, { backdrop: string }> }
+        appearance: {
+          motion?: boolean
+          light: string
+          prefs: Record<string, { backdrop: string; tide?: number }>
+        }
       }>("appearance")
     ).appearance
   const drifts = async () => {
@@ -55,12 +59,6 @@ async function backdrop({ base, page, api }: System) {
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }])
   await page.waitForSelector('.app[data-scheme="dark"]')
   await drifts()
-  // The header and the footer have its tide, each drawn behind its text.
-  for (const bar of [".bar", ".usage"])
-    await until(
-      async () => (await pictureOf(page, `${bar} .tide[data-painted]`)) !== null,
-      `the tide is painted in ${bar}`,
-    )
 
   // A pick's pill sits exactly on it, and follows it to another.
   const pillOn = (label: string) =>
@@ -124,7 +122,14 @@ async function backdrop({ base, page, api }: System) {
   )
   await page.setViewport(size)
   await playing()
-  // The sidebar, header and footer wear the same ground over a picture as over the field.
+  // The sidebar, header and footer look the same over a picture as over the field.
+  const waters = async (over: string) => {
+    for (const water of [".rail .side-water", ".bar .tide-water", ".usage .tide-water"])
+      await until(
+        async () => (await pictureOf(page, `${water}[data-painted]`)) !== null,
+        `${water} is painted over ${over}`,
+      )
+  }
   const bars = () =>
     page.evaluate(() =>
       [".rail", ".bar", ".usage"].map((name) => {
@@ -134,17 +139,28 @@ async function backdrop({ base, page, api }: System) {
         return { name, backgroundColor, backgroundImage }
       }),
     )
-  // Their grain is drawn after the page opens.
+  // The sidebar's grain is drawn after the page opens.
   await until(
-    async () => (await bars()).every((bar) => JSON.stringify(bar).includes("blob:")),
-    "the bars' grain over a picture",
+    async () => JSON.stringify((await bars())[0]).includes("blob:"),
+    "the sidebar's grain over a picture",
   )
+  await waters("a picture")
   const overPicture = await bars()
   await page.click('.backdrops button[aria-label="Field"]')
   await drifts()
+  await waters("the field")
   expect(overPicture).toEqual(await bars())
-  for (const bar of overPicture)
-    expect(bar).toMatchObject({ backgroundImage: expect.stringContaining("radial-gradient") })
+  expect(overPicture[0]).toMatchObject({
+    backgroundImage: expect.stringContaining("radial-gradient"),
+  })
+  // How strongly is the person's, and kept.
+  const strength = () => page.$eval(".bar .tide", (tide) => Number(getComputedStyle(tide).opacity))
+  const before = await strength()
+  await page.focus("#tide")
+  await page.keyboard.press("Home")
+  await until(async () => (await kept()).prefs.intro?.tide === 0, "the pattern's strength is kept")
+  expect(before).toBeGreaterThan(0)
+  expect(await strength()).toBe(0)
 
   // Only pictures that move are offered, and a saved pick the theme does not have shows the field.
   const offered = await page.$$eval(".backdrops button[aria-label]", (all) =>

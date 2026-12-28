@@ -148,8 +148,24 @@
   backdrop-filter: none;
 }
 /* The tide in the header and the footer (spindrift/Tide.ts), over their ground and under
-   what they say, where the field is across the whole window. */
+   what they say, where a backdrop is across the whole window. The canvas is taller than its
+   bar, so the swells keep their size: the footer shows its floor, where the crests are, and
+   the header the middle of the swell. It is their only ink: no soak under it. */
 .tide {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  --fx-paper: var(--ink-deep);
+}
+.app[data-backdrop="whole"] .tide {
+  display: block;
+  opacity: var(--tide-a);
+}
+/* The sidebar's glyphs, under its rows. */
+.side-water {
   display: none;
   position: absolute;
   inset: 0;
@@ -158,9 +174,38 @@
   height: 100%;
   pointer-events: none;
 }
-.app[data-field] .tide {
+.app[data-backdrop="whole"] .side-water {
   display: block;
-  opacity: var(--tide-a);
+  opacity: calc(var(--tide-a) * 0.75);
+}
+.tide-water {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 260px;
+}
+header > .tide > .tide-water {
+  bottom: -130px;
+}
+.app[data-backdrop="whole"] .main :is(.bar, .now-head, .usage) {
+  background-color: var(--ink-deep);
+  background-image: none;
+}
+/* Small text over a bright crest: the footer's is stronger, a warning's colour too, and its
+   tide a step fainter. look.test.ts counts with the same figures (FOOTER_TIDE, FOOTER_LIFT). */
+.app[data-backdrop="whole"] .usage-metrics,
+.app[data-backdrop="whole"] .usage-end {
+  --muted: var(--text);
+  --coral: color-mix(in srgb, var(--fx-bad) 65%, var(--white));
+  --warn: color-mix(in srgb, var(--fx-warn) 65%, var(--white));
+}
+.app[data-backdrop="whole"] .usage {
+  --fx-bad: var(--coral);
+  --fx-warn: var(--warn);
+}
+.app[data-backdrop="whole"] .usage > .tide {
+  opacity: calc(var(--tide-a) * 0.8);
 }
 /* Its swatch in Settings: the same colours, still. */
 .backdrop-field {
