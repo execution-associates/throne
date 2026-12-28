@@ -551,15 +551,21 @@ describe("the app on screen", () => {
       const title = HtmlLocator.role("link", { name: "Login fix" })
       const shown = Locator.inside(withClass("peek"), title)
       const target = "agent:t1"
+      const rested = () => {
+        s.subscription('peek-rest:"agent:t1"', AppMessage.RestedOnPeek({ target }))
+        // Its own ground, the page's backdrop again.
+        const ground = Locator.inside(withClass("peek"), withClass("field-canvas"))
+        s.expectMount(ground, PaintField({ fps: 12, grain: 0.45, pointer: false }))
+      }
       s.fire(button("Peek at Login fix"), "pointerenter")
       s.expect(shown).toBeAbsent()
-      s.subscription('peek-rest:"agent:t1"', AppMessage.RestedOnPeek({ target }))
+      rested()
       s.expect(shown).toExist()
       s.subscription('peek-left:"agent:t1"', AppMessage.LeftPeek({ target }))
       s.expect(shown).toBeAbsent()
       // Put away with the pointer still on its button, it does not come back by itself.
       s.fire(button("Peek at Login fix"), "pointerenter")
-      s.subscription('peek-rest:"agent:t1"', AppMessage.RestedOnPeek({ target }))
+      rested()
       s.childEmit(Dialog, "peek", { _tag: "RequestedClose", reason: "escape-key" })
       s.fire(button("Peek at Login fix"), "pointerenter")
       s.expect(shown).toBeAbsent()
@@ -568,7 +574,7 @@ describe("the app on screen", () => {
       const fleet = (...all: Fleet["terminals"]) =>
         s.subscription('fleet:"live"', AppMessage.ChangedFleet({ fleet: fleetOf(...all) }))
       s.fire(button("Peek at Login fix"), "pointerenter")
-      s.subscription('peek-rest:"agent:t1"', AppMessage.RestedOnPeek({ target }))
+      rested()
       s.expect(shown).toExist()
       fleet()
       fleet(terminal("t1", { title: "Login fix", program: "zsh", labels: thrones }))

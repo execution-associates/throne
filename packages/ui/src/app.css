@@ -1468,6 +1468,16 @@ select.caret {
 .peek {
   width: min(1200px, 100%);
   height: min(1000px, 100%);
+  position: relative;
+  isolation: isolate;
+  background-color: var(--ink);
+}
+.peek-picture {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-size: cover;
+  background-position: center;
 }
 /* Over the page and not the rail, whose button it is kept open with. */
 @media (width >= 860px) {

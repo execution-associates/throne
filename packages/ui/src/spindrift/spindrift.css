@@ -92,6 +92,10 @@
   width: 100%;
   height: 100%;
 }
+/* A peek has its page's ground, of its own. */
+.peek > .field-ground {
+  position: absolute;
+}
 /* One picture under everything. Text set straight on it (a chat, a terminal, the Plan's
    lists) has a wash of the page's own colour; panels, cards and the composer are lightly frosted
    sheets with some of its ink soaked into their corners. A panel inside another is only
@@ -113,7 +117,7 @@
       transparent 74%
     );
 }
-.app[data-backdrop="whole"] .main {
+.app[data-backdrop="whole"] :is(.main, .peek) {
   --stage: var(--wash);
 }
 .app[data-field] .view-plan,
@@ -188,7 +192,7 @@
 header > .tide > .tide-water {
   bottom: -130px;
 }
-.app[data-backdrop="whole"] .main :is(.bar, .now-head, .usage) {
+.app[data-backdrop="whole"] :is(.main, .peek) :is(.bar, .now-head, .usage) {
   background-color: var(--ink-deep);
   background-image: none;
 }

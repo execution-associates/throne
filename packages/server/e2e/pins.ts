@@ -215,6 +215,19 @@ async function peek(s: System, address: string) {
   await page.keyboard.press("Escape")
   await gone()
 
+  // A kept one switches between its Chat and its Terminal, in place.
+  await row!.hover()
+  await page.click(button)
+  await page.waitForSelector(".peek textarea.compose-field")
+  await page.click('.peek .mode-toggle [aria-label="Terminal"]')
+  await page.waitForSelector(".peek .xterm-screen")
+  await page.click('.peek .mode-toggle [aria-label="Chat"]')
+  await page.waitForSelector(".peek textarea.compose-field")
+  assert.equal(await page.$(".peek .xterm-screen"), null)
+  assert.equal(page.url(), at)
+  await page.keyboard.press("Escape")
+  await gone()
+
   // Its Terminal, at the size its text has on its page, says it is loading until it is drawn.
   await s.api("ui-state", { agentView: { [address]: "terminal" } }, "PATCH")
   await page.reload()

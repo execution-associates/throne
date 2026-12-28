@@ -651,6 +651,14 @@ const peekShown = (h: Html.H<AppMessage>, model: AppModel): PeekViewOptions | un
     return {
       title: name,
       href: AppRoute.print(botRoute(name, view)),
+      ...(terminal === undefined || chatOnly(model)
+        ? {}
+        : {
+            views: {
+              on: view,
+              pick: (to) => AppMessage.ToggledAgentView({ id: botViewKey(name), view: to }),
+            },
+          }),
       body:
         view === "terminal" && terminal !== undefined
           ? Screen(h, model, terminal)
@@ -671,6 +679,14 @@ const peekShown = (h: Html.H<AppMessage>, model: AppModel): PeekViewOptions | un
     ...(page === undefined
       ? {}
       : { press: AppMessage.OpenedChild({ id: idOf(page), address: terminal.address }) }),
+    ...(hasClaudeSession(terminal) && !chatOnly(model)
+      ? {
+          views: {
+            on: viewOf(model, terminal),
+            pick: (view) => AppMessage.ToggledAgentView({ id: idOf(terminal), view }),
+          },
+        }
+      : {}),
     body:
       viewOf(model, terminal) === "chat"
         ? ChatOrLoading(h, model, terminal, terminal.title)
@@ -4284,8 +4300,13 @@ export const App = Html.component({
         })
 
       // An agent as a chat.
-      case "ToggledAgentView":
-        return keepView(message.id, message.view)
+      case "ToggledAgentView": {
+        const kept = keepView(message.id, message.view)
+        // Picked in a peek, the keys go on in it.
+        return model.peek?.stage === "kept"
+          ? kept.run(FocusLanding.make({ key: peekLanding(model.peek.target), pane: null }))
+          : kept
+      }
       case "PressedAgentView": {
         const place = placeOf(model.route)
         // On a bot's page it switches between the bot's Chat and its Terminal.
@@ -6673,7 +6694,31 @@ export const App = Html.component({
             onChose: (id) => AppMessage.ChoseMenu({ target: menu.target, id }),
             onDismissed: AppMessage.DismissedMenu({ n: menu.n }),
           }),
-        PeekView(h, model.peek, peekShown(h, model)),
+        PeekView(
+          h,
+          model.peek,
+          peekShown(h, model),
+          whole && field
+            ? Field(
+                h,
+                scrim,
+                {
+                  fps: model.appearance.motion === false ? 0 : 12,
+                  grain: FIELD_GRAIN[prefs.texture],
+                  pointer: false,
+                },
+                true,
+              )
+            : whole &&
+                wallpaper !== undefined &&
+                h.div
+                  .key("peek-picture")
+                  .class("peek-picture")
+                  .attr("aria-hidden", "true")
+                  .style({
+                    backgroundImage: `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")`,
+                  }),
+        ),
         Help(h, model.help, model.helpQuery),
         Inbox(h, model),
         MeetingDetails(h, model),
