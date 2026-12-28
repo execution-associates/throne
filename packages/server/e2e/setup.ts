@@ -351,7 +351,14 @@ export async function run(s: System) {
     await page.goto(`${base}/now`)
     await page.waitForFunction(() => location.pathname === "/setup")
     await shown("It runs in Oh My Pi, on 127.0.0.1", ".setup-agent")
+    const offered = () =>
+      page.$$eval(".setup-agent [role=radiogroup] label", (all) =>
+        all.map((one) => one.textContent),
+      )
+    await fill(".setup-agent input:not([type])", "")
+    assert.deepEqual(await offered(), ["Hello, World", "Something else…"])
     await fill(".setup-agent input:not([type])", "~/no-such-folder")
+    assert.equal((await offered()).length, 4, "a folder brings the questions about a project")
     await click(".setup-start")
     await shown("There is no folder ~/no-such-folder", ".setup-agent")
     await fill(".setup-agent input:not([type])", "~/projects/app")
@@ -364,10 +371,7 @@ export async function run(s: System) {
       return terminals.find((one) => one.labels["throne.kind"] === "agent")
     }, "the first agent")
     const screen = () => Bun.$`hc read ${agent.address}`.env(s.env).text()
-    await s.until(
-      async () => (await screen()).includes("Read: Explain this project to me"),
-      "the model's answer",
-    )
+    await s.until(async () => (await screen()).includes("Read: Hello, World"), "the model's answer")
     assert.match(await screen(), /skipped its setup: 1/)
     assert.equal(agent.labels["throne.model"], "throne-local/example-preview")
     assert.equal(api.asked.at(-1)!.key, key)

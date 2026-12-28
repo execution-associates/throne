@@ -99,7 +99,7 @@ No file is listed, and `0`.
 
 For each of Claude Code, an Oh My Pi model on the ChatGPT plan, the provider in Oh My Pi and the
 provider in Claude Code: choose it under **New agents use**, **Continue**, a folder (make one first:
-`sudo -iu throne git clone <a public repository> projects/demo`), "Explain this project to me",
+`sudo -iu throne git clone <a public repository> projects/demo`), ask it about the project,
 **Start**. After the first, the setup is at Settings › Agents › What agents run on, and the others
 start from **New agent**, which begins on what was chosen.
 

@@ -77,7 +77,12 @@ const decodeView = Schema.decodeUnknownSync(SetupView)
 const Way = Schema.Literals(["claude", "codex", "provider"])
 type Way = typeof Way.Type
 
-const prompts = ["Explain this project to me", "Find a bug and suggest a fix"] as const
+/** The first asks nothing of a folder; the others are offered once there is a project to ask about. */
+const prompts = [
+  "Hello, World",
+  "Explain this project to me",
+  "Find a bug and suggest a fix",
+] as const
 
 export const SetupMessage = UiSchema.TaggedEnum({
   Loaded: { view: SetupView, of: Schema.String },
@@ -105,7 +110,7 @@ export const SetupMessage = UiSchema.TaggedEnum({
   PickedPrompt: { at: Schema.Number },
   EditedPrompt: { value: Schema.String },
   Started: { address: Schema.String },
-  Start: { empty: Schema.Boolean },
+  Start: {},
 })
 type SetupMessage = typeof SetupMessage.Type
 const M = SetupMessage
@@ -378,13 +383,17 @@ export const SetupPage = Html.component({
       }).run(post("provider", "/provider", { model: $.model.model })),
     Leave: ($) => $.evolve({ busy: "page", error: null }).run(LeaveSetup.make()),
     Skipped: ($) => $.emit(SetupEvents.Left()),
-    EditedFolder: ($, { value }) => $.evolve({ folder: value }),
+    EditedFolder: ($, { value }) =>
+      $.evolve({
+        folder: value,
+        ...(value.trim() === "" && $.model.picked < prompts.length ? { picked: 0 } : {}),
+      }),
     PickedPrompt: ($, { at }) => $.evolve({ picked: at }),
     EditedPrompt: ($, { value }) => $.evolve({ prompt: value }),
-    Start: ($, { empty }) =>
+    Start: ($) =>
       $.evolve({ busy: "agent-start", error: null }).run(
         post("agent-start", "/first-agent", {
-          folder: empty ? "" : $.model.folder.trim(),
+          folder: $.model.folder.trim(),
           prompt: prompts[$.model.picked] ?? $.model.prompt,
         }),
       ),
@@ -1209,13 +1218,13 @@ export const SetupPage = Html.component({
           .class("flex flex-col gap-3")
           .attr("novalidate", "")
           .attr("aria-label", "Start your first agent")
-          .on("submit", M.Start({ empty: false }), { preventDefault: true })
+          .on("submit", M.Start(), { preventDefault: true })
           .children(
             Form(
               h,
               FormRow(
                 h,
-                { label: "Folder", for: h.id("folder"), key: "folder" },
+                { label: "Folder (optional)", for: h.id("folder"), key: "folder" },
                 h.input
                   .id(h.id("folder"))
                   .class(fieldClass("max-w-field font-mono"))
@@ -1229,7 +1238,12 @@ export const SetupPage = Html.component({
                 h.datalist
                   .id(h.id("folders"))
                   .children(...h.props.folders.map((one) => h.option.key(one).attr("value", one))),
-                Hint(h, "On this machine. The agent can read and change what is in it."),
+                Hint(
+                  h,
+                  model.folder.trim() === ""
+                    ? "Left empty, it starts in a new, empty folder."
+                    : "On this machine. The agent can read and change what is in it.",
+                ),
               ),
             ),
             h.div
@@ -1237,18 +1251,22 @@ export const SetupPage = Html.component({
               .attr("role", "radiogroup")
               .attr("aria-label", "What it should do")
               .children(
-                ...[...prompts, "Something else…"].map((text, at) =>
-                  h.label
-                    .key(text)
-                    .class("flex cursor-pointer items-center gap-2")
-                    .children(
-                      h.input
-                        .attr("type", "radio")
-                        .attr("name", h.id("prompt"))
-                        .checked(model.picked === at)
-                        .on("change", M.PickedPrompt({ at })),
-                      text,
-                    ),
+                ...[...prompts, "Something else…"].flatMap((text, at) =>
+                  at > 0 && at < prompts.length && model.folder.trim() === ""
+                    ? []
+                    : [
+                        h.label
+                          .key(text)
+                          .class("flex cursor-pointer items-center gap-2")
+                          .children(
+                            h.input
+                              .attr("type", "radio")
+                              .attr("name", h.id("prompt"))
+                              .checked(model.picked === at)
+                              .on("change", M.PickedPrompt({ at })),
+                            text,
+                          ),
+                      ],
                 ),
                 own &&
                   h.textarea
@@ -1280,10 +1298,7 @@ export const SetupPage = Html.component({
                 label: waiting("agent-start") ? "Starting…" : "Start",
                 pending: waiting("agent-start"),
                 hook: "setup-start",
-              }).disabled(!canStart || model.folder.trim() === ""),
-              Button(h, { label: "Try it in an empty folder", hook: "setup-empty" })
-                .disabled(!canStart)
-                .on("click", M.Start({ empty: true })),
+              }).disabled(!canStart),
               Button(h, { kind: "quiet", label: "Back" })
                 .disabled(locked)
                 .on("click", asked("page", "/at", { at: "models" })),
