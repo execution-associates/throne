@@ -26,7 +26,9 @@ export function botCaller(bot: string, token: string): Caller {
 }
 
 /** The owner over the link (managed/): themself, and not at this machine. */
-export const linkCaller: Caller = { ...owner, access: true }
+export const linkCaller: Caller = { ...owner, access: true, link: true }
+/** Whether what runs now was asked for over the link. */
+export const overLink = (): boolean => gatewayContext.getStore()?.link === true
 
 export function gatewayCaller(
   request: Request,

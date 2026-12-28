@@ -28,7 +28,7 @@ import type { Registered } from "../http.ts"
 import type { Connection, Peer } from "../app-bridge.ts"
 import { type AskAct, refusedAnswer } from "./asks.ts"
 import type { Device, Identity } from "./identity.ts"
-import { masked } from "./masks.ts"
+import { masked, maskedEvents } from "./masks.ts"
 import { type Decision, decide, linkSocket, type Refusal } from "./routes.ts"
 
 export interface ManagedDeps {
@@ -381,8 +381,9 @@ export class ManagedSession {
     if (stop.signal.aborted) return void response.body.cancel()
     mux.control({ t: "began", id })
     const decoder = new TextDecoder()
+    const events = maskedEvents()
     await this.copy(id, response.body, stop.signal, (part) =>
-      decoder.decode(part, { stream: true }),
+      events(decoder.decode(part, { stream: true })),
     )
     if (!stop.signal.aborted) mux.finish(id)
   }

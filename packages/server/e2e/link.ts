@@ -216,7 +216,13 @@ export default Script.make("tidal", { run: () => Effect.never, fetch: () => new 
       name: "harbor",
       folder: join(s.home, "bots/harbor"),
       autostart: false,
-      args: ["--harbor-level", marked, `--harbor-set=${marked}`],
+      args: [
+        "--harbor-level",
+        marked,
+        `--harbor-set=${marked}`,
+        `-H${marked}`,
+        `--harbor:${marked}`,
+      ],
     })
     await s.tool("create_job", {
       name: "tidal",
@@ -224,6 +230,35 @@ export default Script.make("tidal", { run: () => Effect.never, fetch: () => new 
       service: { env: { HARBOR_LEVEL: marked } },
       enabled: false,
     })
+    await s.tool("connect_bot", { name: "harbor" })
+    await s.tool("create_bot_job", {
+      bot: "harbor",
+      name: "tides",
+      message: "Read the tides",
+      cron: "0 5 * * *",
+      time_zone: "UTC",
+      command: `curl -H 'x-harbor: ${marked}' https://tides.example`,
+    })
+    await s.tool("create_job", {
+      name: "ebb",
+      code: `import { Effect } from "effect"
+import { Script } from "throne"
+export default Script.make("ebb", { run: () => Effect.succeed(null) })`,
+      settings: { input: { harbor: { key: marked } } },
+    })
+    await s.api("agents/defaults", { extraArgs: `--harbor-key=${marked}` })
+    const flagged = await s.api<{ address: string }>("agents", {
+      scratch: true,
+      prompt: "Watch the ebb",
+      extraArgs: `--harbor-key=${marked}`,
+    })
+    // Left out over the link, the input is the job's own; what the link showed is no input.
+    const ran = await app.request("POST", "/api/jobs/ebb/runs", {})
+    assert.equal(ran.status, 200, ran.text)
+    const ebb = ran.json<{ run: { id: string } }>().run.id
+    const shown = await app.request("POST", "/api/jobs/ebb/runs", { input: { key: "••••" } })
+    assert.equal(shown.status, 400, shown.text)
+
     const held = [
       "/api/providers",
       "/api/profiles",
@@ -234,6 +269,14 @@ export default Script.make("tidal", { run: () => Effect.never, fetch: () => new 
       "/api/bots/harbor",
       "/api/jobs/tidal",
       "/api/jobs/tidal/revisions?revision=1",
+      "/api/bot-jobs/harbor",
+      "/api/jobs/harbor.tides",
+      "/api/jobs/harbor.tides/revisions?revision=1",
+      "/api/jobs/ebb",
+      "/api/jobs/ebb/revisions?revision=1",
+      `/api/runs/${ebb}`,
+      "/api/agents/defaults",
+      "/api/fleet",
     ]
     for (const path of held) {
       const here = JSON.stringify(await s.api(path.slice("/api/".length)))
@@ -242,18 +285,34 @@ export default Script.make("tidal", { run: () => Effect.never, fetch: () => new 
     const reads = now
       .split("\n")
       .flatMap((line) => /^(\/api\/[^:*]+) GET open$/.exec(line)?.[1] ?? [])
-      .filter((path) => !/\/stream$|^\/api\/fleet$/.test(path))
+      .filter((path) => !path.endsWith("/stream"))
     assert.ok(reads.length > 40, "the open addresses")
     for (const path of new Set([...held, ...reads])) {
       const there = await app.request("GET", path)
       if (held.includes(path)) assert.equal(there.status, 200, `${path}: ${there.text}`)
       assert.ok(!there.text.includes(marked), `${path} gave a value over the link`)
     }
+    const watched = app.open("/api/fleet")
+    await s.until(async () => watched.heard().includes(flagged.address), "the live fleet")
+    assert.ok(!watched.heard().includes(marked), "the fleet's stream gave a value over the link")
+    // A default changed over the link leaves the flags it was not shown as they are.
+    const kept = await app.request("POST", "/api/agents/defaults", { claudeEffort: "high" })
+    assert.equal(kept.status, 200, kept.text)
+    assert.ok(!kept.text.includes(marked))
+    assert.equal(
+      (await app.request("POST", "/api/agents/defaults", { extraArgs: null })).status,
+      403,
+    )
+    assert.equal(
+      (await s.api<{ extraArgs?: string }>("agents/defaults")).extraArgs,
+      `--harbor-key=${marked}`,
+    )
     const provider = (await app.request("GET", "/api/providers")).text
     assert.match(provider, /"x-harbor":"••••"/)
     assert.match((await app.request("GET", "/api/profiles")).text, /"HARBOR_LEVEL":"••••"/)
 
-    // The person is the owner over the link too: the log is theirs, and what an agent is given.
+    // The person is the owner over the link too, and the log is theirs. What an agent gets of the
+    // gateway is a grant all the same, and those are made at the machine.
     const log = await app.request("GET", "/api/log?limit=5")
     assert.equal(log.status, 200, log.text)
     const { entries } = log.json<{ entries: Array<{ id: number }> }>()
@@ -269,12 +328,17 @@ export default Script.make("tidal", { run: () => Effect.never, fetch: () => new 
       command: process.execPath,
       args: [join(import.meta.dir, "../test/stdio-server.ts")],
     })
-    const given = await app.request("POST", "/api/agents", {
-      scratch: true,
-      prompt: "Count the gulls",
-      gatewayServers: ["harbor"],
-    })
-    assert.equal(given.status, 200, given.text)
+    for (const grant of [{ gatewayServers: ["harbor"] }, { gatewaySkills: ["harbor"] }]) {
+      const body = { scratch: true, prompt: "Count the gulls", ...grant }
+      const given = await app.request("POST", "/api/agents", body)
+      assert.equal(given.status, 403, given.text)
+      assert.match(given.text, /chosen at the machine itself/)
+    }
+    await app.request("POST", "/api/agents?gatewayServers=harbor", { cwd: "/nowhere", prompt: "x" })
+    assert.ok(
+      !JSON.stringify(await s.api("gateway/grants")).includes("agent:"),
+      "no grant was made",
+    )
     // Which is no way to what the link refuses.
     for (const [method, path] of [
       ["GET", "/api/gateway/servers"],

@@ -1733,12 +1733,15 @@ repository is a relay; `packages/link/src/wire.ts` is all that one has to speak.
   that would do one of those (`managed/asks.ts`). `test/managed/policy.txt` has
   the decision on every method of every registered route, which the journey
   compares with the running server's (`throne devices routes` prints it; run it
-  with `THRONE_WRITE_POLICY=1` to write the file, then read what changed). Values somebody may have typed a token into (headers,
-  variables, arguments, parts of an address) go over the link as `••••`, their
-  names kept (`managed/masks.ts`), and the caller is the owner, not at this
-  machine (`linkCaller`). What
-  is let through is served as
-  the Access listener's requests are.
+  with `THRONE_WRITE_POLICY=1` to write the file, then read what changed). Values
+  somebody may have typed a token into (headers, variables, arguments, parts of
+  an address, a watch's command, a run's input) go over the link as `••••`,
+  their names kept, and the flags agents are launched with are left out
+  (`managed/masks.ts`). A writer that is open refuses the mask, so nothing saves
+  it over the value. The caller is the owner, not at this
+  machine (`linkCaller`): a field that does what a refused action does, such as
+  an agent's own gateway servers, asks `overLink` and is refused too. What is let
+  through is served as the Access listener's requests are.
 - **The page** is the app's own (`packages/ui/src/linked`, built into
   `desktop/connect/linked` by `bun run build:linked`): the same `App` with
   `fetch`, `EventSource` and `WebSocket` over the link. Its policy lets it run

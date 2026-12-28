@@ -178,7 +178,8 @@ import {
 import { OmpProjects } from "./omp-mcp.ts"
 import { stateDir } from "./store.ts"
 import { Gateway } from "./gateway/catalog.ts"
-import { admin, gatewayContext } from "./gateway/http.ts"
+import { admin, gatewayContext, overLink } from "./gateway/http.ts"
+import { isMasked, maskRefusal } from "./managed/masks.ts"
 import { gatewayActions, botTarget, managed } from "./gateway/actions.ts"
 import { adoptFolderScript } from "./former-name.ts"
 export interface ApiDeps {
@@ -1789,6 +1790,16 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         model_preset: "preset",
       },
       run: async (given) => {
+        // Who may use what of the gateway is decided at the machine, by this way too.
+        if (given.gatewayServers !== undefined || given.gatewaySkills !== undefined) {
+          if (overLink())
+            throw new ActionError(
+              "Which gateway servers and skills an agent gets is chosen at the machine itself. Leave the choice out, and it gets the usual ones.",
+              403,
+            )
+          admin()
+        }
+        if (isMasked(given.extraArgs)) throw new ActionError(maskRefusal)
         // This machine by any of its names is no other machine.
         const named = machineArg(given.machine)
         const onDefault =
@@ -2019,7 +2030,6 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         }
         let selected: ReturnType<typeof selection> | undefined
         if (args.gatewayServers !== undefined || args.gatewaySkills !== undefined) {
-          admin()
           if (machine !== null || sdk)
             throw new ActionError("Gateway grants require a local Claude Code or omp agent")
           selected = selection(gateway, args)
@@ -2587,6 +2597,10 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         base,
         prefix,
       }) => {
+        // The app is not shown them (managed/masks.ts), so what it says of them is not a change.
+        if (extraArgs !== undefined && overLink())
+          throw new ActionError("The default CLI args are changed at the machine itself.", 403)
+        if (isMasked(extraArgs)) throw new ActionError(maskRefusal)
         if (typeof extraArgs === "string") {
           try {
             splitArgs(extraArgs)
