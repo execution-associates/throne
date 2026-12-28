@@ -3565,7 +3565,7 @@ export const App = Html.component({
           (one) =>
             one.kind === "ask" &&
             (here !== undefined
-              ? one.ask.agent?.address === here.address
+              ? one.ask.agent?.address === here.address || one.ask.agent?.for === here.address
               : place.kind === "bot" && one.ask.agent === undefined && one.ask.bot === place.name),
         )
         return $.set({
