@@ -703,7 +703,7 @@ test("a relay that floods the machine with apps holds up nothing else here, and 
   const from = Date.now()
   while (Date.now() - from < 2500) {
     // Each comes, begins a handshake and goes, so that no limit on how many are open helps.
-    for (let at = 0; at < 30; at++) {
+    for (let at = 0; at < 120; at++) {
       const call = relay.call(room, () => undefined)
       call.say(hellos[calls++ % 20]!)
       call.close()
