@@ -81,12 +81,16 @@ const PageFrame = Mount.makeStream(
           activeSecret = ""
         let attach: (secret: string) => void
         let still: HTMLElement | undefined
-        /** Inside Claude or over the link: the page itself, or its picture where it would have to load more. */
-        const place = async (src: string, at: string, mount: () => void) => {
+        const documentAt = async (src: string) => {
           const answer = await fetch(src)
           if (!answer.ok) throw new Error("the page was not served")
-          // The app's own page runs no script but its own, so not a frame's either.
-          const page = linked() ? undefined : await whole(await answer.text(), src)
+          return whole(await answer.text(), src)
+        }
+        /** Inside Claude or over the link: the page itself, or its picture where it would have to load more. */
+        const place = async (src: string, at: string, mount: () => void) => {
+          // The app's own page runs no script but its own, so not a frame's either: it needs only
+          // the picture, and the link serves it no more of the page.
+          const page = linked() ? undefined : await documentAt(src)
           if (shown !== src || !missing.isConnected) return
           still?.remove()
           still = undefined

@@ -149,6 +149,7 @@ import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
 import { publicHostname } from "./cloudflare.ts"
 import { ManagedLink } from "./managed/link.ts"
+import { chatRoutes } from "./managed/policy.ts"
 import { throneVersion } from "./version.ts"
 import { AppBridge, appTools, appView, type Connection, paced, type Peer } from "./app-bridge.ts"
 import { AppTickets } from "./app-tickets.ts"
@@ -2770,10 +2771,7 @@ const managedLink = runsLoops
       connect: (url, peer) => connectApp(url, "owner", peer),
       actions: () => actions,
       acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
-      registered: () => [
-        ...handlers.access.registered,
-        ...personActions.map(({ method, path }) => ({ method, path: `/api/chat/${path}` })),
-      ],
+      registered: () => [...handlers.access.registered, ...chatRoutes(personActions)],
       version: throneVersion,
     })
   : undefined

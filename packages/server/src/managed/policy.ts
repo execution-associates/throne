@@ -27,3 +27,8 @@ export const policyLines = (
   for (const { path } of linkRoutes) for (const one of methods) add(one, `/api/${path}`)
   return [...lines].sort()
 }
+
+/** Chat's own table of the person's actions, as the addresses throne serves them at. */
+export const chatRoutes = (
+  actions: ReadonlyArray<{ readonly method: string; readonly path: string }>,
+) => actions.map(({ method, path }) => ({ method, path: `/api/chat/${path}` }))
