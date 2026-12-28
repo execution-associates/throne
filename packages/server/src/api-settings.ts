@@ -18,6 +18,7 @@ import { ProjectError, type Projects } from "./projects.ts"
 import { type AdminPush, PushError } from "./push.ts"
 import type { Usage, UsageProvider } from "./usage.ts"
 import { readHostStats } from "./host-stats.ts"
+import type { HostTop } from "./host-top.ts"
 import { keyReference } from "./naming.ts"
 import { resolveRef } from "./secrets.ts"
 import { type Credits, readCredits } from "./sdk/credits.ts"
@@ -27,6 +28,8 @@ export interface SettingsDeps {
   readonly forgetPage?: ForgetPage
   readonly store: Db
   readonly usage: Usage
+  /** What uses most of this machine. */
+  readonly hostTop: Pick<HostTop, "read">
   readonly projectList: Projects
   /** Undefined while chat is not there, which holds the push system. */
   readonly push?: AdminPush | undefined
@@ -730,7 +733,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
     action({
       name: "get_usage",
       description:
-        "Claude Code's usage windows on this machine's sign-in: the 5-hour block, the 7-day window and a model's weekly limit, each with its percent used, when it resets and how far through it is. With Codex usage on (Settings › Appearance › Footer), Codex's 5-hour and weekly windows on this machine's ChatGPT login too. `host` is the CPU, RAM and disk this machine has in use, as percents.",
+        "Claude Code's usage windows on this machine's sign-in: the 5-hour block, the 7-day window and a model's weekly limit, each with its percent used, when it resets and how far through it is. With Codex usage on (Settings › Appearance › Footer), Codex's 5-hour and weekly windows on this machine's ChatGPT login too. `host` is the CPU, RAM and disk this machine has in use, as percents; its `top` lists what uses most of each: containers, services and programs for CPU (over the last minute) and RAM, folders for disk (read every two hours). A list not in it is still being read.",
       method: "GET",
       path: "usage",
       run: async () => {
@@ -744,7 +747,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
           readHostStats().catch(() => undefined),
         ])
         return {
-          ...(host ? { host } : {}),
+          ...(host ? { host: { ...host, top: deps.hostTop.read() } } : {}),
           providers: [
             ...providers,
             ...(codex ? [codex] : []),

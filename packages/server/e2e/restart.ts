@@ -129,8 +129,17 @@ export async function run(s: System) {
   })
   // The footer says how much of the server's machine is in use.
   await page.waitForFunction(() =>
-    /CPU\d+%RAM\d+%Disk\d+%/.test(
-      document.querySelector('[aria-label="This server"]')?.textContent ?? "",
+    /^CPU\d+%RAM\d+%Disk\d+%$/.test(
+      [...document.querySelectorAll('[aria-label="This server"] .host-reading')]
+        .map((one) => one.textContent)
+        .join(""),
+    ),
+  )
+  // Each one's tip lists what uses it, read since throne started.
+  await page.hover('.host-reading[aria-label^="RAM"]')
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".host-top-row")].some(
+      (row) => row.checkVisibility() && /[MG]B$/.test(row.textContent ?? ""),
     ),
   )
   // A server is removed from its detail: the menu, then the question's own button.

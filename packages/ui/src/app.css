@@ -83,6 +83,8 @@
   --container-prose: 68ch;
   --container-page: 1200px;
   --container-dialog: 620px;
+  /* A tip that holds bars. */
+  --container-tip: 300px;
   /* Now's pinned strip beside the meeting: never under three pins (size-8,
      gap-1) wide when it has that many; it grows into what the meeting leaves. */
   --container-pins: 104px;
@@ -663,11 +665,27 @@ select.caret {
     );
   }
 
-  .gauge[data-level="warn"] {
+  /* The same two as bars, in a tip. */
+  .gauge-bar {
+    --fill: var(--good);
+    background: linear-gradient(to right, var(--fill) var(--gauge), var(--badge) 0);
+  }
+
+  .gauge-bar-pace {
+    background: linear-gradient(
+      to right,
+      var(--ansi-blue),
+      var(--peach) var(--on),
+      var(--coral) var(--on) var(--gauge),
+      var(--badge) var(--gauge)
+    );
+  }
+
+  :is(.gauge, .gauge-bar)[data-level="warn"] {
     --fill: var(--warn);
   }
 
-  .gauge[data-level="bad"] {
+  :is(.gauge, .gauge-bar)[data-level="bad"] {
     --fill: var(--coral);
   }
 
