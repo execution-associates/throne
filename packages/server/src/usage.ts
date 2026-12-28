@@ -13,6 +13,7 @@
 import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { claudeLoginLeftAlone } from "./claude-login.ts"
 import { type CodexOptions, codexReadHeaders, codexToken } from "./llm/codex.ts"
 
 export interface UsageLimit {
@@ -82,6 +83,7 @@ export function restMs(retryAfter: string | null, now: number): number {
 export async function claudeToken(
   file = join(homedir(), ".claude", ".credentials.json"),
 ): Promise<string | undefined> {
+  if (claudeLoginLeftAlone()) return undefined
   try {
     const parsed = JSON.parse(await readFile(file, "utf8")) as {
       claudeAiOauth?: { accessToken?: unknown }

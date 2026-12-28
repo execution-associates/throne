@@ -1,6 +1,11 @@
 // What the setup journey (e2e/setup.ts) cannot reach well: every kind of address, what an API
 // that is not one answers, the screens the real programs print, and a models.yml of the person's.
 import { afterAll, expect, test } from "bun:test"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { leaveClaudeLogin } from "../src/claude-login.ts"
+import { claudeLogin } from "../src/claude-sessions.ts"
 import { ompModelOf, OmpConfigError, withProviders } from "../src/setup/omp-config.ts"
 import {
   checkModel,
@@ -11,6 +16,7 @@ import {
   placeOf,
   reachOf,
 } from "../src/setup/provider-check.ts"
+import { claudeToken } from "../src/usage.ts"
 import { foundOf, installLine, lastWords, mark, signInScreen, tools } from "../src/setup/tools.ts"
 
 const trouble = async (run: Promise<unknown>) => {
@@ -220,4 +226,23 @@ test("omp's own models.yml keeps what is the person's, and gains and loses only 
   expect(withProviders(theirs, [])).toBeUndefined()
   for (const bad of ["providers: [1", "- a", "providers: text"])
     expect(() => withProviders(bad, [provider])).toThrow(OmpConfigError)
+})
+
+test("a login made from the setup is read by nothing of throne's; one made at the shell is as before", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "throne-login-"))
+  const file = join(dir, "credentials.json")
+  await writeFile(
+    file,
+    JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat-x", organizationUuid: "o" } }),
+  )
+  try {
+    expect(await claudeToken(file)).toBe("sk-ant-oat-x")
+    expect(await claudeLogin(file)).toEqual({ token: "sk-ant-oat-x", org: "o" })
+    leaveClaudeLogin(() => true)
+    expect(await claudeToken(file)).toBeUndefined()
+    expect(await claudeLogin(file)).toBeUndefined()
+  } finally {
+    leaveClaudeLogin(() => false)
+    await rm(dir, { recursive: true })
+  }
 })

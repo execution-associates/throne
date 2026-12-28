@@ -512,7 +512,9 @@ export const SetupPage = Html.component({
           .children(
             one.tool === "omp"
               ? "Oh My Pi keeps this sign-in on this machine. Throne does not read or copy it."
-              : `${label} keeps the login on this machine. Throne does not read or copy it.`,
+              : one.tool === "codex"
+                ? "Codex CLI keeps the login on this machine."
+                : "Claude Code keeps the login on this machine, for itself alone. Throne does not read, copy or pass it on.",
           ),
         h.div
           .class("flex flex-wrap items-center gap-3")

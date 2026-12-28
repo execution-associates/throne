@@ -88,6 +88,8 @@ export interface MachineSetupView {
 }
 
 interface Kept {
+  /** Claude Code's sign-in was made from here: throne then keeps off it (claude-login.ts). */
+  readonly claude?: true
   readonly at?: "agent" | "done"
   readonly providers: ReadonlyArray<{
     readonly name: string
@@ -161,7 +163,14 @@ export class MachineSetup {
   private readonly failed = new Map<StepId, SetupStep>()
   private settling: Promise<ReadonlyArray<SetupStep>> | undefined
 
+  claudeSignedInHere = false
+
   constructor(private readonly deps: MachineSetupDeps) {}
+
+  /** What the rest of throne asks of it at once, read at the start. */
+  async load(): Promise<void> {
+    this.claudeSignedInHere = (await this.kept()).claude === true
+  }
 
   // ---- what is kept ----
 
@@ -471,6 +480,11 @@ export class MachineSetup {
       if (kind === "sign_in" && !found[name].installed)
         throw new ActionError(`${tool.label} is not installed on this machine yet`, 409)
       this.failed.delete(id)
+      if (id === "sign_in:claude") {
+        // Before there is a login to keep off.
+        await this.change((kept) => ({ ...kept, claude: true }))
+        this.claudeSignedInHere = true
+      }
       await this.deps.runProgram({
         argv: kind === "install" ? ["bash", "-c", installLine(tool)] : tool.signIn,
         labels: {
@@ -591,13 +605,19 @@ export class MachineSetup {
       const before = mine.find((one) => one.name === pending.changes)
       const name = before?.name ?? nameFor(to.url.host, new Set(saved.map((one) => one.name)))
       const secret = before?.secret ?? (await this.freeSecret(name))
-      const listed = pending.models.some((one) => one.id === id)
+      const listed = pending.models.find((one) => one.id === id)
+      // One it says nothing of is taken as Oh My Pi takes it: Claude Code would assume a
+      // million tokens, and run into the model's limit instead of making room.
+      const chosen: ProviderModel = {
+        ...(listed ?? { id, typed: true }),
+        contextWindow: listed?.contextWindow ?? 128_000,
+      }
       const provider: Provider = {
         name,
         baseUrl: to.baseUrl,
         api: "openai-chat",
         key: `secret:${secret}`,
-        models: listed ? pending.models : [{ id, typed: true }, ...pending.models],
+        models: [chosen, ...pending.models.filter((one) => one.id !== id)],
       }
       // omp's file first: it is the one that can refuse.
       const kept = { name, model: id, secret }

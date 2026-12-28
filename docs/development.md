@@ -1738,6 +1738,62 @@ repository is a relay; `packages/link/src/wire.ts` is all that one has to speak.
 journey has the rest of throne behind it. `desktop/scripts/drive.ts` drives the
 built app through WebDriver.
 
+## Setting a machine up
+
+A throne nobody has started an agent or a bot on opens at `/setup`: what its
+agents run on, then the first of them. Settings › Agents › What agents run on
+leads back to it. The page (`packages/ui/src/setup/SetupPage.ts`) is part of
+the ordinary App, so it works over the link too. Its actions are
+`packages/server/src/api-setup.ts`, and `setup/machine.ts` does the work.
+
+What it shows comes from the machine each time: the programs are asked
+(`setup/tools.ts`), an install or a sign-in is a terminal labelled
+`throne.setup`, and `kv` (`machine_setup`) keeps only the providers connected
+here, one checked and not used yet, and how far the person went. So the app can
+be closed at any point.
+
+- **Installs** run the vendor's own installer, unchanged, as the user agents run
+  as, after a press on the button that names it: `https://claude.ai/install.sh`
+  (code.claude.com/docs/en/setup), `https://chatgpt.com/codex/install.sh`
+  (learn.chatgpt.com/docs/codex/cli) and `https://omp.sh/install` (its README).
+  Each is downloaded whole before it runs. It is done when a login shell, which
+  is how agents start, finds the program.
+- **Sign-ins** are the program's own command in a terminal on the page:
+  `claude auth login`, `codex login --device-auth`, `omp login
+  openai-codex-device`. Throne takes the address and the one-time code to show
+  from the terminal's screen, the address only when it is its vendor's. A code
+  Claude's page gives is pasted into the terminal, never into a field of
+  throne's.
+- **A Claude login is Claude Code's alone.** Nothing here gives it to omp or to
+  anything else, and Oh My Pi 19.8 does not find it by itself. When it was made from this page, or the
+  machine is on the link, throne also keeps off it (`claude-login.ts`): no usage
+  windows, no claude.ai sessions, and no tap, so Chats there show a message once
+  it is whole and secrets are not masked on their way to the model. Anthropic's
+  terms (code.claude.com/docs/en/legal-and-compliance) let nobody else collect,
+  keep or pass on a Claude account's token.
+- **Codex takes two sign-ins**, since omp does not take over Codex CLI's login
+  and keeps its own. Codex CLI's is what throne's gateway offers as `codex/…`.
+  Whether OpenAI's terms allow a ChatGPT plan to be used in another program, and
+  through throne's gateway, for people other than ourselves is **not checked
+  yet**, and has to be before this is offered to them.
+- **Another provider** is checked before it is kept (`setup/provider-check.ts`):
+  its list of models, an empty chat (a public list says nothing of the key), and
+  one short message to the model chosen. The name is resolved once and that very
+  address is dialled. One on the machine's own network is asked only after the
+  person says so, link-local addresses and throne's own ports never, and http
+  only on loopback. The key is a secret (`PROVIDER_<NAME>_KEY`), sealed. The
+  gateway names it as `secret:NAME`, which serves Claude Code; omp gets an entry
+  `throne-<name>` in its `models.yml` whose `apiKey` is a command that asks
+  throne, so the key is in none of omp's files.
+- **First starts.** Claude Code's asks for a theme and omp's opens a setup of
+  its own, and either would hold the first prompt. Throne sets Claude Code's own
+  `hasCompletedOnboarding`, and starts omp agents with `OMP_SKIP_SETUP`. Claude
+  Code's warning about bypass permissions mode is the person's to accept: until they
+  have, a session on a gateway model asks before it acts (`gateway-mode.ts`).
+
+The `setup` journey goes through all of it with stand-ins for the vendors and
+the provider. `docs/machine-setup-check.md` is the same with the real ones.
+
 ## The iPhone app
 
 `mobile/` is a Capacitor app for iPhone that does what the desktop app does

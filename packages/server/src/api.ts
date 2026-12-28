@@ -115,6 +115,7 @@ import {
   worktreesOf,
   worktreesText,
 } from "./worktrees.ts"
+import { claudeLoginLeftAlone } from "./claude-login.ts"
 import { codexName, codexProvider } from "./llm/codex.ts"
 import { FallbackError, FallbackState, writeFallbacks } from "./llm/fallbacks.ts"
 import { listedProviders, subscriptionProvider } from "./llm/gateway.ts"
@@ -1114,7 +1115,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   ) => {
     delete labels["throne.tap"]
     if (machine !== null || env.ANTHROPIC_BASE_URL !== undefined || !deps.tap) return
-    if (process.env.THRONE_TAP === "0") return
+    if (process.env.THRONE_TAP === "0" || claudeLoginLeftAlone()) return
     const tap = await deps.tap.status()
     if (!tap) return
     Object.assign(env, tapEnv(tap))

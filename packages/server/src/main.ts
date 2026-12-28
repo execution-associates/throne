@@ -148,6 +148,8 @@ import { deliverBots, wakeProvider } from "./gateway/events/wakes.ts"
 import { gatewayInstructions } from "./gateway/actions.ts"
 import { Commands } from "./commands.ts"
 import { publicHostname } from "./cloudflare.ts"
+import { claudeLoginLeftAlone, leaveClaudeLogin } from "./claude-login.ts"
+import { IdentityFile } from "./managed/identity.ts"
 import { ManagedLink } from "./managed/link.ts"
 import { throneVersion } from "./version.ts"
 import { AppBridge, appTools, appView, type Connection, paced, type Peer } from "./app-bridge.ts"
@@ -744,7 +746,8 @@ const bots = new Bots(store, {
   // A bot on this machine goes out through the tap as an agent does, so its
   // calls to allow-listed hosts carry their network secrets.
   tap: async (bot: BotSpec) => {
-    if (bot.machine !== null || process.env.THRONE_TAP === "0") return undefined
+    if (bot.machine !== null || process.env.THRONE_TAP === "0" || claudeLoginLeftAlone())
+      return undefined
     const status = await tap.status()
     return status ? tapEnv(status) : undefined
   },
@@ -1932,6 +1935,10 @@ const machineSetup = new MachineSetup({
   },
   forgetOmpModels: () => ompCatalogs.clear(),
 })
+// Before an agent or a page can start: whether the Claude login here is Claude Code's alone.
+await machineSetup.load()
+const linkIdentity = new IdentityFile(join(stateDir(), "managed"))
+leaveClaudeLogin(() => machineSetup.claudeSignedInHere || linkIdentity.stamp() !== "")
 const everyAction: ReadonlyArray<ThroneAction> = [
   ...logActions(eventLog),
   ...decisionActions({
