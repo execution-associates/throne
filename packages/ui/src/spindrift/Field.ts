@@ -26,7 +26,7 @@ const ENTER = 2.2
 /** Frames a second while the field answers the pointer, and how long after its last move (s). */
 const ANSWER = 30
 const LINGER = 0.9
-const phone = "(max-width: 859.98px)"
+export const phone = "(max-width: 859.98px)"
 
 const attachField = (canvas: HTMLCanvasElement, initial: FieldArgs) => {
   let args = initial

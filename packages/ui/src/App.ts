@@ -224,8 +224,11 @@ import {
   fixContrast,
   paletteFrom,
   parseTheme,
+  pictures,
   type ThemeDef,
   themeVars,
+  TIDE,
+  TIDE_STRENGTH,
   wholeDim,
 } from "./domain/themes.ts"
 import { emptyWorld, type World } from "./domain/world.ts"
@@ -388,6 +391,7 @@ import { agentOverflow, botOverflow } from "./shell/header.ts"
 import { EdgeBack } from "./ui/EdgeBack.ts"
 import { Modal } from "./ui/Modal.ts"
 import { Field } from "./spindrift/Field.ts"
+import { PaintWater } from "./spindrift/Tide.ts"
 import { MovingBackdrop } from "./ui/MovingBackdrop.ts"
 import { Loading } from "./ui/Loading.ts"
 import { Button, buttonClass, ButtonLink } from "./ui/Button.ts"
@@ -1340,7 +1344,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   themesDir: "~/.config/throne/themes",
   themeProblems: [],
   fx: { key: "", grain: "" },
-  themeCard: "execution-associates",
+  themeCard: "outro",
   editingTheme: null,
   themeEditorTab: "interface",
   themeEditorMode: "hand",
@@ -5312,6 +5316,7 @@ export const App = Html.component({
       case "PickedBackdrop":
       case "ChangedSurface":
       case "ChangedCover":
+      case "ChangedTide":
       case "ChangedDim": {
         const theme = themeById(model, message.id)
         const prefs = prefsOf(model, theme)
@@ -5324,7 +5329,9 @@ export const App = Html.component({
                 ? { ...prefs, surface: Math.min(1, Math.max(0, message.surface)) }
                 : message._tag === "ChangedCover"
                   ? { ...prefs, cover: Math.min(1, Math.max(0, message.cover)) }
-                  : { ...prefs, dim: Math.min(0.95, Math.max(0, message.dim)) }
+                  : message._tag === "ChangedTide"
+                    ? { ...prefs, tide: Math.min(1, Math.max(0, message.tide)) }
+                    : { ...prefs, dim: Math.min(0.95, Math.max(0, message.dim)) }
         return restyle({
           ...model,
           appearance: {
@@ -5377,8 +5384,8 @@ export const App = Html.component({
         return editTheme(message.id, (one) => ({ ...one, scheme: message.scheme }), {
           appearance: {
             ...a,
-            light: a.light === message.id ? "ocai" : a.light,
-            dark: a.dark === message.id ? "execution-associates" : a.dark,
+            light: a.light === message.id ? "intro" : a.light,
+            dark: a.dark === message.id ? "outro" : a.dark,
           },
         })
       }
@@ -5450,14 +5457,13 @@ export const App = Html.component({
       case "PickedThemeWallpapers":
         return editTheme(message.id, (theme) => {
           const { wallpapersFrom: _was, ...rest } = theme
-          const from = builtInThemes.find((one) => one.id === message.from)
-          return message.from === "none" || !from
+          return message.from === "none"
             ? { ...rest, wallpapers: [], backdrop: FIELD }
             : {
                 ...rest,
                 wallpapersFrom: message.from,
-                wallpapers: from.wallpapers,
-                backdrop: from.backdrop,
+                wallpapers: pictures[message.from],
+                backdrop: FIELD,
               }
         })
       case "RevertedTheme": {
@@ -5658,10 +5664,10 @@ export const App = Html.component({
           customThemes: model.customThemes.filter((theme) => theme.id !== message.id),
           appearance: {
             ...a,
-            light: a.light === message.id ? "ocai" : a.light,
-            dark: a.dark === message.id ? "execution-associates" : a.dark,
+            light: a.light === message.id ? "intro" : a.light,
+            dark: a.dark === message.id ? "outro" : a.dark,
           },
-          themeCard: model.themeCard === message.id ? "execution-associates" : model.themeCard,
+          themeCard: model.themeCard === message.id ? "outro" : model.themeCard,
           editingTheme: model.editingTheme === message.id ? null : model.editingTheme,
           themeOriginal: model.editingTheme === message.id ? null : model.themeOriginal,
         }
@@ -6350,6 +6356,7 @@ export const App = Html.component({
         "--fx-grain": model.fx.grain ? `url("${model.fx.grain}")` : "none",
         "--plate-a": `${Math.round((whole ? (prefs.surface ?? (field ? FIELD_SURFACE[theme.scheme] : SURFACE)) : PLATE) * 100)}%`,
         "--wash-a": `${Math.round((prefs.cover ?? (field ? FIELD_WASH : PICTURE_WASH)) * 100)}%`,
+        "--tide-a": String(TIDE * (prefs.tide ?? TIDE_STRENGTH)),
         "--soak-a": `${FIELD_SOAK * 100}%`,
         "--fx-k": String(STRENGTH[prefs.texture] * (theme.scheme === "light" ? 0.6 : 1)),
         backgroundImage: wallpaper
@@ -6368,6 +6375,14 @@ export const App = Html.component({
             grain: FIELD_GRAIN[prefs.texture],
             pointer: model.appearance.pointer === true,
           }),
+        // The header's and footer's tide and the sidebar's glyphs, over the field and a picture alike.
+        whole &&
+          prefs.tide !== 0 &&
+          h.span
+            .key("water")
+            .class("hidden")
+            .attr("aria-hidden", "true")
+            .onMount(PaintWater({ fps: model.appearance.motion === false ? 0 : 12 })),
         // The page root and the browser's bar in this theme (the iOS status bar's strip).
         h.span
           .class("hidden")

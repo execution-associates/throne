@@ -11,6 +11,7 @@ import type { Html } from "effect/ui/html"
 import { Effect, Stream } from "effect"
 import { cx } from "./cx.ts"
 import { NameWithAi } from "./Field.ts"
+import { Tide } from "../spindrift/Tide.ts"
 
 /** Shown while the header has room; folded into the ⋯ below 520px. */
 export const foldClass = "@max-fold/bar:hidden"
@@ -62,9 +63,10 @@ export const HeaderBar = <M>(
     .class(
       "bar",
       options.hook ?? false,
-      "@container/bar sticky top-0 z-10 flex h-bar min-w-0 flex-none items-center gap-3 border-b border-line bg-plate-deep pl-4 pr-3 max-md:pl-3",
+      "@container/bar isolate sticky top-0 z-10 flex h-bar min-w-0 flex-none items-center gap-3 border-b border-line bg-plate-deep pl-4 pr-3 max-md:pl-3",
     )
     .children(
+      Tide(h),
       options.back
         ? h.a
             .class(
@@ -158,5 +160,5 @@ export const FocusAndSelect = Mount.makeStream("FocusAndSelect", {}, (node: HTML
 
 /** A header band's plain class list, for headers that are not a view's (Now's sentence). */
 export const headerBandClass = cx(
-  "sticky top-0 z-10 flex min-w-0 items-center gap-3 border-b border-line bg-plate-deep",
+  "isolate sticky top-0 z-10 flex min-w-0 items-center gap-3 border-b border-line bg-plate-deep",
 )

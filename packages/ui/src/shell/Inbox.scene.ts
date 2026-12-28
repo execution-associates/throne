@@ -1,6 +1,7 @@
 import { EdgeBack } from "../ui/EdgeBack.ts"
 import { DriftGrains } from "../spindrift/Adrift.ts"
 import { PaintField } from "../spindrift/Field.ts"
+import { PaintWater } from "../spindrift/Tide.ts"
 import { LoadJobRuns } from "../jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "../plan/commands.ts"
 import { Component } from "effect/ui"
@@ -86,6 +87,7 @@ const scene = (asks = examples, route = nowRoute) =>
     s.expectMount(AnswerPastes({}))
     s.expectMount(EdgeBack())
     s.expectMount(PaintField({ fps: 12, grain: 0.45, pointer: false }))
+    s.expectMount(PaintWater({ fps: 12 }))
     s.expectMount(pageMotion(route))
     // Now's cards stand on their own carousel.
     if (asks.length > 0 && route === nowRoute) s.expectMount(NowCarousel({ index: 0 }))

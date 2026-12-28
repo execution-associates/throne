@@ -7,8 +7,8 @@ import type { Db } from "@throne/chat-server/pg"
 
 /** The built-in themes' grounds (the UI's domain/themes.ts `ui.panelBg`). */
 const builtIn: Readonly<Record<string, string>> = {
-  "execution-associates": "#15101d",
-  ocai: "#edd0a1",
+  outro: "#15101d",
+  intro: "#edd0a1",
   anthropocentric: "#ffffff",
   "anthropocentric-dark": "#191919",
 }
@@ -40,8 +40,8 @@ export async function chromeColours(store: Db): Promise<{ light: string; dark: s
     (typeof id === "string" &&
       (builtIn[id] ?? hex(themes.find((theme) => theme.id === id)?.ui?.panelBg))) ||
     fallback
-  const light = ground(appearance.light, builtIn.ocai!)
-  const dark = ground(appearance.dark, builtIn["execution-associates"]!)
+  const light = ground(appearance.light, builtIn.intro!)
+  const dark = ground(appearance.dark, builtIn.outro!)
   if (appearance.mode === "light") return { light, dark: light }
   if (appearance.mode === "dark") return { light: dark, dark }
   return { light, dark }

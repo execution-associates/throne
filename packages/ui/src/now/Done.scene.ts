@@ -1,5 +1,6 @@
 import { EdgeBack } from "../ui/EdgeBack.ts"
 import { PaintField } from "../spindrift/Field.ts"
+import { PaintWater } from "../spindrift/Tide.ts"
 import { LoadJobRuns } from "../jobs/live.ts"
 import { LoadNeedsMe, LoadPlan } from "../plan/commands.ts"
 import { Component } from "effect/ui"
@@ -114,6 +115,7 @@ const scene = () =>
     s.expectMount(AnswerPastes({}))
     s.expectMount(EdgeBack())
     s.expectMount(PaintField({ fps: 12, grain: 0.45, pointer: false }))
+    s.expectMount(PaintWater({ fps: 12 }))
     s.expectMount(pageMotion(nowRoute))
     return s
   })

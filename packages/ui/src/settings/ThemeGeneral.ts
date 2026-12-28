@@ -13,6 +13,7 @@ import {
   PICTURE_WASH,
   fieldColours,
   legibleMuted,
+  TIDE_STRENGTH,
   type ThemeDef,
 } from "../domain/themes.ts"
 import { AppMessage } from "../messages.ts"
@@ -40,6 +41,7 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
   const prefs = prefsOf(model, card)
   const surface = prefs.surface ?? (prefs.backdrop === FIELD ? FIELD_SURFACE[card.scheme] : SURFACE)
   const cover = prefs.cover ?? (prefs.backdrop === FIELD ? FIELD_WASH : PICTURE_WASH)
+  const tide = prefs.tide ?? TIDE_STRENGTH
   const backdrop = (on: boolean) =>
     cx(
       "backdrop flex-none rounded-control border bg-fill bg-cover bg-center text-12 text-muted cursor-pointer hover:border-outline",
@@ -182,6 +184,28 @@ export const backgroundRows = (h: Html.H<AppMessage>, model: AppModel, card: The
         h,
         "How much covers the backdrop behind chats and terminals: higher reads easier, 0% leaves it clear.",
       ),
+    ),
+    FormRow(
+      h,
+      { label: "Header and sidebar pattern", for: "tide", hook: "tide-row" },
+      h.input
+        .id("tide")
+        .class(
+          "dim dial w-label max-w-full cursor-pointer accent-accent disabled:cursor-default disabled:opacity-50",
+        )
+        .attr("type", "range")
+        .attr("min", "0")
+        .attr("max", "100")
+        .attr("step", "1")
+        .attr("aria-valuetext", `${Math.round(tide * 100)}%`)
+        .style({ "--at": `${Math.round(tide * 100)}%` })
+        .value(String(Math.round(tide * 100)))
+        .disabled(prefs.backdrop === "none" || a.whole === false)
+        .on("input", ({ value }) =>
+          AppMessage.ChangedTide({ id: card.id, tide: Number(value) / 100 }),
+        ),
+      h.span.class("font-mono text-12 text-strong tabular").children(`${Math.round(tide * 100)}%`),
+      Hint(h, "How strongly it shows behind the header, the footer and the sidebar. 0% is plain."),
     ),
     FormRow(
       h,

@@ -139,7 +139,7 @@ test("a copy of a built-in keeps its backdrops by name", () => {
 test("the appearance: themes move from the database to files once, then are served from the folder", async () => {
   const state = temp()
   const db = await memoryStore()
-  const appearance = { mode: "dark", light: "ocai", dark: "harbor-night", prefs: {} }
+  const appearance = { mode: "dark", light: "intro", dark: "harbor-night", prefs: {} }
   await db.run(
     "INSERT INTO kv (key, value) VALUES ('appearance', ?)",
     JSON.stringify({ appearance, themes: [asUi(harbor)] }),

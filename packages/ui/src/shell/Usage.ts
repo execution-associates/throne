@@ -1,3 +1,4 @@
+import { Tide } from "../spindrift/Tide.ts"
 import type { Html } from "effect/ui/html"
 import type { HostStats, UsageLimit, UsageProvider } from "../domain/world.ts"
 import { AppMessage } from "../messages.ts"
@@ -319,11 +320,12 @@ const Host = (h: Html.H<AppMessage>, host: HostStats) =>
 export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
   h.footer
     .class(
-      "usage flex h-footer flex-none items-center justify-between gap-6 border-t border-line bg-plate-deep px-page",
+      "usage relative isolate flex h-footer flex-none items-center justify-between gap-6 border-t border-line bg-plate-deep px-page",
       "font-label text-11 uppercase tracking-label whitespace-nowrap text-muted max-md:hidden",
     )
     .attr("aria-label", "Usage")
     .children(
+      Tide(h),
       h.div
         // Where the two sides do not both fit, the quotas scroll and the server's figures stay.
         .class(

@@ -8,12 +8,16 @@ import {
   FIELD,
   FIELD_SOAK,
   FIELD_WASH,
+  FOOTER_LIFT,
+  FOOTER_TIDE,
   fieldColours,
   fieldDim,
   legibleMuted,
   mix,
   paletteFrom,
   type ThemeDef,
+  SIDE_TIDE,
+  TIDE,
 } from "../domain/themes.ts"
 
 const made = (["light", "dark"] as const).flatMap((scheme) =>
@@ -74,6 +78,41 @@ describe("the look", () => {
           ).toBeGreaterThanOrEqual(3)
         }
       }
+    }
+  })
+
+  it("keeps the header's and the footer's text readable over the tide's every ink", () => {
+    for (const theme of themes)
+      for (const ink of Object.values(fieldColours(theme))) {
+        const under = mix(theme.ui.surfaceDim, ink, TIDE)
+        const says = `${theme.id} on ${ink}`
+        expect(contrast(theme.ui.text, under), says).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(legibleMuted(theme), under), says).toBeGreaterThanOrEqual(3)
+        const foot = mix(theme.ui.surfaceDim, ink, TIDE * FOOTER_TIDE)
+        for (const status of [theme.ui.red, theme.ui.yellow])
+          expect(
+            contrast(mix(theme.ui.text, status, FOOTER_LIFT), foot),
+            `${says}, ${status} in the footer`,
+          ).toBeGreaterThanOrEqual(3.5)
+      }
+  })
+
+  it("keeps the sidebar's text readable over its glyphs, where they are solid", () => {
+    for (const theme of themes) {
+      const colours = fieldColours(theme)
+      const [cool, warm, glow] = [
+        colours["--fx-cool"]!,
+        colours["--fx-warm"]!,
+        colours["--fx-glow"]!,
+      ]
+      // On paper a glyph is never in the pale glow (Tide.ts).
+      for (const glyph of theme.scheme === "light" ? [cool, warm] : [cool, warm, glow])
+        for (const soaked of [cool, warm]) {
+          const ground = mix(theme.ui.surfaceDim, soaked, FIELD_SOAK)
+          const under = mix(ground, glyph, TIDE * SIDE_TIDE)
+          expect(contrast(theme.ui.text, under), theme.id).toBeGreaterThanOrEqual(4.5)
+          expect(contrast(legibleMuted(theme), under), theme.id).toBeGreaterThanOrEqual(3)
+        }
     }
   })
 

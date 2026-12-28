@@ -29,6 +29,7 @@ import { Icon } from "../icons.ts"
 import { countWord, Mark, MoreButton, NewMenuButton, SearchButton } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { HeaderBar, headerBandClass } from "../ui/HeaderBar.ts"
+import { Tide } from "../spindrift/Tide.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { List, Row } from "../ui/Row.ts"
 import { SwipeAway } from "../ui/Swipe.ts"
@@ -260,8 +261,9 @@ const CountsHead = (
   },
 ) =>
   h.header
-    .class("now-head", headerBandClass, "h-bar px-page max-md:static max-md:h-auto max-md:py-3")
+    .class("now-head", headerBandClass, "h-bar px-page max-md:relative max-md:h-auto max-md:py-3")
     .children(
+      Tide(h),
       h.div
         .class(
           "flex min-w-0 flex-1 items-baseline gap-3 whitespace-nowrap max-md:flex-col max-md:gap-1",
@@ -677,6 +679,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
       ? h.header
           .class("now-head", headerBandClass, "h-bar px-page max-md:hidden")
           .children(
+            Tide(h),
             meeting !== null
               ? [
                   h.h1.class("sr-only").children("Now"),

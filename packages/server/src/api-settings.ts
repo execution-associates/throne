@@ -43,8 +43,8 @@ const optional = Schema.optionalKey
 /** The appearance a throne that was never told one starts with: the UI's own default. */
 export const defaultAppearance = {
   mode: "system",
-  light: "ocai",
-  dark: "execution-associates",
+  light: "intro",
+  dark: "outro",
   prefs: {},
 } as const
 
@@ -62,6 +62,8 @@ const Appearance = S.Struct({
       surface: S.optional(S.Number),
       /** How much the page's own colour covers it behind chats and terminals, 0 to 1. */
       cover: S.optional(S.Number),
+      /** How strongly the pattern in the header, footer and sidebar is drawn over a backdrop across the whole window, 0 to 1. */
+      tide: S.optional(S.Number),
     }),
   ),
   /** The backdrop under the whole window (the rail, bars and work areas see-through), or only at its edges. */
@@ -91,6 +93,19 @@ const Appearance = S.Struct({
 const Theme = S.Record(S.String, S.Unknown)
 
 const appearanceKey = "appearance"
+
+/**
+ * An appearance from a page opened before the built-in themes were Intro and Outro, in
+ * their names (schema.ts renames the kept one): such a tab saves it whole.
+ */
+const renamed = { ocai: "intro", "execution-associates": "outro" } as const
+const inCurrentNames = (appearance: typeof Appearance.Type): typeof Appearance.Type => {
+  const nameOf = (id: string) => (id in renamed ? renamed[id as keyof typeof renamed] : id)
+  const prefs: Record<string, (typeof appearance.prefs)[string]> = {}
+  for (const [id, look] of Object.entries(appearance.prefs))
+    if (nameOf(id) === id || appearance.prefs[nameOf(id)] === undefined) prefs[nameOf(id)] = look
+  return { ...appearance, light: nameOf(appearance.light), dark: nameOf(appearance.dark), prefs }
+}
 
 /**
  * The appearance as the database keeps it. Themes once lived beside it there; they
@@ -593,7 +608,8 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
       method: "PUT",
       path: "appearance",
       input: S.Struct({ appearance: Appearance, themes: S.Array(Theme) }),
-      run: async ({ appearance, themes }) => {
+      run: async ({ appearance: sent, themes }) => {
+        const appearance = inCurrentNames(sent)
         if (themes.length > themesLimit) throw new ActionError(`at most ${themesLimit} themes`)
         const wrong = textProblem(appearance.text)
         if (wrong) throw new ActionError(wrong)
@@ -641,7 +657,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
     action({
       name: "list_themes",
       description:
-        "The person's own themes: every theme file in ~/.config/throne/themes (each a throne theme, see get_theme_schema), and what is wrong with any file there that is not one. Throne's own (execution-associates, ocai, anthropocentric, anthropocentric-dark) are built in and not listed. You may also write a theme there yourself as <id>.json matching the schema; throne reads the folder as it changes.",
+        "The person's own themes: every theme file in ~/.config/throne/themes (each a throne theme, see get_theme_schema), and what is wrong with any file there that is not one. Throne's own (outro, intro, anthropocentric, anthropocentric-dark) are built in and not listed. You may also write a theme there yourself as <id>.json matching the schema; throne reads the folder as it changes.",
       method: "GET",
       path: "themes",
       run: () => {
