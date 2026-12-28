@@ -315,7 +315,7 @@ export const AgentView = (
       h.p
         .class("agent-untapped flex-none border-b border-line bg-plate px-4 py-2 text-12 text-warn")
         .attr("role", "status")
-        .children(tapDown),
+        .children(`${tapDown} Then restart this agent.`),
     // Other mods' panes, mirrored by the throne mod, above the chat (the terminal draws its own).
     viewOf(model, terminal) === "chat" &&
       h.section

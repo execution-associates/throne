@@ -204,7 +204,7 @@ const ClaudeTraffic = <Message>(h: Html.H<Message>, tap: SetupView["tap"]) =>
       : h.p
           .class("setup-tap text-12 text-muted")
           .children(
-            `Throne on this machine reads what Claude Code sends Anthropic and gets back, to show replies as they are written and hide your saved secrets from the model; it sends that to nobody but Anthropic, and the chats you open to ${linked() ? "this app, encrypted all the way" : "you, here"}.`,
+            `Throne on this machine reads Claude Code's traffic with Anthropic, to show replies live and hide your saved secrets from the model, and sends it to nobody but Anthropic, apart from the chats you open${linked() ? ", which reach this app encrypted" : " in Throne"}.`,
           )
 
 const optionsOf = (model: SetupModel) => {

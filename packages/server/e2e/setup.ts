@@ -160,7 +160,7 @@ export async function run(s: System) {
     })
     await s.until(async () => (await setup()).tap === "up", "the tap told what to mask")
     await page.goto(`${base}/setup`)
-    await shown("reads what Claude Code sends Anthropic and gets back", way("claude"))
+    await shown("reads Claude Code's traffic with Anthropic", way("claude"))
 
     // The installer cannot be fetched: said, with what curl said, and tried again.
     await writeFile(join(dir, "down"), "")
