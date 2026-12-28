@@ -13,6 +13,7 @@ import { linksToBrowser } from "../desktop.ts"
 import { followMedia } from "../embed/media.ts"
 import { bridgedEventSource, bridgedFetch, bridgedWebSocket } from "../embed/shims.ts"
 import { AppRoute } from "../routes.ts"
+import { atmosphere } from "../spindrift/atmosphere.ts"
 import { followKeyboard } from "../ui/keyboard.ts"
 import { longPressMenus } from "../ui/longPress.ts"
 import { focusUnderOutsidePress } from "../ui/pressThrough.ts"
@@ -65,6 +66,7 @@ const followDownloads = () =>
 export const start = async (host: Host) => {
   ;(globalThis as { __throneLinked?: boolean }).__throneLinked = true
   Reflect.deleteProperty(window, "PushManager")
+  atmosphere()
   const machine = await choose(host)
   let opened = false
   const leave = () => {
