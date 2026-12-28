@@ -215,6 +215,104 @@ async function dissolve({ base, page }: System) {
   await page.waitForFunction(() => document.querySelector(".modal-popup") === null)
 }
 
+/**
+ * What loads or joins a list comes in as grain, and is left as it was; what typing in a search
+ * finds does not. Each is told by the animation that ran, with what it ran on.
+ */
+async function arrives({ base, page, api, tool }: System) {
+  await page.evaluateOnNewDocument(() => {
+    const seen: Array<string> = []
+    Object.assign(window, { arrivals: seen })
+    document.addEventListener("animationstart", (event) => {
+      const el = event.target as HTMLElement
+      if (event.animationName.startsWith("fx-"))
+        seen.push(`${event.animationName} ${el.className} ${el.textContent}`)
+    })
+  })
+  const ran = (...words: Array<string>) =>
+    page
+      .waitForFunction(
+        (words) =>
+          (window as unknown as { arrivals: Array<string> }).arrivals.some((one) =>
+            words.every((word) => one.includes(word)),
+          ),
+        {},
+        words,
+      )
+      .catch(async () => {
+        const log = await page.evaluate(
+          () => (window as unknown as { arrivals: Array<string> }).arrivals,
+        )
+        throw new Error(`never came in: ${words.join(" ")}; what did: ${JSON.stringify(log)}`)
+      })
+  const forget = () =>
+    page.evaluate(() => void (window as unknown as { arrivals: Array<string> }).arrivals.splice(0))
+  const settled = () =>
+    page.waitForFunction(() => document.querySelector("[data-arrived]") === null)
+
+  const make = (title: string) =>
+    tool<{ doc: { id: string } }>("create_doc", { title, text: "Low" })
+  const { doc } = await make("Tide table")
+  const other = await make("Harbor soundings")
+  // The list is held back, so the page is seen waiting for it.
+  await page.setRequestInterception(true)
+  let held: (() => void) | undefined
+  const hold = (request: Parameters<Parameters<typeof page.on<"request">>[1]>[0]) => {
+    if (held === undefined && new URL(request.url()).pathname === "/api/docs")
+      held = () => void request.continue()
+    else void request.continue()
+  }
+  page.on("request", hold)
+  await page.goto(`${base}/library`)
+  await page.waitForSelector(".skeleton")
+  await forget()
+  for (let tries = 0; held === undefined && tries < 50; tries++) await Bun.sleep(100)
+  held!()
+  await ran("fx-fill", "docs-grid", "Tide table")
+  await settled()
+  page.off("request", hold)
+  await page.setRequestInterception(false)
+
+  const ranOn = (word: string) =>
+    page.evaluate(
+      (word) =>
+        (window as unknown as { arrivals: Array<string> }).arrivals.filter((one) =>
+          one.includes(word),
+        ),
+      word,
+    )
+  await page.click(".docs-search-open")
+  await page.waitForSelector(".docs-search:focus")
+  await page.keyboard.type("soundings")
+  const tide = `a[href="/library/${doc.id}"]`
+  await page.waitForSelector(tide, { hidden: true })
+  await forget()
+  for (const _ of "soundings") await page.keyboard.press("Backspace")
+  await page.waitForSelector(tide)
+  await Bun.sleep(100)
+  expect(await ranOn("Tide table")).toEqual([])
+
+  await forget()
+  await page.click('.rail a[href="/now"]')
+  await ran("fx-fill", "main-body")
+  await settled()
+
+  // For a second after typing in a field, a row is its result and not news.
+  await Bun.sleep(1000)
+  // A new ask is a toast and a card on Now; the next one's card comes without the first's.
+  const ask = (question: string) => tool<{ ask_id: string }>("ask_user", { question })
+  const deep = await ask("Is the harbor bar deep enough at noon?")
+  await ran("fx-in", "toast", "harbor bar")
+  await ran("fx-fill", "cards", "harbor bar")
+  await settled()
+  await forget()
+  const lamp = await ask("Should the pier lamp stay lit?")
+  await ran("fx-fill", "cards-slide", "pier lamp")
+  expect(await ranOn("harbor bar")).toEqual([])
+  for (const { ask_id } of [deep, lamp]) await tool("withdraw_ask", { ask_id })
+  for (const id of [doc.id, other.doc.id]) await api(`docs/${id}`, undefined, "DELETE")
+}
+
 /** EXA's wordmark stands in the footer, and Settings takes it away for good. */
 async function wordmark({ base, page, api }: System) {
   await page.goto(`${base}/settings/appearance`)
@@ -288,6 +386,7 @@ export async function run(s: System) {
   const { base, page } = s
   await backdrop(s)
   await dissolve(s)
+  await arrives(s)
   await wordmark(s)
   await focusRing(s)
   await fits(s)

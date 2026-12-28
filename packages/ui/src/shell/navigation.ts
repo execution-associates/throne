@@ -1,5 +1,6 @@
 import { Mount } from "effect/ui"
 import { Effect, Schema, Stream } from "effect"
+import { arrive, dissolves } from "../spindrift/arrivals.ts"
 import { AppRoute, type Place, placeOf } from "../routes.ts"
 
 // Follow the phone tabs left to right. A detail opens one step beyond its
@@ -52,6 +53,10 @@ export const PageMotion = Mount.makeStream(
             !window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches
           )
             return
+          // An agent's or a bot's page fades: its chat or terminal comes in as grain itself.
+          const grain =
+            dissolves() && next.position !== position.agent && next.position !== position.bot
+          if (grain) arrive(node)
           const phone = window.matchMedia("(width < 860px)").matches
           if (settings) {
             // Settings rises from the gear. On return, the workspace comes back
@@ -60,7 +65,7 @@ export const PageMotion = Mount.makeStream(
             motion = node.animate(
               [
                 {
-                  opacity: 0.35,
+                  opacity: grain ? 1 : 0.35,
                   transformOrigin: origin,
                   transform:
                     direction > 0
@@ -74,9 +79,10 @@ export const PageMotion = Mount.makeStream(
             return
           }
           const offset = phone ? direction * 12 : 0
+          if (grain && offset === 0) return
           motion = node.animate(
             [
-              { opacity: 0.76, translate: `${offset}px 0` },
+              { opacity: grain ? 1 : 0.76, translate: `${offset}px 0` },
               { opacity: 1, translate: "0 0" },
             ],
             { duration: offset ? 190 : 130, easing: "cubic-bezier(0.18, 0.84, 0.24, 1)" },

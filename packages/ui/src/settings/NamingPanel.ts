@@ -2,6 +2,7 @@ import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { Button } from "../ui/Button.ts"
+import { Loading } from "../ui/Loading.ts"
 import { Picker } from "../ui/Picker.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
@@ -300,8 +301,7 @@ export const NamingPanel = Html.component({
         h,
         panel,
         error,
-        model.error === null &&
-          h.p.class("empty text-13 text-muted").children("Reading the naming settings…"),
+        model.error === null && Loading(h, "Reading the naming settings…"),
       )
     }
     const test = model.test

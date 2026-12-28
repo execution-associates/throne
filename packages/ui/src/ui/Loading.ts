@@ -4,7 +4,8 @@
 // (role=status, aria-busy) and shows only after 150ms (`.loading-reveal` in
 // app.css), so an answer that comes at once never flashes it. An empty state
 // is drawn only once the read has answered; a failure keeps its own line and
-// Retry (`Failed`). A button waiting on its answer is `Button({ pending })`.
+// Retry (`Failed`). Each has a key, so what was read takes its place as a new
+// element and comes in as grain (spindrift/arrivals.ts). A button waiting on its answer is `Button({ pending })`.
 import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Button } from "./Button.ts"
@@ -38,7 +39,7 @@ export const Loading = <M>(h: Html.H<M>, text: string, options: LoadingOptions =
     .attr("aria-busy", "true")
     .attr("aria-live", "polite")
     .children(options.center ? Adrift(h) : Spinner(h), text)
-  return options.key ? line.key(options.key) : line
+  return line.key(options.key ?? "loading")
 }
 
 export interface SkeletonOptions {
@@ -82,7 +83,7 @@ export const Skeleton = <M>(h: Html.H<M>, options: SkeletonOptions) => {
       ),
       h.span.class("visually-hidden").children(options.label),
     )
-  return options.key ? block.key(options.key) : block
+  return block.key(options.key ?? "skeleton")
 }
 
 /** A read that failed: its reason, and Retry to ask again. */
