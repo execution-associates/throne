@@ -50,6 +50,21 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedMenu: { target: Schema.String, x: Schema.Number, y: Schema.Number },
   ChoseMenu: { target: Schema.String, id: Schema.String },
   DismissedMenu: { n: Schema.Number },
+  /** The pointer came onto a sidebar row's peek button (shell/Peek.ts). */
+  EnteredPeek: { target: Schema.String },
+  /** It stayed there long enough. */
+  RestedOnPeek: { target: Schema.String },
+  /** The pointer left it, for another row's peek button when `onto` names one. */
+  LeftPeek: { target: Schema.String, onto: Schema.NullOr(Schema.String) },
+  /** Something in it was clicked or took the focus: it is kept. */
+  UsedPeek: { target: Schema.String },
+  /** The button was clicked: the peek stays until it is closed. */
+  KeptPeek: { target: Schema.String },
+  ClosedPeek: {},
+  /** It has gone from the screen. */
+  GonePeek: {},
+  TickedPeekTranscript: {},
+  TickedPeekStream: {},
   /** Every live agent's and bot's claude.ai link, read at once. */
   TickedRemotes: {},
   LoadedRemotes: { remote: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },

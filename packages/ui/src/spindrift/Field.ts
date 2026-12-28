@@ -56,7 +56,8 @@ const attachField = (canvas: HTMLCanvasElement, initial: FieldArgs) => {
     },
     draw: ({ dpr, gl, height, now, program, width }) => {
       const held = still()
-      if (born === 0) born = now
+      // One opened over the page is there at once, not grown in again.
+      if (born === 0) born = "settled" in canvas.dataset ? now - ENTER : now
       const since = last === 0 ? 0 : Math.min(0.1, now - last)
       const wants = args.pointer && performance.now() / 1000 - pull.moved < LINGER ? 1 : 0
       pull.on += (wants - pull.on) * (1 - Math.exp(-since * (wants ? 5 : 1.6)))
@@ -140,13 +141,19 @@ export const PaintField = Mount.makeStream(
     ),
 )
 
-/** The field under the whole window, with the scrim that keeps text on it readable. */
-export const Field = <M>(h: Html.H<M>, scrim: string, args: FieldArgs) =>
+/**
+ * The field under the whole window, with the scrim that keeps text on it readable;
+ * `settled` for one more of it, under what opens over the page (a peek).
+ */
+export const Field = <M>(h: Html.H<M>, scrim: string, args: FieldArgs, settled = false) =>
   h.div
     .key("backdrop-field")
     .class("field-ground")
     .attr("aria-hidden", "true")
     .children(
-      h.canvas.class("field-canvas").onMount(PaintField(args)),
+      h.canvas
+        .class("field-canvas")
+        .attr("data-settled", settled ? "" : undefined)
+        .onMount(PaintField(args)),
       h.div.style({ backgroundColor: scrim }),
     )

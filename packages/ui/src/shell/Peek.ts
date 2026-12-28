@@ -1,0 +1,174 @@
+// A peek: an agent, a bot or a terminal over the page, from the button that a
+// sidebar row shows under the pointer. A moment on the button shows it, and it
+// stays while the pointer is on the button or on the peek itself. A click on
+// either keeps it open, to type in, until it is closed. It holds the chat or the terminal
+// alone, one or the other as on its page, and its title goes to the page itself.
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
+import { Effect, Queue, Stream } from "effect"
+import { type Peek, peekOpen } from "../domain/peek.ts"
+import { Icon } from "../icons.ts"
+import { AppMessage } from "../messages.ts"
+import { buttonClass } from "../ui/Button.ts"
+import { Modal } from "../ui/Modal.ts"
+import { Segmented } from "../ui/Segmented.ts"
+import { Tide } from "../spindrift/Tide.ts"
+
+/** How long the pointer rests on the button before the peek shows. */
+export const peekAfter = "400 millis"
+
+/** What the peek's box is marked, for the keys to land in it (FocusLanding). */
+export const peekLanding = (target: string): string => `peek:${target}`
+
+/** A row's peek button, in the place and at the size of a list's ⋯. */
+export const PeekButton = (h: Html.H<AppMessage>, title: string, target: string) =>
+  h.button
+    .class(
+      "row-peek inline-grid h-6 w-8 flex-none cursor-pointer place-items-center rounded-input text-muted",
+      "hover:bg-hover hover:text-strong focus-visible:text-strong",
+    )
+    .attr("type", "button")
+    .attr("aria-label", `Peek at ${title}`)
+    .attr("aria-haspopup", "dialog")
+    .attr("data-peek", target)
+    // A finger has no hover: its tap is the click.
+    .on("pointerenter", ({ pointerType }) =>
+      pointerType === "touch" ? undefined : AppMessage.EnteredPeek({ target }),
+    )
+    .on("click", AppMessage.KeptPeek({ target }))
+    .children(Icon(h, "eye"))
+
+/** How long the pointer has to get from the button to the peek, or back, before the peek goes. */
+const crossingMs = 300
+
+/**
+ * Says when the pointer has left: a peek still waiting, as soon as it is off the
+ * button; one on screen, once it has been off both the button and the peek for a
+ * moment, with the other row's button it is on by then, if any. The page is
+ * watched, not the button: a row that moves or goes as its list changes never
+ * says it was left.
+ */
+export const leftPeek = (target: string, shown: boolean) =>
+  Stream.callback<ReturnType<typeof AppMessage.LeftPeek>>(
+    Effect.fnUntraced(function* (left) {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          let going: ReturnType<typeof setTimeout> | undefined
+          let onto: string | null = null
+          const say = () => Queue.offerUnsafe(left, AppMessage.LeftPeek({ target, onto }))
+          const off = () => {
+            if (!shown) say()
+            else going ??= setTimeout(say, crossingMs)
+          }
+          const moved = (event: PointerEvent) => {
+            const at = event.target instanceof Element ? event.target : null
+            const button = at?.closest("[data-peek]")?.getAttribute("data-peek") ?? null
+            if (button === target || (shown && at?.closest(".peek"))) {
+              clearTimeout(going)
+              going = undefined
+              return
+            }
+            onto = button
+            off()
+          }
+          const out = () => {
+            onto = null
+            off()
+          }
+          document.addEventListener("pointermove", moved, { capture: true, passive: true })
+          document.documentElement.addEventListener("pointerleave", out)
+          window.addEventListener("blur", out)
+          return () => {
+            clearTimeout(going)
+            document.removeEventListener("pointermove", moved, { capture: true })
+            document.documentElement.removeEventListener("pointerleave", out)
+            window.removeEventListener("blur", out)
+          }
+        }),
+        (stop) => Effect.sync(stop),
+      )
+    }),
+  )
+
+export interface PeekViewOptions {
+  readonly title: string
+  /** Its page. */
+  readonly href: string
+  /** Sent as the title is clicked, beside the link's own navigation. */
+  readonly press?: AppMessage
+  /** Chat or Terminal, where it has both, and what picks each. */
+  readonly views?: {
+    readonly on: "chat" | "terminal"
+    readonly pick: (view: "chat" | "terminal") => AppMessage
+  }
+  readonly body: View.Content<AppMessage, never>
+}
+
+/** The peek itself; `shown` is undefined while there is none, or what it was of has gone. */
+export const PeekView = (
+  h: Html.H<AppMessage>,
+  peek: Peek | null,
+  shown: PeekViewOptions | undefined,
+  /** What its page has behind it: the window's backdrop, when it has one. */
+  ground: View.Input<AppMessage, never>,
+) => {
+  const kept = peek?.stage === "kept"
+  return Modal(h, {
+    key: "peek",
+    open: shown !== undefined && peekOpen(peek),
+    onClose: AppMessage.ClosedPeek(),
+    onGone: AppMessage.GonePeek(),
+    passive: !kept && peek?.held !== true,
+    // The keys go where the click that kept it went (FocusLanding for its button's).
+    initialFocus: false,
+    popupClass: "peek flex flex-col overflow-hidden",
+    content: (dialog) => {
+      if (peek === null || shown === undefined) return []
+      const link = h.a
+        .class("peek-title min-w-0 truncate-1 text-16 font-medium text-strong hover:underline")
+        .attr("href", shown.href)
+        .attr("title", `Open ${shown.title}`)
+      const views = shown.views
+      // Used, by a click or the keys: it stays.
+      const used = () => (kept ? undefined : AppMessage.UsedPeek({ target: peek.target }))
+      return [
+        ground,
+        h.header
+          .class(
+            "bar peek-head isolate relative flex h-bar flex-none items-center gap-2 border-b border-line bg-plate-deep pl-4 pr-3",
+          )
+          .on("focusin", used)
+          .on("click", used)
+          .children(
+            Tide(h),
+            dialog.title(h.h2.class("flex min-w-0 flex-1")).children(
+              // Its page may be the one under it: going there closes it either way.
+              link.on("click", shown.press ?? AppMessage.ClosedPeek()).children(shown.title),
+            ),
+            views !== undefined &&
+              Segmented(h, {
+                label: "Show",
+                hook: "mode-toggle",
+                items: (["chat", "terminal"] as const).map((view) => ({
+                  label: view === "chat" ? "Chat" : "Terminal",
+                  icon: view,
+                  on: views.on === view,
+                  message: views.pick(view),
+                })),
+              }),
+            dialog
+              .close(h.button.class("peek-close", buttonClass("icon")))
+              .attr("aria-label", "Close")
+              .children(Icon(h, "close")),
+          ),
+        h.div
+          .key(peek.target)
+          .class("peek-body ground flex min-h-0 min-w-0 flex-1 flex-col")
+          .attr("data-landing", peekLanding(peek.target))
+          .on("focusin", used)
+          .on("click", used)
+          .children(shown.body),
+      ]
+    },
+  })
+}

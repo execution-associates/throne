@@ -1,3 +1,4 @@
+import { peekEnding, peekOpen, peekTarget } from "../domain/peek.ts"
 import { Mount } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { isOmpAgent, type Terminal } from "@throne/protocol"
@@ -1782,10 +1783,7 @@ const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, 
               "aria-label",
               `Context: ${tokenCount(used)} of ${tokenCount(settings.window)} tokens, ${percent}%`,
             )
-            .children(
-              Gauge(h, percent, level),
-              h.span.children(`${tokenCount(used)} / ${tokenCount(settings.window)}`),
-            ),
+            .children(Gauge(h, percent, level)),
         content: [
           h.span.class("tip-title font-medium text-strong").children(`Context · ${percent}% full`),
           h.span.class("my-1 block").children(GaugeBar(h, percent, level)),
@@ -1839,6 +1837,11 @@ export const ChatView = (
     ompAgent && terminal.live && terminal.turn === 0 && terminal.status?.state !== "error"
   const kind = attention(terminal)
   const openAsks = agentAsks(model.world, terminal).open
+  // Its page's, under its own peek: the peek's composer is the one the keys go to, until
+  // it is on its way out.
+  const peeked =
+    (inPane ? peekOpen(model.peek) : peekEnding(model.peek)) &&
+    model.peek?.target === peekTarget(pageOf(terminal))
   const asksBeside = inPane && paneShowsAsks(model, pageOf(terminal))
   const blocked =
     kind === "needs-you" &&
@@ -1933,12 +1936,14 @@ export const ChatView = (
       h.div
         .class("chat-scroll flex min-h-0 flex-1 flex-col-reverse overflow-y-auto")
         .attr("data-chat", terminal.address)
+        // It has something to show: it is let in (spindrift.css).
+        .attr("data-drawn", busy ? undefined : "")
         .onMount(
           NearTop().pipe(Mount.map(() => AppMessage.ReachedChatTop({ address: terminal.address }))),
         )
         .children(
           h.div
-            .class("chat-stream chat-column flex w-full flex-col gap-2 pt-6 pb-4")
+            .class("chat-stream chat-column relative flex w-full flex-col gap-2 pt-6 pb-4")
             .attr("aria-live", "polite")
             .onMount(
               AwayFromLatest({ address: terminal.address }).pipe(
@@ -1946,6 +1951,8 @@ export const ChatView = (
               ),
             )
             .children(
+              // Nothing to show yet, its session not written: its shape while waiting, fading as it comes.
+              ChatSkeleton(h, pendingStatus, !busy),
               // The chat opens on its newest page; scrolled to the top it reads the one before.
               transcript?.older
                 ? h.div
@@ -1993,8 +2000,6 @@ export const ChatView = (
                       ),
                     )
                 : false,
-              // Nothing to show yet, its session not written: its shape while waiting.
-              busy ? ChatSkeleton(h, pendingStatus) : false,
               // The read failed or found no session: said so once nothing is on its way.
               transcript?.state === "unknown" && !liveHere && !busy ? missing() : false,
               // A session with nothing in it says so, unless a reply is under way.
@@ -2215,7 +2220,7 @@ export const ChatView = (
                     .children(Words(h, drawn, true), draft.endsWith("\n") && " "),
                 h.textarea
                   .key("field")
-                  .ref(chatInput(id))
+                  .ref(chatInput(peeked ? `behind:${id}` : id))
                   .attr("data-chat-draft", id)
                   .attr("aria-busy", transfer === "pending" ? "true" : "false")
                   .class(

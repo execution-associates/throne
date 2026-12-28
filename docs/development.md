@@ -2324,6 +2324,12 @@ files, as do the `save_theme` and `delete_theme` tools. The rest of the
 appearance (mode, which theme each scheme uses, texture, backdrop, text) is
 kept in throne's database.
 
+A sidebar row's button is its peek (`packages/ui/src/shell/Peek.ts`): a moment
+under the pointer shows the agent's, bot's or terminal's chat or terminal over
+the page, while the pointer is on the button or the peek; a click on either keeps
+it open to type in. A terminal in it is taken over at the peek's size, as on its
+page, and has no keys until it is kept. The row's menu is its right click, or a long press on touch.
+
 The footer's tips say more of what its rings show. A quota's has the bar, with a
 notch at how far through the window it is. CPU, RAM and disk each list what uses
 most of them, from `GET /api/usage`'s `host.top` (`host-top.ts`): processes, by

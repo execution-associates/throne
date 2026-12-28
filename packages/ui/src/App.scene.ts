@@ -551,9 +551,12 @@ describe("the app on screen", () => {
         s.resolve(LoadChanges, Component.noop)
       if (s.pending.some((run) => run.command.name === LoadTranscript.name))
         s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
-      // The rail's row has its ⋯, the header its menu; its actions are that menu's items.
+      // The header has its menu, whose items are its actions. The rail's row has its
+      // peek in place of a ⋯.
       s.expect(HtmlLocator.role("button", { name: "More for Login fix" }))
-        .toHaveCount(2)
+        .toHaveCount(1)
+        .expect(button("Peek at Login fix"))
+        .toExist()
         .expect(HtmlLocator.role("button", { name: "Archive" }))
         .toBeAbsent()
         .expect(HtmlLocator.role("button", { name: "Delete" }))
@@ -583,6 +586,49 @@ describe("the app on screen", () => {
       s.resolve(RenameTerminal, AppMessage.Noticed({ text: "Renamed." }))
       // Saved: the title is a heading again.
       s.expect(HtmlLocator.role("textbox", { name: "New name" })).toBeAbsent()
+    }),
+  )
+
+  it.effect("a row's peek shows after a rest on its button, and stays only once clicked", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(settingsRoute())
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "zsh", labels: thrones })),
+        }),
+      )
+      const title = HtmlLocator.role("link", { name: "Login fix" })
+      const shown = Locator.inside(withClass("peek"), title)
+      const target = "agent:t1"
+      const rested = () => {
+        s.subscription('peek-rest:"agent:t1"', AppMessage.RestedOnPeek({ target }))
+        // Its own ground, the page's backdrop again.
+        const ground = Locator.inside(withClass("peek"), withClass("field-canvas"))
+        s.expectMount(ground, PaintField({ fps: 12, grain: 0.45, pointer: false }))
+      }
+      s.fire(button("Peek at Login fix"), "pointerenter")
+      s.expect(shown).toBeAbsent()
+      rested()
+      s.expect(shown).toExist()
+      s.subscription('peek-left-shown:"agent:t1"', AppMessage.LeftPeek({ target, onto: null }))
+      s.expect(shown).toBeAbsent()
+      // Put away with the pointer still on its button, it does not come back by itself.
+      s.fire(button("Peek at Login fix"), "pointerenter")
+      rested()
+      s.childEmit(Dialog, "peek", { _tag: "RequestedClose", reason: "escape-key" })
+      s.fire(button("Peek at Login fix"), "pointerenter")
+      s.expect(shown).toBeAbsent()
+      s.subscription('peek-left-button:"agent:t1"', AppMessage.LeftPeek({ target, onto: null }))
+      // One whose terminal ends goes with it, and is not back when its id is.
+      const fleet = (...all: Fleet["terminals"]) =>
+        s.subscription('fleet:"live"', AppMessage.ChangedFleet({ fleet: fleetOf(...all) }))
+      s.fire(button("Peek at Login fix"), "pointerenter")
+      rested()
+      s.expect(shown).toExist()
+      fleet()
+      fleet(terminal("t1", { title: "Login fix", program: "zsh", labels: thrones }))
+      s.expect(shown).toBeAbsent()
     }),
   )
 
