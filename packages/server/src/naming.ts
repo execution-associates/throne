@@ -219,7 +219,12 @@ export async function readNaming(store: Db): Promise<NamingSettings> {
 }
 
 /** Asks the naming endpoint; its text. */
-export type AskModel = (llm: NamingLlm, instruction: string) => Promise<string>
+export type AskModel = (
+  llm: NamingLlm,
+  instruction: string,
+  /** Answers at once: a model that thinks can spend its whole answer on that. */
+  plainly?: boolean,
+) => Promise<string>
 /** Asks `claude -p`; its stdout. */
 export type AskClaude = (instruction: string) => Promise<string>
 /** Asks one of the other CLIs; its stdout. */
@@ -261,20 +266,26 @@ async function endpointKey(ref: string): Promise<string> {
 
 /** One chat completion from the endpoint: one user turn, not streamed. */
 export function openAiAsker(timeoutMs = modelTimeoutMs): AskModel {
-  return async (llm, instruction) => {
+  return async (llm, instruction, plainly = false) => {
     const headers: Record<string, string> = { "content-type": "application/json" }
     if (llm.key !== "") headers.authorization = `Bearer ${await endpointKey(llm.key)}`
-    const answer = await fetch(`${llm.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        model: llm.model,
-        max_tokens: 400,
-        temperature: 0,
-        messages: [{ role: "user", content: instruction }],
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
-    })
+    const deadline = AbortSignal.timeout(timeoutMs)
+    const ask = (extra: Record<string, unknown>) =>
+      fetch(`${llm.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: llm.model,
+          max_tokens: 400,
+          temperature: 0,
+          messages: [{ role: "user", content: instruction }],
+          ...extra,
+        }),
+        signal: deadline,
+      })
+    let answer = await ask(plainly ? { reasoning_effort: "none" } : {})
+    // Not every endpoint knows the word: one that refuses it is asked without.
+    if (plainly && answer.status === 400) answer = await ask({})
     const body = (await answer.json().catch(() => ({}))) as {
       choices?: Array<{ message?: { content?: string } }>
       error?: { message?: string }
@@ -567,7 +578,7 @@ export class Namer {
    */
   async ask(instruction: string): Promise<string | null> {
     const { llm } = await this.settings()
-    return llm === null || llm.model === "" ? null : this.askModel(llm, instruction)
+    return llm === null || llm.model === "" ? null : this.askModel(llm, instruction, true)
   }
 
   nameAgent(prompt: string): Promise<Named> {
