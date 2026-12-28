@@ -20,6 +20,8 @@ export class TestRelay {
   private next = 1
   /** What each payload becomes on its way; undefined leaves it out. */
   tamper: (payload: Uint8Array, from: "machine" | "app") => Uint8Array | undefined = (one) => one
+  /** Whether machines are turned away, as by a site that is down. Pairings go on. */
+  down = false
   /** Tokens the machines showed. */
   readonly tokens: string[] = []
   readonly left: string[] = []
@@ -43,6 +45,7 @@ export class TestRelay {
             ? bearer.split(".")[0]!
             : url.searchParams.get("machine")!
         if (machine && !pairing) this.tokens.push(bearer)
+        if (machine && !pairing && this.down) return new Response("down", { status: 503 })
         if (!machine && !this.machines.has(room)) return new Response("offline", { status: 503 })
         return server.upgrade(request, { data: { room, machine, channel: 0 } })
           ? undefined

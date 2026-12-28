@@ -85,6 +85,7 @@ export class ManagedLink {
       const kept = new Set(next.devices.map((one) => one.key))
       for (const session of this.sessions.values())
         if (session.device && !kept.has(session.device.key)) session.end("revoked")
+      this.relay?.now()
       return
     }
     for (const session of this.sessions.values()) session.end("revoked")

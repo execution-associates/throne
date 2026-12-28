@@ -720,3 +720,22 @@ test("a relay that floods the machine with apps holds up nothing else here, and 
   expect(machine.link.status().sessions).toEqual([])
   await app.closed
 }, 15_000)
+
+test("an app let in after the site was down opens at once, not when the machine next looks", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const letIn = async () => {
+    const { code, ended } = machine.join()
+    await pairWith(relay.site, await code)
+    await ended
+  }
+  relay.down = true
+  await letIn()
+  // Turned away so often that it waits four seconds at least before the next try.
+  await until(() => relay.tokens.length >= 5, 12_000)
+  relay.down = false
+  const from = Date.now()
+  await letIn()
+  await until(() => machine.link.status().connected, 10_000)
+  expect(Date.now() - from).toBeLessThan(2500)
+}, 25_000)

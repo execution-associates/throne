@@ -118,6 +118,14 @@ export class RelayLink {
     this.lose?.()
   }
 
+  /** Tries now, where it would have waited: somebody at the machine has just changed who may come. */
+  now() {
+    if (this.stopped || this.socket) return
+    clearTimeout(this.timer)
+    this.tries = 0
+    this.connect()
+  }
+
   stop() {
     this.stopped = true
     clearTimeout(this.timer)

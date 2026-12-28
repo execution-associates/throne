@@ -53,7 +53,9 @@ const usage = `throne join [<site>]              let an app open this machine (a
 throne devices                    the apps that may, and which are open now
 throne devices remove <id>        take one away: what it has open closes at once
 throne devices routes             everything of this throne, and what an app may ask of it
-throne leave                      take them all away, and leave the site`
+throne leave                      take them all away, and leave the site
+
+Taking an app off the site is not enough: this machine still knows it until it is removed here.`
 
 export async function runLinkCli(args: ReadonlyArray<string>, dir = join(stateDir(), "managed")) {
   const file = new IdentityFile(dir)

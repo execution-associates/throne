@@ -168,9 +168,13 @@ export async function run(s: System) {
 
     // Taken away at the shell. From when the list changes there is one second, for the channel, a
     // terminal, a stream and a request that is waiting for its answer. The agents go on.
-    const listing = await throne(s, ["throne", "devices"])
-    assert.match(listing.out, /laptop.*open now/)
-    const id = /^(d_\S+) {2}laptop/m.exec(listing.out)![1]!
+    // What it lists is written once a second at most.
+    let listing = ""
+    await s.until(async () => {
+      listing = (await throne(s, ["throne", "devices"])).out
+      return /laptop.*open now/.test(listing)
+    }, "the app listed as open")
+    const id = /^(d_\S+) {2}laptop/m.exec(listing)![1]!
     const fleetStream = again.open("/api/fleet")
     await s.until(async () => fleetStream.heard().includes(shellAt), "a stream that is open")
     // The agent is at work for some seconds, and a request waits for it to stop.
