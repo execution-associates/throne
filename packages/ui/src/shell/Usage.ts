@@ -1,8 +1,10 @@
 import { Tide } from "../spindrift/Tide.ts"
 import type { Html } from "effect/ui/html"
-import type { HostStats, UsageLimit, UsageProvider } from "../domain/world.ts"
+import type { HostStats, HostTopList, UsageLimit, UsageProvider } from "../domain/world.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
+import { Gauge, GaugeBar } from "../ui/Gauge.ts"
+import { Loading } from "../ui/Loading.ts"
 import { Tip } from "../ui/Tip.ts"
 
 // The usage line along the foot of the main view, ported from the current
@@ -11,7 +13,7 @@ import { Tip } from "../ui/Tip.ts"
 // through the window the clock is; fill past the tick is burning faster
 // than the clock. The ring shows at every width, since the percentage alone
 // says nothing of where the limit is; where the footer is tight only the
-// provider's name shortens.
+// provider's name shortens. Its tip has the same as a bar, with the figures.
 
 /** "5-Hour Block" is 5H, "Opus Weekly" is OPUS, "Weekly Limit" is WK: as UsageFooter.tsx shortens them. */
 export const shortLabel = (label: string): string => {
@@ -104,6 +106,15 @@ const paceText = (limit: UsageLimit, elapsed: number): string => {
   return `On pace: ${elapsed}% through the window`
 }
 
+/** The same in the tip, whose bar has the figures: only the verdict. */
+const paceNote = (limit: UsageLimit, elapsed: number): string => {
+  if (elapsed <= 0) return ""
+  if (limit.percent <= elapsed) return "On pace"
+  return elapsed >= 10
+    ? `On track for ${Math.min(999, Math.round((limit.percent / elapsed) * 100))}% at reset`
+    : "Ahead of pace"
+}
+
 const level = (percent: number) => (percent >= 90 ? "bad" : percent >= 70 ? "warn" : "ok")
 
 const levelTone = { bad: "text-bad", warn: "text-warn", ok: "text-ink" } as const
@@ -139,8 +150,9 @@ const Metric = (
     onOpen: AppMessage.OpenedTip({ id }),
     onClose: AppMessage.ClosedTip({ id }),
     align: "start",
-    popupClass: "flex-col items-start gap-0",
-    tap: compact,
+    popupClass: "w-tip flex-col items-stretch gap-1 py-2",
+    // A tablet shows the footer and has no hover.
+    tap: true,
     trigger: (tooltip) =>
       tooltip
         .trigger(
@@ -187,8 +199,34 @@ const Metric = (
         .children(
           `${provider} · ${limit.label}${label === "ALL" ? ", all models" : ofOneModel(limit.label) ? " only" : ""}`,
         ),
-      reset !== "" ? h.span.children(reset) : false,
-      pace !== "" ? h.span.children(pace) : false,
+      // Used, as the fill; how far through the window the clock is, as the notch.
+      h.span
+        .class("pace-bar relative my-1 block h-2")
+        .attr("aria-hidden", "true")
+        .children(
+          h.span
+            .class("gauge-bar-pace block h-2 rounded-full")
+            .style({ "--on": `${onPace}%`, "--gauge": `${p}%` }),
+          elapsed >= 0 &&
+            h.span
+              .class("pace-bar-notch absolute inset-y-0 w-px bg-strong ring-1 ring-surface-deep")
+              .style({ left: `${elapsed}%` }),
+        ),
+      h.span
+        .class("flex justify-between gap-4")
+        .children(
+          h.span
+            .class("pace-bar-used", levelTone[tone])
+            .attr("data-level", tone)
+            .children(`${limit.percent}% used`),
+          elapsed >= 0 &&
+            h.span.class("pace-bar-through text-muted").children(`${elapsed}% through`),
+        ),
+      reset !== "" || pace !== ""
+        ? h.span
+            .class("flex justify-between gap-4 text-muted")
+            .children(h.span.children(reset), h.span.children(paceNote(limit, elapsed)))
+        : false,
     ],
   })
 }
@@ -282,22 +320,74 @@ export const UsageStrip = (h: Html.H<AppMessage>, model: AppModel) =>
       ),
     )
 
-const hostReadings: ReadonlyArray<readonly [keyof HostStats, string]> = [
+const hostReadings: ReadonlyArray<readonly ["cpu" | "ram" | "disk", string]> = [
   ["cpu", "CPU"],
   ["ram", "RAM"],
   ["disk", "Disk"],
 ]
 
-/** A ring filled clockwise from the top to `percent`, in its level's colour. */
-const Gauge = (h: Html.H<AppMessage>, percent: number) =>
-  h.span
-    .class("gauge size-4 flex-none rounded-full")
-    .style({ "--gauge": `${percent}%` })
-    .attr("data-level", level(percent))
-    .attr("aria-hidden", "true")
+/** "12 GB", "840 MB": a size short enough for a row. */
+export const sizeText = (bytes: number): string => {
+  const gb = bytes / 1024 ** 3
+  if (gb >= 10) return `${Math.round(gb)} GB`
+  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`
+}
 
-/** The server machine's CPU, RAM and disk in use, toned as the quotas are. */
-const Host = (h: Html.H<AppMessage>, host: HostStats) =>
+const hostWaits = {
+  cpu: "Measuring what runs…",
+  ram: "Measuring what runs…",
+  disk: "Measuring the folders, a few minutes…",
+} as const
+
+/** When a list was read. */
+const readText = (asOf: string, now: number): string => {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(asOf)) / 60_000))
+  if (minutes < 1) return "Read just now"
+  return minutes < 60 ? `Read ${minutes}m ago` : `Read ${Math.floor(minutes / 60)}h ago`
+}
+
+/** A reading's tip: what uses most of it, each bar beside the largest one's. */
+const HostTop = (
+  h: Html.H<AppMessage>,
+  key: "cpu" | "ram" | "disk",
+  list: HostTopList | undefined,
+  now: number,
+) => {
+  if (list === undefined) return [Loading<AppMessage>(h, hostWaits[key], { hook: "host-wait" })]
+  if (list.err !== undefined)
+    return [h.span.class("text-bad").children("What uses it could not be read")]
+  if (list.rows.length === 0)
+    return [h.span.class("text-muted").children("Nothing uses much of it")]
+  const largest = list.rows[0]!.percent
+  return [
+    h.ul.class("host-top flex flex-col gap-2 py-1").children(
+      list.rows.map((row, at) =>
+        h.li
+          .key(`${at}:${row.name}`)
+          .class("host-top-row flex flex-col gap-1")
+          .children(
+            h.span
+              .class("flex items-baseline gap-2")
+              .children(
+                h.span.class("truncate-1 min-w-0 text-strong").children(row.name),
+                row.detail !== undefined &&
+                  h.span.class("flex-none text-11 text-muted").children(row.detail),
+                h.span
+                  .class("ml-auto flex-none font-label text-11")
+                  .children(row.bytes === undefined ? `${row.percent}%` : sizeText(row.bytes)),
+              ),
+            GaugeBar(h, largest > 0 ? (row.percent / largest) * 100 : 0, "ok"),
+          ),
+      ),
+    ),
+    h.span
+      .class("text-11 text-muted")
+      .children(`${key === "cpu" ? "Of all cores. " : ""}${readText(list.asOf, now)}`),
+  ]
+}
+
+/** The server machine's CPU, RAM and disk in use, toned as the quotas are; each tip says what uses it. */
+const Host = (h: Html.H<AppMessage>, host: HostStats, now: number, tip: string | null) =>
   h.div
     .class("usage-host inline-flex items-center gap-4 max-lg:gap-2")
     .attr("role", "group")
@@ -305,14 +395,37 @@ const Host = (h: Html.H<AppMessage>, host: HostStats) =>
     .children(
       hostReadings.map(([key, label]) => {
         const tone = level(host[key])
-        return h.span
-          .key(key)
-          .class("host-reading inline-flex items-center gap-2 max-lg:gap-1")
-          .children(
-            h.span.class("metric-label").children(label),
-            Gauge(h, host[key]),
-            h.span.class("metric-pct", levelTone[tone]).children(`${host[key]}%`),
-          )
+        const id = `host:${key}`
+        return Tip(h, {
+          id,
+          shown: tip,
+          onOpen: AppMessage.OpenedTip({ id }),
+          onClose: AppMessage.ClosedTip({ id }),
+          align: "end",
+          popupClass: "w-tip flex-col items-stretch gap-1 py-2",
+          describes: true,
+          tap: true,
+          trigger: (tooltip) =>
+            tooltip
+              .trigger(
+                h.button.class(
+                  "host-reading inline-flex cursor-default items-center gap-2 uppercase tracking-label max-lg:gap-1",
+                ),
+              )
+              .attr("type", "button")
+              .attr("aria-label", `${label}, ${host[key]}% in use`)
+              .children(
+                h.span.class("metric-label").children(label),
+                Gauge(h, host[key], tone),
+                h.span.class("metric-pct", levelTone[tone]).children(`${host[key]}%`),
+              ),
+          content: [
+            h.span
+              .class("tip-title font-medium text-strong")
+              .children(`${label} · ${host[key]}% in use`),
+            ...HostTop(h, key, host.top?.[key], now),
+          ],
+        })
       }),
     )
 
@@ -352,6 +465,6 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
               .class("usage-down text-bad")
               .attr("role", "status")
               .children("herdr-core is not connected"),
-          model.world.host !== null && Host(h, model.world.host),
+          model.world.host !== null && Host(h, model.world.host, model.now, model.tip),
         ),
     )

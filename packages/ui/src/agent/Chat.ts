@@ -68,7 +68,9 @@ import {
   sessionSettingsOf,
   tokenCount,
 } from "../domain/session.ts"
+import { Gauge, GaugeBar } from "../ui/Gauge.ts"
 import { Prose } from "../ui/Prose.ts"
+import { Tip } from "../ui/Tip.ts"
 import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
 import { Orb } from "../ui/Orb.ts"
 import { filePicker, uploadable, uploadFailure } from "../ui/filePicker.ts"
@@ -1716,7 +1718,8 @@ const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, 
   )
   const used = settings.window > 0 ? settings.used : undefined
   const percent = used === undefined ? 0 : Math.min(100, Math.round((used / settings.window) * 100))
-  const tone = percent >= 85 ? "bg-bad" : percent >= 60 ? "bg-ansi-yellow" : "bg-accent"
+  const level = percent >= 85 ? "bad" : percent >= 60 ? "warn" : "ok"
+  const contextTip = `chat-context:${id}`
   const bar = h.div.class("chat-session mt-2 flex min-w-0 items-center gap-1 px-2").children(
     omp
       ? ModelPicker(h, {
@@ -1759,26 +1762,38 @@ const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, 
       omp ? "max-w-40 flex-none shrink-0" : "max-w-40",
     ),
     used !== undefined &&
-      h.span
-        .class(
-          "chat-context-use ml-auto flex flex-none items-center gap-2 pr-2 font-label text-11 text-muted",
-        )
-        .attr(
-          "aria-label",
-          `Context: ${tokenCount(used)} of ${tokenCount(settings.window)} tokens, ${percent}%`,
-        )
-        .attr("title", `${used.toLocaleString()} of ${settings.window.toLocaleString()} tokens`)
-        .children(
-          h.span
-            .class("relative inline-block h-1 w-12 overflow-hidden rounded-full bg-badge")
-            .attr("aria-hidden", "true")
+      Tip(h, {
+        id: contextTip,
+        shown: model.tip,
+        onOpen: AppMessage.OpenedTip({ id: contextTip }),
+        onClose: AppMessage.ClosedTip({ id: contextTip }),
+        align: "end",
+        popupClass: "w-tip flex-col items-stretch gap-1 py-2",
+        tap: true,
+        trigger: (tooltip) =>
+          tooltip
+            .trigger(
+              h.button.class(
+                "chat-context-use ml-auto flex flex-none cursor-default items-center gap-2 pr-2 font-label text-11 text-muted",
+              ),
+            )
+            .attr("type", "button")
+            .attr(
+              "aria-label",
+              `Context: ${tokenCount(used)} of ${tokenCount(settings.window)} tokens, ${percent}%`,
+            )
             .children(
-              h.span.class("absolute inset-y-0 left-0", tone).style({ width: `${percent}%` }),
+              Gauge(h, percent, level),
+              h.span.children(`${tokenCount(used)} / ${tokenCount(settings.window)}`),
             ),
+        content: [
+          h.span.class("tip-title font-medium text-strong").children(`Context · ${percent}% full`),
+          h.span.class("my-1 block").children(GaugeBar(h, percent, level)),
           h.span
-            .attr("aria-hidden", "true")
-            .children(`${tokenCount(used)} / ${tokenCount(settings.window)}`),
-        ),
+            .class("text-muted")
+            .children(`${used.toLocaleString()} of ${settings.window.toLocaleString()} tokens`),
+        ],
+      }),
   )
   if (catalog && !catalog.windows && settings.used !== undefined && !settings.window)
     return bar.onMount(

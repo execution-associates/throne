@@ -202,6 +202,7 @@ import { machineOf } from "./changes.ts"
 import { embedded } from "./ui.generated.ts"
 import { chromeColours, withChrome } from "./chrome.ts"
 import { Usage, type UsageProvider } from "./usage.ts"
+import { HostTop, type TopList } from "./host-top.ts"
 import { type HcClient, isFocusReport } from "./hc.ts"
 import type { ServerWebSocket } from "bun"
 import { ChatQueue, QueueDelivery, queuedText } from "./chat-queue.ts"
@@ -537,6 +538,26 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
       .finally(() => process.exit(0))
   })
 }
+// Read from now on, so the footer's tips have it when they open.
+const hostTop = new HostTop({
+  kept: {
+    load: async () => {
+      const row = await store.get<{ value: string }>(
+        "SELECT value FROM kv WHERE key = ?",
+        "host_top_disk",
+      )
+      return row ? (JSON.parse(row.value) as TopList) : undefined
+    },
+    save: async (list) => {
+      await store.run(
+        "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        "host_top_disk",
+        JSON.stringify(list),
+      )
+    },
+  },
+})
+hostTop.start()
 // The chat between people and bots lives in throne's database.
 // Names new agents and terminals (the Naming settings).
 const namer = new Namer({ store, log: (line) => console.log(line) })
@@ -1693,6 +1714,7 @@ const deps: ApiDeps = {
         },
       },
     }),
+    hostTop,
     projectList,
     push: adminPush,
     access: frontDoor,

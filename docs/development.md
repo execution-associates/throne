@@ -2324,6 +2324,15 @@ files, as do the `save_theme` and `delete_theme` tools. The rest of the
 appearance (mode, which theme each scheme uses, texture, backdrop, text) is
 kept in throne's database.
 
+The footer's tips say more of what its rings show. A quota's has the bar, with a
+notch at how far through the window it is. CPU, RAM and disk each list what uses
+most of them, from `GET /api/usage`'s `host.top` (`host-top.ts`): processes, by
+container, systemd service or program, are read every minute, and folders by `du`
+at idle priority every two hours, from when the server starts. A walk of a full
+disk takes minutes, so its last list is kept in the database, and a restart within
+the hour does not walk again. Folders the server's user may not read count as "Not
+readable by throne".
+
 The look is Spindrift's (`execution-associates/spindrift`), in the theme's own
 colours and at throne's density: `packages/ui/src/spindrift/` holds what came from
 it, each file naming the source and commit, with `spindrift.css` for its buttons,

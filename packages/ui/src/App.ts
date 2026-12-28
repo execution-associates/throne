@@ -3619,8 +3619,11 @@ export const App = Html.component({
         const order = model.agentOrder === "priority" ? "grouped" : "priority"
         return $.set({ ...model, agentOrder: order }).run(SaveUiState.make({ agentOrder: order }))
       }
-      case "OpenedTip":
-        return $.set({ ...model, tip: message.id })
+      case "OpenedTip": {
+        const opened = $.set({ ...model, tip: message.id })
+        // What uses the machine is read as its tip opens, over what the last read said.
+        return message.id.startsWith("host:") ? opened.run(LoadUsage.make()) : opened
+      }
       case "ClosedTip":
         return model.tip === message.id ? $.set({ ...model, tip: null }) : $.model
       case "ClosedHelp":

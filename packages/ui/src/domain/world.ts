@@ -51,11 +51,34 @@ export const UsageProvider = Schema.Struct({
 })
 export type UsageProvider = typeof UsageProvider.Type
 
+/** What uses most of one of the machine's resources, the largest first. */
+export const HostTopList = Schema.Struct({
+  asOf: Schema.String,
+  rows: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      detail: Schema.optionalKey(Schema.String),
+      percent: Schema.Number,
+      bytes: Schema.optionalKey(Schema.Number),
+    }),
+  ),
+  err: Schema.optionalKey(Schema.String),
+})
+export type HostTopList = typeof HostTopList.Type
+
 /** How much of the server's machine is in use, as percents. */
 export const HostStats = Schema.Struct({
   cpu: Schema.Number,
   ram: Schema.Number,
   disk: Schema.Number,
+  /** What uses most of each; one is absent while the server first reads it. */
+  top: Schema.optionalKey(
+    Schema.Struct({
+      cpu: Schema.optionalKey(HostTopList),
+      ram: Schema.optionalKey(HostTopList),
+      disk: Schema.optionalKey(HostTopList),
+    }),
+  ),
 })
 export type HostStats = typeof HostStats.Type
 

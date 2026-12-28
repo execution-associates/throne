@@ -258,7 +258,7 @@ export const loadAsks = async (): Promise<
 /**
  * OWED: `GET /api/usage` answers `{providers: UsageProvider[]}`. The footer shows Claude Code's windows
  * only (`name: "Claude Code"`: the 5-hour block and the weekly limits), and
- * `host`, the server machine's CPU, RAM and disk.
+ * `host`, the server machine's CPU, RAM and disk and what uses most of each.
  */
 const usageOf = Schema.decodeUnknownSync(
   Schema.Struct({
