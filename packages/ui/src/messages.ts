@@ -61,6 +61,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** The button was clicked: the peek stays until it is closed. */
   KeptPeek: { target: Schema.String },
   ClosedPeek: {},
+  /** It has gone from the screen. */
+  GonePeek: {},
   TickedPeekTranscript: {},
   TickedPeekStream: {},
   /** Every live agent's and bot's claude.ai link, read at once. */

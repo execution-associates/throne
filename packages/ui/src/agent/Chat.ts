@@ -1,4 +1,4 @@
-import { peekOpen, peekTarget } from "../domain/peek.ts"
+import { peekEnding, peekOpen, peekTarget } from "../domain/peek.ts"
 import { Mount } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { isOmpAgent, type Terminal } from "@throne/protocol"
@@ -1783,10 +1783,7 @@ const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, 
               "aria-label",
               `Context: ${tokenCount(used)} of ${tokenCount(settings.window)} tokens, ${percent}%`,
             )
-            .children(
-              Gauge(h, percent, level),
-              h.span.children(`${tokenCount(used)} / ${tokenCount(settings.window)}`),
-            ),
+            .children(Gauge(h, percent, level)),
         content: [
           h.span.class("tip-title font-medium text-strong").children(`Context · ${percent}% full`),
           h.span.class("my-1 block").children(GaugeBar(h, percent, level)),
@@ -1840,9 +1837,11 @@ export const ChatView = (
     ompAgent && terminal.live && terminal.turn === 0 && terminal.status?.state !== "error"
   const kind = attention(terminal)
   const openAsks = agentAsks(model.world, terminal).open
-  // Its page's, under its own peek: the peek's composer is the one the keys go to.
+  // Its page's, under its own peek: the peek's composer is the one the keys go to, until
+  // it is on its way out.
   const peeked =
-    inPane && peekOpen(model.peek) && model.peek.target === peekTarget(pageOf(terminal))
+    (inPane ? peekOpen(model.peek) : peekEnding(model.peek)) &&
+    model.peek?.target === peekTarget(pageOf(terminal))
   const asksBeside = inPane && paneShowsAsks(model, pageOf(terminal))
   const blocked =
     kind === "needs-you" &&
@@ -1937,6 +1936,8 @@ export const ChatView = (
       h.div
         .class("chat-scroll flex min-h-0 flex-1 flex-col-reverse overflow-y-auto")
         .attr("data-chat", terminal.address)
+        // It has something to show: it is let in (spindrift.css).
+        .attr("data-drawn", busy ? undefined : "")
         .onMount(
           NearTop().pipe(Mount.map(() => AppMessage.ReachedChatTop({ address: terminal.address }))),
         )

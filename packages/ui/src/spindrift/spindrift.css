@@ -511,6 +511,45 @@ header > .tide > .tide-water {
     scale: 1;
   }
 }
+/* What arrives in a place already there (a terminal's screen, a chat) fills in
+   as the same grain, without moving. */
+@keyframes fx-fill {
+  0% {
+    mask-image: var(--fx-m0);
+  }
+  12% {
+    mask-image: var(--fx-m1);
+  }
+  24% {
+    mask-image: var(--fx-m2);
+  }
+  36% {
+    mask-image: var(--fx-m3);
+  }
+  48% {
+    mask-image: var(--fx-m4);
+  }
+  60% {
+    mask-image: var(--fx-m5);
+  }
+  72% {
+    mask-image: var(--fx-m6);
+  }
+  84% {
+    mask-image: var(--fx-m7);
+  }
+  96% {
+    mask-image: var(--fx-m8);
+  }
+  100% {
+    mask-image: none;
+  }
+}
+@keyframes fade-fill {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes fx-out {
   0% {
     mask-image: var(--fx-m8);
@@ -552,7 +591,19 @@ header > .tide > .tide-water {
   }
 }
 
+.xterm-host:not([data-drawn]) {
+  opacity: 0;
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  :is(.xterm-host, .chat-scroll)[data-drawn] {
+    animation: fade-fill 220ms ease-out;
+  }
+  html[data-dissolve]
+    .app:not([data-theme^="anthropocentric"])
+    :is(.xterm-host, .chat-scroll)[data-drawn] {
+    animation: fx-fill 320ms linear;
+  }
   .app input[type="checkbox"]::before {
     transition:
       scale 300ms var(--settle),
@@ -625,7 +676,9 @@ header > .tide > .tide-water {
 /* Half-pixel grain wherever the screen can show it. */
 @media (min-resolution: 1.5dppx) {
   .modal-popup,
-  .modal-backdrop {
+  .modal-backdrop,
+  .xterm-host,
+  .chat-scroll {
     mask-size: 36px 36px;
   }
 }

@@ -6,7 +6,7 @@
 import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Effect, Queue, Stream } from "effect"
-import type { Peek } from "../domain/peek.ts"
+import { type Peek, peekOpen } from "../domain/peek.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import { buttonClass } from "../ui/Button.ts"
@@ -115,8 +115,9 @@ export const PeekView = (
   const kept = peek?.stage === "kept"
   return Modal(h, {
     key: "peek",
-    open: shown !== undefined,
+    open: shown !== undefined && peekOpen(peek),
     onClose: AppMessage.ClosedPeek(),
+    onGone: AppMessage.GonePeek(),
     passive: !kept,
     // The keys go where the click that kept it went (FocusLanding for its button's).
     initialFocus: false,

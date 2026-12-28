@@ -365,7 +365,7 @@ import { dayLabel, dayOf, zoneOf } from "./plan/days.ts"
 import { sectionLabel, settingsRows, settingsSections } from "./settings/rows.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
-import { peekOpen } from "./domain/peek.ts"
+import { peekEnding, peekOpen } from "./domain/peek.ts"
 import { leftPeek, peekAfter, peekLanding, PeekView, type PeekViewOptions } from "./shell/Peek.ts"
 import { ExitedView } from "./agent/Exited.ts"
 import { ParkedView, parkedAddress, parkedByAgentId, parkedTerminal } from "./agent/Parked.ts"
@@ -612,7 +612,7 @@ const agentOnScreen = (model: AppModel): Terminal | undefined => {
 
 /** The terminal a peek shows, while it is on screen and has one (a stopped bot has none). */
 const peekTerminal = (model: AppModel): Terminal | undefined => {
-  if (!peekOpen(model.peek)) return undefined
+  if (!peekOpen(model.peek) && !peekEnding(model.peek)) return undefined
   const { target } = model.peek
   return target.startsWith("bot:")
     ? terminalOfBot(model.world.terminals, target.slice("bot:".length))
@@ -629,13 +629,13 @@ const showsChat = (model: AppModel, terminal: Terminal): boolean => {
 
 /** The peek's chat, when a chat is what it shows. */
 const peekChat = (model: AppModel): Terminal | undefined => {
-  const terminal = peekTerminal(model)
+  const terminal = peekOpen(model.peek) ? peekTerminal(model) : undefined
   return terminal !== undefined && showsChat(model, terminal) ? terminal : undefined
 }
 
 /** What a peek draws: the chat or the terminal its page would show, and the way to that page. */
 const peekShown = (h: Html.H<AppMessage>, model: AppModel): PeekViewOptions | undefined => {
-  if (!peekOpen(model.peek)) return undefined
+  if (!peekOpen(model.peek) && !peekEnding(model.peek)) return undefined
   const { target } = model.peek
   const terminal = peekTerminal(model)
   if (target.startsWith("bot:")) {
@@ -2692,7 +2692,8 @@ export const App = Html.component({
       case "EnteredPeek":
         // Back under the pointer as a kept one closes, or already on its way; and one on
         // screen is not lost to a button crossed on the way to it (LeftPeek's `onto`).
-        return model.peek !== null && (model.peek.target === message.target || peekOpen(model.peek))
+        return peekOpen(model.peek) ||
+          (model.peek?.target === message.target && model.peek.stage !== "leaving")
           ? model
           : $.set({ ...model, peek: { target: message.target, stage: "waiting" } })
       case "RestedOnPeek":
@@ -2703,7 +2704,12 @@ export const App = Html.component({
         return model.peek?.target === message.target && model.peek.stage !== "kept"
           ? $.set({
               ...model,
-              peek: message.onto === null ? null : { target: message.onto, stage: "waiting" },
+              peek:
+                message.onto !== null
+                  ? { target: message.onto, stage: "waiting" }
+                  : model.peek.stage === "shown" || model.peek.stage === "closed"
+                    ? { ...model.peek, stage: "leaving" }
+                    : null,
             })
           : model
       case "UsedPeek":
@@ -2718,6 +2724,13 @@ export const App = Html.component({
         return model.peek === null
           ? model
           : $.set({ ...model, peek: { ...model.peek, stage: "closed" } })
+      case "GonePeek":
+        return peekEnding(model.peek)
+          ? $.set({
+              ...model,
+              peek: model.peek.stage === "closed" ? { ...model.peek, stage: "away" } : null,
+            })
+          : model
       case "TickedPeekTranscript": {
         const terminal = peekChat(model)
         return terminal === undefined ? model : readChat($.set(model), terminal)
@@ -6094,6 +6107,7 @@ export const App = Html.component({
       ),
     model.peek !== null &&
       model.peek.stage !== "kept" &&
+      model.peek.stage !== "leaving" &&
       Subscription.make(
         `peek-left-${model.peek.stage === "shown" ? "shown" : "button"}`,
         model.peek.target,

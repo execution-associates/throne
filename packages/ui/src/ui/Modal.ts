@@ -39,6 +39,8 @@ export interface ModalOptions<Msg> {
    * open, it becomes a modal like any other with its content as it was.
    */
   readonly passive?: boolean
+  /** Sent once it has gone from the screen, its way out over. */
+  readonly onGone?: Msg
   readonly content: (dialog: DialogParts) => View.Content<Msg, never> | ReadonlyArray<unknown>
 }
 
@@ -56,7 +58,7 @@ export const Modal = <Msg>(h: Html.H<Msg>, options: ModalOptions<Msg>) =>
     onEmit: {
       RequestedOpen: () => undefined,
       RequestedClose: () => options.onClose,
-      Settled: () => undefined,
+      Settled: ({ open }) => (open ? undefined : options.onGone),
     },
     // A box of no layout of its own, so a closed modal leaves nothing behind.
     view: (dialog) =>

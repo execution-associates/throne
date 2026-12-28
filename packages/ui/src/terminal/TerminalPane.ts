@@ -645,24 +645,28 @@ export const TerminalPane = Html.component({
         h.props.watching ? "xterm-pane-watching pointer-events-none" : "pt-2 pr-1 pl-4",
       )
       .children(
-        h.div.class("xterm-host min-h-0 min-w-0 flex-1 overflow-hidden").onMount(
-          AttachTerminal({
-            address: h.props.address,
-            watching: h.props.watching,
-            cols: h.props.cols,
-            rows: h.props.rows,
-            painting: h.props.painting,
-            program: h.props.program,
-          }).pipe(
-            Mount.map((report) =>
-              report.state === "live"
-                ? TerminalPaneMessage.JoinedStream()
-                : report.state === "reconnecting"
-                  ? TerminalPaneMessage.LostStream()
-                  : TerminalPaneMessage.EndedStream({ reason: report.reason }),
+        h.div
+          .class("xterm-host min-h-0 min-w-0 flex-1 overflow-hidden")
+          // Its screen has come: it is let in (spindrift.css).
+          .attr("data-drawn", model.stream === "joining" ? undefined : "")
+          .onMount(
+            AttachTerminal({
+              address: h.props.address,
+              watching: h.props.watching,
+              cols: h.props.cols,
+              rows: h.props.rows,
+              painting: h.props.painting,
+              program: h.props.program,
+            }).pipe(
+              Mount.map((report) =>
+                report.state === "live"
+                  ? TerminalPaneMessage.JoinedStream()
+                  : report.state === "reconnecting"
+                    ? TerminalPaneMessage.LostStream()
+                    : TerminalPaneMessage.EndedStream({ reason: report.reason }),
+              ),
             ),
           ),
-        ),
         model.stream === "reconnecting" &&
           h.div
             .class(
