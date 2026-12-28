@@ -71,6 +71,8 @@ export const Appearance = Schema.Struct({
       dim: Schema.Number,
       /** How opaque the surfaces are with the backdrop across the whole window. */
       surface: Schema.optionalKey(Schema.Number),
+      /** How much the page's own colour covers it behind text set straight on it (a chat, a terminal). */
+      cover: Schema.optionalKey(Schema.Number),
     }),
   ),
   /** The backdrop under the whole window, every theme: absent is on. */
@@ -242,7 +244,12 @@ export const AppModel = Schema.Struct({
   /** Visible until the terminal or the queue acknowledges this send. */
   chatSending: Schema.Record(
     Schema.String,
-    Schema.Struct({ text: Schema.String, files: Schema.Array(ChatFile) }),
+    Schema.Struct({
+      text: Schema.String,
+      files: Schema.Array(ChatFile),
+      /** What its names stood for, for the words to come back with. */
+      mentions: DraftMentions,
+    }),
   ),
   /** Agents whose view was just switched here and is still on its way to throne: a poll leaves them be. */
   agentViewSaving: Schema.Record(Schema.String, Schema.Boolean),

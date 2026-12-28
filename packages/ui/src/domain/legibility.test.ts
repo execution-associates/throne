@@ -5,7 +5,7 @@
 // every surface, that needs no browser.
 import { describe, expect, it } from "vitest"
 import { PLATE, STRENGTH, SURFACE } from "./character.ts"
-import { builtInThemes, contrast, legibleMuted, mix, wholeDim } from "./themes.ts"
+import { builtInThemes, contrast, legibleMuted, mix, PICTURE_WASH, wholeDim } from "./themes.ts"
 
 /**
  * The worst things that can sit under a plate: a backdrop's black or white
@@ -73,6 +73,13 @@ describe("legible text over texture and backdrop", () => {
         const under = mix(pixel, theme.ui.panelBg, dim)
         expect(contrast(theme.ui.text, under)).toBeGreaterThanOrEqual(4.5)
         expect(contrast(muted, under)).toBeGreaterThanOrEqual(3)
+        // As it is drawn until Text background is changed: muted text reads as body text does.
+        const washed = mix(
+          mix(pixel, theme.ui.panelBg, wholeDim(theme, theme.dim)),
+          theme.ui.panelBg,
+          PICTURE_WASH,
+        )
+        expect(contrast(muted, washed)).toBeGreaterThanOrEqual(4.5)
         const surfaced = mix(theme.ui.panelBg, under, 1 - SURFACE)
         expect(contrast(theme.ui.text, surfaced)).toBeGreaterThanOrEqual(4.5)
       }

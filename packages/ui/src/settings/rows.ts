@@ -54,6 +54,8 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Moving backdrop",
     "React to the cursor",
     "Surface opacity",
+    "Text background",
+    "Transparency",
     "Dimming",
   ]),
   row("appearance", "chat-text", "Chat text", [...text, "Line length"]),
@@ -64,7 +66,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   row("appearance", "codex-usage", "Show Codex usage", ["Footer"]),
   row("appearance", "exa-mark", "Show EXA wordmark", ["Footer", "Execution Associates"]),
 
-  row("agents", "new", "New agents", ["Default machine", "Default view"]),
+  row("agents", "new", "New agents", ["Default agent", "Default machine", "Default view"]),
   row("agents", "setup", "What agents run on", [
     "Claude, Codex, another provider",
     "Install",

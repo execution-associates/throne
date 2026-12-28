@@ -174,16 +174,18 @@ export class DevServers {
     if (!at) return async () => {}
     // An agent of several repositories works in each of its worktrees too.
     const places = await Promise.all(
-      [at, ...worktreesOf(agent.labels).map((one) => one.path)].map(async (one) => {
-        const folder = await resolved(one)
-        return { folder, started: await this.startedBy(agent.address, folder) }
+      [
+        { path: at, own: Boolean(made) },
+        ...worktreesOf(agent.labels).map(({ path }) => ({ path, own: true })),
+      ].map(async ({ path, own }) => {
+        const folder = await resolved(path)
+        return { folder, own, started: await this.startedBy(agent.address, folder) }
       }),
     )
     return async () => {
       // One after another: they can share a port or a route.
       const did = (async () => {
-        for (const { folder, started } of places)
-          await this.stop(agent, folder, Boolean(made), started)
+        for (const { folder, own, started } of places) await this.stop(agent, folder, own, started)
       })()
       const over = did.catch(() => {}).finally(() => this.pending.delete(over))
       this.pending.set(over, places[0]!.folder)

@@ -1835,6 +1835,7 @@ describe("the app", () => {
         prefix: "you",
         pickedProfile: "",
         harness: "claude",
+        keepArgs: true,
         model: "",
         effort: "",
         preset: "",
@@ -1882,7 +1883,6 @@ describe("the app", () => {
           change: {
             kind: "git",
             profile: null,
-            harness: "claude",
             extraArgs: null,
             project: "/w/app",
             for_project: "/w/app",
@@ -1930,6 +1930,7 @@ describe("the app", () => {
             prefix: "",
             pickedProfile: "",
             harness: "claude",
+            keepArgs: true,
             model: "",
             effort: "",
             preset: "",

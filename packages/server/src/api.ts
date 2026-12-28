@@ -95,10 +95,12 @@ import { botLabel, type Bots } from "./bots.ts"
 import { readChanges } from "./changes.ts"
 import type { DevServers } from "./dev-servers.ts"
 import {
+  type Checkout,
   branchName,
   CheckoutError,
   branchStatus,
   checkoutName,
+  discardCheckout,
   checkoutPosition,
   createCheckout,
   restoreCheckout,
@@ -1169,7 +1171,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     const repo = found.labels["throne.repo"]
     const worktrees = []
     for (const one of worktreesOf(found.labels)) {
-      const gone = await removeCheckout(one, undefined, force).catch((error: unknown) => ({
+      // Never forced: the person was asked about its own folder, not about these.
+      const gone = await removeCheckout(one).catch((error: unknown) => ({
         removed: false,
         reason: error instanceof Error ? error.message : "could not check the checkout",
       }))
@@ -2112,6 +2115,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           const file = await readMcpFile(await folderOf(bot)).catch(() => undefined)
           return Object.keys(file?.mcpServers ?? {})
         }
+        // Set as its terminal is asked for: from then on it may be at work, whatever fails.
+        let begun = false
         const launch = async (cwd: string) => {
           if (preset !== "") {
             // Reject typos before opening a terminal. omp resolves the preset's contents.
@@ -2158,6 +2163,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
               ]
             : await argvFor(overlay)
           if (omp) await ompShellEnv(env, machine, labels)
+          begun = true
           const ran = await handed.run({
             argv,
             cwd,
@@ -2177,6 +2183,16 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           return address
         }
 
+        /** Launches it, and takes back the worktrees made for it when it never began. */
+        const launchIn = (cwd: string, made: ReadonlyArray<Worktree | Checkout>) =>
+          launch(cwd).catch(async (error: unknown) => {
+            if (!begun)
+              for (const one of made) {
+                await discardCheckout(one).catch(() => undefined)
+                if ("link" in one) await unlinkWorktree(one).catch(() => undefined)
+              }
+            throw error
+          })
         const repos = args.repos ?? []
         if (repos.length > 0) {
           if (repos.length > 8) throw new ActionError("repos: at most 8")
@@ -2201,7 +2217,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             for (const [at, repo] of paths.entries()) {
               const saved = await agentDefaults.forProject(repo)
               const prefix = (saved.prefix ?? "").replace(/\/+$/, "")
-              const branch = prefix ? `${prefix}/${name}` : name
+              // A worktree's folder is its repository's name and its branch: namesakes need two branches.
+              const before = [...(besides === undefined ? [] : [besides]), ...paths.slice(0, at)]
+              const alike = before.filter((one) => basename(one) === basename(repo)).length
+              const own = alike === 0 ? name : `${name}-${alike + 1}`
+              const branch = prefix ? `${prefix}/${own}` : own
               const base = repos[at]!.base?.trim() || saved.base
               if (repos[at]!.updateBase === true) await updateBranch(repo, base)
               const one = await createCheckout("worktree", repo, branch, undefined, undefined, base)
@@ -2216,7 +2236,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           } catch (error) {
             // Half of what was asked for is no start: what was made for it goes again.
             for (const one of made) {
-              await removeCheckout(one).catch(() => undefined)
+              await discardCheckout(one).catch(() => undefined)
               await unlinkWorktree(one).catch(() => undefined)
             }
             throw error instanceof CheckoutError ? new ActionError(error.message) : error
@@ -2252,7 +2272,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             placesNote = worktreesText(worktrees)
             labels[worktreesLabel] = JSON.stringify(worktrees)
           }
-          const address = await launch(folder)
+          const address = await launchIn(folder, worktrees)
           return {
             address,
             ...linkToNew(address),
@@ -2304,13 +2324,16 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
               prefix && name.startsWith(`${prefix}/`) ? name.slice(prefix.length + 1) : name
             worktrees = await worktreesFor(plain, null, cwd).catch(async (error: unknown) => {
               if (checkout.kind === "worktree")
-                await removeCheckout(checkout).catch(() => undefined)
+                await discardCheckout(checkout).catch(() => undefined)
               throw error
             })
             placesNote = worktreesText(worktrees)
             labels[worktreesLabel] = JSON.stringify(worktrees)
           }
-          const address = await launch(checkout.path)
+          const address = await launchIn(checkout.path, [
+            ...worktrees,
+            ...(checkout.kind === "worktree" ? [checkout] : []),
+          ])
           return {
             address,
             ...linkToNew(address),
@@ -2773,7 +2796,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         folder: optional(
           S.Literals(["delete"]).annotate({
             description:
-              "delete: its worktree goes too even if it holds work; uncommitted changes are lost, and commits the main line lacks stay on its branch. Only with the person's go-ahead.",
+              "delete: its worktree goes too even if it holds work; uncommitted changes are lost, and commits the main line lacks stay on its branch. Only with the person's go-ahead. The further worktrees of an agent of several repositories are never forced: one that holds work stays, and worktrees in the answer says so.",
           }),
         ),
       }),
@@ -3202,7 +3225,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           if (machine === null)
             for (const one of worktreesOf(labels)) {
               await restoreCheckout(one)
-              await linkWorktree(one).catch(() => undefined)
+              await linkWorktree(one)
             }
           const handed = await handAgent(
             machine,
