@@ -183,7 +183,7 @@ export const ScrollsWithField = Mount.makeStream("ChatScrollsWithField", {}, (no
               const drawn = last.getBoundingClientRect().right - first.getBoundingClientRect().left
               const room = chip.getBoundingClientRect().width
               // The longer the name, the more room a smaller one leaves: it grows into what is over.
-              const spare = drawn > room - 4 ? room - 4 : drawn < room - 8 ? room - 8 : drawn
+              const spare = drawn > room - 6 ? room - 6 : drawn < room - 10 ? room - 10 : drawn
               if (drawn > 0 && spare !== drawn)
                 chip.style.setProperty("--chip-text", `${(0.87 * spare) / drawn}em`)
             }

@@ -279,6 +279,32 @@ export async function run(s: System) {
   // The first answer must arrive on the PTY. A waiting Monitor consumes its
   // answer instead of also pushing it, so exercise that with a separate ask.
   const pushed = await ask("Which deployment lane should I use?")
+  // Minimized in the Chat, it is still so after a reload, on throne's word; expanded, it is whole again.
+  const offered = (shown: boolean) =>
+    page.waitForFunction(
+      (want) => {
+        const card = document.querySelector<HTMLElement>(".chat-ask")
+        return card !== null && card.innerText.includes("Alpha") === want
+      },
+      {},
+      shown,
+    )
+  const minimized = async () =>
+    (await s.api<{ minimizedAsks?: Record<string, boolean> }>("ui-state")).minimizedAsks?.[
+      pushed.id
+    ] === true
+  // The pane beside shows the ask in the Chat's place until it shows its Files.
+  await press('button[role="tab"][title^="Files"]')
+  await offered(true)
+  await press('.chat-ask .ask-minimize[aria-expanded="true"]')
+  await offered(false)
+  await s.until(minimized, "throne keeping the ask minimized")
+  await page.reload()
+  await offered(false)
+  await press('.chat-ask .ask-minimize[aria-expanded="false"]')
+  await offered(true)
+  await s.until(async () => !(await minimized()), "throne keeping the ask expanded")
+  await press('button[role="tab"][title*="open ask"]')
   await answer("y")
   const receipt = `Acknowledged: [throne inbox] ${pushed.id} answered alpha Alpha`
   await shown(receipt)
@@ -1042,6 +1068,8 @@ async function repositories(s: System) {
     }),
   )
   assert.deepEqual(boxes[1], boxes[0])
+  // A chip is given its air by its own edges: the words keep an ordinary space.
+  assert.equal(boxes[0]![4], "0px")
   // Two repositories: it works in a new folder that links to its own worktree of each.
   // No decision model or naming endpoint is set up here, and Create needs neither.
   await page.waitForFunction(() =>

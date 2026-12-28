@@ -584,9 +584,6 @@ const categoryLabel: Record<Ask["category"], string> = {
   permission: "Permission",
 }
 
-/** Where `expanded` keeps an ask minimized in its agent's Chat. */
-export const askMinimizedKey = (id: string) => `ask-min:${id}`
-
 /**
  * A bot's ask from chat: its options, and its own words where the bot
  * takes them. `linked` names the bot and links to its chat, as Now does; inside the
@@ -602,7 +599,7 @@ export const AskCard = (
   /** In an agent's Chat, where the card sits over the conversation: it can be put down to one line. */
   minimizable = false,
 ) => {
-  const minimized = minimizable && model.expanded[askMinimizedKey(ask.id)] === true
+  const minimized = minimizable && model.minimizedAsks[ask.id] === true
   const who = askerOf(ask)
   const agent = ask.agent
   // A hook's ask for a dialog outside throne's terminals: shown, answered there.
@@ -663,7 +660,7 @@ export const AskCard = (
               ariaLabel: `${minimized ? "Expand" : "Minimize"} ${who}'s question`,
             })
               .attr("aria-expanded", minimized ? "false" : "true")
-              .on("click", AppMessage.ToggledExpand({ key: askMinimizedKey(ask.id) }))
+              .on("click", AppMessage.ToggledAskMinimized({ ask: ask.id }))
               .on("keydown", stay),
           // Dismissed without an answer: the bot is told only once the Undo has run out.
           Button(h, {
