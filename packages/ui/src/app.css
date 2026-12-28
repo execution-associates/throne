@@ -1514,6 +1514,10 @@ select.caret {
   isolation: isolate;
   background-color: var(--ink);
 }
+/* What it holds comes in over its backdrop, with nothing in its place meanwhile. */
+.peek .chat-view:not(.chat-loading) .chat-skeleton {
+  display: none;
+}
 .peek-picture {
   position: absolute;
   inset: 0;

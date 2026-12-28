@@ -241,18 +241,13 @@ async function peek(s: System, address: string) {
   await page.keyboard.press("Escape")
   await gone()
 
-  // Its Terminal, at the size its text has on its page, says it is loading until it is drawn.
+  // Its Terminal, at the size its text has on its page.
   await s.api("ui-state", { agentView: { [address]: "terminal" } }, "PATCH")
   await page.reload()
   row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
   await rest()
   await page.waitForFunction(() =>
     document.querySelector<HTMLElement>(".peek .xterm-rows")?.innerText.includes("reef"),
-  )
-  await page.waitForFunction(() =>
-    [...document.querySelectorAll(".peek .loading-fades")].every(
-      (one) => getComputedStyle(one).display === "none",
-    ),
   )
   const drawn = await page.$eval(".peek .xterm-screen", (node) => ({
     scale: node.getBoundingClientRect().width / (node as HTMLElement).offsetWidth,

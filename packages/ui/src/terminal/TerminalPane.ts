@@ -18,7 +18,6 @@ import { installKittyPlaceholders } from "./kittyPlaceholders.ts"
 import { installKittyPlacementTracking } from "./kittyPlacements.ts"
 import { pixelsAfter, toToldPixels } from "./mousePixels.ts"
 import { openLink } from "./links.ts"
-import { Loading } from "../ui/Loading.ts"
 
 /**
  * How a terminal is painted: the theme's colours and type, as JSON so a
@@ -664,14 +663,6 @@ export const TerminalPane = Html.component({
             ),
           ),
         ),
-        // Until its screen arrives there is nothing to show: say so, never a blank box.
-        h.div
-          .class(
-            "xterm-loading loading-fades pointer-events-none absolute inset-0 grid place-items-center",
-          )
-          .attr("data-done", model.stream === "joining" ? undefined : "")
-          .attr("aria-hidden", model.stream === "joining" ? undefined : "true")
-          .children(Loading(h, "Loading the terminal…", { center: true })),
         model.stream === "reconnecting" &&
           h.div
             .class(
