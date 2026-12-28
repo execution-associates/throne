@@ -906,6 +906,13 @@ export async function run(s: System) {
   await page.waitForSelector('.chat-context-use[aria-label="Context: 250k of 272k tokens, 92%"]', {
     visible: true,
   })
+  // The ring's tip has the exact figures.
+  await page.hover(".chat-context-use")
+  await page.waitForFunction(() =>
+    /^Context · 92% full[\d,]+ of 272,000 tokens$/.test(
+      document.querySelector(".tip-popup[data-open]")?.textContent ?? "",
+    ),
+  )
   const transcript = `terminals/${review.address}/transcript`
   // 201 lines: the final backward page ends just before the approval.
   const latest = await s.api<{ older: string }>(`${transcript}?tail=1`)

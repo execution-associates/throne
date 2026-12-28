@@ -7,6 +7,7 @@ import { Access, publicHostname } from "../src/cloudflare.ts"
 import { Projects } from "../src/projects.ts"
 import { memoryStore } from "../src/store.ts"
 import { Usage } from "../src/usage.ts"
+import { HostTop } from "../src/host-top.ts"
 
 interface App {
   id: string
@@ -95,6 +96,7 @@ async function world(
   const actions = settingsActions({
     store: db,
     usage: new Usage({ credentials: async () => undefined }),
+    hostTop: new HostTop(),
     projectList: new Projects(db, async () => []),
     access,
   })

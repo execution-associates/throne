@@ -2330,6 +2330,15 @@ the page, until the pointer leaves the button; a click keeps it open to type in.
 A terminal in it is taken over at the peek's size, as on its page, and is sent no
 keys until it is kept. The row's menu is its right click, or a long press on touch.
 
+The footer's tips say more of what its rings show. A quota's has the bar, with a
+notch at how far through the window it is. CPU, RAM and disk each list what uses
+most of them, from `GET /api/usage`'s `host.top` (`host-top.ts`): processes, by
+container, systemd service or program, are read every minute, and folders by `du`
+at idle priority every two hours, from when the server starts. A walk of a full
+disk takes minutes, so its last list is kept in the database, and a restart within
+the hour does not walk again. Folders the server's user may not read count as "Not
+readable by throne".
+
 The look is Spindrift's (`execution-associates/spindrift`), in the theme's own
 colours and at throne's density: `packages/ui/src/spindrift/` holds what came from
 it, each file naming the source and commit, with `spindrift.css` for its buttons,
