@@ -513,7 +513,7 @@ test("a session ends without its person, and at its longest, whatever its page g
   const pinned = await machine.joined()
   const idle = await TestApp.open(relay.site, pinned)
   machine.pass(idleMs - 5000)
-  idle.control({ t: "active" })
+  idle.control({ t: "active", since: idleMs - 5000 })
   await idle.request("GET", "/api/plan/tasks")
   machine.pass(idleMs - 5000)
   await Bun.sleep(1200)
@@ -527,6 +527,42 @@ test("a session ends without its person, and at its longest, whatever its page g
   await long.closed
   expect(long.said.at(-1)).toEqual({ t: "ended", why: "expired" })
 }, 10_000)
+
+test("a touch that the relay held back is as old as it is, and a session begins no younger than its person", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const pinned = await machine.joined()
+  const gone = async (app: TestApp) => {
+    await app.closed
+    return app.said.at(-1)
+  }
+  // Touched ten minutes in, and let through at twenty-nine.
+  const held = await TestApp.open(relay.site, pinned)
+  machine.pass(29 * 60_000)
+  held.control({ t: "active", since: 10 * 60_000 })
+  await held.request("GET", "/api/plan/tasks")
+  expect(machine.link.status().sessions[0]!.activeAt).toBeLessThan(Date.now() + 11 * 60_000)
+  // An older one after it takes nothing back, and one from ahead of time is now.
+  held.control({ t: "active", since: 0 })
+  held.control({ t: "active", since: "soon" })
+  held.control({ t: "active" })
+  await held.request("GET", "/api/plan/tasks")
+  machine.pass(12 * 60_000)
+  expect(await gone(held)).toEqual({ t: "ended", why: "idle" })
+
+  const ahead = await TestApp.open(relay.site, pinned)
+  ahead.control({ t: "active", since: 1e15 })
+  await ahead.request("GET", "/api/plan/tasks")
+  machine.pass(idleMs + 1000)
+  expect(await gone(ahead)).toEqual({ t: "ended", why: "idle" })
+
+  // A page that came back by itself, whose person was last there twenty-five minutes ago.
+  const back = await TestApp.open(relay.site, pinned)
+  back.control({ t: "active", since: -25 * 60_000 })
+  await back.request("GET", "/api/plan/tasks")
+  machine.pass(6 * 60_000)
+  expect(await gone(back)).toEqual({ t: "ended", why: "idle" })
+}, 15_000)
 
 test("the link comes back by itself when the relay was lost", async () => {
   const relay = relayFor()
@@ -689,14 +725,11 @@ test("a relay that floods the machine with apps holds up nothing else here, and 
       prologue: sessionPrologue(room),
     }).hello()
   const hellos = Array.from({ length: 20 }, hello)
-  // How much of the time a timer of this process was kept waiting, while the flood comes from another's hands in the
-  // same bursts a socket would bring it.
-  let late = 0
-  let due = performance.now() + 5
-  const clock = setInterval(() => {
-    late += Math.max(0, performance.now() - due)
-    due = performance.now() + 5
-  }, 5)
+  // What the flood takes of this process, by its own processor time and by the handshakes it
+  // answered: how late a timer runs would measure the host's other work too.
+  const answered = () => relay.passed.filter((one) => one.from === "machine").length
+  const before = answered()
+  const spent = process.cpuUsage()
   let written = 0
   const watcher = watch(machine.dir, (_, name) => void (name === "status.json" && written++))
   let calls = 0
@@ -710,13 +743,35 @@ test("a relay that floods the machine with apps holds up nothing else here, and 
     }
     await Bun.sleep(50)
   }
-  clearInterval(clock)
+  const { user, system } = process.cpuUsage(spent)
+  const share = (user + system) / 1000 / (Date.now() - from)
   watcher.close()
   expect(calls).toBeGreaterThan(600)
-  const waited = late / (Date.now() - from)
-  expect({ held: waited < 0.3, writes: written < 12 }).toEqual({ held: true, writes: true })
+  // Sixteen at once and eight a second; the rest cost next to nothing.
+  expect(answered() - before).toBeLessThan(60)
+  expect(share).toBeLessThan(0.5)
+  expect(written).toBeLessThan(12)
   // Not a socket is kept that brings this; it is dialled again later, by itself.
   await until(() => !machine.link.status().connected)
   expect(machine.link.status().sessions).toEqual([])
   await app.closed
 }, 15_000)
+
+test("an app let in after the site was down opens at once, not when the machine next looks", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const letIn = async () => {
+    const { code, ended } = machine.join()
+    await pairWith(relay.site, await code)
+    await ended
+  }
+  relay.down = true
+  await letIn()
+  // Turned away so often that it waits four seconds at least before the next try.
+  await until(() => relay.tokens.length >= 5, 12_000)
+  relay.down = false
+  const from = Date.now()
+  await letIn()
+  await until(() => machine.link.status().connected, 10_000)
+  expect(Date.now() - from).toBeLessThan(2500)
+}, 25_000)

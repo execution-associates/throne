@@ -3,7 +3,7 @@
 // app away. The app's own half, its window and its keystore are the desktop journey's
 // (docs/development.md, The link).
 import assert from "node:assert/strict"
-import { readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { mcpHeaders, modernParams, type Terminal } from "@throne/protocol"
 import type { AgentAskView } from "../src/agent-asks.ts"
@@ -158,6 +158,132 @@ export async function run(s: System) {
     const heard = await throne(s, ["throne", "ask", "get", ask.id], { HC_TERMINAL_ID: address })
     assert.match(heard.out, /South/)
 
+    // Values somebody may have typed a token into: at the machine as they are, over the link
+    // their names alone. Every open address that takes no name is read for them.
+    const marked = "brackish-mark"
+    const greet = `import { Effect } from "effect"
+import { Script } from "throne"
+export default Script.make("tidal", { run: () => Effect.never, fetch: () => new Response("up") })`
+    await s.api(
+      "providers",
+      {
+        providers: [
+          {
+            name: "harbor",
+            baseUrl: `https://models.example/v1/${marked}`,
+            api: "openai-chat",
+            key: "env:HARBOR_KEY",
+            headers: { "x-harbor": marked },
+            models: [{ id: "gull" }],
+          },
+        ],
+      },
+      "PUT",
+    )
+    await s.api(
+      "profiles/harbor",
+      { baseUrl: `https://models.example/${marked}`, env: { HARBOR_LEVEL: marked } },
+      "PUT",
+    )
+    const naming = await s.api<object>("naming")
+    await s.api(
+      "naming",
+      {
+        ...naming,
+        llm: { baseUrl: `https://models.example/v1?k=${marked}`, model: "gull", key: "" },
+      },
+      "PUT",
+    )
+    await s.api(
+      "decision-models",
+      {
+        models: [
+          {
+            name: "harbor",
+            provider: "systemone",
+            model: "gull",
+            key: "secret:HARBOR_KEY",
+            url: `https://models.example/${marked}`,
+          },
+        ],
+        default: null,
+      },
+      "PUT",
+    )
+    await s.api("calendar", { url: `https://dav.example/dav/cal/${marked}/` }, "PUT")
+    await mkdir(join(s.home, "bots/harbor"), { recursive: true })
+    await s.api("bots", {
+      name: "harbor",
+      folder: join(s.home, "bots/harbor"),
+      autostart: false,
+      args: ["--harbor-level", marked, `--harbor-set=${marked}`],
+    })
+    await s.tool("create_job", {
+      name: "tidal",
+      code: greet,
+      service: { env: { HARBOR_LEVEL: marked } },
+      enabled: false,
+    })
+    const held = [
+      "/api/providers",
+      "/api/profiles",
+      "/api/naming",
+      "/api/decision-models",
+      "/api/calendar",
+      "/api/bots",
+      "/api/bots/harbor",
+      "/api/jobs/tidal",
+      "/api/jobs/tidal/revisions?revision=1",
+    ]
+    for (const path of held) {
+      const here = JSON.stringify(await s.api(path.slice("/api/".length)))
+      assert.ok(here.includes(marked), `${path} holds the value at the machine`)
+    }
+    const reads = now
+      .split("\n")
+      .flatMap((line) => /^(\/api\/[^:*]+) GET open$/.exec(line)?.[1] ?? [])
+      .filter((path) => !/\/stream$|^\/api\/fleet$/.test(path))
+    assert.ok(reads.length > 40, "the open addresses")
+    for (const path of new Set([...held, ...reads])) {
+      const there = await app.request("GET", path)
+      if (held.includes(path)) assert.equal(there.status, 200, `${path}: ${there.text}`)
+      assert.ok(!there.text.includes(marked), `${path} gave a value over the link`)
+    }
+    const provider = (await app.request("GET", "/api/providers")).text
+    assert.match(provider, /"x-harbor":"••••"/)
+    assert.match((await app.request("GET", "/api/profiles")).text, /"HARBOR_LEVEL":"••••"/)
+
+    // The person is the owner over the link too: the log is theirs, and what an agent is given.
+    const log = await app.request("GET", "/api/log?limit=5")
+    assert.equal(log.status, 200, log.text)
+    const { entries } = log.json<{ entries: Array<{ id: number }> }>()
+    assert.equal((await app.request("GET", `/api/log/entries/${entries[0]!.id}`)).status, 200)
+    await s.tool("set_gateway_server", {
+      id: "harbor",
+      name: "Harbor",
+      description: "a fixture",
+      enabled: true,
+      auth: "none",
+      mode: "shared",
+      transport: "stdio",
+      command: process.execPath,
+      args: [join(import.meta.dir, "../test/stdio-server.ts")],
+    })
+    const given = await app.request("POST", "/api/agents", {
+      scratch: true,
+      prompt: "Count the gulls",
+      gatewayServers: ["harbor"],
+    })
+    assert.equal(given.status, 200, given.text)
+    // Which is no way to what the link refuses.
+    for (const [method, path] of [
+      ["GET", "/api/gateway/servers"],
+      ["GET", "/api/log/settings"],
+      ["DELETE", "/api/log/entries"],
+      ["PUT", "/api/providers"],
+    ] as const)
+      assert.ok((await app.request(method, path, method === "GET" ? undefined : {})).status >= 403)
+
     // What never crosses.
     for (const path of ["/api/secrets", "/api/server-settings", "/api/shares", "/api/machines/x"])
       assert.equal((await app.request("DELETE", path)).status >= 403, true, path)
@@ -179,9 +305,13 @@ export async function run(s: System) {
 
     // Taken away at the shell. From when the list changes there is one second, for the channel, a
     // terminal, a stream and a request that is waiting for its answer. The agents go on.
-    const listing = await throne(s, ["throne", "devices"])
-    assert.match(listing.out, /laptop.*open now/)
-    const id = /^(d_\S+) {2}laptop/m.exec(listing.out)![1]!
+    // What it lists is written once a second at most.
+    let listing = ""
+    await s.until(async () => {
+      listing = (await throne(s, ["throne", "devices"])).out
+      return /laptop.*open now/.test(listing)
+    }, "the app listed as open")
+    const id = /^(d_\S+) {2}laptop/m.exec(listing)![1]!
     const fleetStream = again.open("/api/fleet")
     await s.until(async () => fleetStream.heard().includes(shellAt), "a stream that is open")
     // The agent is at work for some seconds, and a request waits for it to stop.

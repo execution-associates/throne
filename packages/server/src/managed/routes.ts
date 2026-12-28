@@ -448,7 +448,7 @@ const special = (method: string, segments: ReadonlyArray<string>) =>
   })
 
 export type Decision =
-  | { readonly ok: true; readonly url: URL }
+  | { readonly ok: true; readonly url: URL; readonly action?: string }
   | { readonly ok: false; readonly why: Refusal | "unknown" }
 
 const refused = (why: Refusal | "unknown"): Decision => ({ ok: false, why })
@@ -499,7 +499,7 @@ export const decide = (
   const found = matchAction(actions, method, segments)
   if (!found) return refused("unknown")
   const access = linkAccess[found.action.name] ?? "undecided"
-  return access === open ? { ok: true, url } : refused(access)
+  return access === open ? { ok: true, url, action: found.action.name } : refused(access)
 }
 
 /** Throne's actions that nobody has decided on. */

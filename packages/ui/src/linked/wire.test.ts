@@ -16,7 +16,7 @@ const until = async (check: () => boolean) => {
 }
 
 /** Machines that answer each request with its address, one session after another. */
-function machine({ answers = true } = {}) {
+function machine({ answers = true, now = Date.now } = {}) {
   const asked: Control[] = []
   const sessions: Array<{ mux: Mux; cut: () => void }> = []
   const state = { answers, up: true }
@@ -46,7 +46,7 @@ function machine({ answers = true } = {}) {
     return { send: (bytes) => mux.receive(bytes), close: () => undefined }
   }
   const states: LinkState[] = []
-  const link = new Link(dial, (now) => states.push(now))
+  const link = new Link(dial, (state) => states.push(state), now)
   return { asked, sessions, states, state, link }
 }
 const get = (path: string) => new Request(`http://localhost${path}`)
@@ -126,6 +126,21 @@ test("idle locks it until the person opens it; taken away is over", async () => 
   await settle()
   sessions[1]!.cut()
   expect(link.state.at).toBe("revoked")
+})
+
+test("a touch says how long after the opening it was, and a page that comes back says how long before", async () => {
+  let now = 1_000_000
+  const { link, asked, sessions } = machine({ now: () => now })
+  const touches = () => asked.filter((one) => one.t === "active").map((one) => one.since)
+  link.unlock()
+  await until(() => touches().length === 1)
+  now += 90_000
+  link.touch()
+  await until(() => touches().length === 2)
+  now += 60_000
+  sessions[0]!.cut()
+  await until(() => touches().length === 3)
+  expect(touches()).toEqual([0, 90_000, -60_000])
 })
 
 test("a machine is said to be offline since when, or never to have been online", () => {

@@ -87,7 +87,7 @@ const start = async () => {
     say(again)
   })
   window.fetch = bridgedFetch(bridge, window.fetch.bind(window)) as typeof fetch
-  window.EventSource = bridgedEventSource(bridge) as unknown as typeof EventSource
+  window.EventSource = bridgedEventSource(bridge, window.EventSource)
   window.WebSocket = bridgedWebSocket(bridge, window.WebSocket)
   // The first answer says whether the ticket is still good (a conversation read again days later).
   for (;;) {

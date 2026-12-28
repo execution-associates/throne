@@ -25,6 +25,9 @@ export function botCaller(bot: string, token: string): Caller {
   return { ...owner, principal: `bot:${bot}`, credential }
 }
 
+/** The owner over the link (managed/): themself, and not at this machine. */
+export const linkCaller: Caller = { ...owner, access: true }
+
 export function gatewayCaller(
   request: Request,
   role: "local" | "access" | "bots",

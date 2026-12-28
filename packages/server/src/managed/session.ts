@@ -28,7 +28,8 @@ import type { Registered } from "../http.ts"
 import type { Connection, Peer } from "../app-bridge.ts"
 import { type AskAct, refusedAnswer } from "./asks.ts"
 import type { Device, Identity } from "./identity.ts"
-import { decide, linkSocket, type Refusal } from "./routes.ts"
+import { masked } from "./masks.ts"
+import { type Decision, decide, linkSocket, type Refusal } from "./routes.ts"
 
 export interface ManagedDeps {
   /** Throne's routes for somebody who is not at this machine: the Access listener's own. */
@@ -77,6 +78,9 @@ export class ManagedSession {
   device: Device | undefined
   private readonly started: number
   private active: number
+  /** When the app was told that it is let in; its touches are counted from then. */
+  private admitted = 0
+  private touched = false
   private handshake: Responder | undefined
   private secure: Secure | undefined
   private mux: Mux | undefined
@@ -142,6 +146,7 @@ export class ManagedSession {
     })
     if (!device) return this.end("revoked")
     this.device = device
+    this.admitted = this.now()
     this.mux.control({
       t: "opened",
       session: this.id,
@@ -195,8 +200,7 @@ export class ManagedSession {
     switch (message.t) {
       // The person touched the page: nothing else keeps a session from going idle.
       case "active":
-        this.active = this.now()
-        return
+        return this.touch(message.since)
       case "lock":
         return this.end("idle")
       case "request":
@@ -218,6 +222,19 @@ export class ManagedSession {
         return one?.stop()
       }
     }
+  }
+
+  /**
+   * A touch, by how long after the opening it was. The app hears of the opening at some time after
+   * it is told, so what is worked out here is never later than the touch itself, however long the
+   * relay holds either message. The first one may also be from before: a page that only came back
+   * is not a person who did.
+   */
+  private touch(since: unknown) {
+    if (typeof since !== "number" || !Number.isFinite(since)) return
+    const at = Math.min(this.admitted + since, this.now())
+    this.active = this.touched ? Math.max(this.active, at) : at
+    this.touched = true
   }
 
   private request(id: number, path: string, asked: Control) {
@@ -259,7 +276,7 @@ export class ManagedSession {
         this.live.delete(id)
         return refuse(why)
       }
-      await this.answer(id, request, decision.url, stop.signal)
+      await this.answer(id, request, decision, stop.signal)
         .catch(() => {
           if (!stop.signal.aborted) mux.finish(id, 1011)
         })
@@ -276,9 +293,14 @@ export class ManagedSession {
     else void run(undefined)
   }
 
-  private async answer(id: number, request: Request, url: URL, signal: AbortSignal) {
+  private async answer(
+    id: number,
+    request: Request,
+    { url, action }: Extract<Decision, { ok: true }>,
+    signal: AbortSignal,
+  ) {
     const mux = this.mux!
-    const response = await this.deps.serve(request, url)
+    const response = await masked(action, await this.deps.serve(request, url))
     if (signal.aborted) return void response.body?.cancel()
     if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
       // A stream is opened, not requested: nobody would read this one to its end.

@@ -118,7 +118,7 @@ import {
   shutdownLive,
   startRuntime,
 } from "./runtime.ts"
-import { gatewayCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
+import { gatewayCaller, linkCaller, gatewayContext, gatewayRoute } from "./gateway/http.ts"
 import type { Runtime as EventRuntime } from "./gateway/events/model.ts"
 import { policyActions } from "./gateway/events/policy.ts"
 import { AgentHistory, pruneNative } from "./gateway/events/native.ts"
@@ -152,6 +152,7 @@ import { publicHostname } from "./cloudflare.ts"
 import { leaveClaudeLogin } from "./claude-login.ts"
 import { IdentityFile } from "./managed/identity.ts"
 import { ManagedLink } from "./managed/link.ts"
+import { chatRoutes } from "./managed/policy.ts"
 import { throneVersion } from "./version.ts"
 import { AppBridge, appTools, appView, type Connection, paced, type Peer } from "./app-bridge.ts"
 import { AppTickets } from "./app-tickets.ts"
@@ -2631,7 +2632,9 @@ const events = (request: Request) => request.headers.get("accept")?.includes("te
 function routesFor(role: Role) {
   const local = role === "local"
   const fallback: Handler = role === "bots" ? notFound : ({ url }) => staticFile(url.pathname)
-  const resolveGatewayCaller = async ({ request, caller }: Admitted) => {
+  const resolveGatewayCaller = async ({ request, caller, link }: Admitted) => {
+    // The owner, from elsewhere: what is asked for only here (`access`) stays refused.
+    if (link) return linkCaller
     const held = /^Bearer\s+(lbt_\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1]
     const named = held ? await botToolTokens.botOf(held) : undefined
     return gatewayCaller(request, role, caller, frontDoor.admins(), (token) =>
@@ -2885,16 +2888,13 @@ const managedLink = runsLoops
       serve: (request, url) =>
         Promise.resolve(
           url.pathname.startsWith("/api/")
-            ? handlers.access({ request, url, caller: { email: "", commonName: "" } })
+            ? handlers.access({ request, url, caller: { email: "", commonName: "" }, link: true })
             : notFound(),
         ),
       connect: (url, peer) => connectApp(url, "owner", peer),
       actions: () => actions,
       acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
-      registered: () => [
-        ...handlers.access.registered,
-        ...personActions.map(({ method, path }) => ({ method, path: `/api/chat/${path}` })),
-      ],
+      registered: () => [...handlers.access.registered, ...chatRoutes(personActions)],
       version: throneVersion,
     })
   : undefined

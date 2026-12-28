@@ -26,7 +26,10 @@ import {
 import type { Identity } from "./identity.ts"
 import { RelayLink } from "./relay.ts"
 
-/** Wrong handshakes a code survives: the relay knows the room, and could spend it by one. */
+/**
+ * Wrong handshakes a code survives, so that one stray caller does not spend it. The relay knows
+ * the room and can spend all five: that costs the person a new code, and lets nobody in.
+ */
 const triesLimit = 5
 
 export interface Meeting {

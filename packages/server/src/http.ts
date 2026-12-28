@@ -16,6 +16,11 @@ export interface Admitted {
   readonly request: Request
   readonly url: URL
   readonly caller: AccessIdentity | undefined
+  /**
+   * The person's own app, whose key this machine's shell let in (managed/). Said only by the link
+   * itself, in this process: nothing a request holds sets it.
+   */
+  readonly link?: true
 }
 
 // Never reconstruct the caller from headers inside a route. The native listener

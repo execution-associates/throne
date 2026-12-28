@@ -1733,7 +1733,10 @@ repository is a relay; `packages/link/src/wire.ts` is all that one has to speak.
   that would do one of those (`managed/asks.ts`). `test/managed/policy.txt` has
   the decision on every method of every registered route, which the journey
   compares with the running server's (`throne devices routes` prints it; run it
-  with `THRONE_WRITE_POLICY=1` to write the file, then read what changed). What
+  with `THRONE_WRITE_POLICY=1` to write the file, then read what changed). Values somebody may have typed a token into (headers,
+  variables, arguments, parts of an address) go over the link as `••••`, their
+  names kept (`managed/masks.ts`), and the caller is the owner, not at this
+  machine (`linkCaller`). What
   is let through is served as
   the Access listener's requests are.
 - **The page** is the app's own (`packages/ui/src/linked`, built into
