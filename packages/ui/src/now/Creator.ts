@@ -684,9 +684,12 @@ export const PromptPaste = Mount.makeStream(
             }
             const onPaste = (event: ClipboardEvent) => {
               const file = pastedFile(event.clipboardData)
-              const paths = file
-                ? []
-                : pastedPaths(event.clipboardData?.getData("text/plain") ?? "")
+              // In the middle of a word it is the rest of that word: a folder's, an address's.
+              const apart =
+                /(?:^|\s)$/.test(node.value.slice(0, node.selectionStart)) &&
+                /^(?:\s|$)/.test(node.value.slice(node.selectionEnd))
+              const paths =
+                file || !apart ? [] : pastedPaths(event.clipboardData?.getData("text/plain") ?? "")
               if (!file && paths.length === 0) return
               event.preventDefault()
               if (file) send([file])
@@ -812,7 +815,13 @@ const draftText = (model: CreatorModel): string =>
   model.project === model.prefilled &&
   model.prompt.trim() === `@${repoLabelIn(model)}`
     ? ""
-    : resolveFiles(toSent(model.prompt, model.mentions), model.files).text
+    : resolveFiles(toSent(landedOnly(model), model.mentions), model.files).text
+
+/** The prompt without the files still on their way: a draft read back later could not say what they were. */
+const landedOnly = (model: CreatorModel): string =>
+  model.files
+    .filter((one) => one.path === null)
+    .reduce((text, one) => dropFile(text, [one], one.id).text, model.prompt)
 
 const repoLabelIn = (model: CreatorModel) =>
   Object.values(model.mentions).find((one) => isHome(model, one.token))?.label ?? ""
@@ -963,7 +972,7 @@ const runOn = (model: CreatorModel): CreatorModel => {
     ompEffort: switched ? (same ? chosen.ompEffort : "") : model.ompEffort,
     ...(switched
       ? {
-          extraArgs: same ? chosen.extraArgs : "",
+          extraArgs: same ? chosen.extraArgs : argsFor(model, harness),
           ompPreset: same
             ? chosen.ompPreset
             : harness === "omp" && model.ompPresets.includes(model.presetDefault)
@@ -973,6 +982,10 @@ const runOn = (model: CreatorModel): CreatorModel => {
       : {}),
   }
 }
+
+/** The flags a harness starts with: only the default one has any kept. */
+const argsFor = (model: CreatorModel, harness: CreatorModel["harness"]): string =>
+  harness === model.defaultHarness ? model.defaultArgs : ""
 
 /** The model with what its prompt says of where it works and what runs it. `again` reads the projects' defaults anew. */
 const placed = (model: CreatorModel, again = false): CreatorModel => runOn(placedIn(model, again))
@@ -1086,6 +1099,10 @@ const change = (model: CreatorModel, ...fields: ReadonlyArray<string>) => [
   ...fields.filter((field) => !model.changed.includes(field)),
 ]
 
+/** Whether its flags are the default harness's to keep: not before throne has said which that is. */
+const keepsArgs = (model: CreatorModel): boolean =>
+  model.defaultsState === "loaded" && model.harness === model.defaultHarness
+
 /**
  * What this opening changed, as a change to throne's defaults: only those
  * fields, so a pick made before the defaults came never clears the rest.
@@ -1098,10 +1115,7 @@ const changesOf = (model: CreatorModel, kind: AgentKind): client.AgentDefaultsCh
   const git = kind === "git" && model.project !== ""
   const out: Record<string, unknown> = {
     // Flags typed for another harness than the default are for this launch.
-    ...(agent &&
-    has("extraArgs") &&
-    model.harness === model.defaultHarness &&
-    model.harness !== "claude-sdk"
+    ...(agent && has("extraArgs") && keepsArgs(model) && model.harness !== "claude-sdk"
       ? { extraArgs: empty(model.extraArgs.trim()) }
       : {}),
     ...(git && (has("base") || has("prefix")) ? { for_project: model.project } : {}),
@@ -1150,7 +1164,7 @@ const agentCreated = (
     prefix: git ? model.prefix.trim() : "",
     pickedProfile: model.profile,
     harness: model.harness,
-    keepArgs: model.harness === model.defaultHarness,
+    keepArgs: keepsArgs(model),
     model: model.ompModel.trim(),
     effort: model.ompEffort,
     preset:
@@ -1538,7 +1552,9 @@ export const Creator = Html.component({
         ompPreset,
         presetDefault,
         extraArgs:
-          !model.touched.includes("extraArgs") && defaults.extraArgs !== undefined
+          !model.touched.includes("extraArgs") &&
+          defaults.extraArgs !== undefined &&
+          harness === (defaults.harness ?? "claude")
             ? defaults.extraArgs
             : model.extraArgs,
         // Settings decides whether agents are named from their prompt; the switch starts there.
@@ -1940,8 +1956,10 @@ export const Creator = Html.component({
                 harness === "omp" && was.ompPresets.includes(was.presetDefault)
                   ? was.presetDefault
                   : "",
-              extraArgs: harness === was.defaultHarness ? was.defaultArgs : "",
-              touched: touch(was, "harness", "ompModel", "ompEffort", "ompPreset", "extraArgs"),
+              extraArgs: argsFor(was, harness),
+              touched: touch(was, "harness", "ompModel", "ompEffort", "ompPreset").filter(
+                (field) => field !== "extraArgs",
+              ),
               changed: was.changed.filter((field) => field !== "extraArgs"),
             }
           : { touched: touch(was, "ompModel") }),
@@ -2005,6 +2023,8 @@ export const Creator = Html.component({
       const again = placed(project === "" ? blank : withRepo(blank, $.props.projects, project))
       const cleared = $.evolve({
         machine: $.model.defaultMachine,
+        // Its flags were kept as it started.
+        ...(keepsArgs($.model) ? { defaultArgs: $.model.extraArgs.trim() } : {}),
         ...(reset ? { ompModels: [], ompAliases: {}, ompPresets: [], ompEfforts: [] } : {}),
         touched: $.model.touched.filter(
           (field) => field !== "machine" && !field.startsWith("readers."),

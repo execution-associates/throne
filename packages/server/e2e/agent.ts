@@ -978,6 +978,12 @@ async function repositories(s: System) {
   await paste()
   await page.waitForSelector(".creator-image")
   assert.equal(await written(), "Port the retry from @old/lib into @app [Image 2]")
+  // Put away and opened again, the draft has it still.
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => !document.querySelector(".creator"))
+  await page.click('button[aria-label="New agent"]')
+  await page.waitForSelector(".creator-image")
+  assert.equal(await written(), "Port the retry from @old/lib into @app [Image 1]")
   // The chips lie on the field's own words: the same box, wrapped the same.
   const boxes = await page.evaluate(() =>
     [".creator-words textarea", ".creator-words .compose-chips"].map((one) => {
@@ -1048,6 +1054,38 @@ async function repositories(s: System) {
   })
   assert.equal(new Set(alike.worktrees).size, 2)
   await s.tool("delete_agent", { agent: alike.address })
+  // Settings says what a new agent runs; a model of the other harness is for its launch alone.
+  type Kept = { harness?: string; extraArgs?: string }
+  await page.goto(`${base}/settings/agents/new`)
+  await page.waitForSelector('select[id$="harness"]')
+  await page.select('select[id$="harness"]', "omp")
+  await page.waitForSelector("xpath///a[contains(.,'Oh My Pi on')]")
+  assert.equal((await s.api<Kept>("agents/defaults")).harness, "omp")
+  await s.tool("set_agent_defaults", { extraArgs: "--verbose" })
+  await page.goto(`${base}/agents`)
+  await page.waitForSelector('button[aria-label="New agent"]', { visible: true })
+  await page.click('button[aria-label="New agent"]')
+  await page.waitForSelector(
+    "xpath///*[contains(@class,'creator-summary') and contains(.,'Oh My Pi')]",
+  )
+  await page.focus(prompt)
+  await page.keyboard.down("Control")
+  await page.keyboard.press("a")
+  await page.keyboard.up("Control")
+  await page.keyboard.type("@opus")
+  await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(opus)')
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("look around")
+  await page.waitForSelector(
+    "xpath///*[contains(@class,'creator-summary') and contains(.,'Claude Code')]",
+  )
+  await page.click('form[aria-label="New agent"] button[type="submit"]:not([disabled])')
+  await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
+  const once = new URL(page.url()).pathname.split("/")[2]!
+  const { harness, extraArgs } = await s.api<Kept>("agents/defaults")
+  assert.deepEqual({ harness, extraArgs }, { harness: "omp", extraArgs: "--verbose" })
+  await s.tool("delete_agent", { agent: once })
+  await s.tool("set_agent_defaults", { harness: null, extraArgs: null })
   assert.equal((await made("lib")).length, 1)
   // One that cannot be made takes back those made before it.
   await assert.rejects(

@@ -96,7 +96,7 @@ export const resolveFiles = (
 }
 
 /** Where throne puts a pasted file (server paste.ts names it): a path in a kept draft. */
-const uploaded = /(?<=^|\s)\/\S*\/uploads\/dropped-files\/[\w.-]*\w/g
+const uploaded = /(?<=^|\s)\/\S*\/uploads\/dropped-files\/[\w.+-]*[\w+]/g
 
 /** A kept draft's uploaded files as their shorthand again. */
 export const readFiles = (

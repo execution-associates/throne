@@ -121,7 +121,11 @@
   background-color: var(--wash);
 }
 /* The chat inside has the wash; a second ground would hide the backdrop. */
-.app[data-backdrop="whole"] .work.chat {
+.app[data-backdrop="whole"] .work.chat:has(.chat-view) {
+  background-color: transparent;
+}
+/* A side pane has the wash itself, so what it shows adds none. */
+.app[data-backdrop="whole"] .pane-side :is(.term, .page, .chat-view) {
   background-color: transparent;
 }
 .app[data-backdrop="whole"]

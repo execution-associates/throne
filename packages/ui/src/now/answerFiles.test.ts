@@ -51,7 +51,7 @@ describe("files pasted into an answer", () => {
 
   it("reads a kept draft's uploads as shorthand again, and sends them as they were", () => {
     const at = "/home/me/.throne/uploads/dropped-files"
-    const kept = `see ${at}/1-a.png, ${at}/2-b.pdf\n  and ${at}/1-a.png but not /srv/c.png`
+    const kept = `see ${at}/1-a.png, ${at}/2-c++.pdf\n  and ${at}/1-a.png but not /srv/c.png`
     const { text, files } = readFiles(kept)
     expect(text).toBe("see [Image 1], [Attachment 2]\n  and [Image 1] but not /srv/c.png")
     expect(resolveFiles(text, files).text).toBe(kept)
