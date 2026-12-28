@@ -55,11 +55,11 @@ describe("legible text over texture and backdrop", () => {
   }
 
   it("moves a faint muted text toward its body text, and leaves a legible one", () => {
-    const ocai = builtInThemes.find((theme) => theme.id === "ocai")!
+    const intro = builtInThemes.find((theme) => theme.id === "intro")!
     for (const theme of builtInThemes) expect(legibleMuted(theme)).toBe(theme.ui.subtext0)
-    const faint = { ...ocai, ui: { ...ocai.ui, subtext0: "#8a9aa6" } }
-    expect(contrast(legibleMuted(faint), ocai.ui.panelBg)).toBeGreaterThan(
-      contrast(faint.ui.subtext0, ocai.ui.panelBg),
+    const faint = { ...intro, ui: { ...intro.ui, subtext0: "#8a9aa6" } }
+    expect(contrast(legibleMuted(faint), intro.ui.panelBg)).toBeGreaterThan(
+      contrast(faint.ui.subtext0, intro.ui.panelBg),
     )
   })
 

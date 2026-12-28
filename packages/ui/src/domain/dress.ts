@@ -4,18 +4,19 @@
 import { FIELD_SURFACE } from "./character.ts"
 import {
   contrast,
-  executionAssociates,
+  outro,
   FIELD_SOAK,
   FIELD_WASH,
   fieldColours,
   fieldDim,
+  legibleMuted,
   mix,
-  orangeCountyAi,
+  intro,
   type ThemeDef,
   themeVars,
 } from "./themes.ts"
 
-export const defaultThemes = { dark: executionAssociates, light: orangeCountyAi } as const
+export const defaultThemes = { dark: outro, light: intro } as const
 
 /** Everything a word can be set on: the dimmed field in each of its inks, and a panel over it. */
 export const grounds = (theme: ThemeDef): ReadonlyArray<string> => {
@@ -50,6 +51,7 @@ export const dress = (theme: ThemeDef): Record<string, string> => {
     "--wash-a": `${Math.round(FIELD_WASH * 100)}%`,
     "--soak-a": `${Math.round(FIELD_SOAK * 100)}%`,
     "--scrim": `color-mix(in srgb, ${theme.ui.panelBg} ${dim}%, transparent)`,
+    "--muted": heldWords(theme, legibleMuted(theme)),
     "--bad-words": heldWords(theme, theme.ui.red),
     "--good-words": heldWords(theme, theme.ui.teal),
   }

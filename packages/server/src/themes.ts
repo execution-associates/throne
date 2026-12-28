@@ -32,8 +32,8 @@ import {
 
 /** The themes that ship in the UI; a file may not take their ids. */
 export const builtInThemeIds = [
-  "execution-associates",
-  "ocai",
+  "outro",
+  "intro",
   "anthropocentric",
   "anthropocentric-dark",
 ] as const

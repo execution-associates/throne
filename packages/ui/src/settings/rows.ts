@@ -55,6 +55,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "React to the cursor",
     "Surface opacity",
     "Text background",
+    "Header and sidebar pattern",
     "Transparency",
     "Dimming",
   ]),

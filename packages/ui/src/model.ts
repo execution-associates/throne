@@ -73,6 +73,8 @@ export const Appearance = Schema.Struct({
       surface: Schema.optionalKey(Schema.Number),
       /** How much the page's own colour covers it behind text set straight on it (a chat, a terminal). */
       cover: Schema.optionalKey(Schema.Number),
+      /** How strongly the pattern in the header, footer and sidebar is drawn over a backdrop across the whole window, 0 to 1. */
+      tide: Schema.optionalKey(Schema.Number),
     }),
   ),
   /** The backdrop under the whole window, every theme: absent is on. */
@@ -98,8 +100,8 @@ export type Appearance = typeof Appearance.Type
 
 export const defaultAppearance: Appearance = {
   mode: "system",
-  light: "ocai",
-  dark: "execution-associates",
+  light: "intro",
+  dark: "outro",
   prefs: {},
 }
 
@@ -479,7 +481,8 @@ export const draftFilesOf = (model: AppModel, key: string): ReadonlyArray<DraftF
 
 export const allThemes = (model: AppModel): ReadonlyArray<ThemeDef> => [
   ...builtInThemes,
-  ...model.customThemes,
+  // A file never stands in for a built-in, whatever a server lists.
+  ...model.customThemes.filter((one) => !builtInThemes.some((built) => built.id === one.id)),
 ]
 
 export const themeById = (model: AppModel, id: string): ThemeDef =>

@@ -3,7 +3,7 @@ import type { Db } from "@throne/chat-server/pg"
 import { mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync, chmodSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { exampleTheme, ocaiTheme, type ThemeFile } from "@throne/protocol"
+import { exampleTheme, introTheme, type ThemeFile } from "@throne/protocol"
 import { ClaudeTheme, followArgs, throneTheme } from "../src/claude-theme.ts"
 import { memoryStore } from "../src/store.ts"
 
@@ -52,8 +52,8 @@ test("follow: throne's theme file follows the reported scheme, and the global th
   expect(themeNow().base).toBe("dark-ansi")
   expect(settingsNow()).toEqual({ theme: "custom:throne", env: { A: "1" } })
   await theme.report("light")
-  expect(themeNow()).toEqual(JSON.parse(throneTheme("light", ocaiTheme)))
-  expect(themeNow().overrides.promptBorder).toBe(ocaiTheme.ui.accent)
+  expect(themeNow()).toEqual(JSON.parse(throneTheme("light", introTheme)))
+  expect(themeNow().overrides.promptBorder).toBe(introTheme.ui.accent)
   await theme.report("dark")
   expect(themeNow().base).toBe("dark-ansi")
 })
@@ -113,7 +113,7 @@ test("follow: a session on another machine gets the file written there, rewritte
   expect(await theme.argsFor("minime")).toEqual(followArgs)
   expect(written).toEqual([{ machine: "minime", body: throneTheme("dark", exampleTheme) }])
   await theme.report("light")
-  expect(written.at(-1)).toEqual({ machine: "minime", body: throneTheme("light", ocaiTheme) })
+  expect(written.at(-1)).toEqual({ machine: "minime", body: throneTheme("light", introTheme) })
   expect(await theme.shellEnv(followArgs)).toEqual({})
 })
 

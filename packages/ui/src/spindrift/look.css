@@ -41,7 +41,7 @@
     --t-panel: #e2c08c;
     --t-fg: #172d3c;
     --t-text: #283a44;
-    --t-muted: #2c414f;
+    --t-muted: #314451;
     --t-peach: #a23516;
     --t-coral: #a8231a;
     --t-good: #245e5e;
@@ -63,7 +63,7 @@
     --t-label: "Martian Mono", "JetBrains Mono", ui-monospace, monospace;
     --t-r-control: 8px;
     --t-r-surface: 14px;
-    --t-lines: 1;
+    --t-lines: 0.6;
     --t-ring: 2px;
   }
 }
@@ -74,7 +74,7 @@
   --t-panel: #e2c08c;
   --t-fg: #172d3c;
   --t-text: #283a44;
-  --t-muted: #2c414f;
+  --t-muted: #314451;
   --t-peach: #a23516;
   --t-coral: #a8231a;
   --t-good: #245e5e;
@@ -96,6 +96,6 @@
   --t-label: "Martian Mono", "JetBrains Mono", ui-monospace, monospace;
   --t-r-control: 8px;
   --t-r-surface: 14px;
-  --t-lines: 1;
+  --t-lines: 0.6;
   --t-ring: 2px;
 }

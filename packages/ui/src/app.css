@@ -1,6 +1,6 @@
 /* Throne's stylesheet: Tailwind v4, its theme mapped onto the custom
    properties the theme system sets on .app (domain/themes.ts themeVars), so
-   Execution Associates, Orange County AI and custom themes switch at run
+   Intro, Outro and custom themes switch at run
    time. Views style themselves only through the primitives in src/ui/; what
    Tailwind cannot say (the texture and backdrop layers, the terminal's ANSI
    glue, drawn glyphs) is at the end.
@@ -476,7 +476,7 @@
     overflow: visible;
   }
 
-  /* Execution Associates as the default; App.ts sets the active theme's own on .app. */
+  /* Outro as the default; App.ts sets the active theme's own on .app. */
   :root {
     color-scheme: dark;
     --ink: #15101d;

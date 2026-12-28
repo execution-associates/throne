@@ -58,6 +58,7 @@ import { StripMenu } from "./StripMenu.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
+import { SideWater } from "../spindrift/Tide.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { List, type Movable, Row, rowFoldClass } from "../ui/Row.ts"
@@ -1010,10 +1011,11 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   }
   return h.nav
     .class(
-      "rail ground flex h-full w-rail flex-none flex-col border-r border-line bg-plate-deep max-md:hidden",
+      "rail ground relative isolate flex h-full w-rail flex-none flex-col border-r border-line bg-plate-deep max-md:hidden",
     )
     .attr("aria-label", "Throne")
     .children(
+      SideWater(h),
       h.div.class("rail-band flex flex-none flex-col bg-plate-deep").children(
         h.div.class("rail-top flex h-bar items-center gap-2 pl-4 pr-2").children(
           // The wordmark is Now's link, throne's home.
@@ -1325,10 +1327,11 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
   const pinned = pinnedOf(model.world, model.pins)
   return h.nav
     .class(
-      "rail-strip ground flex h-full flex-none flex-col items-center gap-2 border-r border-line bg-plate-deep p-2 max-md:hidden",
+      "rail-strip ground relative isolate flex h-full flex-none flex-col items-center gap-2 border-r border-line bg-plate-deep p-2 max-md:hidden",
     )
     .attr("aria-label", "Throne")
     .children(
+      SideWater(h),
       NowLink(h, needs, place.kind === "now"),
       InboxButton(h, model, true),
       StripRule(h),

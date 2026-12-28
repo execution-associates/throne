@@ -2509,14 +2509,14 @@ contract and `packages/server/test/shares.test.ts` for the loopback API and work
 
 ### Themes
 
-Throne ships Execution Associates, Orange County AI, and Anthropocentric in light and dark. Every
+Throne ships Intro (light), Outro (dark), and Anthropocentric in light and dark. Every
 other theme is a file: one `<id>.json` per theme in `~/.config/throne/themes`,
 each matching the theme JSON Schema (`GET /api/theme/schema.json`, the
 `get_theme_schema` tool, or Settings › Appearance › Themes › Copy theme schema). Throne
 reads the folder on every listing, so a file a person or an agent writes there
 shows up without a restart; a file that is not a theme is listed in Settings ›
 Appearance › Themes with what is wrong with it. A theme may set its terminals' text
-(`terminal`) and borrow a built-in theme's backdrops (`wallpapersFrom`).
+(`terminal`) and offer one of throne's pictures as a backdrop (`wallpapersFrom`).
 Importing, duplicating, editing and deleting in Settings write and delete those
 files, as do the `save_theme` and `delete_theme` tools. The rest of the
 appearance (mode, which theme each scheme uses, texture, backdrop, text) is
@@ -2531,7 +2531,10 @@ default, is one canvas under the window (`Field.ts`): Spindrift's Drift, in
 the colours `fieldColours` (`themes.ts`) makes from the theme's roles. Settings ›
 Appearance › React to the cursor bends it around the pointer; it is off by default. It moves 12 times a second, or holds one still picture on a phone,
 under reduced motion and with Moving backdrop off. All effects share one WebGL2
-context (`stage.ts`), let go once nothing moves. Anthropocentric, worn inside
+context (`stage.ts`), let go once nothing moves. With a backdrop across the window, the header and
+the footer have its tide (`Tide.ts`), the same current rolling level behind their text, as on the EXA website, and the sidebar a relief of small
+glyphs; Settings › Appearance › Background › Header and sidebar pattern sets how strongly;
+a new kind of header puts `Tide(h)` first and is `isolate`. Anthropocentric, worn inside
 Claude, has none of it.
 
 A built-in wallpaper has a loop beside its still (`<file>.mp4`), drawn over the still by `ui/MovingBackdrop.ts` unless

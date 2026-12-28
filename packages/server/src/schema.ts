@@ -630,9 +630,20 @@ export const steps: readonly string[] = [
      name TEXT NOT NULL, first BIGINT NOT NULL, last BIGINT NOT NULL, PRIMARY KEY(job_id,kind,name));`,
   // A deleted agent is kept out of Done, but its old link still resumes it (parked.ts).
   `ALTER TABLE parked ADD COLUMN deleted_ms BIGINT;`,
+  // The built-in themes are Intro and Outro: an appearance that names the two they
+  // stand in for names them, with what was set for each unless they have their own.
+  `UPDATE kv SET value = jsonb_set(value::jsonb, '{appearance}', a || jsonb_build_object(
+      'light', CASE a->>'light' WHEN 'ocai' THEN 'intro' WHEN 'execution-associates' THEN 'outro' ELSE a->>'light' END,
+      'dark', CASE a->>'dark' WHEN 'ocai' THEN 'intro' WHEN 'execution-associates' THEN 'outro' ELSE a->>'dark' END,
+      'prefs', jsonb_strip_nulls(jsonb_build_object('intro', p->'ocai', 'outro', p->'execution-associates'))
+        || (p - 'ocai' - 'execution-associates')))::text
+    FROM (SELECT key AS k, value::jsonb->'appearance' AS a,
+        CASE jsonb_typeof(value::jsonb->'appearance'->'prefs') WHEN 'object'
+          THEN value::jsonb->'appearance'->'prefs' ELSE '{}' END AS p
+      FROM kv WHERE key = 'appearance') AS kept
+    WHERE key = k AND a->>'light' IS NOT NULL AND a->>'dark' IS NOT NULL;`,
 ]
 
-/** Brings throne's tables up to date. Safe on every start. */
 /** Whether a throne has made its tables here, up to the newest this code knows. */
 export const schemaReady = async (db: Db): Promise<boolean> => {
   const made = await db.get<{ there: string | null }>(
@@ -643,4 +654,5 @@ export const schemaReady = async (db: Db): Promise<boolean> => {
   return Number(row?.v ?? 0) >= steps.length
 }
 
+/** Brings throne's tables up to date. Safe on every start. */
 export const migrateThrone = (db: Db): Promise<void> => migrate(db, "schema_migrations", steps)

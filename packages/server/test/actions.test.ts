@@ -12,7 +12,7 @@ import {
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { hostname, tmpdir } from "node:os"
 import { join } from "node:path"
-import { exampleTheme, type Fleet, ocaiTheme, type Terminal } from "@throne/protocol"
+import { exampleTheme, type Fleet, introTheme, type Terminal } from "@throne/protocol"
 import { personActions } from "@throne/chat-server"
 import {
   actionTools,
@@ -1580,7 +1580,7 @@ test("with Claude Code's home given, its theme follows throne's: agents, the rep
   expect((await tool("report_scheme", { scheme: "dark" })).json()).toEqual({ scheme: "dark" })
   expect(themeFile().base).toBe("dark-ansi")
   // Launch: the ANSI theme for the scheme, a claude function in its shell, the person's theme back.
-  const appearance = { mode: "dark", light: "ocai", dark: "x", prefs: {}, claude: "launch" }
+  const appearance = { mode: "dark", light: "intro", dark: "x", prefs: {}, claude: "launch" }
   expect((await tool("update_appearance", { appearance, themes: [] })).error).toBe(false)
   // The setting answers without waiting for Claude Code's files.
   await eventually(() => expect(globalTheme()).toBe("custom:mine"))
@@ -1617,7 +1617,7 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   })
   expect(ompFile("dark").colors.text).toBe(exampleTheme.ui.text)
   expect(ompFile("dark").colors.userMessageBg).toBe(exampleTheme.ui.surfaceDim)
-  expect(ompFile("light").colors.text).toBe(ocaiTheme.ui.text)
+  expect(ompFile("light").colors.text).toBe(introTheme.ui.text)
   const theme = { dark: "throne-dark", light: "throne-light" }
   expect(ompFile("dark").name).toBe(theme.dark)
   expect(ompFile("light").name).toBe(theme.light)
@@ -1666,7 +1666,7 @@ test("omp keeps both terminal palettes independent of the last screen to report"
   terminals.push(terminal("t9", { live: true, labels: lightLabels }))
   expect(ompFile("dark").colors.text).toBe(exampleTheme.ui.text)
   await tool("report_scheme", { scheme: "dark" })
-  expect(ompFile("light").colors.text).toBe(ocaiTheme.ui.text)
+  expect(ompFile("light").colors.text).toBe(introTheme.ui.text)
   expect(palette(argv)).toEqual(pinned(theme.dark))
   // A screen reporting a scheme does not repaint a terminal pinned to another.
   expect(palette(light.argv as string[])).toEqual(pinned(theme.light))
@@ -1676,8 +1676,8 @@ test("omp keeps both terminal palettes independent of the last screen to report"
       await tool("update_appearance", {
         appearance: {
           mode: "dark",
-          light: "ocai",
-          dark: "execution-associates",
+          light: "intro",
+          dark: "outro",
           prefs: {},
           claude: "follow",
         },
