@@ -277,7 +277,7 @@ import { sessionSettingCommand } from "./domain/session.ts"
 import { turnsOf } from "./domain/turns.ts"
 import { transcriptImageSrc } from "./client.ts"
 import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
-import { currentQuestion, cardRefs } from "./now/Cards.ts"
+import { currentQuestion, cardRefs, waitingKey } from "./now/Cards.ts"
 import { Creator, SaveDraft } from "./now/Creator.ts"
 import { inClaude } from "./embed/marker.ts"
 import { createDoc, docsChanged } from "./docs/client.ts"
@@ -1193,6 +1193,27 @@ const menuItemsOf = (
           { id: "delete", label: "Delete…", danger: true, apart: true },
         ],
   }
+}
+
+/**
+ * `next` with the focused card still the one it was in `model`: the Inbox is
+ * newest first, so an arrival goes in ahead of it, and a key meant for one ask
+ * must not answer another. With that card gone, the one after it. The first
+ * card is let go while no carousel is in view, so the Inbox opens on the
+ * newest; so is any until the fleet and the asks have both been read.
+ */
+export const holdCard = (model: AppModel, next: AppModel): AppModel => {
+  const world = model.world
+  if (!world.fleetLoaded || world.chat === "unknown") return next
+  const inView = model.visible && (model.inbox || placeOf(model.route).kind === "now")
+  if (model.focusCard === 0 && !inView) return next
+  const before = waiting(shownWorld(model))
+  const after = waiting(shownWorld(next)).map(waitingKey)
+  const kept = before
+    .slice(Math.min(model.focusCard, Math.max(0, before.length - 1)))
+    .map((one) => after.indexOf(waitingKey(one)))
+    .find((at) => at >= 0)
+  return kept === undefined || kept === next.focusCard ? next : { ...next, focusCard: kept }
 }
 
 /**
@@ -3254,7 +3275,9 @@ export const App = Html.component({
             : fleet.terminals.find((one) => one.live && one.address === awaiting)
         const ended =
           awaiting !== null && fleet.terminals.some((one) => !one.live && one.address === awaiting)
-        const settled = openedAsk(arrived || ended ? { ...next, awaiting: null } : next)
+        const settled = openedAsk(
+          holdCard(model, arrived || ended ? { ...next, awaiting: null } : next),
+        )
         // The agent on screen ended a turn: its folder may have changed.
         const onScreen = agentOnScreen(settled)
         const before = onScreen
@@ -3350,12 +3373,7 @@ export const App = Html.component({
       case "FailedMarkSeen":
         return $.set({ ...model, marking: without(model.marking, message.terminal, message.turn) })
       case "LoadedBots":
-        return $.set(
-          withWorld({
-            bots: message.bots,
-            botsLoaded: true,
-          }),
-        )
+        return $.set(holdCard(model, withWorld({ bots: message.bots, botsLoaded: true })))
       case "LoadedParked": {
         const next = withWorld({ parked: message.parked })
         const archived = archivedOnScreen(next)
@@ -3398,19 +3416,18 @@ export const App = Html.component({
           : model
       case "LoadedAsks": {
         if (message.rev !== world.askRev) return model
-        const read = openedAsk(
-          withWorld({
-            chat: "present",
-            asks: withOpenAsks(world.asks, message.asks, message.now),
-            ...(message.closed === undefined
-              ? {}
-              : {
-                  closedAsks: message.closed
-                    .filter((ask) => ask.state !== "open")
-                    .toSorted((a, b) => closedMs(b) - closedMs(a)),
-                }),
-          }),
-        )
+        const loaded = withWorld({
+          chat: "present",
+          asks: withOpenAsks(world.asks, message.asks, message.now),
+          ...(message.closed === undefined
+            ? {}
+            : {
+                closedAsks: message.closed
+                  .filter((ask) => ask.state !== "open")
+                  .toSorted((a, b) => closedMs(b) - closedMs(a)),
+              }),
+        })
+        const read = openedAsk(holdCard(model, loaded))
         // A read after the first (a stream that opened again) may bring asks missed meanwhile.
         return world.chat === "present"
           ? arrive(read, freshAsks(world.asks, read.world.asks))
@@ -3427,7 +3444,7 @@ export const App = Html.component({
         return $.set(withWorld({ askRev: rev })).run(LoadAsks.make({ rev }))
       }
       case "ChangedAsk": {
-        const next = withWorld(asksWith(message.ask, message.now))
+        const next = holdCard(model, withWorld(asksWith(message.ask, message.now)))
         return arrive(next, freshAsks(world.asks, next.world.asks))
       }
       case "LoadedAppearance": {

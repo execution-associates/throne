@@ -208,6 +208,36 @@ describe("the app", () => {
     }),
   )
 
+  it.effect("a newer ask goes in ahead of the card being read, which stays the focused one", () =>
+    Effect.gen(function* () {
+      const s = yield* story()
+      const focused = () => {
+        const one = waiting(shownWorld(s.model))[s.model.focusCard]
+        return one?.kind === "ask" ? one.ask.id : undefined
+      }
+      s.send(AppMessage.ChangedFleet({ fleet: fleetOf() }))
+      s.send(AppMessage.LoadedAsks({ rev: 0, asks: [ask("old", 0), ask("mid", 120)], now: 0 }))
+      assert.strictEqual(focused(), "mid")
+      s.send(AppMessage.ChangedAsk({ ask: ask("new", 240), now: 0 }))
+      assert.strictEqual(s.model.focusCard, 1)
+      assert.strictEqual(focused(), "mid")
+      // Withdrawn while it was read: the one after it takes its place.
+      s.send(
+        AppMessage.ChangedAsk({
+          ask: ask("mid", 120, { state: "withdrawn", revision: 2 }),
+          now: 0,
+        }),
+      )
+      assert.strictEqual(focused(), "old")
+      // Away from Now with the first card focused, an arrival takes its place.
+      s.send(AppMessage.MovedInbox({ by: -1 }))
+      assert.strictEqual(focused(), "new")
+      s.send(AppMessage.ChangedVisibility({ visible: false }))
+      s.send(AppMessage.ChangedAsk({ ask: ask("newest", 360), now: 0 }))
+      assert.strictEqual(focused(), "newest")
+    }),
+  )
+
   it.effect(
     "the Inbox opened on an agent's page starts at that agent's ask; with none waiting, at the first",
     () =>

@@ -64,8 +64,12 @@ const carousel = (name: string) =>
           // that adds it (a notification's ask, once the asks are read) is past
           // the end until Embla has measured the new slides: it goes there then.
           let wanted = index
+          // The slide on screen. When it only changed places (a newer ask went in
+          // ahead of it), the strip jumps to it: nothing should seem to move.
+          let shown: Element | undefined = embla.slideNodes()[index]
           embla.on("select", () => {
             wanted = embla.selectedScrollSnap()
+            shown = embla.slideNodes()[wanted]
             Queue.offerUnsafe(selected, wanted)
           })
           embla.on("reInit", () => {
@@ -77,7 +81,7 @@ const carousel = (name: string) =>
               Effect.sync(() => {
                 wanted = index
                 if (index < embla.scrollSnapList().length && embla.selectedScrollSnap() !== index)
-                  embla.scrollTo(index)
+                  embla.scrollTo(index, embla.containerNode().children[index] === shown)
               }),
             ),
             Effect.forkScoped,

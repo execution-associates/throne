@@ -47,17 +47,17 @@ const addresses = (list: ReadonlyArray<{ readonly address: string }>) =>
   list.map((one) => one.address)
 
 describe("what needs the person", () => {
-  it("is every blocked agent, the longest wait first", () => {
+  it("is every blocked agent, newest first", () => {
     const fleet = world(blocked("t1", 30, "answer: Go? (Yes · No)"), blocked("t2", 10), busy("t3"))
     expect(
       waiting(fleet).map((one) => (one.kind === "agent" ? one.terminal.address : one.kind)),
-    ).toEqual(["t2", "t1"])
+    ).toEqual(["t1", "t2"])
   })
 
   it("orders a bot's ask with the agents by age, a money ask first within its minute", () => {
     const fleet = {
-      terminals: [blocked("t1", Date.parse(at(10)))],
-      asks: [ask("a1", 40, { category: "money" })],
+      terminals: [blocked("t1", Date.parse(at(40)))],
+      asks: [ask("a1", 10, { category: "money" })],
     }
     expect(waiting(fleet).map((one) => one.kind)).toEqual(["ask", "agent"])
   })

@@ -625,7 +625,7 @@ const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
 
 /**
  * Home: a row with the next meeting (with a calendar set up; else a sentence
- * counting what needs the person), the cards that need the person (oldest
+ * counting what needs the person), the cards that need the person (newest
  * first), then what is working, what finished a turn since they looked, what is quiet, and what is done: agents marked done
  * and asks settled lately, each with the way to bring it back. j/k move between cards, the digits and y/n
  * answer the focused one.

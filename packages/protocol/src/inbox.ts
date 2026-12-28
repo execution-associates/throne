@@ -352,7 +352,7 @@ export const stillFailing = (state: string | undefined) =>
   state !== "starting" && state !== "ok" && state !== "stopped"
 
 /**
- * Everything in the Inbox, the longest wait first: each top-level agent (not
+ * Everything in the Inbox, newest first: each top-level agent (not
  * a bot, not a child, but an agent working for another) blocked on a dialog (unless an ask of its stands for the
  * dialog: `dialogAsk`), each open ask, a bot's or an agent's (a dialog of
  * several questions once: `groupLeads`), and each bot whose
@@ -402,8 +402,8 @@ export const inboxItems = <A extends InboxAsk, B extends InboxBot>(
   return all.toSorted(
     (a, b) =>
       alert(a) - alert(b) ||
-      Math.floor(a.at / minute) - Math.floor(b.at / minute) ||
+      Math.floor(b.at / minute) - Math.floor(a.at / minute) ||
       rank(a) - rank(b) ||
-      a.at - b.at,
+      b.at - a.at,
   )
 }

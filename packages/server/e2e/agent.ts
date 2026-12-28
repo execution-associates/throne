@@ -501,6 +501,44 @@ export async function run(s: System) {
   const dropped = await ask("Should I repaint the harbor shed?")
   await press('button.inbox-button[aria-label*="need you"]')
   await page.waitForSelector(".inbox-slide button::-p-text(Alpha)", { visible: true })
+  // A newer ask goes in ahead of it, and the card being read stays on screen: x dismisses that one.
+  const onScreen = (words: string, counter: string) =>
+    page.waitForFunction(
+      (words, counter) => {
+        const strip = document.querySelector(".inbox-slide")!.getBoundingClientRect()
+        const card = document.querySelector('.inbox-slide [role="group"]:not([inert])')
+        return (
+          document.querySelector(".inbox-counter")?.textContent === counter &&
+          card?.textContent?.includes(words) === true &&
+          Math.abs(card.getBoundingClientRect().left - strip.left) < 2
+        )
+      },
+      {},
+      words,
+      counter,
+    )
+  await onScreen("repaint the harbor shed", "1 of 1")
+  const newer = await fetch(mine, {
+    method: "POST",
+    headers: service,
+    body: JSON.stringify({ question: "Grease the harbor crane?" }),
+  })
+  assert.equal(newer.status, 201)
+  const { ask_id: newest } = (await newer.json()) as { ask_id: string }
+  await onScreen("repaint the harbor shed", "2 of 2")
+  const { items } = await s.tool<{ items: Array<{ ask_id?: string }> }>("inbox", {})
+  assert.deepEqual(
+    items.map((one) => one.ask_id),
+    [newest, dropped.id],
+  )
+  // Opened afresh, it starts at the newest.
+  await press(".inbox-close")
+  await press('button.inbox-button[aria-label*="need you"]')
+  await onScreen("Grease the harbor crane", "1 of 2")
+  await page.keyboard.press("ArrowRight")
+  await onScreen("repaint the harbor shed", "2 of 2")
+  await page.keyboard.press("x")
+  await onScreen("Grease the harbor crane", "1 of 1")
   await page.keyboard.press("x")
   await page.waitForSelector(".inbox-empty")
   await press(".inbox-close")
