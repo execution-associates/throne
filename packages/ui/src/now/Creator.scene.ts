@@ -1001,12 +1001,12 @@ describe("the prompt's paste", () => {
       })
         .expect(HtmlLocator.role("status"))
         .toHaveText("Uploading the file…")
-      s.expect(prompt).toHaveValue("look at [Image 1] this please")
+      s.expect(prompt).toHaveValue("look at [Image\u00a01] this please")
       // Create waits for it: it has no path yet.
       s.expect(HtmlLocator.role("button", { name: "Uploading…" })).toExist()
       s.mounted(PromptPaste, { phase: "landed", id: "a", path })
         .expect(prompt)
-        .toHaveValue("look at [Image 1] this please")
+        .toHaveValue("look at [Image\u00a01] this please")
       settled(s)
       s.childEmit(Dialog, "creator", { _tag: "RequestedClose", reason: "escape-key" })
       const save = s.pending.find((run) => run.command.name === SaveDraft.name)
@@ -1032,7 +1032,7 @@ describe("the prompt's paste", () => {
         end: 8,
       })
         .expect(prompt)
-        .toHaveValue("look at [Attachment 1] this")
+        .toHaveValue("look at [Attachment\u00a01] this")
       settled(s)
       s.mounted(PromptPaste, { phase: "failed", id: "a", reason: "file too large" })
         .expect(HtmlLocator.role("alert"))

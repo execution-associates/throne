@@ -1480,13 +1480,14 @@ select.caret {
   flex-shrink: 1000;
 }
 
-/* A mention is a chip. It takes no room of its own (its edge is a shadow), and its
-   icon stands over an @ that keeps its width, so the chips drawn under the field
-   lie exactly where the field's own words are. */
+/* A mention is a chip: its icon stands over its @. */
 .mention {
-  border-radius: 3px;
-  background-color: color-mix(in srgb, var(--fg) 11%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 11%, transparent);
+  --chip: color-mix(in srgb, var(--fg) 11%, transparent);
+  margin-inline: 0.1em;
+  padding: 0.1em 0.4em;
+  border-radius: 5px;
+  background-color: var(--chip);
+  font-size: 0.9em;
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
@@ -1502,6 +1503,47 @@ select.caret {
   height: 0.82em;
   color: var(--fg);
   translate: -60% -50%;
+}
+/* Over a field a chip takes no room of its own (its edge is a shadow), so it lies
+   exactly where the field's words are. The spaces are wider there, and in the field
+   alike, for air between chips; so are the lines. */
+.compose-chips,
+.compose-field-chips {
+  line-height: 1.75;
+  word-spacing: 0.25em;
+}
+.compose-chips .mention {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border-radius: 3px;
+  box-shadow: 0 0 0 2.5px var(--chip);
+  font-size: inherit;
+}
+.compose-chips .mention:not([data-split]) > .mention-held {
+  visibility: hidden;
+}
+.mention[data-split] > .mention-face {
+  display: none;
+}
+.mention-face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3em;
+  font-size: var(--chip-text, 0.87em);
+  line-height: 1;
+  white-space: nowrap;
+  word-spacing: normal;
+}
+.mention-face > .glyph {
+  width: 0.9em;
+  height: 0.9em;
+}
+.mention-face > [data-label]::after {
+  content: attr(data-label);
 }
 /* The draft drawn again under the field, once it holds a chip: same box, same wrapping. */
 .compose-chips {

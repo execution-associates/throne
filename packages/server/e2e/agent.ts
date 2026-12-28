@@ -971,19 +971,19 @@ async function repositories(s: System) {
     })
   await paste()
   await page.waitForSelector(".creator-image")
-  assert.equal(await written(), "Port the retry from @old/lib into @app [Image 1]")
+  assert.equal(await written(), "Port the retry from @old/lib into @app [Image\u00a01]")
   await page.keyboard.press("Backspace")
   await page.waitForFunction(() => !document.querySelector(".creator-image"))
   assert.equal(await written(), "Port the retry from @old/lib into @app ")
   await paste()
   await page.waitForSelector(".creator-image")
-  assert.equal(await written(), "Port the retry from @old/lib into @app [Image 2]")
+  assert.equal(await written(), "Port the retry from @old/lib into @app [Image\u00a02]")
   // Put away and opened again, the draft has it still.
   await page.keyboard.press("Escape")
   await page.waitForFunction(() => !document.querySelector(".creator"))
   await page.click('button[aria-label="New agent"]')
   await page.waitForSelector(".creator-image")
-  assert.equal(await written(), "Port the retry from @old/lib into @app [Image 1]")
+  assert.equal(await written(), "Port the retry from @old/lib into @app [Image\u00a01]")
   // The chips lie on the field's own words: the same box, wrapped the same.
   const boxes = await page.evaluate(() =>
     [".creator-words textarea", ".creator-words .compose-chips"].map((one) => {

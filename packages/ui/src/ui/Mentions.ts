@@ -32,27 +32,42 @@ const groupName: Readonly<Record<MentionGroup, string>> = {
   machine: "Machines",
 }
 
-/** Words with their mentions and files ("[Image 1]") as chips. The @ keeps its width under the icon, so a chip lies exactly over the field's own text. */
+/**
+ * Words with their mentions and files ("[Image 1]") as chips. `over` draws them on
+ * a field's own text: a chip's text keeps its place, unseen, and its face is drawn
+ * inside the room that text takes, a little smaller, which leaves the chip its padding.
+ */
 export const Words = <M>(
   h: Html.H<M>,
   segments: ReadonlyArray<Segment | { readonly file: string }>,
+  over = false,
 ) =>
-  segments.map((one, index) =>
-    typeof one === "string"
-      ? one
-      : "file" in one
-        ? h.span.key(`m${index}`).class("mention").children(one.file)
-        : h.span
-            .key(`m${index}`)
-            .class("mention")
-            .attr("data-mention", one.token)
-            .children(
-              h.span
-                .class("mention-at")
-                .children(Icon(h, mentionIcon[one.kind], { small: true }), "@"),
-              one.label,
-            ),
-  )
+  segments.map((one, index) => {
+    if (typeof one === "string") return one
+    const file = "file" in one
+    const icon = file
+      ? one.file.startsWith("[Image")
+        ? "image"
+        : "file"
+      : mentionIcon[one.kind]
+    const chip = h.span.key(`m${index}`).class("mention")
+    return (file ? chip : chip.attr("data-mention", one.token)).children(
+      h.span
+        .class("mention-held")
+        .children(
+          !file && h.span.class("mention-at").children(Icon(h, icon, { small: true }), "@"),
+          file ? one.file : one.label,
+        ),
+      over &&
+        h.span
+          .class("mention-face")
+          .attr("aria-hidden", "true")
+          .children(
+            Icon(h, icon, { small: true }),
+            h.span.attr("data-label", file ? one.file.slice(1, -1) : one.label),
+          ),
+    )
+  })
 
 export const mentionListId = (id: string) => `mentions-${id.replaceAll(/[^A-Za-z0-9_-]/g, "-")}`
 
@@ -148,7 +163,11 @@ export const MentionList = <M>(
     )
 }
 
-/** The chips under the field scroll with it once it is taller than it may grow. */
+/**
+ * The chips under the field scroll with it once it is taller than it may grow. One
+ * that wraps onto a second line is marked `data-split`: it has no one box for its face.
+ * The rest have their faces fitted, for the same padding whatever the name's length.
+ */
 export const ScrollsWithField = Mount.makeStream("ChatScrollsWithField", {}, (node: HTMLElement) =>
   Stream.callback<never>(
     Effect.fnUntraced(function* () {
@@ -158,9 +177,33 @@ export const ScrollsWithField = Mount.makeStream("ChatScrollsWithField", {}, (no
           const follow = () => {
             node.scrollTop = field?.scrollTop ?? 0
           }
+          const fit = () => {
+            for (const chip of node.querySelectorAll<HTMLElement>(".mention")) {
+              chip.toggleAttribute("data-split", chip.getClientRects().length > 1)
+              chip.style.removeProperty("--chip-text")
+              const face = chip.querySelector(".mention-face")
+              const [first, last] = [face?.firstElementChild, face?.lastElementChild]
+              if (!first || !last || chip.hasAttribute("data-split")) continue
+              const drawn = last.getBoundingClientRect().right - first.getBoundingClientRect().left
+              const room = chip.getBoundingClientRect().width
+              // The longer the name, the more room a smaller one leaves: it grows into what is over.
+              const spare = drawn > room - 4 ? room - 4 : drawn < room - 8 ? room - 8 : drawn
+              if (drawn > 0 && spare !== drawn)
+                chip.style.setProperty("--chip-text", `${(0.87 * spare) / drawn}em`)
+            }
+          }
           follow()
+          fit()
+          const edits = new MutationObserver(fit)
+          edits.observe(node, { childList: true, characterData: true, subtree: true })
+          const sizes = new ResizeObserver(fit)
+          sizes.observe(node)
           field?.addEventListener("scroll", follow, { passive: true })
-          return () => field?.removeEventListener("scroll", follow)
+          return () => {
+            edits.disconnect()
+            sizes.disconnect()
+            field?.removeEventListener("scroll", follow)
+          }
         }),
         (stop) => Effect.sync(stop),
       )
