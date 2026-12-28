@@ -725,14 +725,11 @@ test("a relay that floods the machine with apps holds up nothing else here, and 
       prologue: sessionPrologue(room),
     }).hello()
   const hellos = Array.from({ length: 20 }, hello)
-  // How much of the time a timer of this process was kept waiting, while the flood comes from another's hands in the
-  // same bursts a socket would bring it.
-  let late = 0
-  let due = performance.now() + 5
-  const clock = setInterval(() => {
-    late += Math.max(0, performance.now() - due)
-    due = performance.now() + 5
-  }, 5)
+  // What the flood takes of this process, by its own processor time and by the handshakes it
+  // answered: how late a timer runs would measure the host's other work too.
+  const answered = () => relay.passed.filter((one) => one.from === "machine").length
+  const before = answered()
+  const spent = process.cpuUsage()
   let written = 0
   const watcher = watch(machine.dir, (_, name) => void (name === "status.json" && written++))
   let calls = 0
@@ -746,11 +743,14 @@ test("a relay that floods the machine with apps holds up nothing else here, and 
     }
     await Bun.sleep(50)
   }
-  clearInterval(clock)
+  const { user, system } = process.cpuUsage(spent)
+  const share = (user + system) / 1000 / (Date.now() - from)
   watcher.close()
   expect(calls).toBeGreaterThan(600)
-  const waited = late / (Date.now() - from)
-  expect({ held: waited < 0.3, writes: written < 12 }).toEqual({ held: true, writes: true })
+  // Sixteen at once and eight a second; the rest cost next to nothing.
+  expect(answered() - before).toBeLessThan(60)
+  expect(share).toBeLessThan(0.5)
+  expect(written).toBeLessThan(12)
   // Not a socket is kept that brings this; it is dialled again later, by itself.
   await until(() => !machine.link.status().connected)
   expect(machine.link.status().sessions).toEqual([])

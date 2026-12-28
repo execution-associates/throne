@@ -30,10 +30,11 @@ export const maskedActions: ReadonlySet<string> = new Set([
 ])
 
 /** Parts of an address that say which API it is, and nobody's token. */
-const plainParts = new Set([
-  ...["api", "v1", "v1beta", "v2", "v3", "v4", "openai", "anthropic", "coding", "paas"],
-  ...["compatible-mode", "inference", "gateway", "chat", "completions", "dav", "cal", "default"],
-])
+const plainParts = new Set(
+  "api v1 v1beta v2 v3 v4 openai anthropic coding paas compatible-mode inference gateway chat completions dav cal default".split(
+    " ",
+  ),
+)
 
 const maskAddress = (value: string): string => {
   if (value === "") return value
