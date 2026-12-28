@@ -500,9 +500,12 @@ describe("the app on screen", () => {
         s.resolve(LoadChanges, Component.noop)
       if (s.pending.some((run) => run.command.name === LoadTranscript.name))
         s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
-      // The rail's row has its ⋯, the header its menu; its actions are that menu's items.
+      // The header has its menu, whose items are its actions. The rail's row has no ⋯, and
+      // no peek either while its page is on screen.
       s.expect(HtmlLocator.role("button", { name: "More for Login fix" }))
-        .toHaveCount(2)
+        .toHaveCount(1)
+        .expect(button("Peek at Login fix"))
+        .toBeAbsent()
         .expect(HtmlLocator.role("button", { name: "Archive" }))
         .toBeAbsent()
         .expect(HtmlLocator.role("button", { name: "Delete" }))
@@ -532,6 +535,33 @@ describe("the app on screen", () => {
       s.resolve(RenameTerminal, AppMessage.Noticed({ text: "Renamed." }))
       // Saved: the title is a heading again.
       s.expect(HtmlLocator.role("textbox", { name: "New name" })).toBeAbsent()
+    }),
+  )
+
+  it.effect("a row's peek shows after a rest on its button, and stays only once clicked", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(settingsRoute())
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(terminal("t1", { title: "Login fix", program: "zsh", labels: thrones })),
+        }),
+      )
+      const title = HtmlLocator.role("link", { name: "Login fix" })
+      const shown = Locator.inside(withClass("peek"), title)
+      const target = "agent:t1"
+      s.fire(button("Peek at Login fix"), "pointerenter")
+      s.expect(shown).toBeAbsent()
+      s.subscription('peek-rest:"agent:t1"', AppMessage.RestedOnPeek({ target }))
+      s.expect(shown).toExist()
+      s.subscription('peek-left:"agent:t1"', AppMessage.LeftPeek({ target }))
+      s.expect(shown).toBeAbsent()
+      // Put away with the pointer still on its button, it does not come back by itself.
+      s.fire(button("Peek at Login fix"), "pointerenter")
+      s.subscription('peek-rest:"agent:t1"', AppMessage.RestedOnPeek({ target }))
+      s.childEmit(Dialog, "peek", { _tag: "RequestedClose", reason: "escape-key" })
+      s.fire(button("Peek at Login fix"), "pointerenter")
+      s.expect(shown).toBeAbsent()
     }),
   )
 

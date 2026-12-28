@@ -32,7 +32,7 @@ import {
 import { dropOf } from "../domain/pinOrder.ts"
 import { ago, elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
-import type { AppModel } from "../model.ts"
+import { type AppModel, themeAgentOf } from "../model.ts"
 import {
   agentRoute,
   agentsRoute,
@@ -54,6 +54,7 @@ import {
 } from "../routes.ts"
 import { Mark, type MarkKind, MoreButton, NewMenuButton } from "../ui.ts"
 import { InboxButton } from "./Inbox.ts"
+import { PeekButton } from "./Peek.ts"
 import { StripMenu } from "./StripMenu.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
@@ -93,6 +94,26 @@ const More = (h: Html.H<AppMessage>, title: string, target: string) =>
     (x, y) => AppMessage.OpenedMenu({ target, x, y }),
     "row-more opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 pointer-coarse:opacity-100 max-md:opacity-100",
   )
+
+/**
+ * A row's action. In the rail it is the peek, as a right click (a long press on
+ * touch) has the menu; a row whose chat or terminal is already on screen has
+ * none. A page's list keeps the ⋯.
+ */
+const rowActions = (
+  h: Html.H<AppMessage>,
+  o: {
+    readonly title: string
+    readonly target: string
+    readonly inset: Inset
+    readonly onScreen: boolean
+  },
+) =>
+  o.inset === "page"
+    ? [More(h, o.title, o.target)]
+    : o.onScreen
+      ? []
+      : [PeekButton(h, o.title, o.target)]
 
 /** The menu a right click on a row opens. */
 const contextOf = (target: string) => (x: number, y: number) =>
@@ -162,7 +183,12 @@ export const AgentRow = (
     mono: kind === "terminal",
     second: asks ? statusLine(terminal) : undefined,
     meta: end !== "" ? h.span.class("row-time").children(end) : undefined,
-    actions: [More(h, title, target)],
+    actions: rowActions(h, {
+      title,
+      target,
+      inset,
+      onScreen: here || themeAgentOf(model)?.address === terminal.address,
+    }),
     gutter:
       kids.length > 0
         ? {
@@ -251,7 +277,13 @@ const NestedRow = (
         ? h.span.class("row-time").children(childTime)
         : undefined
       : h.span.class("row-time").children(starterOf(child) === "agent" ? "agent" : "you"),
-    actions: [More(h, childTitle, childTarget)],
+    actions: rowActions(h, {
+      title: childTitle,
+      target: childTarget,
+      inset,
+      // A split is a tab of the page of the agent it hangs from.
+      onScreen: place.kind === "agent" && place.id === (agentChild ? idOf(child) : host),
+    }),
     gutter: true,
     child: depth > 1 ? "deep" : true,
     inset,
@@ -592,7 +624,12 @@ const BotRow = (
     titleTone: off ? "muted" : ask !== undefined ? "strong" : "ink",
     second: ask === undefined ? undefined : `Asks: ${ask}`,
     meta: off ? h.span.class("row-time").children("stopped") : undefined,
-    actions: [More(h, bot.name, target)],
+    actions: rowActions(h, {
+      title: bot.name,
+      target,
+      inset,
+      onScreen: place.kind === "bot" && here && (place.tab === "chat" || place.tab === "terminal"),
+    }),
     gutter: pin ? { fold: pin.grip } : true,
     here,
     inset,

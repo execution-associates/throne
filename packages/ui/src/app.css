@@ -1463,6 +1463,18 @@ select.caret {
 .chat-progress-list {
   max-height: min(12rem, 20dvh);
 }
+/* A peek (shell/Peek.ts): a reading column with room around it, or a terminal's
+   width, and most of the window's height. */
+.peek {
+  width: min(960px, 100%);
+  height: min(860px, 100%);
+}
+/* Over the page and not the rail, whose button it is kept open with. */
+@media (width >= 860px) {
+  .modal-viewport:has(> .peek) {
+    padding-left: calc(var(--rail) + 1rem);
+  }
+}
 /* A reply box grows with what is written in it, to 40% of the screen, then scrolls. */
 .compose-field {
   field-sizing: content;

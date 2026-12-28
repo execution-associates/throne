@@ -1459,7 +1459,10 @@ export const FocusLanding = Command.make(
               active !== input &&
               page?.contains(active) === true &&
               (active.matches("input, textarea, select") || active.isContentEditable)
-            const closing = document.querySelector(".modal-popup") !== null
+            // A modal the page is not in; a peek's box is in its own.
+            const closing = [...document.querySelectorAll(".modal-popup")].some(
+              (popup) => !popup.contains(page),
+            )
             if (typing && !closing) return resolve(Component.noop)
             // The palette hands focus back to where it was as it closes, so the
             // keys go in once it has gone, and again until they stay.

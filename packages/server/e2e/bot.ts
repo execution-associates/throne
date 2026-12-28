@@ -41,7 +41,7 @@ export async function run(s: System) {
   }
 
   async function launch(action: "Start" | "Restart", previous?: string) {
-    await chooseMenu(page, 'button[aria-label="More for echo"]', action)
+    await chooseMenu(page, '[aria-label="Bots"] a[title="echo"]', action, "right")
     return connected(action, previous)
   }
   function connected(action: string, previous?: string) {
@@ -94,7 +94,7 @@ export async function run(s: System) {
   assert.equal(link, "https://throne.example.test/bot/echo")
   await page.goto(`${s.base}/bots`)
   await page.goto(s.base + new URL(link).pathname)
-  await page.waitForSelector('button[aria-label="More for echo"]')
+  await page.waitForSelector('a[title="echo"][aria-current="page"]')
   await page.goto(`${s.base}/bot/echo/chat`)
   expect((await entries()).mcpServers["throne-chat"]).toEqual(chatEntry)
   await exchange("first message", "Received: first message")

@@ -23,7 +23,7 @@ export async function run(s: System) {
     )
   await page.waitForSelector('[aria-label="Bots"] a[title="cy"]')
   assert.deepEqual(await rows("Bots"), order)
-  await chooseMenu(page, 'button[aria-label="More for cy"]', "Pin")
+  await chooseMenu(page, '[aria-label="Bots"] a[title="cy"]', "Pin", "right")
   await page.waitForSelector('[aria-label="Pinned"] a[title="cy"]')
   assert.deepEqual(await rows("Bots"), ["ada", "bea", "dee"])
   assert.equal(await page.$('[aria-label="Bots"] .row-grip'), null)
@@ -147,7 +147,7 @@ export async function run(s: System) {
   await s.tool("move_agent", { agent: samples.address, parent: survey.address })
   await s.tool("pin_agent", { terminal: survey.address, pinned: true })
   await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
-  await chooseMenu(page, 'button[aria-label="More for Reef survey"]', "Restart")
+  await chooseMenu(page, '[aria-label="Pinned"] a[title="Reef survey"]', "Restart", "right")
   const restarted = await s.until(async () => {
     const all = await s.tool<Array<Listed & { title: string }>>("list_agents", {})
     return all.find((one) => one.title === "Reef survey" && one.address !== survey.address)
@@ -163,9 +163,91 @@ export async function run(s: System) {
     const { text } = await s.tool<{ text: string }>("read_agent", { agent: restarted.address })
     return text.includes("Remembered Chart the reef.")
   }, "its conversation resumed")
+  await peek(s, restarted.address)
   // samples goes back under the bot: still itself, not the bot, to the inbox.
   await s.tool("move_agent", { agent: samples.address, parent: "ada" })
   await replyOwnership(s, restarted.address, [samples.address, tide.address])
+}
+
+/**
+ * A sidebar row's peek: shown after a second on its button and gone as the pointer leaves;
+ * kept by a click, answered in, and its title goes to the agent's page.
+ */
+async function peek(s: System, address: string) {
+  const { page } = s
+  await page.goto(`${s.base}/now`)
+  const at = page.url()
+  const button = 'button[aria-label="Peek at Reef survey"]'
+  let row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
+  const rest = async () => {
+    await row!.hover()
+    await page.hover(button)
+  }
+  const remembered = () =>
+    page.waitForFunction(() =>
+      document.querySelector<HTMLElement>(".peek")?.innerText.includes("Chart the reef"),
+    )
+  const gone = () => page.waitForFunction(() => document.querySelector(".peek") === null)
+  await rest()
+  await Bun.sleep(500)
+  assert.equal(await page.$(".peek"), null, "nothing shows at once")
+  await remembered()
+  assert.equal(await page.$('.peek [aria-label="Tabs"]'), null, "no side area")
+  const [box, eye] = await Promise.all(
+    [".peek", button].map(async (one) => (await page.$(one))!.boundingBox()),
+  )
+  assert.ok(box!.x >= eye!.x + eye!.width, "its button stays in sight")
+  await page.mouse.move(700, 400)
+  await gone()
+
+  await rest()
+  await remembered()
+  await page.click(button)
+  await page.waitForSelector('.peek[aria-modal="true"]')
+  await page.mouse.move(700, 400)
+  await page.waitForFunction(() => document.activeElement?.matches(".peek textarea") === true)
+  await page.keyboard.type("Sound the reef")
+  await page.click(".peek .compose-send:not([disabled])")
+  await page.waitForFunction(() =>
+    document.querySelector<HTMLElement>(".peek")?.innerText.includes("Received Sound the reef"),
+  )
+  assert.equal(page.url(), at)
+  await page.keyboard.press("Escape")
+  await gone()
+
+  // On its Terminal a look keeps the terminal's own size, and keeping it takes it over.
+  const size = async () => {
+    const { terminals } = await s.api<{
+      terminals: Array<{ address: string; cols: number; rows: number }>
+    }>("fleet")
+    const { cols, rows } = terminals.find((one) => one.address === address)!
+    return `${cols}x${rows}`
+  }
+  const screen = () =>
+    page.waitForFunction(() =>
+      document.querySelector<HTMLElement>(".peek .xterm-rows")?.innerText.includes("reef"),
+    )
+  await s.api("ui-state", { agentView: { [address]: "terminal" } }, "PATCH")
+  await page.reload()
+  row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
+  const before = await size()
+  await rest()
+  await screen()
+  assert.equal(await size(), before)
+  await page.click(button)
+  await s.until(async () => (await size()) !== before, "the kept terminal at the peek's size")
+  await page.waitForFunction(() => document.activeElement?.matches(".peek textarea") === true)
+  // Escape is the terminal's there; a press outside closes it.
+  await page.mouse.click(20, 450)
+  await gone()
+
+  // A click needs no wait.
+  await row!.hover()
+  await page.click(button)
+  await page.waitForSelector('.peek[aria-modal="true"]')
+  await page.click(".peek-title")
+  await page.waitForFunction((path) => location.pathname === path, {}, `/agent/${address}`)
+  await gone()
 }
 
 /**

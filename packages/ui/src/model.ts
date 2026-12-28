@@ -5,6 +5,7 @@ import { builtInThemes, FIELD, Texture, ThemeDef, themeAgentTitle } from "./doma
 import { World } from "./domain/world.ts"
 import { AppRoute, JobTab } from "./routes.ts"
 import { MenuAt } from "./shell/Menu.ts"
+import { Peek } from "./domain/peek.ts"
 import { DraftFile } from "./now/answerFiles.ts"
 import { Pane } from "./domain/pane.ts"
 import { DraftMentions, Mention, MentionQuery } from "./domain/mentions.ts"
@@ -340,6 +341,8 @@ export const AppModel = Schema.Struct({
   uiStateRead: Schema.Boolean,
   /** The tooltip that shows, by its id: one at a time. */
   tip: Schema.NullOr(Schema.String),
+  /** The agent, bot or terminal shown over the page from its sidebar row. */
+  peek: Schema.NullOr(Peek),
   /** The Inbox carousel, opened from the sidebar: one waiting thing at a time, at `focusCard`. */
   inbox: Schema.Boolean,
   /**
