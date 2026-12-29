@@ -229,7 +229,7 @@ import {
   SavePinOn,
   UnlockMachine,
 } from "./machines/commands.ts"
-import { hasTerminals, machines, offers } from "./machines/machines.ts"
+import { hasTerminals, machines, offers, says } from "./machines/machines.ts"
 import { cameForward, noteFront, takeFirst, withKnown } from "./machines/known.ts"
 import { besideChanges, outcomes } from "./machines/watch.ts"
 import {
@@ -305,7 +305,7 @@ import { RevealMention } from "./ui/Mentions.ts"
 import { chatOfRecords, shouldQueueChat, withNewer } from "./domain/transcript.ts"
 import { sessionSettingCommand } from "./domain/session.ts"
 import { turnsOf } from "./domain/turns.ts"
-import { transcriptImageSrc } from "./client.ts"
+import { loadBots, transcriptImageSrc } from "./client.ts"
 import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
 import { currentQuestion, cardRefs, waitingKey } from "./now/Cards.ts"
 import { Creator, SaveDraft } from "./now/Creator.ts"
@@ -377,6 +377,7 @@ import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
 import { arrivalOf, freshAsks, Toasts, toastFor, unmaskedToast } from "./shell/toasts.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
+import { request } from "./api.ts"
 import { EdgeBack } from "./ui/EdgeBack.ts"
 import { Modal } from "./ui/Modal.ts"
 import { Field } from "./spindrift/Field.ts"
@@ -389,6 +390,16 @@ import { NameWithAi } from "./ui/Field.ts"
 /** A notice's Open or Undo: an accent text control, 28px. */
 const noticeActionClass =
   "text-button notice-undo inline-flex h-control cursor-pointer items-center px-1 text-13 text-accent underline underline-offset-4 hover:text-strong"
+
+/** Makes a bot of this name and goes to it: a cloud's needs nothing else to begin. */
+export const MakeBot = Command.make("app/MakeBot", { args: { name: Schema.String } }, ({ name }) =>
+  Effect.promise(async () => {
+    const got = await request("POST", "/api/bots", { name })
+    if (!got.ok) return AppMessage.Noticed({ text: `Could not make the bot: ${got.reason}` })
+    const read = await loadBots()
+    return AppMessage.MadeBot({ name, bots: read.ok ? read.value : [] })
+  }),
+)
 
 export const MakeDoc = Command.make("app/MakeDoc", {}, () =>
   Effect.promise(async () => {
@@ -1028,6 +1039,8 @@ const menuItemsOf = (
               ...(offers("POST terminals")
                 ? [{ id: "terminal", label: "New terminal", danger: false }]
                 : []),
+              // On a machine a bot has a folder and a program: an agent makes it.
+              ...(says("POST bots") ? [{ id: "bot", label: "New bot", danger: false }] : []),
             ]),
         { id: "doc", label: "New doc", danger: false, apart: true },
         { id: "job", label: "New job", danger: false },
@@ -2694,6 +2707,8 @@ export const App = Html.component({
           if (on !== undefined)
             return bringTo(closed, on, nowRoute, what === "terminal" ? "new-terminal" : "new-agent")
           if (message.id === "doc") return $.set(closed).run(MakeDoc.make())
+          if (message.id === "bot")
+            return $.set({ ...closed, renaming: { id: "new:bot", draft: "" } })
           if (message.id === "job") {
             const main = mainElsewhere()
             return main === undefined
@@ -2893,6 +2908,17 @@ export const App = Html.component({
               name: renaming.draft,
             }),
           )
+        if (renaming?.id === "new:bot") {
+          const name = renaming.draft
+            .trim()
+            .toLowerCase()
+            .replaceAll(/[^a-z0-9]+/g, "-")
+            .replaceAll(/^-|-$/g, "")
+            .slice(0, 31)
+          return name === ""
+            ? model
+            : $.set({ ...model, renaming: null }).run(MakeBot.make({ name }))
+        }
         if (renaming?.id.startsWith("parked:")) {
           const title = renaming.draft.trim()
           if (title === "") return $.set({ ...model, renaming: null })
@@ -3178,6 +3204,10 @@ export const App = Html.component({
       // The mark never landed, so whatever it hid is back.
       case "FailedMarkSeen":
         return $.set({ ...model, marking: without(model.marking, message.terminal, message.turn) })
+      case "MadeBot":
+        return $.set(withWorld({ bots: message.bots, botsLoaded: true })).run(
+          go(botRoute(message.name)),
+        )
       case "LoadedBots":
         return $.set(holdCard(model, withWorld({ bots: message.bots, botsLoaded: true })))
       case "LoadedParked": {
@@ -6007,11 +6037,14 @@ export const App = Html.component({
             })()
           : renameTarget(world, model.renaming.id)
     const ofMachine = model.renaming?.id.startsWith("machine:") === true
-    const renamingTitle = ofMachine
-      ? calledOf(world, model.renaming!.id.slice("machine:".length))
-      : renaming === undefined
-        ? undefined
-        : titleOf(renaming)
+    const newBot = model.renaming?.id === "new:bot"
+    const renamingTitle = newBot
+      ? ""
+      : ofMachine
+        ? calledOf(world, model.renaming!.id.slice("machine:".length))
+        : renaming === undefined
+          ? undefined
+          : titleOf(renaming)
     const deleting =
       model.deletingBot === null
         ? undefined
@@ -6131,8 +6164,9 @@ export const App = Html.component({
         }
         case "bot": {
           const bot = world.bots.find((one) => one.name === place.name)
-          if (!bot)
-            return world.botsLoaded
+          // What there is of a bot here comes with the fleet (machines.ts, `offers`).
+          if (!bot || !world.fleetLoaded)
+            return world.botsLoaded && !bot
               ? gone("This bot")
               : h.div
                   .class("view ground flex min-h-full flex-col p-6")
@@ -6497,7 +6531,7 @@ export const App = Html.component({
               .children(
                 dialog
                   .title(h.h2.class("text-18 font-medium text-strong wrap-anywhere"))
-                  .children(`Rename ${renamingTitle ?? ""}`),
+                  .children(newBot ? "New bot" : `Rename ${renamingTitle ?? ""}`),
                 h.div.class("relative").children(
                   dialog
                     .initialFocus(
@@ -6507,33 +6541,34 @@ export const App = Html.component({
                       ),
                     )
                     .attr("type", "text")
-                    .attr("aria-label", ofMachine ? "Name" : "Title")
-                    .attr("maxlength", ofMachine ? "60" : "80")
+                    .attr("aria-label", ofMachine || newBot ? "Name" : "Title")
+                    .attr("maxlength", newBot ? "31" : ofMachine ? "60" : "80")
                     .attr("value", model.renaming?.draft ?? "")
                     // A shell's starts empty: its name now, faint, as the hint.
-                    .attr("placeholder", renamingTitle ?? "")
+                    .attr("placeholder", newBot ? "harbor" : (renamingTitle ?? ""))
                     .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
                   !ofMachine &&
+                    !newBot &&
                     NameWithAi(h, renamingTitle ?? "it").on("click", AppMessage.NamedWithAi()),
                 ),
                 h.p
                   .class("text-12 text-muted")
                   .children(
-                    ofMachine
-                      ? "Leave it empty for the name it gives itself."
-                      : "Leave it empty to show the title its program sets.",
+                    newBot
+                      ? "A bot is an agent that stays: one long conversation, a memory, jobs of its own. Tell it what it is for once it is there."
+                      : ofMachine
+                        ? "Leave it empty for the name it gives itself."
+                        : "Leave it empty to show the title its program sets.",
                   ),
-                h.div
-                  .class("flex flex-wrap gap-2")
-                  .children(
-                    h.button
-                      .class("button button-primary", buttonClass("primary"))
-                      .attr("type", "submit")
-                      .children("Rename"),
-                    dialog
-                      .close(h.button.class("button", buttonClass("secondary")))
-                      .children("Cancel"),
-                  ),
+                h.div.class("flex flex-wrap gap-2").children(
+                  h.button
+                    .class("button button-primary", buttonClass("primary"))
+                    .attr("type", "submit")
+                    .children(newBot ? "Create bot" : "Rename"),
+                  dialog
+                    .close(h.button.class("button", buttonClass("secondary")))
+                    .children("Cancel"),
+                ),
               ),
         }),
         Modal(h, {

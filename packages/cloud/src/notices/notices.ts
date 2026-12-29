@@ -158,6 +158,11 @@ export function cloudNotices(deps: NoticesDeps) {
         }
         await db.tx(async () => {
           await keep(quietKey, quiet)
+          // What a bot says is told by the chat, which has the hours of each person in it.
+          await deps.chat.store.updateSettings(await deps.chat.adminPersonId(), {
+            time_zone: quiet?.zone ?? null,
+            quiet_hours: quiet ? { start: quiet.from, end: quiet.to } : null,
+          })
           const now = Date.now()
           await keep(
             offersKey,

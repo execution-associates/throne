@@ -17,6 +17,7 @@ import {
 import type { Db } from "@throne/chat-server/pg"
 import { Schema } from "effect"
 import { ActionError, type ThroneAction } from "../../../server/src/actions.ts"
+import { type Pictures, serveAvatar } from "../../../server/src/avatar.ts"
 import { AdminUnknown, Chat } from "../../../server/src/chat.ts"
 import { route } from "../../../server/src/http.ts"
 import { botJobActions } from "../../../server/src/jobs/bot-api.ts"
@@ -433,6 +434,28 @@ ${instructions || "Be polite, say that you are a bot and that you were not told 
     ]
   }
 
+  /** A bot's picture, in its folder as on a machine. */
+  const picturesOf = (bot: string): Pictures => {
+    const all = async () =>
+      (await files.under(`${folderOf(bot)}/.throne`)).filter(({ path }) =>
+        /\/avatar\.\w+$/.test(path),
+      )
+    const remove = async () => {
+      for (const { path } of await all()) await files.remove(path)
+    }
+    return {
+      read: async () => {
+        const [row] = await all()
+        return row && files.read(row)
+      },
+      write: async (bytes, ext) => {
+        await remove()
+        await files.write(`${folderOf(bot)}/.throne/avatar.${ext}`, bytes, true)
+      },
+      remove,
+    }
+  }
+
   // ---- its jobs, and what is done with it -------------------------------------------------------
 
   const jobs = () => {
@@ -581,6 +604,12 @@ ${instructions || "Be polite, say that you are a bot and that you were not told 
           ? serve(request, url.pathname.slice("/api/chat/".length))
           : changing(() => serve(request, url.pathname.slice("/api/chat/".length))),
       ),
+      route("/api/bots/:name/avatar", async ({ request }, { name }) => {
+        const bot = await bots().get(name ?? "")
+        if (!bot) return Response.json({ error: "no such bot" }, { status: 404 })
+        const picture = () => serveAvatar(request, picturesOf(bot.name))
+        return request.method === "GET" ? picture() : changing(picture)
+      }),
       ...channels.routes,
     ],
     /** Those routes, as the page is told what there is (machine.ts, `offers`). */

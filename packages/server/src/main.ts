@@ -176,7 +176,7 @@ import {
 } from "./provision.ts"
 import { describeUnpinned, unpinPushEnv } from "./channel-push.ts"
 import { ChannelWatch, type SeenRow } from "./channel-watch.ts"
-import { serveAvatar } from "./avatar.ts"
+import { inFolder, serveAvatar } from "./avatar.ts"
 import { PasteUploads, servePasteFile } from "./paste.ts"
 import { serveTranscriptImage } from "./transcript-image.ts"
 import { localFolder, remoteFolder } from "./folder.ts"
@@ -2730,7 +2730,7 @@ function routesFor(role: Role) {
     route("/api/bots/:name/avatar", async ({ request }, { name }) => {
       const bot = (await bots.list()).find((one) => one.name === name)
       return bot
-        ? serveAvatar(request, folderOf(bot))
+        ? serveAvatar(request, inFolder(folderOf(bot)))
         : new Response("no such bot", { status: 404 })
     }),
     route("/api/draft", api),

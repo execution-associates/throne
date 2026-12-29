@@ -32,7 +32,7 @@ export interface PartsDeps {
   readonly site: string
   /** The origin that pages' frames are loaded from. */
   readonly pages: string
-  readonly host: Pick<Host, "code" | "schema" | "mayAgent" | "mayTurn" | "atLimit">
+  readonly host: Pick<Host, "code" | "schema" | "mayAgent" | "mayTurn" | "mayDecide" | "atLimit">
   readonly most: Most
   readonly net: AgentHost
   /** Every action the machine serves, which are its agents' tools. */
@@ -97,9 +97,8 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     jobs,
     events: () => apps.events,
     bots: () => bots,
-    decide: async () => {
-      throw new Error("decision models are not in the cloud yet")
-    },
+    decide: (state, questions) => agents.judge(state, questions),
+    badDecision: (decision) => agents.badDecision(decision),
     came,
   })
   const apps = cloudApps({
@@ -153,6 +152,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     full: deps.full,
     most: deps.most,
     mayAgent: () => deps.host.mayAgent(),
+    mayDecide: () => deps.host.mayDecide(),
     crowded: () => hold(deps.host.atLimit("agents_at_once").catch(() => undefined)),
     apps: (address) =>
       appTools(apps.gateway, {
@@ -197,6 +197,8 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     secrets,
     apps,
     beside: {
+      judge: (state, questions) => agents.judge(state, questions),
+      badDecision: (decision) => agents.badDecision(decision),
       pushes: pushes.store,
       tell: {
         raise: async (ask) => {

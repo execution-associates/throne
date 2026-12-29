@@ -3,6 +3,8 @@ import { Html } from "effect/ui/html"
 import { Bot, BotSpec, Terminal } from "@throne/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { inClaude } from "../embed/marker.ts"
+import { loadHarnesses } from "../client.ts"
+import { hasTerminals, offers } from "../machines/machines.ts"
 import { BotInfo } from "../domain/chat.ts"
 import { forkable } from "../domain/fleet.ts"
 import { chatEvents } from "../chat/stream.ts"
@@ -31,6 +33,7 @@ export type BotState = typeof BotState.Type
 export const BotPageMessage = UiSchema.TaggedEnum({
   SucceededLoadChatBots: { bots: Schema.Array(BotInfo) },
   FailedLoadChatBots: { absent: Schema.Boolean },
+  LoadedModels: { models: Schema.Array(Schema.String) },
   ChangedPresence: { connected: Schema.Boolean, lastSeen: Schema.NullOr(Schema.String) },
   ClickedConnect: {},
   SucceededConnectBot: { chat: Schema.Boolean },
@@ -81,6 +84,14 @@ export const LoadChatBots = Command.make("bot/LoadChatBots", {}, () =>
     return read.ok
       ? BotPageMessage.SucceededLoadChatBots({ bots: read.value })
       : BotPageMessage.FailedLoadChatBots({ absent: read.absent })
+  }),
+)
+
+export const LoadModels = Command.make("bot/LoadModels", {}, () =>
+  Effect.promise(async () => {
+    const read = await loadHarnesses("")
+    const own = read.ok ? read.value.find((one) => one.id === "claude-sdk") : undefined
+    return BotPageMessage.LoadedModels({ models: own?.models ?? [] })
   }),
 )
 
@@ -171,6 +182,8 @@ const BotPageModel = Schema.Struct({
   running: Schema.NullOr(Schema.Literals(["stop", "restart"])),
   /** The settings on their way to the server, shown meanwhile. */
   saving: Schema.NullOr(BotSpec),
+  /** The models of throne's own agents: what a bot may run where it is one. */
+  models: Schema.Array(Schema.String),
   error: Schema.NullOr(Schema.String),
 })
 type BotPageModel = typeof BotPageModel.Type
@@ -209,14 +222,19 @@ export const BotPage = Html.component({
       starting: false,
       running: null,
       saving: null,
+      models: [],
       error: null,
-    }).run(LoadChatBots.make()),
+    })
+      .run(LoadChatBots.make())
+      // Of a program a model is typed; one of throne's own agents has a list to pick from.
+      .run(...(offers("GET bots/:name/env") ? [] : [LoadModels.make()])),
   update: {
     SucceededLoadChatBots: ($, { bots }) =>
       $.evolve({
         chat: "present",
         inbox: bots.find((one) => one.name === $.props.bot.name) ?? null,
       }),
+    LoadedModels: ($, { models }) => $.evolve({ models }),
     // No chat, or one that is not answering: either way there is no chat to show now.
     FailedLoadChatBots: ($, { absent }) =>
       $.evolve({ chat: (was) => (absent ? "absent" : was === "unknown" ? "present" : was) }),
@@ -347,7 +365,8 @@ export const BotPage = Html.component({
   view: (h, model) => {
     const { state, where, narrow, now, folded } = h.props
     // A phone shows a bot as its chat only: a terminal does not work well there.
-    const tab = (narrow || inClaude()) && h.props.tab === "terminal" ? "chat" : h.props.tab
+    const tab =
+      (narrow || inClaude() || !hasTerminals()) && h.props.tab === "terminal" ? "chat" : h.props.tab
     const reach = h.props.reach ?? null
     const bot: Bot = model.saving === null ? h.props.bot : { ...h.props.bot, ...model.saving }
     const name = bot.name
@@ -414,6 +433,7 @@ export const BotPage = Html.component({
           where,
           reach: reach ?? null,
           profiles: h.props.profiles,
+          models: model.models,
           now,
           chat: model.chat,
           connected: hasInbox,
@@ -473,6 +493,7 @@ export const BotPage = Html.component({
           // the actions fold into the ⋯ at its end, least used first, when they do not fit.
           !narrow &&
             !inClaude() &&
+            hasTerminals() &&
             Segmented(h, {
               label: name,
               hook: "mode-toggle",

@@ -16,7 +16,8 @@ const looked = new Set(
   bot_alert_state bot_claude_updates bot_people bots browsers cf_accounts chat_asks chat_attachments
   chat_bot_events chat_bot_tokens chat_bots chat_channel_seen chat_devices chat_event_tokens
   chat_events chat_grants chat_jobs chat_locks chat_messages chat_notifications chat_people
-  chat_push_subscriptions chat_schema_migrations chat_settings chat_threads cloud_agents cloud_calls
+  chat_push_subscriptions chat_schema_migrations chat_settings chat_threads cloud_agents cloud_bots
+  cloud_callers cloud_calls cloud_channels cloud_talk_asks cloud_talks
   cloud_file_parts cloud_files cloud_given cloud_inputs cloud_jobs cloud_lines cloud_runs cloud_sessions
   doc_clients doc_snapshots doc_updates docs gateway_custom gateway_grants gateway_servers
   gateway_settings job_alert_fired job_alert_rules job_bot_moves job_events job_flows job_holds

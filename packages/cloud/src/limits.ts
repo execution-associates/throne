@@ -25,6 +25,8 @@ export interface Most {
   readonly bot_turns: number
   /** Of those, what others write to them. */
   readonly other_turns: number
+  /** Questions in words that rules ask a model in a day, of what is pushed or goes through a pipeline. */
+  readonly decisions: number
   /** Jobs that agents made, or gave what starts them, and that start by themselves. */
   readonly agent_jobs: number
   /** All that the machine's database holds. */
@@ -41,6 +43,7 @@ export const careful: Most = {
   agents: 200,
   bot_turns: 500,
   other_turns: 200,
+  decisions: 1000,
   agent_jobs: 20,
   storage_mb: 1024,
 }
@@ -139,7 +142,7 @@ export const seen = {
 export type Seen = keyof typeof seen
 
 const tables = [
-  "CREATE TABLE IF NOT EXISTS limits_days (day INTEGER PRIMARY KEY, runs INTEGER NOT NULL DEFAULT 0, cpu_ms INTEGER NOT NULL DEFAULT 0, agents INTEGER NOT NULL DEFAULT 0, bot_turns INTEGER NOT NULL DEFAULT 0, other_turns INTEGER NOT NULL DEFAULT 0)",
+  "CREATE TABLE IF NOT EXISTS limits_days (day INTEGER PRIMARY KEY, runs INTEGER NOT NULL DEFAULT 0, cpu_ms INTEGER NOT NULL DEFAULT 0, agents INTEGER NOT NULL DEFAULT 0)",
   // Each run begun, so that one that is asked for again is not counted twice.
   "CREATE TABLE IF NOT EXISTS limits_runs (run TEXT PRIMARY KEY, day INTEGER NOT NULL)",
   // What computes, or did and was not measured yet. `counted` is what the day holds of it.
@@ -151,6 +154,8 @@ const tables = [
   "CREATE INDEX IF NOT EXISTS limits_uses_over ON limits_uses (over, measured)",
   "CREATE TABLE IF NOT EXISTS limits_told (name TEXT PRIMARY KEY, day INTEGER NOT NULL)",
 ]
+/** What a day counts beside: added to a table that may be from before it was. */
+const counts = ["bot_turns", "other_turns", "decisions"]
 type Use = { id: string; day: number; since: number; most: number; counted: number; over: number }
 
 export class Limits {
@@ -173,7 +178,17 @@ export class Limits {
   }
   /** Makes the tables: again after all of the storage went, as a use may end later. */
   open(): void {
-    for (const one of tables) this.storage.sql.exec(one)
+    const { sql } = this.storage
+    for (const one of tables) sql.exec(one)
+    const has = new Set(
+      sql
+        .exec<{ name: string }>("SELECT name FROM pragma_table_info('limits_days')")
+        .toArray()
+        .map(({ name }) => name),
+    )
+    for (const one of counts)
+      if (!has.has(one))
+        sql.exec(`ALTER TABLE limits_days ADD COLUMN ${one} INTEGER NOT NULL DEFAULT 0`)
   }
 
   private get most(): Most {
@@ -306,6 +321,24 @@ export class Limits {
       Number(other),
       day,
     )
+    return null
+  }
+  /** Why no rule asks a model now; null when it may, and then it is counted. */
+  decision(): Refusal | null {
+    const { most } = this
+    const { day } = this.today()
+    const { sql } = this.storage
+    const [row] = sql
+      .exec<{ decisions: number }>("SELECT decisions FROM limits_days WHERE day=?", day)
+      .toArray()
+    if (row!.decisions >= most.decisions)
+      return this.refused({
+        limit: "decisions",
+        most: most.decisions,
+        why: `Rules have asked a model ${some(most.decisions, "time")} here today, which is as many as they may. Until 00:00 UTC what they would ask about is delivered without being judged.`,
+        until: (day + 1) * dayMs,
+      })
+    sql.exec("UPDATE limits_days SET decisions=decisions+1 WHERE day=?", day)
     return null
   }
   /** Why no run could begin now, or null. Nothing is counted. */

@@ -26,7 +26,9 @@ import { writing } from "../db/room.ts"
 import { speaker } from "../agents/who.ts"
 import { agentJobs, type Most, type Refusal } from "../limits.ts"
 import { type Here, openPath } from "../address.ts"
-import { refused, runOn } from "./build.ts"
+import { refused, runOn, judgedBy } from "./build.ts"
+import type { Decided, Questions } from "../../../server/src/decisions/model.ts"
+import type { Decision } from "../../../server/src/decisions/rules.ts"
 import { Flows } from "./flows.ts"
 import type { Host } from "./host.ts"
 import { answerWith } from "./process.ts"
@@ -70,6 +72,9 @@ export interface JobsDeps {
 export interface Beside extends Pick<ReturnType<typeof jobHooks>, "pushTo" | "bindHooks"> {
   /** Where the lines of pipelines are kept (server/src/push/store.ts). */
   readonly pushes: PushStore
+  /** What a rule, or a script, asks a model in words, and why it can't (agents/decisions.ts). */
+  readonly judge: (state: unknown, questions: Questions) => Promise<Decided>
+  readonly badDecision: (decision: Decision) => string | undefined
   /** Throne's own alerts, in the person's Inbox. */
   readonly tell: Telling
   readonly hookNames: (ids: ReadonlyArray<string>) => Promise<ReadonlyMap<string, string>>
@@ -124,6 +129,7 @@ export class Jobs {
     }))
     const { beside } = deps
     this.alerts = new JobAlerts(store, beside.alerts, say)
+    judgedBy(beside.badDecision)
     const runner = (this.runner = new JobRunner({
       store,
       secrets: deps.secrets,
@@ -140,7 +146,11 @@ export class Jobs {
         return deps.createAgent(asked, run)
       },
       agentIdle: deps.agentIdle,
-      decide: nobody("decision models"),
+      decide: ({ state, questions, model }) => {
+        if (model !== undefined && model !== null)
+          throw new Error("in the cloud Throne's own model judges: name none")
+        return beside.judge(state, questions)
+      },
       push: beside.pushTo,
       ended: async (run) => {
         await this.happened("run_ended", {

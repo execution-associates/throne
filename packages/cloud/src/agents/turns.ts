@@ -5,7 +5,7 @@
 //   for its model, and while somebody watches it both objects would be awake for the same turn; each
 //   tool call, and each look of the page's, would be one more request to the second one.
 // - memory: the 128 MB are shared, so what an agent may take of them has a limit here (a result, a
-//   page, a conversation, `mostAtOnce` answers under way). No program runs in this isolate: what a job
+//   page, a conversation, a few answers under way: line.ts). No program runs in this isolate: what a job
 //   or run_code runs has an isolate, and 128 MB, to itself.
 // - isolation: all of an account's agents have the same tools over the same docs. A wall between them
 //   would keep nothing apart, and the wall that counts is between accounts, whose machines share no
@@ -22,7 +22,8 @@ import { type Mask, maskText } from "../../../server/src/mask.ts"
 import { bytesOf, fit, keptBytes } from "./bytes.ts"
 import { writing } from "../db/room.ts"
 import type { AgentHost } from "./host.ts"
-import type { ModelView } from "./model.ts"
+import { busyWords, isBusy, Line, type Turned } from "./line.ts"
+import { busyStatus, type ModelView, turnedAway } from "./model.ts"
 import { askOnce } from "./once.ts"
 import { SseReader } from "./sse.ts"
 import { question, tooLong } from "./question.ts"
@@ -37,10 +38,6 @@ import {
 } from "./tools.ts"
 import { speakAs, speaker } from "./who.ts"
 
-/** Answers under way at one time, of all agents together. */
-const mostAtOnce = 6
-/** Characters on their way to models at one time: past it the next one waits, as the 128 MB are shared. */
-const mostUnderWay = 6_000_000
 /** Answers since the person last said or answered something: past it, something goes round in circles. */
 const mostSteps = 150
 /** Turns since then that others began: asks that ran out, agents, jobs. */
@@ -228,12 +225,11 @@ const unknown =
 
 export class Turns {
   private readonly live = new Map<string, Live>()
-  private asking = 0
-  private underWay = 0
-  private queue: Array<() => void> = []
   /** The conversations at work now, and those that wait until one of them stops. */
   private readonly atWork = new Set<string>()
   private readonly waiting = new Set<string>()
+  /** Every question to a model of this machine's goes through it. */
+  readonly line = new Line()
 
   constructor(private readonly deps: TurnsDeps) {}
 
@@ -737,13 +733,16 @@ export class Turns {
     await db.run("UPDATE cloud_sessions SET tries=tries+1, steps=steps+1 WHERE id=?", session)
     let shorter = false
     let summed = false
+    const rank = row.alone === 0 ? "person" : "alone"
+    const turned: Turned = { times: 0, since: Date.now() }
     for (let tries = 0; ; tries++) {
       const id = crypto.randomUUID()
       let said: Said
       let sent = 0
-      const place = await this.place(
-        signal,
+      const place = await this.line.place(
+        rank,
         Math.min(await this.size(session), model.context * perToken),
+        signal,
       )
       if (!place) return false
       try {
@@ -807,8 +806,21 @@ export class Turns {
           shorter = true
           continue
         }
+        if (isBusy(said.status)) {
+          if (turned.times === 0)
+            await this.deps.status(session, {
+              state: "working",
+              msg: "The models are busy. It goes on by itself.",
+            })
+          if (await this.line.pause(rank, turned, said.after, signal)) {
+            // Asked again, and no try of its own.
+            tries--
+            continue
+          }
+          return signal.aborted ? false : this.fail(session, epoch, busyWords)
+        }
         const wait = said.after ?? 2 ** tries
-        if (tries < 4 && wait <= 60 && (said.status === 429 || said.status >= 500)) {
+        if (tries < 4 && wait <= 60 && said.status >= 500) {
           await orStopped(signal, new Promise((done) => setTimeout(done, wait * 1000))).catch(
             () => undefined,
           )
@@ -822,6 +834,8 @@ export class Turns {
         )
         return this.fail(session, epoch, why)
       }
+      this.line.answered()
+      if (turned.times > 0) await this.deps.status(session, { state: "working", msg: "" })
       return this.keep(session, live, epoch, said, sent)
     }
   }
@@ -897,39 +911,6 @@ export class Turns {
   }
 
   // ---- the model's answer ---------------------------------------------------------------------
-
-  /** One of the few places there are, for a request of so many characters; none, once it is stopped. */
-  private async place(stop: AbortSignal, size: number) {
-    while (this.asking >= mostAtOnce || (this.underWay > 0 && this.underWay + size > mostUnderWay))
-      try {
-        await orStopped(stop, new Promise<void>((go) => this.queue.push(go)))
-      } catch {
-        return undefined
-      }
-    if (stop.aborted) return undefined
-    this.asking++
-    this.underWay += size
-    let weighs = size
-    const wake = () => {
-      const waiting = this.queue
-      this.queue = []
-      for (const go of waiting) go()
-    }
-    return {
-      /** It is sent: only its answer is still to come. */
-      light: () => {
-        this.underWay -= weighs
-        weighs = 0
-        wake()
-      },
-      leave: () => {
-        this.underWay -= weighs
-        weighs = 0
-        this.asking--
-        wake()
-      },
-    }
-  }
 
   private push(live: Live, event: unknown): void {
     this.show(live)
@@ -1035,7 +1016,9 @@ export class Turns {
             case "error":
               return {
                 error: one.error?.message ?? "the model broke off",
-                status: one.error?.type === "overloaded_error" ? 529 : 500,
+                status: turnedAway(0, `${one.error?.type} ${one.error?.message}`)
+                  ? busyStatus
+                  : 500,
               }
             default:
               continue
@@ -1296,6 +1279,8 @@ ${words.join("\n") || "(nothing)"}`
     let notes: string
     try {
       notes = await askOnce(
+        this.line,
+        "aside",
         this.deps.net,
         { agent: address, model: model.id, effort, ...(key === undefined ? {} : { key }) },
         maskText(

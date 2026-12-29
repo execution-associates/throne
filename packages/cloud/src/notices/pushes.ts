@@ -5,7 +5,7 @@ import { nextFire, parseCron } from "@throne/chat-server"
 import type { Db } from "@throne/chat-server/pg"
 import { ActionError, runAction, type ThroneAction } from "../../../server/src/actions.ts"
 import type { Seal } from "../../../server/src/agent-secrets.ts"
-import { asksModel, decideItem, stateOf } from "../../../server/src/decisions/rules.ts"
+import { type Decision, decideItem, stateOf } from "../../../server/src/decisions/rules.ts"
 import type { Decided, Questions } from "../../../server/src/decisions/model.ts"
 import type { Runtime } from "../../../server/src/gateway/events/model.ts"
 import { Backlog } from "../../../server/src/gateway/events/store.ts"
@@ -41,12 +41,9 @@ export interface PushesDeps {
   readonly jobs: () => Jobs
   readonly events: () => Runtime
   readonly bots: () => CloudBots
-  /** Asks a decision model (decisions.ts). */
-  readonly decide: (input: {
-    state: unknown
-    questions: Questions
-    model: string | null
-  }) => Promise<Decided>
+  /** Asks a model what a rule asks in words (agents/decisions.ts), and why it can't be. */
+  readonly decide: (state: unknown, questions: Questions) => Promise<Decided>
+  readonly badDecision: (decision: Decision) => string | undefined
   /** What may be an agent's to hear came. */
   readonly came: () => void
 }
@@ -90,11 +87,10 @@ export function cloudPushes(deps: PushesDeps) {
       decide: (item, decision, { source, target, excluded }) =>
         decideItem(item, decision, async () => {
           if (excluded) throw new Error("it is kept from every model outside")
-          return deps.decide({
-            state: { ...stateOf(item, decision.context), source, target },
-            questions: decision.questions,
-            model: decision.model,
-          })
+          return deps.decide(
+            { ...stateOf(item, decision.context), source, target },
+            decision.questions,
+          )
         }),
     },
     () => true,
@@ -111,8 +107,7 @@ export function cloudPushes(deps: PushesDeps) {
       const { id, name } = await deps.jobs().store.must(given)
       return { id, name }
     },
-    badModel: async (decision) =>
-      asksModel(decision) ? "decision models are not in the cloud yet: use plain rules" : undefined,
+    badModel: async (decision) => deps.badDecision(decision),
     watch: (source, caller) => watch(deps.events(), caller, source),
     mayTake: (source, caller) => mayTake(deps.events(), caller, source),
     unwatch: (source) => unwatch(deps.events(), source),

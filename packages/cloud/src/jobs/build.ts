@@ -8,6 +8,7 @@ import type { Build } from "../../../server/src/jobs/build.ts"
 import { formerlyWritten } from "../../../server/src/jobs/former-name.ts"
 import { filesOf, type JobSpec } from "../../../server/src/jobs/spec.ts"
 import { badGraph, type Graph } from "../../../server/src/jobs/graph.ts"
+import type { Decision } from "../../../server/src/decisions/rules.ts"
 import { notHere } from "./pipelines.ts"
 import type { Host } from "./host.ts"
 import { type Modules, modulesOf } from "./modules.ts"
@@ -22,6 +23,10 @@ export const hosted = () => {
   if (!host) throw new Error("scripts cannot run here yet")
   return host
 }
+
+/** Why a rule can't ask what it asks, by the machine this is. */
+let badDecision: (decision: Decision) => string | undefined = () => undefined
+export const judgedBy = (by: typeof badDecision) => void (badDecision = by)
 
 export interface Ready {
   /** The same for the same code of the same job, whatever its revision. */
@@ -86,7 +91,7 @@ export async function buildRevision(dir: string, spec: JobSpec): Promise<Build> 
       return { ...made, contract: said as NonNullable<Build["contract"]> }
     }
     const graph = said as Graph
-    const bad = badGraph(graph) ?? notHere(graph)
+    const bad = badGraph(graph) ?? notHere(graph, badDecision)
     if (bad !== undefined) return no(`its wiring: ${bad}`)
     keep(dir, one)
     return { ...made, graph }

@@ -14,6 +14,15 @@ import {
   type ThroneAction,
 } from "../../../server/src/actions.ts"
 import { type AgentAskDeps, agentAskTools } from "../../../server/src/agent-asks-http.ts"
+import {
+  badQuestions,
+  type Decided,
+  DecisionError,
+  type Questions,
+} from "../../../server/src/decisions/model.ts"
+import { asksModel, type Decision } from "../../../server/src/decisions/rules.ts"
+import { judge } from "./decisions.ts"
+import { askOnce } from "./once.ts"
 import { AgentAsks, type AgentAskView } from "../../../server/src/agent-asks.ts"
 import type { Seal } from "../../../server/src/agent-secrets.ts"
 import { toolsFor } from "../../../server/src/api-server-settings.ts"
@@ -24,7 +33,7 @@ import { Bots } from "../../../server/src/bots.ts"
 import type { Target } from "../../../server/src/gateway/events/model.ts"
 import type { Harness } from "../../../server/src/harness.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
-import type { Mask } from "../../../server/src/mask.ts"
+import { type Mask, maskText } from "../../../server/src/mask.ts"
 import type { Tool } from "../../../server/src/mcp.ts"
 import { ownerIdentity, pageOwnerAt } from "../../../server/src/page-owner.ts"
 import type { PageOwner } from "../../../server/src/pages.ts"
@@ -78,6 +87,7 @@ export interface AgentsDeps {
   /** What agents may (limits.ts). */
   readonly most: Most
   /** Counts one that an agent or a job starts, or answers why it may not. */
+  readonly mayDecide: () => Promise<Refusal | null>
   readonly mayAgent: () => Promise<Refusal | null>
   readonly crowded: () => void
   /** An ask was answered, or is over. */
@@ -760,6 +770,42 @@ export class Agents {
       ...(session ? { session } : {}),
       ...(terminal ? { page: pageOf(terminal) } : {}),
     }
+  }
+
+  /** Why a rule can't ask these questions here; undefined when it can. */
+  badDecision(decision: Decision): string | undefined {
+    if (!asksModel(decision)) return undefined
+    if (this.here.decides === undefined)
+      return "questions in words are not answered in the cloud yet: use rules on the item's fields, or a job that asks an agent"
+    if (decision.model !== null)
+      return `there is no decision model ${decision.model}: in the cloud Throne's own model judges, so name none`
+    return badQuestions(decision.questions, "systemone")
+  }
+  /** What a rule asks of an item in words. */
+  async judge(state: unknown, questions: Questions): Promise<Decided> {
+    const { decides } = this.here
+    if (decides === undefined) throw new DecisionError("questions in words are not answered here")
+    const no = await this.deps.mayDecide()
+    if (no) throw new DecisionError(no.why)
+    const [masks, key] = await Promise.all([this.masks(), this.key()])
+    return judge(
+      decides,
+      (body) =>
+        askOnce(
+          this.turns.line,
+          "aside",
+          this.deps.net,
+          {
+            agent: "decisions",
+            model: decides,
+            effort: "low",
+            ...(key === undefined ? {} : { key }),
+          },
+          maskText(JSON.stringify(body), masks),
+        ),
+      state,
+      questions,
+    )
   }
 
   /** Every value that no model may see. It throws when one can't be read. */

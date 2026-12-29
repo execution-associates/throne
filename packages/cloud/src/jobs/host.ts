@@ -129,6 +129,10 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   async mayTurn(other: boolean): Promise<Refusal | null> {
     return this.guard.mayTurn(other)
   }
+  /** Why no rule asks a model now; null when it may, and then it is counted. */
+  async mayDecide(): Promise<Refusal | null> {
+    return this.guard.mayDecide()
+  }
   /** Why agents and jobs may start no agent now; null when they may, and then it is counted. */
   async mayAgent(): Promise<Refusal | null> {
     return this.guard.mayAgent()

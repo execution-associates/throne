@@ -24,12 +24,15 @@ import { BotConnections } from "./Connections.ts"
 import { GrantEditor } from "../gateway/Grants.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { BotAlerts } from "./Alerts.ts"
+import { BotChannels } from "./Channels.ts"
+import { offers, says } from "../machines/machines.ts"
 import { Webhooks } from "../webhooks/Webhooks.ts"
 import { BotEnv, BotPeople, BotSkills } from "./Sections.ts"
 
 export const SettingsTab = Schema.Literals([
   "general",
   "connections",
+  "channels",
   "jobs",
   "push",
   "people",
@@ -43,6 +46,7 @@ export type SettingsTab = typeof SettingsTab.Type
 const tabNames: Readonly<Record<SettingsTab, string>> = {
   general: "General",
   connections: "Connections",
+  channels: "Channels",
   jobs: "Jobs",
   push: "Webhooks",
   people: "People",
@@ -51,7 +55,23 @@ const tabNames: Readonly<Record<SettingsTab, string>> = {
   alerts: "Alerts",
   launch: "Launch",
 }
-const tabs = SettingsTab.literals
+/** What of a machine's API a tab is of, where a throne may lack it (`offers`). */
+const needs: Partial<Record<SettingsTab, string>> = {
+  connections: "GET bots/:name/connections",
+  people: "GET bots/:name/people",
+  skills: "GET bots/:name/skills",
+  environment: "GET bots/:name/env",
+  alerts: "PUT bots/:name/alerts",
+  launch: "GET bots/:name/env",
+}
+const tabs = () =>
+  SettingsTab.literals.filter((one) =>
+    one === "channels"
+      ? says("GET bots/:name/channels")
+      : needs[one] === undefined || offers(needs[one]),
+  )
+/** Whether a bot is a program on a machine, with a folder, arguments and a permission mode to set. */
+const isProgram = () => offers("GET bots/:name/env")
 
 /** The tabs whose fields are the bot's own, saved from the foot. */
 const draftTabs: ReadonlyArray<SettingsTab> = ["general", "connections", "launch"]
@@ -276,6 +296,8 @@ const BotSettingsProps = Schema.Struct({
   where: Schema.String,
   reach: Schema.NullOr(Schema.String),
   profiles: Schema.Array(Schema.String),
+  /** The models of throne's own agents, where a bot is one. */
+  models: Schema.optionalKey(Schema.Array(Schema.String)),
   now: Schema.Number,
   /** Its link to throne's chat: whether throne has a chat, and the bot an inbox in it. */
   chat: Schema.Literals(["unknown", "absent", "present"]),
@@ -414,7 +436,7 @@ export const BotSettings = Html.component({
         .on("input", ({ value }) => M.Edited({ field: key, value }))
     const select = (
       id: string,
-      key: "profile" | "effort" | "permissionMode" | "harness",
+      key: "profile" | "effort" | "permissionMode" | "harness" | "model",
       first: string | null,
       options: ReadonlyArray<string>,
       label: (one: string) => string = (one) => one,
@@ -477,6 +499,31 @@ export const BotSettings = Html.component({
     )
 
     const omp = draft.harness === "omp"
+    const kept = Switch(h, {
+      on: draft.autostart,
+      label: "Keep running",
+      hint: isProgram()
+        ? `Bring it back on ${bot.machine === null ? "this machine" : where} when its session ends or the machine restarts, resuming the same conversation.`
+        : "It takes up whatever comes in: what is written to it, its jobs and what is pushed to it. While nothing does, it costs nothing.",
+      message: M.ToggledAutostart(),
+    })
+    // An agent of throne's own has a model, and nothing of a program's.
+    const agent = () =>
+      h.div
+        .class("flex flex-col gap-4")
+        .children(
+          picture,
+          field(
+            "model",
+            "Model",
+            select("model", "model", "Throne's default", h.props.models ?? []),
+            Hint(
+              h,
+              `What ${name} is told is in ${bot.folder}/CLAUDE.md: ask it, or any agent, to change that.`,
+            ),
+          ),
+          h.div.class("border-t border-line pt-4").children(kept),
+        )
     const general = () =>
       h.div.class("flex flex-col gap-4").children(
         picture,
@@ -543,14 +590,7 @@ export const BotSettings = Html.component({
           Hint(h, `One a line, given to ${omp ? "omp" : "claude"} as they are.`),
         ),
         // As today's throne's General ends: whether it is kept running, after a rule.
-        h.div.class("border-t border-line pt-4").children(
-          Switch(h, {
-            on: draft.autostart,
-            label: "Keep running",
-            hint: `Bring it back on ${bot.machine === null ? "this machine" : where} when its session ends or the machine restarts, resuming the same conversation.`,
-            message: M.ToggledAutostart(),
-          }),
-        ),
+        h.div.class("border-t border-line pt-4").children(kept),
       )
 
     const connections = () =>
@@ -652,9 +692,11 @@ export const BotSettings = Html.component({
     const body = (() => {
       switch (model.tab) {
         case "general":
-          return general()
+          return isProgram() ? general() : agent()
         case "connections":
           return connections()
+        case "channels":
+          return BotChannels(h, { key: name, props: { bot: name } })
         case "jobs":
           return JobsFace(h, {
             key: name,
@@ -733,7 +775,7 @@ export const BotSettings = Html.component({
         .attr("role", "tablist")
         .attr("aria-label", `${name} settings`)
         .children(
-          tabs.map((tab) =>
+          tabs().map((tab) =>
             h.button
               .key(tab)
               .class(

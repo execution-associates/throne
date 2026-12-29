@@ -1,16 +1,24 @@
 // Pipelines on a cloud machine: throne's own (server/src/jobs/pipeline.ts), over the same tables. On a
 // machine they are looked at each second. Here nothing is looked at that is not due: `next` says when,
 // and what moves an item on by itself (a run that ended, a webhook, a release) looks at once.
-import type { Graph } from "../../../server/src/jobs/graph.ts"
+import type { Decision } from "../../../server/src/decisions/rules.ts"
+import { decisionOf, type Graph } from "../../../server/src/jobs/graph.ts"
 import { type PipelineDeps, Pipelines } from "../../../server/src/jobs/pipeline.ts"
 
 /** Why a graph can't run here; undefined when it can. */
-export function notHere(graph: Graph): string | undefined {
+export function notHere(
+  graph: Graph,
+  badDecision: (decision: Decision) => string | undefined,
+): string | undefined {
   for (const node of graph.nodes) {
     if (node.kind === "service")
       return `${node.name} is a service, a program that is kept going, and nothing is kept going in the cloud. Give the pipeline a schedule or a webhook in its place.`
     if (node.kind === "duet" || node.kind === "project")
       return `${node.name}: Duet and Claude projects are not reached from the cloud`
+    if (node.kind === "decide") {
+      const bad = badDecision(decisionOf(node))
+      if (bad !== undefined) return `${node.name}: ${bad}`
+    }
   }
   return undefined
 }

@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer-core"
-import { as, base, useMachines } from "./running.ts"
+import { plays } from "./bot.ts"
+import { as, base, hosts, useMachines } from "./running.ts"
 import { script, vars } from "./outside.ts"
 
 const whose = { "x-test-account": "account-ann-1", "x-test-person": "1" }
@@ -307,5 +308,111 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
   for (const over = Date.now() + 5000; Date.now() < over; await Bun.sleep(50))
     if ((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools.length > 0) break
   expect((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools).toEqual(["create_doc"])
+  await page.close()
+}, 90_000)
+
+test("a bot is made from the page, is talked to there, asks there, and has its settings and channels", async () => {
+  hosts.set("api.telegram.org", (request) =>
+    Response.json({
+      ok: true,
+      result: request.url.endsWith("getMe") ? { username: "harbor_bot" } : true,
+    }),
+  )
+  plays(
+    "how is the sea",
+    () => ({
+      use: [
+        [
+          "ask",
+          {
+            question: "Shall I look at the buoy?",
+            options: [{ id: "yes", label: "Yes, look" }],
+          },
+        ],
+      ],
+    }),
+    () => "I asked you something.",
+  )
+  plays("ask_answered", () => "The buoy says: rough.")
+  const page = await browser.newPage()
+  const wrong: unknown[] = []
+  page.on("pageerror", (error) => wrong.push(error))
+  const at = `http://127.0.0.1:${site.port}`
+  const shots = process.env.SHOTS
+  const shot = async (name: string) => {
+    if (!shots) return
+    await Bun.sleep(700)
+    await page.screenshot({ path: `${shots}/bot-${name}.png` })
+    await page.setViewport({ width: 390, height: 844 })
+    await Bun.sleep(700)
+    await page.screenshot({ path: `${shots}/bot-${name}-phone.png` })
+    await page.setViewport({ width: 1300, height: 850 })
+    await Bun.sleep(300)
+  }
+  await page.goto(`${at}/agents`)
+  await page.waitForSelector(".new-menu", { timeout: 20_000 })
+  await page.click(".new-menu")
+  await shows(page, "New bot")
+  await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((one) => one.innerText.trim() === "New bot")!
+      .click(),
+  )
+  await shows(page, "Create bot")
+  await shot("new")
+  await page.type(".rename-input", "Harbor")
+  await press(page, "Create bot")
+  await shows(page, "Nothing said yet.")
+  const composer = '[contenteditable="true"],textarea'
+  // It is drawn again as the session's first news comes.
+  await Bun.sleep(1000)
+  await page.locator(composer).click()
+  await page.keyboard.type("how is the sea")
+  await page.keyboard.press("Enter")
+  await shows(page, "Shall I look at the buoy?")
+  await shot("asks")
+  await press(page, "Yes, look")
+  await shows(page, "The buoy says: rough.")
+  await shot("chat")
+
+  await page.goto(`${at}/bot/harbor/setup`)
+  await shows(page, "Keep running")
+  const tabs = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('.bot-settings [role="tab"]')].map(
+      (one) => one.innerText,
+    ),
+  )
+  expect(tabs).toEqual(["General", "Channels", "Jobs", "Webhooks"])
+  await shot("general")
+  const open = (name: string) =>
+    page.evaluate(
+      (words) =>
+        [...document.querySelectorAll<HTMLElement>('.bot-settings [role="tab"]')]
+          .find((one) => one.innerText === words)!
+          .click(),
+      name,
+    )
+  await open("Channels")
+  await shows(page, "gets no answer until you let them in")
+  await page.click('input[type="password"]')
+  await page.keyboard.type("123456:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw")
+  // The button stays, for another one.
+  await page.evaluate(() =>
+    [...document.querySelectorAll("button")]
+      .find((one) => one.innerText.trim() === "Connect")!
+      .click(),
+  )
+  await shows(page, "Nobody has written yet.")
+  expect((await page.evaluate(() => document.body.innerText)).toLowerCase()).toContain(
+    "telegram: @harbor_bot",
+  )
+  await shot("channels")
+  await open("Jobs")
+  await Bun.sleep(700)
+  await shot("jobs")
+  await open("Webhooks")
+  await Bun.sleep(700)
+  await shot("webhooks")
+  expect(wrong).toEqual([])
   await page.close()
 }, 90_000)

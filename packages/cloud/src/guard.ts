@@ -142,6 +142,10 @@ export class Guard extends DurableObject<Env> {
   mayTurn(other: boolean): Refusal | null {
     return this.limits.turn(other)
   }
+  /** Why no rule asks a model now; null when it may, and then it is counted. */
+  mayDecide(): Refusal | null {
+    return this.limits.decision()
+  }
   /** Why agents and jobs may start no agent now; null when they may, and then it is counted. */
   mayAgent(): Refusal | null {
     return this.limits.agent()

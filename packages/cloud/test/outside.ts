@@ -160,6 +160,9 @@ function answered(
   )
 }
 
+/** A provider that takes so many at a time and turns the others away. */
+export const refuse = { over: Infinity, now: 0, times: 0 }
+
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -173,7 +176,15 @@ const server = Bun.serve({
         body: (await request.json()) as ModelRequest["body"],
         gone: false,
       }
+      if (refuse.now >= refuse.over) {
+        refuse.times++
+        // As one provider says it, with a status that says little.
+        return Response.json({ error: { message: "Concurrency limit reached" } }, { status: 400 })
+      }
       requests.push(asked)
+      refuse.now++
+      if (refuse.over < Infinity) await Bun.sleep(300)
+      refuse.now--
       request.signal.addEventListener("abort", () => void (asked.gone = true))
       const step = stepFor(asked)
       if (typeof step === "object" && "silent" in step) return new Promise<Response>(() => {})

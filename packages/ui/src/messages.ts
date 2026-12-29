@@ -141,6 +141,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   MarkedSeen: { terminal: Schema.String, turn: Schema.Number, seen: SeenMarks },
   FailedMarkSeen: { terminal: Schema.String, turn: Schema.Number },
   LoadedBots: { bots: Schema.Array(Bot) },
+  /** A bot was made here: its page, now that the list has it. */
+  MadeBot: { name: Schema.String, bots: Schema.Array(Bot) },
   LoadedParked: { parked: Schema.Array(Parked) },
   LoadedProjects: { projects: Schema.Array(Project) },
   LoadedModels: { models: ModelSettings },
