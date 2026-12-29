@@ -53,8 +53,8 @@ export const syncMac = async (root: string, app: App): Promise<void> => {
   const remote = remoteDir(app)
   // The app carries its own page for machines behind a site: made here, where the UI's packages are.
   if (app === "desktop") {
-    await mustIsb(["up", "-d"], { quiet: true })
-    await mustIsb(["exec", "dev", "--", "bash", "-lc", "bun run build:linked"])
+    await mustIsb(["up", "-d"], { cwd: root, quiet: true })
+    await mustIsb(["exec", "dev", "--", "bash", "-lc", "bun run build:linked"], { cwd: root })
   }
   await must(["ssh", MAC, `mkdir -p ${quote(remote)}`], { stdin: "ignore" })
   const excludes =
