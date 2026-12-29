@@ -1919,6 +1919,18 @@ select.caret {
   text-align: left;
   vertical-align: top;
 }
+/* A column is never narrower than its longest word: "anywhere", which prose
+   has outside a table, lets a wide neighbour squeeze it to a letter. Code still
+   breaks anywhere, so a long path does not push a phone's table off its screen,
+   but a cell with code keeps room for a short name. A table too wide even so
+   scrolls in its wrapper. */
+.prose .prose-table :is(th, td),
+.prose .prose-table :is(th, td) :not(code) {
+  overflow-wrap: break-word;
+}
+.prose-table :is(th, td):has(code) {
+  min-width: 9em;
+}
 .prose-table th {
   background-color: var(--fill);
   color: var(--white);
