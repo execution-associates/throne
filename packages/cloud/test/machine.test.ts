@@ -1,0 +1,113 @@
+// The cloud machine: throne's docs, asks and /mcp, each account's its own.
+import { expect, test } from "bun:test"
+import { as, base, start, stop, useMachines } from "./running.ts"
+
+useMachines()
+const ann = as("account-ann-1")
+const bo = as("account-bo-22")
+
+test("throne's own tools make, change and find a doc, and the page's address reads the same one", async () => {
+  const { result } = await ann.rpc("tools/list", {})
+  const names = result.tools.map((one: { name: string }) => one.name)
+  expect(names).toContain("create_doc")
+  expect(names).toContain("ask_user")
+  expect(names).toContain("search_log")
+  // The secrets' values are for the machine itself, never a caller from elsewhere.
+  expect(names).not.toContain("set_secret")
+
+  const made = JSON.parse(
+    (await ann.tool("create_doc", { title: "Reef", text: "# Reef\n\nTwo moorings." })).text,
+  )
+  const id = made.doc?.id ?? made.id
+  const { status, body } = await ann.ask("GET", `/api/docs/${id}`)
+  expect(status).toBe(200)
+  expect(JSON.stringify(body)).toContain("Two moorings.")
+})
+
+test("an ask filed over MCP is answered from the page, and read back by whoever asked", async () => {
+  const filed = JSON.parse(
+    (
+      await ann.tool("ask_user", {
+        question: "Paint the buoy?",
+        options: [
+          { id: "red", label: "Red" },
+          { id: "blue", label: "Blue" },
+        ],
+      })
+    ).text,
+  )
+  const answered = await ann.ask("POST", `/api/agent-asks/${filed.ask_id}/answer`, {
+    choice: "blue",
+  })
+  expect(answered.status).toBe(200)
+  expect(JSON.parse((await ann.tool("get_ask", { ask_id: filed.ask_id })).text)).toMatchObject({
+    state: "answered",
+    choice: "blue",
+  })
+})
+
+test("one account's machine knows nothing of another's", async () => {
+  const listed = (await ann.tool("list_docs")).text
+  expect(listed).toContain("Reef")
+  const id = /"id":\s*"([^"]+)"/.exec(listed)![1]!
+  expect((await bo.tool("list_docs")).text).not.toContain("Reef")
+  expect((await bo.ask("GET", `/api/docs/${id}`)).status).toBe(404)
+  expect((await bo.tool("read_doc", { id })).isError).toBe(true)
+})
+
+test("nobody is let in without the site's word, whatever the request says", async () => {
+  expect((await fetch(`${base}/api/docs`)).status).toBe(404)
+  expect((await fetch(`${base}/account-ann-1/api/docs`)).status).toBe(404)
+  const named = { host: "machine.throne.internal", "x-forwarded-host": "machine.throne.internal" }
+  expect((await fetch(`${base}/account-ann-1/api/docs`, { headers: named })).status).toBe(404)
+  expect((await as("no").ask("GET", "/api/docs")).status).toBe(500)
+  expect((await as("../account-ann-1").ask("GET", "/api/docs")).status).toBe(500)
+})
+
+test("what it holds is there after it was stopped and started again", async () => {
+  await stop()
+  await start()
+  expect((await ann.tool("list_docs")).text).toContain("Reef")
+}, 60_000)
+
+test("two accounts at work at the same moment neither wait for nor see each other", async () => {
+  const cy = as("account-cy-333")
+  const work = async (who: ReturnType<typeof as>, word: string) => {
+    await Promise.all(
+      Array.from({ length: 12 }, async (_, n) => {
+        const made = await who.ask("POST", "/api/docs", { title: `${word} ${n}`, text: word })
+        expect(made.status).toBe(201)
+        const read = await who.tool("read_doc", { id: made.body.doc.id })
+        expect(read.text).toContain(word)
+        expect((await who.ask("GET", "/api/docs/doc_nothere")).status).toBe(404)
+      }),
+    )
+    return (await who.tool("list_docs")).text
+  }
+  const [cys, bos] = await Promise.all([work(cy, "Kelp"), work(bo, "Barnacle")])
+  expect(cys.match(/Kelp \d+/g)).toHaveLength(12)
+  expect(cys).not.toContain("Barnacle")
+  expect(bos.match(/Barnacle \d+/g)).toHaveLength(12)
+  expect(bos).not.toContain("Kelp")
+}, 60_000)
+
+test("a doc is edited live, by its own account alone", async () => {
+  const { body } = await ann.ask("POST", "/api/docs", { title: "Live", text: "Low tide." })
+  const first = (whose: string) =>
+    new Promise<string>((resolve) => {
+      const socket = new WebSocket(`${base.replace("http", "ws")}/ws/docs/${body.doc.id}`, {
+        headers: { "x-test-account": whose },
+      } as never)
+      socket.binaryType = "arraybuffer"
+      const done = (what: string) => {
+        socket.close()
+        resolve(what)
+      }
+      socket.addEventListener("message", ({ data }) =>
+        done(typeof data === "string" ? data : "bytes"),
+      )
+      socket.addEventListener("close", ({ code }) => done(`closed ${code}`))
+    })
+  expect(JSON.parse(await first("account-ann-1"))).toMatchObject({ type: "hello", level: "manage" })
+  expect(await first("account-bo-22")).toBe("closed 4404")
+})

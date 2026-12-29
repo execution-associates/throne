@@ -9,7 +9,8 @@ import { Context, Effect, Layer, ManagedRuntime, Schema } from "effect"
 import * as Durable from "effect-dbos"
 import { type ClaudeUpdates, windowMs } from "./claude-updates.ts"
 import type { RunControl } from "./jobs/runner.ts"
-import { jobRun, JobWork, type JobWorkService } from "./jobs/workflow.ts"
+import type { JobWorkService } from "./jobs/next.ts"
+import { jobRun, JobWork } from "./jobs/workflow.ts"
 import { FORMER_NAME } from "@throne/protocol"
 
 /**

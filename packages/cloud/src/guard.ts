@@ -1,0 +1,75 @@
+// The guard of one account's cloud machine. Cloudflare may run many objects of a class in one
+// isolate, where they share what modules keep in memory, and throne's modules are written for one
+// person. So the machine is not an object of this Worker's: the guard loads throne's program into an
+// isolate for this account alone, with a database of its own beside the guard's.
+//
+// It holds the machine's alarm too: an object inside another (a facet) can set none.
+import { DurableObject } from "cloudflare:workers"
+import { createHash, hkdfSync } from "node:crypto"
+import { runtime } from "./settings.ts"
+import program from "./throne.txt"
+
+export interface Env {
+  readonly GUARDS: DurableObjectNamespace<Guard>
+  readonly LOADER: WorkerLoader
+  /** What each machine's own sealing key is made from: 32 bytes or more, in base64. */
+  readonly SEALING_KEY: string
+}
+
+const version = createHash("sha256")
+  .update(JSON.stringify(runtime))
+  .update(program)
+  .digest("hex")
+  .slice(0, 16)
+/** When to look again at a machine that could not say. */
+const againMs = 60_000
+
+export class Guard extends DurableObject<Env> {
+  private machine(): { fetch(request: Request): Promise<Response>; tick(): Promise<void> } {
+    return this.ctx.facets.get("throne", () => {
+      const id = this.ctx.id.toString()
+      const worker = this.env.LOADER.get(`${id}:${version}`, () => ({
+        ...runtime,
+        mainModule: "throne.js",
+        modules: { "throne.js": program },
+        env: {
+          SEALING_KEY: sealingKey(this.env.SEALING_KEY, id),
+          MACHINE: id,
+          HOST: this.ctx.exports.Host({ props: { machine: id } }),
+        },
+        // What it fetches is what somebody typed or a connected app said: public addresses alone.
+        globalOutbound: this.ctx.exports.Net({}),
+      }))
+      return { class: worker.getDurableObjectClass("Machine") }
+    })
+  }
+
+  override fetch(request: Request): Promise<Response> {
+    return this.machine().fetch(request)
+  }
+
+  /** When the machine is to be woken next: its own word alone (jobs/host.ts). */
+  async lookAt(at: number | null): Promise<void> {
+    if (at === null) await this.ctx.storage.deleteAlarm()
+    else await this.ctx.storage.setAlarm(at)
+  }
+
+  override async alarm(): Promise<void> {
+    // Set first: the machine sets its own in the course of it, and this one stands if it cannot.
+    await this.ctx.storage.setAlarm(Date.now() + againMs)
+    try {
+      await this.machine().tick()
+    } catch (error) {
+      console.error("the machine did not look:", String(error))
+    }
+  }
+}
+
+/** Each machine's own, so that the one all are made from stays here. */
+const sealingKey = (from: string, machine: string): string => {
+  const key = Buffer.from(from, "base64")
+  if (key.length < 32) throw new Error("SEALING_KEY is not 32 bytes or more in base64")
+  return Buffer.from(hkdfSync("sha256", key, machine, "throne cloud machine", 32)).toString(
+    "base64",
+  )
+}

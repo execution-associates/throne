@@ -3,7 +3,7 @@
 // read it without running it. Each has a contract, the schemas of what it takes
 // and gives: TypeScript checks the wiring by it as the file is saved, throne
 // checks that every job still keeps it, and values are checked by it as they
-// come and go. Copied into each job's folder, beside the runtime (runtime.ts), which only this file may use.
+// come and go. Copied into each job's folder, beside what it is made on (core.ts), which only this file may use.
 import {
   Cause,
   Context,
@@ -32,11 +32,11 @@ import {
   type PushItem,
   type Question,
   type Stream as Line,
-} from "./runtime.ts"
+} from "./core.ts"
 
 export type { Outcome, PushItem, Question }
 /** For `export const workflow = [...] satisfies Workflow`: the stages the job's page draws. */
-export type { Workflow } from "./runtime.ts"
+export type { Workflow } from "./core.ts"
 
 // ---- the run -----------------------------------------------------------------------
 

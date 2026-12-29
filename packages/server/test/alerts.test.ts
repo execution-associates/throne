@@ -1,3 +1,4 @@
+import { fileSealer } from "../src/sealer-file.ts"
 import { afterAll, afterEach, expect, test } from "bun:test"
 import type { Db } from "@throne/chat-server/pg"
 import { mkdtempSync, readFileSync } from "node:fs"
@@ -273,7 +274,7 @@ async function world(askedAt?: () => number | undefined) {
   const pushed: Array<string> = []
   const alerts = new Alerts({
     db,
-    keyFile: join(dir, "alert-secrets.key"),
+    sealer: fileSealer(join(dir, "alert-secrets.key")),
     fleet: (): Fleet => ({ core: "test", connected: true, terminals }),
     launchedAt: () => undefined,
     launchError: () => undefined,
@@ -553,7 +554,7 @@ test("a bot whose relaunches keep failing is gone, not starting, and pages", asy
   let launching = false
   const alerts = new Alerts({
     db,
-    keyFile: join(mkdtempSync(join(tmpdir(), "alerts-")), "k"),
+    sealer: fileSealer(join(mkdtempSync(join(tmpdir(), "alerts-")), "k")),
     fleet: (): Fleet => ({ core: "test", connected: true, terminals: [] }),
     // The supervisor tries again every few seconds.
     launchedAt: () => clock - 2000,

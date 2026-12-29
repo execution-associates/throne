@@ -941,9 +941,9 @@ export class AgentAsks {
   > {
     return (
       await this.db.all<Row>(
-        `SELECT * FROM agent_asks WHERE source = 'hook' AND session IS NULL AND dedupe_key LIKE ?
+        `SELECT * FROM agent_asks WHERE source = 'hook' AND session IS NULL AND starts_with(dedupe_key,?)
            AND (state = 'open' OR updated_ms >= ?)`,
-        `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`,
+        prefix,
         this.now() - withinMs,
       )
     ).map((row) => {

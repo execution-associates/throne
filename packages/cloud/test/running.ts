@@ -1,0 +1,143 @@
+// The cloud machine as it runs on Cloudflare's own runtime (workerd), spoken to as the site would.
+import { afterAll, beforeAll } from "bun:test"
+import { randomBytes } from "node:crypto"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { build, settings } from "../scripts/build.ts"
+import { jobKit } from "../scripts/job-kit.ts"
+
+// Each test file's own, in the one process that runs them all: the Worker's folder, and what is
+// kept beside it, as wrangler builds again at each change in the first.
+let dir = ""
+let kept = ""
+const key = randomBytes(32).toString("base64")
+let running: Bun.Subprocess | undefined
+export let base = ""
+
+const freePort = () => {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
+  const { port } = server
+  void server.stop(true)
+  return port!
+}
+export async function start(): Promise<void> {
+  const port = freePort()
+  running = Bun.spawn(
+    [
+      join(import.meta.dir, "../node_modules/.bin/wrangler"),
+      "dev",
+      "-c",
+      join(dir, "wrangler.json"),
+      "--ip",
+      "127.0.0.1",
+      "--port",
+      String(port),
+      "--inspector-port",
+      String(freePort()),
+      "--persist-to",
+      join(kept, "state"),
+    ],
+    {
+      cwd: dir,
+      // In a group of its own, so that it can be ended with what it started.
+      detached: true,
+      stdout: Bun.file(join(kept, "log")),
+      stderr: Bun.file(join(kept, "errors")),
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+    },
+  )
+  base = `http://127.0.0.1:${port}`
+  for (let tries = 0; tries < 120; tries++) {
+    if (await fetch(base).catch(() => undefined)) return
+    await Bun.sleep(250)
+  }
+  throw new Error(`it did not start: ${await Bun.file(join(kept, "errors")).text()}`)
+}
+export async function stop(): Promise<void> {
+  running?.kill()
+  await running?.exited
+}
+/** The power goes: nothing gets to finish. */
+export async function cut(): Promise<void> {
+  if (!running) return
+  process.kill(-running.pid, "SIGKILL")
+  await running.exited
+}
+/** What the Workers printed since they last started. */
+export const printed = () => readFileSync(join(kept, "log"), "utf8")
+
+/** Runs them for the length of a test file. Called once, at its top. */
+export function useMachines(): void {
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "throne-cloud-"))
+    kept = mkdtempSync(join(tmpdir(), "throne-cloud-state-"))
+    const [door, throne, kit] = await Promise.all([
+      build({ entry: join(import.meta.dir, "door.ts"), mode: "test" }),
+      build({ entry: join(import.meta.dir, "../src/machine.ts"), mode: "test" }),
+      jobKit(),
+    ])
+    writeFileSync(join(dir, "worker.js"), door)
+    writeFileSync(join(dir, "throne.txt"), throne)
+    writeFileSync(join(dir, "job-kit.txt"), kit)
+    writeFileSync(
+      join(dir, "wrangler.json"),
+      JSON.stringify({
+        name: "cloud-test",
+        main: "worker.js",
+        no_bundle: true,
+        ...settings,
+        vars: { SEALING_KEY: key },
+        services: [{ binding: "DOOR", service: "cloud-test", entrypoint: "Door" }],
+        rules: [{ type: "Text", globs: ["*.txt"], fallthrough: false }],
+        worker_loaders: [{ binding: "LOADER" }],
+        durable_objects: { bindings: [{ name: "GUARDS", class_name: "Guard" }] },
+        migrations: [{ tag: "v1", new_sqlite_classes: ["Guard"] }],
+      }),
+    )
+    await start()
+  }, 60_000)
+  afterAll(async () => {
+    await stop()
+    if (process.env.KEEP)
+      console.log(printed().slice(-6000), readFileSync(join(kept, "errors"), "utf8").slice(-3000))
+    for (const one of [dir, kept]) rmSync(one, { recursive: true, force: true })
+  })
+}
+
+/** An account, as the site speaks for it. */
+export const as = (whose: string) => {
+  const ask = async (method: string, path: string, body?: unknown) => {
+    const got = await fetch(`${base}${path}`, {
+      method,
+      headers: {
+        "x-test-account": whose,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    return { status: got.status, body: (await got.json().catch(() => undefined)) as any }
+  }
+  let id = 0
+  const rpc = async (method: string, params: object) => {
+    const got = await fetch(`${base}/mcp`, {
+      method: "POST",
+      headers: {
+        "x-test-account": whose,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-06-18",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }),
+    })
+    const text = await got.text()
+    const line = text.split("\n").find((one) => one.startsWith("data:"))
+    return JSON.parse(line ? line.slice(5) : text) as { result?: any; error?: any }
+  }
+  const tool = async (name: string, args: object = {}) => {
+    const { result, error } = await rpc("tools/call", { name, arguments: args })
+    if (error) throw new Error(error.message)
+    return { isError: result.isError === true, text: String(result.content?.[0]?.text) }
+  }
+  return { ask, rpc, tool }
+}

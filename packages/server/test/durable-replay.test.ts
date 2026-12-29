@@ -13,6 +13,7 @@ import {
   eventually,
   ended,
   make,
+  script,
   times,
 } from "./durable-fixture.ts"
 
@@ -240,7 +241,7 @@ test("a job built by an older throne runs on this one's library", async () => {
   expect((await runner.build(job.id, job.revision)).ok).toBe(true)
   const folder = join(h.dir, "jobs", job.id, `r${job.revision}`)
   const files = [sdkFolder, `node_modules/${sdkPackage}`].flatMap((at) =>
-    ["index.ts", "runtime.ts"].map((name) => join(folder, at, name)),
+    ["index.ts", "core.ts", "runtime.ts"].map((name) => join(folder, at, name)),
   )
   const current = files.map((file) => readFileSync(file, "utf8"))
   for (const file of files) {
@@ -251,6 +252,23 @@ test("a job built by an older throne runs on this one's library", async () => {
   expect((await ended(run.id)).error).toBeNull()
   expect(await jobs.runOutput(run.id)).toBe(1)
   expect(files.map((file) => readFileSync(file, "utf8")).join("") === current.join("")).toBe(true)
+}, 180_000)
+
+test("what a script uses is noted from the moment it loads", async () => {
+  // The fetch a file takes as it loads is the one that is watched.
+  await jobs.create({
+    name: "early",
+    owner_kind: "person",
+    owner: "you",
+    spec: {
+      code: script(
+        `    return yield* Step.run("same", Effect.succeed([taken === fetch, plain.test(String(taken))]))`,
+      ).replace("const wide", `const taken = fetch\nconst plain = /native code/\nconst wide`),
+    },
+  })
+  const run = await runner.startRun("early", { trigger_kind: "manual" })
+  expect((await ended(run.id)).error).toBeNull()
+  expect(await jobs.runOutput(run.id)).toEqual([true, false])
 }, 180_000)
 
 test("a run starts another job and waits for its answer", async () => {

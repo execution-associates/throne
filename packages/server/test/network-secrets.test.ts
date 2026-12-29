@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ThroneAction } from "../src/actions.ts"
-import { Sealer } from "../src/alerts.ts"
+import { fileSealer } from "../src/sealer-file.ts"
 import { AgentSecrets } from "../src/agent-secrets.ts"
 import { agentSecretActions } from "../src/api-agent-secrets.ts"
 import { refusedRoute, toolsFor } from "../src/api-server-settings.ts"
@@ -23,7 +23,8 @@ import {
   type TapStatus,
   writeTrust,
 } from "../src/tap-proxy.ts"
-import { MaskBook, maskText, openMasks, sealMasks } from "../src/mask-book.ts"
+import { MaskBook, openMasks, sealMasks } from "../src/mask-book.ts"
+import { maskText } from "../src/mask.ts"
 import { Tap } from "../src/tap.ts"
 
 const key = "sk-live-0123456789abcdef"
@@ -199,7 +200,7 @@ describe("one kind of secret", () => {
   test("a secret that cannot be read just after a restart stays masked by its sealed value", async () => {
     const dir = mkdtempSync(join(tmpdir(), "masks-"))
     const file = join(dir, "masks.sealed")
-    const sealer = new Sealer(join(dir, "masks.key"))
+    const sealer = fileSealer(join(dir, "masks.key"))
     let down = false
     let clock = 0
     const secrets = new AgentSecrets(

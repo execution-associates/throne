@@ -1,7 +1,8 @@
 // Service jobs with real processes, over the tools an agent has: what starts
 // them, sees them fail, puts a bad update back, and leaves nothing behind.
 import { afterAll, beforeAll, expect, test } from "bun:test"
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type Harness, harness } from "../../chat/server/test/helpers.ts"
 import { jobActions } from "../src/jobs/api.ts"
@@ -320,6 +321,29 @@ export default Service.make("loop", {
   await act("update_job", { job: "loop", enabled: false })
   await until("it to stop", async () => (await view("loop")).state === "stopped")
 }, 180_000)
+
+test("a service that rests for longer than a timer can wait does its work once", async () => {
+  const out = join(mkdtempSync(join(tmpdir(), "throne-rests-")), "times")
+  const made = await act("create_job", {
+    name: "rests",
+    code: `import { appendFileSync } from "node:fs"
+import { Effect } from "effect"
+import { Service, sleep } from "throne"
+export default Service.make("rests", {
+  run: Effect.forever(Effect.andThen(
+    Effect.sync(() => appendFileSync(${JSON.stringify(out)}, "x")),
+    sleep("30 days"),
+  )),
+})
+`,
+    service: {},
+  })
+  expect(made.job.service).toMatchObject({ state: "healthy" })
+  await until("its work", () => existsSync(out))
+  await Bun.sleep(300)
+  expect(readFileSync(out, "utf8")).toBe("x")
+  await act("update_job", { job: "rests", enabled: false })
+}, 60_000)
 
 test("one that keeps failing waits longer, is told of once, and recovers when mended", async () => {
   const flag = join(h.dir, "mended")

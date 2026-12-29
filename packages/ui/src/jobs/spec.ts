@@ -202,7 +202,7 @@ export const uiFrom = (text: string): { readonly ui: unknown } | { readonly erro
 // ---- a job's shape --------------------------------------------------------
 
 /**
- * The key a run's step row has for a call the script names (sdk/runtime.ts):
+ * The key a run's step row has for a call the script names (sdk/core.ts):
  * a step is its name; the others are prefixed with what they are.
  */
 export const keyOfShape = (one: ShapeStep): string =>

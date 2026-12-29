@@ -51,7 +51,8 @@ import {
   unavailableModels,
 } from "./providers.ts"
 import { codexFailure, gatherMessage, ResponsesStream, toResponsesRequest } from "./responses.ts"
-import { type MaskBook, terminalHeader, maskedTerminal, unknownMasks } from "../mask-book.ts"
+import { type MaskBook, unknownMasks } from "../mask-book.ts"
+import { terminalHeader, maskedTerminal } from "../mask.ts"
 import { parseSse, type SseEvent, sseFrame, sseHeaders } from "./sse.ts"
 import { formerName, headerOf } from "@throne/protocol"
 

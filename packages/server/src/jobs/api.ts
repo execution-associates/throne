@@ -44,6 +44,7 @@ import {
   type JobStore,
   type OwnerKind,
   type RunStatus,
+  type Trigger,
 } from "./store.ts"
 
 const S = Schema
@@ -102,6 +103,13 @@ export function jobActions(deps: {
   ) => Promise<Record<string, string>>
   /** What the webhooks with these ids are called now; one that is gone is left out. */
   readonly hookNames?: (ids: ReadonlyArray<string>) => Promise<ReadonlyMap<string, string>>
+  /** A webhook's path, where it is not `/hooks/jobs/<trigger>`. */
+  readonly hookPath?: (trigger: string) => string
+  /** Where jobs run, when it is not a machine: what to know of it, and why a job cannot be there. */
+  readonly here?: {
+    readonly note: string
+    readonly refuses: (spec: JobSpec) => string | undefined
+  }
 }): ReadonlyArray<ThroneAction> {
   const { store, runner, services, pipelines } = deps
   const Auth = S.Literals(["bearer", "standard", "github"]).annotate({
@@ -110,8 +118,19 @@ export function jobActions(deps: {
   })
   /** A webhook's key or secret as it is answered, this once. */
   const answered = (id: string, key: string, auth: HookAuth) => ({
-    webhook: { path: `/hooks/jobs/${id}`, key, auth },
+    webhook: { path: deps.hookPath?.(id) ?? `/hooks/jobs/${id}`, key, auth },
   })
+  /** A trigger as it is shown: with its address, where that says more than its id. */
+  const shown = (trigger: Trigger) =>
+    deps.hookPath && trigger.kind === "webhook"
+      ? { ...trigger, path: deps.hookPath(trigger.id) }
+      : trigger
+  /** Refuses what cannot run where jobs run. */
+  const allowed = (spec: JobSpec) => {
+    const why = deps.here?.refuses(spec)
+    if (why !== undefined) throw new JobError(why, 422)
+  }
+  const note = deps.here ? ` ${deps.here.note}` : ""
   const owner = deps.owner ?? (() => ({ kind: "person" as const, name: "you" }))
   // The index polls every job. Parse a revision once, retaining no source or AST.
   const shapes = new Map<string, readonly ShapeStep[]>()
@@ -148,6 +167,7 @@ export function jobActions(deps: {
     return {
       job: {
         ...view,
+        triggers: view.triggers.map(shown),
         secrets: secretsOf(view.spec),
         hooks: await hooksView(view.spec),
         shape: shape(view.id, view.revision, view.spec.code),
@@ -413,6 +433,7 @@ export function jobActions(deps: {
           }
         const jobs = found.map((job) => ({
           ...job,
+          triggers: job.triggers.map(shown),
           ...(job.spec.service ? { service: up?.get(job.id) ?? null } : {}),
           shape: shape(job.id, job.revision, job.spec.code),
         }))
@@ -430,7 +451,7 @@ export function jobActions(deps: {
     }),
     action({
       name: "create_job",
-      description: `Make a job. name: 1 to 64 letters, digits, spaces, _, . and -. code: its script (a starter when left out). ${scriptHelp} Saving builds it; build says how that went. Add what fires it with add_trigger; run_job runs it now. ${jobUiHelp}`,
+      description: `Make a job.${note} name: 1 to 64 letters, digits, spaces, _, . and -. code: its script (a starter when left out). ${scriptHelp} Saving builds it; build says how that went. Add what fires it with add_trigger; run_job runs it now. ${jobUiHelp}`,
       method: "POST",
       path: "jobs",
       input: S.Struct({
@@ -462,6 +483,7 @@ export function jobActions(deps: {
             ...(pipeline ? { pipeline: true } : {}),
             ...(ui === undefined || ui === null ? {} : { ui: ui as JobUi }),
           }
+          allowed(spec)
           if (check === true) return checked(spec)
           await services?.checkPort(service?.port)
           const job = await store.create({
@@ -478,7 +500,8 @@ export function jobActions(deps: {
       name: "update_job",
       description:
         "Change a job: its name, description, whether it is on (enabled), or its code, files, settings or ui. For a small change give edits. A change to what it runs is a new revision, built before it goes live: when it does not build, nothing changes and rejected says why. Runs going keep the revision they started on. " +
-        jobUiHelp,
+        jobUiHelp +
+        note,
       method: "PATCH",
       path: "jobs/:job",
       input: S.Struct({
@@ -546,6 +569,7 @@ export function jobActions(deps: {
             ...(service === undefined ? {} : { service }),
             ...(nextUi === undefined ? {} : { ui: nextUi }),
           }
+          allowed(next)
           if (check === true) return checked(next)
           if (patch.name !== undefined) await store.checkName(current, patch.name)
           await fits(current, next)
@@ -600,6 +624,7 @@ export function jobActions(deps: {
               throw new JobError(`${current.name}: a bot job's script is throne's`, 422)
             const { files: _files, ...kept } = current.spec
             const spec = { ...kept, ...written(filesOf(current.spec), undefined, files) }
+            allowed(spec)
             checkSpec(spec)
             return { current, spec, good: await well(current) }
           }),
@@ -847,7 +872,7 @@ export function jobActions(deps: {
         }
         const made = await store.addTrigger(job, kind, (config ?? {}) as never, auth)
         return {
-          trigger: made.trigger,
+          trigger: shown(made.trigger),
           ...(made.key === undefined ? {} : answered(made.trigger.id, made.key, made.trigger.auth)),
         }
       }),
@@ -867,7 +892,7 @@ export function jobActions(deps: {
       run: guarded(async ({ trigger, ...patch }) => {
         const changed = await store.updateTrigger(trigger, patch)
         return {
-          trigger: changed.trigger,
+          trigger: shown(changed.trigger),
           ...(changed.key === undefined
             ? {}
             : answered(changed.trigger.id, changed.key, changed.trigger.auth)),

@@ -5,27 +5,35 @@
 // (job_versions.build); any later build of it (another machine, a state
 // folder emptied) installs from that lock, so a revision's runs all run the
 // same packages.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { isBuiltin } from "node:module"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
-import sdkModule from "./sdk/runtime.ts" with { type: "text" }
+import coreModule from "./sdk/core.ts" with { type: "text" }
+import runtimeModule from "./sdk/runtime.ts" with { type: "text" }
 import effectPackage from "effect/package.json" with { type: "json" }
 import rootPackage from "../../../../package.json" with { type: "json" }
 import libraryModule from "./sdk/index.ts" with { type: "text" }
 import { filesOf, importNames, type JobSpec } from "./spec.ts"
 import { badGraph } from "./graph.ts"
-import type { Contract, Graph } from "./sdk/runtime.ts"
+import type { Contract, Graph } from "./sdk/core.ts"
 import { builtMark, formerlyWritten, sdkFolder, sdkPackage, starterFile } from "./former-name.ts"
 
-/** Bun imports the SDK's source as its text (with { type: "text" }). */
-const sdkSource = sdkModule as unknown as string
-const librarySource = libraryModule as unknown as string
-/** The library, and the runtime it is on. */
-const sources = [
-  ["index.ts", librarySource],
-  ["runtime.ts", sdkSource],
-] as const
+/** The library, what it is made on, and what starts it here: their source, imported as text. */
+const sources = Object.entries({
+  // What starts it comes first: it notes what the script uses, also as the script loads.
+  "index.ts": `import "./runtime.ts"\n${libraryModule as unknown as string}`,
+  "core.ts": coreModule,
+  "runtime.ts": runtimeModule,
+} as unknown as Record<string, string>)
 /** What a job is built with: one Effect for every job, and what checks its types as it is saved. */
 const tools = {
   effect: effectPackage.version,
@@ -83,6 +91,18 @@ export function dependenciesOf(spec: JobSpec, lock?: string): Record<string, str
 /** Whether `dir` holds this build, ready to run. */
 export const built = (dir: string, lock: string | undefined): boolean =>
   existsSync(join(dir, builtMark)) && readFileSync(join(dir, builtMark), "utf8") === (lock ?? "")
+
+/** Makes `to` the folder that `from` is, as it was built. */
+export function copyBuild(from: string, to: string): void {
+  dropBuild(to)
+  // Linked, not copied: a file in a revision's folder is only ever replaced whole.
+  const done = Bun.spawnSync(["cp", "-al", from, to], { stderr: "ignore" })
+  if (done.exitCode === 0) return
+  dropBuild(to)
+  cpSync(from, to, { recursive: true, verbatimSymlinks: true })
+}
+
+export const dropBuild = (dir: string): void => rmSync(dir, { recursive: true, force: true })
 
 /**
  * Gives a folder built by another throne this one's SDK: the SDK and throne

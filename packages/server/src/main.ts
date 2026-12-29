@@ -79,7 +79,9 @@ import { serveLlm } from "./llm/gateway.ts"
 import { gatewayRelay } from "./llm/relay.ts"
 import { GatewayMasks, TapClient, tapEnv } from "./tap-client.ts"
 import { foldNetworkSecrets, NetworkSecretsSync } from "./network-secrets.ts"
-import { Alerts, Sealer } from "./alerts.ts"
+import { Alerts } from "./alerts.ts"
+import { fileSealer } from "./sealer-file.ts"
+import { useOnePasswordCli } from "./onepassword-cli.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
@@ -186,16 +188,8 @@ import { setupActions } from "./api-setup.ts"
 import { MachineSetup, usedBefore } from "./setup/machine.ts"
 import { AgentDefaultsStore } from "./agent-defaults.ts"
 import { databaseUrl, stateDir } from "./store.ts"
-import {
-  MaskBook,
-  maskFile,
-  maskSealer,
-  maskText,
-  maskedTerminal,
-  openMasks,
-  sealMasks,
-  unknownMasks,
-} from "./mask-book.ts"
+import { MaskBook, maskFile, maskSealer, openMasks, sealMasks, unknownMasks } from "./mask-book.ts"
+import { maskText, maskedTerminal } from "./mask.ts"
 import { defaultLlmPort, llmSocket, LlmService, sessionGateway } from "./llm-service.ts"
 import { Transcripts } from "./transcript.ts"
 import { fileActions, Files } from "./files.ts"
@@ -229,6 +223,8 @@ import { Drafts } from "./drafts.ts"
 adoptFolders()
 
 /** A terminal viewer, a browser DevTools client, or a Doc editor. */
+// Before anything that may hold a reference is read.
+useOnePasswordCli()
 const modPanes = new ModPanes()
 
 type Socket = Viewer | DocSocketData | ModFeedData
@@ -467,7 +463,7 @@ const agentSecrets = new AgentSecrets(
   undefined,
   undefined,
   undefined,
-  new Sealer(join(stateDir(), "alert-secrets.key")),
+  fileSealer(join(stateDir(), "alert-secrets.key")),
 )
 // Vaults throne links to and serves, kept in step both ways (secret-links.ts).
 const onePassword = new OnePassword(join(stateDir(), "secret-scratch"))
@@ -475,7 +471,7 @@ await onePassword.clean().catch(() => undefined)
 const secretLinks = new SecretLinks(
   store,
   [onePassword],
-  new Sealer(join(stateDir(), "alert-secrets.key")),
+  fileSealer(join(stateDir(), "alert-secrets.key")),
 )
 agentSecrets.useLinks(secretLinks)
 readKeptSecrets((name) => agentSecrets.one(name, "throne's model gateway"))
@@ -900,7 +896,7 @@ const channelWatch = new ChannelWatch({
 const alerts = new Alerts({
   db: store,
   channelProblems: (name) => channelWatch.problems(name),
-  keyFile: join(stateDir(), "alert-secrets.key"),
+  sealer: fileSealer(join(stateDir(), "alert-secrets.key")),
   fleet: () => fleet.snapshot(),
   launchedAt: (name) => bots.launchedAt(name),
   launchError: (name) => bots.launchError(name),
@@ -944,7 +940,7 @@ const claudeUpdates = new ClaudeUpdates({
 // An agent step starts its agent through create_agent, found once the
 // actions are made below.
 // A signed webhook's secret is sealed with the key alerts seal their channels' secrets with.
-const jobStore = new JobStore(store, Date.now, new Sealer(join(stateDir(), "alert-secrets.key")))
+const jobStore = new JobStore(store, Date.now, fileSealer(join(stateDir(), "alert-secrets.key")))
 // Decision models: typed questions, quick probabilities (decisions/).
 /** What is asked of a decision model has the secrets hidden too, and waits for nothing: unknown, it fails. */
 const maskingFetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -968,7 +964,7 @@ const decisions = new Decisions(
 const pushStore = new PushStore(
   store,
   eventLog,
-  new Sealer(join(stateDir(), "alert-secrets.key")),
+  fileSealer(join(stateDir(), "alert-secrets.key")),
   Date.now,
   (target, address) => {
     if (target.kind === "agent") return target.address === address

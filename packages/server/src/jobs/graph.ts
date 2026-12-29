@@ -1,8 +1,8 @@
 // What a pipeline's graph may be, and what is asked of one. All pure: the
-// graph itself is what the pipeline's main.ts wires (sdk/runtime.ts, `pipeline`).
+// graph itself is what the pipeline's main.ts wires (sdk/core.ts, `pipeline`).
 import { badDecision, type Decision } from "../decisions/rules.ts"
 import { badCondition } from "../push/match.ts"
-import type { Contract, Graph, GraphEdge, GraphNode } from "./sdk/runtime.ts"
+import type { Contract, Graph, GraphEdge, GraphNode } from "./sdk/core.ts"
 
 export type { Contract, Graph, GraphEdge, GraphNode }
 
