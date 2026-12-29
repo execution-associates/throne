@@ -2,7 +2,7 @@
 // list of them. Runs where the dependencies are: in the sandbox
 // (infra/verify/verify.ts puts it there), or on a CI runner set up as one.
 //
-//   bun infra/verify/jobs.ts [check|test|all|release]
+//   bun infra/verify/jobs.ts [check|test|all|release] [name …|but name …]
 //
 // `release` is the checks that read a release's version and notes: all that is left to run
 // once the rest has passed on the same files (verify.ts).
@@ -78,7 +78,7 @@ const tests = (database: string | undefined): Array<Job> => [
   {
     kind: "test",
     name: "test-cloud",
-    command: `bun test --parallel=${cloudWorkers} --timings=infra/verify/timings.json --timeout 60000 packages/cloud/test`,
+    command: `bun test --parallel=${cloudWorkers} --timings=infra/verify/timings.json --timeout 120000 packages/cloud/test`,
   },
   { kind: "test", name: "test-share", command: "cd packages/share && bun run test" },
   ...(database === undefined
@@ -180,9 +180,12 @@ const runJob = async (job: Job, cwd: string): Promise<Result> => {
   }
 }
 
-const what = process.argv[2] ?? "all"
+const [what = "all", ...names] = process.argv.slice(2)
+// Some of them alone, or all but some: CI has several small machines, and gives each a part.
+const but = names[0] === "but"
+if (but) names.shift()
 if (!["check", "test", "all", "release"].includes(what)) {
-  console.error("usage: bun infra/verify/jobs.ts [check|test|all|release]")
+  console.error("usage: bun infra/verify/jobs.ts [check|test|all|release] [name …|but name …]")
   process.exit(2)
 }
 const cwd = resolve(import.meta.dir, "../..")
@@ -217,12 +220,18 @@ process.env.THRONE_TEST_RUN = run
 // A SIGKILL (the host's end of `isb exec` killed) runs no handler here, and the jobs
 // would go on alone. Postgres is not of the run: it was started above, without the mark.
 guard(`THRONE_TEST_RUN=${run}`)
-const jobs = [...checks(), ...tests(database)].filter(
+const all = [...checks(), ...tests(database)].filter(
   (job) =>
     what === "all" ||
     job.kind === what ||
     (what === "release" && (job.name === "names" || job.name === "lint")),
 )
+const unknown = names.filter((name) => !all.some((job) => job.name === name))
+if (unknown.length > 0) {
+  console.error(`no job is called ${unknown.join(", ")}`)
+  process.exit(2)
+}
+const jobs = all.filter((job) => names.length === 0 || names.includes(job.name) !== but)
 if (testing)
   console.log(
     `${cpus} CPUs, ${Math.round(free)} free: ${journeysAtOnce} journeys, ${serverWorkers} server and ${cloudWorkers} cloud test files at once`,

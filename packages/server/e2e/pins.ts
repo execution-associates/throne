@@ -259,7 +259,13 @@ async function peek(s: System, address: string) {
   // A kept one switches between its Chat and its Terminal, in place.
   await press()
   await page.waitForSelector(".peek textarea.compose-field")
-  await page.click('.peek .mode-toggle [aria-label="Terminal"]')
+  // A window that is still opening lets a press through to what is under it. Once the switch has
+  // taken it, it holds: from here nothing is pressed again.
+  const terminal = '.peek .mode-toggle [aria-label="Terminal"]'
+  await s.until(async () => {
+    await page.click(terminal)
+    return page.$eval(terminal, (one) => one.ariaChecked === "true")
+  }, "the peek's switch to take the press")
   await page.waitForSelector(".peek .xterm-screen")
   await page.click('.peek .mode-toggle [aria-label="Chat"]')
   await page.waitForSelector(".peek textarea.compose-field")

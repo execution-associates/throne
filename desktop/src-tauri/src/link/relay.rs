@@ -202,6 +202,9 @@ mod tests {
 
     #[test]
     fn a_site_with_a_reason_is_asked_for_it() {
+        // As Link::load does it: this test may be the first of them all.
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let origin = site(
             "402 Payment Required",
             r#"{"why":{"title":" Closed today ","text":"Back tomorrow."}}"#,

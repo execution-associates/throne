@@ -9,10 +9,20 @@ on:
   pull_request:
 
 jobs:
-  check:
+  part:
+    # The same list as everywhere (infra/verify/jobs.ts), in parts: a runner has four CPUs, and with
+    # all of it on one the longest tests ran out of time. What has no part of its own is in `rest`.
+    name: ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: rest, jobs: "but test-cloud test-server test-journeys" }
+          - { part: cloud, jobs: "test-cloud" }
+          - { part: server, jobs: "test-server" }
+          - { part: journeys, jobs: "test-journeys" }
     runs-on: ubuntu-latest
-    # A run takes under 20 minutes; a stuck job is ended and shown after 30
-    # (infra/verify/jobs.ts), well inside this.
+    # A stuck job is ended and shown after 30 (infra/verify/jobs.ts), well inside this.
     timeout-minutes: 45
     # The server and chat tests need a Postgres server: each test makes a database of its own.
     services:
@@ -51,13 +61,21 @@ jobs:
       - name: Verify
         env:
           THRONE_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
-        run: bun infra/verify/jobs.ts all
+        run: bun infra/verify/jobs.ts all ${{ matrix.jobs }}
       # The browser journeys' screenshots, the failed ones above all
       # (packages/server/e2e/system.ts): a CI-only failure is otherwise blind.
       - name: Upload journey screenshots
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: e2e-screenshots
+          name: e2e-screenshots-${{ matrix.part }}
           path: .dev/e2e/*.png
           if-no-files-found: ignore
+
+  # One answer for all parts.
+  check:
+    needs: part
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.part.result }}" = success

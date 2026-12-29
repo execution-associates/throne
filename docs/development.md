@@ -1784,7 +1784,8 @@ listeners as a normal session. `bun run setup` supplies Chrome and copies
 `bun run test` is the full suite (`bun test` at the root is bun's own runner,
 not this).
 `bun run verify` adds the static checks. CI and an unstamped deploy call the
-same job list, `infra/verify/jobs.ts` (`bun infra/verify/jobs.ts all`). It is run in
+same job list, `infra/verify/jobs.ts` (`bun infra/verify/jobs.ts all`), CI in parts, each on a runner
+of its own (`all test-cloud`, `all but test-cloud …`). It is run in
 the background as soon as a change is finished, beside `bun run dev`, whose sandbox
 is another. A pass stamps the files it ran on (`content`, `infra/src/checkout.ts`),
 committed or not, so the wrap's own `bun run verify` takes seconds: it runs only the
