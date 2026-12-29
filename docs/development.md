@@ -76,17 +76,19 @@ granted to each caller.
     from none; a page's frame may load some hundreds of files at once.
   - What a deployment gives the Worker, besides the bindings of `scripts/bundle.ts` (`Env`, `src/guard.ts`):
 
-    | Name                          |                                                                                       | Example                                                                                                                    |
-    | ----------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-    | `SEALING_KEY`                 | secret, and never changed: what is sealed opens with it alone                         | 32 random bytes in base64 (`openssl rand -base64 32`)                                                                      |
-    | `SITE`                        | the site's origin                                                                     | `https://throne.example`                                                                                                   |
-    | `PAGES`                       | the origin that has pages' frames and nothing else; without it they are on the site's | `https://throne-pages.example.workers.dev`                                                                                 |
-    | `MODEL_URL`                   | the models' provider, without `/v1/messages`; none, no agents                         | `https://api.anthropic.com`                                                                                                |
-    | `MODEL_KEY`                   | secret: the key for it                                                                |                                                                                                                            |
-    | `MODELS`                      | the first is the default; `price` is dollars for a million tokens                     | `[{"id":"a-model","context":200000,"max_tokens":8000,"price":{"input":1,"output":5,"cache_read":0.1,"cache_write":1.25}}]` |
-    | `OWN_MODEL_URL`               | where a person's own key is used; none, they can set none                             | `https://api.anthropic.com`                                                                                                |
-    | `METER`                       | a service binding with `may` and `spent`; none, no model but on a person's own key    |                                                                                                                            |
-    | `HOOKS_LIMIT`, `FRAMES_LIMIT` | rate limit bindings                                                                   | 120 and 1200 in 60 seconds                                                                                                 |
+    | Name                          |                                                                                                                                   | Example                                                                                                                    |
+    | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+    | `SEALING_KEY`                 | secret, and never changed: what is sealed opens with it alone                                                                     | 32 random bytes in base64 (`openssl rand -base64 32`)                                                                      |
+    | `SITE`                        | the site's origin                                                                                                                 | `https://throne.example`                                                                                                   |
+    | `PAGES`                       | the origin that has pages' frames and nothing else; without it they are on the site's                                             | `https://throne-pages.example.workers.dev`                                                                                 |
+    | `MODEL_URL`                   | the models' provider, without `/v1/messages`; none, no agents                                                                     | `https://api.anthropic.com`                                                                                                |
+    | `MODEL_KEY`                   | secret: the key for it                                                                                                            |                                                                                                                            |
+    | `MODELS`                      | the first is the default; `price` is dollars for a million tokens                                                                 | `[{"id":"a-model","context":200000,"max_tokens":8000,"price":{"input":1,"output":5,"cache_read":0.1,"cache_write":1.25}}]` |
+    | `OWN_MODEL_URL`               | where a person's own key is used; none, they can set none                                                                         | `https://api.anthropic.com`                                                                                                |
+    | `METER`                       | a service binding with `may` and `spent`; none, no model but on a person's own key                                                |                                                                                                                            |
+    | `HOOKS_LIMIT`, `FRAMES_LIMIT` | rate limit bindings                                                                                                               | 120 and 1200 in 60 seconds                                                                                                 |
+    | `SHELL`                       | the path on the site of the shell's files; without it there is no shell                                                           | `/shell/1/`                                                                                                                |
+    | `SHELL_NET`                   | what a machine's shell has of the internet: connections at a time, and bytes a day both ways; without it the shell has no network | `{"lines":32,"bytes":1000000000}`                                                                                          |
 
   - `src/shell` is the machine such a throne has where the deployment says so
     (`SHELL`): a Linux in the person's own browser (unkernel, one processor in a
@@ -98,16 +100,41 @@ granted to each caller.
     `browser/t1` and asks its herdr-core what throne's own terminal actions ask
     of any. What the page shows of a terminal goes straight to it. Labels,
     parents and statuses are never taken from there: any program in it can write
-    them. Its files are `scripts/shell.ts <folder>`: they go to
-    `<folder>/<version>/` on the site, `SHELL` is that path, and the page's
-    `Content-Security-Policy` needs `'wasm-unsafe-eval'` and `blob:` for
-    `worker-src`. A range request has to be answered with a range (the image is
-    read by parts), and the files may be cached for good.
-  - `SHELL_NET`, `{"lines":32,"bytes":1000000000}`, gives that Linux the
-    internet through `relay.ts` at `/ws/net/`: names that are public, ports 22,
-    80 and 443, so many connections at a time and bytes a day for each machine.
-    A Worker opens no line to Cloudflare's own addresses, so a site behind
-    Cloudflare is not reached from the shell.
+    them. What a screen shows is never the person's word.
+  - `SHELL_NET` gives that Linux the internet through `relay.ts` at `/ws/net/`:
+    names that are public, by an address that was looked up and is public too,
+    on ports 22, 80 and 443. It needs no binding: the Worker opens the lines
+    itself (`cloudflare:sockets`), and asks `cloudflare-dns.com` for the
+    addresses. A Worker opens no line to Cloudflare's own addresses, so what is
+    behind Cloudflare is not reached from the shell (npm's registry is).
+  - What the site does for the shell:
+    - `bun packages/cloud/scripts/shell.ts <folder>` writes the files to
+      `<folder>/1/` (27 MB; a browser loads some 12 of them, packed, once
+      somebody opens a terminal). The site serves them at the path in `SHELL`,
+      on its own origin, to anybody, the folder `licences` with them, which has
+      to be reachable: Linux is under the GPL. Another set of files has another
+      number, and `SHELL` is changed after they are there.
+    - `web.mjs` and `_chunks/*.mjs` as `text/javascript`, `unkernel.wasm` as
+      `application/wasm`, `alpine.erofs` and `hc` as `application/octet-stream`,
+      each `Cache-Control: public, max-age=31536000, immutable`, and 404 for a
+      file that isn't there, never the page. Parts of a file (`Range`) need not
+      be answered: Cloudflare's static assets don't, and the page takes the
+      image whole. No `Cross-Origin-Opener-Policy` or `-Embedder-Policy`: they
+      would cost sign-in windows and pages' frames, and the shell needs neither.
+    - The page at `/open` has the policy it needs (`open.html`). One that the
+      site sends beside it holds as well, so that has to allow at least
+      `script-src 'self' 'wasm-unsafe-eval'`, `worker-src blob:` and
+      `connect-src 'self' blob:`.
+    - `/m/cloud/ws/shell` and `/m/cloud/ws/net/` go to `Door` as every socket of
+      the machine's does, with `person: true`: a page with a shell has these two
+      beside its others, for a moment three.
+    - `Door.endStreams(account)` as somebody signs out or the machine is locked:
+      it ends the shell's lines too. A page whose session ended in another way
+      has them for twelve minutes at most.
+  - Without `SHELL`, `GET /api/offers` has none of `POST terminals`,
+    `POST terminals/:address/keys`, `POST terminals/:address/close` and
+    `GET shell`, `GET /api/shell` is 404, and the page and the agents know of no
+    shell. `GET shell/net` is there with `SHELL_NET`.
   - Its tests ask nobody outside: names under `.example` are answered by the
     test itself (`hosts`, `test/running.ts`).
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window

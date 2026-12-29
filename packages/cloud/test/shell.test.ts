@@ -36,7 +36,6 @@ const site = Bun.serve<Peer>({
   async fetch(request, server) {
     const url = new URL(request.url)
     const { search } = url
-    if (process.env.SAY && url.pathname.includes("shell")) console.log("site", url.pathname)
     const who = signedIn(request)
     // The page at /open has the machine below /m/cloud, and asks the site itself whose it is.
     const pathname = url.pathname.replace(/^\/m\/cloud(?=\/)/, "")
@@ -85,14 +84,8 @@ const site = Bun.serve<Peer>({
     const file = Bun.file(join(built, pathname === "/open/" ? "open/index.html" : pathname))
     if (pathname === "/" || !(await file.exists()))
       return new Response(Bun.file(join(built, "index.html")))
-    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get("range") ?? "")
-    if (!range) return new Response(file, { headers: { "accept-ranges": "bytes" } })
-    const from = Number(range[1])
-    const to = Math.min(range[2] ? Number(range[2]) : file.size - 1, file.size - 1)
-    return new Response(file.slice(from, to + 1), {
-      status: 206,
-      headers: { "content-range": `bytes ${from}-${to}/${file.size}`, "accept-ranges": "bytes" },
-    })
+    // The whole, also to whoever asks for a part of it, as Cloudflare's static assets answer.
+    return new Response(file)
   },
   websocket: {
     open(socket) {
@@ -236,6 +229,14 @@ const does = (word: string, steps: ReadonlyArray<Step | ((terminal: string) => S
   })
 
 test("with no page open the tools say where the shell is", async () => {
+  const { offers } = (await ann.ask("GET", "/api/offers")).body
+  for (const one of [
+    "POST terminals",
+    "POST terminals/:address/keys",
+    "GET shell",
+    "GET shell/net",
+  ])
+    expect(offers).toContain(one)
   const { isError, text } = await ann.tool("start_terminal", {})
   expect(isError).toBe(true)
   expect(text).toBe(

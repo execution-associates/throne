@@ -33,6 +33,21 @@ export interface Linux {
 export const cannot =
   "This browser can't run the shell. It needs a current Chrome or Edge (137), Firefox (153) or Safari (27)."
 
+/**
+ * Its image, which is read by parts. Not every site answers for a part of a file (Cloudflare's static
+ * assets send the whole), and it is four megabytes: so the page has all of it, and gives the parts
+ * itself, where the browser can do that.
+ */
+async function image(at: URL): Promise<object | string> {
+  const answer = await nativeFetch(at)
+  if (!answer.ok) throw new Error("the shell's files could not be loaded")
+  const url = URL.createObjectURL(await answer.blob())
+  const part = await nativeFetch(url, { headers: { range: "bytes=0-7" } }).catch(() => undefined)
+  if (part?.status === 206) return { kind: "http", url, cacheTurns: false }
+  URL.revokeObjectURL(url)
+  return at.href
+}
+
 export async function startLinux(options: {
   /** Where the site has the files: a path that ends in their version. */
   readonly files: string
@@ -51,7 +66,7 @@ export async function startLinux(options: {
     worker: true,
     // By the browser's own way: the page's goes to a machine, and these files are the site's.
     kernel: await nativeFetch(new URL("unkernel.wasm", at)),
-    distro: new URL("alpine.erofs", at).href,
+    distro: await image(new URL("alpine.erofs", at)),
     disks: [{ kind: "data", template: "bundled", backend: "opfs", name: options.disk }],
     ...(options.relay === undefined
       ? {}
