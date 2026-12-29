@@ -41,7 +41,7 @@ const rules: ReadonlyArray<readonly [RegExp, string]> = [
   [/SELECT set_config\('statement_timeout',\s*\?,\s*true\)/g, "SELECT ?"],
   // On whose behalf an ask is closed, until the transaction ends (`askEvents` reads it).
   [
-    /SELECT set_config\('lasso\.ask_by', \?, true\)( AS v)?/g,
+    /SELECT set_config\('lasso\.ask_by', \?, true\)( AS v)?/g, // former-name
     "INSERT INTO said(name,value) VALUES('ask_by',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value RETURNING value",
   ],
   [/ COLLATE "C"/g, ""],
