@@ -93,6 +93,8 @@ class CloudTranscripts extends Transcripts {
 }
 
 export interface CoreDeps {
+  /** Counts an agent that an agent or a job starts, or answers why it may not (limits.ts). */
+  readonly mayAgent: () => Promise<{ readonly why: string } | null>
   readonly db: Db
   /** The shell in the person's browser, where the deployment has one. */
   readonly shell?: Shell
@@ -358,6 +360,11 @@ export class Core implements SdkAgents {
         "unsupported",
         409,
       )
+    // The person's own are no number: what starts itself is counted.
+    if (fresh && speaker().depth > 0) {
+      const no = await this.deps.mayAgent()
+      if (no) throw new CoreError(no.why, "unsupported", 429)
+    }
     // What it sends its model is masked here (turns.ts), as at throne's own gateway.
     delete labels[unmaskedLabel]
     labels[maskedLabel] = "1"

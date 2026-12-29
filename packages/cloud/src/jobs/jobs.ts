@@ -3,7 +3,7 @@
 // where it has DBOS (flows.ts). Nothing here looks at the time by itself: between two alarms the
 // machine may be gone.
 import type { Db } from "@throne/chat-server/pg"
-import type { ThroneAction } from "../../../server/src/actions.ts"
+import { ActionError, type ThroneAction } from "../../../server/src/actions.ts"
 import type { AgentSecrets, Seal } from "../../../server/src/agent-secrets.ts"
 import type { Alerts } from "../../../server/src/alerts.ts"
 import { AskEventLog } from "../../../server/src/ask-event-log.ts"
@@ -13,10 +13,13 @@ import { JobClock } from "../../../server/src/jobs/clock.ts"
 import { type HookDeps, HookLimiter, serveJobHook } from "../../../server/src/jobs/hook.ts"
 import type { RunInput } from "../../../server/src/jobs/next.ts"
 import { JobRunner } from "../../../server/src/jobs/runner.ts"
-import { JobStore, type RunSummary } from "../../../server/src/jobs/store.ts"
+import { JobError, JobStore, type RunSummary } from "../../../server/src/jobs/store.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
 import { jobHooks } from "../../../server/src/push/jobs.ts"
 import { readable } from "../../../server/src/push/match.ts"
+import { writing } from "../db/room.ts"
+import { speaker } from "../agents/who.ts"
+import { agentJobs, type Most, type Refusal } from "../limits.ts"
 import { type Here, openPath } from "../address.ts"
 import { refused, runOn } from "./build.ts"
 import { Flows } from "./flows.ts"
@@ -35,7 +38,13 @@ export interface JobsDeps {
   readonly sealer: Seal
   readonly secrets: Pick<AgentSecrets, "values">
   readonly log: EventLog
-  readonly host: Pick<Host, "lookAt" | "read" | "part">
+  readonly host: Pick<Host, "lookAt" | "read" | "part" | "may" | "mayRun" | "atLimit">
+  /** What this machine may (limits.ts). */
+  readonly most: Most
+  /** Why nothing more can be kept now. */
+  readonly full: () => string | undefined
+  /** The same for one that is about to do what it must then write down, beside so many that do. */
+  readonly fullFor: (steps: () => Promise<number>) => Promise<string | undefined>
   /** This machine's name in a webhook's address (address.ts). */
   readonly here: Here
   readonly hold: (work: Promise<unknown>) => void
@@ -59,6 +68,29 @@ export interface Beside extends Pick<ReturnType<typeof jobHooks>, "pushTo" | "bi
   readonly alerted: () => void
 }
 
+/** How often a run that waits for room looks whether there is some. */
+const fullMs = 600_000
+/** Who starts a run and is there to hear that it can't be, or keeps what it is for and asks again. */
+const told = new Set(["manual", "webhook", "push"])
+
+/** What an agent makes a job by, or changes what it does or what starts it. */
+const byAgent = new Set([
+  "create_job",
+  "update_job",
+  "save_jobs",
+  "restore_job_revision",
+  "add_trigger",
+  "update_trigger",
+])
+interface Made {
+  readonly job?: string
+  readonly name?: string
+  readonly jobs?: ReadonlyArray<{ readonly job: string }>
+  readonly trigger?: string
+  readonly kind?: string
+  readonly enabled?: boolean
+}
+
 /** While something is under way the machine is looked at this often, should it be cut off. */
 const underWayMs = 20_000
 
@@ -76,7 +108,9 @@ export class Jobs {
     const { db, log } = deps
     const say = (line: string) => console.log(line)
     runOn(deps.host)
-    const store = (this.store = new JobStore(db, Date.now, deps.sealer))
+    const store = (this.store = new JobStore(db, Date.now, deps.sealer, {
+      leastSeconds: deps.most.schedule_seconds,
+    }))
     const { beside } = deps
     this.alerts = new JobAlerts(store, beside.alerts, say)
     const runner = (this.runner = new JobRunner({
@@ -102,12 +136,36 @@ export class Jobs {
         await this.alert(run)
       },
       unretried: (run) => this.alert(run),
+      mayStart: (how) => this.mayStart(how),
+      held: (run) => this.flows.held(run),
+      mayStep: async () => {
+        const why = await deps.fullFor(async () => {
+          const row = await db.get<{ n: number }>(
+            "SELECT count(*) AS n FROM job_run_steps s JOIN job_runs r ON r.id=s.run_id WHERE s.status='running' AND r.ended_at IS NULL",
+          )
+          return row?.n ?? 0
+        })
+        if (why !== undefined) throw new JobError(why, 507)
+      },
       log: say,
     }))
-    answerWith((request, op) => runner.serveSdk(request, op))
+    // What a run did is written down, or it would be done again: a machine that is full says so before
+    // the next step begins (`mayStep`).
+    answerWith(
+      (request, op) =>
+        writing(op === "step/end" || op === "done" ? "kept" : "own", () =>
+          runner.serveSdk(request, op),
+        ),
+      deps.most.part_minutes,
+    )
     this.flows = new Flows({
       db,
       work: runner,
+      atOnce: deps.most.runs_at_once,
+      noPlace: () => deps.hold(deps.host.atLimit("runs_at_once").catch(() => undefined)),
+      may: async (run, begins) => this.noRoom() ?? (await deps.host.mayRun(run, begins)),
+      mayBegin: async () => this.noRoom() ?? (await deps.host.may("run")),
+      mayCompute: async () => this.noRoom() ?? (await deps.host.may("compute")),
       hold: deps.hold,
       changed: () => this.look(),
       log: say,
@@ -168,13 +226,82 @@ export class Jobs {
     }).map((one) =>
       one.method === "GET"
         ? one
-        : { ...one, run: (args: never) => this.changing(async () => one.run(args)) },
+        : {
+            ...one,
+            run: (args: never) =>
+              this.changing(() =>
+                byAgent.has(one.name)
+                  ? this.asMade(args as never, async () => one.run(args))
+                  : Promise.resolve(one.run(args)),
+              ),
+          },
     )
+  }
+
+  /**
+   * What an agent makes of a job is as deep as the agent, so that what it starts counts on from there
+   * (agents.ts, `runDepth`), and there are only so many such jobs that start by themselves.
+   */
+  private async asMade<A>(args: Made, work: () => Promise<A>): Promise<A> {
+    const { depth } = speaker()
+    if (depth === 0) return work()
+    const { store, deps } = this
+    const { db } = deps
+    const named = async () => {
+      const refs = [args.job, args.name, ...(args.jobs ?? []).map((one) => one.job)]
+      if (args.trigger !== undefined) refs.push((await store.trigger(args.trigger))?.job_id)
+      const found = await Promise.all(
+        refs.map((ref) => (ref === undefined ? undefined : store.get(ref))),
+      )
+      return [...new Set(found.flatMap((one) => (one ? [one.id] : [])))]
+    }
+    // Something would start it by itself that doesn't yet.
+    if (args.enabled === true || (args.kind !== undefined && args.enabled !== false)) {
+      const mine = await named()
+      const by = await db.all<{ id: string }>(
+        "SELECT id FROM jobs WHERE enabled AND id IN (SELECT job FROM cloud_jobs) AND id IN (SELECT job_id FROM job_triggers WHERE enabled)",
+      )
+      if (by.length >= deps.most.agent_jobs && !by.some((one) => mine.includes(one.id))) {
+        deps.hold(deps.host.atLimit("agent_jobs").catch(() => undefined))
+        throw new ActionError(agentJobs(deps.most).why, 429)
+      }
+    }
+    const answer = await work()
+    for (const id of await named())
+      await db.run(
+        "INSERT INTO cloud_jobs(job,depth) VALUES(?,?) ON CONFLICT(job) DO UPDATE SET depth=max(depth,excluded.depth)",
+        id,
+        depth,
+      )
+    return answer
   }
 
   private async alert(run: RunSummary): Promise<void> {
     await this.alerts.ended(run)
     this.deps.beside.alerted()
+  }
+  /**
+   * At one of the day's limits, a run that somebody asks for is refused, and one that is due waits
+   * (flows.ts): a schedule's next firings are then the run that waits, or a day of them would come at once.
+   */
+  private async mayStart(how: { trigger_kind: string; trigger_id?: string }): Promise<void> {
+    if (
+      how.trigger_kind === "schedule" &&
+      how.trigger_id &&
+      (await this.flows.waits(how.trigger_id))
+    )
+      throw new JobError("the run of its last firing still waits to begin", 429)
+    if (!told.has(how.trigger_kind)) return
+    const no = this.noRoom() ?? (await this.deps.host.may("run"))
+    if (no && !no.soon) throw new JobError(no.why, 429)
+  }
+  private noRoom(): Refusal | null {
+    const why = this.deps.full()
+    return why === undefined ? null : { limit: "storage_mb", why, until: Date.now() + fullMs }
+  }
+  /** Computing that was set aside is there again. */
+  returned(): Promise<void> {
+    return this.flows.room()
   }
   /** Starts a run of what was pushed to a job. */
   start(...given: Parameters<JobRunner["startRun"]>): Promise<RunSummary> {
@@ -272,7 +399,9 @@ export class Jobs {
       const { settings } = await this.store.specAt(run.job_id, run.revision)
       // Past it, as the runner counts it.
       if (settings?.timeout_seconds !== undefined)
-        out.push(run.started_at + settings.timeout_seconds * 1000 + 1)
+        out.push(
+          run.started_at + settings.timeout_seconds * 1000 + (await this.flows.held(run.id)) + 1,
+        )
     }
     return out
   }
@@ -318,6 +447,7 @@ export class Jobs {
         input: one.input ?? null,
       } satisfies RunInput)
     await this.asks.drain()
+    await this.flows.again()
     await this.flows.due()
     await this.look()
   }

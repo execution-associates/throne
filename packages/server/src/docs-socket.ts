@@ -6,6 +6,7 @@ import {
   removeAwarenessStates,
 } from "@throne/docs"
 import * as Y from "yjs"
+import { ActionError } from "./actions.ts"
 import type { DocAccess, DocLevel } from "./doc-access.ts"
 import { DocError, docStateLimit, type DocStore } from "./docs.ts"
 
@@ -269,6 +270,9 @@ export class DocSockets {
     } catch (error) {
       if (error instanceof DocError && error.status === 404)
         return stop(socket, 4404, "no such doc")
+      // A throne in the cloud that is full (507): the page keeps what was typed, and says so.
+      if (error instanceof ActionError && error.status === 507)
+        return stop(socket, 4507, "this throne is full")
       if (!(error instanceof DocError) || error.status >= 500 || error.status === 429)
         return stop(socket, 1012, "Doc temporarily unavailable, reconnect")
       refuse(error.message)

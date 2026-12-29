@@ -1,5 +1,6 @@
 // First of all that loads in a script's isolate: what it is not to have is taken away, and what it
 // prints is told to the part of a run that printed it, as several may be at work here at once.
+import "./alone.ts"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { format } from "node:util"
 

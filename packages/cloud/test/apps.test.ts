@@ -3,7 +3,7 @@
 // (door.ts), under names that nobody has.
 import { expect, test } from "bun:test"
 import { createHash, createHmac } from "node:crypto"
-import { as, base, hosts, printed, start, stop, useMachines } from "./running.ts"
+import { as, base, hosts, onDisk, printed, start, stop, useMachines } from "./running.ts"
 
 useMachines()
 const ann = as("account-ann-1", true)
@@ -166,6 +166,17 @@ return got`
       caches: "undefined",
       process: [],
     })
+  // Nor can it call itself, which would be a new isolate's use with limits of its own.
+  expect(
+    await code(
+      execute,
+      `const { exports, withExports } = await import("cloudflare:workers")
+const said = []
+for (const way of [() => exports.default.run([], null), () => withExports({}, () => exports.default.run([], null))])
+  said.push(await Promise.resolve().then(way).then(() => "called", () => "no"))
+return said`,
+    ),
+  ).toMatchObject({ result: ["no", "no"] })
   expect(
     await code(execute, "for (let i = 0; i < 40; i++) await codemode.tides_double({n:i})"),
   ).toMatchObject({ status: "error", error: expect.stringContaining("limit") })
@@ -337,11 +348,16 @@ export default Script.make("ships", { run: Effect.fn(function* (input: any) { re
       cursor: "c1",
     })
   expect((await send(event({ name: "Vela" }), `whsec_${btoa("x".repeat(32))}`)).status).toBe(401)
+  // Each look at an event's words is computing, and counted as that (src/limits.ts).
+  const looks = () =>
+    onDisk("limits_uses").filter((one) => String(one.isolate).startsWith("schema:")).length
+  const before = looks()
   const accepted = await until(async () => {
     const got = await send(event({ name: "Vela" }))
     return got.status !== 503 && got
   })
   expect(accepted.status).toBe(204)
+  expect(looks()).toBeGreaterThan(before)
   const run = await until(
     async () =>
       (await ann.ask("GET", "/api/runs?job=ships")).body.runs.find((one: any) => one.ended_at),

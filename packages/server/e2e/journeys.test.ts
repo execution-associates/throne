@@ -11,6 +11,7 @@ import { run as pins } from "./pins.ts"
 import { run as jobs } from "./jobs.ts"
 import { run as link } from "./link.ts"
 import { run as cloudMachine } from "./cloud.ts"
+import { run as bothWays } from "./both-ways.ts"
 import { run as linkBrowser } from "./link-browser.ts"
 import { run as machinesTogether } from "./machines.ts"
 import { run as log } from "./log.ts"
@@ -31,7 +32,7 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     // Build once, outside the individual journey deadlines. Never serve a
     // developer's existing dist or depend on a running dev server.
     await buildThrone()
-    await Bun.$`bunx vite build --outDir ../../.dev/e2e/ui --emptyOutDir --logLevel error`.cwd(
+    await Bun.$`bunx vite build --bypass-lock --outDir ../../.dev/e2e/ui --emptyOutDir --logLevel error`.cwd(
       resolve(import.meta.dir, "../../ui"),
     )
     await Bun.$`bun run build:open`.cwd(resolve(import.meta.dir, "../../.."))
@@ -96,6 +97,11 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
   test(
     "a browser opens the machine with its person's passkey, lets a phone in, and apps only refuses both",
     () => journey("link-browser", linkBrowser),
+    180_000,
+  )
+  test(
+    "a machine is open at its own address and at a site at once, and nothing done at the one ends the other",
+    () => journey("both-ways", bothWays),
     180_000,
   )
   test(

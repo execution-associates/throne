@@ -46,6 +46,8 @@ export const meter = {
   spent: [] as Spent[],
   /** The calls that it was told of once more. */
   again: [] as string[],
+  /** The limits it heard of. */
+  limited: [] as Array<{ machine: string; limit: string; most: number; until: number | null }>,
   /** Why nothing more may be spent. */
   no: null as string | null,
   down: false,
@@ -194,7 +196,8 @@ const server = Bun.serve({
           const all = ({ tokens }: Spent) => Object.values(tokens).reduce((sum, n) => sum + n, 0)
           if (all(told) > all(meter.spent[at]!)) meter.spent[at] = told
         }
-      } else meter.asked.push(body as Asked)
+      } else if (url.pathname.endsWith("limited")) meter.limited.push(body as never)
+      else meter.asked.push(body as Asked)
       return Response.json(url.pathname.endsWith("may") ? meter.no : null)
     }
     const [, host, path] = /^\/web\/([^/]+)(\/.*)$/.exec(url.pathname) ?? []

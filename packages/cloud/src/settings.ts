@@ -10,3 +10,9 @@ export const runtime = {
     "global_fetch_strictly_public",
   ],
 }
+
+/** The same for somebody else's code, which is given nothing to call its own isolate by (jobs/alone.ts). */
+export const foreign = {
+  ...runtime,
+  compatibilityFlags: [...runtime.compatibilityFlags, "disable_ctx_exports"],
+}

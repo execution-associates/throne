@@ -169,6 +169,10 @@ function conflict(live: Live): never {
   )
 }
 
+/** Whether a database that is full refused it: only a throne in the cloud has a size to keep to. */
+const isFull = (error: unknown) => (error as { status?: unknown } | null)?.status === 507
+const fullMs = 60_000
+
 /** The server holds the database's writer lock. Serialize work per Doc so a
  * flush, a socket edit and a Markdown replacement see one revision order. */
 export class DocStore {
@@ -186,6 +190,8 @@ export class DocStore {
       maxUpdates?: number
       historyLimit?: number
       project?: typeof project
+      /** Little room is left for what docs keep: an edit is saved before it is taken, or refused. */
+      tight?: () => boolean
     } = {},
   ) {
     this.writer = options.writer ?? true
@@ -590,7 +596,7 @@ export class DocStore {
         if (this.live.get(id) === live) await this.flush(live, "edited")
       }).catch((error) => {
         console.error("Doc flush failed", id, error)
-        if (this.live.get(id) === live) this.schedule(live)
+        if (this.live.get(id) === live) this.schedule(live, isFull(error) ? fullMs : undefined)
       })
     }, delay)
   }
@@ -736,7 +742,7 @@ export class DocStore {
       live.last_by = by
       live.meta = { ...live.meta, updatedAt: at }
       live.revision++
-      if (authorizeGuest) {
+      if (authorizeGuest || this.options.tight?.()) {
         // A guest's change and the binding of its client IDs commit before any
         // local editor or new reader sees them. Otherwise a crash could leave an
         // owner's browser holding guest items that throne no longer binds, and
@@ -941,7 +947,14 @@ export class DocStore {
     // Durability is independent of Markdown rendering. Never wait for a
     // worker or a projection retry before committing the binary tail.
     if (live.saved !== live.revision) await this.save(live, "binary")
-    await this.save(live, reason)
+    try {
+      await this.save(live, reason)
+    } catch (error) {
+      // The edits are saved; their Markdown and the history wait until there is room.
+      if (!isFull(error)) throw error
+      this.schedule(live, fullMs)
+      return
+    }
     clearTimeout(live.timer)
     live.timer = undefined
     if (live.projected !== live.revision)

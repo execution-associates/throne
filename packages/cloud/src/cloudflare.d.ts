@@ -26,6 +26,8 @@ declare global {
         endStreams(): Promise<void>
         shellSaid(page: string, said: string): Promise<void>
         shellLeft(page: string): Promise<void>
+        limited(reached: string): Promise<void>
+        returned(): Promise<void>
       }
       /** Ends it as it stands; the next `get` starts it anew. */
       abort(name: string, reason: Error): void
@@ -38,6 +40,7 @@ declare global {
     Host(options: { props: { machine: string } }): unknown
     AgentHost(options: { props: { machine: string } }): unknown
     Net(options: object): unknown
+    Measured(options: { props: { machine: string; isolate: string } }): unknown
   }
   interface WorkerCode {
     compatibilityDate: string
@@ -47,6 +50,8 @@ declare global {
     modules: Record<string, string | { js: string } | { json: unknown } | { text: string }>
     env: Record<string, unknown>
     globalOutbound?: unknown
+    /** What hears how each use of it went. */
+    tails?: unknown[]
   }
   interface WorkerLoader {
     get(

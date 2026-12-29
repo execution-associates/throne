@@ -554,7 +554,7 @@ export const ProvidersPanel = Html.component({
           .attr("aria-label", model.editing === "new" ? "Add a provider" : `Edit ${draft.name}`)
           .on("submit", M.Submitted(), { preventDefault: true })
           .children(
-            field("name", "Name", "name", "refuseless", "Its models are named <name>/<model>."),
+            field("name", "Name", "name", "openrouter", "Its models are named <name>/<model>."),
             FormRow(
               h,
               { label: "Speaks", key: "api" },

@@ -20,6 +20,7 @@
 import type { Db } from "@throne/chat-server/pg"
 import { type Mask, maskText } from "../../../server/src/mask.ts"
 import { bytesOf, fit, keptBytes } from "./bytes.ts"
+import { writing } from "../db/room.ts"
 import type { AgentHost } from "./host.ts"
 import type { ModelView } from "./model.ts"
 import { SseReader } from "./sse.ts"
@@ -143,6 +144,11 @@ export interface TurnsDeps {
   readonly masks: () => Promise<ReadonlyArray<Mask>>
   /** The person's own key, when they set one. */
   readonly key: () => Promise<string | undefined>
+  /** Why nothing more can be kept now. */
+  readonly full: () => string | undefined
+  /** How many may be at work at the same time, and that as many are. */
+  readonly atOnce: number
+  readonly crowded: () => void
   /** Runs work that must be gone on with if it is cut off, and keeps the machine meanwhile. */
   readonly under: (work: () => Promise<void>) => void
   readonly changed: () => void
@@ -174,6 +180,9 @@ export class Turns {
   private asking = 0
   private underWay = 0
   private queue: Array<() => void> = []
+  /** The conversations at work now, and those that wait until one of them stops. */
+  private readonly atWork = new Set<string>()
+  private readonly waiting = new Set<string>()
 
   constructor(private readonly deps: TurnsDeps) {}
 
@@ -421,7 +430,11 @@ export class Turns {
   }
   /** Goes on with every turn that is not over and nothing moves. */
   async goOn(): Promise<void> {
-    for (const { id } of await this.going()) if (!this.of(id).moving) this.drive(id)
+    for (const { id } of await this.going()) {
+      if (this.of(id).moving) continue
+      if (this.waiting.has(id) && this.atWork.size >= this.deps.atOnce) continue
+      this.drive(id)
+    }
   }
 
   /** Forgets it whole. */
@@ -465,12 +478,15 @@ export class Turns {
         )
       } finally {
         live.moving = false
+        this.atWork.delete(session)
       }
+      if (this.waiting.size > 0) await this.goOn()
       // Said between the last step and here.
       if (live.again) this.drive(session)
     }
     // Whoever set it off, what it does from here is its own.
-    speakAs({}, () => this.deps.under(work))
+    // It writes down what it did, and what a tool does is not that (db/room.ts).
+    speakAs({}, () => writing("own", () => this.deps.under(work)))
   }
 
   /** The next thing there is to do; false when there is none for now. */
@@ -480,6 +496,16 @@ export class Turns {
     const row = await this.session(session)
     const address = this.deps.agentOf(session)
     if (!row || row.going !== 1 || address === undefined || live.epoch !== epoch) return false
+    // One that the person wrote to last waits for nobody.
+    if (!this.atWork.has(session)) {
+      if (row.alone > 0 && this.atWork.size >= this.deps.atOnce) {
+        this.waiting.add(session)
+        this.deps.crowded()
+        return false
+      }
+      this.waiting.delete(session)
+      this.atWork.add(session)
+    }
     const calls = await this.calls(session)
     // From here to what each of the two waits for first, nothing else runs: it is stopped or it is not.
     if (live.epoch !== epoch) return false
@@ -491,6 +517,9 @@ export class Turns {
       for (const one of await this.takeInputs(session)) await this.add(session, this.user(one))
     })
     if (live.epoch !== epoch) return false
+    // Before the model is asked: its answer would have no place.
+    const full = this.deps.full()
+    if (full !== undefined) return this.fail(session, epoch, full)
     if (row.steps >= mostSteps)
       return this.fail(
         session,
@@ -608,7 +637,10 @@ export class Turns {
     let result: string
     let bad = false
     try {
-      result = await orStopped(live.stop.signal, tool.run(input))
+      result = await orStopped(
+        live.stop.signal,
+        writing("plain", () => tool.run(input)),
+      )
     } catch (error) {
       if (error instanceof Stopped) return false
       result = words(error)
