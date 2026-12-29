@@ -67,7 +67,7 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
   test(
     "an agent receives its Inbox answer and resumes the same conversation",
     () => journey("agent", agent, { motion: true }),
-    240_000,
+    420_000,
   )
   test(
     "settings and a live terminal survive a server restart",

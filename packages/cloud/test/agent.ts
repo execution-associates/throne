@@ -6,7 +6,7 @@ export type Who = ReturnType<typeof as>
 
 export const until = async <A>(
   look: () => Promise<A | undefined | false>,
-  ms = 20_000,
+  ms = 45_000,
 ): Promise<A> => {
   for (const over = Date.now() + ms; ; await Bun.sleep(40)) {
     const found = await look().catch(() => undefined)

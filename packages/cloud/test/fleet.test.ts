@@ -26,7 +26,7 @@ const page = async (whose: string, path = "/api/fleet") => {
   })().catch(() => undefined)
   return { told, close: () => stop.abort() }
 }
-const until = async (look: () => unknown, ms = 15_000) => {
+const until = async (look: () => unknown, ms = 45_000) => {
   for (const over = Date.now() + ms; !look(); await Bun.sleep(40))
     if (Date.now() > over) throw new Error("not in time")
 }

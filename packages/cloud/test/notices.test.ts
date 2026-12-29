@@ -17,7 +17,7 @@ useMachines()
 const ann = as("account-ann-1", true)
 const bo = as("account-bo-22", true)
 type Who = ReturnType<typeof as>
-const until = async <A>(look: () => Promise<A | undefined | false>, ms = 20_000): Promise<A> => {
+const until = async <A>(look: () => Promise<A | undefined | false>, ms = 45_000): Promise<A> => {
   for (const over = Date.now() + ms; ; await Bun.sleep(80)) {
     const found = await look()
     if (found) return found

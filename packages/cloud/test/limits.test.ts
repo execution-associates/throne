@@ -813,7 +813,10 @@ test("without anybody to report to, the log says it, and nothing of what the mac
   await cut()
   deploy({ METER_OF: "PlainMeter", LIMITS: JSON.stringify({ runs: 0 }) })
   await start()
-  expect((await run(di, "mirror")).no).toContain("0 runs of jobs today")
+  // One of its own: a limit is told once a day, and another's schedule may have reached it before.
+  const kit = as("account-kit-9", true)
+  await make(kit, "mirror", `return 1`)
+  expect((await run(kit, "mirror")).no).toContain("0 runs of jobs today")
   const line = await until(async () =>
     complained()
       .split("\n")
