@@ -890,6 +890,9 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     return { theme: { dark: name, light: name } }
   }
   const resumeOmpLook = async (machine: string | null, labels: Record<string, string>) => {
+    // With no screen of its own it takes the last scheme reported: the label it
+    // kept while it wasn't running may be stale.
+    if (!labels["throne.screen"]) delete labels["throne.scheme"]
     const look = await ompLook(machine, labels)
     return look ? await writeOmpOverlay(ompOverlayText(look, "throne's theme"), machine) : undefined
   }
@@ -2143,7 +2146,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         else if (source?.labels["throne.screen"])
           labels["throne.screen"] = source.labels["throne.screen"]
         if (!sdk && args.scheme) labels["throne.scheme"] = args.scheme
-        else if (omp && source?.labels["throne.scheme"]) {
+        else if (omp && labels["throne.screen"] && source?.labels["throne.scheme"]) {
           labels["throne.scheme"] = source.labels["throne.scheme"]
         }
         if (!omp && !sdk) {
