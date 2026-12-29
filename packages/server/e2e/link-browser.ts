@@ -25,7 +25,7 @@ interface Allowed {
   readonly key: string
 }
 
-function siteFor() {
+function siteFor(more: (request: Request, url: URL) => Promise<Response | undefined>) {
   /** How often somebody signed out here, and whether that can be reached. */
   const out = { times: 0, down: false }
   const allowed: Allowed[] = []
@@ -35,6 +35,10 @@ function siteFor() {
   /** What the site says of why nothing opens through it, and that it lets no machine in. */
   const closed: { why?: { title: string; text: string; path?: string; label?: string } } = {}
   const relay = new TestRelay(async (request, url) => {
+    const own = await more(request, url)
+    if (own) return own
+    // This site has no cloud machines, unless a journey brings one.
+    if (url.pathname === "/api/cloud") return Response.json({ machine: null })
     if (url.pathname === "/blank")
       return new Response("<!doctype html><title>x</title>", {
         headers: { "content-type": "text/html" },
@@ -138,8 +142,12 @@ export const isOpen = (page: Page) =>
     })
 
 /** A person's browser with the machine open in it: let in at the shell, and by their passkey. */
-export async function openInBrowser(s: System) {
-  const { relay, known, allowed, closed, out, site } = siteFor()
+export async function openInBrowser(
+  s: System,
+  /** What else the site answers. */
+  more: (request: Request, url: URL) => Promise<Response | undefined> = async () => undefined,
+) {
+  const { relay, known, allowed, closed, out, site } = siteFor(more)
   const mistakes: string[] = []
   const watch = (page: Page) => {
     page.on("pageerror", (error) => mistakes.push(String(error)))

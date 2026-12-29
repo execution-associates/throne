@@ -30,6 +30,11 @@ granted to each caller.
     run `scripts/schema.ts` after adding one. A migration that changes rows
     needs its own step in `grow`.
   - `test/stores.test.ts` runs the server's own store tests on that database.
+  - `bun run build:cloud` builds it for a deployment to upload as it is, into
+    `.dev/cloud` (`scripts/bundle.ts` says what it needs there). Beside a
+    person's requests `Door` has what a site does with a whole machine: its id,
+    stopping it and letting it go on, everything it keeps as a file
+    (`export.ts`), and deleting it.
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window
   on a phone, shipped through TestFlight; see [The iPhone app](#the-iphone-app).
 - `packages/server`: a Bun server on the host, where herdr-core's socket is. It
@@ -1922,6 +1927,22 @@ on` leaves only that one.
   - A machine asks for the passkey only after a press on it, and a page that is loaded
     anew comes back to each by its own ticket. Touching the page counts for the machine in
     front, and an answer sent to another counts for that one. Lock now locks them all.
+- **A cloud machine** (`machines/cloud.ts`) is one more of them, on a page whose site has it
+  (`Host.cloud`). It has no link and no key: the page asks the site at `/m/cloud/…`, which knows its
+  person by their sign-in. A site answers:
+  - `GET /api/cloud`: `{machine: null}`, or `{machine: {id: "c_…", name, open, times}}`. With one, the
+    page begins with it, also for somebody who has no other machine.
+  - `POST /api/cloud/touch`, `/lock` and `/times` (`{idle, longest}`, 403 when longer ones need the
+    passkey first). The site keeps the times and the lock. The way to open it again is
+    `/api/signin/start?fresh&to=…`.
+  - `/m/cloud/api/…` and `/m/cloud/ws/…`: the machine's own. A no of the site's own has the header
+    `throne-site` with why (`locked`, `signed_out`, `not_found`, `away`, `slow_down`, `too_much_open`,
+    `too_large`), and nothing else may have it.
+
+  What such a machine can do it says itself, at `GET /api/offers`: each method and path of its API. The
+  UI asks `offers("POST terminals")` (`machines/machines.ts`) before it shows a way to something, and
+  a row of Settings names what it sets (`settings/rows.ts`). A machine that says nothing offers all.
+
 - **Updates.** The app updates itself as it does everywhere, each update checked
   against the key it was built with. Its Machines page has a box that holds them
   until the person says otherwise.

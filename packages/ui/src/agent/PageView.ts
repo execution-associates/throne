@@ -28,7 +28,7 @@ import type { Html } from "effect/ui/html"
 import { Effect, Schema, Stream, Queue } from "effect"
 import { PageStill, pictureOf } from "../docs/PagePicture.ts"
 import { inClaude } from "../embed/marker.ts"
-import { carried, linked } from "../linked/marker.ts"
+import { carried, linked, inCloud } from "../linked/marker.ts"
 import { whole } from "../embed/whole.ts"
 import type { PanePage } from "../domain/pane.ts"
 import { Icon } from "../icons.ts"
@@ -121,6 +121,12 @@ const PageFrame = Mount.makeStream(
         let shown: string | null = null
         const check = () => {
           if (!url || missing.closest(".pane-page.hidden")) return
+          if (inCloud()) {
+            // Whoever runs the machine is where the person is signed in: a page needs a place apart.
+            missing.hidden = false
+            missing.textContent = "A page on a cloud machine can't be shown here yet."
+            return
+          }
           const mount = attach
           void fetch(url, { method: "HEAD", cache: "no-store" })
             .then((answer) => {

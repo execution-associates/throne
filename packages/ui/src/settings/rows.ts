@@ -1,7 +1,7 @@
 // Every row of Settings, section by section: the one list the sections, the
 // search in the header and the command palette are drawn from. `words` are the
 // fields inside a row, by their labels, so searching for a field finds its row.
-import { machines } from "../machines/machines.ts"
+import { machines, offers } from "../machines/machines.ts"
 import type { SettingsSection } from "../routes.ts"
 
 export interface SettingsRow {
@@ -191,10 +191,53 @@ export interface FoundSetting {
   readonly field: string | null
 }
 
-/** The rows there are on this page: "Your machines" only where another can be added. */
+/** What a row sets, by the machine's API, where a machine may lack it; the others are the page's. */
+const sets: Readonly<Record<string, string>> = {
+  "appearance/claude-theme": "GET profiles",
+  "appearance/codex-usage": "GET providers",
+  "agents/new": "GET projects",
+  "agents/setup": "GET setup",
+  "agents/repos": "GET projects/roots",
+  "agents/naming": "GET naming",
+  "agents/profiles": "GET profiles",
+  "agents/subagents": "GET subagents",
+  "agents/updates": "GET claude-updates",
+  "agents/advanced": "GET server-settings",
+  "models/providers": "GET providers",
+  "models/claude-api": "GET claude-api",
+  "models/decisions": "GET decision-models",
+  "models/fallbacks": "GET fallbacks",
+  "notifications/devices": "GET push/devices",
+  "notifications/bots": "GET alerts/settings",
+  "notifications/channels": "GET alerts/channels",
+  "notifications/typing": "GET server-settings",
+  "notifications/advanced": "GET server-settings",
+  "connections/gateway": "GET gateway/servers",
+  "connections/secrets": "GET secrets",
+  "connections/vaults": "GET secrets/links",
+  "connections/calendar": "GET calendar",
+  "connections/cloudflare": "GET server-settings",
+  "connections/shares": "GET shares",
+  "server/machines": "GET machines",
+  "server/remote": "GET server-settings",
+  "server/admins": "GET server-settings",
+  "server/process": "GET server-settings",
+  "server/logging": "GET server-settings",
+  "server/advanced": "GET server-settings",
+  "server/log": "GET log/settings",
+}
+/** Whether this page has the row: what the machine in front can't do has none. */
+export const hasRow = (section: SettingsSection, id: string): boolean => {
+  if (id === "beside" && machines() === undefined) return false
+  const what = sets[`${section}/${id}`]
+  return what === undefined || offers(what)
+}
 /** The rows this page has. */
 export const shown = (): ReadonlyArray<SettingsRow> =>
-  settingsRows.filter((one) => one.id !== "beside" || machines() !== undefined)
+  settingsRows.filter((one) => hasRow(one.section, one.id))
+/** The sections this page has: one without a row isn't there. */
+export const shownSections = () =>
+  settingsSections.filter(({ id }) => shown().some((one) => one.section === id))
 
 /**
  * What a search finds: rows whose section and title hold every word, then the

@@ -8,7 +8,7 @@ import { linkControls } from "../linked/marker.ts"
 import { href, SettingsSection, settingsRoute } from "../routes.ts"
 import { cx } from "../ui/cx.ts"
 import { loadAgentSecrets } from "./client.ts"
-import { settingsSections } from "./rows.ts"
+import { shownSections } from "./rows.ts"
 import { count, SettingPage, SettingRows, unread } from "./Setting.ts"
 
 /** The gateway's servers: how many, and how many need a sign-in or failed. */
@@ -80,7 +80,7 @@ export const SettingsNav = Html.component({
       .class("settings-nav flex flex-col gap-1", section !== null && "max-md:hidden")
       .attr("aria-label", "Settings sections")
       .children(
-        settingsSections.map((one, i) => {
+        shownSections().map((one, i) => {
           // With no section in the URL a desktop shows the first; a phone shows only this list.
           const on = one.id === section || (section === null && i === 0)
           return h.a

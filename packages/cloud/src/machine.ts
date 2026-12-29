@@ -12,7 +12,7 @@ import { AgentSecrets } from "../../server/src/agent-secrets.ts"
 import { agentSecretActions } from "../../server/src/api-agent-secrets.ts"
 import { calendarActions } from "../../server/src/api-calendar.ts"
 import { docActions } from "../../server/src/api-docs.ts"
-import { toolsFor } from "../../server/src/api-server-settings.ts"
+import { refusedOffLocal, toolsFor } from "../../server/src/api-server-settings.ts"
 import { readCalendar, writeCalendar } from "../../server/src/calendar.ts"
 import { ownerAccess } from "../../server/src/doc-access.ts"
 import { type DocSocketData, DocSockets } from "../../server/src/docs-socket.ts"
@@ -81,7 +81,13 @@ export class Machine extends DurableObject<Env> {
       ),
     ]
     const { routes } = actionRoutes("access", actions, (_entry, run) => run())
+    // What there is here, by the action's method and path: the page offers no more than that.
+    const offers = actions
+      // Not what it refuses whoever asks from here: the log's settings are its own shell's.
+      .filter((one) => !refusedOffLocal("access", one.name) && !one.path.startsWith("log/settings"))
+      .map((one) => `${one.method} ${one.path}`)
     const app = httpHandler([
+      route("/api/offers", () => Response.json({ offers })),
       route("/mcp", ({ request }) => serveMcp(request, tools)),
       ...routes,
       route("/api/jobs/:name/ui", ({ request }, { name }) =>

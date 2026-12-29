@@ -71,10 +71,7 @@ export const runFront = (
   const log = modalLog()
   let app: Fiber.Fiber<unknown, unknown> | undefined
   const begin = () => {
-    const front = all.front()!
-    sit(front.id)
-    // A machine over a link has no address that a picture or a frame could name (linked/marker.ts).
-    ;(globalThis as { __throneLinked?: boolean }).__throneLinked = front.kind === "own"
+    sit(all.front()!.id)
     const root = document.getElementById("app")!
     const props = Router.currentRoute(AppRoute).pipe(
       Effect.map((route) => ({ route, now: Date.now() })),

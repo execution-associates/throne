@@ -4,7 +4,7 @@
 import { shownName } from "./domain/machineId.ts"
 import { lookAgain } from "./machines/follow.ts"
 import { tellOutcome } from "./machines/known.ts"
-import { type Steady, steady } from "./machines/machines.ts"
+import { type Steady, steady, offers } from "./machines/machines.ts"
 import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
@@ -994,6 +994,11 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
   Effect.fnUntraced(function* (changes) {
     yield* Effect.acquireRelease(
       Effect.sync(() => {
+        // A machine without agents says so itself, and is not asked.
+        if (!offers("GET fleet")) {
+          Queue.offerUnsafe(changes, null)
+          return () => {}
+        }
         let source: EventSource | undefined
         let again: ReturnType<typeof setTimeout> | undefined
         let down: ReturnType<typeof setTimeout> | undefined

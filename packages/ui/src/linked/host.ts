@@ -1,6 +1,6 @@
 // What the page needs from wherever it runs: the desktop app, which keeps the keys in its own
 // part (app.ts), or an ordinary browser, where the page holds them as far as a page can (web.ts).
-import type { AssistantLevel, PasskeyProof, SessionProve } from "@throne/link/talk"
+import type { AssistantLevel, PasskeyProof, SessionProve, Times } from "@throne/link/talk"
 import type { OpenSession } from "./wire.ts"
 
 export interface Machine {
@@ -67,6 +67,29 @@ export interface Assistants {
   readonly refuse: (request: string) => Promise<string>
 }
 
+/** The site's own way to the person's cloud machine (machines/cloud.ts). */
+export interface CloudSite {
+  /** The machine, when this account has one; fails where the site can't be reached. */
+  readonly about: () => Promise<
+    | (Machine & {
+        /** Whether it is open to this browser; else it takes the passkey, at the sign-in. */
+        readonly open: boolean
+        readonly times: Times
+      })
+    | null
+  >
+  readonly touch: () => Promise<unknown>
+  /** Closes it to this browser, whatever tab asks. */
+  readonly lock: () => Promise<unknown>
+  /** The times that stand then. */
+  readonly setTimes: (times: Times) => Promise<Times>
+  /** To the sign-in for the passkey, and back here. */
+  readonly unlock: () => void
+  /** The browser's own, from before the page's go to a machine. */
+  readonly fetch: typeof fetch
+  readonly Socket: typeof WebSocket
+}
+
 export interface Host {
   /** What this is, in a sentence: "this app". */
   readonly name: "app" | "browser"
@@ -93,6 +116,8 @@ export interface Host {
     readonly keep: (id: string, ticket: string) => Promise<unknown>
     readonly drop: (id: string) => Promise<unknown>
   }
+  /** Where the site has cloud machines of its own. */
+  readonly cloud?: CloudSite
   /** Lets an assistant into a machine with one tap, and says so to the site. */
   readonly assistants?: Assistants
 }

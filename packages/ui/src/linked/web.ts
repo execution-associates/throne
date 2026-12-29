@@ -33,7 +33,7 @@ import {
   tokenHash,
 } from "@throne/link"
 import { type Control, Mux } from "@throne/link/mux"
-import type { Assistants, Host, Machine, Seen } from "./host.ts"
+import type { Assistants, CloudSite, Host, Machine, Seen } from "./host.ts"
 import {
   dropMachine,
   dropToken,
@@ -539,6 +539,35 @@ const sessions =
     }
   }
 
+const cloud: CloudSite = {
+  about: async () => {
+    const answer = await ask("/api/cloud", { signal: AbortSignal.timeout(20_000) })
+    // A site that knows of no cloud machines has none.
+    if (answer.status === 404) return null
+    if (!answer.ok) throw new Error("unreachable")
+    return (
+      ((await answer.json()) as { machine?: Awaited<ReturnType<CloudSite["about"]>> }).machine ??
+      null
+    )
+  },
+  touch: () => json("/api/cloud/touch", post({})),
+  lock: async () => {
+    const answer = await ask("/api/cloud/lock", { ...post({}), keepalive: true })
+    // Whoever is signed out, or has none any more, has it closed as well.
+    if (answer.status >= 500) throw new Error("unreachable")
+  },
+  setTimes: async (times) => {
+    const answer = await ask("/api/cloud/times", post(times))
+    if (answer.status === 403) throw new Error("fresh")
+    if (!answer.ok) throw new Error("unreachable")
+    return (await answer.json()) as typeof times
+  },
+  unlock: () =>
+    location.assign(`/api/signin/start?fresh&to=${encodeURIComponent(location.pathname)}`),
+  fetch: ask,
+  Socket,
+}
+
 export const web: Host = {
   name: "browser",
   signIn: {
@@ -605,4 +634,5 @@ export const web: Host = {
   prove: ({ challenge, passkey }) => sign(challenge, [passkey]),
   tickets: { take: takeTicket, keep: keepTicket, drop: dropTickets },
   assistants,
+  cloud,
 }

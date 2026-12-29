@@ -1,7 +1,7 @@
 import type { Times } from "@throne/link/talk"
 import { inClaude } from "../embed/marker.ts"
 
-/** Whether this page is the app's own, showing a machine behind a site (linked/main.ts). */
+/** Whether this page is one of machines behind a site, and none's own (linked/page.ts). */
 export const linked = (): boolean =>
   (globalThis as { __throneLinked?: boolean }).__throneLinked === true
 
@@ -11,11 +11,16 @@ export const linked = (): boolean =>
  */
 export const carried = (): boolean => inClaude() || linked()
 
+/** Whether the machine in front is a cloud machine, which the site runs. */
+export const inCloud = (): boolean => linkControls()?.cloud === true
+
 /** What the linked page itself can do, for the rows in Settings that offer it. */
 export interface LinkControls {
   readonly name: "app" | "browser"
+  /** The one in front is a cloud machine, which the site opens and not a key of this browser's. */
+  readonly cloud?: true
   /** Lets another browser or phone in, from here. */
-  readonly invite: () => void
+  readonly invite?: () => void
   readonly lock: () => void
   /** How long the machine stays open, by its own word. */
   readonly times: () => Times

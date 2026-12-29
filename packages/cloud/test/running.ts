@@ -67,42 +67,45 @@ export async function cut(): Promise<void> {
 /** What the Workers printed since they last started. */
 export const printed = () => readFileSync(join(kept, "log"), "utf8")
 
+/** Builds them and starts them; `over` ends them and takes away what they kept. */
+export async function begin(): Promise<void> {
+  dir = mkdtempSync(join(tmpdir(), "throne-cloud-"))
+  kept = mkdtempSync(join(tmpdir(), "throne-cloud-state-"))
+  const [door, throne, kit] = await Promise.all([
+    build({ entry: join(import.meta.dir, "door.ts"), mode: "test" }),
+    build({ entry: join(import.meta.dir, "../src/machine.ts"), mode: "test" }),
+    jobKit(),
+  ])
+  writeFileSync(join(dir, "worker.js"), door)
+  writeFileSync(join(dir, "throne.txt"), throne)
+  writeFileSync(join(dir, "job-kit.txt"), kit)
+  writeFileSync(
+    join(dir, "wrangler.json"),
+    JSON.stringify({
+      name: "cloud-test",
+      main: "worker.js",
+      no_bundle: true,
+      ...settings,
+      vars: { SEALING_KEY: key },
+      services: [{ binding: "DOOR", service: "cloud-test", entrypoint: "Door" }],
+      rules: [{ type: "Text", globs: ["*.txt"], fallthrough: false }],
+      worker_loaders: [{ binding: "LOADER" }],
+      durable_objects: { bindings: [{ name: "GUARDS", class_name: "Guard" }] },
+      migrations: [{ tag: "v1", new_sqlite_classes: ["Guard"] }],
+    }),
+  )
+  await start()
+}
+export async function over(): Promise<void> {
+  await stop()
+  if (process.env.KEEP)
+    console.log(printed().slice(-6000), readFileSync(join(kept, "errors"), "utf8").slice(-3000))
+  for (const one of [dir, kept]) rmSync(one, { recursive: true, force: true })
+}
 /** Runs them for the length of a test file. Called once, at its top. */
 export function useMachines(): void {
-  beforeAll(async () => {
-    dir = mkdtempSync(join(tmpdir(), "throne-cloud-"))
-    kept = mkdtempSync(join(tmpdir(), "throne-cloud-state-"))
-    const [door, throne, kit] = await Promise.all([
-      build({ entry: join(import.meta.dir, "door.ts"), mode: "test" }),
-      build({ entry: join(import.meta.dir, "../src/machine.ts"), mode: "test" }),
-      jobKit(),
-    ])
-    writeFileSync(join(dir, "worker.js"), door)
-    writeFileSync(join(dir, "throne.txt"), throne)
-    writeFileSync(join(dir, "job-kit.txt"), kit)
-    writeFileSync(
-      join(dir, "wrangler.json"),
-      JSON.stringify({
-        name: "cloud-test",
-        main: "worker.js",
-        no_bundle: true,
-        ...settings,
-        vars: { SEALING_KEY: key },
-        services: [{ binding: "DOOR", service: "cloud-test", entrypoint: "Door" }],
-        rules: [{ type: "Text", globs: ["*.txt"], fallthrough: false }],
-        worker_loaders: [{ binding: "LOADER" }],
-        durable_objects: { bindings: [{ name: "GUARDS", class_name: "Guard" }] },
-        migrations: [{ tag: "v1", new_sqlite_classes: ["Guard"] }],
-      }),
-    )
-    await start()
-  }, 60_000)
-  afterAll(async () => {
-    await stop()
-    if (process.env.KEEP)
-      console.log(printed().slice(-6000), readFileSync(join(kept, "errors"), "utf8").slice(-3000))
-    for (const one of [dir, kept]) rmSync(one, { recursive: true, force: true })
-  })
+  beforeAll(begin, 60_000)
+  afterAll(over)
 }
 
 /** An account, as the site speaks for it. */

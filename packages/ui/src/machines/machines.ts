@@ -30,6 +30,11 @@ export interface Machine {
   readonly kind: "cloud" | "own"
   readonly way: Way
   readonly reach: Reach
+  /**
+   * What it can do, by its own word: each of its API's methods and paths, "POST agents". None: all
+   * that this page knows of.
+   */
+  readonly offers?: ReadonlyArray<string>
   /** Opens a locked one; from a press, since a passkey is asked for. */
   readonly unlock?: () => void
   /** The person did something on it, though another is in front. */
@@ -192,6 +197,9 @@ const plain: Steady = {
 }
 export const steady = (): Steady => now ?? plain
 export const setSteady = (next: Steady) => void (now = next)
+
+/** Whether the machine in front can do this: `what` is a method and a path of its API's. */
+export const offers = (what: string): boolean => here?.front()?.offers?.includes(what) ?? true
 
 /** This page's machines; none on a page that has one Throne and nothing else. */
 let here: Machines | undefined

@@ -228,7 +228,7 @@ import {
   SavePinOn,
   UnlockMachine,
 } from "./machines/commands.ts"
-import { machines } from "./machines/machines.ts"
+import { machines, offers } from "./machines/machines.ts"
 import { cameForward, noteFront, takeFirst, withKnown } from "./machines/known.ts"
 import { besideChanges, outcomes } from "./machines/watch.ts"
 import {
@@ -351,7 +351,7 @@ import {
   docsRoute,
   onOther,
 } from "./routes.ts"
-import { sectionLabel, settingsSections, shown as shownSettings } from "./settings/rows.ts"
+import { sectionLabel, shown as shownSettings, shownSections } from "./settings/rows.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { endPeek, leavePeek, peekEnding, peekOpen, turnPeek } from "./domain/peek.ts"
@@ -894,7 +894,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       })
     }
   }
-  for (const section of settingsSections) {
+  for (const section of shownSections()) {
     items.push({
       id: `settings:${section.id}`,
       label: section.label,
@@ -1020,8 +1020,12 @@ const menuItemsOf = (
                 })),
             ]
           : [
-              { id: "agent", label: "New agent", danger: false },
-              { id: "terminal", label: "New terminal", danger: false },
+              ...(offers("POST agents")
+                ? [{ id: "agent", label: "New agent", danger: false }]
+                : []),
+              ...(offers("POST terminals")
+                ? [{ id: "terminal", label: "New terminal", danger: false }]
+                : []),
             ]),
         { id: "doc", label: "New doc", danger: false, apart: true },
         { id: "job", label: "New job", danger: false },
@@ -3095,7 +3099,12 @@ export const App = Html.component({
       case "UnlockedMachine":
         return $.run(UnlockMachine.make({ machine: message.machine }))
       case "LostFleet":
-        return $.set(withWorld({ connected: false }))
+        // A machine without agents has no fleet to be heard of, and nothing is missing.
+        return $.set(
+          withWorld(
+            offers("GET fleet") ? { connected: false } : { connected: true, fleetLoaded: true },
+          ),
+        )
       case "TickedReads": {
         const rev = world.askRev + 1
         const reads = $.set(withWorld({ askRev: rev }))
@@ -3786,6 +3795,15 @@ export const App = Html.component({
       case "ClickedNewAgent":
         return openCreator(model, "last", message.path)
       case "OpenedCreator":
+        if (message.kind === "terminal" ? !offers("POST terminals") : !offers("POST agents"))
+          return $.set(
+            notice(
+              model,
+              message.kind === "terminal"
+                ? `${world.front?.name ?? "This machine"} has no terminals. A machine of your own has them.`
+                : `${world.front?.name ?? "This machine"} runs no agents yet. A machine of your own does.`,
+            ),
+          )
         return openCreator(model, message.kind, message.path)
       case "ChangedCreatorPicks":
         return $.set({

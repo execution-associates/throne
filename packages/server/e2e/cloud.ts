@@ -1,0 +1,144 @@
+// A cloud machine beside one of the person's own, on a site that has both: the real cloud Worker on
+// Cloudflare's runtime, the real page. The site here lets its one person in; who may is the site's.
+import assert from "node:assert/strict"
+import { as, base, begin, over } from "../../cloud/test/running.ts"
+import { isOpen, openInBrowser, press, shows } from "./link-browser.ts"
+import { installCli, installThrone, type System } from "./system.ts"
+
+const whose = "account-ada-1"
+const times = { idle: 12 * 3_600_000, longest: 30 * 86_400_000 }
+
+export async function run(s: System) {
+  await installCli(s.home, "agent")
+  await installThrone(s.home)
+  await begin()
+  /** How the site has it. */
+  const cloud = { on: false, open: true, away: false, locks: 0, touches: 0, times }
+  const no = (code: string, status: number) =>
+    Response.json({ code }, { status, headers: { "throne-site": code } })
+  const { relay, page, site, mistakes, go } = await openInBrowser(s, async (request, url) => {
+    const { pathname, search } = url
+    if (pathname.startsWith("/m/cloud/")) {
+      if (cloud.away) return no("away", 503)
+      if (!cloud.open) return no("locked", 423)
+      const to = `${base}${pathname.slice("/m/cloud".length)}${search}`
+      const headers = new Headers({ "x-test-account": whose })
+      const type = request.headers.get("content-type")
+      if (type) headers.set("content-type", type)
+      const got = await fetch(to, {
+        method: request.method,
+        headers,
+        ...(request.method === "GET" ? {} : { body: await request.arrayBuffer() }),
+      })
+      // As the site gives it on: read, so no longer packed as it came.
+      return new Response(got.body, {
+        status: got.status,
+        headers: { "content-type": got.headers.get("content-type") ?? "" },
+      })
+    }
+    if (!cloud.on) return undefined
+    if (pathname === "/api/cloud")
+      return Response.json({
+        machine: { id: "c_ada0000001", name: "Cloud", open: cloud.open, times: cloud.times },
+      })
+    if (pathname === "/api/cloud/touch") return (cloud.touches++, Response.json({ open: true }))
+    if (pathname === "/api/cloud/lock") {
+      cloud.locks++
+      cloud.open = false
+      return Response.json({ locked: true })
+    }
+    if (pathname === "/api/cloud/times") {
+      cloud.times = (await request.json()) as typeof times
+      return Response.json(cloud.times)
+    }
+    return undefined
+  })
+  const ada = as(whose)
+  const text = () => page.evaluate(() => document.body.innerText)
+  try {
+    await s.api("agents", { scratch: true, prompt: "Survey the harbor" })
+    const filed = JSON.parse(
+      (
+        await ada.tool("ask_user", {
+          question: "Paint the buoy red?",
+          options: [{ id: "red", label: "Red" }],
+        })
+      ).text,
+    ) as { ask_id: string }
+
+    // Somebody who has one begins with it, and their own machine is beside it, with no tap.
+    cloud.on = true
+    await page.evaluate(() => sessionStorage.clear())
+    await page.goto(`${site}/open/`)
+    await isOpen(page)
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll<HTMLElement>(".rail .row")].some(
+          (one) => one.innerText.includes("Survey the harbor") && one.querySelector(".row-machine"),
+        ),
+      { timeout: 30_000 },
+    )
+    await shows(page, "Paint the buoy red?")
+
+    // What is asked there is answered there.
+    await page.waitForFunction(
+      () => {
+        const chip = [...document.querySelectorAll<HTMLButtonElement>("article button")].find(
+          (one) => one.textContent!.trim().endsWith("Red"),
+        )
+        chip?.click()
+        return chip !== undefined
+      },
+      { timeout: 15_000 },
+    )
+    await s.until(
+      async () =>
+        JSON.parse((await ada.tool("get_ask", { ask_id: filed.ask_id })).text).state === "answered",
+      "the answer to reach the cloud machine",
+    )
+
+    // A terminal is offered where there are terminals, and what the cloud can't do has no setting.
+    await page.click(".rail .new-menu")
+    await shows(page, "New terminal on ")
+    assert.ok(!(await text()).includes("New terminal on Cloud"))
+    await page.keyboard.press("Escape")
+    await go("#/settings/server")
+    await shows(page, "Your machines")
+    assert.ok(!(await text()).includes("Remote access"))
+
+    // It can't be reached for a while: that is said, and it comes back by itself.
+    cloud.away = true
+    await go("#/library")
+    await shows(page, "Connection lost. Trying again")
+    cloud.away = false
+    await page.waitForFunction(() => document.getElementById("gate")!.dataset.as === "none", {
+      timeout: 20_000,
+    })
+
+    // Its times are the site's to keep, and Lock now locks all that the page shows.
+    await go("#/settings/connections")
+    await page.select("[aria-label='Lock when untouched for']", String(3_600_000))
+    await s.until(async () => cloud.times.idle === 3_600_000, "the site to keep the time")
+    assert.ok(cloud.touches > 0, "the site hears that somebody is there")
+    await press(page, "Lock now")
+    await shows(page, "Locked")
+    assert.equal(cloud.locks, 1)
+    // The page made anew is as locked.
+    await page.goto(`${site}/open/`)
+    await shows(page, "Cloud was closed here")
+    // And the list of the others is a way out.
+    await press(page, "Your machines")
+    await page.waitForSelector("ul.machines li", { timeout: 15_000 })
+    await press(page, "Open Cloud")
+    await shows(page, "Cloud was closed here")
+    assert.deepEqual(mistakes, [])
+  } catch (error) {
+    await page
+      .screenshot({ path: `${import.meta.dir}/../../../.dev/e2e/cloud-page.png` })
+      .catch(() => undefined)
+    throw error
+  } finally {
+    relay.stop()
+    await over()
+  }
+}

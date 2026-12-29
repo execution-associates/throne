@@ -252,14 +252,19 @@ export const loadAsks = async (): Promise<
     asks("GET", "/api/chat/asks?state=closed&limit=100"),
     asks("GET", "/api/agent-asks?state=closed&days=7&limit=100"),
   ])
-  if (!bots.ok) return bots
-  const open = [...bots.value, ...(agents.ok ? agents.value : [])]
-  return botsClosed.ok
+  // A throne without chat has no bots to ask, and its agents ask all the same.
+  const noChat = !bots.ok && bots.absent && agents.ok
+  if (!bots.ok && !noChat) return bots
+  const open = [...(bots.ok ? bots.value : []), ...(agents.ok ? agents.value : [])]
+  return botsClosed.ok || noChat
     ? {
         ok: true,
         value: {
           open,
-          closed: [...botsClosed.value, ...(agentsClosed.ok ? agentsClosed.value : [])],
+          closed: [
+            ...(botsClosed.ok ? botsClosed.value : []),
+            ...(agentsClosed.ok ? agentsClosed.value : []),
+          ],
         },
       }
     : { ok: true, value: { open } }

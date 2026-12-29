@@ -9,7 +9,7 @@ import type { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { href, type SettingsSection, settingsRoute } from "../routes.ts"
 import { Intro, Panel, type PanelOptions } from "../ui/Panel.ts"
-import { settingsRowOf } from "./rows.ts"
+import { hasRow, settingsRowOf } from "./rows.ts"
 
 /**
  * The section's open row, null when all are closed. Without it a setting stands
@@ -60,6 +60,9 @@ const Head = <M>(
     )
 }
 
+/** In the place of a row that this page has not. */
+const NoRow = <M>(h: Html.H<M>) => h.div.class("hidden")
+
 /** A setting: a row that opens in place, or a panel where there is no list of rows around it. */
 export const Setting = <M>(
   h: Html.H<M>,
@@ -67,6 +70,7 @@ export const Setting = <M>(
   ...body: View.Children<M, never>
 ) => {
   if (options.open === undefined) return Panel(h, options, ...body)
+  if (!hasRow(options.section, options.row)) return NoRow(h)
   const open = options.open === options.row
   const path = `${options.section}/${options.row}`
   return h.div
@@ -104,11 +108,13 @@ export const SettingPage = <M>(
     readonly warn?: boolean
   },
 ) =>
-  h.div
-    .key(`${options.section}/${options.row}`)
-    .class("setting min-w-0")
-    .attr("data-setting", `${options.section}/${options.row}`)
-    .children(Head(h, { ...options, warn: options.warn === true, open: null }))
+  !hasRow(options.section, options.row)
+    ? NoRow(h)
+    : h.div
+        .key(`${options.section}/${options.row}`)
+        .class("setting min-w-0")
+        .attr("data-setting", `${options.section}/${options.row}`)
+        .children(Head(h, { ...options, warn: options.warn === true, open: null }))
 
 /** A row that is one choice: its control sits on it. The URL's row is marked for a moment. */
 export const SettingControl = <M>(
@@ -122,26 +128,32 @@ export const SettingControl = <M>(
   },
   control: View.Input<M, never>,
 ) =>
-  h.div
-    .key(`${options.section}/${options.row}`)
-    .class("setting min-w-0", options.hook ?? false, options.open === options.row && "setting-hit")
-    .attr("data-setting", `${options.section}/${options.row}`)
-    .children(
-      h.div
-        .class(headClass)
+  !hasRow(options.section, options.row)
+    ? NoRow(h)
+    : h.div
+        .key(`${options.section}/${options.row}`)
+        .class(
+          "setting min-w-0",
+          options.hook ?? false,
+          options.open === options.row && "setting-hit",
+        )
+        .attr("data-setting", `${options.section}/${options.row}`)
         .children(
-          h.span
-            .class("setting-name text-14 font-medium text-strong")
-            .children(settingsRowOf(options.section, options.row)?.title ?? ""),
           h.div
-            .class("setting-value flex min-w-0 flex-col items-start gap-1 text-13")
+            .class(headClass)
             .children(
-              control,
-              options.hint !== undefined &&
-                h.span.class("hint text-12 text-muted").children(options.hint),
+              h.span
+                .class("setting-name text-14 font-medium text-strong")
+                .children(settingsRowOf(options.section, options.row)?.title ?? ""),
+              h.div
+                .class("setting-value flex min-w-0 flex-col items-start gap-1 text-13")
+                .children(
+                  control,
+                  options.hint !== undefined &&
+                    h.span.class("hint text-12 text-muted").children(options.hint),
+                ),
             ),
-        ),
-    )
+        )
 
 /** A section's rows in one plate, a hairline between them. */
 export const SettingList = <M>(h: Html.H<M>, ...rows: View.Children<M, never>) =>
