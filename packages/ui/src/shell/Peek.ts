@@ -116,8 +116,10 @@ export const leftPeek = (target: string, shown: boolean) =>
     }),
   )
 
-/** What Escape closes before the peek it is over or in: a menu, a picker, the @ list, a dialog. */
-const above = ".menu, .picker-popup, .mention-list, .modal-popup:not(.peek)"
+/** What Escape closes before the peek it is over or in: a menu, a picker, a dialog, or the @ list of the box being typed in. */
+const above = (): boolean =>
+  document.querySelector(".menu, .picker-popup, .modal-popup:not(.peek)") !== null ||
+  document.activeElement?.matches('[aria-activedescendant^="mentions-"]') === true
 
 /**
  * Escape, wherever the keys are: taken before the chat or terminal that has them, in the
@@ -130,7 +132,7 @@ export const escapedPeek = Stream.callback<ReturnType<typeof AppMessage.ClosedPe
         const take = (event: KeyboardEvent) => {
           if (event.key !== "Escape" || event.isComposing) return
           if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-          if (document.querySelector(above) !== null) return
+          if (above()) return
           event.preventDefault()
           event.stopPropagation()
           Queue.offerUnsafe(closed, AppMessage.ClosedPeek())

@@ -3,7 +3,7 @@
 // own modules only, so it runs from a checkout with nothing installed, and
 // from the copy of infra/ Alchemy runs from (infra/src/stage.ts).
 import { createHash } from "node:crypto"
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 
@@ -210,14 +210,24 @@ export const tree = (checkout = root): string | undefined => {
  * uncommitted ones too, but for what a release writes over it (package.json's version
  * and the notes in docs/releases). A verification run before the commit and the bump
  * therefore still holds after them; anything else that changes, a merge of main
- * included, makes another hash. The checkout's own index is not touched.
+ * included, makes another hash. The checkout's own index is not touched, and what is
+ * hashed is written beside the repository's objects, not into them.
  */
 export const content = (checkout = root): string => {
   const dir = mkdtempSync(join(tmpdir(), "throne-content-"))
+  const objects = attempt(["git", "rev-parse", "--path-format=absolute", "--git-path", "objects"], {
+    cwd: checkout,
+  })
+  mkdirSync(join(dir, "objects"))
   const git = (args: ReadonlyArray<string>, input?: string) => {
     const ran = Bun.spawnSync(["git", ...args], {
       cwd: checkout,
-      env: { ...process.env, GIT_INDEX_FILE: join(dir, "index") },
+      env: {
+        ...process.env,
+        GIT_INDEX_FILE: join(dir, "index"),
+        GIT_OBJECT_DIRECTORY: join(dir, "objects"),
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: objects,
+      },
       ...(input === undefined ? {} : { stdin: Buffer.from(input) }),
       stderr: "pipe",
     })
@@ -248,11 +258,14 @@ export const content = (checkout = root): string => {
 export const stampPath = (checkout = root): string =>
   `${attempt(["git", "rev-parse", "--absolute-git-dir"], { cwd: checkout })}/throne-verified`
 
-/** Whether every check and test has passed on what this checkout holds. */
-export const verified = async (checkout = root): Promise<boolean> => {
-  const stamp = Bun.file(stampPath(checkout))
-  return (await stamp.exists()) && (await stamp.text()).trim() === content(checkout)
+/** The `content` every check and test last passed on, if they have. */
+export const stamped = (checkout = root): string | undefined => {
+  const path = stampPath(checkout)
+  return existsSync(path) ? readFileSync(path, "utf8").trim() : undefined
 }
+
+/** Whether every check and test has passed on what this checkout holds. */
+export const verified = (checkout = root): boolean => stamped(checkout) === content(checkout)
 
 /** Ends the process with a message on stderr. */
 export const fail = (message: string, code = 1): never => {

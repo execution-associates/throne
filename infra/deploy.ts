@@ -73,7 +73,7 @@ main(async () => {
     if (tree() === undefined) fail("deploy: hotfix requires a clean committed tree")
     console.error("deploy: emergency hotfix, skipping full verification")
     skip = true
-  } else if (tree() !== undefined && (await verified())) {
+  } else if (tree() !== undefined && verified()) {
     skip = true
     console.error("deploy: this tree is verified, building without running its checks again")
   }

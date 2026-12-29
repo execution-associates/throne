@@ -265,6 +265,14 @@ async function peek(s: System, address: string) {
   await page.waitForSelector(".peek textarea.compose-field")
   assert.equal(await page.$(".peek .xterm-screen"), null)
   assert.equal(page.url(), at)
+  // Escape closes its @ list first, and leaves it open.
+  await page.click(".peek textarea.compose-field")
+  await page.keyboard.type("@")
+  await page.waitForSelector(".peek .mention-list")
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => document.querySelector(".mention-list") === null)
+  assert.ok(await page.$('.peek[aria-modal="true"]'))
+  await page.keyboard.press("Backspace")
   // A press outside closes it too.
   await page.mouse.click(20, 450)
   await gone()

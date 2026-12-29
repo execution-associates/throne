@@ -44,7 +44,7 @@ test("the host's pinned bun is package.json's", () => {
   expect(packageManager).toBe(`bun@${BUN_VERSION}`)
 })
 
-test("a pass holds through its commit and the release's bump and notes, and no other change", async () => {
+test("a pass holds through its commit and the release's bump and notes, and no other change", () => {
   const dir = mkdtempSync(join(tmpdir(), "throne-verified-"))
   const git = (...args: ReadonlyArray<string>) => {
     const who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath="]
@@ -61,7 +61,7 @@ test("a pass holds through its commit and the release's bump and notes, and no o
     put("a.ts", "one")
     git("add", "-A")
     git("commit", "-q", "-m", "one")
-    expect(await verified(dir)).toBe(false)
+    expect(verified(dir)).toBe(false)
 
     // Verified with a change and a new file not committed yet.
     put("a.ts", "two")
@@ -69,22 +69,22 @@ test("a pass holds through its commit and the release's bump and notes, and no o
     writeFileSync(stampPath(dir), `${content(dir)}\n`)
     git("add", "-A")
     git("commit", "-q", "-m", "two")
-    expect(await verified(dir)).toBe(true)
+    expect(verified(dir)).toBe(true)
     manifest("1.0.1")
     put("docs/releases/v1.0.1.md", "Notes")
     git("add", "-A")
     git("commit", "-q", "-m", "release")
-    expect(await verified(dir)).toBe(true)
+    expect(verified(dir)).toBe(true)
 
     manifest("1.0.1", { more: "1" })
-    expect(await verified(dir)).toBe(false)
+    expect(verified(dir)).toBe(false)
     manifest("1.0.1")
     put("c.ts", "untracked")
-    expect(await verified(dir)).toBe(false)
+    expect(verified(dir)).toBe(false)
     rmSync(join(dir, "c.ts"))
-    expect(await verified(dir)).toBe(true)
+    expect(verified(dir)).toBe(true)
     rmSync(join(dir, "b.ts"))
-    expect(await verified(dir)).toBe(false)
+    expect(verified(dir)).toBe(false)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

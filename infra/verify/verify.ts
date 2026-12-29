@@ -9,7 +9,7 @@
 // infra/deploy.ts builds it without running them again. So it is run as work is
 // finished, beside a dev server, and a wrap finds it done. --again runs it all.
 import { rmSync, writeFileSync } from "node:fs"
-import { content, fail, isb, main, mustIsb, stampPath, verified } from "../src/checkout.ts"
+import { content, fail, isb, main, mustIsb, stamped, stampPath, tree } from "../src/checkout.ts"
 
 main(async () => {
   const args = process.argv.slice(2)
@@ -17,8 +17,8 @@ main(async () => {
   const what = args.find((arg) => arg !== "--again") ?? "all"
   if (!["check", "test", "all"].includes(what))
     fail("usage: bun infra/verify/verify.ts [check|test|all] [--again]", 2)
-  const done = what === "all" && !again && (await verified())
   const before = content()
+  const done = what === "all" && !again && stamped() === before
   await mustIsb(["up", "-d"], { quiet: true })
   const code = await isb([
     "exec",
@@ -30,13 +30,18 @@ main(async () => {
     "verify",
     done ? "release" : what,
   ])
-  // A failure takes back an earlier pass on the same files.
-  if (code !== 0 && what === "all" && (await verified())) rmSync(stampPath(), { force: true })
+  // A full run's failure takes back an earlier pass on the same files; a release's own files,
+  // which are all the short run reads, say nothing of the rest.
+  if (code !== 0 && what === "all" && !done && stamped() === before)
+    rmSync(stampPath(), { force: true })
   if (code !== 0 || what !== "all") return code
-  if (done) console.log(`verified: ${before} (every check and test had passed on it already)`)
-  else if (content() === before) {
-    writeFileSync(stampPath(), `${before}\n`)
-    console.log(`verified: ${before}`)
-  } else console.log("passed, but files changed meanwhile: not verified, run it again")
+  if (content() !== before) {
+    console.log("passed, but files changed meanwhile: not verified, run it again")
+    return 0
+  }
+  if (!done) writeFileSync(stampPath(), `${before}\n`)
+  const loose = tree() === undefined ? ", with files not committed yet: commit them to land it" : ""
+  const already = done ? " (every check and test had passed on it already)" : ""
+  console.log(`verified: ${before}${already}${loose}`)
   return 0
 })

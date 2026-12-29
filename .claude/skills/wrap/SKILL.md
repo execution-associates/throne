@@ -41,6 +41,8 @@ Resolve conflicts here. Read `.claude/skills/wrap/SKILL.md` again now that main 
 
 ## 2. Review with fresh eyes
 
+CLAUDE.md asks for this review as soon as the work is finished, before any wrap. When it was done and its findings settled, go on to verify: only what has changed since then, other than what main brought in, a small fix of its findings, the version and the notes, is reviewed here. When one is still running, wait for it rather than start another.
+
 Have a fresh subagent that did not work on the change review `git diff origin/main...HEAD`: the Agent tool with `model: "opus"` and `effort: "medium"`.
 
 The reviewer gets only the diff, this repo's CLAUDE.md and what the change is for, never this conversation's reasoning. Tell it not to edit, build or commit. How much review depends on what the diff touches:
@@ -73,11 +75,12 @@ If another agent holds it, wait for the directory to go away in a background `un
 With the lock:
 
 ```bash
+git status --porcelain   # prints nothing: what was verified is what is committed
 git fetch origin
 git merge-base --is-ancestor origin/main HEAD && echo current
 ```
 
-When it prints `current`, main has not moved since step 1 and what was verified is final: merge it. Otherwise main moved, and the tree must be merged and verified again. Release the lock first (`rm -rf "$LOCK"`), so the wraps behind this one land while it verifies. Then `git merge origin/main`, make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted (another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists), commit, `bun run verify`, and take the lock again from the top of this step. Review again only when resolving a conflict changed code. After two such misses, the third pass keeps the lock while it merges and verifies, so a busy main cannot starve this wrap. Then:
+Anything `git status` lists was part of what was verified and would not land: release the lock, commit it or move it away, and verify again. When it prints `current`, main has not moved since step 1 and what was verified is final: merge it. Otherwise main moved, and the tree must be merged and verified again. Release the lock first (`rm -rf "$LOCK"`), so the wraps behind this one land while it verifies. Then `git merge origin/main`, make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted (another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists), commit, `bun run verify`, and take the lock again from the top of this step. Review again only when resolving a conflict changed code. After two such misses, the third pass keeps the lock while it merges and verifies, so a busy main cannot starve this wrap. Then:
 
 ```bash
 git -C "$MAIN" merge --no-ff "$feature" -m "Merge $feature: <one line>"   # the hook pushes main
