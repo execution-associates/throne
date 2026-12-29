@@ -9,12 +9,14 @@ import { setLinkControls } from "../linked/marker.ts"
 import type { Machine, Machines, Reach, Way } from "./machines.ts"
 import { readOffers } from "./offers.ts"
 
+/** Where the site answers for it. */
+const prefix = "/m/cloud"
 /**
- * Where the site answers for it. Each request and socket names the machine that this page was opened
- * for, and the site refuses it, before anything is done, where whoever is signed in by then has another
- * (`another_machine`): the cookie that goes along is the browser's, whoever sits before it.
+ * Every request and socket names the machine that this page was opened for, and the site refuses it,
+ * before anything is done, where whoever is signed in by then has another: the cookie that goes along is
+ * the browser's, whoever sits before it. A request says it in this header, a socket in its query.
  */
-const place = (id: string) => `/m/cloud/${id}`
+export const names = "throne-machine"
 /** The site's own no, which a machine can't say: anything else is an answer of the machine's. */
 const siteSays = "throne-site"
 const againMs = 5_000
@@ -43,7 +45,6 @@ export const openCloud = (
   },
 ) => {
   const { id, name } = given
-  const prefix = place(id)
   const machine = { id, name }
   let times: Times = given.times
   let heard: number | null = null
@@ -100,7 +101,10 @@ export const openCloud = (
       if (reach()?.at === "locked") return
       if (!now) {
         // Theirs is gone or switched off, or whoever is signed in now has none: a request tells.
-        const said = await site.fetch(`${prefix}/api/offers`, { method: "HEAD" })
+        const said = await site.fetch(`${prefix}/api/offers`, {
+          method: "HEAD",
+          headers: { [names]: id },
+        })
         if (said.headers.get(siteSays) === "another_machine") return another()
         return reached({ at: "refused", why: "Switched off for now" })
       }
@@ -134,7 +138,9 @@ export const openCloud = (
   const ask = async (path: string, init: RequestInit, reads: boolean): Promise<Response> => {
     let answer: Response
     try {
-      answer = await site.fetch(prefix + path, init)
+      const headers = new Headers(init.headers)
+      headers.set(names, id)
+      answer = await site.fetch(prefix + path, { ...init, headers })
     } catch (error) {
       if (init.signal?.aborted) throw error
       reached({ at: "offline", since: heard })
@@ -169,6 +175,7 @@ export const openCloud = (
       if (path.startsWith("/ws/")) {
         const url = new URL(prefix + path, location.href)
         url.protocol = url.protocol.replace("http", "ws")
+        url.searchParams.set(names, id)
         const socket = new site.Socket(url)
         socket.binaryType = "arraybuffer"
         socket.addEventListener("open", () => hear({ type: "open" }))
@@ -227,7 +234,7 @@ export const openCloud = (
     reached({ at: "locked" })
     // Until the site has heard it, another tab of this browser would still open it.
     const tell = (tries: number): void =>
-      void site.lock(id).catch(() => {
+      void site.lock(id).then(look, () => {
         if (tries > 1) setTimeout(() => tell(tries - 1), 2_000)
       })
     tell(30)

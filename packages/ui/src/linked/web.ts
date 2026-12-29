@@ -550,6 +550,12 @@ const sessions =
     }
   }
 
+/** The same, of this machine alone: the site does nothing to another (machines/cloud.ts, `names`). */
+const named = (id: string, init: RequestInit): RequestInit => {
+  const headers = new Headers(init.headers)
+  headers.set("throne-machine", id)
+  return { ...init, headers }
+}
 const cloud: CloudSite = {
   about: async () => {
     const answer = await ask("/api/cloud", { signal: AbortSignal.timeout(20_000) })
@@ -561,14 +567,14 @@ const cloud: CloudSite = {
       null
     )
   },
-  touch: (id) => json(`/api/cloud/touch?machine=${id}`, post({})),
+  touch: (id) => json("/api/cloud/touch", named(id, post({}))),
   lock: async (id) => {
-    const answer = await ask(`/api/cloud/lock?machine=${id}`, { ...post({}), keepalive: true })
+    const answer = await ask("/api/cloud/lock", { ...named(id, post({})), keepalive: true })
     // Whoever is signed out, or has none any more or another, has it closed as well.
     if (answer.status >= 500) throw new Error("unreachable")
   },
   setTimes: async (id, times) => {
-    const answer = await ask(`/api/cloud/times?machine=${id}`, post(times))
+    const answer = await ask("/api/cloud/times", named(id, post(times)))
     if (answer.status === 403) throw new Error("fresh")
     if (!answer.ok) throw new Error("unreachable")
     return (await answer.json()) as typeof times

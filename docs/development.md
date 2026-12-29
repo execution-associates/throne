@@ -163,7 +163,7 @@ granted to each caller.
       `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self' blob:` and
       `connect-src 'self' blob:`; `assets/worker-*.js`, where Linux runs, has its
       own from the headers that it is sent with, if any, and needs the same.
-    - `/m/cloud/<id>/ws/shell` and `/m/cloud/<id>/ws/net/` go to `Door` as every socket of
+    - `/m/cloud/ws/shell` and `/m/cloud/ws/net/` go to `Door` as every socket of
       the machine's does, their query with them, with `person: true`, and close
       codes from 4000 on come back as they are. A page with a shell has these two
       beside its others, for a moment three.
@@ -2082,18 +2082,20 @@ on` leaves only that one.
     anew comes back to each by its own ticket. Touching the page counts for the machine in
     front, and an answer sent to another counts for that one. Lock now locks them all.
 - **A cloud machine** (`machines/cloud.ts`) is one more of them, on a page whose site has it
-  (`Host.cloud`). It has no link and no key: the page asks the site at `/m/cloud/<id>/…`, which knows its
+  (`Host.cloud`). It has no link and no key: the page asks the site at `/m/cloud/…`, which knows its
   person by their sign-in. A site answers:
   - `GET /api/cloud`: `{machine: null}`, or `{machine: {id: "c_…", name, open, times}}`. With one, the
     page begins with it, also for somebody who has no other machine.
   - `POST /api/cloud/touch`, `/lock` and `/times` (`{idle, longest}`, 403 when longer ones need the
     passkey first). The site keeps the times and the lock. The way to open it again is
     `/api/signin/start?fresh&to=…`.
-  - `/m/cloud/<id>/api/…` and `/m/cloud/<id>/ws/…`: the machine's own, `<id>` being what `/api/cloud`
-    said. The site compares it with the machine of whoever is signed in now, before anything else is
-    done, and refuses any other, or none, with 409 and `throne-site: another_machine`: a cookie is the
-    browser's, and the page may be of the person before. `touch`, `lock` and `times` say it as
-    `?machine=<id>`, with the same refusal. The page then empties itself and is loaded anew.
+  - `/m/cloud/api/…` and `/m/cloud/ws/…`: the machine's own. The page names the machine it was
+    opened for, by the id that `/api/cloud` gave it: a request in the header `throne-machine`, a socket in
+    its query, `throne-machine=c_…`. The site compares it with the machine of whoever is signed in now,
+    before anything reaches a machine, and refuses any other with 409 and `throne-site: another_machine`,
+    a socket before it opens; `touch`, `lock` and `times` name it in the same header, and are 404 then. A
+    cookie is the browser's, and the page may be of the person before: it empties itself and is loaded
+    anew. One that names none is answered by the cookie alone.
     A no of the site's own has the header
     `throne-site` with why (`locked`, `signed_out`, `another_machine`, `not_found`, `away`, `slow_down`, `too_much_open`,
     `too_large`), and nothing else may have it.

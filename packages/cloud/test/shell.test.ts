@@ -38,6 +38,8 @@ const signedIn = (request: Request) => ({
 let late = 0
 /** Whether the site has the machine locked: it lets nobody in, and says why. */
 let locked = false
+/** What a page at /open asked without a name for the machine. */
+const unnamed: string[] = []
 /** What the site calls an account's machine. */
 const idOf = (account: string) => `c_${account.replaceAll("-", "")}`
 /** The site: its page, the shell's files, and the rest by the account's own door. */
@@ -49,12 +51,18 @@ const site = Bun.serve<Peer>({
     const url = new URL(request.url)
     const { search } = url
     const who = signedIn(request)
-    // The page at /open has the machine below /m/cloud/<its id>, and asks the site itself whose it is.
+    // The page at /open has the machine below /m/cloud, and asks the site itself whose it is. It names
+    // the machine that it means each time, and gets to no other.
     const theirs = idOf(who["x-test-account"])
-    const means = /^\/m\/cloud\/(\w+)\//.exec(url.pathname)?.[1]
-    if (means !== undefined && means !== theirs)
-      return Response.json({}, { status: 409, headers: { "throne-site": "another_machine" } })
-    const pathname = means === undefined ? url.pathname : url.pathname.slice(9 + means.length)
+    if (/^\/(m\/cloud|api\/cloud)\/./.test(url.pathname)) {
+      const names = request.headers.get("throne-machine") ?? url.searchParams.get("throne-machine")
+      if (names === null) unnamed.push(url.pathname)
+      if (names !== null && names !== theirs)
+        return url.pathname.startsWith("/m/")
+          ? Response.json({}, { status: 409, headers: { "throne-site": "another_machine" } })
+          : new Response(null, { status: 404 })
+    }
+    const pathname = url.pathname.replace(/^\/m\/cloud(?=\/)/, "")
     if (pathname === "/api/me")
       return Response.json({
         user: { id: who["x-test-account"], email: `${who["x-test-account"]}@example.org` },
@@ -1257,4 +1265,5 @@ test("two people in one browser: nothing of the first is shown or done once the 
   await gone(two)
   await other.close()
   await two.close()
+  expect(unnamed).toEqual([])
 }, 240_000)

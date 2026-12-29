@@ -68,9 +68,11 @@ const page = crypto.randomUUID()
 /** Its disk's name in this browser. */
 const disk = () => `throne-${about?.machine.slice(0, 24)}`
 /** Both sockets say whose page this is: the browser may have become another person's meanwhile. */
-const who = () => `page=${page}&machine=${about?.machine}`
+const who = () => `page=${page}&machine=${about?.machine}${named ? `&throne-machine=${named}` : ""}`
 /** The way to the machine in front, as this browser reaches it. */
 let base = ""
+/** What the site calls that machine, where a site is on the way (machines/cloud.ts, `names`). */
+let named: string | undefined
 const at = (path: string) => {
   const url = new URL(base + path, location.href)
   url.protocol = url.protocol.replace("http", "ws")
@@ -279,7 +281,9 @@ function leave(another = false): void {
 async function whose(): Promise<void> {
   const of = about
   // By the browser's own way, which hears the site's no as well (machines/cloud.ts).
-  const answer = await nativeFetch(`${base}/api/shell`).catch(() => undefined)
+  const answer = await nativeFetch(`${base}/api/shell`, {
+    headers: named ? { "throne-machine": named } : {},
+  }).catch(() => undefined)
   if (!answer || !of || about !== of) return
   if (answer.headers.get("throne-site") === "another_machine") leave(true)
   else if (
@@ -361,7 +365,9 @@ function connect(wait = 1000): void {
 export function offerShell(): void {
   if (begun || !says("GET shell")) return
   begun = true
-  base = machines()?.front()?.at ?? ""
+  const front = machines()?.front()
+  base = front?.at ?? ""
+  named = front?.at === undefined ? undefined : front.id
   hear()
   void (async () => {
     const answer = await fetch("/api/shell")
