@@ -158,7 +158,7 @@ async function backdrop({ base, page, api }: System) {
     backgroundImage: expect.stringContaining("radial-gradient"),
   })
   // Another view's header is a new one, and has it too.
-  await page.click(".rail-places a:nth-child(4)")
+  await page.click(".rail-places .rail-jobs")
   await page.waitForSelector(".backdrops", { hidden: true })
   await waters("another view")
   await page.goBack()
