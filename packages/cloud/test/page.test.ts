@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer-core"
 import { plays } from "./bot.ts"
-import { as, base, hosts, useMachines } from "./running.ts"
+import { as, base, useMachines } from "./running.ts"
 import { script, vars } from "./outside.ts"
 
 const whose = { "x-test-account": "account-ann-1", "x-test-person": "1" }
@@ -311,13 +311,7 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
   await page.close()
 }, 90_000)
 
-test("a bot is made from the page, is talked to there, asks there, and has its settings and channels", async () => {
-  hosts.set("api.telegram.org", (request) =>
-    Response.json({
-      ok: true,
-      result: request.url.endsWith("getMe") ? { username: "harbor_bot" } : true,
-    }),
-  )
+test("a bot is made from the page, is talked to there, asks there, and has its settings", async () => {
   plays(
     "how is the sea",
     () => ({
@@ -378,13 +372,15 @@ test("a bot is made from the page, is talked to there, asks there, and has its s
   await page.goto(`${at}/bot/harbor/setup`)
   await shows(page, "Keep running")
   // What a bot is here comes with the fleet, a moment after the page.
-  await shows(page, "Channels")
+  await page.waitForFunction(() => !document.body.innerText.includes("Environment"), {
+    timeout: 5000,
+  })
   const tabs = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>('.bot-settings [role="tab"]')].map(
       (one) => one.innerText,
     ),
   )
-  expect(tabs).toEqual(["General", "Channels", "Jobs", "Webhooks"])
+  expect(tabs).toEqual(["General", "Jobs", "Webhooks"])
   await shot("general")
   const open = (name: string) =>
     page.evaluate(
@@ -394,21 +390,6 @@ test("a bot is made from the page, is talked to there, asks there, and has its s
           .click(),
       name,
     )
-  await open("Channels")
-  await shows(page, "gets no answer until you let them in")
-  await page.click('input[type="password"]')
-  await page.keyboard.type("123456:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw")
-  // The button stays, for another one.
-  await page.evaluate(() =>
-    [...document.querySelectorAll("button")]
-      .find((one) => one.innerText.trim() === "Connect")!
-      .click(),
-  )
-  await shows(page, "Nobody has written yet.")
-  expect((await page.evaluate(() => document.body.innerText)).toLowerCase()).toContain(
-    "telegram: @harbor_bot",
-  )
-  await shot("channels")
   await open("Jobs")
   await Bun.sleep(700)
   await shot("jobs")

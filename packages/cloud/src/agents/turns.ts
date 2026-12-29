@@ -161,13 +161,6 @@ interface Live {
   shown: number
 }
 
-/** What a bot is told, by whose conversation it is. */
-export interface About {
-  readonly words: string
-  /** It is all that it is told, in the place of what every agent is. */
-  readonly whole: boolean
-}
-
 export interface TurnsDeps {
   readonly db: Db
   readonly net: Pick<AgentHost, "ask" | "left">
@@ -193,7 +186,7 @@ export interface TurnsDeps {
    * no bot's. A bot's conversation goes on for as long as the bot does: it is not stopped for having
    * gone on alone, and is made shorter by itself.
    */
-  readonly about: (session: string) => Promise<About | undefined>
+  readonly about: (session: string) => Promise<string | undefined>
   /** How many may be at work at the same time, and that as many are. */
   readonly atOnce: number
   readonly crowded: () => void
@@ -1139,18 +1132,17 @@ export class Turns {
     const hidden = (value: unknown) => maskText(JSON.stringify(value), masks)
     const added = new Set(JSON.parse(row.tools) as string[])
     const offered = [
-      // Nothing to look for: it has what it has.
-      ...(about?.whole ? [] : [findTool]),
+      findTool,
       ...[...tools.values()].filter((one) => one.first === true || atFirst(one.name)),
       // After the others, so that what comes before them stays cached.
       ...[...added].flatMap((name) => tools.get(name) ?? []),
     ]
     const system = [
       {
-        ...text(about?.whole ? about.words : instructions(new Date(), await this.deps.asksFirst())),
+        ...text(instructions(new Date(), await this.deps.asksFirst())),
         cache_control: { type: "ephemeral" },
       },
-      ...(about === undefined || about.whole ? [] : [text(about.words)]),
+      ...(about === undefined ? [] : [text(about)]),
       ...(row.since > 0 ? [text(await this.earlier(row))] : []),
     ]
     const head = `{"system":${hidden(system)},"tools":${hidden(

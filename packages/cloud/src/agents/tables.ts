@@ -1,6 +1,4 @@
 // What the cloud's agents are kept in, beside throne's own tables (db/sqlite.ts makes and grows them).
-import { channelTables } from "../bots/tables.ts"
-
 export const agentTables = [
   // Its terminal, as herdr-core would report it (core.ts).
   `CREATE TABLE cloud_agents (
@@ -51,21 +49,6 @@ export const agentTables = [
   "bot" TEXT PRIMARY KEY,
   "session" TEXT NOT NULL
 )`,
-  `CREATE TABLE cloud_talks (
-  "bot" TEXT NOT NULL,
-  "person" TEXT NOT NULL,
-  "name" TEXT NOT NULL,
-  "session" TEXT NOT NULL,
-  PRIMARY KEY (bot, person)
-)`,
-  // What a bot asked the person in a conversation with somebody else, where the answer belongs.
-  `CREATE TABLE cloud_talk_asks (
-  "ask" TEXT PRIMARY KEY,
-  "bot" TEXT NOT NULL,
-  "person" TEXT NOT NULL,
-  "name" TEXT NOT NULL
-)`,
-  ...channelTables,
   // The web addresses that the person typed to it, and that the pages it read gave it (turns.ts).
   `CREATE TABLE cloud_given (
   "id" INTEGER PRIMARY KEY AUTOINCREMENT,

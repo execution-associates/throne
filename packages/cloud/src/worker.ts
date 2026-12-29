@@ -9,8 +9,6 @@ import {
   accountOf,
   askerOf,
   caller,
-  guestAsks,
-  guestOf,
   machineOf,
   marked,
   type Open,
@@ -28,8 +26,6 @@ export class Door extends WorkerEntrypoint<Env> {
   override fetch(request: Request): Response | Promise<Response> {
     const open = openOf(request.url)
     if (open) return this.open(request, open)
-    const guest = guestOf(request.url)
-    if (guest) return this.guest(request, guest)
     const to = machineOf(request.url)
     if (!to) return missing()
     // Before anything is answered here or by the guard, as the machine does for the rest (ask.ts).
@@ -71,28 +67,6 @@ export class Door extends WorkerEntrypoint<Env> {
   /** Deletes everything of it. Asked again until it doesn't fail. */
   forget(account: string): Promise<void> {
     return this.env.GUARDS.getByName(accountOf(account)).forget()
-  }
-
-  /** A guest of one bot's. A page of another site's is refused as it is to the person. */
-  private async guest(
-    request: Request,
-    to: NonNullable<ReturnType<typeof guestOf>>,
-  ): Promise<Response> {
-    const { GUARDS, GUESTS, HOOKS_LIMIT, SITE } = this.env
-    if (!GUESTS || !guestAsks(new URL(to.url))) return missing()
-    const cross = refuseCrossSite(request, new URL(SITE).host)
-    if (cross) return cross
-    if (HOOKS_LIMIT && !(await HOOKS_LIMIT.limit({ key: `${to.machine}:${to.who}` })).success)
-      return new Response("too many requests", { status: 429, headers: { "retry-after": "60" } })
-    let id
-    try {
-      id = GUARDS.idFromString(to.machine)
-    } catch {
-      return missing()
-    }
-    const asked = new Request(to.url, request)
-    asked.headers.delete("cookie")
-    return GUARDS.get(id).fetch(asked)
   }
 
   private async open(request: Request, to: Open): Promise<Response> {

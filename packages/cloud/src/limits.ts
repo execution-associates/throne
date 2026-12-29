@@ -21,10 +21,8 @@ export interface Most {
   readonly agents_at_once: number
   /** Agents that agents and jobs start in a day. */
   readonly agents: number
-  /** What bots take up in a day that the person didn't write: their jobs, events, and what others write. */
+  /** What bots take up in a day that the person didn't write: their jobs, and what is pushed to them. */
   readonly bot_turns: number
-  /** Of those, what others write to them. */
-  readonly other_turns: number
   /** Questions in words that rules ask a model in a day, of what is pushed or goes through a pipeline. */
   readonly decisions: number
   /** Jobs that agents made, or gave what starts them, and that start by themselves. */
@@ -42,7 +40,6 @@ export const careful: Most = {
   agents_at_once: 10,
   agents: 200,
   bot_turns: 500,
-  other_turns: 200,
   decisions: 1000,
   agent_jobs: 20,
   storage_mb: 1024,
@@ -155,7 +152,7 @@ const tables = [
   "CREATE TABLE IF NOT EXISTS limits_told (name TEXT PRIMARY KEY, day INTEGER NOT NULL)",
 ]
 /** What a day counts beside: added to a table that may be from before it was. */
-const counts = ["bot_turns", "other_turns", "decisions"]
+const counts = ["bot_turns", "decisions"]
 type Use = { id: string; day: number; since: number; most: number; counted: number; over: number }
 
 export class Limits {
@@ -291,15 +288,12 @@ export class Limits {
     return null
   }
   /** Why a bot takes up nothing now but what the person writes; null when it may, and then it is counted. */
-  turn(other: boolean): Refusal | null {
+  turn(): Refusal | null {
     const { most } = this
     const { day } = this.today()
     const { sql } = this.storage
     const [row] = sql
-      .exec<{ bot_turns: number; other_turns: number }>(
-        "SELECT bot_turns, other_turns FROM limits_days WHERE day=?",
-        day,
-      )
+      .exec<{ bot_turns: number }>("SELECT bot_turns FROM limits_days WHERE day=?", day)
       .toArray()
     const until = (day + 1) * dayMs
     if (row!.bot_turns >= most.bot_turns)
@@ -309,18 +303,7 @@ export class Limits {
         why: `Your bots have taken up ${some(most.bot_turns, "thing")} today beside what you wrote to them, which is as many as they may. What else comes in waits until 00:00 UTC. What you write to them they answer at any time.`,
         until,
       })
-    if (other && row!.other_turns >= most.other_turns)
-      return this.refused({
-        limit: "other_turns",
-        most: most.other_turns,
-        why: `Others have written ${some(most.other_turns, "message")} to your bots today, which is as many as they answer. What else they write waits until 00:00 UTC.`,
-        until,
-      })
-    sql.exec(
-      "UPDATE limits_days SET bot_turns=bot_turns+1, other_turns=other_turns+? WHERE day=?",
-      Number(other),
-      day,
-    )
+    sql.exec("UPDATE limits_days SET bot_turns=bot_turns+1 WHERE day=?", day)
     return null
   }
   /** Why no rule asks a model now; null when it may, and then it is counted. */

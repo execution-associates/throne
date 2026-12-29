@@ -24,15 +24,13 @@ import { BotConnections } from "./Connections.ts"
 import { GrantEditor } from "../gateway/Grants.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
 import { BotAlerts } from "./Alerts.ts"
-import { BotChannels } from "./Channels.ts"
-import { offers, says } from "../machines/machines.ts"
+import { offers } from "../machines/machines.ts"
 import { Webhooks } from "../webhooks/Webhooks.ts"
 import { BotEnv, BotPeople, BotSkills } from "./Sections.ts"
 
 export const SettingsTab = Schema.Literals([
   "general",
   "connections",
-  "channels",
   "jobs",
   "push",
   "people",
@@ -46,7 +44,6 @@ export type SettingsTab = typeof SettingsTab.Type
 const tabNames: Readonly<Record<SettingsTab, string>> = {
   general: "General",
   connections: "Connections",
-  channels: "Channels",
   jobs: "Jobs",
   push: "Webhooks",
   people: "People",
@@ -65,11 +62,7 @@ const needs: Partial<Record<SettingsTab, string>> = {
   launch: "GET bots/:name/env",
 }
 const tabs = () =>
-  SettingsTab.literals.filter((one) =>
-    one === "channels"
-      ? says("GET bots/:name/channels")
-      : needs[one] === undefined || offers(needs[one]),
-  )
+  SettingsTab.literals.filter((one) => needs[one] === undefined || offers(needs[one]))
 /** Whether a bot is a program on a machine, with a folder, arguments and a permission mode to set. */
 const isProgram = () => offers("GET bots/:name/env")
 
@@ -695,8 +688,6 @@ export const BotSettings = Html.component({
           return isProgram() ? general() : agent()
         case "connections":
           return connections()
-        case "channels":
-          return BotChannels(h, { key: name, props: { bot: name } })
         case "jobs":
           return JobsFace(h, {
             key: name,

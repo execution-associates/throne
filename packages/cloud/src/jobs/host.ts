@@ -126,8 +126,8 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
     return this.guard.atLimit(limit)
   }
   /** Why a bot begins no turn now that the person didn't ask for; null when it may, and then it is counted. */
-  async mayTurn(other: boolean): Promise<Refusal | null> {
-    return this.guard.mayTurn(other)
+  async mayTurn(): Promise<Refusal | null> {
+    return this.guard.mayTurn()
   }
   /** Why no rule asks a model now; null when it may, and then it is counted. */
   async mayDecide(): Promise<Refusal | null> {

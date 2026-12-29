@@ -23,7 +23,7 @@ import {
 import { asksModel, type Decision } from "../../../server/src/decisions/rules.ts"
 import { judge } from "./decisions.ts"
 import { askOnce } from "./once.ts"
-import { AgentAsks, type AgentAskView } from "../../../server/src/agent-asks.ts"
+import { AgentAsks } from "../../../server/src/agent-asks.ts"
 import type { Seal } from "../../../server/src/agent-secrets.ts"
 import { toolsFor } from "../../../server/src/api-server-settings.ts"
 import { type ApiDeps, throneActions } from "../../../server/src/api.ts"
@@ -44,7 +44,7 @@ import { Projects } from "../../../server/src/projects.ts"
 import { ReplyInbox } from "../../../server/src/replies.ts"
 import { readSecret, writeSecret } from "../../../server/src/secrets.ts"
 import { voiceActions } from "../../../server/src/voice.ts"
-import { Core, guestLabel, guestOf, refuses } from "./core.ts"
+import { Core, refuses } from "./core.ts"
 import { asAgent, type SecretsPart } from "../apps/secrets.ts"
 import { appPrefix } from "../apps/tools.ts"
 import { home } from "../files/store.ts"
@@ -90,8 +90,6 @@ export interface AgentsDeps {
   readonly mayDecide: () => Promise<Refusal | null>
   readonly mayAgent: () => Promise<Refusal | null>
   readonly crowded: () => void
-  /** An ask was answered, or is over. */
-  readonly settled: (ask: AgentAskView) => Promise<void>
   /** The bots (bots/bots.ts). */
   readonly bots: () => CloudBots
   /** Why nothing more can be kept now. */
@@ -236,11 +234,8 @@ export class Agents {
       key: () => this.key(),
       full: deps.full,
       about: async (session) => {
-        const of = await core.botOf(session)
-        if (!of) return undefined
-        return of.other
-          ? { whole: true, words: await deps.bots().aboutOther(of.bot, of.other.name) }
-          : { whole: false, words: await deps.bots().about(of.bot) }
+        const bot = await core.botOf(session)
+        return bot === undefined ? undefined : deps.bots().about(bot)
       },
       atOnce: deps.most.agents_at_once,
       crowded: deps.crowded,
@@ -269,7 +264,6 @@ export class Agents {
       refused: async () => (speaker().by === "person" ? undefined : onlyThem),
       changed: (ask) => {
         deps.hold(this.prompts.settled(ask).catch(() => undefined))
-        deps.hold(deps.settled(ask))
         this.delivery.kick()
         this.moved()
       },
@@ -597,12 +591,9 @@ export class Agents {
   /** Its tools: throne's, which stay, and the apps' as they are now. */
   private async toolsAt(address: string): Promise<ReadonlyMap<string, AgentTool>> {
     const { labels } = this.core.fleet().terminals.find((one) => one.address === address) ?? {}
-    const bot = labels?.["throne.bot"] ?? labels?.[guestOf]
+    const bot = labels?.["throne.bot"]
     if (bot === undefined) return this.toolsFor(address)
-    const other = labels?.[guestLabel]
-    const chat = (await this.deps.bots().tools(bot, other)).map((one) => [one.name, one] as const)
-    // With somebody else it has those and no others, whatever the conversation comes to.
-    if (other !== undefined) return new Map(chat)
+    const chat = (await this.deps.bots().tools(bot)).map((one) => [one.name, one] as const)
     // It asks in its chat, and there alone.
     const rest = [...(await this.toolsFor(address))].filter(
       ([name]) => !/^(ask_user|get_ask|list_my_asks|withdraw_ask)$/.test(name),
@@ -711,10 +702,6 @@ export class Agents {
   terminals() {
     return this.core.fleet().terminals
   }
-  /** Where a bot talks with somebody else than the person: a conversation of their own (core.ts). */
-  guest(bot: string, person: string, name: string): Promise<string> {
-    return this.core.guest(bot, person, name)
-  }
   /** A line of throne's to a bot. `persons`: what it brings is the person's own word. */
   async say(address: string, line: string, persons: boolean): Promise<void> {
     const sdk = this.terminals().find((one) => one.address === address)?.labels["throne.sdk"]
@@ -725,15 +712,10 @@ export class Agents {
   async forgetBot(bot: string): Promise<void> {
     const { db } = this.deps
     for (const one of this.terminals())
-      if (one.labels["throne.bot"] === bot || one.labels[guestOf] === bot)
+      if (one.labels["throne.bot"] === bot)
         await this.core.call("terminal.kill", { terminal: one.address })
-    const all = await db.all<{ session: string }>(
-      "SELECT session FROM cloud_bots WHERE bot=? UNION SELECT session FROM cloud_talks WHERE bot=?",
-      bot,
-      bot,
-    )
+    const all = await db.all<{ session: string }>("SELECT session FROM cloud_bots WHERE bot=?", bot)
     await db.run("DELETE FROM cloud_bots WHERE bot=?", bot)
-    await db.run("DELETE FROM cloud_talks WHERE bot=?", bot)
     for (const { session } of all) await this.turns.forget(session)
   }
   /** Says a line to it as delivery does (heard.ts). */
@@ -856,7 +838,7 @@ export class Agents {
       Date.now() - keptDays * 86_400_000,
     )
     const left = await db.all<{ id: string }>(
-      "SELECT id FROM cloud_sessions WHERE id NOT IN (SELECT session FROM cloud_agents) AND id NOT IN (SELECT session FROM parked WHERE session IS NOT NULL) AND id NOT IN (SELECT session FROM cloud_bots) AND id NOT IN (SELECT session FROM cloud_talks)",
+      "SELECT id FROM cloud_sessions WHERE id NOT IN (SELECT session FROM cloud_agents) AND id NOT IN (SELECT session FROM parked WHERE session IS NOT NULL) AND id NOT IN (SELECT session FROM cloud_bots)",
     )
     for (const { id } of left) await this.turns.forget(id)
   }

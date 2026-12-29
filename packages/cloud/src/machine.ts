@@ -22,7 +22,7 @@ import { serveMcp } from "../../server/src/mcp.ts"
 import { Sealer } from "../../server/src/sealer.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { asClient, asPage, asProgram } from "./apps/secrets.ts"
-import { askerOf, guestAsks, type Here } from "./address.ts"
+import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
 import { beyond, type Room, writing } from "./db/room.ts"
 import { opened } from "./db/sqlite.ts"
@@ -43,8 +43,6 @@ export interface Env {
   readonly SITE: string
   /** Where its pages' frames are loaded from; SITE where they have no place of their own. */
   readonly PAGES: string
-  /** Where the site lets guests in to a bot, if it does; `/<machine>/<bot>` follows. */
-  readonly GUESTS?: string
   /** What it cannot do itself: its alarm, and the isolates its jobs run in. */
   readonly HOST: Host
   /** The same for its agents: models, public pages, programs, and the pages that are open. */
@@ -144,10 +142,6 @@ export class Machine extends DurableObject<Env> {
     const answered = async (entry: Admitted): Promise<Response> => {
       const { request, url } = entry
       const asker = askerOf(url)
-      if (asker === "guest") {
-        const { bot, email, path } = guestAsks(url)!
-        return asProgram(() => this.parts.bots.guest(request, bot, email, path))
-      }
       if (asker === "nobody" || (asker === "person" && entry.person))
         return asPage(async () => app(entry))
       if (asker === "person" || url.pathname === "/mcp") return asProgram(async () => app(entry))
@@ -244,7 +238,6 @@ export class Machine extends DurableObject<Env> {
       here,
       site: this.env.SITE,
       pages: this.env.PAGES,
-      ...(this.env.GUESTS ? { guestPage: `${this.env.GUESTS}/${this.env.MACHINE}` } : {}),
       host: this.env.HOST,
       hold: (work) => this.ctx.waitUntil(work),
       jobs: () => this.jobs!,

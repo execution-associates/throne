@@ -4,7 +4,6 @@
 // name that they give it. All else that herdr-core does needs a machine, and is refused in one sentence.
 import type { Db } from "@throne/chat-server/pg"
 import {
-  botParentKey,
   type Fleet,
   maskedLabel,
   type Terminal,
@@ -20,10 +19,6 @@ import { home } from "../files/store.ts"
 import type { SdkAgents } from "./sdk.ts"
 import { mostDeep, speaker } from "./who.ts"
 import type { Dialog, Status, Turns } from "./turns.ts"
-
-/** On a conversation of a bot's with somebody else: who, and which bot. */
-export const guestLabel = "throne.guest"
-export const guestOf = "throne.guestOf"
 
 export const refuses =
   "This throne is in the cloud, where there is no machine: no terminals, folders, repositories, bots or programs such as Claude Code. Run Throne on a machine of your own for that."
@@ -426,44 +421,6 @@ export class Core implements SdkAgents {
       "throne.model": model,
     })
   }
-  /** The conversation that a bot has with somebody else, by their id: made with their first word. */
-  async guest(bot: string, person: string, name: string): Promise<string> {
-    const { db } = this.deps
-    const had = await db.get<{ session: string }>(
-      "SELECT session FROM cloud_talks WHERE bot=? AND person=?",
-      bot,
-      person,
-    )
-    const main = [...this.agents.values()].find((one) => one.labels["throne.bot"] === bot)
-    const model = main?.labels["throne.model"] ?? this.deps.model
-    let session = had?.session
-    if (session !== undefined) {
-      const at = this.agentOf(session)
-      if (at !== undefined) return at
-      if (!(await this.turns.session(session))) session = undefined
-    }
-    if (session === undefined) {
-      session = crypto.randomUUID()
-      await this.turns.make(session, model, "")
-      await db.run(
-        "INSERT INTO cloud_talks(bot,person,name,session) VALUES(?,?,?,?) ON CONFLICT(bot,person) DO UPDATE SET session=excluded.session",
-        bot,
-        person,
-        name,
-        session,
-      )
-    }
-    const { address } = await this.up(session, `${name} with ${bot}`.slice(0, 80), {
-      "throne.kind": "agent",
-      "throne.harness": "claude-sdk",
-      "throne.project": "scratch",
-      "throne.parent": botParentKey(bot),
-      "throne.model": model,
-      [guestLabel]: person,
-      [guestOf]: bot,
-    })
-    return address
-  }
   /** Puts a conversation at an address, with nothing said yet. */
   private async up(session: string, title: string, labels: Record<string, string>) {
     const agent: Agent = {
@@ -484,21 +441,13 @@ export class Core implements SdkAgents {
     this.moved()
     return { address: agent.address }
   }
-  /** Which bot a conversation is of, and with whom, if not with the person. */
-  async botOf(
-    session: string,
-  ): Promise<{ bot: string; other?: { id: string; name: string } } | undefined> {
-    const { db } = this.deps
-    const mine = await db.get<{ bot: string }>(
+  /** Which bot a conversation is of. */
+  async botOf(session: string): Promise<string | undefined> {
+    const mine = await this.deps.db.get<{ bot: string }>(
       "SELECT bot FROM cloud_bots WHERE session=?",
       session,
     )
-    if (mine) return mine
-    const talk = await db.get<{ bot: string; person: string; name: string }>(
-      "SELECT bot, person, name FROM cloud_talks WHERE session=?",
-      session,
-    )
-    return talk && { bot: talk.bot, other: { id: talk.person, name: talk.name } }
+    return mine?.bot
   }
   /** Never given twice: an old link never means another agent. */
   private async number(): Promise<number> {

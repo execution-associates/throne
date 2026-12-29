@@ -32,8 +32,6 @@ export interface PartsDeps {
   readonly site: string
   /** The origin that pages' frames are loaded from. */
   readonly pages: string
-  /** Where a guest opens a bot, if the site has such a page (bots/guests.ts). */
-  readonly guestPage?: string
   readonly host: Pick<Host, "code" | "schema" | "mayAgent" | "mayTurn" | "mayDecide" | "atLimit">
   readonly most: Most
   readonly net: AgentHost
@@ -121,16 +119,13 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     files: files.store,
     agents: () => agents,
     jobs,
-    mayTurn: (other) => deps.host.mayTurn(other),
+    mayTurn: () => deps.host.mayTurn(),
     show: (frame) => deps.net.tell("chat", frame),
     changing: (work) => jobs().changing(work),
     hold,
     asked: () => hold(notices.sweep()),
     site,
-    here,
-    guestPage: deps.guestPage,
     sealer,
-    filed: (ask) => agents.asks.filed?.(ask),
     accepts: (device, payload) => notices.accepts(device, payload),
   })
   const notices = cloudNotices({
@@ -170,10 +165,6 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     hold,
     idle: (agent) => jobs().happened("agent_idle", agent),
     bots: () => bots,
-    settled: (ask) =>
-      bots.channels
-        .settled(ask)
-        .catch((error: unknown) => console.log(`channels: not settled: ${String(error)}`)),
     actions: deps.actions,
   })
   const heard = new Heard({

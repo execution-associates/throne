@@ -24,11 +24,6 @@ export interface Env extends ModelEnv, LimitsEnv {
   /** The origin that pages' frames are loaded from, if the site gives them one; it serves nothing else. */
   readonly PAGES?: string
   /**
-   * Where the site lets in guests, whom a person invited to one bot (address.ts, `guestUrl`): the
-   * address before `/<machine>/<bot>`. None: nobody can be invited.
-   */
-  readonly GUESTS?: string
-  /**
    * How often one caller may knock at one machine unknown, at a webhook or for a page's files.
    * Without them only the machine itself says when it is too much.
    */
@@ -79,8 +74,7 @@ export class Guard extends DurableObject<Env> {
       // Its settings are part of the name: an isolate that is there is never given others.
       const site = new URL(this.env.SITE).origin
       const pages = new URL(this.env.PAGES ?? site).origin
-      const guests = this.env.GUESTS?.replace(/\/$/, "") ?? ""
-      const worker = this.env.LOADER.get(`${id}:${version}:${site}:${pages}:${guests}`, () => ({
+      const worker = this.env.LOADER.get(`${id}:${version}:${site}:${pages}`, () => ({
         ...runtime,
         mainModule: "throne.js",
         modules: { "throne.js": program },
@@ -89,7 +83,6 @@ export class Guard extends DurableObject<Env> {
           MACHINE: id,
           SITE: site,
           PAGES: pages,
-          ...(guests ? { GUESTS: guests } : {}),
           HOST: this.ctx.exports.Host({ props: { machine: id } }),
           AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
         },
@@ -146,8 +139,8 @@ export class Guard extends DurableObject<Env> {
     await this.limits.reached(seen[limit](mostOf(this.env, this.ctx.id.toString())))
   }
   /** Why a bot begins no turn now that the person didn't ask for; null when it may, and then it is counted. */
-  mayTurn(other: boolean): Refusal | null {
-    return this.limits.turn(other)
+  mayTurn(): Refusal | null {
+    return this.limits.turn()
   }
   /** Why no rule asks a model now; null when it may, and then it is counted. */
   mayDecide(): Refusal | null {
