@@ -1709,7 +1709,12 @@ on` leaves only that one.
   both handshakes that key is used once, so it is asked ahead of that step
   (`heldKey`, `packages/link/src/noise.ts`) and never leaves the browser's own
   keeping. No script can read it, the page's own included; a copy of the
-  browser's files may, which is what the passkey is for. The app makes an X25519 key for each machine in Rust, keeps it in
+  browser's files may, which is what the passkey is for. Safari can use such a
+  key and can't store it, so there it is stored locked in an AES key that Safari
+  does store. A script on the site's page could unlock and copy that one, and
+  with a ticket kept beside it (below) open the machine from elsewhere, without
+  the passkey, until the machine's times run out or the browser is removed.
+  The app makes an X25519 key for each machine in Rust, keeps it in
   the system's keystore and never hands it to its page
   (`desktop/src-tauri/src/link`, by `snow`). The machine's key and the apps let
   in are in `<state>/managed/identity.json`, mode 0600

@@ -1,6 +1,7 @@
 import { goesTo } from "./gate.ts"
 import { expect, it } from "@effect/vitest"
-import { place } from "./keep.ts"
+import { vi } from "vitest"
+import { newOwnKey, place, usable } from "./keep.ts"
 import { browserName } from "./web.ts"
 
 it("takes no machine that claims a kept one's place, and marks one that borrows its name", () => {
@@ -40,4 +41,25 @@ it("calls itself by its browser and system", () => {
     browserName("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) CriOS/140 Safari/604.1"),
   ).toBe("Chrome on iPhone")
   expect(browserName("curl")).toBe("A browser")
+})
+
+it("keeps a key that works, as it is or locked where a browser can't keep such a key", async () => {
+  const other = await usable(await newOwnKey())
+  // Safari's: it makes the key and uses it, and what it would store is nothing
+  for (const cloned of [
+    () => null,
+    () => {
+      throw new TypeError("Unable to deserialize data.")
+    },
+  ]) {
+    vi.stubGlobal("structuredClone", cloned)
+    const own = await newOwnKey()
+    vi.unstubAllGlobals()
+    if (!("locked" in own)) throw new Error("not locked")
+    expect(own.lock.extractable).toBe(false)
+    const held = await usable(own)
+    expect(held.public).toEqual(own.publicKey)
+    expect(await held.agree(other.public)).toEqual(await other.agree(held.public))
+  }
+  expect("privateKey" in (await newOwnKey())).toBe(true)
 })

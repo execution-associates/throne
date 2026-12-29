@@ -258,6 +258,17 @@ export async function run(s: System) {
     // Another browser is let in from this one: the same words on both, and the passkey here.
     const phone = await (await s.browser.createBrowserContext()).newPage()
     watch(phone)
+    // As Safari does: the browser's own key works, and what would be stored of it is nothing.
+    await phone.evaluateOnNewDocument(() => {
+      const [clone, put] = [structuredClone, IDBObjectStore.prototype.put]
+      const isLost = (one: unknown) => one instanceof CryptoKey && one.algorithm.name === "X25519"
+      window.structuredClone = ((one: unknown) => (isLost(one) ? null : clone(one))) as typeof clone
+      IDBObjectStore.prototype.put = function (one: { own?: { privateKey?: unknown } }, ...key) {
+        if (isLost(one?.own?.privateKey))
+          throw new DOMException("the key path did not yield a value", "DataError")
+        return put.call(this, one, ...key)
+      }
+    })
     await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     const synced = await authenticator(phone)
     for (const credential of await credentials(own.chrome, own.authenticatorId))
