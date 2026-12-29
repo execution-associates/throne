@@ -226,3 +226,15 @@ test("a browser shows the passkey when it opens, comes back once by its ticket, 
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(link.state.at).toBe("apps-only")
 })
+
+test("one that is locked while it is being opened doesn't open", async () => {
+  const { link, asked } = machine()
+  link.unlock()
+  link.lock()
+  await new Promise((done) => setTimeout(done, 50))
+  expect(link.state.at).toBe("locked")
+  expect(asked.some((one) => one.t === "active")).toBe(false)
+  // And the next press opens it.
+  link.unlock()
+  await until(() => link.state.at === "open")
+})

@@ -4,6 +4,8 @@
 // terminal does (closed, or marked done: a resumed one is a new terminal); a
 // bot's when the bot is deleted.
 import type { Db } from "@throne/chat-server/pg"
+import { Schema as S } from "effect"
+import { action, ActionError, type ThroneAction } from "./actions.ts"
 
 /** A bot's pin key. Addresses never hold a colon, so the two never meet. */
 export const botPin = (name: string): string => `bot:${name}`
@@ -80,3 +82,63 @@ export class Pins {
     return next
   }
 }
+
+/** The pins' routes and tools. */
+export const pinActions = (deps: {
+  readonly pins: Pins
+  readonly live: (address: string) => boolean
+  readonly bots: () => ReadonlyArray<string>
+  /** Which pins are of things that are gone, as of now. */
+  readonly gone: () => (key: string) => boolean
+}): ReadonlyArray<ThroneAction> => [
+  action({
+    name: "list_pins",
+    description:
+      "What is pinned to the sidebar, above Agents, in the person's order: agents and terminals by address, bots as bot:<name>. Shared by every device.",
+    method: "GET",
+    path: "pins",
+    run: async () => ({ pins: await deps.pins.all() }),
+  }),
+  action({
+    name: "pin_agent",
+    description:
+      "Pin an agent or terminal to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). A pin goes when its terminal does.",
+    method: "POST",
+    path: "pins",
+    input: S.Struct({
+      terminal: S.String.annotate({ description: "Its address: t7, or macmini/t2." }),
+      pinned: S.Boolean,
+    }),
+    run: async ({ terminal: address, pinned }) => {
+      if (botOfPin(address) !== undefined) throw new ActionError("no such terminal", 404)
+      if (pinned && !deps.live(address)) throw new ActionError("no such terminal", 404)
+      return { pins: await deps.pins.set(address, pinned, deps.gone()) }
+    },
+  }),
+  action({
+    name: "pin_bot",
+    description:
+      "Pin a bot to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). Its pin is bot:<name>, and goes when the bot is deleted.",
+    method: "POST",
+    path: "pins/bot",
+    input: S.Struct({ name: S.String, pinned: S.Boolean }),
+    run: async ({ name, pinned }) => {
+      if (pinned && !deps.bots().includes(name)) throw new ActionError("no such bot", 404)
+      return { pins: await deps.pins.set(botPin(name), pinned, deps.gone()) }
+    },
+  }),
+  action({
+    name: "reorder_pins",
+    description:
+      "Set the order of what is pinned to the sidebar (every device): the pins given first, in that order, then every pin left out, in the order it had. A key that is not pinned is passed over. Returns the pins in their new order.",
+    method: "PUT",
+    path: "pins",
+    input: S.Struct({
+      pins: S.Array(S.String).annotate({ description: "Pin keys, as list_pins gives them." }),
+    }),
+    run: async ({ pins: keys }) => {
+      if (keys.length > 500) throw new ActionError("at most 500 pins")
+      return { pins: await deps.pins.reorder(keys, deps.gone()) }
+    },
+  }),
+]

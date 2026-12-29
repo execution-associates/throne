@@ -16,6 +16,7 @@ import { pageMotion } from "./shell/navigation.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
 import type { View } from "effect/ui"
 import {
+  type Bot,
   askGroupId,
   groupArrived,
   groupMembers,
@@ -31,7 +32,7 @@ import {
   themeJsonSchema,
   themeSchemaPath,
 } from "@throne/protocol"
-import { Effect, Queue, Schedule, Schema, Stream } from "effect"
+import { Effect, type Option, Queue, Schedule, Schema, Stream } from "effect"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
 import { keepSendKey } from "./domain/sendKey.ts"
@@ -208,6 +209,33 @@ import {
   withOpenAsks,
 } from "./domain/chat.ts"
 import { chatEvents } from "./chat/stream.ts"
+import { keyOff, offMachine, shownName } from "./domain/machineId.ts"
+import {
+  calledOf,
+  everyAsk,
+  everyBot,
+  everyTerminal,
+  type OtherMachine,
+  type PageKept,
+  pinsWith,
+  reachWords,
+} from "./domain/others.ts"
+import { missingWords } from "./machines/everywhere.ts"
+import { kept, keptFold, mainOf, several, together } from "./domain/together.ts"
+import { setWhose } from "./machines/whose.ts"
+import {
+  AddMachine,
+  BringForward,
+  canAdd,
+  ForgetMachine,
+  KeepPage,
+  RenameMachine,
+  SavePinOn,
+  UnlockMachine,
+} from "./machines/commands.ts"
+import { machines } from "./machines/machines.ts"
+import { cameForward, noteFront, takeFirst, withKnown } from "./machines/known.ts"
+import { besideChanges, outcomes } from "./machines/watch.ts"
 import {
   ansiFromUi,
   builtInThemes,
@@ -317,6 +345,7 @@ import {
   setupRoute,
   docRoute,
   parkedRoute,
+  type Place,
   placeOf,
   type SettingsSection,
   settingsRoute,
@@ -330,6 +359,7 @@ import {
   areaRoute,
   projectRoute,
   taskRoute,
+  onOther,
 } from "./routes.ts"
 import {
   LoadNeedsMe,
@@ -366,7 +396,7 @@ import {
 } from "./plan/taskActions.ts"
 import { isOpen, projectName, withChange } from "./plan/lens.ts"
 import { dayLabel, dayOf, zoneOf } from "./plan/days.ts"
-import { sectionLabel, settingsRows, settingsSections } from "./settings/rows.ts"
+import { sectionLabel, settingsSections, shown as shownSettings } from "./settings/rows.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { endPeek, leavePeek, peekEnding, peekOpen, turnPeek } from "./domain/peek.ts"
@@ -589,7 +619,7 @@ const BotSession = (
   /** Drawn inside its page's pane, where its asks can be left to the Asks tab. */
   inPane = false,
 ): View.Content<AppMessage, never> => {
-  const terminal = terminalOfBot(model.world.terminals, name)
+  const terminal = terminalOfBot(everyTerminal(model.world), name)
   const bot = model.world.bots.find((one) => one.name === name)
   const starting = bot !== undefined && botState(model.world, bot) === "starting"
   // Starting with no terminal yet: the chat's own shape, waiting, not a blank box.
@@ -628,7 +658,7 @@ const peekTerminal = (model: AppModel): Terminal | undefined => {
   if (!peekOpen(model.peek) && !peekEnding(model.peek)) return undefined
   const { target } = model.peek
   return target.startsWith("bot:")
-    ? terminalOfBot(model.world.terminals, target.slice("bot:".length))
+    ? terminalOfBot(everyTerminal(model.world), target.slice("bot:".length))
     : agentById(model.world, target.slice("agent:".length))
 }
 
@@ -830,9 +860,40 @@ const waitingRoute = (one: Waiting): AppRoute =>
       ? botRoute(one.bot.name)
       : askRoute(one.ask)
 
+/** The pages of one thing, which is on one machine. The lists hold every machine's. */
+const ofOneThing: ReadonlySet<Place["kind"]> = new Set(["doc", "page", "job", "run"])
+/** The pages that every machine has one of: these lead to another machine's. */
+const ofEachMachine: ReadonlySet<Place["kind"]> = new Set(["jobNew", "log", "settings"])
+/** The same page of another machine. */
+const sameOn = (route: AppRoute): AppRoute => {
+  const { kind } = placeOf(route)
+  if (kind === "log") return logRoute
+  return ofEachMachine.has(kind) ? route : nowRoute
+}
+
+/** Every machine of the page, the main one first and then in their order. */
+const machinesOf = (model: AppModel) => {
+  const { front, others = [], machineOrder = [] } = model.world
+  const main = mainOf(model.world)
+  return [
+    ...(front ? [{ ...front, open: true, says: "" }] : []),
+    ...others.map((one) => ({
+      id: one.id,
+      name: one.name,
+      kind: one.kind,
+      open: one.at === "open",
+      says: reachWords(one, model.now).toLowerCase(),
+    })),
+  ].toSorted(
+    (a, b) =>
+      Number(b.id === main) - Number(a.id === main) ||
+      machineOrder.indexOf(a.id) - machineOrder.indexOf(b.id),
+  )
+}
+
 /** Every agent, bot and section the palette can reach, and its actions. */
 export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
-  const world = shownWorld(model)
+  const world = together({ ...model, world: shownWorld(model) }).world
   const items: Array<PaletteItem> = []
   for (const one of waiting(world)) {
     if (one.kind === "agent") {
@@ -928,7 +989,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       group: "Settings",
     })
   }
-  for (const row of settingsRows) {
+  for (const row of shownSettings()) {
     items.push({
       id: `settings:${row.section}/${row.id}`,
       label: row.id === "advanced" ? `Advanced: ${row.words.join(", ")}` : row.title,
@@ -1082,12 +1143,49 @@ const menuItemsOf = (
     return {
       label: "New",
       items: [
-        { id: "agent", label: "New agent", danger: false },
-        { id: "terminal", label: "New terminal", danger: false },
-        { id: "task", label: "New task", danger: false, apart: true },
-        { id: "doc", label: "New doc", danger: false },
+        ...(several(model)
+          ? // On which machine is said, not guessed: the main one first.
+            [
+              ...machinesOf(model)
+                .filter((one) => one.open)
+                .map((one) => ({
+                  id: one.id === model.world.front?.id ? "agent" : `agent@${one.id}`,
+                  label: `New agent on ${one.name}`,
+                  danger: false,
+                })),
+              ...machinesOf(model)
+                .filter((one) => one.open && one.kind === "own")
+                .map((one, at) => ({
+                  id: one.id === model.world.front?.id ? "terminal" : `terminal@${one.id}`,
+                  label: `New terminal on ${one.name}`,
+                  danger: false,
+                  apart: at === 0,
+                })),
+            ]
+          : [
+              { id: "agent", label: "New agent", danger: false },
+              { id: "terminal", label: "New terminal", danger: false },
+            ]),
+        // Tasks are of one machine: a page that shows several has none.
+        ...(several(model) ? [] : [{ id: "task", label: "New task", danger: false, apart: true }]),
+        { id: "doc", label: "New doc", danger: false, apart: several(model) },
         { id: "job", label: "New job", danger: false },
+        ...(canAdd()
+          ? [{ id: "machine", label: "Add a machine", danger: false, apart: true }]
+          : []),
       ],
+    }
+  if (kind === "whose")
+    return {
+      label: "Machines",
+      items: machinesOf(model)
+        .filter((one) => one.kind === "own" || placeOf(model.route).kind !== "log")
+        .map((one) => ({
+          id: one.id,
+          label: one.open ? one.name : `${one.name} (${one.says})`,
+          danger: false,
+          checked: one.id === model.world.front?.id,
+        })),
     }
   if (kind === "group") {
     const group = groupOf(id)
@@ -1147,7 +1245,7 @@ const menuItemsOf = (
         // A row's menu pins it to the sidebar, above Agents; a child goes with its parent.
         ...(onPage || parentOf(terminal) !== undefined
           ? []
-          : model.pins.includes(terminal.address)
+          : pinsWith(model.pins, model.world.others, terminal.address).includes(terminal.address)
             ? [{ id: "unpin", label: "Unpin", danger: false }]
             : [{ id: "pin", label: "Pin", danger: false }]),
         ...(onPage
@@ -1221,7 +1319,9 @@ const menuItemsOf = (
   }
   // A settled ask under Done: the way to who asked, back to life when it has ended.
   if (kind === "ask") {
-    const item = doneItems(model.world).find((one) => one.kind === "ask" && one.ask.id === id)
+    const item = doneItems(together(model).world).find(
+      (one) => one.kind === "ask" && one.ask.id === id,
+    )
     if (item?.kind !== "ask") return { label: id, items: [] }
     const ask = item.ask
     return {
@@ -1254,7 +1354,9 @@ const menuItemsOf = (
       ],
     }
   }
-  const bot = model.world.bots.find((one) => one.name === id)
+  const bot = [...model.world.bots, ...(model.world.others ?? []).flatMap((one) => one.bots)].find(
+    (one) => one.name === id,
+  )
   if (!bot) return { label: id, items: [] }
   const botTerminal = terminalOfBot(model.world.terminals, bot.name)
   const running = !bot.held && (bot.terminal !== null || botTerminal !== undefined)
@@ -1297,7 +1399,7 @@ const menuItemsOf = (
           ...(botTerminal !== undefined && forkable(botTerminal)
             ? [{ id: "fork", label: "Fork", danger: false }]
             : []),
-          model.pins.includes(botPin(bot.name))
+          pinsWith(model.pins, model.world.others, botPin(bot.name)).includes(botPin(bot.name))
             ? { id: "unpin", label: "Unpin", danger: false }
             : { id: "pin", label: "Pin", danger: false },
           ...actions.map((one, at) => ({ ...one, apart: at === 0 })),
@@ -1766,6 +1868,28 @@ const shortcutRows = (model: AppModel) => {
   ]
 }
 
+/** A press on a header's "on titan" (HeaderBar), whichever part of the app drew that header. */
+const whosePresses = Stream.callback<ReturnType<typeof AppMessage.OpenedMenu>>(
+  Effect.fnUntraced(function* (pressed) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const hear = (event: MouseEvent) => {
+          const at = (event.target as Element | null)?.closest?.("[data-whose]")
+          if (!at) return
+          const box = at.getBoundingClientRect()
+          Queue.offerUnsafe(
+            pressed,
+            AppMessage.OpenedMenu({ target: "whose", x: box.left, y: box.bottom }),
+          )
+        }
+        document.addEventListener("click", hear)
+        return () => document.removeEventListener("click", hear)
+      }),
+      (stop) => Effect.sync(stop),
+    )
+  }),
+)
+
 export const App = Html.component({
   name: "App",
   props: AppProps,
@@ -1778,12 +1902,23 @@ export const App = Html.component({
     // An old link to an agent's Changes view: the agent, its Changes tab shown.
     const first = placeOf($.props.route)
     const fromChanges = first.kind === "agent" && first.tab === "changes"
-    const plain = {
-      ...initialModel($.props.route, $.props.now),
+    const plain: { -readonly [K in keyof AppModel]: AppModel[K] } = {
+      // On a page of several machines, what it knows already of the one that has come forward.
+      ...withKnown(initialModel($.props.route, $.props.now)),
       openAsk: $.props.openAsk ?? null,
       // A reload onto a job's tab is that tab opened, too.
       ...(first.kind === "job" ? { jobTabs: { [first.name]: first.tab } } : {}),
     }
+    // What another machine was brought to the front for (New agent on derp).
+    const come = takeFirst()
+    if (come !== undefined)
+      plain.creator = {
+        ...plain.creator,
+        open: true,
+        kind: come === "new-terminal" ? "terminal" : "git",
+        n: 1,
+        last: come === "new-agent",
+      }
     const onChanges = fromChanges
       ? showTab(plain, first.id, "files", { filesView: "changes" })
       : null
@@ -1896,12 +2031,97 @@ export const App = Html.component({
       ...model,
       world: { ...world, ...change },
     })
+    const withOther = (machine: string, change: Partial<OtherMachine>): AppModel =>
+      withWorld({
+        others: (world.others ?? []).map((one) =>
+          one.id === machine ? { ...one, ...change } : one,
+        ),
+      })
+    /** The bots of the machine that a bot of this name is on. */
+    const botsWith = (name: string): ReadonlyArray<Bot> => {
+      const { machine } = offMachine(name)
+      return machine === undefined
+        ? world.bots
+        : ((world.others ?? []).find((one) => one.id === machine)?.bots ?? [])
+    }
+    const withBots = (
+      name: string,
+      change: (bots: ReadonlyArray<Bot>) => ReadonlyArray<Bot>,
+    ): AppModel => {
+      const { machine } = offMachine(name)
+      const bots = change(botsWith(name))
+      return machine === undefined ? withWorld({ bots }) : withOther(machine, { bots })
+    }
+    /** Keeps something for the page as a whole, on screen at once. */
+    const keepPage = (base: AppModel, change: PageKept) =>
+      $.set({ ...base, world: { ...base.world, page: { ...base.world.page, ...change } } }).run(
+        KeepPage.make({ change }),
+      )
+    /** Why a machine can't be gone to now, for the person who tried. */
+    const awayNotice = (base: AppModel, one: OtherMachine | undefined) =>
+      notice(
+        base,
+        one === undefined
+          ? "That machine is no longer in this page."
+          : one.at === "refused"
+            ? `${one.name}: ${one.why}.`
+            : `${one.name} is ${reachWords(one, now).toLowerCase().replace(/…$/, "")}. Try again when it is back.`,
+      )
+    /** Puts another machine in front, at a page of its own. */
+    const bringTo = (
+      base: AppModel,
+      id: string,
+      to: AppRoute,
+      first?: "new-agent" | "new-terminal",
+    ) => {
+      const one = (world.others ?? []).find((other) => other.id === id)
+      return one?.at === "open" || one?.at === "locked"
+        ? $.set(base).run(
+            BringForward.make({
+              machine: id,
+              to: href(to),
+              step: true,
+              ...(first ? { first } : {}),
+              ...(one.at === "locked" ? { unlock: true } : {}),
+            }),
+          )
+        : $.set(awayNotice(base, one))
+    }
+    /** Something made on the main machine, wherever the page is: one list holds all of them. */
+    const mainElsewhere = () => {
+      const main = several(model) ? mainOf(world) : undefined
+      return main !== undefined && main !== world.front?.id ? main : undefined
+    }
+    const renameMachine = (base: AppModel, id: string) => {
+      const name = calledOf(world, id)
+      return name === undefined
+        ? $.set(base)
+        : $.set({ ...base, renaming: { id: `machine:${id}`, draft: name } })
+    }
+    /** The pins on screen, and how a new order of them is kept: the page's, where there are several machines. */
+    const shownPins = () => {
+      const all = together(model)
+      return pinnedOf(all.world, all.pins).map((one) => one.key)
+    }
+    const orderPins = (base: AppModel, order: ReadonlyArray<string>) =>
+      several(base)
+        ? keepPage(base, { pins: order.map((key) => kept(base, key)) })
+        : reorderPins(base, [...order, ...base.pins.filter((one) => !order.includes(one))])
     /** The world's asks once throne learns of `ask`: held while open, kept for Done once settled. */
-    const asksWith = (ask: Ask, now: number): Partial<World> => ({
-      askRev: world.askRev + 1,
-      asks: withAsk(world.asks, ask, now),
-      closedAsks: withClosedAsk(world.closedAsks, ask),
-    })
+    const asksWith = (ask: Ask, now: number): Partial<World> => {
+      const { machine } = offMachine(ask.id)
+      return machine === undefined
+        ? {
+            askRev: world.askRev + 1,
+            asks: withAsk(world.asks, ask, now),
+            closedAsks: withClosedAsk(world.closedAsks, ask),
+          }
+        : {
+            others: (world.others ?? []).map((one) =>
+              one.id === machine ? { ...one, asks: withAsk(one.asks, ask, now) } : one,
+            ),
+          }
+    }
     /**
      * The model once `fresh` asks arrived: each brings its asker's Asks tab
      * forward, and is a toast unless its asker's page draws it already. The
@@ -1933,6 +2153,14 @@ export const App = Html.component({
      * unpinned: on screen at once, kept by throne for every device.
      */
     const pin = (key: string, pinned: boolean) => {
+      const { machine, key: own } = keyOff(key)
+      if (machine !== undefined) {
+        const had = pinsWith(model.pins, world.others, key).filter((one) => one !== key)
+        return $.set({
+          ...withOther(machine, { pins: pinned ? [...had, key] : had }),
+          menu: null,
+        }).run(SavePinOn.make({ machine, key: own, pinned }))
+      }
       const rev = model.pinRev + 1
       const pins = pinned
         ? model.pins.includes(key)
@@ -2157,7 +2385,7 @@ export const App = Html.component({
     }
 
     const answerAsk = (askId: string, choice: string | null, other: string | null) => {
-      const ask = world.asks.find((one) => one.id === askId)
+      const ask = everyAsk(world).find((one) => one.id === askId)
       if (!ask) return $.set(model)
       const label =
         choice === null
@@ -2181,10 +2409,12 @@ export const App = Html.component({
      * notice's Undo (or ⌘Z) brings it back until chat tells the bot.
      */
     const dropAsk = (askId: string) => {
-      const ask = world.asks.find((one) => one.id === askId)
+      const ask = everyAsk(world).find((one) => one.id === askId)
       if (!ask || ask.state !== "open") return $.set(model)
       // A dialog's questions go together: throne dismisses the rest with this one.
-      const gone = Object.fromEntries(groupMembers(world.asks, ask).map((one) => [one.id, true]))
+      const gone = Object.fromEntries(
+        groupMembers(everyAsk(world), ask).map((one) => [one.id, true]),
+      )
       return $.set(
         notice(
           { ...model, answeredAsks: { ...model.answeredAsks, ...gone } },
@@ -2201,7 +2431,7 @@ export const App = Html.component({
       return new Set(
         group === undefined
           ? [ask.id]
-          : [...world.asks, ...world.closedAsks]
+          : [...everyAsk(world), ...world.closedAsks]
               .filter((one) => askGroupId(one) === group)
               .map((one) => one.id),
       )
@@ -2213,11 +2443,11 @@ export const App = Html.component({
      * goes until each has one, and then all go at once.
      */
     const answerGroup = (leadId: string) => {
-      const lead = world.asks.find((one) => one.id === leadId)
+      const lead = everyAsk(world).find((one) => one.id === leadId)
       if (!lead) return $.set(model)
-      const members = groupMembers(world.asks, lead)
+      const members = groupMembers(everyAsk(world), lead)
       // Not before every question has arrived: throne would refuse a part of the dialog.
-      if (groupArrived([...world.asks, ...world.closedAsks], lead) < (lead.group?.size ?? 1))
+      if (groupArrived([...everyAsk(world), ...world.closedAsks], lead) < (lead.group?.size ?? 1))
         return $.set(model)
       const answers: Array<{ ask: string; choice: string | null; other: string | null }> = []
       for (const one of members) {
@@ -2438,14 +2668,14 @@ export const App = Html.component({
     const dismissBot = (name: string) =>
       $.set(
         notice(
-          withWorld({
-            bots: world.bots.map((one) =>
+          withBots(name, (bots) =>
+            bots.map((one) =>
               one.name === name && one.health
                 ? { ...one, health: { ...one.health, dismissed: true } }
                 : one,
             ),
-          }),
-          `Dismissed ${name}'s outage. A new one will show again.`,
+          ),
+          `Dismissed ${shownName(name)}'s outage. A new one will show again.`,
         ),
       ).run(DismissBotAlert.make({ name }))
 
@@ -2459,7 +2689,7 @@ export const App = Html.component({
 
     /** The delete dialog, for a bot that is there; one already deleting keeps its dialog. */
     const askDelete = (name: string) =>
-      model.deletingBot?.busy === true || !world.bots.some((one) => one.name === name)
+      model.deletingBot?.busy === true || !botsWith(name).some((one) => one.name === name)
         ? $.set(model)
         : $.set({ ...model, deletingBot: { name, busy: false, error: null } })
 
@@ -2506,6 +2736,19 @@ export const App = Html.component({
     switch (message._tag) {
       case "ChangedRoute": {
         const route = message.route
+        // Another machine's: it comes to the front, and opens there.
+        const there = onOther(route)
+        if (there) {
+          const one = (world.others ?? []).find((other) => other.id === there.machine)
+          if (one?.at === "open") return $.run(BringForward.make(there))
+          // Back where it was: the way there opens first, or there is none.
+          const back = $.set(one?.at === "locked" ? model : awayNotice(model, one)).run(
+            replace(model.route),
+          )
+          return one?.at === "locked"
+            ? back.run(BringForward.make({ ...there, unlock: true, step: true }))
+            : back
+        }
         // Leaving the page stops waiting for a shortcut's keys.
         const left = { ...model, recordingShortcut: null }
         if (route._tag === "Home" || route._tag === "NotFound") {
@@ -2666,7 +2909,9 @@ export const App = Html.component({
           case "parked":
             return $.set(closed).run(go(parkedRoute(Number(rest))))
           case "done-ask": {
-            const ask = doneItems(world).find((one) => one.kind === "ask" && one.ask.id === rest)
+            const ask = doneItems(together(model).world).find(
+              (one) => one.kind === "ask" && one.ask.id === rest,
+            )
             return ask?.kind === "ask"
               ? $.set(closed).run(go(doneAskRoute(ask.ask)))
               : $.set(closed)
@@ -2676,7 +2921,7 @@ export const App = Html.component({
               go(settingsRoute(...(rest.split("/") as [SettingsSection, string?]))),
             )
           case "ask": {
-            const ask = world.asks.find((one) => one.id === rest)
+            const ask = everyAsk(world).find((one) => one.id === rest)
             return ask ? land(askRoute(ask)) : $.set(closed)
           }
           case "new":
@@ -2979,14 +3224,30 @@ export const App = Html.component({
         }
         if (kind === "new") {
           const closed = { ...model, menu: null }
+          const [what = "", on] = message.id.split("@")
+          if (on !== undefined)
+            return bringTo(closed, on, nowRoute, what === "terminal" ? "new-terminal" : "new-agent")
           if (message.id === "doc") return $.set(closed).run(MakeDoc.make())
-          if (message.id === "job") return $.set(closed).run(go(jobNewRoute()))
+          if (message.id === "job") {
+            const main = mainElsewhere()
+            return main === undefined
+              ? $.set(closed).run(go(jobNewRoute()))
+              : bringTo(closed, main, jobNewRoute())
+          }
+          if (message.id === "machine") return $.set(closed).run(AddMachine.make())
           if (message.id === "task")
             return $.set({
               ...closed,
               capture: { open: true, text: "", n: model.capture.n + 1 },
             })
           return openCreator(closed, message.id === "terminal" ? "terminal" : "last", "")
+        }
+        if (kind === "whose") {
+          const closed = { ...model, menu: null }
+          // The same page there: a list, since a thing on this one is not on that.
+          return message.id === world.front?.id
+            ? $.set(closed)
+            : bringTo(closed, message.id, sameOn(model.route))
         }
         if (kind === "group") {
           if (message.id !== "close-all") return $.set(model)
@@ -3076,7 +3337,9 @@ export const App = Html.component({
           return $.set({ ...model, menu: null })
         }
         if (kind === "ask") {
-          const item = doneItems(world).find((one) => one.kind === "ask" && one.ask.id === id)
+          const item = doneItems(together(model).world).find(
+            (one) => one.kind === "ask" && one.ask.id === id,
+          )
           const closed = { ...model, menu: null }
           if (item?.kind !== "ask") return $.set(closed)
           if (message.id === "undo") return reopenAsk(closed, id)
@@ -3162,6 +3425,13 @@ export const App = Html.component({
       }
       case "SubmittedRename": {
         const renaming = model.renaming
+        if (renaming?.id.startsWith("machine:"))
+          return $.set({ ...model, renaming: null }).run(
+            RenameMachine.make({
+              machine: renaming.id.slice("machine:".length),
+              name: renaming.draft,
+            }),
+          )
         if (renaming?.id.startsWith("parked:")) {
           const title = renaming.draft.trim()
           if (title === "") return $.set({ ...model, renaming: null })
@@ -3598,6 +3868,40 @@ export const App = Html.component({
         return reread ? moved.run(LoadChanges.make({ address: onScreen!.address })) : moved
       }
       // The terminals stay as they were last known; only the link is down.
+      case "ChangedMachines": {
+        const next = holdCard(
+          model,
+          withWorld({
+            others: message.others,
+            machineOrder: message.order,
+            machineNames: message.names,
+            page: message.page,
+            ...(message.front ? { front: message.front } : {}),
+          }),
+        )
+        // The first word of a machine is what it had already, not what just came.
+        const known = new Set((world.others ?? []).filter((one) => one.loaded).map((one) => one.id))
+        const was = new Set(everyAsk(world).map((one) => one.id))
+        const fresh = message.others
+          .filter((one) => known.has(one.id))
+          .flatMap((one) => one.asks)
+          .filter((one) => !was.has(one.id))
+        return fresh.length === 0 ? $.set(next) : arrive(next, fresh)
+      }
+      case "PickedMainMachine":
+        return keepPage(model, { main: message.machine })
+      case "ForgotMachine": {
+        const name = calledOf(world, message.machine) ?? "The machine"
+        return $.set(
+          notice(model, `Removed ${name} from this browser. A new code adds it again.`),
+        ).run(ForgetMachine.make({ machine: message.machine }))
+      }
+      case "AskedRenameMachine":
+        return renameMachine(model, message.machine)
+      case "AskedToAddMachine":
+        return $.run(AddMachine.make())
+      case "UnlockedMachine":
+        return $.run(UnlockMachine.make({ machine: message.machine }))
       case "LostFleet":
         return $.set(withWorld({ connected: false }))
       case "TickedReads": {
@@ -3769,7 +4073,7 @@ export const App = Html.component({
         if (one.kind === "ask" && one.ask.group !== undefined) {
           // A dialog of several: a number picks for its first question still without an answer.
           if (message._tag !== "PickedFocused") return model
-          const members = groupMembers(world.asks, one.ask)
+          const members = groupMembers(everyAsk(world), one.ask)
           const next =
             members.find(
               (ask) =>
@@ -3885,6 +4189,10 @@ export const App = Html.component({
         return $.set({ ...model, focusCard: Math.max(0, Math.min(count - 1, to)) })
       }
       case "ToggledAgentOrder": {
+        if (several(model))
+          return keepPage(model, {
+            agentOrder: world.page?.agentOrder === "grouped" ? "priority" : "grouped",
+          })
         const order = model.agentOrder === "priority" ? "grouped" : "priority"
         return $.set({ ...model, agentOrder: order }).run(SaveUiState.make({ agentOrder: order }))
       }
@@ -3915,6 +4223,11 @@ export const App = Html.component({
         return $.set({ ...model, minimizedAsksSaving: rest })
       }
       case "ToggledRailSection": {
+        if (several(model)) {
+          const key = keptFold(model, message.section)
+          const had = world.page?.folded ?? {}
+          return keepPage(model, { folded: { ...had, [key]: had[key] !== true } })
+        }
         const folded = !model.folded[message.section]
         const next = $.set({
           ...model,
@@ -5425,9 +5738,11 @@ export const App = Html.component({
           notice(
             {
               ...gone,
-              world: { ...world, bots: world.bots.filter((one) => one.name !== message.name) },
+              world: withBots(message.name, (bots) =>
+                bots.filter((one) => one.name !== message.name),
+              ).world,
             },
-            `Deleted ${message.name}; its folder stays`,
+            `Deleted ${shownName(message.name)}; its folder stays`,
           ),
         ).run(LoadBots.make())
         return leave ? next.run(go(botsRoute)) : next
@@ -5435,7 +5750,7 @@ export const App = Html.component({
 
       // The pins' order: a drag on a pinned row, or Alt+↑/↓ on it.
       case "PressedPinRow": {
-        const shown = pinnedOf(world, model.pins).map((one) => one.key)
+        const shown = shownPins()
         if (!shown.includes(message.key)) return model
         return $.set({
           ...model,
@@ -5447,17 +5762,19 @@ export const App = Html.component({
             rows: [],
           },
         }).run(
-          ...shown.map((key) =>
-            HtmlCommand.measure(pinLink.at(key), (rect) =>
+          ...shown.map((key) => {
+            const measured = (
+              rect: Option.Option<{ readonly top: number; readonly height: number }>,
+            ) =>
               rect._tag === "Some"
                 ? AppMessage.MeasuredPinRow({
                     key,
                     top: rect.value.top,
                     height: rect.value.height,
                   })
-                : Component.noop,
-            ),
-          ),
+                : Component.noop
+            return HtmlCommand.measure(pinLink.at(key), measured)
+          }),
         )
       }
       case "MeasuredPinRow": {
@@ -5479,25 +5796,21 @@ export const App = Html.component({
         const drag = model.pinDrag
         if (drag === null) return model
         // The order of the pins on screen; any pin of something not there keeps its place after.
-        const shown = pinnedOf(world, model.pins).map((one) => one.key)
-        const drop = drag.active ? dropOf(shown, drag) : null
+        const drop = drag.active ? dropOf(shownPins(), drag) : null
         return drop === null
           ? $.set({ ...model, pinDrag: null })
-          : reorderPins({ ...model, pinDrag: null }, [
-              ...drop.order,
-              ...model.pins.filter((one) => !shown.includes(one)),
-            ])
+          : orderPins({ ...model, pinDrag: null }, drop.order)
       }
       case "CancelledPinDrag":
         return model.pinDrag === null ? model : $.set({ ...model, pinDrag: null })
       case "MovedPin": {
-        const shown = pinnedOf(world, model.pins).map((one) => one.key)
+        const shown = shownPins()
         const order = movedBy(shown, message.key, message.by)
-        if (order === shown) return model
-        return reorderPins(model, [
-          ...order,
-          ...model.pins.filter((one) => !shown.includes(one)),
-        ]).run(HtmlCommand.focus(pinLink.at(message.key), () => Component.noop))
+        return order === shown
+          ? model
+          : orderPins(model, order).run(
+              HtmlCommand.focus(pinLink.at(message.key), () => Component.noop),
+            )
       }
 
       // Appearance and themes.
@@ -6117,6 +6430,21 @@ export const App = Html.component({
         ),
       ),
     ),
+    several(model) && Subscription.make("whose", "live", () => whosePresses),
+    machines() !== undefined &&
+      Subscription.make("machines", "live", () =>
+        besideChanges.pipe(Stream.map((all) => AppMessage.ChangedMachines(all))),
+      ),
+    machines() !== undefined &&
+      Subscription.make("outcomes", "live", () =>
+        outcomes.pipe(
+          Stream.map((one) =>
+            one.taken
+              ? AppMessage.AcceptedChat({ id: one.id })
+              : AppMessage.NotSentChat({ id: one.id, text: one.text, reason: one.reason }),
+          ),
+        ),
+      ),
     // So a card dismissed on another device goes away here too.
     model.visible &&
       Subscription.make("reads", readsEvery, (every) =>
@@ -6421,6 +6749,20 @@ export const App = Html.component({
     // The screen draws the world as the person's own actions left it: held closes gone, answers on their way.
     const model: AppModel = { ...held, world: shownWorld(held) }
     const place = placeOf(model.route)
+    noteFront(model)
+    setWhose(
+      several(model) && model.world.front
+        ? {
+            name: model.world.front.name,
+            shown: ofEachMachine.has(place.kind)
+              ? "menu"
+              : ofOneThing.has(place.kind) && model.world.front.id !== mainOf(model.world)
+                ? "label"
+                : undefined,
+            main: mainOf(model.world),
+          }
+        : undefined,
+    )
     const world = model.world
     const menu = model.menu
     const menuFor = menu === null ? null : menuItemsOf(model, menu.target)
@@ -6436,11 +6778,16 @@ export const App = Html.component({
               return parked ? parkedTerminal(parked) : undefined
             })()
           : renameTarget(world, model.renaming.id)
-    const renamingTitle = renaming === undefined ? undefined : titleOf(renaming)
+    const ofMachine = model.renaming?.id.startsWith("machine:") === true
+    const renamingTitle = ofMachine
+      ? calledOf(world, model.renaming!.id.slice("machine:".length))
+      : renaming === undefined
+        ? undefined
+        : titleOf(renaming)
     const deleting =
       model.deletingBot === null
         ? undefined
-        : world.bots.find((one) => one.name === model.deletingBot?.name)
+        : everyBot(world).find((one) => one.name === model.deletingBot?.name)
     const confirmKids = confirming === undefined ? [] : childrenOf(world, confirming.address)
     const confirmChanges =
       confirming === undefined ? 0 : (world.changes[confirming.address]?.files.length ?? 0)
@@ -6500,6 +6847,8 @@ export const App = Html.component({
           return h.div.class(pageClass).children(
             Bar(h, { title: "Jobs", controls: [JobsTabs(h, "webhooks")] }),
             h.div.class(bodyClass).children(
+              missingWords() !== undefined &&
+                h.p.class("lists-missing text-12 text-muted").children(missingWords()),
               Webhooks(h, {
                 key: "webhooks",
                 props: {
@@ -6513,7 +6862,7 @@ export const App = Html.component({
             ),
           )
         case "now":
-          return NowView(h, model)
+          return NowView(h, together(model))
         case "agents":
           return AgentsList(h, model, place)
         case "bots":
@@ -6621,7 +6970,13 @@ export const App = Html.component({
         case "settings":
           return SettingsView(h, model, place.section, place.row)
         case "jobs":
-          return JobsIndex(h, { key: "jobs", props: { tab: place.tab, now: model.now } })
+          return JobsIndex(h, {
+            key: "jobs",
+            props: {
+              tab: place.tab,
+              now: model.now,
+            },
+          })
         case "job":
           return JobPage(h, {
             key: `job:${place.name}`,
@@ -6759,11 +7114,17 @@ export const App = Html.component({
           !inClaude() &&
           MovingBackdrop(h, wallpaper.video, scrim),
         field &&
-          Field(h, scrim, {
-            fps: model.appearance.motion === false ? 0 : 12,
-            grain: FIELD_GRAIN[prefs.texture],
-            pointer: model.appearance.pointer === true,
-          }),
+          Field(
+            h,
+            scrim,
+            {
+              fps: model.appearance.motion === false ? 0 : 12,
+              grain: FIELD_GRAIN[prefs.texture],
+              pointer: model.appearance.pointer === true,
+            },
+            // It grows in as throne opens, and is there already when another machine comes forward.
+            cameForward(),
+          ),
         // The header's and footer's tide and the sidebar's glyphs, over the field and a picture alike.
         whole &&
           prefs.tide !== 0 &&
@@ -7027,17 +7388,22 @@ export const App = Html.component({
                       ),
                     )
                     .attr("type", "text")
-                    .attr("aria-label", "Title")
-                    .attr("maxlength", "80")
+                    .attr("aria-label", ofMachine ? "Name" : "Title")
+                    .attr("maxlength", ofMachine ? "60" : "80")
                     .attr("value", model.renaming?.draft ?? "")
                     // A shell's starts empty: its name now, faint, as the hint.
                     .attr("placeholder", renamingTitle ?? "")
                     .on("input", ({ value }) => AppMessage.TypedRename({ text: value })),
-                  NameWithAi(h, renamingTitle ?? "it").on("click", AppMessage.NamedWithAi()),
+                  !ofMachine &&
+                    NameWithAi(h, renamingTitle ?? "it").on("click", AppMessage.NamedWithAi()),
                 ),
                 h.p
                   .class("text-12 text-muted")
-                  .children("Leave it empty to show the title its program sets."),
+                  .children(
+                    ofMachine
+                      ? "Leave it empty for the name it gives itself."
+                      : "Leave it empty to show the title its program sets.",
+                  ),
                 h.div
                   .class("flex flex-wrap gap-2")
                   .children(
@@ -7154,7 +7520,7 @@ export const App = Html.component({
                     .title(
                       h.h2.class("confirm-title text-18 font-medium text-strong wrap-anywhere"),
                     )
-                    .children(`Delete ${deleting.name}?`),
+                    .children(`Delete ${shownName(deleting.name)}?`),
                   h.p
                     .class("confirm-text mt-2 text-13 wrap-anywhere")
                     .children(
@@ -7170,7 +7536,9 @@ export const App = Html.component({
                     h.p
                       .class("confirm-error mt-2 text-13 text-bad wrap-anywhere")
                       .attr("role", "alert")
-                      .children(`Could not delete ${deleting.name}: ${model.deletingBot.error}`),
+                      .children(
+                        `Could not delete ${shownName(deleting.name)}: ${model.deletingBot.error}`,
+                      ),
                   h.div.class("confirm-actions mt-4 flex flex-wrap gap-2").children(
                     Button(h, {
                       kind: "danger",

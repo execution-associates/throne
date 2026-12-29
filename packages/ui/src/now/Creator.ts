@@ -1,3 +1,4 @@
+import { whoseName } from "../machines/whose.ts"
 import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
@@ -3178,7 +3179,9 @@ export const Creator = Html.component({
                       "creator-title flex h-control flex-1 items-center whitespace-nowrap text-16 font-medium text-strong",
                     ),
                   )
-                  .children(terminal ? "New terminal" : "New agent"),
+                  .children(
+                    `${terminal ? "New terminal" : "New agent"}${whoseName() === undefined ? "" : ` on ${whoseName()}`}`,
+                  ),
                 h.div.class("creator-close flex min-w-0 flex-1 justify-end").children(
                   dialog
                     .close(h.button.class(buttonClass("icon")))

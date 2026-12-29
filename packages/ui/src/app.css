@@ -87,6 +87,7 @@
   --container-tip: 300px;
   /* Now's pinned strip beside the meeting: never under three pins (size-8,
      gap-1) wide when it has that many; it grows into what the meeting leaves. */
+  --container-machine: 80px;
   --container-pins: 104px;
   /* Container-query sizes: a header folds its toggles below fold; a panel
      stacks its form rows below narrow; a header's meta shows only above meta. */

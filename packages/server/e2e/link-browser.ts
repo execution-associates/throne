@@ -79,7 +79,7 @@ function siteFor() {
   return { relay, known, allowed, closed, site: `http://localhost:${relay.server.port}` }
 }
 
-const authenticator = async (page: Page) => {
+export const authenticator = async (page: Page) => {
   const chrome = await page.createCDPSession()
   await chrome.send("WebAuthn.enable")
   const { authenticatorId } = await chrome.send("WebAuthn.addVirtualAuthenticator", {
@@ -100,11 +100,11 @@ const credentials = async (chrome: CDPSession, authenticatorId: string) =>
   (await chrome.send("WebAuthn.getCredentials", { authenticatorId })).credentials
 
 const button = (label: string) => `xpath///button[normalize-space(.)=${JSON.stringify(label)}]`
-const press = async (page: Page, label: string) => {
+export const press = async (page: Page, label: string) => {
   const found = await page.waitForSelector(button(label), { visible: true, timeout: 15_000 })
   await found!.click()
 }
-const shows = (page: Page, text: string, timeout = 15_000) =>
+export const shows = (page: Page, text: string, timeout = 15_000) =>
   page
     .waitForFunction((want) => document.body.innerText.includes(want), { timeout }, text)
     .catch(async () => {
@@ -113,9 +113,9 @@ const shows = (page: Page, text: string, timeout = 15_000) =>
         `the page never showed ${JSON.stringify(text)}; it says: ${now.slice(0, 600)}`,
       )
     })
-const words = (page: Page) =>
+export const words = (page: Page) =>
   page.$$eval("[data-testid=words] li", (all) => all.map((one) => one.textContent!))
-const isOpen = (page: Page) =>
+export const isOpen = (page: Page) =>
   page
     .waitForFunction(
       () =>

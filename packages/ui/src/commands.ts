@@ -1,6 +1,10 @@
 // The app's requests, each a Command whose answer is a message. Reads put
 // what the server holds into the world; changes answer with a line for the
 // notice. Every one goes through client.ts.
+import { shownName } from "./domain/machineId.ts"
+import { lookAgain } from "./machines/follow.ts"
+import { tellOutcome } from "./machines/known.ts"
+import { type Steady, steady } from "./machines/machines.ts"
 import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
@@ -349,17 +353,31 @@ export const LoadOlderTranscript = Command.make(
 // was in it: a send throne refuses puts them back, so nothing typed is lost.
 const ChatOrigin = { chat: Schema.NullOr(Schema.String), restore: Schema.String }
 
-const accepted = (chat: string | null) =>
-  chat === null ? Component.noop : AppMessage.AcceptedChat({ id: chat })
+/** The app that sent it is over: what came of it is told to the one that is there now. */
+const isOver = (by: Steady) => by.machine !== undefined && by.over?.() === true
 
-const refused = (chat: string | null, restore: string, reason: string) =>
-  chat === null
+const accepted = (chat: string | null, by: Steady) => {
+  if (chat !== null && isOver(by)) tellOutcome(by.machine!, { id: chat, taken: true })
+  return chat === null ? Component.noop : AppMessage.AcceptedChat({ id: chat })
+}
+
+const refused = (chat: string | null, restore: string, reason: string, by: Steady) => {
+  if (chat !== null && isOver(by))
+    tellOutcome(by.machine!, { id: chat, taken: false, text: restore, reason })
+  return chat === null
     ? message(reason, true)
     : AppMessage.NotSentChat({ id: chat, text: restore, reason })
+}
 
-const queueChat = async (terminal: string, text: string, chat: string | null, restore: string) => {
-  const done = await client.queueToTerminal(terminal, text)
-  return done.ok ? accepted(chat) : refused(chat, restore, `Not queued: ${done.reason}`)
+const queueChat = async (
+  terminal: string,
+  text: string,
+  chat: string | null,
+  restore: string,
+  by: Steady = steady(),
+) => {
+  const done = await client.queueToTerminal(terminal, text, by)
+  return done.ok ? accepted(chat, by) : refused(chat, restore, `Not queued: ${done.reason}`, by)
 }
 
 export const SendToTerminal = Command.make(
@@ -374,21 +392,28 @@ export const SendToTerminal = Command.make(
   },
   ({ terminal, text, chat, restore, after }) =>
     Effect.promise(async () => {
+      // The words are for this agent of this machine, whichever is in front by the time they go.
+      const by = steady()
       // A new turn can start without changing herdr-core's working status.
       // If the log moved since the last poll, let the server check it afresh.
       if (after !== undefined) {
-        const latest = await client.loadTranscript(terminal, after)
+        const latest = await client.loadTranscript(terminal, after, by)
         if (!latest.ok || latest.value.cursor !== after)
-          return queueChat(terminal, text, chat, restore)
+          return queueChat(terminal, text, chat, restore, by)
       }
-      const done = await client.sendToTerminal(terminal, text, chat !== null)
+      const done = await client.sendToTerminal(terminal, text, chat !== null, by)
       if (done.ok) {
         // Typed, but the Enter did not start a turn: the words sit in its prompt
         // unsent, and only its terminal shows them. Say so.
         const started = (done.value as { started?: unknown } | null)?.started
         return started === false
-          ? refused(chat, restore, "Not submitted. Check the terminal prompt before trying again.")
-          : accepted(chat)
+          ? refused(
+              chat,
+              restore,
+              "Not submitted. Check the terminal prompt before trying again.",
+              by,
+            )
+          : accepted(chat, by)
       }
       return refused(
         chat,
@@ -396,6 +421,7 @@ export const SendToTerminal = Command.make(
         done.absent
           ? "Sending from the chat is not available yet: type it in the terminal."
           : `Not sent: ${done.reason}`,
+        by,
       )
     }),
 )
@@ -793,22 +819,23 @@ export const BotAction = Command.make(
         )
         if (!restarted.ok && restarted.status === 404) {
           const stopped = await client.stopBot(name)
-          if (!stopped.ok) return message(`Could not restart ${name}: ${stopped.reason}`, true)
+          if (!stopped.ok)
+            return message(`Could not restart ${shownName(name)}: ${stopped.reason}`, true)
           const started = await client.startBot(name)
           return started.ok
-            ? message(`Restarting ${name}.`)
-            : message(`Could not start ${name}: ${started.reason}`, true)
+            ? message(`Restarting ${shownName(name)}.`)
+            : message(`Could not start ${shownName(name)}: ${started.reason}`, true)
         }
         return restarted.ok
-          ? message(`Restarting ${name}.`)
-          : message(`Could not restart ${name}: ${restarted.reason}`, true)
+          ? message(`Restarting ${shownName(name)}.`)
+          : message(`Could not restart ${shownName(name)}: ${restarted.reason}`, true)
       }
       const done = action === "start" ? await client.startBot(name) : await client.stopBot(name)
-      if (!done.ok) return message(`Could not ${action} ${name}: ${done.reason}`, true)
+      if (!done.ok) return message(`Could not ${action} ${shownName(name)}: ${done.reason}`, true)
       return message(
         action === "start"
-          ? `Starting ${name}.`
-          : `Stopped ${name}. Throne leaves it alone until you start it.`,
+          ? `Starting ${shownName(name)}.`
+          : `Stopped ${shownName(name)}. Throne leaves it alone until you start it.`,
       )
     }),
 )
@@ -820,9 +847,10 @@ export const DismissBotAlert = Command.make(
   ({ name }) =>
     Effect.promise(async () => {
       const done = await client.request("POST", `/api/bots/${encodeURIComponent(name)}/dismiss`)
+      lookAgain(name)
       return done.ok
         ? AppMessage.ChangedBot()
-        : message(`Could not dismiss ${name}'s outage: ${done.reason}`, true)
+        : message(`Could not dismiss ${shownName(name)}'s outage: ${done.reason}`, true)
     }),
 )
 
@@ -833,6 +861,7 @@ export const DeleteBot = Command.make(
   ({ name }) =>
     Effect.promise(async () => {
       const done = await client.deleteBot(name)
+      lookAgain(name)
       return AppMessage.DeletedBot({ name, reason: done.ok ? null : done.reason })
     }),
 )

@@ -3,6 +3,8 @@
 // write is copied, and a file pasted or dropped goes to the agent's machine,
 // leaving its path where it landed.
 
+import { offMachine } from "../domain/machineId.ts"
+import { machines, steady } from "../machines/machines.ts"
 import { carried } from "../linked/marker.ts"
 
 /** Writes text to the clipboard; without the async clipboard, through a throwaway field. */
@@ -87,10 +89,22 @@ export const osc52Text = (data: string): string | null => {
   }
 }
 
-/** The machine a terminal's address names (`box/t7`), or "" for this one. */
+/**
+ * The machine a terminal's address names (`box/t7`), or "" for this one. One of another Throne in
+ * this page keeps that Throne's ID before it (`m_…!`, `m_…!box`).
+ */
 export const machineOfAddress = (address: string): string => {
-  const slash = address.indexOf("/")
-  return slash === -1 ? "" : address.slice(0, slash)
+  const { machine, local } = offMachine(address)
+  const slash = local.indexOf("/")
+  return `${machine === undefined ? "" : `${machine}!`}${slash === -1 ? "" : local.slice(0, slash)}`
+}
+
+/** The Throne a place names, and the machine that Throne calls it. */
+const placeOf = (machine: string) => {
+  const at = machine.indexOf("!")
+  return at === -1
+    ? { throne: undefined, machine }
+    : { throne: machine.slice(0, at), machine: machine.slice(at + 1) }
 }
 
 /** Sends a file to `machine` (this one when ""), answering the absolute path it was written to there. */
@@ -127,37 +141,46 @@ const parse = (text: string): PartAnswer["body"] => {
   }
 }
 
-const browserWire: UploadWire = {
-  request: async (method, url) => {
-    const answer = await fetch(url, { method })
-    return { status: answer.status, body: parse(await answer.text()) }
-  },
-  // A fetch cannot say how far its body has got, so a part is an XMLHttpRequest.
-  // Inside Claude and over the link there is only fetch (embed/shims.ts), so there a part is told when it is there.
-  send: async (url, part, progress) => {
-    if (carried()) {
-      const answer = await fetch(url, {
-        method: "PUT",
-        headers: { "content-type": "application/octet-stream" },
-        body: part,
-      })
-      progress(part.size)
+/** Every part of an upload goes to the Throne it was begun on, whichever is in front by then. */
+const browserWire = (throne: string | undefined): UploadWire => {
+  const begun = steady()
+  const ask = (url: string, init: RequestInit) =>
+    throne === undefined || throne === begun.machine
+      ? begun.fetch(url, init)
+      : (machines()?.ask(throne, url, init) ??
+        Promise.reject(new Error("That machine is no longer in this page.")))
+  return {
+    request: async (method, url) => {
+      const answer = await ask(url, { method })
       return { status: answer.status, body: parse(await answer.text()) }
-    }
-    return new Promise((resolve, reject) => {
-      const request = new XMLHttpRequest()
-      request.open("PUT", url)
-      request.setRequestHeader("content-type", "application/octet-stream")
-      request.upload.addEventListener("progress", (event) => progress(event.loaded))
-      request.addEventListener("load", () =>
-        resolve({ status: request.status, body: parse(request.responseText) }),
-      )
-      request.addEventListener("error", () => reject(new TypeError("no connection")))
-      request.addEventListener("abort", () => reject(new Error("upload cancelled")))
-      request.send(part)
-    })
-  },
-  wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+    },
+    // A fetch cannot say how far its body has got, so a part is an XMLHttpRequest.
+    // Inside Claude and over the link there is only fetch (embed/shims.ts), so there a part is told when it is there.
+    send: async (url, part, progress) => {
+      if (carried()) {
+        const answer = await ask(url, {
+          method: "PUT",
+          headers: { "content-type": "application/octet-stream" },
+          body: part,
+        })
+        progress(part.size)
+        return { status: answer.status, body: parse(await answer.text()) }
+      }
+      return new Promise((resolve, reject) => {
+        const request = new XMLHttpRequest()
+        request.open("PUT", url)
+        request.setRequestHeader("content-type", "application/octet-stream")
+        request.upload.addEventListener("progress", (event) => progress(event.loaded))
+        request.addEventListener("load", () =>
+          resolve({ status: request.status, body: parse(request.responseText) }),
+        )
+        request.addEventListener("error", () => reject(new TypeError("no connection")))
+        request.addEventListener("abort", () => reject(new Error("upload cancelled")))
+        request.send(part)
+      })
+    },
+    wait: (ms) => new Promise((done) => setTimeout(done, ms)),
+  }
 }
 
 /** Why a request failed, in words: the server's own, or what its status means. */
@@ -184,9 +207,19 @@ const backoff = (attempt: number) => Math.min(1000 * 2 ** attempt, 15_000)
  */
 export const uploadPasteWithProgress = async (
   file: File,
+  place: string,
+  progress: (sent: number, total: number) => void,
+  wire?: UploadWire,
+): Promise<string> => {
+  const { throne, machine } = placeOf(place)
+  return uploadThrough(file, machine, progress, wire ?? browserWire(throne))
+}
+
+const uploadThrough = async (
+  file: File,
   machine: string,
   progress: (sent: number, total: number) => void,
-  wire: UploadWire = browserWire,
+  wire: UploadWire,
 ): Promise<string> => {
   const query = new URLSearchParams({ size: String(file.size) })
   if (file.name) query.set("name", file.name)

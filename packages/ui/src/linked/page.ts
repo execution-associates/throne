@@ -5,41 +5,30 @@ import "@xterm/xterm/css/xterm.css"
 import "../app.css"
 import "../fonts.css"
 import "./linked.css"
-import { Router } from "effect/ui"
-import { BrowserHost, BrowserRouter } from "effect/ui/html"
-import { Effect, Layer } from "effect"
-import { App } from "../App.ts"
 import { linksToBrowser } from "../desktop.ts"
 import { followMedia } from "../embed/media.ts"
-import { bridgedEventSource, bridgedFetch, bridgedWebSocket } from "../embed/shims.ts"
-import { AppRoute } from "../routes.ts"
 import { atmosphere } from "../spindrift/atmosphere.ts"
 import { followKeyboard } from "../ui/keyboard.ts"
 import { longPressMenus } from "../ui/longPress.ts"
 import { focusUnderOutsidePress } from "../ui/pressThrough.ts"
-import { choose, cover, letAnotherIn, letAssistantIn, tapToOpen } from "./gate.ts"
+import { runFront } from "../machines/front.ts"
+import { openLinks } from "../machines/links.ts"
+import { Machines, steady } from "../machines/machines.ts"
+import { setAdd } from "../machines/commands.ts"
+import { choose, letAssistantIn, nameIt, uncover } from "./gate.ts"
 import type { Host } from "./host.ts"
-import { setLinkControls } from "./marker.ts"
-import { Link } from "./wire.ts"
-
-/** Throne's own faces and backdrops are the app's; the rest of its addresses are the machine's. */
-const bundled = /^\/(?:fonts|wallpapers)\//
 
 /** The machine this tab has open, for when it is loaded anew. */
 const openKey = "throne-open-machine"
+/** What the person calls their machines, and their order. */
+const keptKey = "throne-machines"
 
-const mount = () => {
-  const props = Router.currentRoute(AppRoute).pipe(
-    Effect.map((route) => ({ route, now: Date.now() })),
-  )
-  const Main = BrowserHost.mount(App, props, document.getElementById("app")!).pipe(
-    Layer.provide(BrowserRouter.layerHash({ routes: AppRoute })),
-  )
+/** What the page does once, whichever machine is in front. */
+const once = () => {
   focusUnderOutsidePress()
   followKeyboard()
   longPressMenus()
   linksToBrowser()
-  Layer.launch(Main).pipe(Effect.runFork)
 }
 
 /** A file of the machine's, saved: its address is nothing a browser could go to. */
@@ -53,14 +42,17 @@ const followDownloads = () =>
       if (url.host !== location.host || !url.pathname.startsWith("/api/")) return
       event.preventDefault()
       event.stopPropagation()
-      void fetch(url).then(async (answer) => {
-        if (!answer.ok) return
-        const save = document.createElement("a")
-        save.href = URL.createObjectURL(await answer.blob())
-        save.download = anchor.download || url.searchParams.get("path")?.split("/").at(-1) || "file"
-        save.click()
-        setTimeout(() => URL.revokeObjectURL(save.href), 60_000)
-      })
+      void steady()
+        .fetch(url)
+        .then(async (answer) => {
+          if (!answer.ok) return
+          const save = document.createElement("a")
+          save.href = URL.createObjectURL(await answer.blob())
+          save.download =
+            anchor.download || url.searchParams.get("path")?.split("/").at(-1) || "file"
+          save.click()
+          setTimeout(() => URL.revokeObjectURL(save.href), 60_000)
+        })
     },
     true,
   )
@@ -75,61 +67,58 @@ export const start = async (host: Host) => {
   if (request) return void (await letAssistantIn(host, request))
   const machine = await choose(host, sessionStorage.getItem(openKey))
   sessionStorage.setItem(openKey, machine.id)
-  let opened = false
   const leave = () => {
     sessionStorage.removeItem(openKey)
     history.replaceState(null, "", location.pathname)
     location.reload()
   }
-  const { prove } = host
-  const link: Link = new Link(
-    host.sessions(machine.id),
-    (state) => {
-      if (state.at === "open" && !opened) {
-        opened = true
-        if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/now")
-        mount()
-      }
-      cover(state, machine, host, { opened, unlock: () => link.unlock(), leave })
-    },
-    Date.now,
-    prove && ((asked) => tapToOpen(machine, () => prove(asked), leave)),
-    host.tickets && {
-      first: machine.ticket ?? (await host.tickets.take(machine.id).catch(() => undefined)),
-      keep: (ticket) => void host.tickets!.keep(machine.id, ticket).catch(() => undefined),
-      drop: () => void host.tickets!.drop(machine.id).catch(() => undefined),
-    },
-  )
-  setLinkControls({
-    name: host.name,
-    invite: () => prove && letAnotherIn(link, prove),
-    lock: () => link.lock(),
-    times: () => link.times,
-    setTimes: (times) => link.setTimes(times, prove),
-    leave,
+  // This browser's own: the site has no place for it yet.
+  const all = new Machines({
+    load: async () =>
+      JSON.parse(localStorage.getItem(keptKey) ?? "null") ?? { order: [], names: {} },
+    save: async (kept) => localStorage.setItem(keptKey, JSON.stringify(kept)),
   })
-  const bridge = {
-    request: (request: Request) => link.request(request),
-    open: (path: string, hear: Parameters<Link["listen"]>[1]) => link.listen(path, hear),
-  }
-  const native = window.fetch.bind(window)
-  const asked = bridgedFetch(bridge, native)
-  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(input instanceof Request ? input.url : input, location.href)
-    // The way to the app itself (ipc://localhost), which has this page's host.
-    if (url.protocol !== location.protocol) return native(input, init)
-    if (url.host === location.host && bundled.test(url.pathname))
-      return native(`${import.meta.env.BASE_URL}${url.pathname.slice(1)}${url.search}`, init)
-    return asked(input, init)
-  }) as typeof fetch
-  window.EventSource = bridgedEventSource(bridge, window.EventSource)
-  window.WebSocket = bridgedWebSocket(bridge, window.WebSocket)
+  await all.load()
+  let front: ReturnType<typeof runFront> | undefined
+  const links = await openLinks(host, all, {
+    first: machine,
+    leave,
+    // The first word from the machine in front starts the app.
+    opened: () => {
+      if (front) return
+      if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/now")
+      once()
+      front = runFront(all, {
+        came: (id) => {
+          sessionStorage.setItem(openKey, id)
+          links.inFront(id)
+        },
+      })
+    },
+  })
   followMedia(() => "", "This page runs on the machine's own throne only.")
   followDownloads()
   for (const kind of ["pointerdown", "keydown", "wheel"] as const)
-    window.addEventListener(kind, (event) => event.isTrusted && link.touch(), {
+    window.addEventListener(kind, (event) => event.isTrusted && links.touch(), {
       capture: true,
       passive: true,
     })
-  link.unlock()
+  setAdd(() => {
+    void (async () => {
+      // The machines' own covers wait until this is done with.
+      links.aside(true)
+      const chosen = await choose(host, null, {
+        words: `Back to ${all.front()?.name ?? "Throne"}`,
+        press: () => undefined,
+      }).catch(() => undefined)
+      if (chosen && !all.get(chosen.id)) {
+        const called = await nameIt(chosen.name)
+        if (called !== chosen.name) all.rename(chosen.id, called)
+      }
+      uncover()
+      links.aside(false)
+      if (chosen) await links.add(chosen)
+    })()
+  })
+  links.begin()
 }

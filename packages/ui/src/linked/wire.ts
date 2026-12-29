@@ -83,12 +83,22 @@ export class Link {
     private readonly prove?: (asked: SessionProve) => Promise<PasskeyProof>,
     /** A browser's: what it comes back with now, and where a page loaded anew finds the next. */
     private readonly tickets?: {
-      readonly first: string | undefined
+      /** Asked for once, as the machine first wants it. */
+      readonly first: () => Promise<string | undefined>
       readonly keep: (ticket: string) => void
       readonly drop: () => void
     },
-  ) {
-    this.ticket = tickets?.first
+  ) {}
+  private begun = false
+  /** Locked while it was being opened. */
+  private stopped = false
+  /** The ticket to come back with: the one of this page, or at first the one a page before it left. */
+  private async spend(): Promise<string | undefined> {
+    const { ticket } = this
+    this.ticket = undefined
+    if (ticket !== undefined || this.begun) return ticket
+    this.begun = true
+    return this.tickets?.first()
   }
 
   private set(state: LinkState) {
@@ -98,13 +108,17 @@ export class Link {
 
   /** The person says it is they: opens the machine, and keeps it open through a lost connection. */
   unlock() {
+    this.stopped = false
     this.unlocked = this.touched = this.now()
     void this.connect()
   }
 
   /** Closes it until the person opens it again. */
   lock() {
+    // One that is on its way to being open doesn't get there.
+    this.stopped = true
     this.ticket = undefined
+    this.begun = true
     this.tickets?.drop()
     this.mux?.control({ t: "lock" })
     this.set({ at: "locked" })
@@ -145,6 +159,7 @@ export class Link {
           await this.open()
           return
         } catch (error) {
+          if (this.stopped) return this.set({ at: "locked" })
           if (["revoked", "apps-only", "locked"].includes(this.state.at)) return
           this.set({ at: "lost", why: error instanceof Error ? error.message : String(error) })
         }
@@ -179,9 +194,13 @@ export class Link {
       plain: (plain) => (mux ? mux.receive(plain) : void early.push(plain)),
       over,
     })
-    const show = (asked: SessionProve) => {
-      const { ticket } = this
-      this.ticket = undefined
+    const show = async (asked: SessionProve) => {
+      const ticket = await this.spend()
+      if (gone || this.stopped) {
+        // Not shown to the machine, so it is as good as it was.
+        if (!this.stopped) this.ticket ??= ticket
+        return session.close()
+      }
       if (ticket !== undefined) return mux!.control({ t: "resume", ticket })
       clearTimeout(timer)
       this.set({ at: "passkey" })
@@ -209,7 +228,7 @@ export class Link {
           if (over_(ended) !== "locked") this.set({ at: over_(ended) })
           return
         }
-        if (message.t === "prove") return show(message as unknown as SessionProve)
+        if (message.t === "prove") return void show(message as unknown as SessionProve)
         if (["invited", "meeting", "invite-over"].includes(message.t))
           return this.hearInvite?.(message as unknown as InviteTold)
         if (message.t.startsWith("times-")) {
@@ -231,6 +250,11 @@ export class Link {
     for (const plain of early) mux.receive(plain)
     try {
       const { name, version, ticket, spare, times } = await opened.promise
+      if (this.stopped) {
+        mux.control({ t: "lock" })
+        this.set({ at: "locked" })
+        throw new Error("locked")
+      }
       this.ticket = ticket
       if (spare) this.tickets?.keep(spare)
       if (times) this.times = times

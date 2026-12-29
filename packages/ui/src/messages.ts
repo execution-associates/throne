@@ -14,6 +14,7 @@ import {
 import { Schema } from "effect"
 import { AgentDefaultsChange } from "./client.ts"
 import { Ask } from "./domain/chat.ts"
+import { FrontMachine, OtherMachine, PageKept } from "./domain/others.ts"
 import { Mention } from "./domain/mentions.ts"
 import { PaneKept } from "./domain/pane.ts"
 import { ClaudeEfforts, OmpCatalog, TapMeta } from "./domain/session.ts"
@@ -169,6 +170,21 @@ export const AppMessage = UiSchema.TaggedEnum({
   // The server, read.
   ChangedFleet: { fleet: Fleet },
   LostFleet: {},
+  /** The machines beside this one, on a page that has several. */
+  ChangedMachines: {
+    front: Schema.NullOr(FrontMachine),
+    others: Schema.Array(OtherMachine),
+    order: Schema.Array(Schema.String),
+    names: Schema.Record(Schema.String, Schema.String),
+    page: PageKept,
+  },
+  PickedMainMachine: { machine: Schema.String },
+  ForgotMachine: { machine: Schema.String },
+  /** Rename… on a machine: the dialog that renames an agent asks for its name. */
+  AskedRenameMachine: { machine: Schema.String },
+  AskedToAddMachine: {},
+  /** Opens one that waits for the person's passkey. */
+  UnlockedMachine: { machine: Schema.String },
   TickedReads: {},
   /** `pins`: what is pinned to the sidebar, when it was read too. */
   LoadedSeen: {

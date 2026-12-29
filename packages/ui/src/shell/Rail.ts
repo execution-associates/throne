@@ -33,6 +33,8 @@ import { dropOf } from "../domain/pinOrder.ts"
 import { ago, elapsed } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, orderSeen } from "../model.ts"
+import { onMachine, shownName } from "../domain/machineId.ts"
+import { isAway, labelOf, together } from "../domain/together.ts"
 import {
   agentRoute,
   agentsRoute,
@@ -48,12 +50,14 @@ import {
   inJobs,
   jobsRoute,
   runRoute,
+  parkedAt,
   parkedRoute,
   type Place,
   settingsRoute,
 } from "../routes.ts"
 import { Mark, type MarkKind, MoreButton, NewMenuButton } from "../ui.ts"
 import { InboxButton } from "./Inbox.ts"
+import { MachineLabel, MachineNotes } from "./Machines.ts"
 import { PeekButton } from "./Peek.ts"
 import { StripMenu } from "./StripMenu.ts"
 import { Badge } from "../ui/Badge.ts"
@@ -146,7 +150,10 @@ export const AgentRow = (
   const here = place.kind === "agent" && place.id === id
   const asks = kind === "needs-you"
   const end = isTerminal(terminal) ? "" : timeOf(model, terminal)
-  const project = withProject ? besideTitleOf(terminal, title) : ""
+  const label = MachineLabel(h, model, terminal.address)
+  // One word beside a title is what there is room for: the machine, where it isn't the main one.
+  const project = withProject && label === false ? besideTitleOf(terminal, title) : ""
+  const away = isAway(model, terminal.address)
   // On a page, where it stays among its kind, a pinned one has a small pin after its title.
   const pinned = inset === "page" && model.pins.includes(terminal.address)
   const row = Row(h, {
@@ -154,11 +161,13 @@ export const AgentRow = (
     href: href(agentRoute(id)),
     mark: Mark(h, kind === "terminal" ? kind : markOf(terminal, model.seen)),
     title:
-      (kids.length > 0 && !open) || project !== "" || pinned
+      (kids.length > 0 && !open) || project !== "" || pinned || label !== false
         ? h.span.class("flex min-w-0 items-baseline gap-2").children(
             // The title keeps its width and the project takes what is left:
             // a long project name never squeezes the title away.
-            h.span.class("min-w-0 max-w-full shrink-0 truncate-1").children(title),
+            h.span
+              .class("min-w-0 truncate-1", label === false && "max-w-full shrink-0")
+              .children(title),
             pinned &&
               h.span
                 .class("row-pin flex-none self-center text-muted [&_svg]:size-3")
@@ -172,13 +181,17 @@ export const AgentRow = (
                 "aria-label",
                 `${kids.length} terminals`,
               ),
+            label,
             project !== "" &&
               h.span
                 .class("row-project min-w-0 shrink truncate-1 text-12 font-normal text-muted")
                 .children(project),
           )
         : title,
-    titleText: title,
+    titleText:
+      label === false
+        ? title
+        : [title, besideTitleOf(terminal, title), labelOf(model, terminal.address)].join(" · "),
     titleTone: asks ? "strong" : "ink",
     mono: kind === "terminal",
     second: asks ? statusLine(terminal) : undefined,
@@ -210,6 +223,7 @@ export const AgentRow = (
       here && "row-here",
       asks && "row-asks",
       kind === "terminal" && "row-terminal",
+      away && "row-away opacity-50",
       kids.length > 0 && "row-parent",
       pin && "row-pinned",
     ),
@@ -613,7 +627,8 @@ const BotRow = (
         h.span
           .class(off && "opacity-50 grayscale")
           .children(BotPicture(h, bot.name, { rev: model.pictureRev[bot.name] ?? 0 })),
-        h.span.class("min-w-0 truncate-1").children(bot.name),
+        h.span.class("min-w-0 truncate-1").children(shownName(bot.name)),
+        MachineLabel(h, model, bot.name),
         pinned &&
           h.span
             .class("row-pin flex-none text-muted [&_svg]:size-3")
@@ -622,12 +637,12 @@ const BotRow = (
             .attr("aria-label", "pinned")
             .children(Icon(h, "pin")),
       ),
-    titleText: bot.name,
+    titleText: shownName(bot.name),
     titleTone: off ? "muted" : ask !== undefined ? "strong" : "ink",
     second: ask === undefined ? undefined : `Asks: ${ask}`,
     meta: off ? h.span.class("row-time").children("stopped") : undefined,
     actions: rowActions(h, {
-      title: bot.name,
+      title: shownName(bot.name),
       target,
       href: href(botRoute(bot.name)),
       inset,
@@ -640,6 +655,7 @@ const BotRow = (
       here && "row-here",
       ask !== undefined && "row-asks",
       pin && "row-pinned",
+      isAway(model, bot.name) && "row-away opacity-50",
       kids.length > 0 && "row-parent",
     ),
     context: contextOf(target),
@@ -771,29 +787,40 @@ export const DoneRows = (
         { hook: "rows" },
         ...shown.map((item) => {
           if (item.kind === "agent") {
-            const parked = item.parked
+            const { parked, machine } = item
+            // Another machine's: it is read, and resumed, on its page there.
+            const there = machine === undefined ? undefined : onMachine(machine, String(parked.id))
             return Row(h, {
               key: doneKey(item),
               // Its page shows its conversation without resuming it.
-              href: href(parkedRoute(parked.id)),
-              here: place?.kind === "parked" && place.id === parked.id,
+              href: href(there === undefined ? parkedRoute(parked.id) : parkedAt(there)),
+              here: there === undefined && place?.kind === "parked" && place.id === parked.id,
               mark: Mark(h, "parked"),
-              title: parked.title,
+              title:
+                there === undefined
+                  ? parked.title
+                  : h.span
+                      .class("flex min-w-0 items-baseline gap-2")
+                      .children(
+                        h.span.class("min-w-0 truncate-1").children(parked.title),
+                        MachineLabel(h, model, there),
+                      ),
               titleText: `${parked.title}: ${parked.summary ?? "done"}`,
               meta: DoneMeta(
                 h,
                 ago(model.now, parked.parkedMs),
-                rowAction(
-                  "Resume",
-                  `Resume ${parked.title}`,
-                  AppMessage.ClickedResume({ id: parked.id }),
-                ),
+                there === undefined &&
+                  rowAction(
+                    "Resume",
+                    `Resume ${parked.title}`,
+                    AppMessage.ClickedResume({ id: parked.id }),
+                  ),
               ),
-              actions: [More(h, parked.title, `parked:${parked.id}`)],
+              actions: there === undefined ? [More(h, parked.title, `parked:${parked.id}`)] : [],
               gutter: true,
               inset,
               hook: "row-parked row-done",
-              context: contextOf(`parked:${parked.id}`),
+              ...(there === undefined ? { context: contextOf(`parked:${parked.id}`) } : {}),
             })
           }
           const ask = item.ask
@@ -902,7 +929,7 @@ export const jobsMark = (model: AppModel): { readonly count: number; readonly fa
  */
 const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const risky = planCount(model.plan)
-  const jobs = jobsMark(model)
+  const jobs = jobsMark(together(model))
   const link = (
     hook: string,
     label: string,
@@ -977,8 +1004,13 @@ const RunningRows = (h: Html.H<AppMessage>, model: AppModel, place: Place) =>
         hook: "rail-run",
         href: href(runRoute(run.id)),
         mark: Mark(h, run.status === "waiting" ? "needs-you" : "working"),
-        title: run.job,
-        titleText: `${run.job} #${run.n}`,
+        title: h.span
+          .class("flex min-w-0 items-baseline gap-2")
+          .children(
+            h.span.class("min-w-0 truncate-1").children(shownName(run.job)),
+            MachineLabel(h, model, run.id),
+          ),
+        titleText: `${shownName(run.job)} #${run.n}`,
         second: run.status === "waiting" ? "waiting" : (run.step ?? "starting"),
         secondTone: run.status === "waiting" ? "accent" : "muted",
         meta: elapsed(Math.max(0, model.now - run.started_at)),
@@ -1023,7 +1055,30 @@ export const SettingsLink = (h: Html.H<AppMessage>, model: AppModel, place: Plac
     .children(Icon(h, "gear"))
 }
 
-export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
+/** A section of the rail: its head, and its body unless it is folded. */
+const railSection = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  name: string,
+  head: View.Input<AppMessage, never>,
+  body: View.Input<AppMessage, never>,
+  /** Done: pushed to the foot of the list, flush with it when folded. */
+  atFoot = false,
+) => {
+  const folded = model.folded[name.toLowerCase()] === true
+  const plate = atFoot ? h.section.ref(doneSection) : h.section
+  return plate
+    .class(
+      "rail-section bg-plate-deep pt-1",
+      folded && atFoot ? "pb-0" : "pb-2",
+      atFoot && "mt-auto",
+    )
+    .attr("aria-label", name)
+    .children(head, folded ? false : body)
+}
+
+/** What is pinned, the agents, the bots and the terminals: of every machine, where there are several. */
+const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const pinned = pinnedOf(model.world, model.pins)
   // Each section counts what it lists: what is pinned has left it for Pinned.
   const unpinned = <A>(items: ReadonlyArray<A>, key: (a: A) => string) =>
@@ -1035,25 +1090,57 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     name: string,
     head: View.Input<AppMessage, never>,
     body: View.Input<AppMessage, never>,
-    /** Done: pushed to the foot of the list, flush with it when folded. */
-    atFoot = false,
-  ) => {
-    const folded = model.folded[name.toLowerCase()] === true
-    const plate = atFoot ? h.section.ref(doneSection) : h.section
-    return plate
-      .class(
-        "rail-section bg-plate-deep pt-1",
-        folded && atFoot ? "pb-0" : "pb-2",
-        atFoot && "mt-auto",
-      )
-      .attr("aria-label", name)
-      .children(head, folded ? false : body)
-  }
+  ) => railSection(h, model, name, head, body)
+  return [
+    pinned.length > 0 &&
+      section(
+        "Pinned",
+        SectionHead(h, model, "pinned", "Pinned", pinned.length),
+        PinnedRows(h, model, place),
+      ),
+    section(
+      "Agents",
+      SectionHead(
+        h,
+        model,
+        "agents",
+        "Agents",
+        model.world.fleetLoaded ? running.length : undefined,
+        // Creation stays in the footer; the heading keeps only the order.
+        [AgentOrderToggle(h, model)],
+      ),
+      h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
+    ),
+    section(
+      "Bots",
+      SectionHead(h, model, "bots", "Bots", model.world.botsLoaded ? bots.length : undefined),
+      BotRows(h, model, place),
+    ),
+    plain.length > 0 &&
+      section(
+        "Terminals",
+        SectionHead(
+          h,
+          model,
+          "terminals",
+          "Terminals",
+          model.world.fleetLoaded ? plain.length : undefined,
+        ),
+        h.div
+          .class("flex flex-col gap-1")
+          .children(AgentGroups(h, model, place, "rail", "terminals")),
+      ),
+  ]
+}
+
+export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
+  const all = together(model)
   return h.nav
     .class(
       "rail ground relative isolate flex h-full w-rail flex-none flex-col border-r border-line bg-plate-deep max-md:hidden",
     )
     .attr("aria-label", "Throne")
+    .attr("data-front", model.world.front?.id)
     .children(
       SideWater(h),
       h.div.class("rail-band flex flex-none flex-col bg-plate-deep").children(
@@ -1076,55 +1163,23 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       h.div
         .class("rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden")
         .children(
-          pinned.length > 0 &&
-            section(
-              "Pinned",
-              SectionHead(h, model, "pinned", "Pinned", pinned.length),
-              PinnedRows(h, model, place),
-            ),
-          section(
-            "Agents",
-            SectionHead(
+          ...WorkSections(h, all, place),
+          MachineNotes(h, model),
+          (all.jobRuns?.live.length ?? 0) > 0 &&
+            railSection(
               h,
-              model,
-              "agents",
-              "Agents",
-              model.world.fleetLoaded ? running.length : undefined,
-              // Creation stays in the footer; the heading keeps only the order.
-              [AgentOrderToggle(h, model)],
-            ),
-            h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
-          ),
-          section(
-            "Bots",
-            SectionHead(h, model, "bots", "Bots", model.world.botsLoaded ? bots.length : undefined),
-            BotRows(h, model, place),
-          ),
-          plain.length > 0 &&
-            section(
-              "Terminals",
-              SectionHead(
-                h,
-                model,
-                "terminals",
-                "Terminals",
-                model.world.fleetLoaded ? plain.length : undefined,
-              ),
-              h.div
-                .class("flex flex-col gap-1")
-                .children(AgentGroups(h, model, place, "rail", "terminals")),
-            ),
-          (model.jobRuns?.live.length ?? 0) > 0 &&
-            section(
+              all,
               "Running",
-              SectionHead(h, model, "running", "Running", model.jobRuns?.live.length ?? 0),
-              RunningRows(h, model, place),
+              SectionHead(h, all, "running", "Running", all.jobRuns?.live.length ?? 0),
+              RunningRows(h, all, place),
             ),
-          doneItems(model.world).length > 0 &&
-            section(
+          doneItems(all.world).length > 0 &&
+            railSection(
+              h,
+              all,
               "Done",
-              SectionHead(h, model, "done", "Done", doneItems(model.world).length),
-              DoneRows(h, model, "rail", place),
+              SectionHead(h, all, "done", "Done", doneItems(all.world).length),
+              DoneRows(h, all, "rail", place),
               true,
             ),
         ),
@@ -1297,7 +1352,7 @@ const StripWork = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
  */
 const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const risky = planCount(model.plan)
-  const jobs = jobsMark(model)
+  const jobs = jobsMark(together(model))
   const library = place.kind === "docs" || place.kind === "doc" || place.kind === "page"
   const places = [
     // In the Library it returns to the page it was opened from, as the gear does.
@@ -1331,10 +1386,10 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         : {}),
     },
   ]
-  const running = (model.jobRuns?.live ?? []).map((run) => ({
+  const running = (together(model).jobRuns?.live ?? []).map((run) => ({
     id: run.id,
     href: href(runRoute(run.id)),
-    label: `${run.job} #${run.n}`,
+    label: `${shownName(run.job)} #${run.n}`,
     mark: run.status === "waiting" ? ("needs-you" as const) : ("working" as const),
     here: place.kind === "run" && place.id === run.id,
   }))
@@ -1364,7 +1419,8 @@ const StripRule = (h: Html.H<AppMessage>) =>
  * Search, Settings, creation actions and the toggle. */
 export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
-  const pinned = pinnedOf(model.world, model.pins)
+  const all = together(model)
+  const pinned = pinnedOf(all.world, all.pins)
   return h.nav
     .class(
       "rail-strip ground relative isolate flex h-full flex-none flex-col items-center gap-2 border-r border-line bg-plate-deep p-2 max-md:hidden",
@@ -1381,8 +1437,8 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
             "strip-pins flex min-h-0 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden",
           )
           .attr("aria-label", "Pinned")
-          .children(...pinned.map((one) => StripPin(h, model, one, place))),
-      ...StripWork(h, model, place),
+          .children(...pinned.map((one) => StripPin(h, all, one, place))),
+      ...StripWork(h, all, place),
       StripRule(h),
       StripPlaces(h, model, place),
       h.span.class("strip-fill flex-1"),
@@ -1400,10 +1456,9 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
  */
 export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
-  const botsNeed = model.world.bots.filter(
-    (bot) => botState(model.world, bot) === "needs-you",
-  ).length
-  const agentsNeed = ownAgents(model.world).filter((t) => attention(t) === "needs-you").length
+  const { world } = together(model)
+  const botsNeed = world.bots.filter((bot) => botState(world, bot) === "needs-you").length
+  const agentsNeed = ownAgents(world).filter((t) => attention(t) === "needs-you").length
   const tab = (to: string, label: string, icon: IconName, on: boolean, count: number) =>
     h.a
       .class(
@@ -1457,7 +1512,7 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
           model.planState === "absent"
             ? tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0)
             : tab(href(planRoute()), "Plan", "plan", inPlan(place), planCount(model.plan)),
-          tab(href(jobsRoute()), "Jobs", "jobs", inJobs(place), jobsMark(model).count),
+          tab(href(jobsRoute()), "Jobs", "jobs", inJobs(place), jobsMark(together(model)).count),
         ),
     )
 }

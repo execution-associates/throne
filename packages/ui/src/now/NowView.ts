@@ -22,7 +22,9 @@ import type { AppModel } from "../model.ts"
 import { askerOf, closedWords, undoable } from "../domain/chat.ts"
 import { type DoneItem, doneItems, doneKey, shownDone } from "../domain/done.ts"
 import { projectOfParked } from "../domain/parked.ts"
-import { agentRoute, href, parkedRoute } from "../routes.ts"
+import { agentRoute, href, parkedAt, parkedRoute } from "../routes.ts"
+import { onMachine } from "../domain/machineId.ts"
+import { labelOf } from "../domain/together.ts"
 import { NowCarousel } from "../shell/Inbox.ts"
 import { doneAskRoute, SettingsLink, StripPin } from "../shell/Rail.ts"
 import { Icon } from "../icons.ts"
@@ -92,7 +94,9 @@ const Line = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, done: 
   const since = terminal.statusMs ?? terminal.createdMs
   const time = kind === "working" ? elapsed(model.now - since) : ago(model.now, since)
   const title = rowTitleOf(terminal)
-  const beside = besideTitleOf(terminal, title)
+  const beside = [labelOf(model, terminal.address), besideTitleOf(terminal, title)]
+    .filter(Boolean)
+    .join(" · ")
   const park = done && parkable(terminal)
   const said = done ? (terminal.status?.msg ?? "Finished") : statusLine(terminal)
   // A shell's status is its command, often its title again; then it has one line.
@@ -176,34 +180,42 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
           .children(time),
       )
   if (item.kind === "agent") {
-    const parked = item.parked
+    const { parked, machine } = item
+    // Another machine's is read, and resumed, on its page there.
+    const there = machine === undefined ? undefined : onMachine(machine, String(parked.id))
+    const where = [there && labelOf(model, there), projectOfParked(parked)]
+      .filter(Boolean)
+      .join(" · ")
     return Row(h, {
       key: doneKey(item),
       hook: "line line-done",
-      href: href(parkedRoute(parked.id)),
-      titleText: `${parked.title} · ${projectOfParked(parked)}`,
+      href: href(there === undefined ? parkedRoute(parked.id) : parkedAt(there)),
+      titleText: `${parked.title} · ${where}`,
       mark: Mark(h, "quiet"),
       title: [
         h.span.class("line-title font-medium text-ink").children(parked.title),
         h.span
           .class("line-project ml-3 font-label text-11 text-accent max-md:hidden")
-          .children(projectOfParked(parked)),
+          .children(where),
       ],
       secondTone: "muted",
       second: second(parked.summary ?? "Done"),
       meta: [h.span.class("line-time max-md:hidden pointer-coarse:hidden").children(time)],
-      actions: [
-        Button(h, {
-          kind: "secondary",
-          label: "Resume",
-          hook: "line-resume",
-          ariaLabel: `Resume ${parked.title}`,
-        }).on("click", AppMessage.ClickedResume({ id: parked.id })),
-        MoreButton(h, `More for ${parked.title}`, menuAt(`parked:${parked.id}`), "row-more"),
-      ],
+      actions:
+        there !== undefined
+          ? []
+          : [
+              Button(h, {
+                kind: "secondary",
+                label: "Resume",
+                hook: "line-resume",
+                ariaLabel: `Resume ${parked.title}`,
+              }).on("click", AppMessage.ClickedResume({ id: parked.id })),
+              MoreButton(h, `More for ${parked.title}`, menuAt(`parked:${parked.id}`), "row-more"),
+            ],
       inset: "page",
       wide: true,
-      context: menuAt(`parked:${parked.id}`),
+      ...(there === undefined ? { context: menuAt(`parked:${parked.id}`) } : {}),
     })
   }
   const ask = item.ask

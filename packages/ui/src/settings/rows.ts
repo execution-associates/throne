@@ -1,6 +1,7 @@
 // Every row of Settings, section by section: the one list the sections, the
 // search in the header and the command palette are drawn from. `words` are the
 // fields inside a row, by their labels, so searching for a field finds its row.
+import { machines } from "../machines/machines.ts"
 import type { SettingsSection } from "../routes.ts"
 
 export interface SettingsRow {
@@ -158,6 +159,8 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   ]),
   row("connections", "shares", "Shared Pages and Docs", ["Unshare"]),
 
+  // Only on a page that can take in more machines (`shown` leaves it out elsewhere).
+  row("server", "beside", "Your machines", ["Add a machine", "Another Throne", "Main machine"]),
   row("server", "machines", "Machines", ["Add a machine", "ssh target"]),
   row("server", "remote", "Remote access", ["Public host name", "Set up with Cloudflare"]),
   row("server", "admins", "Admins", ["Who reaches everything"]),
@@ -192,6 +195,11 @@ export interface FoundSetting {
   readonly field: string | null
 }
 
+/** The rows there are on this page: "Your machines" only where another can be added. */
+/** The rows this page has. */
+export const shown = (): ReadonlyArray<SettingsRow> =>
+  settingsRows.filter((one) => one.id !== "beside" || machines() !== undefined)
+
 /**
  * What a search finds: rows whose section and title hold every word, then the
  * fields that do. A row called Advanced is found by its fields alone.
@@ -200,12 +208,12 @@ export const findSettings = (query: string): ReadonlyArray<FoundSetting> => {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (words.length === 0) return []
   const holds = (value: string) => words.every((word) => value.toLowerCase().includes(word))
-  const rows = settingsRows
+  const rows = shown()
     .filter((one) =>
       one.id === "advanced" ? holds(one.title) : holds(`${sectionLabel(one.section)} ${one.title}`),
     )
     .map((one) => ({ row: one, field: null }))
-  const fields = settingsRows.flatMap((one) =>
+  const fields = shown().flatMap((one) =>
     one.words.filter(holds).map((field) => ({ row: one, field })),
   )
   return [...rows, ...fields]

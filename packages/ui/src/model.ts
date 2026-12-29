@@ -373,6 +373,9 @@ export const AppModel = Schema.Struct({
   panes: Schema.Record(Schema.String, Pane),
   /** The pane of an agent's page that last held focus, by terminal address: what ⌘⇧Enter expands. */
   focusedPane: Schema.NullOr(Schema.String),
+  /** Where every machine's things are drawn as one (together.ts): whose carry no label, and which are out of reach. */
+  mainMachine: Schema.optionalKey(Schema.String),
+  away: Schema.optionalKey(Schema.Array(Schema.String)),
   /**
    * A pinned row pressed for a drag: where the press began and the pointer is
    * now, whether it has moved far enough to be a drag (a press that never does
@@ -633,7 +636,7 @@ export const shownWorld = (model: AppModel): World => {
   const world = model.world
   const answered = model.answered
   const terminals = world.terminals.filter((terminal) => !hidden.has(terminal.address))
-  const answering = terminals
+  const answering = [...terminals, ...(world.others ?? []).flatMap((one) => one.terminals)]
     .filter((terminal) => {
       const said = answered[terminal.address]
       return (
@@ -645,6 +648,14 @@ export const shownWorld = (model: AppModel): World => {
     ...world,
     terminals,
     ...(answering.length > 0 ? { answering } : {}),
+    ...(world.others
+      ? {
+          others: world.others.map((one) => ({
+            ...one,
+            asks: one.asks.filter((ask) => model.answeredAsks[ask.id] !== true),
+          })),
+        }
+      : {}),
     // An agent being archived or closed takes its asks with it at once, as
     // throne will once the Undo runs out.
     asks: world.asks.filter(

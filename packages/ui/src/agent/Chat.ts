@@ -1,3 +1,4 @@
+import { offMachine } from "../domain/machineId.ts"
 import { peekEnding, peekOpen, peekTarget } from "../domain/peek.ts"
 import { Mount } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -40,7 +41,7 @@ import {
   throneMentions,
   withoutLinks,
 } from "../domain/mentions.ts"
-import { type AppModel, type ChatFile, draftOf, mentionsOf } from "../model.ts"
+import { type AppModel, type ChatFile, chatOnly, draftOf, mentionsOf } from "../model.ts"
 import { loadHarnesses, loadOmpModels } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
 import { PromptSlots } from "./ModPanes.ts"
@@ -72,7 +73,7 @@ import {
 import { Gauge, GaugeBar } from "../ui/Gauge.ts"
 import { Prose } from "../ui/Prose.ts"
 import { Tip } from "../ui/Tip.ts"
-import { pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
+import { machineOfAddress, pastedFile, uploadPasteWithProgress } from "../terminal/clipboard.ts"
 import { Orb } from "../ui/Orb.ts"
 import { filePicker, uploadable, uploadFailure } from "../ui/filePicker.ts"
 import { ChatSkeleton } from "./ChatSkeleton.ts"
@@ -436,8 +437,12 @@ export const ChatAttach = Mount.makeStream(
 )
 
 /** The bytes of a file on `machine` (null: this one), as the Files viewer reads them. */
-const fileSrc = (machine: string | null, path: string) =>
-  `/api/file/raw?path=${encodeURIComponent(path)}${machine === null ? "" : `&host=${encodeURIComponent(machine)}`}`
+const fileSrc = (address: string, path: string) => {
+  const machine = machineOf(address)
+  // One of another Throne in this page says so by its address, and is asked for there.
+  const elsewhere = offMachine(address).machine !== undefined
+  return `/api/file/raw?path=${encodeURIComponent(path)}${machine === null ? "" : `&host=${encodeURIComponent(machine)}`}${elsewhere ? `&address=${encodeURIComponent(address)}` : ""}`
+}
 
 const sizeOf = (bytes: number) =>
   bytes < 1024
@@ -450,7 +455,7 @@ const sizeOf = (bytes: number) =>
 const ChatFiles = (
   h: Html.H<AppMessage>,
   id: string,
-  machine: string | null,
+  address: string,
   files: ReadonlyArray<ChatFile>,
 ) =>
   h.ul
@@ -471,7 +476,7 @@ const ChatFiles = (
             file.image && file.path !== null
               ? h.img
                   .class("chat-file-thumb size-6 flex-none rounded-sm object-cover")
-                  .attr("src", fileSrc(machine, file.path))
+                  .attr("src", fileSrc(address, file.path))
                   .attr("alt", "")
               : h.span
                   .class(
@@ -1116,11 +1121,10 @@ const Prompt = (
   index: number,
   terminal: Terminal,
 ) => {
-  const machine = machineOf(terminal.address)
   // A dropped or pasted picture reaches Claude Code as its path in the text:
   // the bubble shows the picture in its place.
   const paths = event.kind === "user" ? imagePaths(event.text ?? "") : []
-  const images = [...(event.images ?? []), ...paths.map((path) => fileSrc(machine, path))]
+  const images = [...(event.images ?? []), ...paths.map((path) => fileSrc(terminal.address, path))]
   const text = paths.length > 0 ? withoutImagePaths(event.text ?? "") : (event.text ?? "")
   const inbox =
     event.kind === "user" && images.length === 0 ? inboxLines(event.text ?? "") : undefined
@@ -1894,7 +1898,6 @@ export const ChatView = (
     return whole && AppMessage.ErasedMention({ id, ...whole })
   }
   const files = model.chatFiles[id] ?? []
-  const machine = machineOf(terminal.address)
   const uploading = files.some((file) => file.state === "sending")
   const landed = files.some((file) => file.state === "landed")
   const transfer = model.draftTransfers[id]
@@ -2045,8 +2048,9 @@ export const ChatView = (
                       h.span
                         .class("mono muted font-mono text-12 text-muted")
                         .children(elapsed(model.now - (terminal.statusMs ?? model.now))),
-                      // A phone shows no terminal and has no Esc: neither is offered there.
-                      !model.narrow &&
+                      // A phone shows no terminal and has no Esc: neither is offered there. Where the
+                      // chat is all there is (throne inside Claude), Esc alone.
+                      !chatOnly(model) &&
                         Button(h, { kind: "link", hook: "link-button", label: "Terminal" }).on(
                           "click",
                           AppMessage.ToggledAgentView({ id, view: "terminal" }),
@@ -2077,7 +2081,7 @@ export const ChatView = (
         .class("compose chat-compose chat-column relative w-full flex-none")
         .on("submit", AppMessage.SentChat({ id }), { preventDefault: true })
         .onMount(
-          ChatAttach({ machine: machine ?? "" }).pipe(
+          ChatAttach({ machine: machineOfAddress(terminal.address) }).pipe(
             Mount.map((file) => AppMessage.ChangedChatFile({ id, file })),
           ),
         )
@@ -2151,7 +2155,7 @@ export const ChatView = (
               onHighlight: (index) => AppMessage.HighlightedMention({ index }),
               onPick: (mention) => AppMessage.PickedMention({ id, mention }),
             }),
-          files.length > 0 && ChatFiles(h, id, machine, files),
+          files.length > 0 && ChatFiles(h, id, terminal.address, files),
           // What is queued for the agent and not yet taken: each can be pulled
           // back into the box to edit, or removed, until the agent's next step.
           (terminal.queued ?? []).length > 0 &&

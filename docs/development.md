@@ -1873,6 +1873,24 @@ on` leaves only that one.
   says none is as before. The app's window goes to no other page, and
   only that window may call the link's commands (`capabilities/linked.json`). A
   page an agent opened is shown as its picture in both.
+- **Several machines** (`packages/ui/src/machines`). The page opens a link of its own
+  to every machine that lets this browser or app in. One is in front, and the app is that
+  machine's; the others are followed (`follow.ts`) for the sidebar, the Inbox, the Library
+  and Jobs, which show them as one (`domain/together.ts`). They come together in the page
+  and nowhere else: no server learns what another machine holds.
+  - Every machine numbers its own things, so what belongs to one that isn't in front
+    carries that machine's id (`m_…!t7`, `domain/machineId.ts`), and a request that names it
+    goes to that machine (`aimed`). One that names two machines goes nowhere. A new route
+    parameter or body field that names a thing has to be known there.
+  - Another machine comes to the front by ending the app and starting it on that machine
+    (`front.ts`), over links that stay open. Each app has a `fetch`, `EventSource` and
+    `WebSocket` of its own (`seat.ts`), tied to its machine; what is answered after it is over
+    is told to nobody. Work of several steps, such as an upload, takes `steady()` at its
+    first one and ends on the machine it began on. What is typed and not sent stays with
+    its machine (`known.ts`).
+  - A machine asks for the passkey only after a press on it, and a page that is loaded
+    anew comes back to each by its own ticket. Touching the page counts for the machine in
+    front, and an answer sent to another counts for that one. Lock now locks them all.
 - **Updates.** The app updates itself as it does everywhere, each update checked
   against the key it was built with. Its Machines page has a box that holds them
   until the person says otherwise.

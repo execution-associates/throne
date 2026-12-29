@@ -18,6 +18,7 @@ import { MachinesSection } from "./MachinesSection.ts"
 import { DecisionModelsPanel } from "./DecisionModelsPanel.ts"
 import { ModelsSection } from "./ModelsSection.ts"
 import { LogPanel, LogRow } from "./LogPanel.ts"
+import { MachinesPanel } from "./MachinesPanel.ts"
 import { MoveToDuetPanel } from "./MoveToDuetPanel.ts"
 import { NotificationsSection } from "./NotificationsSection.ts"
 import { sectionLabel, type SettingsRow, settingsRowOf } from "./rows.ts"
@@ -101,6 +102,7 @@ const Section = (
     case "server":
       return SettingList(
         h,
+        MachinesPanel(h, model, open),
         MachinesSection(h, {
           props: { open, core: world.core, runs: runsByMachine(model) },
           onEmit,

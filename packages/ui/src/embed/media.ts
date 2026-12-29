@@ -3,6 +3,7 @@
 // watched: a picture's bytes come over the bridge and take the address's place, and
 // a frame (a page an agent opened, a job's own UI, a PDF), which the sandbox
 // allows none of, gives way to a link to throne itself.
+import { machines, steady } from "../machines/machines.ts"
 import { openLink } from "./host.ts"
 
 /** Kept for pictures drawn again: a chat's, a list's. */
@@ -27,17 +28,22 @@ export const followMedia = (
   refused = "Claude can't show this page inside throne's panel.",
 ): void => {
   const kept = new Map<string, Promise<string | undefined>>()
+  // A file's address, and a page's picture's, does not say when it changed, so it is asked for each time.
+  const lasts = (path: string) => !/^\/api\/(?:file\/raw|page-pictures\/)/.test(path)
   const bytesOf = (path: string) => {
-    // A file's address, and a page's picture's, does not say when it changed, so it is asked for each time.
-    const keeps = !/^\/api\/(?:file\/raw|page-pictures\/)/.test(path)
-    const known = kept.get(path)
+    const keeps = lasts(path)
+    // Another machine may have something else at the same address.
+    const name = `${machines()?.front()?.id ?? ""} ${path}`
+    const known = kept.get(name)
     if (known) return known
-    const found = fetch(path)
+    // To its end on its own machine, whichever comes to the front meanwhile: it is kept for later.
+    const found = steady()
+      .fetch(path)
       .then(async (answer) => (answer.ok ? URL.createObjectURL(await answer.blob()) : undefined))
       .catch(() => undefined)
     if (!keeps) return found
-    kept.set(path, found)
-    void found.then((url) => url ?? kept.delete(path))
+    kept.set(name, found)
+    void found.then((url) => url ?? kept.delete(name))
     if (kept.size > keptLimit) {
       const [oldest, blob] = kept.entries().next().value!
       kept.delete(oldest)
@@ -58,7 +64,7 @@ export const followMedia = (
       if (url) {
         node.setAttribute("src", url)
         // Not kept for another, and drawn once loaded: let its bytes go.
-        if (node instanceof HTMLImageElement && !kept.has(path))
+        if (node instanceof HTMLImageElement && !lasts(path))
           node.addEventListener("load", () => URL.revokeObjectURL(url), { once: true })
       } else node.dispatchEvent(new Event("error"))
     })

@@ -2,6 +2,8 @@
 // (a Bun script, its packages, its settings) with their triggers, last runs,
 // shape and build; runs with their steps, log and children; alert rules; and
 // the requests that change them.
+import { offMachine, onMachine } from "../domain/machineId.ts"
+import { elsewhere } from "../machines/everywhere.ts"
 import { Schema } from "effect"
 import { request } from "../api.ts"
 
@@ -362,6 +364,31 @@ const Secrets = Schema.Struct({ secrets: Schema.Array(Schema.Struct({ name: Sche
 const Anything = Schema.Unknown
 
 export const listJobs = () => read(Jobs)("GET", "/api/jobs")
+
+const jobsIn = Schema.decodeUnknownSync(Jobs)
+const runsIn = Schema.decodeUnknownSync(Runs)
+/** A run and its job, named with the machine they are on. */
+export const runOn = (machine: string, run: RunSummary): RunSummary => ({
+  ...run,
+  id: onMachine(machine, run.id),
+  job: onMachine(machine, run.job),
+})
+
+/** The jobs of every machine of this page. */
+export const listAllJobs = async () => {
+  const [own, others] = await Promise.all([
+    listJobs(),
+    elsewhere("/api/jobs", (body, machine) =>
+      jobsIn(body).jobs.map((job) => ({
+        ...job,
+        id: onMachine(machine, job.id),
+        name: onMachine(machine, job.name),
+      })),
+    ),
+  ])
+  // An older throne without this list has nothing to say against the others'.
+  return own.ok ? { ...own, value: { ...own.value, jobs: [...own.value.jobs, ...others] } } : own
+}
 export const getJob = (name: string) => read(OneJob)("GET", at(name))
 
 /** What a job is made or changed with: its script, packages and settings directly. */
@@ -386,7 +413,7 @@ export const deleteJob = (name: string) => read(Anything)("DELETE", at(name))
 export const runJob = (name: string, input?: unknown) =>
   read(OneRun)("POST", `${at(name)}/runs`, input === undefined ? {} : { input })
 
-export const listRuns = (filter: {
+const runsAt = (filter: {
   readonly live?: boolean
   readonly job?: string
   readonly status?: RunStatus
@@ -398,7 +425,33 @@ export const listRuns = (filter: {
     if (value !== undefined) query.set(key, String(value))
   }
   const text = query.toString()
-  return read(Runs)("GET", `/api/runs${text === "" ? "" : `?${text}`}`)
+  return `/api/runs${text === "" ? "" : `?${text}`}`
+}
+export const listRuns = (filter: Parameters<typeof runsAt>[0]) => read(Runs)("GET", runsAt(filter))
+/** Runs of every machine of this page; of one job, those of the machine it is on. */
+export const listAllRuns = async (filter: Parameters<typeof listRuns>[0]) => {
+  const machine = filter.job === undefined ? undefined : offMachine(filter.job).machine
+  if (filter.job !== undefined) {
+    const got = await listRuns(filter)
+    return got.ok && machine !== undefined
+      ? { ...got, value: { ...got.value, runs: got.value.runs.map((run) => runOn(machine, run)) } }
+      : got
+  }
+  const [own, others] = await Promise.all([
+    listRuns(filter),
+    elsewhere(runsAt(filter), (body, one) => runsIn(body).runs.map((run) => runOn(one, run))),
+  ])
+  return own.ok
+    ? {
+        ...own,
+        value: {
+          ...own.value,
+          runs: [...own.value.runs, ...others]
+            .toSorted((a, b) => b.started_at - a.started_at)
+            .slice(0, filter.limit),
+        },
+      }
+    : own
 }
 export const getRun = (id: string) => read(RunDetail)("GET", runAt(id))
 /** A run's log: every part in order, or one. */

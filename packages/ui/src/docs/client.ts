@@ -1,5 +1,9 @@
+import { keyOn, onMachine } from "../domain/machineId.ts"
+import { elsewhere } from "../machines/everywhere.ts"
+import { machines } from "../machines/machines.ts"
+import { mainName } from "../machines/whose.ts"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { request } from "../api.ts"
+import { reasonOf, request } from "../api.ts"
 
 export const DocKind = Schema.Literal("doc")
 export type DocKind = typeof DocKind.Type
@@ -68,27 +72,52 @@ const one = (body: unknown) => Schema.decodeUnknownSync(Schema.Struct({ doc: Doc
 
 const path = (id: string) => `/api/docs/${encodeURIComponent(id)}`
 
-export const listDocs = (query = "", archived = false) => {
+const summaries = (body: unknown) =>
+  Schema.decodeUnknownSync(Schema.Struct({ docs: Schema.Array(DocSummary) }))(body).docs
+
+/** The docs of every machine of this page. */
+export const listDocs = async (query = "", archived = false) => {
   const params = new URLSearchParams()
   if (query.trim() !== "") params.set("query", query.trim())
   if (archived) params.set("archived", "true")
   const search = params.toString()
-  return decoded(
-    request("GET", search === "" ? "/api/docs" : `/api/docs?${search}`),
-    (body) =>
-      Schema.decodeUnknownSync(Schema.Struct({ docs: Schema.Array(DocSummary) }))(body).docs,
-  )
+  const at = search === "" ? "/api/docs" : `/api/docs?${search}`
+  const [own, others] = await Promise.all([
+    decoded(request("GET", at), summaries),
+    elsewhere(at, (body, machine) =>
+      summaries(body).map((one) => ({ ...one, id: onMachine(machine, one.id) })),
+    ),
+  ])
+  return own.ok ? { ...own, value: [...own.value, ...others] } : own
 }
 
-export const createDoc = (title: string) =>
-  decoded(
-    request("POST", "/api/docs", {
-      kind: "doc",
-      title,
-      text: "",
-    }),
-    one,
+/** A new doc, on the person's main machine: with all of them in one list, none is asked about. */
+export const createDoc = async (title: string) => {
+  const body = { kind: "doc", title, text: "" }
+  const all = machines()
+  const main = mainName()
+  if (!all || main === undefined || main === all.front()?.id || all.get(main)?.reach.at !== "open")
+    return decoded(request("POST", "/api/docs", body), one)
+  return decoded(
+    all
+      .ask(main, "/api/docs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      })
+      .then(async (answer) => {
+        const said = (await answer.json().catch(() => ({}))) as unknown
+        return answer.ok
+          ? { ok: true as const, body: said }
+          : { ok: false as const, reason: reasonOf(said, answer.status), status: answer.status }
+      })
+      .catch(() => ({ ok: false as const, reason: "that machine did not answer", status: 0 })),
+    (said) => {
+      const made = one(said)
+      return { ...made, id: onMachine(main, made.id) }
+    },
   )
+}
 
 export const readDoc = (id: string, at?: number) =>
   decoded(request("GET", at === undefined ? path(id) : `${path(id)}?at=${at}`), one)
@@ -166,12 +195,22 @@ export type StoredPage = typeof StoredPage.Type
 const libraryPath = (page: string, id: string) =>
   `/api/library/pages/${encodeURIComponent(page)}/${encodeURIComponent(id)}`
 
-export const listLibraryPages = () =>
-  decoded(
-    request("GET", "/api/library/pages"),
-    (body) =>
-      Schema.decodeUnknownSync(Schema.Struct({ pages: Schema.Array(StoredPage) }))(body).pages,
-  )
+const pagesOf = (body: unknown) =>
+  Schema.decodeUnknownSync(Schema.Struct({ pages: Schema.Array(StoredPage) }))(body).pages
+
+/** The pages of the machine in front. */
+export const listLibraryPages = () => decoded(request("GET", "/api/library/pages"), pagesOf)
+
+/** And of every machine of this page. */
+export const listAllPages = async () => {
+  const [own, others] = await Promise.all([
+    listLibraryPages(),
+    elsewhere("/api/library/pages", (body, machine) =>
+      pagesOf(body).map((page) => ({ ...page, page: keyOn(machine, page.page) })),
+    ),
+  ])
+  return own.ok ? { ...own, value: [...own.value, ...others] } : own
+}
 
 /** A page open in its agent's or bot's pane, as the Library would list it; null when no tab holds it. */
 export const openPage = async (page: string, id: string): Promise<StoredPage | null> => {

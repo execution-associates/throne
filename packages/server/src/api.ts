@@ -153,7 +153,7 @@ import {
 } from "./parked.ts"
 import { channelArgs, channelsFromLabels, confirmDevChannels } from "./dev-channels.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
-import { botOfPin, botPin, Pins } from "./pins.ts"
+import { botOfPin, pinActions, Pins } from "./pins.ts"
 import { gatewayEndpoint, ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
 import { newSdkId, prepareSdkAgent } from "./sdk/agents.ts"
@@ -3120,57 +3120,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         return { seen: await deps.seen.mark(address, turn, live) }
       },
     }),
-    action({
-      name: "list_pins",
-      description:
-        "What is pinned to the sidebar, above Agents, in the person's order: agents and terminals by address, bots as bot:<name>. Shared by every device.",
-      method: "GET",
-      path: "pins",
-      run: async () => ({ pins: await pins.all() }),
-    }),
-    action({
-      name: "pin_agent",
-      description:
-        "Pin an agent or terminal to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). A pin goes when its terminal does.",
-      method: "POST",
-      path: "pins",
-      input: S.Struct({
-        terminal: S.String.annotate({ description: "Its address: t7, or macmini/t2." }),
-        pinned: S.Boolean,
-      }),
-      run: async ({ terminal: address, pinned }) => {
-        if (botOfPin(address) !== undefined) throw new ActionError("no such terminal", 404)
-        if (pinned && !fleet().terminals.some((one) => one.live && one.address === address)) {
-          throw new ActionError("no such terminal", 404)
-        }
-        return { pins: await pins.set(address, pinned, unpinnable()) }
-      },
-    }),
-    action({
-      name: "pin_bot",
-      description:
-        "Pin a bot to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). Its pin is bot:<name>, and goes when the bot is deleted.",
-      method: "POST",
-      path: "pins/bot",
-      input: S.Struct({ name: S.String, pinned: S.Boolean }),
-      run: async ({ name, pinned }) => {
-        if (pinned && !bots.names().includes(name)) throw new ActionError("no such bot", 404)
-        return { pins: await pins.set(botPin(name), pinned, unpinnable()) }
-      },
-    }),
-    action({
-      name: "reorder_pins",
-      description:
-        "Set the order of what is pinned to the sidebar (every device): the pins given first, in that order, then every pin left out, in the order it had. A key that is not pinned is passed over. Returns the pins in their new order.",
-      method: "PUT",
-      path: "pins",
-      input: S.Struct({
-        pins: S.Array(S.String).annotate({ description: "Pin keys, as list_pins gives them." }),
-      }),
-      run: async ({ pins: keys }) => {
-        if (keys.length > 500) throw new ActionError("at most 500 pins")
-        return { pins: await pins.reorder(keys, unpinnable()) }
-      },
+    ...pinActions({
+      pins,
+      live: (address) => fleet().terminals.some((one) => one.live && one.address === address),
+      bots: () => bots.names(),
+      gone: unpinnable,
     }),
 
     // ---- parked agents ----------------------------------------------------------

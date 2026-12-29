@@ -239,6 +239,41 @@
     mix-blend-mode: normal;
   }
 }
+/* Another machine comes to the front (machines/front.ts), at any width. What both pages show alike
+   stays, and what is beside it comes in as grain over the bare ground. Nothing of the page before
+   is drawn: the new one is see-through, and may still be loading. */
+:root:active-view-transition-type(machine) .app > .main {
+  view-transition-name: workspace;
+}
+:root:active-view-transition-type(machine)::view-transition-group(*),
+:root:active-view-transition-type(machine)::view-transition-new(*) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+:root:active-view-transition-type(machine)::view-transition-old(*) {
+  display: none;
+}
+/* What is left of the page is its backdrop, the same on both sides: the old one is under it until
+   the new one has been painted. */
+:root:active-view-transition-type(machine)::view-transition-old(root) {
+  display: block;
+  animation: none;
+  mix-blend-mode: normal;
+}
+:root:active-view-transition-type(machine)::view-transition-new(root) {
+  animation: backdrop-over 200ms linear;
+}
+@keyframes backdrop-over {
+  0%,
+  40% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:active-view-transition-type(machine)::view-transition-new(workspace) {
+    animation: fx-fill 320ms linear;
+  }
+}
 
 /* Keep the header and launch actions in reach when Advanced exceeds the sheet. */
 .creator-body > * {

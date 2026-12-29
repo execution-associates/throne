@@ -7,7 +7,9 @@ import { Bar, Mark } from "../ui.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { Segmented } from "../ui/Segmented.ts"
-import { JobView, listJobs } from "./client.ts"
+import { shownName } from "../domain/machineId.ts"
+import { missingWords, placeOfThing } from "../machines/everywhere.ts"
+import { JobView, listAllJobs } from "./client.ts"
 import { bodyClass, Health, pageClass, Problem } from "./parts.ts"
 import { RunsList } from "./RunsList.ts"
 import {
@@ -35,7 +37,7 @@ type JobsIndexMessage = typeof JobsIndexMessage.Type
 
 const LoadJobs = Command.make("jobs/LoadJobs", {}, () =>
   Effect.promise(async () => {
-    const got = await listJobs()
+    const got = await listAllJobs()
     return got.ok
       ? JobsIndexMessage.LoadedJobs({ jobs: got.value.jobs })
       : JobsIndexMessage.Failed({ reason: got.reason })
@@ -118,6 +120,7 @@ export const JobsIndex = Html.component({
     const card = (job: JobView) => {
       const state = cardState(job, now, at)
       const steps = job.shape?.length ?? 0
+      const place = placeOfThing(job.name)
       return h.a
         .key(job.id)
         .class(
@@ -126,7 +129,7 @@ export const JobsIndex = Html.component({
         )
         .attr("href", href(jobRoute(job.name, cardTab(job))))
         .attr("data-edge", state.edge ?? undefined)
-        .attr("aria-label", `${job.name}: ${state.line}`)
+        .attr("aria-label", `${shownName(job.name)}: ${state.line}`)
         .children(
           state.edge !== null &&
             h.span
@@ -140,7 +143,12 @@ export const JobsIndex = Html.component({
             .children(
               h.span
                 .class("min-w-0 flex-1 truncate-1 text-14 font-medium text-strong")
-                .children(job.name),
+                .children(shownName(job.name)),
+              place !== undefined &&
+                h.span
+                  .class("row-machine max-w-machine flex-none truncate-1 text-11 text-muted")
+                  .attr("title", `On ${place}`)
+                  .children(place),
               !job.enabled && h.span.class("flex-none text-11 text-muted").children("off"),
               Mark(h, state.mark, false),
             ),
@@ -281,6 +289,8 @@ export const JobsIndex = Html.component({
         controls: [tabs],
       }),
       h.div.class(bodyClass).children(
+        missingWords() !== undefined &&
+          h.p.class("lists-missing text-12 text-muted").children(missingWords()),
         Problem(h, model.error),
         tab !== "runs"
           ? cards()
