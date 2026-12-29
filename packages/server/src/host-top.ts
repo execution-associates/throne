@@ -7,8 +7,9 @@
 // its container or its systemd service where it has one, and towards its program
 // otherwise. Agents' terminals share one service (hc-hold), so theirs count by program.
 import { readdir, readFile, statfs, stat } from "node:fs/promises"
-import { availableParallelism, homedir, totalmem } from "node:os"
+import { availableParallelism, homedir } from "node:os"
 import { basename, dirname } from "node:path"
+import { readMemory } from "./host-stats.ts"
 
 export interface TopRow {
   readonly name: string
@@ -194,10 +195,16 @@ const containersShared = async (all: ReadonlyArray<Process>) => {
 }
 
 const cpuRow = (percent: number) => ({ percent: tenth(percent) })
-const ramRow = (bytes: number) => ({ percent: tenth((bytes / totalmem()) * 100), bytes })
+/** Shares of the same RAM the footer's total is. */
+const ramRowOf = async () => {
+  const { total } = await readMemory()
+  return (bytes: number) => ({ percent: tenth((bytes / total) * 100), bytes })
+}
 
 /** RAM no process owns but the footer counts as used: files kept in memory, and ZFS's cache. */
-const unownedMemory = async (): Promise<ReadonlyArray<TopRow>> => {
+const unownedMemory = async (
+  ramRow: (bytes: number) => Pick<TopRow, "percent" | "bytes">,
+): Promise<ReadonlyArray<TopRow>> => {
   const mounts = await readFile("/proc/mounts", "utf8").catch(() => "")
   const folders = mounts
     .split("\n")
@@ -210,7 +217,10 @@ const unownedMemory = async (): Promise<ReadonlyArray<TopRow>> => {
       return { name, detail: "files in memory", bytes: fs ? (fs.blocks - fs.bfree) * fs.bsize : 0 }
     }),
   )
-  const arc = await readFile("/proc/spl/kstat/zfs/arcstats", "utf8").catch(() => "")
+  // In a container with a meminfo of its own, the cache is the host's and none of this RAM.
+  const arc = mounts.includes(" /proc/meminfo ")
+    ? ""
+    : await readFile("/proc/spl/kstat/zfs/arcstats", "utf8").catch(() => "")
   return [
     ...held,
     {
@@ -398,6 +408,7 @@ export class HostTop {
   private async processes(): Promise<void> {
     let next = processesEveryMs
     try {
+      const ramRow = await ramRowOf()
       if (process.platform !== "linux") {
         const all = await readPs()
         const cores = availableParallelism()
@@ -423,7 +434,7 @@ export class HostTop {
         this.before = { at, ticks: new Map(all.map((one) => [one.id, one.ticks])) }
         const ram = [
           ...topOf(memoryShares(all, await containersShared(all)), ramRow),
-          ...(await unownedMemory()).filter((one) => one.percent > 0),
+          ...(await unownedMemory(ramRow)).filter((one) => one.percent > 0),
         ]
         this.tops = {
           ...this.tops,
