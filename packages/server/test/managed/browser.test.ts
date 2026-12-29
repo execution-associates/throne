@@ -682,6 +682,8 @@ test("an app lets nobody in: it has no passkey to show for it", async () => {
   const relay = relayFor()
   const machine = machineAt(relay)
   const app = await TestApp.open(relay.site, await machine.joined())
+  // The room it was let in by closes a moment after: what is looked for below is a new one.
+  await until(() => !relay.rooms().some((one) => one.startsWith("pair:")))
   app.control({ t: "invite" })
   await until(() => app.said.find((one) => one.t === "invite-over"))
   expect(app.said.at(-1)).toEqual({ t: "invite-over", why: "browsers-only" })
