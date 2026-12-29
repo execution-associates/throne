@@ -468,25 +468,33 @@ export async function run(s: System) {
       return top(".now-slipping") < top(".cards")
     }),
   )
+  await now.close()
   // The asks wait for what is slipping, which would push an answer from under a
   // tap; when that cannot be read, they show without it.
-  await now.setRequestInterception(true)
-  let fail = () => {}
-  const asked = new Promise<void>((resolve) => {
-    now.on("request", (request) => {
-      if (!request.url().endsWith("/api/plan/needs-me")) return void request.continue()
-      fail = () => void request.abort()
-      resolve()
-    })
+  // A tab of its own: two tabs' streams take all six of Chrome's connections, so
+  // the first one could not load again.
+  const slow = await page.browser().newPage()
+  await slow.evaluateOnNewDocument(() => {
+    const read = window.fetch.bind(window)
+    const held = new Promise<Response>((_, reject) =>
+      Object.assign(window, { failSlipping: () => reject(new TypeError("Failed to fetch")) }),
+    )
+    window.fetch = Object.assign(
+      (...args: Parameters<typeof fetch>) => {
+        const [input] = args
+        const url = input instanceof Request ? input.url : String(input)
+        return url.endsWith("/api/plan/needs-me") ? held : read(...args)
+      },
+      { preconnect: window.fetch.preconnect },
+    )
   })
-  await now.reload({ waitUntil: "domcontentloaded" })
-  await asked
-  await now.waitForSelector('button.inbox-button[aria-label*="need you"]')
-  await now.waitForSelector(".view-now .skeleton")
-  assert.equal(await now.$(".cards"), null)
-  fail()
-  await now.waitForSelector(".cards-slide button::-p-text(Write, but ask first)")
-  await now.close()
+  await slow.goto(new URL("/now", page.url()).href)
+  await slow.waitForSelector('button.inbox-button[aria-label*="need you"]')
+  await slow.waitForSelector(".view-now .skeleton")
+  assert.equal(await slow.$(".cards"), null)
+  await slow.evaluate(() => (window as unknown as { failSlipping: () => void }).failSlipping())
+  await slow.waitForSelector(".cards-slide button::-p-text(Write, but ask first)")
+  await slow.close()
   // The Inbox takes the focus a frame after it opens. With frames held back, as
   // on a loaded machine, a field focused before that frame keeps it: what is
   // being typed does not move to another button.
