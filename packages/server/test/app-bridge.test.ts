@@ -125,7 +125,8 @@ test("a long answer and a long upload cross in parts, whole", async () => {
   // Its answer was lost, so the page sends it again.
   await call(rest)
   await call({ op: "request", method: "PUT", path: "/api/x", upload: id })
-  await Bun.sleep(1)
+  // It is answered before all of it is read.
+  for (const over = Date.now() + 10_000; !got && Date.now() < over; ) await Bun.sleep(1)
   expect(Buffer.from(got!).equals(whole)).toBe(true)
 })
 
