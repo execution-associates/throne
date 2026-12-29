@@ -39,6 +39,11 @@ granted to each caller.
     `MODEL_URL`, `MODEL_KEY` and `MODELS` (`ModelSpec`, as JSON) say which there are, `OWN_MODEL_URL`
     where a person's own key goes, and `METER`, a binding with `may` and `spent`, refuses and counts.
     Without `METER` nothing is refused.
+    `who.ts` keeps apart what the person typed on their page from what a client, an agent or a job
+    says: only the first gives an agent an address to read, allows something, and starts its count of
+    turns anew. `Agents.said` is where the machine says which it is. `question.ts` shows the person the
+    whole of a call, or refuses it. An open page's stream lasts ten minutes, and
+    `Door.endStreams(account)` ends them all at once, for a sign-out.
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window
   on a phone, shipped through TestFlight; see [The iPhone app](#the-iphone-app).
 - `packages/server`: a Bun server on the host, where herdr-core's socket is. It

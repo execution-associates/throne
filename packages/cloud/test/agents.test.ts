@@ -1,8 +1,8 @@
 // Agents on the cloud machine, by the routes and tools that throne's page and an MCP client use, with
 // a scripted model behind them (outside.ts). All of it over HTTP, on Cloudflare's own runtime.
 import { expect, test } from "bun:test"
-import { as, base, cut, printed, start as startAgain, useMachines } from "./running.ts"
-import { meter, pages, release, requests, script, type Step, textOf, vars } from "./outside.ts"
+import { as, cut, start as startAgain, useMachines } from "./running.ts"
+import { meter, pages, release, requests, script, textOf, vars } from "./outside.ts"
 import {
   allow,
   answer,
