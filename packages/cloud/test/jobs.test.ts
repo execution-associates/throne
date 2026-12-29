@@ -5,8 +5,8 @@ import { createHmac } from "node:crypto"
 import { as, base, cut, printed, start, useMachines } from "./running.ts"
 
 useMachines()
-const ann = as("account-ann-1")
-const bo = as("account-bo-22")
+const ann = as("account-ann-1", true)
+const bo = as("account-bo-22", true)
 type Who = ReturnType<typeof as>
 
 const script = (

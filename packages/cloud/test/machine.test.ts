@@ -3,8 +3,8 @@ import { expect, test } from "bun:test"
 import { as, base, start, stop, useMachines } from "./running.ts"
 
 useMachines()
-const ann = as("account-ann-1")
-const bo = as("account-bo-22")
+const ann = as("account-ann-1", true)
+const bo = as("account-bo-22", true)
 
 test("throne's own tools make, change and find a doc, and the page's address reads the same one", async () => {
   const { result } = await ann.rpc("tools/list", {})

@@ -24,6 +24,10 @@ import { file, tests } from "bun:test"
 import { setStorage } from "../test/store.ts"
 import { spent } from "../src/db/sqlite.ts"
 import "../src/thread.ts"
+import { schemasOn } from "../src/schema-isolate.ts"
+import { checkSchemas } from "../../server/src/gateway/events/schema-check.ts"
+// There is no loader here to make an isolate apart with (apps/schema.ts).
+schemasOn({ schema: async (text) => { try { return checkSchemas(JSON.parse(text)) } catch { return false } } })
 export class Tests extends DurableObject {
   async fetch() {
     setStorage(this.ctx.storage)
