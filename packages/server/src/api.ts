@@ -60,6 +60,7 @@ import {
   claudeLook,
   claudeSchemeArgs,
   askCommandNote,
+  roleLinkNote,
   ompArgv,
   splitArgs,
   ompEffortLevel,
@@ -679,10 +680,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     machine: string | null,
     line: ReadonlyArray<string>,
     input?: string,
+    timeout = 20,
   ): Promise<{ code: number; stdout: string }> => {
     const ran = await call<{ code: number | null; stdout?: string }>("machine.exec", {
       argv: line,
-      timeout: 20,
+      timeout,
       ...(input === undefined ? {} : { input: Buffer.from(input).toString("base64") }),
       ...(machine === null ? {} : { on: machine }),
     })
@@ -1177,7 +1179,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   const ompBridge = async (machine: string | null, labels: Record<string, string>) => {
     if (machine !== null || !deps.gatewayUrl) {
       delete labels["throne.ompStream"]
-      return {}
+      return { note: roleLinkNote }
     }
     const extension = await prepareOmpExtension()
     labels["throne.ompStream"] = "1"
@@ -2575,7 +2577,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "list_omp_models",
       description:
-        "Every chat model a machine's omp can run (omp models --json): each one's selector (create_agent's model), name, provider and context window, in omp's order. Read on that machine in its login shell, and kept for five minutes; refresh reads it again. When omp cannot be read, models is empty and error says why.",
+        "Every chat model a machine's omp can run (omp models refresh --json): each one's selector (create_agent's model), name, provider and context window, in omp's order. Read on that machine in its login shell, and kept for five minutes; refresh reads it again. When omp cannot be read, models is empty and error says why.",
       method: "GET",
       path: "omp-models",
       input: S.Struct({
@@ -2598,13 +2600,18 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           return { models: kept.models }
         }
         try {
-          const read = await shellOn(on, [
-            "sh",
-            "-c",
-            'exec "${SHELL:-sh}" -lc "omp models --json"',
-          ])
-          if (read.code !== 0) throw new Error("omp models --json failed (is omp installed there?)")
-          const models = parseOmpCatalog(read.stdout)
+          const list = async (command: string, timeout?: number) => {
+            const line = ["sh", "-c", `exec "\${SHELL:-sh}" -lc "${command}"`]
+            const read = await shellOn(on, line, undefined, timeout)
+            if (read.code !== 0) throw new Error(`${command} failed (is omp installed there?)`)
+            return parseOmpCatalog(read.stdout)
+          }
+          // `refresh` asks the providers: without it omp leaves out models it only found
+          // by asking, even the one its config runs by default. A provider that stalls, or
+          // an omp without it (which takes the word as a filter and lists nothing), gets the
+          // plain list.
+          const asked = await list("omp models refresh --json", 12).catch(() => [])
+          const models = asked.length > 0 ? asked : await list("omp models --json")
           ompCatalogs.set(key, { at: Date.now(), models })
           return { models }
         } catch (error) {
