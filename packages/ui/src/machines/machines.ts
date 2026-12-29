@@ -211,8 +211,9 @@ export const hasTerminals = (): boolean => offers("POST terminals")
 /** Whether an agent runs in one, to be looked at beside its Chat: on a machine, and nowhere else. */
 export const agentsInTerminals = (): boolean => hasTerminals() && !says("GET shell")
 
-/** The browser's own, whatever stands in its place on a page of several machines (front.ts). */
+/** The browser's own, whatever stands in their place on a page of several machines (front.ts). */
 export const NativeSocket = globalThis.WebSocket
+export const nativeFetch = globalThis.fetch.bind(globalThis)
 
 /** What the one Throne of a page said, where it said anything (`commands.ts`, fleetChanges). */
 let said: ReadonlyArray<string> | undefined

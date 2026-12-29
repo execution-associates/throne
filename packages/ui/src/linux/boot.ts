@@ -4,6 +4,7 @@
 // It runs in a worker of its own beside the page, on one processor. The page needn't be isolated from
 // other origins for that: only several processors and shared memory would ask for it, and it would cost
 // the page its sign-in windows and the frames of agents' pages.
+import { nativeFetch } from "../machines/machines.ts"
 import { Hc } from "./hc.ts"
 
 interface Pipe {
@@ -48,6 +49,8 @@ export async function startLinux(options: {
   if (!(await unkernel.checkSupport()).ok) throw new Error(cannot)
   const kernel = await unkernel.createKernel({
     worker: true,
+    // By the browser's own way: the page's goes to a machine, and these files are the site's.
+    kernel: await nativeFetch(new URL("unkernel.wasm", at)),
     distro: new URL("alpine.erofs", at).href,
     disks: [{ kind: "data", template: "bundled", backend: "opfs", name: options.disk }],
     ...(options.relay === undefined
@@ -71,7 +74,7 @@ export async function startLinux(options: {
 cat /usr/local/share/throne-shell 2>/dev/null || true`,
   )
   if (had !== at.pathname) {
-    const answer = await fetch(new URL("hc", at))
+    const answer = await nativeFetch(new URL("hc", at))
     if (!answer.ok) throw new Error("the shell's programs could not be loaded")
     await root(
       `cat > /usr/local/bin/hc.new && chmod 755 /usr/local/bin/hc.new && mv /usr/local/bin/hc.new /usr/local/bin/hc && echo '${at.pathname.replaceAll("'", "")}' > /usr/local/share/throne-shell`,

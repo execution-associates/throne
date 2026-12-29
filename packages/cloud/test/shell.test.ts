@@ -34,8 +34,25 @@ const site = Bun.serve<Peer>({
   port: 0,
   idleTimeout: 0,
   async fetch(request, server) {
-    const { pathname, search } = new URL(request.url)
+    const url = new URL(request.url)
+    const { search } = url
+    if (process.env.SAY && url.pathname.includes("shell")) console.log("site", url.pathname)
     const who = signedIn(request)
+    // The page at /open has the machine below /m/cloud, and asks the site itself whose it is.
+    const pathname = url.pathname.replace(/^\/m\/cloud(?=\/)/, "")
+    if (pathname === "/api/me")
+      return Response.json({ user: { id: who["x-test-account"], email: "ann@example.org" } })
+    if (pathname === "/api/cloud")
+      return Response.json({
+        machine: {
+          id: "c_ann0000001",
+          name: "Cloud",
+          open: true,
+          times: { idle: 1e9, longest: 1e10 },
+        },
+      })
+    if (pathname === "/api/cloud/touch") return Response.json({ open: true })
+    if (pathname.startsWith("/api/link/")) return Response.json({ machines: [] }, { status: 404 })
     if (process.env.SAY && pathname === "/ws/term") console.log("term", search)
     if (pathname.startsWith("/ws/"))
       return server.upgrade(request, {
@@ -65,7 +82,7 @@ const site = Bun.serve<Peer>({
         ),
       })
     }
-    const file = Bun.file(join(built, pathname))
+    const file = Bun.file(join(built, pathname === "/open/" ? "open/index.html" : pathname))
     if (pathname === "/" || !(await file.exists()))
       return new Response(Bun.file(join(built, "index.html")))
     const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.get("range") ?? "")
@@ -140,6 +157,16 @@ beforeAll(async () => {
     stderr: "pipe",
   })
   if ((await vite.exited) !== 0) throw new Error(await new Response(vite.stderr).text())
+  const open = Bun.spawn(
+    ["bunx", "vite", "build", "-c", "vite.linked.ts", "--outDir", join(built, "open")],
+    {
+      cwd: join(import.meta.dir, "../../ui"),
+      env: { ...process.env, THRONE_LINKED: "open" },
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+  )
+  if ((await open.exited) !== 0) throw new Error(await new Response(open.stderr).text())
   await shellFiles(join(built, "shell"))
   const [executablePath] = new Bun.Glob("chrome-headless-shell/*/*/chrome-headless-shell").scanSync(
     { cwd: join(homedir(), "browsers"), absolute: true },
@@ -582,3 +609,30 @@ test("another account in the same browser has another Linux, and a program with 
   })
   expect([403, 429]).toContain(alone.status)
 }, 120_000)
+
+test("at /open it runs under that page's own policy, with the machine below /m/cloud", async () => {
+  const cy = as("account-cy-333", true)
+  const page = await browser.newPage()
+  const refused: string[] = []
+  page.on("console", (one) => {
+    if (/content security policy|refused to/i.test(one.text())) refused.push(one.text())
+  })
+  await page.setCookie({
+    name: "as",
+    value: "account-cy-333",
+    url: `http://127.0.0.1:${site.port}`,
+  })
+  const before = joined
+  await page.goto(`http://127.0.0.1:${site.port}/open/`)
+  await until(async () => joined > before)
+  const made = await tool(cy, "start_terminal", {})
+  await page.goto(`http://127.0.0.1:${site.port}/open/#/agent/${made.address.replace("/", "~")}`)
+  await shows(page, /⇒/)
+  await type(page, "wget -qO- http://tides.example.org/")
+  await shows(page, /^high tide at noon$/m)
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/open.png` })
+  expect(refused).toEqual([])
+  // Nothing about it is isolated from other origins, so its sign-in and its pages' frames are as ever.
+  expect(await page.evaluate(() => crossOriginIsolated)).toBe(false)
+  await page.close()
+}, 60_000)
