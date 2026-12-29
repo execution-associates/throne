@@ -114,8 +114,8 @@ const fileLinks = (file: string, files: ReadonlyArray<string>, open: (path: stri
   )
 }
 
-/** What an editor holds: a script, JSON (a UI's json-render spec), a UI's HTML, or other text. */
-export type CodeLanguage = "ts" | "json" | "html" | "text"
+/** What an editor holds: a script, JSON, or other text. */
+export type CodeLanguage = "ts" | "json" | "text"
 
 /**
  * Opens the editor in `node` with `code`; `changed` hears each edit, `save`
@@ -145,9 +145,7 @@ export const openCode = (
         indentOnInput(),
         bracketMatching(),
         // JSON reads as JavaScript; the rest is left plain (no other grammar is bundled).
-        ...(language === "html" || language === "text"
-          ? []
-          : [javascript({ typescript: language === "ts" })]),
+        ...(language === "text" ? [] : [javascript({ typescript: language === "ts" })]),
         syntaxHighlighting(highlight),
         links.of(fileLinks(label, files, open)),
         theme,

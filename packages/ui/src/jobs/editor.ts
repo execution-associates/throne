@@ -33,7 +33,7 @@ export const CodeEditor = Mount.makeStream(
     args: {
       code: Schema.String,
       epoch: Schema.Number,
-      language: Schema.Literals(["ts", "json", "html", "text"]),
+      language: Schema.Literals(["ts", "json", "text"]),
       label: Schema.String,
       files: Schema.Array(Schema.String),
     },

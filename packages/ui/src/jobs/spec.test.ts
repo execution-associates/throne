@@ -2,9 +2,6 @@ import { describe, expect, it, test } from "vitest"
 import type { JobView, RunSummary, StepRow } from "./client.ts"
 import {
   byDay,
-  uiFrom,
-  uiLanguage,
-  uiText,
   cardMatches,
   cardState,
   firstTab,
@@ -259,26 +256,6 @@ describe("a job's packages and starters", () => {
   })
 })
 
-describe("a job's UI in the Code tab", () => {
-  const spec = {
-    elements: { b: { props: {}, type: "Text" }, a: { type: "Stack", children: ["b"] } },
-    root: "a",
-  }
-  it("prints a spec from its root down and reads it back", () => {
-    const text = uiText({ spec })
-    expect(Object.keys(JSON.parse(text).elements)).toEqual(["a", "b"])
-    expect(text.indexOf('"type"')).toBeLessThan(text.indexOf('"props"'))
-    expect(uiFrom(text)).toEqual({ ui: { spec: JSON.parse(text) } })
-  })
-  it("takes HTML as a document, empty as none, and says what is wrong", () => {
-    expect(uiLanguage("  <!doctype html>")).toBe("html")
-    expect(uiFrom("<p>hi</p>")).toEqual({ ui: { html: "<p>hi</p>" } })
-    expect(uiFrom("  ")).toEqual({ ui: null })
-    expect(uiFrom("{")).toHaveProperty("error")
-    expect(uiFrom('{"root":"x","elements":{}}')).toEqual({ error: "UI: spec.root x is no element" })
-  })
-})
-
 test("the Code tab lists main.ts, the files beside it, then each folder's", () => {
   const files = { "src/push.ts": "", "loop.ts": "", "lib/b.ts": "", "lib/a.ts": "" }
   expect(filePaths(files)).toEqual(["main.ts", "loop.ts", "lib/a.ts", "lib/b.ts", "src/push.ts"])
@@ -293,7 +270,7 @@ test("the Code tab lists main.ts, the files beside it, then each folder's", () =
   })
 })
 
-test("a card opens the job's own UI when it has one", () => {
+test("a job opens on its own UI when it has one", () => {
   expect(firstTab(job())).toBe("overview")
   expect(firstTab(job({ spec: { code: "", ui: { html: "<p>" } } }))).toBe("ui")
 })

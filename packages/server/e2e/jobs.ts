@@ -538,7 +538,7 @@ async function jobUi(s: System) {
   await page.hover(".runs-hour:last-child button")
   await page.waitForSelector(tip, { visible: true })
   assert.match(await page.$eval(tip, (el) => el.textContent ?? ""), /1 run · 1 ok/)
-  // The Code tab opens on main.ts and has nothing of the UI, whose source the UI tab opens.
+  // The Code tab opens on main.ts and lists the job's files, nothing of the UI.
   const editor = (label: string) => `.job-editor .cm-content[aria-label="${label}"]`
   const link = (path: string) => `.job-editor .code-link[data-file="${path}"]`
   const listed = async () => {
@@ -549,15 +549,7 @@ async function jobUi(s: System) {
   await page.goto(`${base}/jobs/greeter/code`)
   await page.waitForSelector(editor("main.ts"))
   assert.deepEqual(await listed(), ["main.ts", "notes.md", "lib/words.ts"])
-  await page.keyboard.press("Escape")
-  await page.click('.job-tabs a[href="/jobs/greeter"]')
-  await page.waitForSelector(".job-ui-edit")
-  await page.click(".job-ui-edit")
-  await page.waitForFunction(() =>
-    document.querySelector(".job-ui-editor .cm-content")?.textContent?.includes('"Greet"'),
-  )
   // A file named in another's text is a link to it, with a way back.
-  await listed()
   await page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>(".picker-item")]
       .find((one) => one.textContent === "notes.md")!
@@ -597,6 +589,12 @@ async function jobUi(s: System) {
   assert.match(saved.files["lib/words.ts"]!, /\/\/ and last/)
   assert.equal(saved.code, greeter)
   assert.equal(saved.files["notes.md"], notes)
+
+  // Its Overview has an address of its own, the bare one being the UI's.
+  await page.click('.job-tabs a[href="/jobs/greeter/overview"]')
+  await page.waitForSelector(".job-last")
+  await page.click('.job-tabs a[href="/jobs/greeter"]')
+  await page.waitForSelector(field)
 
   const html = `<!doctype html><title>Greeter</title>
 <button id="go">Greet from HTML</button><output id="out"></output>
