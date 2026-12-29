@@ -9,7 +9,8 @@
     "packages/share",
     "packages/server",
     "packages/ui",
-    "packages/chat/*"
+    "packages/chat/*",
+    "packages/cloud"
   ],
   "type": "module",
   "scripts": {

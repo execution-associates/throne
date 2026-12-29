@@ -1,0 +1,311 @@
+// Throne's database interface (packages/chat/server/src/pg.ts, `Db`) on a Durable Object's SQLite.
+// Throne's SQL goes through as it is but for `dialect`, which says in SQLite what Postgres says
+// another way. A statement it cannot say is an error, never a guess.
+import { AsyncLocalStorage } from "node:async_hooks"
+import type { Db, Param } from "@throne/chat-server/pg"
+import schema from "./schema.json"
+
+const each = (list: string) => `json_each(${list})`
+const rules: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    /SELECT value::bigint FROM jsonb_array_elements_text\((\?)::jsonb\)/g,
+    `SELECT CAST(value AS INTEGER) FROM ${each("$1")}`,
+  ],
+  [/SELECT jsonb_array_elements_text\((\?)::jsonb\)/g, `SELECT value FROM ${each("$1")}`],
+  [
+    /COALESCE\(output,'\[\]'::jsonb\) \|\| jsonb_build_array\(\?::jsonb\)/g,
+    `json_insert(COALESCE(output,'[]'),'$[#]',json(?))`,
+  ],
+  // Which rows hold a graph with this part: the one shape of `@>` throne asks.
+  [
+    /(\w+\.graph) @> \?::jsonb/g,
+    `EXISTS (SELECT 1 FROM json_each($1,'$.nodes') node WHERE node.value->>'ref'=json_extract(?,'$.nodes[0].ref'))`,
+  ],
+  // A time kept as text, in ms since 1970.
+  [
+    /\(extract\(epoch from ([\w.]+)::timestamptz\)\s*\*\s*1000\)::bigint/g,
+    "CAST(round((julianday($1)-2440587.5)*86400000) AS INTEGER)",
+  ],
+  [/([\w.]+)::timestamptz\s*(>=|<=|<|>)\s*\?::timestamptz/g, "julianday($1) $2 julianday(?)"],
+  [
+    /([\w.]+->'\w+')\s*@>\s*jsonb_build_array\(([\w.]+|\?)(?:::\w+)?\)/g,
+    "EXISTS (SELECT 1 FROM json_each($1) held WHERE held.value=$2)",
+  ],
+  [/\bdata-'(\w+)'-'(\w+)'/g, "json_remove(data,'$.$1','$.$2')"],
+  [/jsonb_set\((\w+),\s*'\{(\w+)\}',\s*'(\w+)'::jsonb\)/g, "json_set($1,'$.$2',json('$3'))"],
+  // Nothing else is at work in this object while a transaction is: no row needs a lock.
+  [/SELECT pg_advisory_xact_lock\(hashtextextended\(\?,0\)\)/g, "SELECT ?"],
+  [/SELECT pg_advisory_xact_lock\(\d+\)/g, "SELECT 1"],
+  [/\(SELECT FROM /g, "(SELECT 1 FROM "],
+  [/\s+FOR UPDATE( OF \w+)?( SKIP LOCKED)?/g, ""],
+  [/\bUPDATE (\w+) ([a-z])\b(?= SET)/g, "UPDATE $1 AS $2"],
+  [/\bRETURNING [a-z]\.(\w+)$/g, "RETURNING $1"],
+  // One row for each: the first by an order (the bare columns beside a max() are that row's), or any.
+  [
+    /SELECT DISTINCT ON \(step\) \* FROM job_run_steps WHERE run_id = \? ORDER BY step, attempt DESC/g,
+    "SELECT *, max(attempt) AS newest FROM job_run_steps WHERE run_id = ? GROUP BY step",
+  ],
+  [/SELECT DISTINCT ON \(j\.id\) ([\s\S]*?) LIMIT 100/g, "SELECT $1 GROUP BY j.id LIMIT 100"],
+  [
+    /SELECT DISTINCT ON \(call_id\) line\.back, ([\s\S]*?) ORDER BY call_id, line\.back, s\.attempt/g,
+    "SELECT min(line.back * 1000 + s.attempt) AS first_try, line.back, $1 GROUP BY call_id",
+  ],
+  // JSON's true is 1 here once it is read out.
+  [/(->>'\w+')\s*=\s*'true'/g, "$1 = 1"],
+  [/\bleft\((\w+(?:\.\w+)?),\s*(\d+)\)/g, "substr($1,1,$2)"],
+  [/\bstrpos\(/g, "instr("],
+  [/\bchr\(/g, "char("],
+  [/::[a-z]+(\[\])?/g, ""],
+  [/\bILIKE\b/g, "LIKE"],
+]
+const foreign =
+  /\b(jsonb_\w+|to_regclass|to_tsvector|ts_headline|websearch_to_tsquery|DISTINCT ON|string_to_array|pg_\w+)\b|@>/i
+const known = new Map<string, string>()
+export function dialect(sql: string): string {
+  let said = known.get(sql)
+  if (said === undefined) {
+    said = rules.reduce((text, [from, to]) => text.replaceAll(from, to), sql)
+    const left = foreign.exec(said)
+    if (left)
+      throw new Error(`SQLite has no ${left[0]}: ${sql.replaceAll(/\s+/g, " ").slice(0, 200)}`)
+    known.set(sql, said)
+  }
+  return said
+}
+
+const tables = Object.keys(schema.json) as Array<keyof typeof schema.json>
+const jsonOf = new Map<string, ReadonlySet<string>>()
+/** The columns a statement answers as JSON: those that are in the tables it names, and in no other of them as something else. */
+function jsonIn(sql: string): ReadonlySet<string> {
+  let found = jsonOf.get(sql)
+  if (!found) {
+    const named = tables.filter((table) => new RegExp(`\\b${table}\\b`).test(sql))
+    const plain = new Set(named.flatMap((table) => schema.others[table] as string[]))
+    const json = new Set(
+      named.flatMap((table) => schema.json[table] as string[]).filter((name) => !plain.has(name)),
+    )
+    // Under another name it is still what it was.
+    for (const [, from, to] of sql.matchAll(/\b(\w+) AS "?(\w+)"?/g))
+      if (json.has(from!)) json.add(to!)
+    found = json
+    jsonOf.set(sql, found)
+  }
+  return found
+}
+
+/** JSON, or one of Postgres's arrays of plain things: {1,2}. */
+const read = (text: string): unknown =>
+  /^\{([^":]*)\}$/.test(text) && text !== "{}"
+    ? text
+        .slice(1, -1)
+        .split(",")
+        .map((one) => (/^-?\d+$/.test(one) ? Number(one) : one))
+    : JSON.parse(text)
+interface Open {
+  live: boolean
+  committed: Array<() => void>
+}
+/** How many statements ran and rows were written: what a month of it would cost. */
+export const spent = { statements: 0, read: 0, written: 0 }
+
+export function sqliteDb(storage: DurableObjectStorage): Db {
+  const current = new AsyncLocalStorage<Open>()
+  // One transaction at a time, and nothing beside it: there is one connection.
+  let last: Promise<unknown> = Promise.resolve()
+  const alone = <T>(work: () => Promise<T>): Promise<T> => {
+    const mine = last.then(work, work)
+    last = mine.catch(() => {})
+    return mine
+  }
+  const bound = (one: Param) =>
+    one === undefined
+      ? null
+      : typeof one === "boolean"
+        ? Number(one)
+        : typeof one === "bigint"
+          ? Number(one)
+          : Array.isArray(one)
+            ? JSON.stringify(one)
+            : one
+  const now = (sql: string, params: Param[]) => {
+    let text = dialect(sql)
+    // A sequence is a counter of this object's.
+    text = text.replaceAll(/nextval\('(\w+)'\)/g, (_, name: string) =>
+      String(
+        storage.sql
+          .exec(
+            "INSERT INTO sequences(name,n) VALUES(?,1) ON CONFLICT(name) DO UPDATE SET n=n+1 RETURNING n",
+            name,
+          )
+          .one().n,
+      ),
+    )
+    const cursor = storage.sql.exec(text, ...(params.map(bound) as never[]))
+    const json = jsonIn(sql)
+    const rows = cursor.toArray().map((row) => {
+      for (const [name, one] of Object.entries(row))
+        if (one instanceof ArrayBuffer) (row as Record<string, unknown>)[name] = Buffer.from(one)
+        else if (typeof one === "string" && json.has(name))
+          (row as Record<string, unknown>)[name] = read(one)
+      return row
+    })
+    spent.statements++
+    spent.read += cursor.rowsRead
+    spent.written += cursor.rowsWritten
+    return rows
+  }
+  const said = (sql: string, params: Param[]) => {
+    try {
+      return now(sql, params)
+    } catch (error) {
+      console.log(`SQL: ${error} in ${sql.replaceAll(/\s+/g, " ").slice(0, 300)}`)
+      throw error
+    }
+  }
+  const query = async (sql: string, params: Param[]) =>
+    current.getStore()?.live ? said(sql, params) : alone(async () => said(sql, params))
+  const db: Db = {
+    get: async <T>(sql: string, ...params: Param[]) =>
+      (await query(sql, params))[0] as T | undefined,
+    all: async <T>(sql: string, ...params: Param[]) => (await query(sql, params)) as T[],
+    run: async (sql, ...params) => {
+      // A row back for each one changed: the only count that is this statement's alone.
+      const counted =
+        /^\s*(INSERT|UPDATE|DELETE|WITH)\b/i.test(sql) && !/\bRETURNING\b/i.test(sql)
+          ? `${sql} RETURNING 1 AS n`
+          : sql
+      const work = () => ({ changes: said(counted, params).length })
+      return current.getStore()?.live ? work() : alone(async () => work())
+    },
+    exec: async (sql) => {
+      // A check added to a table that is there, as a test does to make a write fail: a trigger here.
+      const check = /^ALTER TABLE (\w+) ADD CONSTRAINT (\w+) CHECK \((\w+)([^)]*)\)$/.exec(sql)
+      storage.sql.exec(
+        check
+          ? `CREATE TRIGGER ${check[2]} BEFORE INSERT ON ${check[1]} WHEN NOT (NEW.${check[3]}${check[4]}) BEGIN SELECT RAISE(ABORT, '${check[2]}'); END`
+          : sql,
+      )
+    },
+    tx: (fn) => {
+      if (current.getStore()?.live) return fn()
+      return alone(async () => {
+        const open: Open = { live: true, committed: [] }
+        try {
+          return await storage.transaction(() => current.run(open, fn))
+        } finally {
+          open.live = false
+        }
+      }).then((answer) => answer)
+    },
+    afterCommit: (fn) => {
+      const open = current.getStore()
+      if (open?.live) open.committed.push(fn)
+      else fn()
+    },
+    close: async () => {},
+  }
+  // What waits for the commit is told after it, and not when it was undone.
+  const tx = db.tx
+  db.tx = async <T>(fn: () => Promise<T>) => {
+    if (current.getStore()?.live) return fn()
+    let open: Open | undefined
+    const answer = await tx(() => {
+      open = current.getStore()
+      return fn()
+    })
+    for (const after of open?.committed ?? []) after()
+    return answer
+  }
+  return db
+}
+
+/** throne's triggers that its tasks need, as SQLite says them: an ask on a task is a change of the plan. */
+const triggers = ["agent_asks", "chat_asks"].flatMap((table) =>
+  ["INSERT", "UPDATE OF state,task_id,question", "DELETE"].map(
+    (what, at) =>
+      `CREATE TRIGGER ${table}_plan_${at} AFTER ${what} ON ${table} WHEN ${[at === 2 ? "" : "NEW.task_id IS NOT NULL", at === 0 ? "" : "OLD.task_id IS NOT NULL"].filter(Boolean).join(" OR ")} BEGIN UPDATE plan_version SET revision=revision+1; END`,
+  ),
+)
+
+/** The database that is there, with what throne has added since, or an empty one. */
+export async function opened(storage: DurableObjectStorage): Promise<Db> {
+  const there = storage.sql.exec("SELECT 1 FROM sqlite_master WHERE name='sequences'").toArray()
+  if (there.length === 0) return fresh(storage)
+  try {
+    grow(storage)
+  } catch (error) {
+    // Left as it was, and said: what needs the new part fails, and the rest goes on.
+    console.error("the database was not brought up to date:", String(error))
+  }
+  return sqliteDb(storage)
+}
+
+const seed = (storage: DurableObjectStorage, tables?: ReadonlySet<string>) => {
+  for (const { table, row } of schema.seeds as Array<{
+    table: string
+    row: Record<string, unknown>
+  }>)
+    if (!tables || tables.has(table))
+      storage.sql.exec(
+        `INSERT INTO "${table}"(${Object.keys(row).map((name) => `"${name}"`)}) VALUES(${Object.keys(row).map(() => "?")})`,
+        ...Object.values(row).map(
+          (one) => (typeof one === "object" && one !== null ? JSON.stringify(one) : one) as never,
+        ),
+      )
+}
+
+/**
+ * Adds the tables, columns and indexes that throne's schema has and this database hasn't, all or
+ * none. It takes nothing away and changes nothing that is there: a column that can't be added to
+ * rows that exist is an error, and the database stays as it was. What a migration does to the rows
+ * themselves is not done here.
+ */
+export function grow(storage: DurableObjectStorage): void {
+  storage.transactionSync(() => {
+    const has = new Set(
+      storage.sql
+        .exec<{ name: string }>("SELECT name FROM sqlite_master")
+        .toArray()
+        .map((one) => one.name),
+    )
+    const made = new Set<string>()
+    for (const statement of [...schema.statements, ...triggers]) {
+      const [, kind, name] =
+        /^CREATE (?:UNIQUE )?(TABLE|INDEX|TRIGGER) "?(\w+)"?/.exec(statement) ?? []
+      if (!kind || !name) throw new Error(`not understood: ${statement.slice(0, 80)}`)
+      if (!has.has(name)) {
+        storage.sql.exec(statement)
+        if (kind === "TABLE") made.add(name)
+        continue
+      }
+      if (kind !== "TABLE") continue
+      const columns = new Set(
+        storage.sql
+          // The generated ones too, which table_info leaves out.
+          .exec<{ name: string }>(`SELECT name FROM pragma_table_xinfo('${name}')`)
+          .toArray()
+          .map((one) => one.name),
+      )
+      for (const [, line, column] of statement.matchAll(/^ {2}("(\w+)" .*?),?$/gm)) {
+        if (columns.has(column!)) continue
+        if (/ NOT NULL(?!.* DEFAULT )| PRIMARY KEY| STORED/.test(line!))
+          throw new Error(`${name}.${column} can't be added to a database that has rows`)
+        storage.sql.exec(`ALTER TABLE "${name}" ADD COLUMN ${line}`)
+      }
+    }
+    seed(storage, made)
+  })
+}
+
+/** An empty database with throne's whole schema. */
+export async function fresh(storage: DurableObjectStorage): Promise<Db> {
+  await storage.deleteAll()
+  storage.transactionSync(() => {
+    storage.sql.exec("CREATE TABLE sequences(name TEXT PRIMARY KEY, n INTEGER NOT NULL)")
+    storage.sql.exec("PRAGMA defer_foreign_keys=ON")
+    for (const statement of [...schema.statements, ...triggers]) storage.sql.exec(statement)
+    // What throne's migrations put in: the counters that start at one row, the Personal area.
+    seed(storage)
+  })
+  return sqliteDb(storage)
+}
