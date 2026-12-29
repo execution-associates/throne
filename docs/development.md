@@ -1813,7 +1813,12 @@ on` leaves only that one.
   into the desktop app (`app.ts` is its way to the app's Rust part), and
   `bun run build:open` into `.dev/open` for a site to serve at `/open` (`web.ts`
   is a browser's way). Its policy lets it run no script but its own and talk to
-  nobody but the app, or the site. The app's window goes to no other page, and
+  nobody but the app, or the site. When a machine can't be reached and the site has
+  a reason of its own, it answers it beside the machine at
+  `/api/link/app/machines` (`why`: a title, a text, and a path on the site with
+  what to call it; also in `/api/link/app/me` and in a refusal with 402). The page
+  shows it as text in place of its own guess (`linked/why.ts`), and a site that
+  says none is as before. The app's window goes to no other page, and
   only that window may call the link's commands (`capabilities/linked.json`). A
   page an agent opened is shown as its picture in both.
 - **Updates.** The app updates itself as it does everywhere, each update checked

@@ -30,6 +30,8 @@ function siteFor() {
   const known: Array<{ id: string; publicKey: string }> = []
   const machines = new Map<string, string>()
   const tokens = new Set<string>()
+  /** What the site says of why nothing opens through it, and that it lets no machine in. */
+  const closed: { why?: { title: string; text: string; path?: string; label?: string } } = {}
   const relay = new TestRelay(async (request, url) => {
     if (url.pathname === "/blank")
       return new Response("<!doctype html><title>x</title>", {
@@ -65,6 +67,7 @@ function siteFor() {
             name,
             online: relay.rooms().includes(id),
             since: null,
+            ...(closed.why ? { why: closed.why } : {}),
           })),
         )
       const { id, name } = (await request.json()) as { id: string; name: string }
@@ -73,7 +76,7 @@ function siteFor() {
     }
     return undefined
   })
-  return { relay, known, allowed, site: `http://localhost:${relay.server.port}` }
+  return { relay, known, allowed, closed, site: `http://localhost:${relay.server.port}` }
 }
 
 const authenticator = async (page: Page) => {
@@ -128,7 +131,7 @@ const isOpen = (page: Page) =>
 
 /** A person's browser with the machine open in it: let in at the shell, and by their passkey. */
 export async function openInBrowser(s: System) {
-  const { relay, known, allowed, site } = siteFor()
+  const { relay, known, allowed, closed, site } = siteFor()
   const mistakes: string[] = []
   const watch = (page: Page) => {
     page.on("pageerror", (error) => mistakes.push(String(error)))
@@ -194,13 +197,14 @@ export async function openInBrowser(s: System) {
   assert.equal(own.taps(), 1, "one tap lets a new browser in and opens it")
   /** One of throne's own pages, by the address it has there. */
   const go = (hash: string) => page.evaluate((to) => void (location.hash = to), hash)
-  return { relay, site, page, own, code, mistakes, watch, go, allowed }
+  return { relay, site, page, own, code, mistakes, watch, go, allowed, closed }
 }
 
 export async function run(s: System) {
   await installCli(s.home, "agent")
   await installThrone(s.home)
-  const { relay, site, page, own, code, mistakes, watch, go, allowed } = await openInBrowser(s)
+  const { relay, site, page, own, code, mistakes, watch, go, allowed, closed } =
+    await openInBrowser(s)
   try {
     // The day's work, by the page's own screens.
     await go("#/agents")
@@ -431,6 +435,40 @@ export async function run(s: System) {
     await Bun.sleep(700)
     await phone.reload()
     await isOpen(phone)
+
+    // The site lets the machine in no more, and says why: in place of our guess, with its way out, and
+    // for as long as it says so. A page that has the machine open keeps what it shows.
+    closed.why = {
+      title: "The harbor is closed",
+      text: "It opens again on Monday.",
+      path: "/blank?hours",
+      label: "See the hours",
+    }
+    relay.down = true
+    relay.cut()
+    await shows(phone, "The harbor is closed")
+    assert.equal(await phone.evaluate(() => document.getElementById("gate")!.dataset.as), "bar")
+    await phone.reload()
+    await shows(phone, "It opens again on Monday.")
+    await Bun.sleep(4000)
+    const said = await phone.evaluate(() => document.getElementById("gate")!.innerText)
+    assert.ok(!/online yet|Trying again/.test(said), said)
+    await press(phone, "Your machines")
+    await shows(phone, "It opens again on Monday.")
+    await press(phone, "See the hours")
+    await phone.waitForFunction(() => location.pathname === "/blank")
+    // Put right, that goes by itself, and the machine is there to open.
+    await phone.goto(`${site}/open/`)
+    await shows(phone, "The harbor is closed")
+    delete closed.why
+    relay.down = false
+    await phone.waitForFunction(
+      () => {
+        const text = document.getElementById("gate")!.innerText
+        return text.includes("Online") && !/harbor|Monday|See the hours/.test(text)
+      },
+      { timeout: 45_000 },
+    )
 
     // The relay carried all of it and can read none.
     const carried = Buffer.concat(relay.passed.map((one) => one.payload))

@@ -49,6 +49,7 @@ import {
   tokenOf,
   usable,
 } from "./keep.ts"
+import { onSite, whyFrom } from "./why.ts"
 import type { OpenSession, Session } from "./wire.ts"
 
 /** The browser's own ways, from before the page's are put over the link. */
@@ -63,6 +64,12 @@ const json = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
     throw new Error("unreachable")
   }
   if (answer.status === 401) throw new Error("signed-out")
+  // The site's own words for it, where it has some.
+  if (answer.status === 402) {
+    const { why } = (await answer.json().catch(() => ({}))) as { why?: unknown }
+    const said = whyFrom(why)
+    if (said) throw new Error(`${said.title}. ${said.text}`)
+  }
   if (!answer.ok) throw new Error(answer.status === 409 ? "other-account" : "unreachable")
   return (await answer.json()) as T
 }
@@ -291,8 +298,9 @@ const pair: Host["pair"] = async (typed) => {
   } catch (error) {
     if ((error as Error).message === "signed-out") throw error
     // Nobody is in that room, or the site is not there at all.
-    await json("/api/link/app/me", await authorized())
-    throw new Error("wrong-code")
+    const { why } = await json<{ why?: unknown }>("/api/link/app/me", await authorized())
+    const said = whyFrom(why)
+    throw new Error(said ? `${said.title}. ${said.text}` : "wrong-code")
   }
   try {
     const handshake = new Initiator(pairingPattern, {
@@ -555,6 +563,10 @@ export const web: Host = {
     await dropToken(here())
   },
   seen,
+  visit: (path) => {
+    const url = onSite(path, location.origin)
+    if (url) location.assign(url)
+  },
   forget: async (id) => {
     await dropTickets(id)
     await dropMachine(here(), id)

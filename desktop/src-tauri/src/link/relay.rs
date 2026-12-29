@@ -51,6 +51,10 @@ pub struct Seen {
     pub online: bool,
     /// Epoch ms: since when it has been as it is; null for one that never came.
     pub since: Option<u64>,
+    /// Why nothing opens through the site just now, in its words: passed on to the page as it is,
+    /// which shows it as text (packages/ui/src/linked/why.ts). A site need not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<serde_json::Value>,
 }
 
 pub struct Site<'a> {

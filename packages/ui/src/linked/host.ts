@@ -20,10 +20,20 @@ export interface Told {
   /** The app's updates wait for the person. A browser has none of its own. */
   readonly holds_updates?: boolean
 }
+/** What the site says of why nothing opens through it just now, in its words. */
+export interface Why {
+  readonly title: string
+  readonly text: string
+  /** Where on the site it is put right, and what the way there is called. */
+  readonly path?: string
+  readonly label?: string
+}
 export interface Seen {
   readonly id: string
   readonly online: boolean
   readonly since: number | null
+  /** A site need not say it, and an older one doesn't. */
+  readonly why?: Why | null
 }
 /** Signing in to the site: the app is approved in a browser, and a browser is there already. */
 export type SignIn =
@@ -64,6 +74,8 @@ export interface Host {
   readonly state: () => Promise<Told>
   readonly signOut: () => Promise<unknown>
   readonly seen: () => Promise<ReadonlyArray<Seen>>
+  /** Goes to a page of the site's: `path` is one there, and never another site's. */
+  readonly visit: (path: string) => unknown
   readonly forget: (id: string) => Promise<unknown>
   readonly holdUpdates?: (hold: boolean) => Promise<unknown>
   readonly pair: (typed: string) => Promise<{ name: string; words: ReadonlyArray<string> }>
