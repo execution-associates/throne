@@ -77,6 +77,8 @@ granted to each caller.
     Every word that becomes a line of a conversation passes there (`say`, `turns.ts`), and what only looks
     like a mark loses its bracket, in whatever letters or behind whatever kind of line end.
     `test/doors.test.ts` lists what each action does with words: a new action fails there until it is decided.
+    What answers for the person, or allows something, is offered to no assistant, agent or bot (`personal`,
+    `agents.ts`), which the same list holds.
     It connects itself to a service without an app by throne's own tools: a push source to hear by, and a
     job's script with `fetch` and a secret to send by (`test/integration.test.ts`).
   - `jobs/pipelines.ts`: throne's pipelines over the same tables, moved by the machine's alarm. No services,
