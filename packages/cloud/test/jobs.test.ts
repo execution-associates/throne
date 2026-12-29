@@ -2,7 +2,7 @@
 // script may not reach. All of it over HTTP and MCP, on Cloudflare's own runtime.
 import { expect, test } from "bun:test"
 import { createHmac } from "node:crypto"
-import { as, base, cut, printed, start, useMachines } from "./running.ts"
+import { as, base, cut, onDisk, printed, start, useMachines } from "./running.ts"
 
 useMachines()
 const ann = as("account-ann-1", true)
@@ -353,12 +353,14 @@ test("cut off in the middle of a run, it goes on by itself and does no finished 
   })
   await cut()
   await start()
-  // Nothing is asked of it for as long as its alarm may take: that alone sets it going.
-  await Bun.sleep(22_000)
-  const asked = Date.now()
+  // Nothing is asked of it: its alarm alone sets it going, which only its disk tells.
+  await until(
+    async () =>
+      onDisk("job_run_steps").filter((one) => one.run_id === id && one.status === "succeeded")
+        .length > before.length,
+    90_000,
+  )
   const done = await ended(ann, id)
-  const resumed = done.steps.filter((one: any) => one.status === "succeeded")[before.length]
-  expect(resumed.started_at).toBeLessThan(asked)
   expect(done.run).toMatchObject({ status: "succeeded", error: null })
   expect(done.output).toHaveLength(7)
   // What was done before the cut is what it was, and was tried once.

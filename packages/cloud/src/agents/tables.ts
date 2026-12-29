@@ -25,7 +25,8 @@ export const agentTables = [
   "cut_before" INTEGER NOT NULL DEFAULT 0,
   "alone" INTEGER NOT NULL DEFAULT 0,
   "depth" INTEGER NOT NULL DEFAULT 0,
-  "ratio" REAL NOT NULL DEFAULT 0
+  "ratio" REAL NOT NULL DEFAULT 0,
+  "links" INTEGER NOT NULL DEFAULT 0
 )`,
   // Each line of it, as Claude Code writes a transcript's.
   `CREATE TABLE cloud_lines (
@@ -44,7 +45,8 @@ export const agentTables = [
   `CREATE TABLE cloud_given (
   "id" INTEGER PRIMARY KEY AUTOINCREMENT,
   "session" TEXT NOT NULL,
-  "urls" TEXT NOT NULL
+  "urls" TEXT NOT NULL,
+  "typed" INTEGER NOT NULL DEFAULT 0
 )`,
   // How many agents and jobs lead to a run that one of them started (who.ts).
   `CREATE TABLE cloud_runs (

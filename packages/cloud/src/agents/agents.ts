@@ -39,7 +39,7 @@ import { appPrefix } from "../apps/tools.ts"
 import { home } from "../files/store.ts"
 import type { AgentHost } from "./host.ts"
 import { runOn } from "./sdk.ts"
-import { type AgentTool, free, toolsOf } from "./tools.ts"
+import { everyTime, type AgentTool, free, toolsOf } from "./tools.ts"
 import { Turns } from "./turns.ts"
 import { mostDeep, speakAs, speaker } from "./who.ts"
 
@@ -117,6 +117,18 @@ const allowedKey = "cloud_allowed_tools"
 
 /** Parts of throne's own mod: with them an agent would ask as somebody else, or in a dialog's name. */
 const notTheirs = new Set(["session", "dialog", "group", "session_url"])
+/** The answers an agent offers: words alone. */
+const options = {
+  type: "array",
+  maxItems: 9,
+  description:
+    "The likely answers, the one you would pick first. Each {id, label}: id is what get_ask returns as choice.",
+  items: {
+    type: "object",
+    properties: { id: { type: "string" }, label: { type: "string" } },
+    required: ["label"],
+  },
+}
 /** An ask tool as an agent has it: it asks as itself, of nothing that passes for a permission. */
 const asOwn = (tool: Tool, asking: AgentsDeps["asking"]): Tool => {
   const { properties } = tool.inputSchema as { properties: Record<string, unknown> }
@@ -124,9 +136,19 @@ const asOwn = (tool: Tool, asking: AgentsDeps["asking"]): Tool => {
     Object.fromEntries(Object.entries(of).filter(([name]) => !notTheirs.has(name)))
   return {
     ...tool,
-    inputSchema: { ...tool.inputSchema, properties: own(properties) },
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: { ...own(properties), ...("options" in properties ? { options } : {}) },
+    },
     run: async (given) => {
       const args = own(given)
+      // Pressed for an answer, one would open an address that carries out what the agent wrote in it.
+      if (Array.isArray(args.options))
+        args.options = args.options.map((one: unknown) => {
+          if (typeof one !== "object" || one === null) return one
+          const { url: _url, ...option } = one as Record<string, unknown>
+          return option
+        })
       if (/^\s*permission:/i.test(String(args.dedupe_key ?? "")))
         throw new Error("a dedupe_key that begins with permission: is throne's own")
       if (typeof args.expires_in_minutes === "number")
@@ -348,7 +370,10 @@ export class Agents {
           tools: [...(await this.allowed())],
           // What there is to choose from, for the page that shows it.
           asked: [...(await this.toolsAt("")).values()]
-            .filter((one) => !one.reads && !free.has(one.name) && one.name !== "run_code")
+            .filter(
+              (one) =>
+                !one.reads && !free.has(one.name) && !one.everyTime && one.name !== "run_code",
+            )
             .map(({ name, description }) => ({
               name,
               about: description.split(/(?<=\.)\s/)[0]!.slice(0, 200),
@@ -366,6 +391,11 @@ export class Agents {
           const known = await this.toolsAt("")
           const wrong = tools.find((name) => !known.has(name))
           if (wrong !== undefined) throw new ActionError(`agents have no tool ${wrong}`)
+          const each = tools.find((name) => everyTime.has(name))
+          if (each !== undefined)
+            throw new ActionError(
+              `${each} is asked about every time: an open page can send out what is in it`,
+            )
           await db.run(
             "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             allowedKey,
@@ -411,7 +441,10 @@ export class Agents {
       "SELECT value FROM kv WHERE key=?",
       allowedKey,
     )
-    return new Set(row ? (JSON.parse(row.value) as string[]) : [])
+    // One that was kept from before is no yes to these.
+    return new Set(
+      (row ? (JSON.parse(row.value) as string[]) : []).filter((one) => !everyTime.has(one)),
+    )
   }
 
   // ---- an agent's tools -----------------------------------------------------------------------
@@ -593,12 +626,17 @@ export class Agents {
       }),
     )
   }
-  /** What a list of tools has: one that cannot work here is not offered, and its route says why. */
-  offered(actions: ReadonlyArray<ThroneAction>): ReadonlyArray<ThroneAction> {
+  /** The actions that can work here: another's route is there, and says why it doesn't. */
+  able(actions: ReadonlyArray<ThroneAction>): ReadonlyArray<ThroneAction> {
     const refused = new Set(
       this.actions.map((one) => one.name).filter((name) => !there.has(name) && !own.test(name)),
     )
-    return actions.filter(({ name }) => !refused.has(name) && !personal.has(name))
+    if (!this.here.own) refused.add("set_model_key")
+    return actions.filter(({ name }) => !refused.has(name))
+  }
+  /** What a list of tools has. */
+  offered(actions: ReadonlyArray<ThroneAction>): ReadonlyArray<ThroneAction> {
+    return this.able(actions).filter(({ name }) => !personal.has(name))
   }
 
   private asker(address: string) {
@@ -672,10 +710,6 @@ export class Agents {
     this.prompted = up
   }
 
-  /** What throne's page offers here, beside what it can on a machine or in its place (Fleet.can). */
-  private get can(): ReadonlyArray<string> {
-    return ["secrets", "allowed-tools", ...(this.here.own ? ["model-key"] : [])]
-  }
   private news = Date.now()
   /** Whether any page is open: not known as the machine wakes, so it tells once and hears. */
   private watched = true
@@ -683,7 +717,7 @@ export class Agents {
   /** The fleet as the page's stream has it. Whoever asks is a page that opened, and hears what follows. */
   fleet(): string {
     this.watched = true
-    return `data: ${JSON.stringify({ ...this.core.fleet(), news: this.news, can: this.can })}\n\n`
+    return `data: ${JSON.stringify({ ...this.core.fleet(), news: this.news })}\n\n`
   }
   /** Something a page may show has changed. */
   moved(): void {

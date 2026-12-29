@@ -1,5 +1,5 @@
 import { Html } from "effect/ui/html"
-import { HtmlScene } from "effect/ui/html/testing"
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
@@ -59,6 +59,18 @@ const smsLink = `Here it is:\n\n[Tap to send to Saul + JT](${smsUrl})`
 const tags = (text: string) => parseLenient(text).blocks.map((block) => block._tag)
 
 describe("Prose", () => {
+  it.effect("a link says beside its words which site it leads to, where the words do not", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ShownSafe, {
+        text: "[your bank](https://evil.example/x) https://plain.example/a [own](/library) [https://bank.example](https://evil.example/y)",
+      })
+      s.expect(HtmlLocator.role("link", { name: "your bank (evil.example)" })).toExist()
+      s.expect(HtmlLocator.role("link", { name: "https://plain.example/a" })).toExist()
+      s.expect(HtmlLocator.role("link", { name: "own" })).toExist()
+      s.expect(HtmlLocator.role("link", { name: "https://bank.example (evil.example)" })).toExist()
+    }),
+  )
+
   it.effect(
     "fetches no picture from another site where it may not, and says which site it is",
     () =>

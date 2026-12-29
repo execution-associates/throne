@@ -1,6 +1,6 @@
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing"
-import { assert, describe, it } from "@effect/vitest"
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import {
   AllowedToolsPanel,
@@ -8,6 +8,7 @@ import {
   LoadAllowedTools,
   SaveAllowedTools,
 } from "./AllowedToolsPanel.ts"
+import { setSaid } from "../machines/machines.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import {
   LoadModelKey,
@@ -15,6 +16,10 @@ import {
   ModelKeyPanelMessage as K,
   SaveModelKey,
 } from "./ModelKeyPanel.ts"
+
+// A throne on no machine, which says that it has these.
+beforeAll(() => setSaid(["GET agents/allowed-tools", "PUT agents/model-key"]))
+afterAll(() => setSaid(undefined))
 
 const button = (name: string) => HtmlLocator.role("button", { name })
 const loaded = {

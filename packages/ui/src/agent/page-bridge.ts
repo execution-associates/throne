@@ -9,6 +9,15 @@ export interface FramePage {
   readonly secret?: string
 }
 
+/**
+ * Where a cloud machine's page is shown: at an origin that has nothing else, by its site's word. Whoever
+ * runs the machine is where the person is signed in, so undefined for an address of that site's own.
+ */
+export const documentApart = (headers: Headers, here = location.origin): string | undefined => {
+  const at = URL.parse(headers.get("throne-page-frame") ?? "")
+  return at && /^https?:$/.test(at.protocol) && at.origin !== here ? at.href : undefined
+}
+
 /** Where a page's frame loads it from: under its token, so relative paths resolve. */
 export const pageDocument = (url: string, headers: Headers): string => {
   // Its own path, open to a frame without cookies. Claude's connector carries /api alone.

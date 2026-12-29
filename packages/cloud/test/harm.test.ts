@@ -2,6 +2,7 @@
 // name, and their sign-ins. Each of these was once a way in.
 import { expect, test } from "bun:test"
 import { slow } from "../src/schema-isolate.ts"
+import { app, signsIn } from "./agent.ts"
 import { as, hosts, onDisk, printed, useMachines } from "./running.ts"
 
 useMachines()
@@ -295,42 +296,8 @@ test("a program with the person's token is not taken for them, and is shown no s
 })
 
 test("whoever gets at the database has neither a sign-in under way nor the key of its pushes", async () => {
-  hosts.set("door.example", async (request) => {
-    const { pathname } = new URL(request.url)
-    if (pathname.startsWith("/.well-known/oauth-protected"))
-      return Response.json({
-        resource: "https://door.example/mcp",
-        authorization_servers: ["https://door.example"],
-      })
-    if (pathname === "/.well-known/oauth-authorization-server")
-      return Response.json({
-        issuer: "https://door.example",
-        authorization_endpoint: "https://door.example/authorize",
-        token_endpoint: "https://door.example/token",
-        registration_endpoint: "https://door.example/register",
-        response_types_supported: ["code"],
-        code_challenge_methods_supported: ["S256"],
-      })
-    if (pathname === "/register")
-      return Response.json(
-        { ...((await request.json()) as object), client_id: "c", client_secret: "registered-77" },
-        { status: 201 },
-      )
-    return new Response("no", {
-      status: 401,
-      headers: {
-        "www-authenticate": `Bearer resource_metadata="https://door.example/.well-known/oauth-protected-resource"`,
-      },
-    })
-  })
-  await ann.ask("PUT", "/api/gateway/servers/door", {
-    name: "door",
-    description: "",
-    url: "https://door.example/mcp",
-    enabled: true,
-    auth: "oauth",
-    mode: "shared",
-  })
+  signsIn("door.example", "registered-77")
+  await ann.ask("PUT", "/api/gateway/servers/door", app("door"))
   const { authorizationUrl } = (await ann.ask("POST", "/api/gateway/servers/door/connect")).body
   expect(authorizationUrl).toStartWith("https://door.example/authorize")
   const waiting = onDisk("secrets").filter((one) => String(one.name).startsWith("oauth-pending:"))

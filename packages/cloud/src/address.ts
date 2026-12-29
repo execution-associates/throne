@@ -52,9 +52,14 @@ export const askerOf = (url: URL): Asker =>
  * is not that.
  */
 export function machineUrl(whose: string, url: string | URL, by?: { person: boolean }): string {
-  if (!account.test(whose)) throw new Error("not an account's id")
   const { pathname, search } = new URL(url)
-  return `https://${by?.person === true ? persons : host}/${whose}${pathname}${search}`
+  return `https://${by?.person === true ? persons : host}/${accountOf(whose)}${pathname}${search}`
+}
+
+/** Refused where it is no account's id. */
+export const accountOf = (whose: string): string => {
+  if (!account.test(whose)) throw new Error("not an account's id")
+  return whose
 }
 
 /** Whose machine an address names, and what is asked of it; undefined for any other address. */
@@ -99,6 +104,12 @@ export const ownFrame = (path: string, machine: string): string | undefined =>
   frame.exec(path)?.[1] === machine
     ? pageFiles + path.slice(pageFiles.length + machine.length + 22)
     : undefined
+
+/**
+ * Where a request came from, as the site says it: the one header of its kind that a machine or the
+ * door is told, set by the site on every request it hands on and by nobody else.
+ */
+export const caller = "throne-caller"
 
 /** The site's origins: its own, and the one that pages' frames are loaded from, if that is another. */
 export interface Origins {

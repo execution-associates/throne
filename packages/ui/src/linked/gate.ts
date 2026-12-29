@@ -146,6 +146,7 @@ const reasons: Record<string, string> = {
   "old-browser":
     "This browser can't keep a key that stays unreadable, which opening a machine needs. A current Chrome, Edge, Safari or Firefox can.",
   "signed-out": "You are signed out of the site. Sign in again to go on.",
+  "cloud-off": "Your cloud machine is switched off, or this request has expired.",
   "other-account": "That machine is in somebody else's account at the site.",
   differ:
     "The words differ, so nothing was connected. Run throne join again. If they differ again, stop and try from another network.",
@@ -864,13 +865,41 @@ export const letAssistantIn = async (host: Host, request: string) => {
         : "This request has expired. Start connecting again from the assistant.",
     )
   }
+  const wrong = problem()
+  const refuse = button("Don't allow", () => {
+    void assistants!.refuse(request).then(go, (error: unknown) => (wrong.textContent = said(error)))
+  })
+  const back = `${asking.name} is what it calls itself. You go back to ${goesTo(asking.host)}. Allow it only if you just started connecting it.`
+  if (asking.cloud) {
+    const allow = button(
+      "Allow",
+      () => {
+        allow.disabled = refuse.disabled = true
+        wrong.textContent = ""
+        void assistants!.allowCloud(request).then(go, (error: unknown) => {
+          allow.disabled = refuse.disabled = false
+          wrong.textContent = said(error)
+        })
+      },
+      true,
+    )
+    return show(
+      "page",
+      title(`Let ${asking.name} into your cloud machine?`),
+      words(back),
+      words(
+        "It can use what is there: your docs, files, agents, jobs, connected apps and secrets. It can't answer what waits for you, or allow what an agent asks you for. You may be asked for your passkey first.",
+      ),
+      wrong,
+      element("div", { className: "row" }, allow, refuse),
+    )
+  }
   let told = await host.state()
   // A browser that has no machine yet is let in to one first, and then goes on here.
   if (!told.signed_in || told.machines.length === 0) {
     await choose(host)
     told = await host.state()
   }
-  const wrong = problem()
   let level: AssistantLevel = "read"
   const choices = levels.map((one) => {
     const box = element("input", {
@@ -909,15 +938,10 @@ export const letAssistantIn = async (host: Host, request: string) => {
     },
     true,
   )
-  const refuse = button("Don't allow", () => {
-    void assistants!.refuse(request).then(go, (error: unknown) => (wrong.textContent = said(error)))
-  })
   show(
     "page",
     title(`Let ${asking.name} into your machine?`),
-    words(
-      `${asking.name} is what it calls itself. You go back to ${goesTo(asking.host)}. Allow it only if you just started connecting it.`,
-    ),
+    words(back),
     element("fieldset", {}, element("legend", { textContent: "What it may do" }), ...choices),
     ...(told.machines.length > 1
       ? [element("div", {}, element("label", { htmlFor: "machine", textContent: "On" }), which)]

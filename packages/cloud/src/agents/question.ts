@@ -20,7 +20,7 @@ export const visible = (text: string): string =>
     )
 
 /** The question, or undefined where it is too long to be shown whole. */
-export function question(name: string, input: Record<string, unknown>) {
+export function question(name: string, input: Record<string, unknown>, once?: true) {
   const given = Object.entries(input).map(([key, value]) => {
     const text = visible(typeof value === "string" ? value : JSON.stringify(value, null, 2))
     const called = visible(key).replaceAll(/[\n\t]/g, "⟨a new line⟩")
@@ -32,14 +32,19 @@ export function question(name: string, input: Record<string, unknown>) {
   // The short ones first: what decides is often a word below a page of text.
   given.sort((a, b) => a.text.length - b.text.length)
   const site = typeof input.url === "string" ? URL.parse(input.url)?.host : undefined
-  const body = [...(site ? [`site: ${visible(site)}`] : []), ...given.map((one) => one.text)].join(
-    "\n",
-  )
+  const body = [
+    ...(/page/.test(name) && once
+      ? ["A page can send out what is in it and what is typed into it, to anyone."]
+      : []),
+    ...(site ? [`site: ${visible(site)}`] : []),
+    ...given.map((one) => one.text),
+  ].join("\n")
   if (body.length > mostChars || body.split("\n").length > mostLines) return undefined
   return {
     title: `The agent wants to use ${name}`,
     body: body || "(it is given nothing)",
     question: "Do you want to proceed?",
+    ...(once ? { once } : {}),
   }
 }
 /** What the agent is told instead of the person being asked. */

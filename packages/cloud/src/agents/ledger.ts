@@ -17,6 +17,11 @@ export class Ledger {
     private readonly storage: DurableObjectStorage,
     private readonly env: ModelEnv,
   ) {
+    this.open()
+  }
+  /** Makes the table: again after all of the storage went, as a reader may still say what it had. */
+  open(): void {
+    const { storage } = this
     storage.sql.exec(table)
     // A table that is there is given what it has not: no guard is ever begun anew.
     const has = new Set(

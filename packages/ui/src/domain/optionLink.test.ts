@@ -6,10 +6,15 @@ describe("optionLink", () => {
     expect(optionLink({ id: "a", label: "Text", url: "sms:+15551234567&body=hi" })).toEqual({
       href: "sms:+15551234567&body=hi",
       kind: "sms",
+      to: "+15551234567",
     })
     expect(optionLink({ id: "a", label: "Call", url: "tel:+15551234567" })?.kind).toBe("tel")
     expect(optionLink({ id: "a", label: "Mail", url: "mailto:a@b.c" })?.kind).toBe("mailto")
     expect(optionLink({ id: "a", label: "WA", url: "https://wa.me/1555" })?.kind).toBe("web")
+    // The site is what counts, whatever is written before it.
+    expect(optionLink({ id: "a", label: "Bank", url: "https://bank.test@evil.test/x" })?.to).toBe(
+      "evil.test",
+    )
   })
   it("never draws a link the rule refuses", () => {
     expect(optionLink({ id: "a", label: "x" })).toBeUndefined()

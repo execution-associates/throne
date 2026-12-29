@@ -1,4 +1,3 @@
-import { hasTerminals } from "./domain/can.ts"
 import { chatInput, isSessionCommand } from "./agent/Chat.ts"
 import {
   comboOf,
@@ -230,7 +229,7 @@ import {
   SavePinOn,
   UnlockMachine,
 } from "./machines/commands.ts"
-import { machines } from "./machines/machines.ts"
+import { hasTerminals, machines, offers } from "./machines/machines.ts"
 import { cameForward, noteFront, takeFirst, withKnown } from "./machines/known.ts"
 import { besideChanges, outcomes } from "./machines/watch.ts"
 import {
@@ -353,7 +352,7 @@ import {
   docsRoute,
   onOther,
 } from "./routes.ts"
-import { sectionLabel, settingsSections, shown as shownSettings } from "./settings/rows.ts"
+import { sectionLabel, shown as shownSettings, shownSections } from "./settings/rows.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { endPeek, leavePeek, peekEnding, peekOpen, turnPeek } from "./domain/peek.ts"
@@ -896,7 +895,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       })
     }
   }
-  for (const section of settingsSections) {
+  for (const section of shownSections()) {
     items.push({
       id: `settings:${section.id}`,
       label: section.label,
@@ -937,7 +936,7 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       hint: project.path,
       group: "Actions",
     })
-    if (hasTerminals(world))
+    if (hasTerminals())
       items.push({
         id: `term:${project.path}`,
         label: `New terminal in ${project.name}`,
@@ -1023,8 +1022,10 @@ const menuItemsOf = (
                 })),
             ]
           : [
-              { id: "agent", label: "New agent", danger: false },
-              ...(hasTerminals(model.world)
+              ...(offers("POST agents")
+                ? [{ id: "agent", label: "New agent", danger: false }]
+                : []),
+              ...(offers("POST terminals")
                 ? [{ id: "terminal", label: "New terminal", danger: false }]
                 : []),
             ]),
@@ -1492,7 +1493,7 @@ const shortcutRows = (model: AppModel) => {
       whileModal: true,
       message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }),
     }),
-    ...(hasTerminals(model.world)
+    ...(hasTerminals()
       ? [
           ...on("terminal", {
             whileModal: true,
@@ -3010,7 +3011,6 @@ export const App = Html.component({
             fleetLoaded: true,
             terminals: fleet.terminals,
             ...(fleet.news === undefined ? {} : { news: fleet.news }),
-            ...(fleet.can === undefined ? {} : { can: fleet.can }),
           },
           // An answer is done once its terminal has moved on from the dialog it answered.
           answered: Object.fromEntries(
@@ -3122,8 +3122,14 @@ export const App = Html.component({
       case "UnlockedMachine":
         return $.run(UnlockMachine.make({ machine: message.machine }))
       case "LostFleet":
-        // What failed meanwhile is read again once it is back.
-        return $.set({ ...withWorld({ connected: false }), readAt: {} })
+        // What failed meanwhile is read again once it is back. A machine without agents has no fleet
+        // to be heard of, and nothing is missing.
+        return $.set({
+          ...withWorld(
+            offers("GET fleet") ? { connected: false } : { connected: true, fleetLoaded: true },
+          ),
+          readAt: {},
+        })
       case "TickedReads": {
         const rev = world.askRev + 1
         const reads = $.set(withWorld({ askRev: rev }))
@@ -3814,6 +3820,15 @@ export const App = Html.component({
       case "ClickedNewAgent":
         return openCreator(model, "last", message.path)
       case "OpenedCreator":
+        if (message.kind === "terminal" ? !offers("POST terminals") : !offers("POST agents"))
+          return $.set(
+            notice(
+              model,
+              message.kind === "terminal"
+                ? `${world.front?.name ?? "This machine"} has no terminals. A machine of your own has them.`
+                : `${world.front?.name ?? "This machine"} runs no agents yet. A machine of your own does.`,
+            ),
+          )
         return openCreator(model, message.kind, message.path)
       case "ChangedCreatorPicks":
         return $.set({
@@ -5671,6 +5686,7 @@ export const App = Html.component({
         ),
       ),
     model.world.chat === "present" &&
+      offers("GET chat/asks") &&
       Subscription.make("asks", "live", () =>
         chatEvents.pipe(
           Stream.map((event) =>
@@ -6394,7 +6410,7 @@ export const App = Html.component({
                     backgroundImage: `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")`,
                   }),
         ),
-        Help(h, model.help, model.helpQuery, hasTerminals(model.world)),
+        Help(h, model.help, model.helpQuery, hasTerminals()),
         Inbox(h, model),
         MeetingDetails(h, model),
         model.creator.n > 0 &&

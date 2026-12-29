@@ -12,6 +12,7 @@ import { followKeyboard } from "../ui/keyboard.ts"
 import { longPressMenus } from "../ui/longPress.ts"
 import { focusUnderOutsidePress } from "../ui/pressThrough.ts"
 import { runFront } from "../machines/front.ts"
+import { openCloud } from "../machines/cloud.ts"
 import { openLinks } from "../machines/links.ts"
 import { Machines, steady } from "../machines/machines.ts"
 import { setAdd } from "../machines/commands.ts"
@@ -67,10 +68,22 @@ export const start = async (host: Host) => {
   if (request) return void (await letAssistantIn(host, request))
   // Until a machine is open, there is only the list to leave (machines/links.ts has the rest).
   host.onSignedOut?.(() => location.assign("/"))
-  const machine = await choose(host, sessionStorage.getItem(openKey))
-  sessionStorage.setItem(openKey, machine.id)
+  // Somebody who has a cloud machine needs no other: it is the one this page begins with, unless
+  // this tab had another open.
+  const last = sessionStorage.getItem(openKey)
+  const given = await host.cloud?.about().catch(() => null)
+  const machine =
+    given && (last === null || last === given.id)
+      ? undefined
+      : await choose(
+          host,
+          last || null,
+          given ? { words: `Open ${given.name}`, press: () => undefined } : undefined,
+        ).catch(() => undefined)
+  sessionStorage.setItem(openKey, machine?.id ?? given!.id)
   const leave = () => {
-    sessionStorage.removeItem(openKey)
+    // Empty: this tab has none open, and shows the list.
+    sessionStorage.setItem(openKey, "")
     history.replaceState(null, "", location.pathname)
     location.reload()
   }
@@ -82,6 +95,19 @@ export const start = async (host: Host) => {
   })
   await all.load()
   let front: ReturnType<typeof runFront> | undefined
+  // The first word from the machine in front starts the app.
+  const opened = () => {
+    if (front) return
+    if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/now")
+    once()
+    front = runFront(all, {
+      came: (id) => {
+        sessionStorage.setItem(openKey, id)
+        links.inFront(id)
+        cloud?.inFront(id)
+      },
+    })
+  }
   const links = await openLinks(host, all, {
     first: machine,
     leave,
@@ -91,30 +117,42 @@ export const start = async (host: Host) => {
       if (host.name === "browser") location.assign("/")
       else leave()
     },
-    // The first word from the machine in front starts the app.
-    opened: () => {
-      if (front) return
-      if (!location.hash.startsWith("#/")) history.replaceState(null, "", "#/now")
-      once()
-      front = runFront(all, {
-        came: (id) => {
-          sessionStorage.setItem(openKey, id)
-          links.inFront(id)
-        },
-      })
-    },
+    opened,
+    lockToo: () => cloud?.lock(),
   })
+  const cloud =
+    host.cloud && given
+      ? openCloud(host.cloud, given, host, all, {
+          opened,
+          leave,
+          signOut: links.signOut,
+          lock: links.lock,
+        })
+      : undefined
+  if (cloud && !machine) {
+    all.bringForward(cloud.id)
+    cloud.inFront(cloud.id)
+  }
   followMedia(() => "", "This page runs on the machine's own throne only.")
   followDownloads()
   for (const kind of ["pointerdown", "keydown", "wheel"] as const)
-    window.addEventListener(kind, (event) => event.isTrusted && links.touch(), {
-      capture: true,
-      passive: true,
-    })
+    window.addEventListener(
+      kind,
+      (event) => {
+        if (!event.isTrusted) return
+        links.touch()
+        cloud?.touch()
+      },
+      {
+        capture: true,
+        passive: true,
+      },
+    )
   setAdd(() => {
     void (async () => {
       // The machines' own covers wait until this is done with.
       links.aside(true)
+      cloud?.aside(true)
       const chosen = await choose(host, null, {
         words: `Back to ${all.front()?.name ?? "Throne"}`,
         press: () => undefined,
@@ -125,8 +163,10 @@ export const start = async (host: Host) => {
       }
       uncover()
       links.aside(false)
+      cloud?.aside(false)
       if (chosen) await links.add(chosen)
     })()
   })
+  void cloud?.begin()
   links.begin()
 }

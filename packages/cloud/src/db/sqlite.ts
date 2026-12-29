@@ -579,7 +579,8 @@ const words = [
 /** What this database says of itself, beside throne's own tables. */
 const about = ["CREATE TABLE about (name TEXT PRIMARY KEY, value TEXT NOT NULL)"]
 
-const everything = [
+/** All of it, in the order it is made. */
+export const everything = [
   ...about,
   ...schema.statements,
   ...said,
