@@ -94,6 +94,8 @@ const firstRetryMs = 500
 const lastRetryMs = 5000
 /** How long a stream must stay open before it counts as joined. */
 const settledMs = 1000
+/** Fewer columns than that are no terminal's that somebody looks at. */
+const leastCols = 10
 /** The most of a watched terminal's height a miniature shows, in pixels. */
 const peekHeight = 200
 
@@ -351,7 +353,10 @@ export const AttachTerminal = Mount.makeStream(
               if (!watching) {
                 if (screen) screen.style.transform = ""
                 node.style.height = ""
-                fit.fit()
+                // One that isn't shown, as behind the conversation on a phone, has no room to fit to:
+                // it stays as it was last, or as xterm begins (80 by 24), and is fitted as it shows.
+                const room = fit.proposeDimensions()
+                if (room && room.cols >= leastCols && room.rows >= 2) fit.fit()
                 return
               }
               if (!screen) return

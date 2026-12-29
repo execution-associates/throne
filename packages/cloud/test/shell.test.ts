@@ -34,6 +34,8 @@ const signedIn = (request: Request) => ({
   "x-test-account": /(?:^|; )as=([\w-]+)/.exec(request.headers.get("cookie") ?? "")?.[1] ?? whose,
   "x-test-person": "1",
 })
+/** Whether the site has the machine locked: it lets nobody in, and says why. */
+let locked = false
 /** The site: its page, the shell's files, and the rest by the account's own door. */
 const site = Bun.serve<Peer>({
   hostname: "127.0.0.1",
@@ -47,12 +49,14 @@ const site = Bun.serve<Peer>({
     const pathname = url.pathname.replace(/^\/m\/cloud(?=\/)/, "")
     if (pathname === "/api/me")
       return Response.json({ user: { id: who["x-test-account"], email: "ann@example.org" } })
+    if (locked && url.pathname.startsWith("/m/cloud/"))
+      return Response.json({}, { status: 423, headers: { "throne-site": "locked" } })
     if (pathname === "/api/cloud")
       return Response.json({
         machine: {
           id: "c_ann0000001",
           name: "Cloud",
-          open: true,
+          open: !locked,
           times: { idle: 1e9, longest: 1e10 },
         },
       })
@@ -313,6 +317,47 @@ test("Run that in a shell so I can see it: a terminal opens beside the agent, an
   desk = page
   parent = agent
 }, 120_000)
+
+test("on a phone a terminal behind the conversation has room for lines, and its own once it is shown", async () => {
+  const agent = await start(ann, "Which machine is this, by phone?")
+  await stands(ann, agent, "done")
+  await desk.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await desk.goto(`http://127.0.0.1:${site.port}/agent/${agent}`)
+  await desk.waitForSelector("textarea[data-chat-draft]", { visible: true })
+  does("Show me by phone", [uses("start_terminal", {}), "It is open."])
+  await ann.ask("POST", `/api/terminals/${agent}/send`, { text: "Show me by phone" })
+  const its = async () =>
+    (await terminals()).find((one: any) => one.labels["throne.parent"] === agent)
+  const { address: at } = await until(its)
+  await stands(ann, agent, "done")
+  await Bun.sleep(3000)
+  const size = async () => [(await its()).cols, (await its()).rows]
+  expect(await size()).toEqual([80, 24])
+  const pick = (label: string) =>
+    until(() =>
+      desk.evaluate((label) => {
+        const one = [...document.querySelectorAll("button")].find(
+          (b) => b.innerText.trim() === label,
+        )
+        one?.click()
+        return one !== undefined
+      }, label),
+    )
+  await pick("sh")
+  await until(async () => (await size())[0] !== 80)
+  const [cols, rows] = await size()
+  expect(cols).toBeGreaterThan(30)
+  expect(cols).toBeLessThan(70)
+  expect(rows).toBeGreaterThan(24)
+  // Behind the conversation again, it stays as it was seen.
+  await pick("Agent")
+  await Bun.sleep(1500)
+  expect(await size()).toEqual([cols, rows])
+  await ann.tool("close_terminal", { address: at })
+  await desk.setViewport({ width: 1300, height: 850 })
+  await desk.goto(`http://127.0.0.1:${site.port}/agent/${parent}`)
+  await shows(desk, /⇒/)
+}, 60_000)
 
 test("a program that takes the whole screen is used by keys", async () => {
   does("write a letter", [
@@ -955,5 +1000,41 @@ test("at /open it runs under that page's own policy, with the machine below /m/c
   expect(refused).toEqual([])
   // Nothing about it is isolated from other origins, so its sign-in and its pages' frames are as ever.
   expect(await page.evaluate(() => crossOriginIsolated)).toBe(false)
+
+  // Locked from elsewhere, as it is after a while and at a sign-out: Linux ends, and what it showed
+  // is nowhere in the page.
+  await type(page, "echo of-cy > whose")
+  await Bun.sleep(1500)
+  expect(page.workers()).toHaveLength(1)
+  expect(await page.content()).toContain("high tide at noon")
+  locked = true
+  await fetch(base, { headers: { "x-test-account": "account-cy-333", "x-test-sign-out": "1" } })
+  await until(async () => page.workers().length === 0)
+  await until(async () => !(await page.content()).includes("high tide"))
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/locked.png` })
+  expect(await page.evaluate(() => document.body.innerText)).not.toMatch(/of-cy|tides/)
+  await until(async () => (await terminals(cy)).length === 0)
+  // Open again, it is as it was.
+  locked = false
+  await page.reload()
+  await shows(page, /⇒/, 40_000)
+  await type(page, "cat whose")
+  await shows(page, /^of-cy$/m)
+
+  // Deleted with its machine, the key is nobody's any more.
+  const search = lastPage()
+  const socket = () =>
+    fetch(`${base}/ws/shell?${search}`, {
+      headers: { "x-test-account": "account-cy-333", "x-test-person": "1", upgrade: "websocket" },
+    }).catch(() => undefined)
+  await until(
+    async () =>
+      (
+        await fetch(base, {
+          headers: { "x-test-account": "account-cy-333", "x-test-does": "forget" },
+        })
+      ).ok,
+  )
+  expect((await socket())?.status).toBe(410)
   await page.close()
-}, 60_000)
+}, 120_000)

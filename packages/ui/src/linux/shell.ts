@@ -23,6 +23,9 @@ const anothers = 4409
 /** Throne hears of the terminals so often at most: a title may change with every line. */
 const tellMs = 1000
 const mostTerminals = 50
+/** How long what is being written has to reach the disk as the page is locked. */
+const settleMs = 1000
+const notHere = "The shell is not here."
 
 interface About {
   readonly files: string
@@ -144,7 +147,7 @@ let tellAgain = () => {}
 const start = (): Promise<Linux> =>
   (linux ??= (async () => {
     const of = about
-    if (!of) throw new Error("The shell is not here.")
+    if (!of) throw new Error(notHere)
     const [{ startLinux }, sealing] = await Promise.all([import("./boot.ts"), key.promise])
     const made = await startLinux({
       files: of.files,
@@ -155,7 +158,7 @@ const start = (): Promise<Linux> =>
     // It became another person's while this one started.
     if (about !== of) {
       made.end()
-      throw new Error("The shell is not here.")
+      throw new Error(notHere)
     }
     running = made
     void made.exited.then(() => {
@@ -193,35 +196,62 @@ async function serve(message: { id: string; method: string; params: object }): P
 // ---- the way to throne --------------------------------------------------------------------------
 
 /**
- * This browser is not the person's any more, by the machine's word or the site's: what runs here is
- * theirs, and ends. Whoever is signed in now has their own page of it.
+ * This page is not the person's any more, by the machine's word or the site's: it was locked, they
+ * signed out, or somebody else signed in. What runs here ends, whoever comes next, and its screens
+ * go from the page. What it wrote is on the disk, sealed, and there again once they are back.
  */
-function leave(another: boolean): void {
+function leave(another = false): void {
   if (!about) return
   about = undefined
-  const [had, before] = [running, socket]
+  for (const one of shown) one.wipe()
+  const [had, before, free] = [running, socket, release]
   running = undefined
   linux = undefined
   socket = undefined
-  had?.end()
+  release = undefined
   before?.close()
   key.promise.catch(() => undefined)
-  key.reject(new Error("The shell is not here."))
+  key.reject(new Error(notHere))
   key = Promise.withResolvers()
   mine = false
   begun = false
-  release?.()
-  // All else on this page is of the one before, too.
-  if (another) location.reload()
+  const end = () => {
+    had?.end()
+    // The next tab has the disk once this one's Linux has let it go.
+    free?.()
+  }
+  if (another) {
+    end()
+    // All else on this page is of the one before, too.
+    location.reload()
+  } else
+    void Promise.race([had?.settle(), new Promise((done) => setTimeout(done, settleMs))]).then(end)
 }
-/** Asks whose browser this is now. No answer says nothing: it may be offline. */
+/** Asks whose page this is now. No answer says nothing: it may be offline. */
 async function whose(): Promise<void> {
   const of = about
   // By the browser's own way, which hears the site's no as well (machines/cloud.ts).
   const answer = await nativeFetch(`${base}/api/shell`).catch(() => undefined)
   if (!answer || !of || about !== of) return
-  if (answer.status === 401 || answer.headers.get("throne-site") === "signed_out") leave(false)
+  if (
+    answer.status === 401 ||
+    /^(locked|signed_out|not_found)$/.test(answer.headers.get("throne-site") ?? "")
+  )
+    leave()
   else if (answer.ok && ((await answer.json()) as About).machine !== of.machine) leave(true)
+}
+/** A page of several machines knows itself when this one is locked, and when it is open again. */
+let hears = false
+const hear = () => {
+  const all = machines()
+  const its = all?.front()?.id
+  if (hears || !all || its === undefined) return
+  hears = true
+  all.hear(() => {
+    const at = all.get(its)?.reach.at
+    if (at === "locked" || at === "refused" || at === undefined) leave()
+    else if (at === "open" && !begun && all.front()?.id === its) offerShell()
+  })
 }
 
 function connect(wait = 1000): void {
@@ -270,6 +300,7 @@ export function offerShell(): void {
   if (begun || !says("GET shell")) return
   begun = true
   base = machines()?.front()?.at ?? ""
+  hear()
   void (async () => {
     const answer = await fetch("/api/shell")
     if (!answer.ok) throw new Error("no shell")
@@ -294,6 +325,8 @@ export function offerShell(): void {
 }
 addEventListener("visibilitychange", () => {
   if (document.hidden) void running?.settle()
+  // Somebody comes back to this page: it may not be who left it.
+  else void whose()
 })
 
 // ---- a terminal on this page ----------------------------------------------------------------------
@@ -311,6 +344,8 @@ const elsewhere = async (): Promise<string | undefined> => {
     : "The shell is open in another browser. Close Throne there to have it here."
 }
 
+/** Those on this page. */
+const shown = new Set<LocalTerminal>()
 /** A terminal of this browser's, as the socket that throne's server has for its own. */
 class LocalTerminal implements TermSocket {
   binaryType = "arraybuffer"
@@ -322,11 +357,21 @@ class LocalTerminal implements TermSocket {
   private channel: number | undefined
 
   constructor(private readonly query: URLSearchParams) {
+    shown.add(this)
     void this.attach().catch((error: unknown) =>
       this.over(error instanceof Error ? error.message : String(error)),
     )
   }
+  /** Its text goes from the page: the screen's and what was scrolled away. */
+  wipe(): void {
+    const reset = new TextEncoder().encode("\u001bc")
+    this.onmessage?.(new MessageEvent("message", { data: reset.buffer }))
+    this.over("disconnected")
+  }
   private async attach(): Promise<void> {
+    // It is asked for as the page begins. Locked, the pane tries again by itself until it is open.
+    for (let n = 0; n < 20 && !about; n++) await new Promise((done) => setTimeout(done, 100))
+    if (!about) return this.over("disconnected")
     const no = await elsewhere()
     if (no) return this.over(no)
     const linuxNow = await start()
@@ -356,6 +401,7 @@ class LocalTerminal implements TermSocket {
     })
   }
   private over(why: string): void {
+    shown.delete(this)
     if (this.readyState === WebSocket.CLOSED) return
     // Linux began anew, and its shell comes in a moment: the pane tries again by itself.
     const reason = /\b(lost|restarted|stopped)\b/.test(why) ? "disconnected" : why
@@ -384,6 +430,7 @@ class LocalTerminal implements TermSocket {
     hc.send(channel, 0, data)
   }
   close(): void {
+    shown.delete(this)
     if (this.channel !== undefined) this.hc?.close(this.channel)
     this.channel = undefined
     this.readyState = WebSocket.CLOSED
