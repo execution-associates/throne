@@ -17,7 +17,8 @@ import type { EventLog } from "../../../server/src/log/log.ts"
 import type { PushItem } from "../../../server/src/push/model.ts"
 import { SecretError } from "../../../server/src/secrets.ts"
 import { openPath } from "../address.ts"
-import { type Host, isPublic } from "../jobs/host.ts"
+import type { Host } from "../jobs/host.ts"
+import { isPublic } from "../public.ts"
 import { codeOn } from "./codemode-sandbox.ts"
 
 export const programsNeedMachine =

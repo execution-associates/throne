@@ -140,6 +140,7 @@ export class Machine extends DurableObject<Env> {
       host: this.env.HOST,
       machine: this.env.MACHINE,
       hold: (work) => this.ctx.waitUntil(work),
+      chores: this.parts.chores,
     })
     return [
       ...this.jobs.actions,

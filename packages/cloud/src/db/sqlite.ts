@@ -2,6 +2,7 @@
 // Throne's SQL goes through as it is but for `dialect`, which says in SQLite what Postgres says
 // another way. A statement it cannot say is an error, never a guess.
 import { AsyncLocalStorage } from "node:async_hooks"
+import { createHash } from "node:crypto"
 import type { Db, Param } from "@throne/chat-server/pg"
 import { fileTables } from "../files/store.ts"
 import schema from "./schema.json"
@@ -118,10 +119,12 @@ const rules: ReadonlyArray<readonly [RegExp, string]> = [
   [/(?<![\w.?')])([a-z_][\w.]*)::(?:bigint|integer|int)\b/g, "CAST($1 AS INTEGER)"],
   [/([\w.]+->>'port') = \?/g, "CAST($1 AS TEXT) = ?"],
   [/::[a-z]+(\[\])?/g, ""],
-  [/\bILIKE\b/g, "LIKE"],
+  // Words anywhere in a text, whatever their case: throne asks for no other pattern this way. SQLite
+  // has no escapes in one unless told, and Cloudflare takes none past fifty bytes.
+  [/(\((?:'[^']*'|[^()'])*\)|\b[\w.]+) ILIKE \?/g, "instr(lower($1),lower(within(?)))>0"],
 ]
 const foreign =
-  /\b(jsonb_\w+|to_regclass|to_tsvector|ts_headline|websearch_to_tsquery|DISTINCT ON|string_to_array|pg_\w+)\b|@>/i
+  /\b(ILIKE|jsonb_\w+|to_regclass|to_tsvector|ts_headline|websearch_to_tsquery|DISTINCT ON|string_to_array|pg_\w+)\b|@>/i
 const known = new Map<string, string>()
 export function dialect(sql: string): string {
   let said = known.get(sql)
@@ -169,6 +172,11 @@ const listed = (list: Param): Param =>
 const spoken: Readonly<Record<string, (value: Param) => Param>> = {
   typed: (value) => typed(String(value)),
   listed,
+  within: (value) => {
+    const inner = /^%([\s\S]*)%$/.exec(String(value))?.[1]
+    if (inner === undefined) throw new Error("only words within a text can be looked for here")
+    return inner.replaceAll(/\\([\\%_])/g, "$1")
+  },
 }
 
 /**
@@ -567,7 +575,11 @@ const words = [
   ),
 ]
 
+/** What this database says of itself, beside throne's own tables. */
+const about = ["CREATE TABLE about (name TEXT PRIMARY KEY, value TEXT NOT NULL)"]
+
 const everything = [
+  ...about,
   ...schema.statements,
   ...said,
   ...flows,
@@ -579,16 +591,34 @@ const everything = [
   ...words,
 ]
 
-/** The database that is there, with what throne has added since, or an empty one. */
+/** What this program's schema is, so that a database that has it is not looked through again. */
+const version = createHash("sha256").update(everything.join(";")).digest("hex").slice(0, 32)
+const versionOf = (storage: DurableObjectStorage): string | undefined =>
+  storage.sql.exec<{ value: string }>("SELECT value FROM about WHERE name='schema'").toArray()[0]
+    ?.value
+const keepVersion = (storage: DurableObjectStorage) =>
+  storage.sql.exec(
+    "INSERT INTO about(name,value) VALUES('schema',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+    version,
+  )
+
+/**
+ * The database that is there, brought up to this program's schema, or an empty one where there is
+ * none. One that is not understood, or cannot be brought up to date, is left as it is and the
+ * machine does not start: it is never emptied, and never used by a program that expects another.
+ */
 export async function opened(storage: DurableObjectStorage): Promise<Db> {
-  const there = storage.sql.exec("SELECT 1 FROM sqlite_master WHERE name='sequences'").toArray()
-  if (there.length === 0) return fresh(storage)
-  try {
-    grow(storage)
-  } catch (error) {
-    // Left as it was, and said: what needs the new part fails, and the rest goes on.
-    console.error("the database was not brought up to date:", String(error))
-  }
+  const tables = new Set(
+    storage.sql
+      .exec<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'",
+      )
+      .toArray()
+      .map((one) => one.name),
+  )
+  if (tables.size === 0) return fresh(storage)
+  if (!tables.has("about")) throw new Error("this machine's database is not one of throne's")
+  if (versionOf(storage) !== version) grow(storage)
   return sqliteDb(storage)
 }
 
@@ -607,18 +637,18 @@ const seed = (storage: DurableObjectStorage, tables?: ReadonlySet<string>) => {
 }
 
 /**
- * Adds the tables, columns and indexes that throne's schema has and this database hasn't, all or
- * none. It takes nothing away and changes nothing that is there: a column that can't be added to
- * rows that exist is an error, and the database stays as it was. What a migration does to the rows
- * themselves is not done here.
+ * Adds the tables, columns and indexes that throne's schema has and this database hasn't, and puts
+ * its triggers and indexes in the place of those that differ, all or none. It takes no row or column
+ * away: a column that can't be added to rows that exist is an error, and the database stays as it
+ * was. A migration that changes rows needs its own step here, by the version before it.
  */
 export function grow(storage: DurableObjectStorage): void {
   storage.transactionSync(() => {
-    const has = new Set(
+    const has = new Map(
       storage.sql
-        .exec<{ name: string }>("SELECT name FROM sqlite_master")
+        .exec<{ name: string; sql: string | null }>("SELECT name, sql FROM sqlite_master")
         .toArray()
-        .map((one) => one.name),
+        .map((one) => [one.name, one.sql]),
     )
     const made = new Set<string>()
     for (const statement of everything) {
@@ -630,7 +660,13 @@ export function grow(storage: DurableObjectStorage): void {
         if (kind === "TABLE") made.add(name)
         continue
       }
-      if (kind !== "TABLE" || statement.startsWith("CREATE VIRTUAL")) continue
+      if (kind !== "TABLE") {
+        if (has.get(name) === statement) continue
+        storage.sql.exec(`DROP ${kind} "${name}"`)
+        storage.sql.exec(statement)
+        continue
+      }
+      if (statement.startsWith("CREATE VIRTUAL")) continue
       const columns = new Set(
         storage.sql
           // The generated ones too, which table_info leaves out.
@@ -646,10 +682,11 @@ export function grow(storage: DurableObjectStorage): void {
       }
     }
     seed(storage, made)
+    keepVersion(storage)
   })
 }
 
-/** An empty database with throne's whole schema. */
+/** An empty database with throne's whole schema: whatever is there goes. */
 export async function fresh(storage: DurableObjectStorage): Promise<Db> {
   await storage.deleteAll()
   storage.transactionSync(() => {
@@ -657,6 +694,7 @@ export async function fresh(storage: DurableObjectStorage): Promise<Db> {
     for (const statement of everything) storage.sql.exec(statement)
     // What throne's migrations put in: the counters that start at one row, the Personal area.
     seed(storage)
+    keepVersion(storage)
   })
   return sqliteDb(storage)
 }

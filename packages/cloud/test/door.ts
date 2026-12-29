@@ -1,6 +1,19 @@
 // The site's part of a request, for a test: it says whose it is, which the site does after a sign-in.
 import { machineUrl, openUrl } from "../src/address.ts"
-export { Door, Guard, Host, JobNet } from "../src/worker.ts"
+import { Net as Real } from "../src/jobs/host.ts"
+export { Door, Guard, Host } from "../src/worker.ts"
+
+/** The internet, for a test: names under .example are the test's own (running.ts), and nobody else is there. */
+export class Net extends Real {
+  protected override out(url: URL, init: RequestInit): Promise<Response> {
+    const { OUTSIDE } = this.env as unknown as { OUTSIDE: string }
+    if (!url.hostname.endsWith(".example"))
+      return Promise.resolve(new Response("a test asks nobody outside", { status: 599 }))
+    const headers = new Headers(init.headers)
+    headers.set("x-test-host", url.host)
+    return fetch(OUTSIDE + url.pathname + url.search, { ...init, headers })
+  }
+}
 
 interface Env {
   readonly DOOR: { fetch(request: Request): Promise<Response> }

@@ -40,16 +40,15 @@ export interface JobsDeps {
   readonly machine: string
   readonly hold: (work: Promise<unknown>) => void
   readonly beside: Beside
+  /** What else of the machine's comes round: when it is next due, and doing what is. */
+  readonly chores: { at(): Promise<number | null>; tick(): Promise<void> }
 }
-/** What else of the machine has its times, and what jobs have to do with (parts.ts). */
+/** What jobs have to do with beside themselves (parts.ts). */
 export interface Beside extends Pick<ReturnType<typeof jobHooks>, "pushTo" | "bindHooks"> {
   readonly hookNames: (ids: ReadonlyArray<string>) => Promise<ReadonlyMap<string, string>>
   readonly alerts: Alerts
   /** Holds the machine until the alerts under way are sent. */
   readonly alerted: () => void
-  /** When it next has something to do. */
-  readonly next: () => Promise<ReadonlyArray<number | undefined>>
-  readonly tick: () => Promise<void>
 }
 
 /** While something is under way the machine is looked at this often, should it be cut off. */
@@ -232,9 +231,9 @@ export class Jobs {
     const times = [
       at,
       fires?.at,
-      ...(await this.limits()),
-      ...(await this.deps.beside.next()),
+      await this.deps.chores.at(),
       await this.watched(now),
+      ...(await this.limits()),
     ]
     if ((await this.store.pendingEvents()).length > 0) times.push(now)
     if (busy || this.changes > 0) {
@@ -273,8 +272,10 @@ export class Jobs {
     await this.asks.drain().catch((error: unknown) => console.log(`jobs: asks: ${error}`))
     // The clock looks at time limits now and then; an alarm set for one is that moment.
     await this.runner.expire()
+    await this.deps.chores
+      .tick()
+      .catch((error: unknown) => console.log(`chores: put off: ${String(error)}`))
     await this.clock.tick()
-    await this.deps.beside.tick()
     await this.flows.due()
     await this.alerts.tick()
     this.deps.beside.alerted()

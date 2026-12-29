@@ -243,8 +243,7 @@ export class Registry {
     return server
   }
   private async forget(id: string) {
-    // An id is [a-z0-9-]: nothing in it is a LIKE wildcard.
-    await this.db.run("DELETE FROM secrets WHERE name LIKE ?", `gateway:${id}:%`)
+    await this.db.run("DELETE FROM secrets WHERE starts_with(name,?)", `gateway:${id}:`)
   }
   upstream(url: string) {
     const dest = secureURL(url, this.options.allowLocalHttp)

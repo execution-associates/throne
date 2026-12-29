@@ -18,7 +18,7 @@ declare global {
   /** This Worker's own entrypoints, as another isolate is given them. */
   interface OwnExports {
     Host(options: { props: { machine: string } }): unknown
-    JobNet(options: object): unknown
+    Net(options: object): unknown
   }
   interface WorkerCode {
     compatibilityDate: string

@@ -10,6 +10,7 @@ import type { Sealer } from "../../server/src/sealer.ts"
 import { sealSecrets } from "../../server/src/secrets.ts"
 import { type AppsPart, cloudApps } from "./apps/apps.ts"
 import { asPage, cloudSecrets, type SecretsPart } from "./apps/secrets.ts"
+import { Chores } from "./chores.ts"
 import { cloudFiles } from "./files/files.ts"
 import type { Host } from "./jobs/host.ts"
 import type { Beside, Jobs } from "./jobs/jobs.ts"
@@ -33,6 +34,7 @@ export interface Parts {
   readonly apps: AppsPart
   /** What jobs have to do with. */
   readonly beside: Beside
+  readonly chores: Chores
   /** Runs an action as the person's page asked for it. */
   readonly asking: <A>(run: () => Promise<A>) => Promise<A>
   /** Does what may make, change or answer an ask. */
@@ -44,8 +46,6 @@ export interface Parts {
   readonly actions: ReadonlyArray<ThroneAction>
   readonly routes: ReadonlyArray<ReturnType<typeof route>>
 }
-
-const dayMs = 86_400_000
 
 export function parts(deps: PartsDeps): Parts {
   const { db, sealer, machine, site, jobs, hold } = deps
@@ -86,7 +86,6 @@ export function parts(deps: PartsDeps): Parts {
         ? one
         : { ...one, run: (args: never) => jobs().changing(async () => one.run(args)) },
     )
-  let tidied = 0
   return {
     log,
     asks,
@@ -98,17 +97,18 @@ export function parts(deps: PartsDeps): Parts {
       hookNames: pushes.hooks.names,
       alerts: notices.alerts,
       alerted: notices.settled,
-      next: () => Promise.all([apps.next(), pushes.next(), notices.next()]),
-      tick: async () => {
-        for (const work of [apps.tick, pushes.tick, notices.tick])
-          await work().catch((error: unknown) =>
-            console.log(`a part did not look: ${error instanceof Error ? error.message : error}`),
-          )
-        if (Date.now() - tidied < dayMs) return
-        tidied = Date.now()
-        await Promise.allSettled([pushes.prune(), log.prune(), pruneNative(db)])
-      },
     },
+    chores: new Chores(
+      db,
+      log,
+      // The events first: what comes in by one may be pushed on at once.
+      [
+        { name: "events", next: apps.next, tick: apps.tick },
+        { name: "pushes", next: pushes.next, tick: pushes.tick },
+        { name: "notices", next: notices.next, tick: notices.tick },
+      ],
+      [pushes.prune, () => pruneNative(db)],
+    ),
     asking: asPage,
     answering: async (work) => {
       const answer = await jobs().asking(work)

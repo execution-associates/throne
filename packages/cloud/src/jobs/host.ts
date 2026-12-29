@@ -1,15 +1,16 @@
 // What a machine asks of the Worker that guards it, and cannot do itself: its alarm, which a facet
 // has none of, and the isolates its jobs' scripts run in. A script never runs in the machine's
 // isolate. It is given nothing of the machine's: no env, no storage, no binding, and of the network
-// what anyone reaches (JobNet). All it can ask throne is the calls of its own part of a run, through
+// what anyone reaches (Net). All it can ask throne is the calls of its own part of a run, through
 // an object that the machine made for that part alone.
 import { WorkerEntrypoint } from "cloudflare:workers"
 import { createHash } from "node:crypto"
-import ipaddr from "ipaddr.js"
 import type { Definition } from "../../../server/src/gateway/codemode-messages.ts"
 import type { CodeCalls } from "../apps/code.ts"
 import type { Env } from "../guard.ts"
 import kitText from "../job-kit.ts"
+import { isPublic } from "../public.ts"
+import { runtime } from "../settings.ts"
 import type { Modules } from "./modules.ts"
 import type { PartEnv, PartSdk } from "./part.ts"
 
@@ -18,13 +19,20 @@ interface Kit {
   readonly [name: string]: { readonly js: string; readonly needs: ReadonlyArray<string> }
 }
 let kit: Kit | undefined
-const version = createHash("sha256").update(kitText).digest("hex").slice(0, 12)
 
 const main = `import "./kit/bare.js"
 import definition from "./job/main.ts"
 import { scriptWorker } from "./kit/part.js"
 export default scriptWorker(definition)
 `
+/** For one part of a run. */
+const limits = { cpuMs: 60_000, subRequests: 10_000 }
+const version = createHash("sha256")
+  .update(JSON.stringify([runtime, limits, main]))
+  .update(kitText)
+  .digest("hex")
+  .slice(0, 12)
+
 /** The job's modules with those of the kit they come to: most of Effect is not. */
 function whole(job: Modules): Modules {
   const all: Record<string, Modules[string]> = { "main.js": { js: main }, ...job }
@@ -66,14 +74,13 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   private script(id: string, code: () => Promise<Modules>): Script {
     const { exports, props } = this.ctx
     return this.env.LOADER.get(`job:${props.machine}:${id}:${version}`, async () => ({
-      compatibilityDate: "2026-12-17",
-      compatibilityFlags: ["nodejs_compat"],
+      ...runtime,
       mainModule: "main.js",
       modules: whole(await code()),
       env: {},
-      globalOutbound: exports.JobNet({}),
+      globalOutbound: exports.Net({}),
       // Said, so that a script that never stops computing is ended whatever the default is.
-      limits: { cpuMs: 60_000, subRequests: 1000 },
+      limits,
     })).getEntrypoint() as Script
   }
 
@@ -129,33 +136,31 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   }
 }
 
-/** Whether anyone on the internet reaches it by this name. */
-export function isPublic(url: URL): boolean {
-  if (url.protocol !== "https:" && url.protocol !== "http:") return false
-  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "")
-  return ipaddr.isValid(host)
-    ? ipaddr.process(host).range() === "unicast"
-    : host.includes(".") && !/\.(localhost|local|internal|home\.arpa)$/i.test(host)
-}
-
 /**
- * All the network that a script has, and the machine itself: what an address in a connected app, a
- * webhook or a calendar leads to is anyone's to write. A place that a site sends one on to is asked
- * for by whoever asked anew, and is looked at as the first was.
+ * All the network a machine and its scripts have. A place that a site sends them on to is asked for
+ * anew, and is looked at as the first was. Nothing is kept in Cloudflare's cache, which is one for
+ * every account here, whatever a script asks for in its request (`cf`).
  */
-export class JobNet extends WorkerEntrypoint<Env> {
+export class Net extends WorkerEntrypoint<Env> {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
     if (!isPublic(url))
-      return new Response(
-        `throne: what runs in the cloud reaches public addresses only, not ${url.host}`,
-        {
-          status: 403,
-        },
-      )
-    return this.out(request)
+      return new Response(`throne: the cloud reaches public addresses only, not ${url.host}`, {
+        status: 403,
+      })
+    const { method, headers, body, signal } = request
+    return this.out(url, {
+      method,
+      headers,
+      body,
+      signal,
+      redirect: "manual",
+      cache: "no-store",
+      cf: { cacheEverything: false },
+    } as RequestInit)
   }
-  protected out(request: Request): Promise<Response> {
-    return fetch(request, { redirect: "manual" })
+  /** Past every check. */
+  protected out(url: URL, init: RequestInit): Promise<Response> {
+    return fetch(url.href, init)
   }
 }

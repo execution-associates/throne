@@ -21,13 +21,26 @@ const freePort = () => {
   void server.stop(true)
   return port!
 }
+/** Who is on the internet of a test (door.ts), by host name: each answers as a server of its own. */
+export const hosts = new Map<string, (request: Request) => Response | Promise<Response>>()
+const outside = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  idleTimeout: 30,
+  fetch: (request) => {
+    const host = request.headers.get("x-test-host") ?? ""
+    return hosts.get(host)?.(request) ?? new Response("nobody", { status: 502 })
+  },
+})
+outside.unref()
+
 const configured = (site: string) =>
   JSON.stringify({
     name: "cloud-test",
     main: "worker.js",
     no_bundle: true,
     ...settings,
-    vars: { SEALING_KEY: key, SITE: site },
+    vars: { SEALING_KEY: key, SITE: site, OUTSIDE: `http://127.0.0.1:${outside.port}` },
     services: [{ binding: "DOOR", service: "cloud-test", entrypoint: "Door" }],
     rules: [{ type: "Text", globs: ["*.txt"], fallthrough: false }],
     worker_loaders: [{ binding: "LOADER" }],
