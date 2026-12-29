@@ -6,6 +6,7 @@ import { Router } from "effect/ui"
 import { BrowserHost, BrowserRouter } from "effect/ui/html"
 import { Effect, Fiber, Layer } from "effect"
 import { App } from "../App.ts"
+import { placeOn } from "../domain/machineId.ts"
 import { AppRoute } from "../routes.ts"
 import { sendHeld } from "../shell/held.ts"
 import { dropModalReports, modalLog } from "../shell/modalLog.ts"
@@ -136,13 +137,18 @@ export const runFront = (
     document.getElementById("app")!.replaceChildren()
     all.bringForward(id)
     options.came?.(id)
-    history[step ? "pushState" : "replaceState"](null, "", `#${to.replace(/^#/, "")}`)
+    history[step ? "pushState" : "replaceState"](null, "", `#${placeOn(id, to.replace(/^#/, ""))}`)
     begin()
     await drawn()
   }
   // Loaded anew at a place of a machine that isn't the one this begins with.
   const was = whose(history.state)
   if (was !== undefined && was !== all.front()?.id) history.replaceState(null, "", "#/now")
+  // Nor is it one whose address names a machine, the one in front or another: loaded anew while that
+  // was on its way to the front, say, or by a link that was copied.
+  const place = here()
+  if (place !== "" && placeOn(first, place) !== place)
+    history.replaceState(history.state, "", `#${placeOn(first, place)}`)
   setSwitch((id, to, step) => void bring(id, to, step))
   begin()
   return { bring, native }

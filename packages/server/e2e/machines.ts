@@ -284,12 +284,26 @@ async function both(a: System, b: System) {
     await open("Survey the harbor")
     await a.until(another, "the first machine in front")
 
+    // An address that names the machine in front is a place on it, pressed or loaded.
+    const named = `#/agent/${await front()}!${one}`
+    const at = () =>
+      page.evaluate(() => [
+        location.hash,
+        document.querySelector<HTMLElement>(".bar-title")?.innerText,
+      ])
+    const there = async () => (await at()).join() === `#/agent/${one},Survey the harbor`
+    await page.evaluate(() => void (location.hash = "#/now"))
+    await a.until(async () => (await at())[0] === "#/now", "Now")
+    await page.evaluate((to) => void (location.hash = to), named)
+    await a.until(there, "its agent, by an address that names the machine")
+    await page.evaluate((to) => history.replaceState(history.state, "", to), named)
     // Loaded anew while the other is off: it is come back to without a tap once it is on again.
     relay.away.add(began)
     relay.cut()
     await page.reload()
     await isOpen(page)
     await says(page, a, "Survey the harbor")
+    await a.until(there, "its agent again, loaded by that address")
     const tapped = own.taps()
     relay.away.delete(began)
     await a.until(
