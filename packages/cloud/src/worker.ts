@@ -5,7 +5,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers"
 import { refuseCrossSite } from "../../server/src/guard.ts"
 import type { Env } from "./guard.ts"
-import { askerOf, machineOf, marked, type Open, openOf, pageFiles } from "./address.ts"
+import { askerOf, machineOf, machineUrl, marked, type Open, openOf, pageFiles } from "./address.ts"
 import { heldSocket, stream, streamed } from "./agents/pages.ts"
 export { Guard } from "./guard.ts"
 export { AgentHost } from "./agents/host.ts"
@@ -33,6 +33,13 @@ export class Door extends WorkerEntrypoint<Env> {
       if (live) return stream(live, guard)
     }
     return guard.fetch(new Request(to.url, request))
+  }
+
+  /** Ends all that the account's open pages hear, at once: for the site, as somebody signs out. */
+  async endStreams(account: string): Promise<void> {
+    // Refused where it is no account's id.
+    machineUrl(account, "https://throne.internal/")
+    await this.env.GUARDS.getByName(account).endStreams()
   }
 
   private async open(request: Request, to: Open): Promise<Response> {

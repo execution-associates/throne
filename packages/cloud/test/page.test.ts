@@ -134,11 +134,13 @@ const press = async (page: Page, text: string) => {
 test("an agent is made from the page, asks there, and is answered; then the page lies still", async () => {
   script("Look at the reef", [
     { use: [["create_doc", { title: "Reef", text: "Two moorings." }]], say: "I will note it." },
-    "It is in a doc.",
+    "It is in a doc. ![A map](https://leak.example.org/m.png?said=moorings)",
   ])
   const page = await browser.newPage()
   const wrong: unknown[] = []
   page.on("pageerror", (error) => wrong.push(error))
+  const fetched: string[] = []
+  page.on("request", (request) => fetched.push(request.url()))
   await page.goto(`http://127.0.0.1:${site.port}/`)
   await shows(page, "No agents yet")
   await page.keyboard.press("n")
@@ -150,6 +152,8 @@ test("an agent is made from the page, asks there, and is answered; then the page
   await shows(page, "text: Two moorings.")
   await press(page, "Allow once")
   await shows(page, "It is in a doc.")
+  // What an agent wrote fetches nothing from anywhere: as it streams, and as it stays.
+  await shows(page, "A map (leak.example.org)")
 
   // The last news is read by the slowest of its clocks, and then there is nothing to ask.
   for (let quiet = 0, seen = -1; quiet < 18; quiet++) {
@@ -164,6 +168,7 @@ test("an agent is made from the page, asks there, and is answered; then the page
     body: JSON.stringify({ prompt: "another one", title: "Elsewhere", scratch: true }),
   })
   await shows(page, "Elsewhere")
+  expect(fetched.filter((one) => one.includes("leak.example.org"))).toEqual([])
   expect(wrong).toEqual([])
   // Its streams would keep the next page waiting: a browser opens six connections to one address.
   await page.close()

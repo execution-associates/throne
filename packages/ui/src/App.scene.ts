@@ -2188,4 +2188,41 @@ describe("an ask in an agent's Chat", () => {
       s.expect(Locator.attr("data-ask", "a1")).toBeAbsent()
     }),
   )
+
+  it.effect("what a permission's ask allows is plain text, and an ask's why loads no picture", () =>
+    Effect.gen(function* () {
+      const why = "The agent wants to use x\n\n![a](https://evil.example/i.png)\n[//]: # (hidden)"
+      const { s } = yield* openAgentChat(
+        terminal("t1", {
+          title: "Login fix",
+          program: "omp",
+          labels: { ...thrones, "throne.harness": "omp", "throne.ompStream": "1" },
+        }),
+        [
+          ask("a1", 0, {
+            bot: "",
+            question: "Allow x?",
+            why,
+            options: [
+              { id: "allow", label: "Yes, allow once" },
+              { id: "deny", label: "No" },
+            ],
+            agent: { address: "t1", title: "Login fix", source: "hook" },
+          }),
+          ask("a2", 1, {
+            bot: "",
+            why,
+            agent: { address: "t1", title: "Login fix", source: "tool" },
+          }),
+        ],
+      )
+      s.expect(Locator.inside(Locator.attr("data-ask", "a1"), Locator.tag("pre"))).toHaveText(
+        /!\[a\]\(https:\/\/evil\.example\/i\.png\)[\s\S]*hidden/,
+      )
+      s.expect(
+        Locator.inside(Locator.attr("data-ask", "a2"), Locator.text("a (evil.example)")),
+      ).toExist()
+      s.expect(Locator.attr("src", "https://evil.example/i.png")).toBeAbsent()
+    }),
+  )
 })

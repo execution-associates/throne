@@ -11,6 +11,7 @@ import type { Session } from "../../../server/src/transcript.ts"
 import { Transcripts } from "../../../server/src/transcript.ts"
 import { home } from "../files/store.ts"
 import type { SdkAgents } from "./sdk.ts"
+import { mostDeep, speaker } from "./who.ts"
 import type { Dialog, Status, Turns } from "./turns.ts"
 
 export const refuses =
@@ -94,7 +95,7 @@ export interface CoreDeps {
   readonly model: string
   readonly changed: () => void
   /** Its turn is over, or it was archived. */
-  readonly idle: (agent: Terminal) => void
+  readonly idle: (agent: Terminal, session: string) => void
 }
 
 export class Core implements SdkAgents {
@@ -183,7 +184,7 @@ export class Core implements SdkAgents {
     if (ended) agent.turn++
     await this.keep(agent)
     this.moved()
-    if (ended) this.deps.idle(this.terminal(agent))
+    if (ended) this.deps.idle(this.terminal(agent), session)
   }
   private moved(): void {
     for (const one of this.waiting) one()
@@ -253,8 +254,11 @@ export class Core implements SdkAgents {
       case "terminal.wait":
         return this.wait(agent, Number(params.timeout ?? 45))
       case "terminal.kill":
+        // It ends whatever becomes of its turn.
         if (agent.status.state === "working" || agent.status.state === "blocked")
-          await this.turns.interrupt(agent.session)
+          await this.turns
+            .interrupt(agent.session)
+            .catch((error: unknown) => console.error("a turn was left as it is:", String(error)))
         this.agents.delete(agent.address)
         await this.deps.db.run("DELETE FROM cloud_agents WHERE address=?", agent.address)
         this.moved()
@@ -303,7 +307,14 @@ export class Core implements SdkAgents {
     const said = text
       .split("\n")
       .filter(Boolean)
-      .flatMap((line) => plain(JSON.parse(line)))
+      .flatMap((line) => {
+        try {
+          return plain(JSON.parse(line))
+        } catch {
+          // Not one that says anything.
+          return []
+        }
+      })
     return said
       .join("\n")
       .split("\n")
@@ -321,6 +332,12 @@ export class Core implements SdkAgents {
     const fresh = argv[0] === "sdk-run"
     if (labels["throne.harness"] !== "claude-sdk" || (!fresh && resumed < 0))
       throw new CoreError(refuses, "unsupported", 409)
+    if (speaker().depth > mostDeep)
+      throw new CoreError(
+        `agents and jobs have started each other ${mostDeep} deep, and no further: the person starts the next one`,
+        "unsupported",
+        409,
+      )
     // What it sends its model is masked here (turns.ts), as at throne's own gateway.
     delete labels[unmaskedLabel]
     labels[maskedLabel] = "1"

@@ -9,7 +9,7 @@ import { createHash } from "node:crypto"
 import { sealingKey } from "./address.ts"
 import { Ledger } from "./agents/ledger.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
-import { joinLive, type Live, tellLive } from "./agents/pages.ts"
+import { endLive, joinLive, type Live, tellLive } from "./agents/pages.ts"
 import { runtime } from "./settings.ts"
 import program from "./throne.txt"
 
@@ -44,6 +44,8 @@ const againMs = 60_000
 
 export class Guard extends DurableObject<Env> {
   private readonly ledger = new Ledger(this.ctx.storage, this.env)
+  /** The calls to models under way here, and what ends each. */
+  private readonly calls = new Map<string, AbortController>()
 
   private machine() {
     return this.ctx.facets.get("throne", () => {
@@ -79,11 +81,26 @@ export class Guard extends DurableObject<Env> {
 
   // What the machine's agents ask through their host (agents/host.ts).
   ask(call: ModelCall): Promise<Response> {
-    const net = this.ctx.exports.Net({}) as { fetch(request: Request): Promise<Response> }
-    return askModel(this.env, this.ctx.id.toString(), this.ledger, net, call)
+    const stop = new AbortController()
+    this.calls.set(call.id, stop)
+    return askModel(this.env, call, {
+      machine: this.ctx.id.toString(),
+      ledger: this.ledger,
+      net: this.ctx.exports.Net({}) as { fetch(request: Request): Promise<Response> },
+      stop,
+      over: () => this.calls.delete(call.id),
+    })
   }
-  left(id?: string): Promise<void> {
-    return this.ledger.left(id)
+  /** Nobody waits for this call, or for any: each is ended, and counted by whoever has it. */
+  async left(id?: string): Promise<void> {
+    const live = new Set(this.calls.keys())
+    for (const [one, stop] of this.calls) if (id === undefined || one === id) stop.abort()
+    await this.ledger.left(id, live)
+  }
+  /** Ends every stream that a page of this account holds, now: whoever signed out hears no more. */
+  async endStreams(): Promise<void> {
+    endLive(this.ctx)
+    await this.machine().endStreams()
   }
   tell(live: Live, frame: string): number {
     return tellLive(this.ctx, live, frame)
@@ -101,7 +118,8 @@ export class Guard extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     // Set first: the machine sets its own in the course of it, and this one stands if it cannot.
     await this.ctx.storage.setAlarm(Date.now() + againMs)
-    await this.ledger.tell()
+    // The meter is told beside it: one that does not answer holds nothing up.
+    this.ctx.waitUntil(this.ledger.tell())
     try {
       await this.machine().tick()
     } catch (error) {

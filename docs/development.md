@@ -39,6 +39,11 @@ granted to each caller.
     `MODEL_URL`, `MODEL_KEY` and `MODELS` (`ModelSpec`, as JSON) say which there are, `OWN_MODEL_URL`
     where a person's own key goes, and `METER`, a binding with `may` and `spent`, refuses and counts.
     Without `METER` no model is asked but on a person's own key.
+    `who.ts` keeps apart what the person typed on their page from what a client, an agent or a job
+    says: only the first gives an agent an address to read, allows something, and starts its count of
+    turns anew. `Agents.said` is where the machine says which it is. `question.ts` shows the person the
+    whole of a call, or refuses it. An open page's stream lasts ten minutes, and
+    `Door.endStreams(account)` ends them all at once, for a sign-out.
   - `src/parts.ts` puts together what a machine has beside docs, asks and jobs:
     its files (`files/`, rows of its database, 256 MB in all) and pages
     (`pages/`), its secrets and connected apps (`apps/`), webhooks in,

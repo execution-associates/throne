@@ -22,7 +22,10 @@ export const agentTables = [
   "going" INTEGER NOT NULL DEFAULT 0,
   "steps" INTEGER NOT NULL DEFAULT 0,
   "tries" INTEGER NOT NULL DEFAULT 0,
-  "cut_before" INTEGER NOT NULL DEFAULT 0
+  "cut_before" INTEGER NOT NULL DEFAULT 0,
+  "alone" INTEGER NOT NULL DEFAULT 0,
+  "depth" INTEGER NOT NULL DEFAULT 0,
+  "ratio" REAL NOT NULL DEFAULT 0
 )`,
   // Each line of it, as Claude Code writes a transcript's.
   `CREATE TABLE cloud_lines (
@@ -36,6 +39,17 @@ export const agentTables = [
   "id" INTEGER PRIMARY KEY AUTOINCREMENT,
   "session" TEXT NOT NULL,
   "text" TEXT NOT NULL
+)`,
+  // The web addresses that the person typed to it, and that the pages it read gave it (turns.ts).
+  `CREATE TABLE cloud_given (
+  "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+  "session" TEXT NOT NULL,
+  "urls" TEXT NOT NULL
+)`,
+  // How many agents and jobs lead to a run that one of them started (who.ts).
+  `CREATE TABLE cloud_runs (
+  "run" TEXT PRIMARY KEY,
+  "depth" INTEGER NOT NULL
 )`,
   // The tool calls of its last message, until each has its result: how far each one got.
   `CREATE TABLE cloud_calls (

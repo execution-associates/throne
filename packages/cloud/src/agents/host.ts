@@ -17,7 +17,7 @@ let size = 0
 for (const name of ["log", "info", "debug", "warn", "error"])
   console[name] = (...all) => {
     const line = format(...all)
-    if ((size += line.length) <= 50000) said.push(line)
+    if ((size += line.length) <= 200000) said.push(line)
   }
 Object.defineProperty(globalThis, "caches", { value: undefined })
 export default class extends WorkerEntrypoint {
@@ -29,7 +29,7 @@ export default class extends WorkerEntrypoint {
     } catch (thrown) {
       error = String(thrown?.stack ?? thrown).slice(0, 4000)
     }
-    return { said: said.join("\\n"), answer: answer?.slice(0, 50000), error }
+    return { said: said.join("\\n"), answer: answer?.slice(0, 200000), error }
   }
 }
 `

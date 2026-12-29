@@ -24,7 +24,10 @@ export class Net extends Real {
 }
 
 interface Env {
-  readonly DOOR: { fetch(request: Request): Promise<Response> }
+  readonly DOOR: {
+    fetch(request: Request): Promise<Response>
+    endStreams(account: string): Promise<void>
+  }
   readonly HOSTS: string
   readonly SITE: string
   readonly PAGES?: string
@@ -35,11 +38,15 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     // A browser says it by the cookie of its sign-in, as the site's own does.
     const cookie = /(?:^|; )account=([^;]+)/.exec(request.headers.get("cookie") ?? "")?.[1]
+    const whose = request.headers.get("x-test-account") ?? cookie
+    if (whose && request.headers.has("x-test-sign-out")) {
+      await env.DOOR.endStreams(whose)
+      return new Response("out")
+    }
     if (new URL(request.url).pathname === "/")
       return new Response("<!doctype html><title>throne</title>", {
         headers: { "content-type": "text/html" },
       })
-    const whose = request.headers.get("x-test-account") ?? cookie
     // A webhook's caller, or a page's frame, is nobody the site knows. All else goes as it came, which the door refuses.
     // Which of its origins it was asked at, where a test has more than one in front of it.
     const { pathname, search } = new URL(request.url)

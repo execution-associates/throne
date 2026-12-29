@@ -132,7 +132,11 @@ export class Machine extends DurableObject<Env> {
       jobs,
       agents,
       handle: async (entry) => {
-        const answer = await answered(entry)
+        // Whose word it is decides what it allows: a token's request, a page's and /mcp's are not theirs.
+        const answer = await agents.said(
+          entry.person === true && entry.url.pathname.startsWith("/api/"),
+          () => answered(entry),
+        )
         if (entry.request.method !== "GET" && !silent.test(entry.url.pathname)) agents.moved()
         return answer
       },
@@ -170,7 +174,8 @@ export class Machine extends DurableObject<Env> {
       host: this.env.HOST,
       here,
       hold: (work) => this.ctx.waitUntil(work),
-      createAgent: (asked) => this.parts.agents.start(asked),
+      createAgent: (asked, run) => this.parts.agents.start(asked, run),
+      began: (run) => this.parts.agents.began(run),
       agentIdle: (address) => this.parts.agents.idle(address),
       chores: this.parts.chores,
     }))
@@ -194,6 +199,12 @@ export class Machine extends DurableObject<Env> {
     await jobs.tick()
     agents.moved()
   }
+  private readonly open = new Set<WebSocket>()
+  /** Ends every page's live editing now (guard.ts, `endStreams`). */
+  endStreams(): void {
+    for (const one of this.open) one.close(4401, "signed out")
+  }
+
   /** The fleet, for a page that opens (agents/pages.ts). */
   async fleet(): Promise<string> {
     return (await this.ready()).agents.fleet()
@@ -230,6 +241,7 @@ export class Machine extends DurableObject<Env> {
       send: (message: string | Uint8Array) => server.send(message as string),
       close: (code?: number, reason?: string) => server.close(code, reason),
     }
+    this.open.add(server)
     void sockets.open(peer)
     server.addEventListener("message", ({ data: said }) => {
       void sockets.message(
@@ -237,7 +249,10 @@ export class Machine extends DurableObject<Env> {
         typeof said === "string" ? said : Buffer.from(said as unknown as ArrayBuffer),
       )
     })
-    server.addEventListener("close", () => void sockets.close(peer))
+    server.addEventListener("close", () => {
+      this.open.delete(server)
+      void sockets.close(peer)
+    })
     server.addEventListener("error", () => void sockets.close(peer))
     return new Response(null, { status: 101, webSocket: client })
   }

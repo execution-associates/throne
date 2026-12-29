@@ -5,9 +5,12 @@ export interface Page {
   readonly type: string
   readonly text: string
 }
-/** How much of a page is read, and how much of its words is kept. */
+/**
+ * How much of a page is read, and how much of its words goes to the machine. More than it keeps
+ * (turns.ts): it hides what is secret before it cuts, or half of a secret could stand at the cut.
+ */
 const mostBytes = 4 * 1024 * 1024
-const mostText = 60_000
+const mostText = 200_000
 
 const drawnBy = "p,div,li,tr,br,h1,h2,h3,h4,h5,section,article,table,dt,dd,blockquote,pre"
 
@@ -40,7 +43,7 @@ export async function readPage(
       await got.body?.cancel()
       return { ...page, text: `(a file of the type ${type || "it does not say"}: not read)` }
     }
-    const text = /html/.test(type) ? await wordsOf(cut(got)) : await cut(got).text()
+    const text = /html/.test(type) ? await wordsOf(cut(got), url) : await cut(got).text()
     return {
       ...page,
       text: text.length > mostText ? `${text.slice(0, mostText)}\n\n(cut here)` : text,
@@ -66,7 +69,7 @@ function cut(got: Response): Response {
 }
 
 /** A page's words, a line for each block, and where its links lead. */
-async function wordsOf(got: Response): Promise<string> {
+async function wordsOf(got: Response, at: URL): Promise<string> {
   const parts: string[] = []
   let size = 0
   let hidden = 0
@@ -96,8 +99,10 @@ async function wordsOf(got: Response): Promise<string> {
     .on("td,th", { element: () => add(" | ") })
     .on("a[href]", {
       element(one) {
-        const href = one.getAttribute("href") ?? ""
-        if (/^https?:/.test(href)) one.onEndTag(() => add(` (${href}) `))
+        const to = URL.parse(one.getAttribute("href") ?? "", at)
+        if (!to || !/^https?:$/.test(to.protocol)) return
+        to.hash = ""
+        if (to.href !== at.href) one.onEndTag(() => add(` (${to.href}) `))
       },
     })
     // Every word: many a page has no body tag.
