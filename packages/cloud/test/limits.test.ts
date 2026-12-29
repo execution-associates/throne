@@ -781,12 +781,15 @@ test("without anybody to report to, the log says it, and nothing of what the mac
   await cut()
   deploy({ METER_OF: "PlainMeter", LIMITS: JSON.stringify({ runs: 0 }) })
   await start()
-  expect((await run(di, "mirror")).no).toContain("0 runs of jobs today")
+  // One that was at no limit yet today: a limit is said once a day.
+  const kay = as("account-kay-12", true)
+  await make(kay, "looking-glass", `return 1`)
+  expect((await run(kay, "looking-glass")).no).toContain("0 runs of jobs today")
   const line = await until(async () =>
     complained()
       .split("\n")
       .find((one) => one.includes('"limit":"runs"')),
   )
   expect(line).toContain('"most":0')
-  expect(line).not.toContain("mirror")
+  expect(line).not.toContain("looking-glass")
 }, 60_000)
