@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs"
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { API_TOOLS } from "../../../mod/hooks/api-tools.ts"
 import { DOC_TOOLS } from "../../../mod/hooks/docs.ts"
 import { OPEN_FILE, PAGE_TOOLS } from "../../../mod/hooks/page-tools.ts"
@@ -16,7 +16,7 @@ import type { Tool } from "./mcp.ts"
 export const ownServer = "throne"
 /** Which harness asks: `claude` or `omp`. It only narrows what is listed; who asks is the terminal. */
 export const surfaceHeader = "x-throne-surface"
-/** On an agent a bot of narrower access started: it is not given throne's server, resumed or not. */
+/** `0` on an agent that a bot of narrower access started: it is not given throne's server, resumed or not. */
 export const withheldLabel = "throne.ownServer"
 
 export type Surface = "claude" | "omp"
@@ -83,6 +83,28 @@ const upward = (cwd: string): ReadonlyArray<string> => {
   return all
 }
 
+/**
+ * What `--mcp-config` names among these flags: files, by their path from `cwd`, or the JSON itself.
+ * It takes every word up to the next flag.
+ */
+function namedConfigs(flags: ReadonlyArray<string>, cwd: string): ReadonlyArray<Entries> {
+  const found: string[] = []
+  let taking = false
+  for (const word of flags) {
+    if (word.startsWith("--mcp-config=")) found.push(word.slice("--mcp-config=".length))
+    else if (taking && !word.startsWith("-")) found.push(word)
+    if (word.startsWith("-")) taking = /^--mcp-config(?:=|$)/.test(word)
+  }
+  return found.map((one) => {
+    if (!one.trim().startsWith("{")) return readJson(resolve(cwd, one))
+    try {
+      return object(JSON.parse(one))
+    } catch {
+      return {}
+    }
+  })
+}
+
 export interface Where {
   readonly cwd: string
   readonly base: string
@@ -101,18 +123,25 @@ export function claudeHasThrone(
     configDir,
     connectors,
     off = [],
+    flags = [],
   }: {
     readonly configDir?: string | undefined
     readonly connectors: boolean
-    /** The project's servers that are off for this session. */ readonly off?: ReadonlyArray<string>
+    /** The project's servers that are off for this session. */
+    readonly off?: ReadonlyArray<string>
+    /** The person's own flags for it. */
+    readonly flags?: ReadonlyArray<string>
   },
 ): boolean {
+  // Told to use only the servers it is named, it is given none of ours.
+  if (flags.includes("--strict-mcp-config")) return true
   const state = readJson(join(configDir || homedir(), ".claude.json"))
   const projects = object(state.projects)
   const folders = upward(cwd)
   const theirs = [
     state.mcpServers,
     ...folders.map((one) => object(projects[one]).mcpServers),
+    ...namedConfigs(flags, cwd).map((one) => one.mcpServers),
     ...folders.map((one) => without(object(readJson(join(one, ".mcp.json")).mcpServers), off)),
   ]
   if (theirs.some((one) => hasThrone(object(one), base, publicHost))) return true
@@ -126,9 +155,14 @@ export function ompHasThrone({ cwd, base, publicHost }: Where, home: string): bo
   return [
     join(home, "mcp.json"),
     join(home, ".mcp.json"),
-    ...[".omp/mcp.json", ".omp/.mcp.json", ".mcp.json", "mcp.json", ".claude/.mcp.json"].map(
-      (one) => join(cwd, one),
-    ),
+    ...[
+      ".omp/mcp.json",
+      ".omp/.mcp.json",
+      ".mcp.json",
+      "mcp.json",
+      ".claude/.mcp.json",
+      ".claude/mcp.json",
+    ].map((one) => join(cwd, one)),
   ].some((path) => hasThrone(object(readJson(path).mcpServers), base, publicHost))
 }
 
@@ -172,6 +206,20 @@ const twice = new Set(
 /** The mod adds these to Claude Code's own tools, and they carry the session. omp has none. */
 const asks = new Set(["ask_user", "get_ask", "withdraw_ask", "list_my_asks"])
 
+/** Their `terminal` is the caller's own: whose file it shows, whose secret is read, who sends. */
+const mine = new Set([
+  "whoami",
+  "open_file",
+  "notify",
+  "read_secret",
+  "unmask_secret",
+  "read_login",
+  "send_to_duet",
+  "send_to_claude_project",
+])
+/** Any of these says who or where it is about, and is taken at its word. */
+const elsewhere = ["terminal", "pane_id", "session", "from", "machine", "host"]
+
 interface Described {
   readonly name: string
   readonly description: string
@@ -204,15 +252,26 @@ export function forAgent(
         !twice.has(name) &&
         !(surface === "claude" ? asks : ompOwn).has(name),
     )
-    .map((tool) => {
-      const own = surface === "claude" ? modTools.get(tool.name) : undefined
-      if (own) return { ...tool, description: own.description, inputSchema: own.inputSchema }
+    .map((listed) => {
+      const own = surface === "claude" ? modTools.get(listed.name) : undefined
+      const tool = own
+        ? { ...listed, description: own.description, inputSchema: own.inputSchema }
+        : listed
       if (terminal === "") return tool
       if (tool.name === "create_agent")
         return { ...tool, run: (args) => tool.run(withCaller(args, terminal)) }
-      if (tool.name !== "whoami") return tool
-      const { required: _required, ...inputSchema } = tool.inputSchema
-      return { ...tool, inputSchema, run: (args) => tool.run({ terminal, ...args }) }
+      if (!mine.has(tool.name)) return tool
+      const required = ((tool.inputSchema.required ?? []) as ReadonlyArray<string>).filter(
+        (one) => one !== "terminal",
+      )
+      return {
+        ...tool,
+        inputSchema: { ...tool.inputSchema, required },
+        run: (args) =>
+          tool.run(
+            elsewhere.some((one) => (args[one] ?? null) !== null) ? args : { ...args, terminal },
+          ),
+      }
     })
 }
 

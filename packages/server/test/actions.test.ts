@@ -3166,7 +3166,10 @@ const ompServers = (argv: ReadonlyArray<string>) =>
     .map((one) => JSON.parse(readFileSync(one, "utf8")).mcpServers)
 
 test("Claude Code and omp get throne's own server from their first start, on a resume and from Done; nobody else does", async () => {
-  const { tool, http, config, cwd, runs, terminals, deps } = await grantedWorld()
+  let session: { kind: string; id: string; path: string } | undefined
+  const { tool, http, config, cwd, runs, terminals, deps } = await grantedWorld({
+    terminals: { transcripts: { session: async () => session } } as unknown as ApiDeps["terminals"],
+  })
   expect((await http("POST", "agents/defaults", { ownServer: null })).json).not.toHaveProperty(
     "ownServer",
   )
@@ -3204,6 +3207,30 @@ test("Claude Code and omp get throne's own server from their first start, on a r
   expect((await tool("resume_agent", { agent: "t6" })).error).toBe(false)
   expect(ompServers(argv())).toEqual([{ throne: ownServerEntry("omp") }])
 
+  // A fork is a start like any other.
+  const forkOf = async (harness: string) => {
+    const path = join(cwd, `${harness}.jsonl`)
+    writeFileSync(path, "{}\n")
+    session = { kind: harness, id: "5a3e0b52-0000-4000-8000-000000000001", path }
+    terminals.push(
+      terminal(`tf${harness}`, {
+        cwd,
+        labels: {
+          "throne.kind": "agent",
+          ...(harness === "omp" ? { "throne.harness": "omp" } : {}),
+        },
+      }),
+    )
+    const forked = await tool("create_agent", { fork: true, parent: `tf${harness}`, prompt: "Go" })
+    expect(forked.error ? forked.text : "").toBe("")
+  }
+  await forkOf("claude")
+  expect(argv()).toContain("--fork-session")
+  expect(config()).toEqual(all)
+  await forkOf("omp")
+  expect(argv()).toContain("--fork")
+  expect(ompServers(argv())).toEqual([{ throne: ownServerEntry("omp") }])
+
   // Another machine does not reach this one's loopback, and the setting turns it off.
   for (const harness of ["claude", "omp"]) {
     expect((await tool("create_agent", { cwd, harness, host: "mini" })).error).toBe(false)
@@ -3232,10 +3259,33 @@ test("a bot of narrower access starts agents without throne's own server, resume
   terminals.push(terminal("t9", { cwd, live: false, labels }))
   expect((await tool("resume_agent", { agent: "t9" })).error).toBe(false)
   expect(config()).not.toHaveProperty("throne")
+
+  // One from before throne gave out its server says nothing of it; its bot and its grants do.
+  const { "throne.ownServer": _since, ...older } = labels
+  const before = (address: string, more: Record<string, string>, live = false) =>
+    terminals.push(terminal(address, { cwd, live, labels: { ...older, ...more } }))
+  for (const address of ["t20", "t21", "t22"])
+    await registry.set({
+      principal: `agent:${address}`,
+      kind: "server",
+      target: "docs",
+      tools: null,
+    })
+  before("t20", { "throne.parent": "bot:jess" })
+  expect((await tool("resume_agent", { agent: "t20" })).error).toBe(false)
+  expect(config()).not.toHaveProperty("throne")
+  before("t21", { "throne.parent": "bot:jess" }, true)
+  const parked = (await tool("archive_agent", { agent: "t21" })).json().parked
+  expect((await tool("resume_archived", { id: String(parked.id) })).error).toBe(false)
+  expect(config()).not.toHaveProperty("throne")
+  // The person's own, with grants of its own, has it.
+  before("t22", {})
+  expect((await tool("resume_agent", { agent: "t22" })).error).toBe(false)
+  expect(config()).toHaveProperty("throne")
 })
 
 test("whoever has throne's server already is given no second one, whatever it is called", async () => {
-  const { tool, cwd, root, runs, deps } = await grantedWorld()
+  const { tool, cwd, root, runs, terminals, deps } = await grantedWorld()
   await new AgentDefaultsStore(deps.store).set({ ownServer: null })
   const own = async (harness: string) => {
     expect((await tool("create_agent", { cwd, harness })).error).toBe(false)
@@ -3279,7 +3329,11 @@ test("whoever has throne's server already is given no second one, whatever it is
     })
   // The project's own file is both's, and each has files of its own.
   expect(await during(join(cwd, ".mcp.json"), servers(ours))).toEqual({ claude: false, omp: false })
-  for (const file of [join(cwd, ".omp/mcp.json"), join(deps.ompHome!, "mcp.json")])
+  for (const file of [
+    join(cwd, ".omp/mcp.json"),
+    join(cwd, ".claude/mcp.json"),
+    join(deps.ompHome!, "mcp.json"),
+  ])
     expect(await during(file, servers(ours))).toEqual({ ...both, omp: false })
   // A server of theirs called throne is not taken away from them.
   expect(
@@ -3287,6 +3341,28 @@ test("whoever has throne's server already is given no second one, whatever it is
       mcpServers: { throne: { url: "https://x.example/mcp" } },
     }),
   ).toEqual({ claude: false, omp: false })
+  // The person's own flags: a file they name, the servers themselves, or only those they name.
+  const named = join(root, "named.json")
+  writeFileSync(named, JSON.stringify(servers(ours)))
+  const withFlags = async (extraArgs: string) => {
+    expect((await tool("create_agent", { cwd, extraArgs })).error).toBe(false)
+    return (runs.at(-1)!.env as Record<string, string>).THRONE_SERVER === "1"
+  }
+  expect(await withFlags("--verbose")).toBe(true)
+  expect(await withFlags("--mcp-config ../other.json --verbose")).toBe(true)
+  for (const flags of [
+    "--mcp-config ../named.json",
+    "--mcp-config other.json ../named.json --verbose",
+    `--mcp-config=${named}`,
+    `--mcp-config '${JSON.stringify(servers(ours))}'`,
+    "--strict-mcp-config --mcp-config other.json",
+  ])
+    expect([flags, await withFlags(flags)]).toEqual([flags, false])
+  // They count again when it is resumed.
+  const { labels } = runs.at(-1)! as { labels: Record<string, string> }
+  terminals.push(terminal("t5", { cwd, live: false, labels }))
+  expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
+  expect(runs.at(-1)!.env).not.toHaveProperty("THRONE_SERVER")
   // Others are no throne: another port, a gateway server of throne's, another host.
   for (const url of [
     "http://127.0.0.1:9999/mcp",
@@ -3335,8 +3411,20 @@ test("an agent is listed throne's tools once, and is known by its terminal", asy
   expect(claude.get("create_doc")!.description).toBe(
     DOC_TOOLS.find((one) => one.name === "create_doc")!.description,
   )
-  expect(claude.get("whoami")!.inputSchema).not.toHaveProperty("required")
+  expect(claude.get("whoami")!.inputSchema.required).toEqual([])
   await claude.get("whoami")!.run({})
+  const omp = new Map(forAgent(tools, "omp", "t4").map((one) => [one.name, one]))
+  for (const args of [
+    { path: "a.md" },
+    { path: "a.md", terminal: "t2" },
+    { path: "/a", host: "mini" },
+  ])
+    await omp.get("open_file")!.run(args)
+  expect(asked.splice(1)).toEqual([
+    { path: "a.md", terminal: "t4" },
+    { path: "a.md", terminal: "t2" },
+    { path: "/a", host: "mini" },
+  ])
   for (const args of [{}, { parent: null }, { parent: "t1" }, { fork: true, parent: null }])
     await claude.get("create_agent")!.run(args)
   expect(asked).toEqual([

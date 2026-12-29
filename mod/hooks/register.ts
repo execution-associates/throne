@@ -1200,6 +1200,24 @@ const DELETE_SELF = {
 
 const BY_HAND = `In a shell: hc run --bg --no-parent --rm sh -c 'hc kill "$1"; hc rm "$1"' sh "$HC_TERMINAL_ID"`
 
+/** The mod's tools that a server named `throne` lists in its place, by name. */
+const HIDDEN = [OPEN_FILE, ...PAGE_TOOLS, ...DOC_TOOLS, ...API_TOOLS]
+/**
+ * Claude Code hides those behind the server throne gave, even when that does not answer: throne may
+ * be restarting as a session starts. They are the mod's to answer, so they are listed here until
+ * the server lists its own, which makes the list again. Under their plain names: the others stay
+ * the server's.
+ */
+const standIns = (names: ReadonlySet<string>) =>
+  given && ![...names].some((one) => one.startsWith("mcp__throne__")) ? HIDDEN : []
+
+async function onStandIn($: EngineInterface, e: any) {
+  const call = { ...e, tool: `mcp__throne__${e.tool}` }
+  if (e.tool === OPEN_FILE.name) return onOpenFile($, call)
+  if (PAGE_TOOLS.some((one) => one.name === e.tool)) return onOpenPage($, call)
+  return DOC_TOOLS.some((one) => one.name === e.tool) ? onDocTool($, call) : onApiTool($, call)
+}
+
 async function onToolList(_$: EngineInterface, e: any, next: any) {
   const listed = await next(e)
   if (listed?.value?.some((one: { name: string }) => String(one.name).startsWith(CHAT_TOOLS))) {
@@ -1208,7 +1226,9 @@ async function onToolList(_$: EngineInterface, e: any, next: any) {
   if (!local || listed?.value === undefined) return listed
   const all = given ? onceOnly<{ name: string }>(listed.value, OWN_NAMES.split("|")) : listed.value
   const names = new Set(all.map((one: { name: string }) => one.name))
-  const own = [ARCHIVE_SELF, DELETE_SELF, ...ASK_TOOLS].filter((one) => !names.has(one.name))
+  const own = [ARCHIVE_SELF, DELETE_SELF, ...ASK_TOOLS, ...standIns(names)].filter(
+    (one) => !names.has(one.name),
+  )
   if (own.length === 0 && all.length === listed.value.length) return listed
   return { value: [...all, ...own.map((one) => ({ ...one, mcp: false }))] }
 }
@@ -1851,6 +1871,7 @@ export const register: Register = (on) => {
   on("tool.run", { tool: "mcp__throne__page_events" }, onOpenPage)
   on("tool.run", { tool: "mcp__throne__page_state" }, onOpenPage)
   on("tool.list", onToolList)
+  on("tool.run", { tool: new RegExp(`^(?:${OWN_NAMES})$`) }, onStandIn)
   on("tool.run", { tool: /^archive_self$/ }, onArchiveSelf)
   on("tool.run", { tool: /^delete_self$/ }, onDeleteSelf)
   on("tool.run", { tool: /^(ask_user|get_ask|withdraw_ask|list_my_asks)$/ }, onAskTool)

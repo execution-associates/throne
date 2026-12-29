@@ -994,6 +994,19 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   const agentModArgs = async (machine: string | null, cwd: string, env: Record<string, string>) =>
     modArgs(await deps.agentMod?.(machine, { cwd, configDir: env.CLAUDE_CONFIG_DIR }))
 
+  /**
+   * An agent that a bot of narrower access started before throne gave out its own server says
+   * nothing of it: one with grants of its own and a bot over it is taken for such.
+   */
+  const withholdFromBots = (
+    labels: Record<string, string>,
+    was: Terminal,
+    selected: ReturnType<typeof snapshot> | null,
+  ) => {
+    if (selected && labels[withheldLabel] === undefined && botOwnerOf(fleet().terminals, was))
+      labels[withheldLabel] = "0"
+  }
+
   /** One handoff of throne's gateway for create, resume and Done.
    * herdr-core sets HC_TERMINAL_ID in the child before either harness reads its file. */
   const handAgent = async (
@@ -1004,6 +1017,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       readonly cwd: string
       readonly labels: Readonly<Record<string, string>>
       readonly configDir?: string | undefined
+      /** The person's own flags for it. */
+      readonly flags: ReadonlyArray<string>
     },
     address?: string | null,
     selected?: ReturnType<typeof selection>,
@@ -1047,6 +1062,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       !claudeHasThrone(where, {
         off: JSON.parse(here.labels[mcpOffLabel] ?? "[]") as ReadonlyArray<string>,
         configDir: here.configDir ?? process.env.CLAUDE_CONFIG_DIR,
+        flags: here.flags,
         connectors: !elsewhere,
       })
     if (own) launch.env.THRONE_SERVER = "1"
@@ -1489,11 +1505,17 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       ...resumedLabels(found.labels, found.createdMs),
       "throne.shareOwner": ownerIdentity(found),
     }
+    withholdFromBots(labels, found, selected)
     Object.assign(env, await resumeEnvironment(machine, labels))
     const handed = await handAgent(
       machine,
       labels["throne.harness"],
-      { cwd: found.cwd ?? homedir(), labels, configDir: env.CLAUDE_CONFIG_DIR },
+      {
+        cwd: found.cwd ?? homedir(),
+        labels,
+        configDir: env.CLAUDE_CONFIG_DIR,
+        flags: argsFromLabels(labels),
+      },
       found.address,
       selected,
     )
@@ -2081,6 +2103,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           if (machine !== null || sdk)
             throw new ActionError("Gateway grants require a local Claude Code or omp agent")
           selected = selection(gateway, args)
+          labels[withheldLabel] = "1"
         } else {
           const principal = gatewayContext.getStore()?.principal
           if (principal?.startsWith("bot:")) {
@@ -2246,7 +2269,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           handed = await handAgent(
             machine,
             harness,
-            { cwd, labels, configDir: env.CLAUDE_CONFIG_DIR },
+            { cwd, labels, configDir: env.CLAUDE_CONFIG_DIR, flags: extra },
             undefined,
             selected,
           )
@@ -3340,6 +3363,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             taken.params.labels as Record<string, string>,
             taken.parked.parkedMs,
           )
+          withholdFromBots(
+            labels,
+            { address: taken.parked.address, labels: taken.params.labels } as Terminal,
+            selected,
+          )
           const machine = taken.parked.machine
           // Its worktree may have been removed with it, or since.
           const path = labels["throne.checkout"]
@@ -3356,7 +3384,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           const handed = await handAgent(
             machine,
             labels["throne.harness"],
-            { cwd: taken.parked.cwd, labels },
+            { cwd: taken.parked.cwd, labels, flags: argsFromLabels(labels) },
             undefined,
             selected ?? undefined,
           )

@@ -1,7 +1,7 @@
 // The MCP servers a stand-in agent was started with, reached as the real programs reach them: from
 // Claude Code's `--mcp-config` files and omp's `--extension` folders, the variables in their headers
 // filled in from the agent's own environment.
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 interface Server {
@@ -49,20 +49,24 @@ export async function givenServers(args: ReadonlyArray<string>): Promise<string>
     await ask("initialize", { protocolVersion: "2025-11-25" })
     const { tools } = await ask<{ tools: Array<{ name: string }> }>("tools/list", {})
     const names = tools.map((one) => one.name)
-    const call = async (tool: string) =>
+    const call = async (tool: string, args: object = {}) =>
       JSON.parse(
         (
           await ask<{ content: Array<{ text: string }> }>("tools/call", {
             name: tool,
-            arguments: {},
+            arguments: args,
           })
         ).content[0]!.text,
       ) as unknown
     const me = JSON.stringify(await call("whoami")).includes(`"${process.env.HC_TERMINAL_ID}"`)
     const agents = JSON.stringify(await call("list_agents")).includes(process.env.HC_TERMINAL_ID!)
+    // By its own folder, and beside itself: throne knows whose it is.
+    writeFileSync("seen.md", "# Seen\n")
+    const file = (await call("open_file", { path: "seen.md" })) as { path?: string } | string
+    const opened = JSON.stringify(file).includes(join(process.cwd(), "seen.md"))
     const twice = names.filter((one, i) => names.indexOf(one) !== i)
     said.push(
-      `${name} knows me: ${me}, lists me: ${agents}, asks: ${names.includes("ask_user")}, docs: ${names.includes("create_doc")}, twice: ${twice.length}`,
+      `${name} knows me: ${me}, lists me: ${agents}, asks: ${names.includes("ask_user")}, docs: ${names.includes("create_doc")}, opens: ${opened}, twice: ${twice.length}`,
     )
   }
   return `Given servers: ${said.join("; ") || "none"}.`

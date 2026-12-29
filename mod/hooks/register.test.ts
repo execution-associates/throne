@@ -971,6 +971,20 @@ describe("throne's own server, given to the session", () => {
     const alone = listed.filter((one) => one.name.startsWith("mcp__throne__"))
     expect(onceOnly(alone, ["create_doc"])).toEqual(alone)
   })
+
+  test("while the server does not answer, the mod answers its own tools under their plain names", async ($, on) => {
+    const w = world(on, {
+      verdict: "allow",
+      env: { HC_TERMINAL_ID: "t7", THRONE_URL: LOOPBACK, THRONE_SERVER: "1" },
+    })
+    await start($)
+    await $.tool.run({ tool: "delete_doc", id: "doc_A" })
+    await $.tool.run({ tool: "open_file", path: "a.md" })
+    await $.tool.run({ tool: "open_page", path: "a.html" })
+    const asked = w.sent.map((one) => `${one.method} ${one.url.slice(LOOPBACK.length)}`)
+    for (const one of ["DELETE /api/docs/doc_A", "POST /api/open-file", "POST /api/open-page"])
+      expect(asked).toContain(one)
+  })
 })
 
 describe("throne's channel tools", () => {

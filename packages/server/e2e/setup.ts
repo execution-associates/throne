@@ -290,7 +290,7 @@ export async function run(s: System) {
     // Throne's own tools are in its list from its first start, and again when it is resumed.
     const reads = (address: string) => Bun.$`hc read ${address}`.env(s.env).text()
     const servers = (docs: boolean, asks: boolean) =>
-      `Given servers: throne knows me: true, lists me: true, asks: ${asks}, docs: ${docs}, twice: 0.`
+      `Given servers: throne knows me: true, lists me: true, asks: ${asks}, docs: ${docs}, opens: true, twice: 0.`
     // A terminal breaks a long line where it ends.
     const says = (address: string, words: string) =>
       s.until(
