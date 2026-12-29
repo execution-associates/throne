@@ -590,6 +590,16 @@
     text-underline-offset: 3px;
   }
 
+  /* Tailwind leaves a button the arrow: what can be pressed shows the hand. */
+  :where(
+    button,
+    [role="button"],
+    summary,
+    input:is([type="button"], [type="submit"], [type="checkbox"], [type="radio"])
+  ):not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
   button:disabled {
     cursor: default;
   }
