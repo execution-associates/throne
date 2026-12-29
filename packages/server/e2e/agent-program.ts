@@ -51,6 +51,9 @@ async function respond(input: string) {
   } else if (input === "Which mod?") {
     const mod = process.argv.find((one) => one.startsWith("--plugin-dir="))
     turn(input, `Mod ${mod ?? "missing"}`)
+  } else if (input === "Which endpoint?") {
+    const { ANTHROPIC_BASE_URL, ANTHROPIC_MODEL } = process.env
+    turn(input, `Endpoint ${ANTHROPIC_BASE_URL ?? "none"} for ${ANTHROPIC_MODEL ?? "none"}`)
   } else if (input.startsWith("[throne inbox]")) {
     turn(input, `Acknowledged: ${input}`)
   } else {

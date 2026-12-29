@@ -694,12 +694,12 @@ export async function run(s: System) {
   // Closed with ctrl+c and started again by hand in the shell it leaves, the
   // session has throne's mod (and so ask_user) again.
   await Bun.$`hc keys ${address} ctrl+c`.env(s.env).quiet()
-  const running = (program: string) =>
+  const running = (program: string, where = address) =>
     s.until(async () => {
       const { terminals } = await s.api<{
         terminals: Array<{ address: string; program: string; status: unknown }>
       }>("fleet")
-      const one = terminals.find((each) => each.address === address)
+      const one = terminals.find((each) => each.address === where)
       return one?.program === program && (program === "bash") === (one.status === null)
     }, `${program} in the agent's terminal`)
   await running("bash")
@@ -707,6 +707,39 @@ export async function run(s: System) {
   await running("claude")
   await send("Which mod?")
   await shown("Mod --plugin-dir=")
+
+  // An agent on a profile leaves a shell where `claude` is on that profile still, and any
+  // other program (omp reads ANTHROPIC_BASE_URL too) is not.
+  await s.tool("set_profile", {
+    name: "elsewhere",
+    baseUrl: "http://127.0.0.1:9/elsewhere",
+    model: "example-model",
+    env: { ANTHROPIC_API_KEY: "example-key" },
+  })
+  const profiled = await s.tool<{ address: string }>("create_agent", {
+    scratch: true,
+    profile: "elsewhere",
+    prompt: "Which endpoint?",
+  })
+  const says = (text: string) =>
+    s.until(
+      async () =>
+        (await Bun.$`hc read ${profiled.address}`.env(s.env).quiet().text()).includes(text) ||
+        undefined,
+      `${text} in the terminal of the agent on a profile`,
+    )
+  await says("Endpoint http://127.0.0.1:9/elsewhere for example-model")
+  await Bun.$`hc keys ${profiled.address} ctrl+c`.env(s.env).quiet()
+  await running("bash", profiled.address)
+  await Bun.$`hc send ${profiled.address} ${'echo "others get ${ANTHROPIC_BASE_URL-Anthropic} ${ANTHROPIC_API_KEY-keyless}"'}`
+    .env(s.env)
+    .quiet()
+  await says("others get Anthropic keyless")
+  await Bun.$`hc send ${profiled.address} ${"clear; claude 'Which endpoint?'"}`.env(s.env).quiet()
+  await running("claude", profiled.address)
+  await says("Endpoint http://127.0.0.1:9/elsewhere for example-model")
+  await s.tool("delete_agent", { agent: profiled.address })
+  await s.tool("delete_profile", { name: "elsewhere" })
 
   // open_page refuses what isn't there, a file or a folder, and keeps no tab for it.
   const sketch = `${s.home}/sketch`
