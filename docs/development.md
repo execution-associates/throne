@@ -128,6 +128,9 @@ granted to each caller.
     opens, and the page keeps it nowhere: after a sign-out nobody reads the disk,
     and it is there again when its person comes back. A disk that can't be read
     is left as it is: New terminal says so, and offers to delete it.
+    The worker of a page that has gone may hold its files a moment longer than the page held the
+    lock, so they are waited for. A Linux that didn't start is tried again while its terminals are
+    wanted, and the page says why they aren't there (`hearTrouble`, `ui/src/shell/toasts.ts`).
   - Each browser of a person's has a Linux of its own, with its own files, and goes by its device
     (`browser-mac`, `browser-iphone`, `browser-mac-2`), for good. A page tells the guard when its person
     is at it (`{here}`, by their own presses and keys), so a terminal comes in the browser where they
