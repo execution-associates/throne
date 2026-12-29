@@ -96,6 +96,45 @@ test("a claude typed in the shell that stays gets throne's mod and servers again
   expect(bare).toBe(`${plugin}${settings}${note}`)
 })
 
+test("a profile's endpoint stays with claude, not with what else is typed in its shell", async () => {
+  const home = mkdtempSync(join(tmpdir(), "throne-claude-env-"))
+  const bin = join(home, "bin")
+  mkdirSync(bin)
+  const print =
+    '#!/bin/sh\necho "${0##*/} $1 ${ANTHROPIC_BASE_URL-none} ${ANTHROPIC_AUTH_TOKEN-none} ${ANTHROPIC_MODEL-none}"\n'
+  for (const name of ["claude", "omp"]) {
+    writeFileSync(join(bin, name), print)
+    chmodSync(join(bin, name), 0o755)
+  }
+  writeFileSync(join(home, ".bash_profile"), `PATH="${bin}:/usr/bin:/bin"\n`)
+  const child = Bun.spawn([...fromLoginShell(["claude", "first"], { stay: true })], {
+    env: {
+      HOME: home,
+      PATH: "/usr/bin:/bin",
+      ANTHROPIC_BASE_URL: "http://gateway/llm",
+      ANTHROPIC_AUTH_TOKEN: "a $token",
+      ANTHROPIC_MODEL: "deepseek/flash",
+    },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  })
+  child.stdin.write(
+    "omp one\nclaude -c\nclaude update\nomp two\nANTHROPIC_MODEL=mine claude -c\nexport ANTHROPIC_BASE_URL=http://own\nomp three\nclaude -c\n",
+  )
+  child.stdin.end()
+  expect((await new Response(child.stdout).text()).trim().split("\n")).toEqual([
+    "claude first http://gateway/llm a $token deepseek/flash",
+    "omp one none none none",
+    "claude -c http://gateway/llm a $token deepseek/flash",
+    "claude update http://gateway/llm a $token deepseek/flash",
+    "omp two none none none",
+    "claude -c http://gateway/llm a $token mine",
+    "omp three http://own none none",
+    "claude -c http://own a $token deepseek/flash",
+  ])
+})
+
 test("programs are told to draw pictures without kitty's Unicode placeholders", () => {
   expect(programEnv(undefined)).toEqual({ PI_NO_KITTY_PLACEHOLDERS: "1" })
   expect(programEnv({ A: "b" })).toEqual({ PI_NO_KITTY_PLACEHOLDERS: "1", A: "b" })

@@ -4,6 +4,8 @@
 // status line command. So throne starts programs the way a person would, from
 // their interactive login shell, which then becomes the program.
 
+import { managedEnv } from "./profiles.ts"
+
 const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
 
 /** What throne gives a session that belongs to its terminal, not to one conversation in it. */
@@ -16,6 +18,11 @@ const claudeKept = new Set(["--plugin-dir", "--settings", "--mcp-config", "--app
  * permission mode, channels (they open a warning to answer) and prompt are the
  * person's to choose. A subcommand (`claude update`) runs as typed. Empty for
  * another program.
+ *
+ * The profile's endpoint, token and models are that function's alone. Left in
+ * the shell they would reach every program typed there, and omp reads
+ * ANTHROPIC_BASE_URL too: its Claude models would go to throne's gateway,
+ * which has none.
  */
 function claudeAgain(argv: ReadonlyArray<string>): string {
   if (argv[0] !== "claude") return ""
@@ -37,19 +44,25 @@ function claudeAgain(argv: ReadonlyArray<string>): string {
       tests.length ? `if ${tests.map((one) => `[ ${one} ]`).join(" && ")}; then ${add}; fi` : add,
     )
   }
-  if (given.length === 0) return ""
   // The session itself does not inherit the function: a `claude` its own
   // commands run is not this terminal's agent.
   const body = [
     "() {",
+    // First, so that a subcommand has them too. One the person set since is theirs.
+    `local name kept; for name in ${managedEnv.join(" ")}; do kept=${keptPrefix}$name; if [ -n "\${!kept+x}" ] && [ -z "\${!name+x}" ]; then local -x "$name=\${!kept}"; fi; done`,
     'case "${1--}" in -* | /* | *[[:space:]]*) ;; *) command claude "$@"; return ;; esac',
     'local strict= word; for word in "$@"; do [ "$word" != --strict-mcp-config ] || strict=1; done',
     ...given,
     `env -u ${names.map(quote).join(" -u ")} claude "$@"`,
     "}",
   ].join("\n")
-  return `exec env ${names.map((name) => quote(`${name}=${body}`)).join(" ")} bash -li`
+  // In the shell itself, not as arguments of `env`, where `ps` would show the token.
+  const keep = `for name in ${managedEnv.join(" ")}; do if [ -n "\${!name+x}" ]; then export "${keptPrefix}$name=\${!name}"; unset "$name"; fi; done`
+  return `${keep}; exec env ${names.map((name) => quote(`${name}=${body}`)).join(" ")} bash -li`
 }
+
+/** What the shell that stays holds a profile's variables under, for its `claude` function. */
+const keptPrefix = "THRONE_CLAUDE_"
 
 /**
  * The names bash takes an exported function from its environment under: its
