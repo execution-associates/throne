@@ -5,9 +5,9 @@
 // goes to the page, as one anywhere on the row does; a tap or the keyboard, which
 // can't rest on it, opens the peek kept. It holds the chat or the terminal alone, one
 // or the other as on its page, and its title goes to the page itself.
-import type { View } from "effect/ui"
+import { Command, type View } from "effect/ui"
 import type { Html } from "effect/ui/html"
-import { Effect, Queue, Stream } from "effect"
+import { Effect, Queue, Schema, Stream } from "effect"
 import { type Peek, peekOpen } from "../domain/peek.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
@@ -145,6 +145,33 @@ export const escapedPeek = Stream.callback<ReturnType<typeof AppMessage.ClosedPe
   }),
 )
 
+/**
+ * Opens the ☰'s menu once the peek, just kept, has the focus: it takes that as it becomes a
+ * modal, and a menu open by then would lose it and close. With no pointer (0, 0: the
+ * keyboard), it opens under the button.
+ */
+export const PeekMenuAt = Command.make(
+  "PeekMenuAt",
+  { args: { target: Schema.String, x: Schema.Number, y: Schema.Number } },
+  ({ target, x, y }) =>
+    Effect.callback<ReturnType<typeof AppMessage.OpenedPeekMenu>>((resume) => {
+      const until = performance.now() + 500
+      let frame = 0
+      const look = () => {
+        const peek = document.querySelector('.peek[aria-modal="true"]')
+        if (peek?.contains(document.activeElement) !== true && performance.now() < until) {
+          frame = requestAnimationFrame(look)
+          return
+        }
+        const box = document.querySelector(".peek .header-menu")?.getBoundingClientRect()
+        const at = x === 0 && y === 0 ? { x: box?.left ?? 16, y: box?.bottom ?? 52 } : { x, y }
+        resume(Effect.succeed(AppMessage.OpenedPeekMenu({ target, ...at })))
+      }
+      look()
+      return Effect.sync(() => cancelAnimationFrame(frame))
+    }),
+)
+
 export interface PeekViewOptions {
   readonly title: string
   /** Its page. */
@@ -213,7 +240,7 @@ export const PeekView = (
               }),
             // Its row's menu: what a right click on the row has.
             HeaderMenuButton(h, `More for ${shown.title}`, (x, y) =>
-              AppMessage.OpenedMenu({ target: peek.target, x, y }),
+              AppMessage.OpenedPeekMenu({ target: peek.target, x, y }),
             ),
             dialog
               .close(h.button.class("peek-close", buttonClass("icon")))

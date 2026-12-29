@@ -375,6 +375,7 @@ import {
   leftPeek,
   peekAfter,
   peekLanding,
+  PeekMenuAt,
   peekSeenAfter,
   PeekView,
   type PeekViewOptions,
@@ -2770,6 +2771,16 @@ export const App = Html.component({
         return model.peek?.target === message.target && model.peek.stage === "shown"
           ? showPeek("kept", message.target)
           : model
+      case "OpenedPeekMenu": {
+        const { target, x, y } = message
+        if (!peekOpen(model.peek) || model.peek.target !== target) return model
+        // A pressed button has no focus in Safari, so the press itself keeps the peek.
+        if (model.peek.stage !== "kept")
+          return showPeek("kept", target).run(PeekMenuAt.make({ target, x, y }))
+        if (x === 0 && y === 0) return $.run(PeekMenuAt.make({ target, x, y }))
+        const n = model.menus + 1
+        return $.set({ ...model, menu: { target, x, y, n }, menus: n })
+      }
       case "KeptPeek": {
         const kept = showPeek("kept", message.target)
         return kept.run(FocusLanding.make({ key: peekLanding(message.target), pane: null }))

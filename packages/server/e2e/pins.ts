@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { expect } from "bun:test"
 import { mkdir, rename, writeFile } from "node:fs/promises"
-import { chooseMenu, installCli, type System } from "./system.ts"
+import { chooseItem, chooseMenu, installCli, type System } from "./system.ts"
 
 type Pins = { pins: string[] }
 
@@ -377,10 +377,17 @@ async function peek(s: System, address: string) {
   row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
   await rest()
   await page.waitForSelector(".peek:not([aria-modal])")
-  // Safari gives a pressed button no focus: the click alone keeps the peek.
+  // Safari gives a pressed button no focus: the click alone keeps the peek. With no pointer, as
+  // from the keyboard, the menu is still by its button.
   await page.$eval(more, (node) => (node as HTMLElement).click())
   await page.waitForSelector('.peek[aria-modal="true"]')
-  await (await page.waitForSelector(".menu-item::-p-text(Archive)"))!.click()
+  await page.waitForSelector(".menu-item", { visible: true })
+  const [menuBox, moreBox] = await Promise.all(
+    [".menu", more].map(async (one) => (await page.$(one))!.boundingBox()),
+  )
+  assert.ok(Math.abs(menuBox!.y - (moreBox!.y + moreBox!.height)) < 12, "under its button")
+  assert.ok(menuBox!.x <= moreBox!.x && menuBox!.x + menuBox!.width >= moreBox!.x)
+  await chooseItem(page, "Archive")
   await gone()
   await page.waitForFunction(
     () => document.querySelector('[aria-label="Pinned"] a[title="Reef survey"]') === null,

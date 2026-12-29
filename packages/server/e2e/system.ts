@@ -48,6 +48,11 @@ export async function chooseMenu(
       if (!gone || Date.now() > end) throw error
     }
   }
+  await chooseItem(page, label)
+}
+
+/** Picks an item of the menu that is open, or about to be. */
+export async function chooseItem(page: Page, label: string) {
   await page.waitForSelector(".menu-item", { visible: true })
   for (const item of await page.$$(".menu-item")) {
     if ((await item.evaluate((node) => node.textContent?.trim())) === label) {
