@@ -5,7 +5,8 @@
 // without its own origin (page-document.ts), so it reads no cookie of the site's, and what it asks of
 // the site is another site's request, which `ask.ts` refuses. Its files are reached without a
 // sign-in, as its frame has no cookie to send, by the token in their address (page-assets.ts) on the
-// machine that the address names.
+// machine that the address names. None of it keeps in what the page itself has: over WebRTC it can
+// send that to anyone, so an agent is asked about each page it opens (agents/tools.ts, `everyTime`).
 import type { Db } from "@throne/chat-server/pg"
 import { createHash } from "node:crypto"
 import { ActionError, type ThroneAction } from "../../../server/src/actions.ts"

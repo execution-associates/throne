@@ -21,13 +21,21 @@ export type AskOption = typeof AskOption.Type
  */
 export const optionLink = (
   option: AskOption,
-): { readonly href: string; readonly kind: "sms" | "tel" | "mailto" | "web" } | undefined => {
+):
+  | {
+      readonly href: string
+      readonly kind: "sms" | "tel" | "mailto" | "web"
+      /** Where it leads, shown on the button: the site, the number or the address. */
+      readonly to: string
+    }
+  | undefined => {
   const href = safeAskUrl(option.url)
   if (href === undefined) return undefined
   const scheme = href.slice(0, href.indexOf(":")).toLowerCase()
   return {
     href,
     kind: scheme === "sms" || scheme === "tel" || scheme === "mailto" ? scheme : "web",
+    to: URL.parse(href)?.host || href.slice(href.indexOf(":") + 1).split(/[?&]/)[0]!,
   }
 }
 

@@ -53,7 +53,7 @@ type Row = {
 }
 
 /** A dialog as Claude Code draws one, which throne reads off the screen and answers with its keys. */
-const drawn = ({ title, body, question }: Dialog, tool: string): string =>
+const drawn = ({ title, body, question, once }: Dialog, tool: string): string =>
   [
     "─".repeat(40),
     ` ${title}`,
@@ -63,7 +63,7 @@ const drawn = ({ title, body, question }: Dialog, tool: string): string =>
     "",
     ` ${question}`,
     " ❯ 1. Yes",
-    `   2. Yes, and don't ask again for ${tool} in this conversation`,
+    ...(once ? [] : [`   2. Yes, and don't ask again for ${tool} in this conversation`]),
     "   3. No",
   ].join("\n")
 
@@ -271,7 +271,8 @@ export class Core implements SdkAgents {
   /** Yes to the dialog on screen (1), yes from now on (2), or no. Any other key does nothing. */
   private async press({ status, session }: Agent, key: string): Promise<void> {
     if (!status.dialog) return
-    if (key === "1" || key === "2") await this.turns.decide(session, true, key === "2")
+    if (key === "1" || (key === "2" && !status.dialog.once))
+      await this.turns.decide(session, true, key === "2")
     else if (key === "3" || key === "esc") await this.turns.decide(session, false)
   }
 

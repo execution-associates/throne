@@ -537,6 +537,10 @@ granted to each caller.
     a folder's `index.html` from the agent's machine under a CSP sandbox without
     `allow-same-origin`. An https address loads in the person's browser with
     its own origin. The UI (`PageView.ts`) never frames throne's origin that way.
+    A page reads nothing of throne's, but nothing keeps in what it is given: over WebRTC, which no
+    policy and no script stops, it can send what is in it and what is typed into it to anyone. So in
+    the cloud an agent asks each time it opens a page, changes files or hands a page something
+    (`everyTime`, `packages/cloud/src/agents/tools.ts`).
   - `page-assets.ts`: the folder's version and the capability in its asset
     URLs, `/page-files/<page>/<id>/~<token>/index.html` and its siblings. The frame's
     opaque origin sends font and module requests without cookies (images and styles
@@ -2652,8 +2656,9 @@ only (`appTools`, `appViews`; `serveMcp`'s `views`).
   reaches neither the panel nor its ticket; its only way out is the page's own bridge
   (state, events), as in any tab. Claude's sandbox page and its host each take messages from
   the panel's own window alone, so a page cannot call tools as throne: check that again
-  before giving the frame more. It inherits the sandbox's rules, so it fetches nothing, and
-  its links lead only within it. A page that would load more (a library from the internet, a
+  before giving the frame more. It inherits the sandbox's rules, so it loads nothing from
+  elsewhere, and its links lead only within it. No such rule stops WebRTC: count on a page being
+  able to send out what is in it. A page that would load more (a library from the internet, a
   module or data beside it) shows its picture, and an address only its link.
 - A Library card is the page's still picture. The server draws it (`page-pictures.ts`) in the
   Chrome that Settings' Picture browser names, one without logins: every request the page

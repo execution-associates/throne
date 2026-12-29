@@ -130,6 +130,17 @@ export function onDisk(table: string): Record<string, unknown>[] {
   })
 }
 
+/** Writes to every machine's database, as it may stand from before; only while none is running. */
+export function change(...statements: string[]): void {
+  const state = join(kept, "state")
+  for (const at of new Bun.Glob("**/*.sqlite").scanSync({ cwd: state, absolute: true })) {
+    const db = new Database(at)
+    if (db.query("SELECT 1 FROM sqlite_master WHERE name='cloud_sessions'").get())
+      for (const one of statements) db.run(one)
+    db.close()
+  }
+}
+
 /** Builds them and starts them, with what their deployment gives them; `over` ends them and takes away what they kept. */
 export async function begin(vars: Readonly<Record<string, string>> = {}): Promise<void> {
   given = vars

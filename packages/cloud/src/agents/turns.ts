@@ -24,7 +24,15 @@ import type { AgentHost } from "./host.ts"
 import type { ModelView } from "./model.ts"
 import { SseReader } from "./sse.ts"
 import { question, tooLong } from "./question.ts"
-import { type AgentTool, addressesIn, atFirst, findTool, findTools, instructions } from "./tools.ts"
+import {
+  type AgentTool,
+  addressesIn,
+  atFirst,
+  everyTime,
+  findTool,
+  findTools,
+  instructions,
+} from "./tools.ts"
 import { speakAs, speaker } from "./who.ts"
 
 /** Answers under way at one time, of all agents together. */
@@ -47,6 +55,8 @@ const mostSaid = 400_000
 const mostCalls = 32
 /** Addresses taken from one message or page. */
 const mostGiven = 500
+/** Links that an agent follows unasked for each message the person writes, over all sites together. */
+const mostLinks = 5
 /** A conversation is cut when it fills this much of what its model reads, and then to so much. */
 const full = 0.8
 const cutTo = 0.5
@@ -62,6 +72,8 @@ export interface Dialog {
   readonly title: string
   readonly body: string
   readonly question: string
+  /** Only this once: there is no yes for the next time. */
+  readonly once?: true
 }
 export interface Status {
   readonly state: "idle" | "working" | "blocked" | "done" | "error"
@@ -208,7 +220,10 @@ export class Turns {
       const row = await this.session(session)
       if (!row || row.alone > mostAlone) return row?.alone
       // The one place an address comes from that no program wrote.
-      if (by === "person") await this.give(session, addressesIn(said))
+      if (by === "person") {
+        await this.give(session, addressesIn(said), true)
+        await db.run("UPDATE cloud_sessions SET links=? WHERE id=?", mostLinks, session)
+      }
       await db.run("INSERT INTO cloud_inputs(session,text) VALUES(?,?)", session, said)
       await db.run("UPDATE cloud_sessions SET going=1, tries=0 WHERE id=?", session)
       return undefined
@@ -223,26 +238,38 @@ export class Turns {
     this.deps.changed()
   }
 
-  /** What an address has to be found in to be read without the person's yes. */
-  private async give(session: string, urls: Iterable<string>): Promise<void> {
+  /** Addresses that the person typed, or that a page had which they chose. */
+  private async give(session: string, urls: Iterable<string>, typed = false): Promise<void> {
     const some = [...urls].filter((one) => one.length <= 2000).slice(0, mostGiven)
     if (some.length > 0)
       await this.deps.db.run(
-        "INSERT INTO cloud_given(session,urls) VALUES(?,?)",
+        "INSERT INTO cloud_given(session,urls,typed) VALUES(?,?,?)",
         session,
         JSON.stringify(some),
+        Number(typed),
       )
   }
-  private async given(session: string, address: string): Promise<boolean> {
+  /**
+   * Whether an address may be read without the person's yes: one that they typed always, and a link
+   * while there are any left for their last message. That one is counted here, before it is followed.
+   */
+  private async given(session: string, address: string): Promise<"typed" | "link" | undefined> {
+    const { db } = this.deps
     const url = URL.parse(address)?.href
     // What is no address goes nowhere, and says so.
-    if (url === undefined) return true
-    const found = await this.deps.db.get(
-      "SELECT 1 FROM cloud_given, json_each(cloud_given.urls) WHERE session=? AND json_each.value=? LIMIT 1",
+    if (url === undefined) return "typed"
+    const found = await db.get<{ typed: number }>(
+      "SELECT max(typed) AS typed FROM cloud_given, json_each(cloud_given.urls) WHERE session=? AND json_each.value=? HAVING count(*)>0",
       session,
       url,
     )
-    return found !== undefined
+    if (!found) return undefined
+    if (found.typed === 1) return "typed"
+    const left = await db.run(
+      "UPDATE cloud_sessions SET links=links-1 WHERE id=? AND links>0",
+      session,
+    )
+    return left.changes > 0 ? "link" : undefined
   }
 
   /** What is under way writes nothing any more, and is waited for by nobody. */
@@ -328,7 +355,7 @@ export class Turns {
         session,
         next.n,
       )
-      if (yes && always) {
+      if (yes && always && !everyTime.has(next.name)) {
         const row = (await this.session(session))!
         const allowed = new Set([...(JSON.parse(row.allowed) as string[]), next.name])
         await db.run(
@@ -531,16 +558,26 @@ export class Turns {
       await set("done", unknown, true)
       return true
     }
+    // A page that the person chose, by its address or by their yes, may lead on. One that a link led
+    // to does not, nor one read again after a restart, when nobody knows which it was.
+    let chosen = call.state === "allowed"
     if (call.state === "waiting") {
       const { signal } = live.stop
+      const listed =
+        !tool.everyTime &&
+        ((JSON.parse(row.allowed) as string[]).includes(call.name) ||
+          (await this.deps.allowed()).has(call.name))
       const yes =
-        !(await tool.asks(input, (url) => this.given(session, url))) ||
-        (JSON.parse(row.allowed) as string[]).includes(call.name) ||
-        (await this.deps.allowed()).has(call.name)
+        listed ||
+        !(await tool.asks(input, async (url) => {
+          const how = await this.given(session, url)
+          chosen = how === "typed"
+          return how !== undefined
+        }))
       // Looked at just before it is shown: a turn that was stopped asks nothing.
       if (signal.aborted) return false
       if (!yes) {
-        const dialog = question(call.name, input)
+        const dialog = question(call.name, input, tool.everyTime)
         if (!dialog) {
           await set("done", tooLong, true)
           return true
@@ -574,7 +611,7 @@ export class Turns {
     )
     await db.tx(async () => {
       if (live.epoch !== epoch) return
-      if (!bad && tool.gives) await this.give(session, tool.gives(result))
+      if (!bad && tool.gives && chosen) await this.give(session, tool.gives(result))
       await set("done", kept, bad)
     })
     this.deps.changed()

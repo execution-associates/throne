@@ -241,7 +241,8 @@ export interface ProseOptions<M> {
   ) => unknown | undefined
   /**
    * No picture is fetched from another site: it is a link that says which. Whoever wrote the text
-   * would learn that it was read, and could have written what it knows into the address.
+   * would learn that it was read, and could have written what it knows into the address. And a link
+   * whose words are not its address says beside them which site it leads to.
    */
   readonly noOutside?: boolean
   /** A class for each word, as its own element: a live reply's words fade in as they are added. */
@@ -282,6 +283,15 @@ const bareUrl = (link: Markdown.Link) =>
   link.content.length === 1 &&
   link.content[0]!._tag === "Text" &&
   link.content[0]!.value === link.url
+
+/** Whether a link's words are its own address, or it stays on this site. */
+const saysAddress = (link: Markdown.Link): boolean => {
+  if (outsideSite(link.url) === undefined) return true
+  const words = link.content.map((one) => (one._tag === "Text" ? one.value : "\u0000")).join("")
+  return [link.url, link.url.replace(/^https?:\/\//, "")].some(
+    (one) => words === one || `${words}/` === one,
+  )
+}
 
 const appIcon = (url: string) => {
   const scheme = schemeOf(url)
@@ -358,7 +368,14 @@ export const Prose = <M>(h: Html.H<M>, text: string, options: ProseOptions<M> = 
               .attr("href", link.url)
               .attr("target", "_blank")
               .attr("rel", "noopener noreferrer")
-              .children(isArtifactLink(link.url) ? [Icon(inner, "artifact"), ...content] : content)
+              .children(
+                isArtifactLink(link.url) ? [Icon(inner, "artifact"), ...content] : content,
+                options.noOutside && !saysAddress(link)
+                  ? inner.span
+                      .class("prose-link-site font-mono text-12 opacity-75")
+                      .children(` (${outsideSite(link.url)})`)
+                  : false,
+              )
           )
         // An app link (Messages, a call, Mail, FaceTime) opens in place, its
         // href exactly as written; an `sms:` one can copy its message too, for
