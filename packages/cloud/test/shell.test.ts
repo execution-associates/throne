@@ -113,6 +113,14 @@ const site = Bun.serve<Peer>({
     const file = Bun.file(join(built, pathname === "/open/" ? "open/index.html" : pathname))
     if (pathname === "/" || !(await file.exists()))
       return new Response(Bun.file(join(built, "index.html")))
+    // Linux runs in this one, and has the page's policy and npm's registry.
+    if (/\/assets\/worker-/.test(pathname))
+      return new Response(file, {
+        headers: {
+          "content-security-policy":
+            "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://registry.npmjs.org",
+        },
+      })
     // The whole, also to whoever asks for a part of it, as Cloudflare's static assets answer.
     return new Response(file)
   },
@@ -140,6 +148,9 @@ const site = Bun.serve<Peer>({
     close: (socket) => socket.data.peer?.close(),
   },
 })
+/** Stands for npm's registry: Chrome is told that it is here. */
+const asked: Array<{ path: string; headers: Headers }> = []
+let registry: Bun.Server<undefined>
 /** How much the last one there was sent. */
 let sent = 0
 /** What is behind every public address that the shell reaches. */
@@ -217,16 +228,34 @@ beforeAll(async () => {
     { cwd: join(homedir(), "browsers"), absolute: true },
   )
   if (!executablePath) throw new Error("Missing sandbox Chrome; run bun run setup")
+  await Bun.$`openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=registry.npmjs.org -keyout ${join(built, "key.pem")} -out ${join(built, "cert.pem")}`.quiet()
+  registry = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: { key: Bun.file(join(built, "key.pem")), cert: Bun.file(join(built, "cert.pem")) },
+    fetch(request) {
+      asked.push({ path: new URL(request.url).pathname, headers: new Headers(request.headers) })
+      return Response.json(
+        { dist: { tarball: "https://registry.npmjs.org/tide/-/tide-1.0.0.tgz" } },
+        { headers: { "access-control-allow-origin": "*" } },
+      )
+    },
+  })
   browser = await puppeteer.launch({
     executablePath,
     userDataDir: profile,
-    args: ["--no-sandbox"],
+    args: [
+      "--no-sandbox",
+      "--ignore-certificate-errors",
+      `--host-resolver-rules=MAP registry.npmjs.org:443 127.0.0.1:${registry.port}`,
+    ],
     defaultViewport: { width: 1300, height: 850 },
   })
 }, 240_000)
 afterAll(async () => {
   await browser?.close()
   void site.stop(true)
+  void registry?.stop(true)
   tcp.stop(true)
   for (const one of [built, profile]) rmSync(one, { recursive: true, force: true })
 })
@@ -566,6 +595,25 @@ const relay = async (of?: string, reads = true) => {
   return { socket, closed, there, open, over, got, all, ask }
 }
 const [blocked, throttled] = [0x48, 0x49]
+
+test("npm's registry is read by the browser itself, as nobody, and by its plain address alone", async () => {
+  expect(await run("cat ~/.npmrc ~/.yarnrc.yml")).toContain("registry=http://registry.npmjs.org/")
+  const before = heard.length
+  expect(
+    await run("wget -qO- --header 'Authorization: Bearer x' http://registry.npmjs.org/tide"),
+  ).toContain("http://registry.npmjs.org/tide/-/tide-1.0.0.tgz")
+  expect(asked).toHaveLength(1)
+  expect(asked[0]!.path).toBe("/tide")
+  for (const name of ["authorization", "cookie", "referer"])
+    expect(asked[0]!.headers.get(name)).toBeNull()
+  // It is written to by nobody, and what is asked by HTTPS goes the way of all else.
+  for (const line of [
+    "wget -qO- --post-data x http://registry.npmjs.org/tide",
+    "wget -T 5 -qO- --no-check-certificate https://registry.npmjs.org/tide",
+  ])
+    expect(await run(`${line} && echo REACHED`)).not.toContain("REACHED")
+  expect([asked.length, heard.length]).toEqual([1, before])
+}, 240_000)
 
 test("a large download and a large upload go through whole, also to a program that is slow to read", async () => {
   const size = 12_000_000

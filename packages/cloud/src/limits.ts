@@ -57,7 +57,7 @@ export const careful: Most = {
   shell_ssh_minute: 10,
   shell_ssh_day: 100,
   shell_ssh_hosts: 10,
-  shell_mb: 1000,
+  shell_mb: 5000,
 }
 export type Limit = keyof Most
 

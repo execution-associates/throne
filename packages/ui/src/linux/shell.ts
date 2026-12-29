@@ -110,8 +110,8 @@ async function follow(from: Linux): Promise<void> {
   /** What throne has heard of each, and how soon it hears more: one that never rests holds up no other. */
   let told = new Map<string, { readonly text: string; readonly pace: Pace }>()
   const which = opens()
-  /** Whether throne has to hear it though nothing changed: it is another socket. */
-  let anew = false
+  /** Whether throne has to hear it though nothing changed: it is another socket, or a Linux that began. */
+  let anew = true
   const tell = async () => {
     telling = undefined
     lookedAt = performance.now()

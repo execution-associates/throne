@@ -4,6 +4,7 @@
 // connection to the herdr-core in it (boot.ts). It ends as the page ends the worker.
 import { type DiskFolder, folderOf, isUnreadable, sealed } from "./disk.ts"
 import { backend } from "./net.ts"
+import { readRegistry, registry, settings } from "./npm.ts"
 
 export interface Begin {
   /** Where the site has the files: a whole address that ends in their version and a slash. */
@@ -48,6 +49,12 @@ interface Unkernel {
   createKernel(options: unknown): Promise<Kernel>
   bundledBoot(module: WebAssembly.Module): { datadisk?: Uint8Array }
   openDataDisk(options: unknown): Promise<unknown>
+  /** Answers plain HTTP to these names here, and has `inner` for all else. */
+  fetchRoutes(
+    inner: unknown,
+    routes: Record<string, (request: Request) => Promise<Response>>,
+    options: { log: (line: string) => void },
+  ): unknown
 }
 
 const say = (heard: Heard) =>
@@ -114,7 +121,15 @@ async function begin(options: Begin): Promise<void> {
     kernel: module,
     distro: image(new Uint8Array(alpine)),
     disks: [await disk(unkernel, module, options)],
-    ...(options.relay === undefined ? {} : { net: backend(options.relay) }),
+    ...(options.relay === undefined
+      ? {}
+      : {
+          net: unkernel.fetchRoutes(
+            backend(options.relay),
+            { [registry]: (request) => readRegistry(request) },
+            { log },
+          ),
+        }),
     log,
   })
   const root = async (script: string, input?: Uint8Array) => {
@@ -129,7 +144,7 @@ async function begin(options: Begin): Promise<void> {
   // A page goes without a word, and what was written by then is to be there again: it goes to the
   // disk every second, and not after the half a minute that Linux would take.
   const had = await root(
-    `setsid sh -c 'while sleep 1; do sync; done' </dev/null >/dev/null 2>&1 &
+    `setsid sh -c 'while sleep 1; do sync; done' </dev/null >/dev/null 2>&1 &${settings}
 cat /usr/local/share/throne-shell 2>/dev/null || true`,
   )
   const version = new URL(options.files).pathname.replaceAll("'", "")

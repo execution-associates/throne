@@ -105,6 +105,7 @@ export interface ToolDeps {
 const shellSays = `You have no computer of your own, but the person's browser has a small Linux (Alpine, arm64) with terminals that you and they share.
 - When they want something run, or run in a shell or a terminal, or want to see it run: open a terminal with start_terminal, which shows up beside you on their screen, and type the command into it with send_terminal, as they would. Then look with read_terminal, and go on in the same one. Never make a job for that, and never use run_code in its place.
 - send_terminal_keys presses keys, for what fills the screen or waits for one. sudo needs no password, and apk add installs programs.
+- Its internet is the web and SSH, by name. Sites behind Cloudflare, such as gitlab.com and nodejs.org, can't be reached from there; npm's registry can, to install public packages.
 - It runs only while Throne is open in their browser. When it says that it can't, tell them so in that one sentence and leave it there: don't do it another way.
 `
 /** What each of them is to an agent here, where throne's own words are of the machines that it has. */
