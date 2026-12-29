@@ -166,6 +166,17 @@ return got`
       caches: "undefined",
       process: [],
     })
+  // Nor can it call itself, which would be a new isolate's use with limits of its own.
+  expect(
+    await code(
+      execute,
+      `const { exports, withExports } = await import("cloudflare:workers")
+const said = []
+for (const way of [() => exports.default.run([], null), () => withExports({}, () => exports.default.run([], null))])
+  said.push(await Promise.resolve().then(way).then(() => "called", () => "no"))
+return said`,
+    ),
+  ).toMatchObject({ result: ["no", "no"] })
   expect(
     await code(execute, "for (let i = 0; i < 40; i++) await codemode.tides_double({n:i})"),
   ).toMatchObject({ status: "error", error: expect.stringContaining("limit") })

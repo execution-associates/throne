@@ -273,7 +273,7 @@ it("waits for socket permission and keeps a view-level editor read only", async 
   expect(socket.writes()).toHaveLength(0)
 })
 
-it.each([1007, 1009])("reports terminal close %i without a reconnect loop", (code) => {
+it.each([1007, 1009, 4507])("reports terminal close %i without a reconnect loop", (code) => {
   const { socket, status } = start()
   socket.hello()
   socket.receive(Y.encodeStateAsUpdate(server))

@@ -11,7 +11,7 @@ import type { Env, Guard } from "../guard.ts"
 import kitText from "../job-kit.ts"
 import { type Most, mostOf, type Refusal } from "../limits.ts"
 import { isPublic } from "../public.ts"
-import { runtime } from "../settings.ts"
+import { foreign } from "../settings.ts"
 import type { Modules } from "./modules.ts"
 import type { PartEnv, PartSdk } from "./part.ts"
 
@@ -26,11 +26,12 @@ import definition from "./job/main.ts"
 import { scriptWorker } from "./kit/part.js"
 export default scriptWorker(definition)
 `
-/** How long one part of a run may compute, and code mode's code. */
+/** How long one part of a run may compute, code mode's code, and the look at one event's schema. */
 const partMs = 60_000
 const codeMs = 10_000
+const schemaMs = 1000
 const version = createHash("sha256")
-  .update(JSON.stringify([runtime, partMs, main]))
+  .update(JSON.stringify([foreign, partMs, main]))
   .update(kitText)
   .digest("hex")
   .slice(0, 12)
@@ -131,6 +132,7 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   private script<A>(
     id: string,
     code: () => Promise<Modules>,
+    asks: boolean,
     use: (script: Script) => Promise<A>,
   ): Promise<A> {
     const { exports, props } = this.ctx
@@ -139,7 +141,7 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
     const subRequests = this.most().requests
     const isolate = `job:${machine}:${id}:${version}:${subRequests}`
     const script = this.env.LOADER.get(isolate, async () => ({
-      ...runtime,
+      ...foreign,
       mainModule: "main.js",
       modules: whole(await code()),
       env: {},
@@ -148,36 +150,41 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
       limits: { cpuMs: partMs, subRequests },
       tails: [exports.Measured({ props: { machine, isolate } })],
     })).getEntrypoint() as Script
-    // Never refused here: a run was let go on before, and a job was let be saved.
-    return counted(this.env.GUARDS, machine, { isolate, most: partMs, asks: false }, () =>
-      use(script),
-    )
+    return counted(this.env.GUARDS, machine, { isolate, most: partMs, asks }, () => use(script))
   }
 
-  /** What a script says of itself: its contract, as JSON. It is only loaded. */
-  read(id: string, code: () => Promise<Modules>): Promise<string> {
-    return this.script(id, code, (script) => script.read())
+  /**
+   * What a script says of itself: its contract, as JSON. It is only loaded, which is computing too:
+   * refused at the limit where it is for a save (`asks`), and not for a run that was let go on.
+   */
+  read(id: string, code: () => Promise<Modules>, asks: boolean): Promise<string> {
+    return this.script(id, code, asks, (script) => script.read())
   }
 
   /** Runs one part of a run: 0 done, 1 failed, 75 stopped to wait. */
   part(id: string, code: () => Promise<Modules>, env: PartEnv, sdk: PartSdk): Promise<number> {
-    return this.script(id, code, (script) => script.part(env, sdk))
+    return this.script(id, code, false, (script) => script.part(env, sdk))
   }
 
   /** Whether a connected server's schemas are sound, and what is given fits them (apps/schema.ts). */
   schema(request: string): Promise<boolean> {
+    const { machine } = this.ctx.props
+    const name = `schema:${machine}:${version}`
     // One for all of a machine's checks: nothing of one stays for the next, and each has the limit.
-    const isolate = this.env.LOADER.get(`schema:${this.ctx.props.machine}:${version}`, () => ({
-      ...runtime,
+    const isolate = this.env.LOADER.get(name, () => ({
+      ...foreign,
       mainModule: "main.js",
       modules: withKit({ "main.js": { js: `export { default } from "./kit/schema.js"\n` } }, [
         "schema.js",
       ]),
       env: {},
       globalOutbound: null,
-      limits: { cpuMs: 1000, subRequests: 1 },
+      limits: { cpuMs: schemaMs, subRequests: 1 },
+      tails: [this.ctx.exports.Measured({ props: { machine, isolate: name } })],
     })).getEntrypoint() as { check(request: string): Promise<boolean> }
-    return isolate.check(request)
+    return counted(this.env.GUARDS, machine, { isolate: name, most: schemaMs, asks: true }, () =>
+      isolate.check(request),
+    )
   }
 
   /**
@@ -194,7 +201,7 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
     const name = `code:${machine}:${crypto.randomUUID()}`
     const isolate = this.env.LOADER.get(name, () => ({
       compatibilityDate: "2026-12-17",
-      compatibilityFlags: [],
+      compatibilityFlags: ["disable_ctx_exports"],
       mainModule: "main.js",
       modules: withKit(
         {

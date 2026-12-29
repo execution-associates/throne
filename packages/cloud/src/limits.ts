@@ -15,6 +15,8 @@ export interface Most {
   readonly requests: number
   /** The shortest time between two firings of a schedule. */
   readonly schedule_seconds: number
+  /** How long one part of a run may go on, computing or waiting for an answer, before it is ended. */
+  readonly part_minutes: number
   /** All that the machine's database holds. */
   readonly storage_mb: number
 }
@@ -24,6 +26,7 @@ export const careful: Most = {
   cpu_minutes: 30,
   requests: 1000,
   schedule_seconds: 60,
+  part_minutes: 15,
   storage_mb: 1024,
 }
 export type Limit = keyof Most
@@ -68,7 +71,14 @@ export interface Reached {
   readonly until: number | null
 }
 /** Why something is not done now. */
-export type Refusal = Pick<Reached, "why" | "until">
+export interface Refusal extends Pick<Reached, "why" | "until"> {
+  readonly limit: Limit
+  /**
+   * What is left of the day's computing is only set aside for what computes now: most of it comes back
+   * as that is over. No limit is reached, and nobody is told so.
+   */
+  readonly soon?: true
+}
 /** A method that the deployment's `METER` may have. Nothing of what the machine holds is in it. */
 interface Reports {
   limited?(of: { machine: string; limit: Limit; most: number; until: number | null }): Promise<void>
@@ -102,6 +112,7 @@ const tables = [
   most INTEGER NOT NULL, counted INTEGER NOT NULL, over INTEGER NOT NULL DEFAULT 0, measured INTEGER NOT NULL DEFAULT 0
 )`,
   "CREATE INDEX IF NOT EXISTS limits_uses_isolate ON limits_uses (isolate, measured)",
+  "CREATE INDEX IF NOT EXISTS limits_uses_over ON limits_uses (over, measured)",
   "CREATE TABLE IF NOT EXISTS limits_told (name TEXT PRIMARY KEY, day INTEGER NOT NULL)",
 ]
 type Use = { id: string; day: number; since: number; most: number; counted: number; over: number }
@@ -113,9 +124,16 @@ export class Limits {
     private readonly machine: string,
     /** Tells the person. */
     private readonly tell: (reached: Reached) => Promise<void>,
+    /** Computing that was set aside came back, after something was refused for it. */
+    private readonly back: () => void = () => {},
     private readonly now: () => number = Date.now,
   ) {
     this.open()
+    this.cut()
+  }
+  /** Nothing goes on of what computed before: what was set aside for it counts as used. */
+  cut(): void {
+    this.storage.sql.exec("UPDATE limits_uses SET over=1 WHERE over=0")
   }
   /** Makes the tables: again after all of the storage went, as a use may end later. */
   open(): void {
@@ -143,9 +161,32 @@ export class Limits {
     return { day, runs: 0, cpu_ms: 0 }
   }
 
+  /** What is set aside for what computes now. */
+  private aside(day: number): number {
+    return this.storage.sql
+      .exec<{ ms: number }>(
+        "SELECT coalesce(sum(counted),0) AS ms FROM limits_uses WHERE over=0 AND measured=0 AND day=?",
+        day,
+      )
+      .toArray()[0]!.ms
+  }
+  private wanted = false
   /** Why nothing may begin to compute now. */
+  private why(kinds: ReadonlyArray<"runs" | "cpu_minutes">): Refusal | null {
+    const no = this.spent(kinds)
+    if (no) return this.refused(no)
+    const { cpu_ms } = this.today()
+    if (cpu_ms < this.most.cpu_minutes * 60_000) return null
+    this.wanted = true
+    return {
+      limit: "cpu_minutes",
+      why: "What is left of today's computing is set aside for what computes just now. Try again in a minute.",
+      until: null,
+      soon: true,
+    }
+  }
   private spent(kinds: ReadonlyArray<"runs" | "cpu_minutes">): Reached | undefined {
-    const { runs, cpu_ms } = this.today()
+    const { day, runs, cpu_ms } = this.today()
     const { most } = this
     const until = (dayOf(this.now()) + 1) * dayMs
     const on = "It goes on at 00:00 UTC."
@@ -156,7 +197,7 @@ export class Limits {
         why: `This throne has begun ${some(most.runs, "run")} of jobs today, which is as many as it may. ${on}`,
         until,
       }
-    if (kinds.includes("cpu_minutes") && cpu_ms >= most.cpu_minutes * 60_000)
+    if (kinds.includes("cpu_minutes") && cpu_ms - this.aside(day) >= most.cpu_minutes * 60_000)
       return {
         limit: "cpu_minutes",
         most: most.cpu_minutes,
@@ -171,8 +212,8 @@ export class Limits {
     const { storage } = this
     const known =
       storage.sql.exec("SELECT 1 FROM limits_runs WHERE run=?", run).toArray().length > 0
-    const no = this.spent(begins && !known ? ["runs", "cpu_minutes"] : ["cpu_minutes"])
-    if (no) return this.refused(no)
+    const no = this.why(begins && !known ? ["runs", "cpu_minutes"] : ["cpu_minutes"])
+    if (no) return no
     if (begins && !known) {
       const { day } = this.today()
       storage.sql.exec("INSERT INTO limits_runs(run,day) VALUES(?,?)", run, day)
@@ -182,8 +223,7 @@ export class Limits {
   }
   /** Why no run could begin now, or null. Nothing is counted. */
   may(kind: "run" | "compute"): Refusal | null {
-    const no = this.spent(kind === "run" ? ["runs", "cpu_minutes"] : ["cpu_minutes"])
-    return no ? this.refused(no) : null
+    return this.why(kind === "run" ? ["runs", "cpu_minutes"] : ["cpu_minutes"])
   }
 
   /**
@@ -192,6 +232,11 @@ export class Limits {
    */
   begins(id: string, isolate: string, most: number): void {
     const { day } = this.today()
+    // One that lasted longer than any may was never heard of again.
+    this.storage.sql.exec(
+      "UPDATE limits_uses SET over=1 WHERE over=0 AND since<?",
+      this.now() - (this.most.part_minutes + 1) * 60_000,
+    )
     this.storage.sql.exec(
       "INSERT INTO limits_uses(id,isolate,day,since,most,counted) VALUES(?,?,?,?,?,?)",
       id,
@@ -216,6 +261,12 @@ export class Limits {
     }
     this.count(use, Math.min(use.most, Math.max(this.now() - use.since, 1)))
     sql.exec("UPDATE limits_uses SET over=1 WHERE id=?", id)
+    this.returned()
+  }
+  private returned(): void {
+    if (!this.wanted) return
+    this.wanted = false
+    this.back()
   }
   /**
    * What one use of an isolate took, as Cloudflare measured it. It does not say which one: of the same
@@ -239,6 +290,7 @@ export class Limits {
     this.count(use, Math.ceil(cpuMs))
     if (use.over === 1) sql.exec("DELETE FROM limits_uses WHERE id=?", use.id)
     else sql.exec("UPDATE limits_uses SET measured=1 WHERE id=?", use.id)
+    this.returned()
   }
   private count(use: Use, ms: number): void {
     this.storage.sql.exec("UPDATE limits_uses SET counted=? WHERE id=?", ms, use.id)
@@ -250,7 +302,7 @@ export class Limits {
 
   private refused(no: Reached): Refusal {
     void this.reached(no)
-    return { why: no.why, until: no.until }
+    return { limit: no.limit, why: no.why, until: no.until }
   }
   /** A limit is reached: said once a day to the person, and to the deployment. Never rejects. */
   async reached(of: Reached): Promise<void> {

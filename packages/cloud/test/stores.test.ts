@@ -10,7 +10,7 @@ const files = `
   chrome claude-updates cloudflare decisions docs-export docs-socket docs event-delivery events-dispatch
   events-inbound events-management events-policy events-store events-wakes job-alerts llm-fallbacks llm-model-list llm-providers
   log omp-asks page-state parked permission-asks pins pipeline profiles push guard secret-links
-  database.cases.ts
+  database.cases.ts limits.cases.ts
 `
   .trim()
   .split(/\s+/)

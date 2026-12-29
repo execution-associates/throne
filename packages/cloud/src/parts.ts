@@ -36,6 +36,8 @@ export interface PartsDeps {
   readonly actions: () => ReadonlyArray<ThroneAction>
   readonly hold: (work: Promise<unknown>) => void
   readonly jobs: () => Jobs
+  /** Why nothing more can be kept now. */
+  readonly full: () => string | undefined
 }
 export interface Parts {
   readonly log: EventLog
@@ -121,6 +123,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     secrets,
     sealer,
     net: deps.net,
+    full: deps.full,
     apps: (address) =>
       appTools(apps.gateway, {
         ...owner,

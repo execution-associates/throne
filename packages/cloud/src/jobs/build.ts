@@ -1,6 +1,7 @@
 // In the place of the server's jobs/build.ts, whose folders, `bun install` and processes are not
 // here: a revision is its files as JavaScript, kept in memory while it is used and made again from
 // the database after. Its types are not checked, for which a machine has tsc.
+import { AsyncLocalStorage } from "node:async_hooks"
 import { basename, dirname } from "node:path"
 import { createHash } from "node:crypto"
 import type { Build } from "../../../server/src/jobs/build.ts"
@@ -25,6 +26,8 @@ export interface Ready {
   readonly id: string
   readonly modules: Modules
 }
+/** A run that was let go on is what a script is loaded for, and not a save. */
+export const underway = new AsyncLocalStorage<true>()
 const ready = new Map<string, Ready>()
 const most = 100
 const keep = (dir: string, one: Ready): Ready => {
@@ -70,7 +73,7 @@ export async function buildRevision(dir: string, spec: JobSpec): Promise<Build> 
   }
   try {
     const contract = JSON.parse(
-      await hosted().read(one.id, async () => one.modules),
+      await hosted().read(one.id, async () => one.modules, underway.getStore() !== true),
     ) as NonNullable<Build["contract"]>
     keep(dir, one)
     return { ok: true, at, lock: "", resolved: {}, contract }

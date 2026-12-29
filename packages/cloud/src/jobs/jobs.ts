@@ -17,7 +17,8 @@ import { JobError, JobStore, type RunSummary } from "../../../server/src/jobs/st
 import type { EventLog } from "../../../server/src/log/log.ts"
 import { jobHooks } from "../../../server/src/push/jobs.ts"
 import { readable } from "../../../server/src/push/match.ts"
-import type { Most } from "../limits.ts"
+import { writing } from "../db/room.ts"
+import type { Most, Refusal } from "../limits.ts"
 import { type Here, openPath } from "../address.ts"
 import { refused, runOn } from "./build.ts"
 import { Flows } from "./flows.ts"
@@ -41,6 +42,8 @@ export interface JobsDeps {
   readonly most: Most
   /** Why nothing more can be kept now. */
   readonly full: () => string | undefined
+  /** The same for one that is about to do what it must then write down, beside so many that do. */
+  readonly fullFor: (steps: () => Promise<number>) => Promise<string | undefined>
   /** This machine's name in a webhook's address (address.ts). */
   readonly here: Here
   readonly hold: (work: Promise<unknown>) => void
@@ -66,8 +69,6 @@ export interface Beside extends Pick<ReturnType<typeof jobHooks>, "pushTo" | "bi
 
 /** How often a run that waits for room looks whether there is some. */
 const fullMs = 600_000
-/** What a run may still say of itself to a machine that is full. */
-const smallBytes = 4096
 /** Who starts a run and is there to hear that it can't be, or keeps what it is for and asks again. */
 const told = new Set(["manual", "webhook", "push"])
 
@@ -118,26 +119,34 @@ export class Jobs {
       unretried: (run) => this.alert(run),
       mayStart: (how) => this.mayStart(how),
       held: (run) => this.flows.held(run),
+      mayStep: async () => {
+        const why = await deps.fullFor(async () => {
+          const row = await db.get<{ n: number }>(
+            "SELECT count(*) AS n FROM job_run_steps s JOIN job_runs r ON r.id=s.run_id WHERE s.status='running' AND r.ended_at IS NULL",
+          )
+          return row?.n ?? 0
+        })
+        if (why !== undefined) throw new JobError(why, 507)
+      },
       log: say,
     }))
-    answerWith((request, op, size) => {
-      // A run that keeps a little ends as it would; one that fills the machine is told why it can't.
-      const no = size > smallBytes ? deps.full() : undefined
-      return no === undefined
-        ? runner.serveSdk(request, op)
-        : Promise.resolve(Response.json({ error: no }, { status: 507 }))
-    })
+    // What a run did is written down, or it would be done again: a machine that is full says so before
+    // the next step begins (`mayStep`).
+    answerWith(
+      (request, op) =>
+        writing(op === "step/end" || op === "done" ? "kept" : "own", () =>
+          runner.serveSdk(request, op),
+        ),
+      deps.most.part_minutes,
+    )
     this.flows = new Flows({
       db,
       work: runner,
       atOnce: deps.most.runs_at_once,
       noPlace: () => deps.hold(deps.host.atLimit("runs_at_once").catch(() => undefined)),
-      may: async (run, begins) => {
-        const why = deps.full()
-        return why === undefined
-          ? deps.host.mayRun(run, begins)
-          : { why, until: Date.now() + fullMs }
-      },
+      may: async (run, begins) => this.noRoom() ?? (await deps.host.mayRun(run, begins)),
+      mayBegin: async () => this.noRoom() ?? (await deps.host.may("run")),
+      mayCompute: async () => this.noRoom() ?? (await deps.host.may("compute")),
       hold: deps.hold,
       changed: () => this.look(),
       log: say,
@@ -218,8 +227,16 @@ export class Jobs {
     )
       throw new JobError("the run of its last firing still waits to begin", 429)
     if (!told.has(how.trigger_kind)) return
-    const why = this.deps.full() ?? (await this.deps.host.may("run"))?.why
-    if (why !== undefined) throw new JobError(why, 429)
+    const no = this.noRoom() ?? (await this.deps.host.may("run"))
+    if (no && !no.soon) throw new JobError(no.why, 429)
+  }
+  private noRoom(): Refusal | null {
+    const why = this.deps.full()
+    return why === undefined ? null : { limit: "storage_mb", why, until: Date.now() + fullMs }
+  }
+  /** Computing that was set aside is there again. */
+  returned(): Promise<void> {
+    return this.flows.room()
   }
   /** Starts a run of what was pushed to a job. */
   start(...given: Parameters<JobRunner["startRun"]>): Promise<RunSummary> {

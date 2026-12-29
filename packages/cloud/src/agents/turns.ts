@@ -20,6 +20,7 @@
 import type { Db } from "@throne/chat-server/pg"
 import { type Mask, maskText } from "../../../server/src/mask.ts"
 import { bytesOf, fit, keptBytes } from "./bytes.ts"
+import { writing } from "../db/room.ts"
 import type { AgentHost } from "./host.ts"
 import type { ModelView } from "./model.ts"
 import { SseReader } from "./sse.ts"
@@ -137,6 +138,8 @@ export interface TurnsDeps {
   readonly masks: () => Promise<ReadonlyArray<Mask>>
   /** The person's own key, when they set one. */
   readonly key: () => Promise<string | undefined>
+  /** Why nothing more can be kept now. */
+  readonly full: () => string | undefined
   /** Runs work that must be gone on with if it is cut off, and keeps the machine meanwhile. */
   readonly under: (work: () => Promise<void>) => void
   readonly changed: () => void
@@ -464,7 +467,8 @@ export class Turns {
       if (live.again) this.drive(session)
     }
     // Whoever set it off, what it does from here is its own.
-    speakAs({}, () => this.deps.under(work))
+    // It writes down what it did, and what a tool does is not that (db/room.ts).
+    speakAs({}, () => writing("own", () => this.deps.under(work)))
   }
 
   /** The next thing there is to do; false when there is none for now. */
@@ -485,6 +489,9 @@ export class Turns {
       for (const one of await this.takeInputs(session)) await this.add(session, this.user(one))
     })
     if (live.epoch !== epoch) return false
+    // Before the model is asked: its answer would have no place.
+    const full = this.deps.full()
+    if (full !== undefined) return this.fail(session, epoch, full)
     if (row.steps >= mostSteps)
       return this.fail(
         session,
@@ -597,7 +604,10 @@ export class Turns {
     let result: string
     let bad = false
     try {
-      result = await orStopped(live.stop.signal, tool.run(input))
+      result = await orStopped(
+        live.stop.signal,
+        writing("plain", () => tool.run(input)),
+      )
     } catch (error) {
       if (error instanceof Stopped) return false
       result = words(error)

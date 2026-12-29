@@ -56,6 +56,14 @@ export class Guard extends DurableObject<Env> {
     async (reached) => {
       if (!this.no()) await this.machine().limited(JSON.stringify(reached))
     },
+    () => {
+      if (!this.no())
+        this.ctx.waitUntil(
+          this.machine()
+            .returned()
+            .catch(() => undefined),
+        )
+    },
   )
   /** The calls to models under way here, and what ends each. */
   private readonly calls = new Map<string, AbortController>()
@@ -133,7 +141,7 @@ export class Guard extends DurableObject<Env> {
   }
   /** Something computes in an isolate of the machine's: answers why it may not, where it is asked. */
   computes(id: string, isolate: string, most: number, ask: boolean): Refusal | null {
-    if (this.no()) return { why: "this machine is switched off", until: null }
+    if (this.no()) return { limit: "cpu_minutes", why: "this machine is switched off", until: null }
     const no = ask ? this.limits.may("compute") : null
     if (!no) this.limits.begins(id, isolate, most)
     return no
@@ -185,6 +193,7 @@ export class Guard extends DurableObject<Env> {
     for (const late = Date.now() + haltMs; this.calls.size > 0 && Date.now() < late;)
       await new Promise((done) => setTimeout(done, 20))
     end()
+    this.limits.cut()
     await this.ledger.left(undefined, new Set())
     await this.ledger.tell()
     return this.ledger.owes() === undefined

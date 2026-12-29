@@ -71,6 +71,8 @@ export interface AgentsDeps {
   readonly net: Pick<AgentHost, "models" | "ask" | "left" | "page" | "run" | "tell">
   /** What the connected apps give the agent at an address (apps/tools.ts); "" for any agent. */
   readonly apps: (address: string) => Promise<ReadonlyArray<Tool>>
+  /** Why nothing more can be kept now. */
+  readonly full: () => string | undefined
   /** An ask was filed: the person's devices are told. */
   readonly filed: (ask: string, permission?: boolean) => void
   /** What a page that is closed, or an agent that is deleted, leaves of its pages goes. */
@@ -204,6 +206,7 @@ export class Agents {
       allowed: () => this.allowed(),
       masks: () => this.masks(),
       key: () => this.key(),
+      full: deps.full,
       under: (work) => deps.hold(deps.changing(work)),
       changed: () => this.moved(),
     })

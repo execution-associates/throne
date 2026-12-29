@@ -211,13 +211,15 @@ function session(id: string, first: Hooks) {
         told.status("missing")
         return
       }
-      if (code === 1007 || code === 1009) {
+      if (code === 1007 || code === 1009 || code === 4507) {
         blocked = true
         hooks.blocked?.()
         const why =
           code === 1009
             ? "The update was too large. Docs allow 512 KiB of Markdown and 4 MiB per Yjs update."
-            : "The server rejected invalid presence data."
+            : code === 4507
+              ? "This throne is full, so what you wrote last is not kept. Delete files, docs or jobs that you no longer need to make room."
+              : "The server rejected invalid presence data."
         hooks.status(`${why} Copy any unsaved text before reloading.`)
         if (away) stop()
         return

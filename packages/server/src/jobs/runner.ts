@@ -91,6 +91,8 @@ export interface RunnerDeps {
   readonly stopping?: () => boolean
   /** Throws where a run can't be started now: a throne in the cloud has limits. */
   readonly mayStart?: (how: { trigger_kind: string; trigger_id?: string }) => Promise<void>
+  /** Throws where a step can't begin now, as there would be no room for its answer. */
+  readonly mayStep?: () => Promise<void>
   /** How long, in ms, a run was kept from going on: none of its timeout. */
   readonly held?: (run: string) => Promise<number>
   /** A failed run whose retry was dropped but by a person: its failure, now told. */
@@ -373,6 +375,7 @@ export class JobRunner implements JobWorkService {
     const run = await this.deps.store.run(runId)
     if (!run) throw new JobError(`no run ${runId}`, 404)
     if (run.ended_at === null) throw new JobError("that run is still going; cancel it first", 409)
+    await this.deps.mayStart?.({ trigger_kind: "manual" })
     const job = await this.deps.store.must(run.job_id)
     if (run.trigger_kind === "service" || job.spec.service) {
       throw new JobError(`${job.name} is a service: restart_service starts it again`, 409)
@@ -1017,6 +1020,7 @@ export class JobRunner implements JobWorkService {
       case "step/begin": {
         if (key === "") throw new JobError("a step needs its name")
         if (typeof body.again === "number") {
+          await this.deps.mayStep?.()
           await started(body.again)
           return { done: false, attempt: body.again }
         }
@@ -1028,6 +1032,7 @@ export class JobRunner implements JobWorkService {
           return { done: true, error: last.error ?? "failed", attempt: last.attempt }
         }
         const attempt = (last?.attempt ?? 0) + 1
+        await this.deps.mayStep?.()
         await started(attempt)
         return { done: false, attempt }
       }

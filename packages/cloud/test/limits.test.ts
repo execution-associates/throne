@@ -2,6 +2,7 @@
 // test's own, and the whole of it on Cloudflare's runtime, with a deployment that allows little.
 import { Database } from "bun:sqlite"
 import { expect, test } from "bun:test"
+import * as Y from "yjs"
 import { careful, Limits, mostOf, type Reached } from "../src/limits.ts"
 import { nextOf, shortestOf } from "../../server/src/jobs/store.ts"
 import { allow, start as startAgent, stands, said, until, uses } from "./agent.ts"
@@ -34,14 +35,16 @@ const noon = Date.UTC(2026, 0, 5, 12)
 const counting = (most: object, kept = storage(), METER?: object) => {
   const told: Reached[] = []
   const clock = { now: noon }
+  const back = { times: 0 }
   const limits = new Limits(
     kept,
     { LIMITS: JSON.stringify(most), METER },
     "m1",
     async (one) => void told.push(one),
+    () => void back.times++,
     () => clock.now,
   )
-  return { limits, told, clock, kept }
+  return { limits, told, clock, kept, back }
 }
 
 test("a deployment sets the limits for all or for one, and what it says wrong sets nothing", () => {
@@ -70,31 +73,51 @@ test("runs are counted by the day, once each, and also by a guard that began ane
   expect(limits.run("c", true)).toBeNull()
 })
 
-test("what computes counts whole until it is over, then as long as it took, then as it is measured", () => {
-  const { limits, clock } = counting({ cpu_minutes: 1 })
-  const left = () => limits.may("compute") === null
-  // Cut off, and never heard of again: all it may have used.
+test("what computes is set aside whole, then counts as long as it took, then as it is measured", () => {
+  const { limits, clock, told, back } = counting({ cpu_minutes: 1 })
+  const may = () => limits.may("compute")
   limits.begins("a", "i", 60_000)
-  expect(left()).toBe(false)
+  // Nothing is spent yet: no limit is reached, nobody is told so, and it says when to come again.
+  expect(may()).toMatchObject({ soon: true, until: null })
+  expect(told).toEqual([])
   clock.now += 50_000
+  expect(back.times).toBe(0)
   limits.over("a")
-  expect(left()).toBe(true)
+  expect(back.times).toBe(1)
+  expect(may()).toBeNull()
   limits.begins("b", "i", 10_000)
-  expect(left()).toBe(false)
+  expect(may()).toMatchObject({ soon: true })
   clock.now += 90_000
   limits.over("b")
-  expect(left()).toBe(false)
+  expect(may()).toMatchObject({ until: Date.UTC(2026, 0, 6) })
+  expect(told).toHaveLength(1)
   // It waited for most of that time. Which of the two it was makes no difference.
   limits.measured("i", 900)
   limits.measured("another", 100)
-  expect(left()).toBe(true)
+  expect(may()).toBeNull()
   limits.measured("i", 0)
   limits.measured("i", 100)
   // What it called of itself beside is added.
   limits.measured("i", 58_800)
-  expect(left()).toBe(true)
+  expect(may()).toBeNull()
   limits.measured("i", 200)
-  expect(left()).toBe(false)
+  expect(may()).toMatchObject({ limit: "cpu_minutes" })
+})
+
+test("what was cut off counts as all that it may have used", () => {
+  const { limits, clock, kept } = counting({ cpu_minutes: 1, part_minutes: 15 })
+  limits.begins("a", "i", 40_000)
+  // Its guard began anew, and nothing goes on of what it had.
+  const after = counting({ cpu_minutes: 1 }, kept).limits
+  after.begins("b", "i", 20_000)
+  expect(after.may("compute")).toMatchObject({ soon: true })
+  after.over("b")
+  expect(after.may("compute")).toBeNull()
+  // Or it was never heard of again.
+  after.begins("c", "i", 60_000)
+  clock.now += 17 * 60_000
+  limits.begins("d", "i", 1)
+  expect(limits.may("compute")).toMatchObject({ until: Date.UTC(2026, 0, 6) })
 })
 
 test("a limit that nobody could be told of is told with the next", async () => {
@@ -138,11 +161,12 @@ const cy = as("account-cy-33", true)
 const di = as("account-di-44", true)
 type Who = ReturnType<typeof as>
 
-const make = async (who: Who, name: string, body: string, more: object = {}) => {
+const make = async (who: Who, name: string, body: string, more: object = {}, above = "") => {
   const { isError, text } = await who.tool("create_job", {
     name,
     code: `import { Effect } from "effect"
 import { Script, sleep, Step } from "throne"
+${above}
 export default Script.make(${JSON.stringify(name)}, { run: Effect.fn(function* (input: any) { ${body} }) })
 void [sleep, Step]`,
     ...more,
@@ -170,6 +194,40 @@ const again = async (LIMITS: object) => {
   await cut()
   deploy({ LIMITS: JSON.stringify(LIMITS) })
   await start()
+}
+/** Types into a doc as an open page does: how its socket was closed, or that what was typed was kept. */
+const typed = async (doc: string, text: string): Promise<number | "kept"> => {
+  const socket = new WebSocket(`${base.replace("http", "ws")}/ws/docs/${doc}`, {
+    headers: { "x-test-account": di.whose, "x-test-person": "1" },
+  } as never)
+  socket.binaryType = "arraybuffer"
+  const closed = new Promise<number>((done) =>
+    socket.addEventListener("close", ({ code }) => done(code)),
+  )
+  const here = new Y.Doc()
+  await new Promise<void>((done) =>
+    socket.addEventListener("message", ({ data }) => {
+      if (typeof data === "string" || new Uint8Array(data)[0] !== 0) return
+      Y.applyUpdate(here, new Uint8Array(data).subarray(1))
+      done()
+    }),
+  )
+  const before = Y.encodeStateVector(here)
+  const line = new Y.XmlElement("paragraph")
+  line.insert(0, [new Y.XmlText(text)])
+  here.getXmlFragment("rich").push([line])
+  socket.send(new Uint8Array([0, ...Y.encodeStateAsUpdate(here, before)]))
+  const kept = until(async () =>
+    (await di.ask("GET", `/api/docs/${doc}`)).body.doc.text.includes(text),
+  ).then(() => "kept" as const)
+  const came = await Promise.race([closed, kept.catch(() => 0)])
+  socket.close()
+  return came
+}
+/** What is left of the room, taken by little ones, which go a little beyond it. */
+const crumbs = async (who: Who) => {
+  for (let n = 0; n < 40; n++)
+    await who.ask("PUT", "/api/file", { path: `c-${n}.txt`, text: "x".repeat(25_000), base: "" })
 }
 const today = Math.floor(Date.now() / 86_400_000)
 
@@ -218,7 +276,10 @@ test("a run's time limit is for its own time, and what it was held for is none o
     "cloud_sessions",
     `UPDATE job_runs SET started_at=started_at-${hour} WHERE ended_at IS NULL`,
   )
-  changeWith("cloud_sessions", `UPDATE job_flows SET held_ms=${hour} WHERE run='${held.id}'`)
+  changeWith(
+    "cloud_sessions",
+    `INSERT INTO job_holds(run,since,until) SELECT id,started_at,started_at+${hour} FROM job_runs WHERE id='${held.id}'`,
+  )
   await start()
   expect((await all(di, "swell", "succeeded", 1))[0].id).toBe(held.id)
   expect((await all(di, "swell", "cancelled", 1))[0]).toMatchObject({
@@ -287,7 +348,7 @@ test("past the day's computing nothing computes, and a run that is under way wai
   await start()
   const sentence =
     "This throne has used its 5 minutes of computing for today, which jobs, run_code and code mode share. It goes on at 00:00 UTC."
-  await until(async () => onDisk("job_flows").some((one) => one.held_for === "more"))
+  await until(async () => onDisk("job_flows").some((one) => one.held_for === "cpu_minutes"))
   expect(steps).toBe(1)
   expect((await run(cy, "dune")).no).toContain(sentence)
   const save = await cy.tool("create_job", { name: "other", code: "export default 1" })
@@ -330,6 +391,12 @@ test("a schedule fires no more often than it may, also one from before", async (
 
 test("a full machine takes nothing more until something is deleted, and says so", async () => {
   await again({ storage_mb: 6 })
+  const doc = JSON.parse(
+    (await di.tool("create_doc", { title: "Log", text: "Tide. ".repeat(9000) })).text,
+  ).doc.id
+  await di.ask("PUT", "/api/file", { path: "map.html", text: "<p>Map</p>", base: "" })
+  const { tab } = JSON.parse((await di.tool("open_page", { path: "map.html", title: "Map" })).text)
+  const page = String(tab).slice(2)
   const put = (n: number) =>
     di.ask("PUT", "/api/file", {
       path: `sand-${n}.txt`,
@@ -344,30 +411,97 @@ test("a full machine takes nothing more until something is deleted, and says so"
   }
   expect(no).toMatchObject({ status: 507 })
   expect(no!.body.error).toStartWith("This throne is full: it keeps 6 MB in all.")
-  expect((await di.tool("create_doc", { title: "More" })).text).toContain("This throne is full")
+  const more = await di.tool("create_doc", { title: "More", text: "Tide. ".repeat(20_000) })
+  expect(more.text).toContain("This throne is full")
+  await crumbs(di)
   expect((await run(di, "clock")).no).toContain("This throne is full")
   await until(async () => (await alerts(di)).some((one) => one.startsWith("This throne is full")))
-  // A run that is under way keeps no more either.
-  await cut()
+  // Whatever way it comes.
+  const { job } = JSON.parse((await di.tool("get_job", { job: "clock" })).text)
+  const long = "y".repeat(100_000)
+  const revision = async () => (await di.ask("GET", `/api/docs/${doc}`)).body.doc.revision
+  for (const [name, args] of [
+    ["update_doc", { id: doc, text: long, revision: await revision() }],
+    ["page_state", { id: page, op: "set", key: "sand", value: long }],
+    ["update_job", { job: job.id, code: `${job.spec.code}\n// ${long}` }],
+  ] as const)
+    expect((await di.tool(name, args)).text).toContain("This throne is full")
+  expect(await typed(doc, long)).toBe(4507)
+  // What stops, answers and frees goes on, and so does what is typed in a doc that is open.
+  expect(await typed(doc, "a word")).toBe("kept")
+  for (const [name, args] of [
+    ["update_job", { job: job.id, enabled: false }],
+    ["update_doc", { id: doc, text: "Short.", revision: await revision() }],
+    ["open_file", { path: "sand-1.txt" }],
+    ["page_state", { id: page, op: "set", key: "n", value: 1 }],
+    ["page_state", { id: page, op: "get", key: "n" }],
+    ["page_state", { id: page, op: "keys" }],
+    ["page_state", { id: page, op: "delete", key: "n" }],
+  ] as const)
+    expect(await di.tool(name, args)).toMatchObject({ isError: false })
+  await di.tool("update_job", { job: job.id, enabled: true })
+  // A run that is under way waits.
   await again({ storage_mb: 5000 })
+  let sent = 0
+  hosts.set("post.example", () => (sent++, new Response("sent")))
   await make(
     di,
     "dredge",
     `yield* sleep("3 seconds")
-     return yield* Step.run("big", Effect.sync(() => "x".repeat(10000)))`,
+     return yield* Step.run("big", Effect.promise(() => fetch("https://post.example/").then(() => "x".repeat(10000))))`,
   )
   const { id } = await run(di, "dredge")
   await all(di, "dredge", "waiting", 1)
   await again({ storage_mb: 6 })
-  await until(async () => onDisk("job_flows").some((one) => one.held_for === "more"))
+  await until(async () => onDisk("job_flows").some((one) => one.held_for === "storage_mb"))
   // What is there is read, and taken away.
   expect((await di.ask("GET", "/api/jobs")).status).toBe(200)
-  for (let one = 0; one < 3; one++)
+  for (let one = 0; one < 4; one++)
     expect((await di.tool("delete_file", { path: `sand-${one}.txt` })).isError).toBe(false)
   expect((await put(20)).status).toBe(200)
   // It looks again by itself, and as the machine starts.
   await again({ storage_mb: 6 })
   await until(async () => (await di.ask("GET", `/api/runs/${id}`)).body.run.status === "succeeded")
+  expect(sent).toBe(1)
+}, 60_000)
+
+test("a step whose work is done when the machine is full keeps its answer, and the next one doesn't begin", async () => {
+  await again({ storage_mb: 6 })
+  let mails = 0
+  let fill = async () => {}
+  hosts.set("mail.example", async () => {
+    mails++
+    await fill()
+    return new Response("sent")
+  })
+  const fay = as("account-fay-6", true)
+  const send = `Effect.promise(() => fetch("https://mail.example/").then(() => "z".repeat(200000)))`
+  await make(
+    fay,
+    "post",
+    `yield* Step.run("one", ${send})
+     return yield* Step.run("two", ${send})`,
+    { settings: { retries: 2, retry_backoff_seconds: 0 } },
+  )
+  // Full while the first is on its way.
+  fill = async () => {
+    fill = async () => {}
+    for (let n = 0, status = 200; status === 200 && n < 20; n++)
+      ({ status } = await fay.ask("PUT", "/api/file", {
+        path: `s-${n}.txt`,
+        text: "x".repeat(900_000),
+        base: "",
+      }))
+    await crumbs(fay)
+  }
+  const { id } = await run(fay, "post")
+  const seen = await until(async () => {
+    const { body } = await fay.ask("GET", `/api/runs/${id}`)
+    return body.run.ended_at !== null && body
+  })
+  expect(mails).toBe(1)
+  expect(seen.steps[0]).toMatchObject({ step: "one", status: "succeeded" })
+  expect(seen.run.error).toContain("This throne is full")
 }, 60_000)
 
 test("a script can't call itself, and so have more than one part may", async () => {
@@ -383,14 +517,88 @@ test("a script can't call itself, and so have more than one part may", async () 
         () => own.withExports({}, () => own.exports.default.read()),
         async () => (await import("cloudflare:" + "workers") as any).exports.default.read(),
         () => (Object.values(own.exports)[0] as any).read(),
+        // What the runtime itself handed to the entrypoint, caught on its way.
+        ...caught.map((one: any) => () => one.exports.default.read()),
       ])
         said.push(await Promise.resolve().then(way).then(() => "called", () => "no"))
-      return said
+      return [caught.length > 0, ...new Set(said)]
     })`,
+    {},
+    `const caught: any[] = []
+Object.defineProperty((process as any).getBuiltinModule("cloudflare:workers").WorkerEntrypoint.prototype, "ctx", { set(v) { caught.push(v) }, get() {}, configurable: true })`,
   )
   const { id } = await run(di, "mirror")
   await all(di, "mirror", "succeeded", 1)
-  expect((await di.ask("GET", `/api/runs/${id}`)).body.output).toEqual(["no", "no", "no", "no"])
+  expect((await di.ask("GET", `/api/runs/${id}`)).body.output).toEqual([true, "no"])
+
+  // The same of run_code, whose code may stand beside its function too.
+  await allow(di, ["run_code"])
+  script("looking-glass", [
+    uses("run_code", {
+      code: `const said = await Promise.all([() => own.exports.default.run(), ...caught.map((one) => () => one.exports.default.run())].map(async (way) => { try { await way(); return "called" } catch { return "no" } }))
+return JSON.stringify([caught.length > 0, ...new Set(said)])
+}
+const own = process.getBuiltinModule("cloudflare:workers"), caught = []
+Object.defineProperty(own.WorkerEntrypoint.prototype, "ctx", { set(v) { caught.push(v) }, get() {}, configurable: true })
+{`,
+    }),
+    "Seen.",
+  ])
+  const agent = await startAgent(di, "looking-glass")
+  await stands(di, agent, "done")
+  expect(await said(di, agent)).toContain(`[true,\\"no\\"]`)
+}, 60_000)
+
+test("a part that waits for an answer that never comes gives its place back", async () => {
+  await again({ runs_at_once: 1, part_minutes: 0.05 })
+  hosts.set("void.example", () => new Promise<Response>(() => {}))
+  await make(
+    di,
+    "stuck",
+    `return yield* Effect.promise(() => fetch("https://void.example/").then(() => 1))`,
+  )
+  await make(di, "after", `return 1`)
+  const { id } = await run(di, "stuck")
+  await run(di, "after")
+  await all(di, "after", "succeeded", 1)
+  expect((await di.ask("GET", `/api/runs/${id}`)).body.run).toMatchObject({
+    status: "failed",
+    error: expect.stringContaining("the script went on for 0.05 minutes"),
+  })
+}, 60_000)
+
+test("a run that waits for another doesn't run out of time while that one is held", async () => {
+  const gil = as("account-gil-77", true)
+  await again({ runs: 1 })
+  await make(gil, "child", `return 1`)
+  await make(
+    gil,
+    "parent",
+    `return yield* child.call(null)`,
+    { settings: { timeout_seconds: 600 } },
+    `const child = Script.define("child", {})`,
+  )
+  const { id } = await run(gil, "parent")
+  await all(gil, "child", "queued", 1)
+  // By hand it is refused, and so is one that ended.
+  expect((await run(gil, "child")).no).toContain("1 run of jobs today")
+  await cut()
+  const hour = 3_600_000
+  changeWith(
+    "job_holds",
+    `UPDATE job_runs SET started_at=started_at-${hour} WHERE ended_at IS NULL`,
+  )
+  changeWith("job_holds", `UPDATE job_holds SET since=since-${hour}`)
+  await start()
+  await until(async () => (await gil.ask("GET", "/api/jobs")).status === 200)
+  await Bun.sleep(6000)
+  expect((await runs(gil, "parent"))[0].status).toBe("waiting")
+  await again({ runs: 5 })
+  await all(gil, "parent", "succeeded", 1)
+  await again({ runs: 0 })
+  const retried = await gil.tool("retry_run", { run: id })
+  expect(retried.isError).toBe(true)
+  expect(retried.text).toContain("0 runs of jobs today")
 }, 60_000)
 
 test("without anybody to report to, the log says it, and nothing of what the machine holds", async () => {

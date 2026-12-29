@@ -6,6 +6,7 @@ import { createHash } from "node:crypto"
 import type { Db, Param } from "@throne/chat-server/pg"
 import { agentTables } from "../agents/tables.ts"
 import { fileTables } from "../files/store.ts"
+import { fits, type Room } from "./room.ts"
 import schema from "./schema.json"
 
 const each = (list: string) => `json_each(${list})`
@@ -294,7 +295,7 @@ interface Open {
 /** How many statements ran and rows were written: what a month of it would cost. */
 export const spent = { statements: 0, read: 0, written: 0 }
 
-export function sqliteDb(storage: DurableObjectStorage): Db {
+export function sqliteDb(storage: DurableObjectStorage, room?: Room): Db {
   const current = new AsyncLocalStorage<Open>()
   // One transaction at a time, and nothing beside it: there is one connection.
   let last: Promise<unknown> = Promise.resolve()
@@ -402,8 +403,18 @@ export function sqliteDb(storage: DurableObjectStorage): Db {
       throw error
     }
   }
+  /** One statement by itself: undone where it takes more room than there is. A transaction is looked at whole. */
+  const single = (sql: string, params: Param[]): Row[] => {
+    if (!room || /^\s*SELECT\b/i.test(sql)) return said(sql, params)
+    return storage.transactionSync(() => {
+      const before = storage.sql.databaseSize
+      const rows = said(sql, params)
+      fits(room, before, storage.sql.databaseSize)
+      return rows
+    })
+  }
   const query = async (sql: string, params: Param[]) =>
-    current.getStore()?.live ? said(sql, params) : alone(async () => said(sql, params))
+    current.getStore()?.live ? said(sql, params) : alone(async () => single(sql, params))
   const db: Db = {
     get: async <T>(sql: string, ...params: Param[]) =>
       (await query(sql, params))[0] as T | undefined,
@@ -415,8 +426,7 @@ export function sqliteDb(storage: DurableObjectStorage): Db {
         /^\s*(INSERT|UPDATE|DELETE|WITH)\b/i.test(sql) && !/\bRETURNING\b/i.test(parts(sql).rest)
           ? `${sql} RETURNING 1 AS n`
           : sql
-      const work = () => ({ changes: said(counted, params).length })
-      return current.getStore()?.live ? work() : alone(async () => work())
+      return { changes: (await query(counted, params)).length }
     },
     exec: async (sql) => {
       // A check added to a table that is there, as a test does to make a write fail: a trigger here.
@@ -434,8 +444,10 @@ export function sqliteDb(storage: DurableObjectStorage): Db {
         try {
           return await storage.transaction(() =>
             current.run(open, async () => {
+              const before = storage.sql.databaseSize
               const answer = await fn()
               storage.sql.exec("DELETE FROM said")
+              if (room) fits(room, before, storage.sql.databaseSize)
               return answer
             }),
           )
@@ -553,8 +565,14 @@ const flows = [
   "woken" INTEGER NOT NULL DEFAULT 0,
   "tries" INTEGER NOT NULL DEFAULT 0,
   "held_for" TEXT,
-  "held_since" INTEGER,
-  "held_ms" INTEGER NOT NULL DEFAULT 0
+  "held_since" INTEGER
+)`,
+  // Each time that a run was held at a limit (limits.ts), until it is over.
+  `CREATE TABLE job_holds (
+  "run" TEXT NOT NULL,
+  "since" INTEGER NOT NULL,
+  "until" INTEGER,
+  PRIMARY KEY ("run","since")
 )`,
 ]
 
@@ -613,7 +631,7 @@ const keepVersion = (storage: DurableObjectStorage) =>
  * none. One that is not understood, or cannot be brought up to date, is left as it is and the
  * machine does not start: it is never emptied, and never used by a program that expects another.
  */
-export async function opened(storage: DurableObjectStorage): Promise<Db> {
+export async function opened(storage: DurableObjectStorage, room?: Room): Promise<Db> {
   const tables = new Set(
     storage.sql
       .exec<{ name: string }>(
@@ -622,10 +640,10 @@ export async function opened(storage: DurableObjectStorage): Promise<Db> {
       .toArray()
       .map((one) => one.name),
   )
-  if (tables.size === 0) return fresh(storage)
+  if (tables.size === 0) return fresh(storage, room)
   if (!tables.has("about")) throw new Error("this machine's database is not one of throne's")
   if (versionOf(storage) !== version) grow(storage)
-  return sqliteDb(storage)
+  return sqliteDb(storage, room)
 }
 
 const seed = (storage: DurableObjectStorage, tables?: ReadonlySet<string>) => {
@@ -693,7 +711,7 @@ export function grow(storage: DurableObjectStorage): void {
 }
 
 /** An empty database with throne's whole schema: whatever is there goes. */
-export async function fresh(storage: DurableObjectStorage): Promise<Db> {
+export async function fresh(storage: DurableObjectStorage, room?: Room): Promise<Db> {
   await storage.deleteAll()
   storage.transactionSync(() => {
     storage.sql.exec("PRAGMA defer_foreign_keys=ON")
@@ -702,5 +720,5 @@ export async function fresh(storage: DurableObjectStorage): Promise<Db> {
     seed(storage)
     keepVersion(storage)
   })
-  return sqliteDb(storage)
+  return sqliteDb(storage, room)
 }

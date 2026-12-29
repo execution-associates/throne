@@ -5,7 +5,7 @@ import { WorkerEntrypoint } from "cloudflare:workers"
 import type { Env } from "../guard.ts"
 import { counted } from "../jobs/host.ts"
 import { isPublic } from "../public.ts"
-import { runtime } from "../settings.ts"
+import { foreign } from "../settings.ts"
 import type { Live } from "./pages.ts"
 import { type ModelCall, modelsOf } from "./model.ts"
 import { readPage, type Page } from "./web.ts"
@@ -80,7 +80,7 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
     const { machine } = this.ctx.props
     const id = `code:${machine}:${crypto.randomUUID()}`
     const worker = this.env.LOADER.get(id, () => ({
-      ...runtime,
+      ...foreign,
       mainModule: "main.js",
       modules: {
         "main.js": { js: runner },

@@ -24,6 +24,7 @@ declare global {
         fleet(): Promise<string>
         endStreams(): Promise<void>
         limited(reached: string): Promise<void>
+        returned(): Promise<void>
       }
       /** Ends it as it stands; the next `get` starts it anew. */
       abort(name: string, reason: Error): void
