@@ -261,7 +261,7 @@ export function cloudSecrets(db: Db, sealer: Seal): SecretsPart {
           // Its reader is written down as who it was, not as it says.
           ...(one.name === "read_secret"
             ? {
-                run: ({ terminal: _, ...args }: { terminal?: string }) => one.run(args as never),
+                run: (args: object) => one.run({ ...args, terminal: undefined } as never),
               }
             : {}),
           ...(one.name === "list_secret_links"
