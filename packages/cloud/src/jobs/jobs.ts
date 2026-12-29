@@ -21,7 +21,7 @@ import type { Host } from "./host.ts"
 import { answerWith } from "./process.ts"
 
 const note =
-  "This throne is in the cloud, so of what is said below of a machine this is otherwise: a job is a script (no service, no pipeline). It runs in an isolate of its own, with no disk, no programs (Command) and nothing of Bun's; it has effect, throne, its own files and Node's modules that need none of those (crypto, path, buffer, url, zlib). fetch reaches public addresses only. A save checks its syntax, its imports and its contract, not its types: check those before. What stays in memory may be there or not in a later run, so keep nothing there. tellBot, agent, ask and push have nobody to reach here yet, and fail."
+  "This throne is in the cloud, so of what is said below of a machine this is otherwise: a job is a script (no service, no pipeline). It runs in an isolate of its own, with no disk, no programs (Command) and nothing of Bun's; it has effect, throne, its own files and Node's modules that need none of those (crypto, path, buffer, url, zlib). fetch reaches public addresses only. A save checks its syntax, its imports and its contract, not its types: check those before. What stays in memory may be there or not in a later run, so keep nothing there. agent starts one of Throne's own agents in the cloud, in no repository. tellBot, ask and push have nobody to reach here yet, and fail."
 
 const nobody = (what: string) => async () => {
   throw new Error(`${what} are not in the cloud yet`)
@@ -36,6 +36,11 @@ export interface JobsDeps {
   /** This machine's name in a webhook's address (address.ts). */
   readonly machine: string
   readonly hold: (work: Promise<unknown>) => void
+  /** The agents here (agents/agents.ts), as a script starts and waits for them. */
+  readonly createAgent: (asked: { prompt: string; title: string }) => Promise<{ address: string }>
+  readonly agentIdle: (address: string) => boolean
+  /** When something else of the machine's is due. */
+  readonly alsoAt: () => Promise<number | null>
 }
 
 /** While something is under way the machine is looked at this often, should it be cut off. */
@@ -61,8 +66,11 @@ export class Jobs {
       root: "/jobs",
       localUrl: async () => "",
       sendToBot: nobody("bots"),
-      createAgent: nobody("agents"),
-      agentIdle: () => true,
+      createAgent: async ({ repo, ...asked }) => {
+        if (repo !== "scratch") throw new Error("there are no repositories in the cloud")
+        return deps.createAgent(asked)
+      },
+      agentIdle: deps.agentIdle,
       decide: nobody("decision models"),
       push: nobody("webhooks to push to"),
       ended: (run) =>
@@ -132,7 +140,7 @@ export class Jobs {
   }
 
   /** An event that jobs may start on; one that none waits for is not kept, or it would be an alarm for nothing. */
-  private async happened(...[event, fields]: Parameters<JobStore["emit"]>): Promise<void> {
+  async happened(...[event, fields]: Parameters<JobStore["emit"]>): Promise<void> {
     if ((await this.store.eventTriggers(event)).length > 0) await this.store.emit(event, fields)
   }
 
@@ -162,7 +170,8 @@ export class Jobs {
       return answer
     }
     const waited = (await this.store.eventTriggers("ask_changed")).length > 0
-    return waited ? this.changing(does) : does()
+    // One that nothing waits for may still run out by itself.
+    return waited ? this.changing(does) : does().finally(() => this.look())
   }
 
   /** Has the machine woken when there is next something to do. */
@@ -188,7 +197,7 @@ export class Jobs {
     const fires = await db.get<{ at: number | null }>(
       "SELECT min(t.next_fire) AS at FROM job_triggers t JOIN jobs j ON j.id = t.job_id WHERE t.enabled AND j.enabled AND t.kind = 'schedule'",
     )
-    const times = [at, fires?.at, ...(await this.limits())]
+    const times = [at, fires?.at, await this.deps.alsoAt(), ...(await this.limits())]
     if ((await this.store.pendingEvents()).length > 0) times.push(now)
     if (busy || this.changes > 0) {
       // The one that is set will do, or each look would write another.

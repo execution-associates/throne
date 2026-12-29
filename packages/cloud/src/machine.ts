@@ -7,7 +7,6 @@ import type { Db } from "@throne/chat-server/pg"
 import type { ThroneAction } from "../../server/src/actions.ts"
 import { actionTools } from "../../server/src/actions.ts"
 import { agentAskTools, serveAgentAsks } from "../../server/src/agent-asks-http.ts"
-import { AgentAsks } from "../../server/src/agent-asks.ts"
 import { AgentSecrets } from "../../server/src/agent-secrets.ts"
 import { agentSecretActions } from "../../server/src/api-agent-secrets.ts"
 import { calendarActions } from "../../server/src/api-calendar.ts"
@@ -17,14 +16,16 @@ import { readCalendar, writeCalendar } from "../../server/src/calendar.ts"
 import { ownerAccess } from "../../server/src/doc-access.ts"
 import { type DocSocketData, DocSockets } from "../../server/src/docs-socket.ts"
 import { DocStore } from "../../server/src/docs.ts"
+import { gatewayContext, linkCaller } from "../../server/src/gateway/http.ts"
 import { type Admitted, actionRoutes, httpHandler, route } from "../../server/src/http.ts"
 import { serveJobUi } from "../../server/src/jobs/ui.ts"
 import { libraryActions } from "../../server/src/library.ts"
 import { logActions } from "../../server/src/log/actions.ts"
 import { EventLog } from "../../server/src/log/log.ts"
 import { serveMcp } from "../../server/src/mcp.ts"
-import { pinActions, Pins } from "../../server/src/pins.ts"
 import { Sealer } from "../../server/src/sealer.ts"
+import { Agents } from "./agents/agents.ts"
+import type { AgentHost } from "./agents/host.ts"
 import { opened } from "./db/sqlite.ts"
 import type { Host } from "./jobs/host.ts"
 import { Jobs } from "./jobs/jobs.ts"
@@ -37,6 +38,8 @@ export interface Env {
   readonly MACHINE: string
   /** What it cannot do itself: its alarm, and the isolates its jobs run in. */
   readonly HOST: Host
+  /** The same for its agents: models, public pages, programs, and the pages that are open. */
+  readonly AGENTS: AgentHost
 }
 
 const missing = () => Response.json({ error: "not found" }, { status: 404 })
@@ -47,6 +50,7 @@ interface Throne {
   readonly handle: (entry: Admitted) => Promise<Response>
   readonly sockets: DocSockets
   readonly jobs: Jobs
+  readonly agents: Agents
 }
 
 export class Machine extends DurableObject<Env> {
@@ -63,15 +67,12 @@ export class Machine extends DurableObject<Env> {
 
   private async start(): Promise<Throne> {
     const db = await opened(this.ctx.storage)
-    const actions = this.actionsOver(db)
-    const asks = {
-      asks: new AgentAsks(db),
-      terminals: () => [],
-      pushes: () => false,
-    }
+    const actions = await this.actionsOver(db)
     const jobs = this.jobs!
+    const agents = this.agents!
+    const { asks } = agents
     const tools = [
-      ...toolsFor("access", actionTools(actions)),
+      ...toolsFor("access", actionTools(agents.offered(actions))),
       ...agentAskTools(asks, () => ({ address: "", title: "claude.ai" })).map((tool) =>
         /^(get|list)_/.test(tool.name)
           ? tool
@@ -95,24 +96,31 @@ export class Machine extends DurableObject<Env> {
       route("/*", missing),
     ])
     await jobs.begin()
+    await agents.begin()
     return {
       actions,
       jobs,
-      handle: (entry) => Promise.resolve(app(entry)),
+      agents,
+      handle: async (entry) => {
+        const answer = await gatewayContext.run(linkCaller, async () => app(entry))
+        if (entry.request.method !== "GET") agents.moved()
+        return answer
+      },
       sockets: new DocSockets(this.docs!, ownerAccess),
     }
   }
 
   private docs: DocStore | undefined
   private jobs: Jobs | undefined
+  private agents: Agents | undefined
 
-  private actionsOver(db: Db): ReadonlyArray<ThroneAction> {
+  private async actionsOver(db: Db): Promise<ReadonlyArray<ThroneAction>> {
     const sealer = new Sealer(() => Buffer.from(this.env.SEALING_KEY, "base64"))
     const secrets = new AgentSecrets(db, undefined, undefined, undefined, sealer)
     // What the log must never keep, read again each time a secret changes.
     const log = new EventLog(db)
     const docs = (this.docs = new DocStore(db, { writer: true }))
-    this.jobs = new Jobs({
+    const jobs = (this.jobs = new Jobs({
       db,
       sealer,
       secrets,
@@ -120,16 +128,26 @@ export class Machine extends DurableObject<Env> {
       host: this.env.HOST,
       machine: this.env.MACHINE,
       hold: (work) => this.ctx.waitUntil(work),
-    })
-    return [
-      ...this.jobs.actions,
+      createAgent: (asked) => agents.start(asked),
+      agentIdle: (address) => agents.idle(address),
+      alsoAt: () => agents.nextAt(),
+    }))
+    const agents: Agents = (this.agents = await Agents.open({
+      db,
+      log,
+      secrets,
+      sealer,
+      net: this.env.AGENTS,
+      changing: (work) => jobs.changing(work),
+      asking: (work) => jobs.asking(work),
+      hold: (work) => this.ctx.waitUntil(work),
+      idle: (agent) => jobs.happened("agent_idle", agent),
+      actions: () => actions,
+    }))
+    const actions: ReadonlyArray<ThroneAction> = [
+      ...agents.actions,
+      ...jobs.actions,
       ...logActions(log),
-      ...pinActions({
-        pins: new Pins(db),
-        live: () => false,
-        bots: () => [],
-        gone: () => () => true,
-      }),
       ...calendarActions({
         settings: () => readCalendar(db),
         save: (settings) => writeCalendar(db, settings),
@@ -145,11 +163,19 @@ export class Machine extends DurableObject<Env> {
       ...docActions({ docs, access: ownerAccess, caller: () => "owner" }),
       ...libraryActions(db, async () => {}),
     ]
+    return actions
   }
 
   /** The guard's alarm: whatever is due. */
   async tick(): Promise<void> {
-    await (await this.ready()).jobs.tick()
+    const { jobs, agents } = await this.ready()
+    await agents.tick()
+    await jobs.tick()
+    agents.moved()
+  }
+  /** The fleet, for a page that opens (agents/pages.ts). */
+  async fleet(): Promise<string> {
+    return (await this.ready()).agents.fleet()
   }
 
   override async fetch(request: Request): Promise<Response> {

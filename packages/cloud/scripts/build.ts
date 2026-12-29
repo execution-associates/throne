@@ -12,6 +12,7 @@ const instead: Readonly<Record<string, string>> = {
   [join(server, "jobs/build.ts")]: join(cloud, "src/jobs/build.ts"),
   [join(server, "jobs/process.ts")]: join(cloud, "src/jobs/process.ts"),
   [join(server, "jobs/scan.ts")]: join(cloud, "src/jobs/read.ts"),
+  [join(server, "sdk/agents.ts")]: join(cloud, "src/agents/sdk.ts"),
 }
 /** Packages: loaded and never used (nothing.ts), or another way of doing the same. */
 const packages: ReadonlyArray<readonly [RegExp, string]> = [

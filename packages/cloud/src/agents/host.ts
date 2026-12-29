@@ -1,0 +1,101 @@
+// What the machine asks of the guard's Worker for its agents: a model's answer, a public page's words,
+// a program run in an isolate of its own, and word to the open pages. Reached by a machine alone, as
+// jobs' Host is (jobs/host.ts).
+import { WorkerEntrypoint } from "cloudflare:workers"
+import type { Env } from "../guard.ts"
+import { isPublic } from "../jobs/host.ts"
+import { askModel, type ModelCall, modelsOf } from "./model.ts"
+import { readPage, type Page } from "./web.ts"
+
+const runner = `import { WorkerEntrypoint } from "cloudflare:workers"
+import { format } from "node:util"
+import program from "./program.js"
+const said = []
+let size = 0
+for (const name of ["log", "info", "debug", "warn", "error"])
+  console[name] = (...all) => {
+    const line = format(...all)
+    if ((size += line.length) <= 50000) said.push(line)
+  }
+Object.defineProperty(globalThis, "caches", { value: undefined })
+export default class extends WorkerEntrypoint {
+  async run() {
+    let answer, error
+    try {
+      const value = await program()
+      answer = value === undefined ? undefined : typeof value === "string" ? value : JSON.stringify(value, null, 2)
+    } catch (thrown) {
+      error = String(thrown?.stack ?? thrown).slice(0, 4000)
+    }
+    return { said: said.join("\\n"), answer: answer?.slice(0, 50000), error }
+  }
+}
+`
+export interface Ran {
+  readonly said: string
+  readonly answer?: string
+  readonly error?: string
+}
+
+export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string }> {
+  private get guard() {
+    const { GUARDS } = this.env
+    return GUARDS.get(GUARDS.idFromString(this.ctx.props.machine))
+  }
+
+  models() {
+    return modelsOf(this.env)
+  }
+
+  ask(call: ModelCall): Promise<Response> {
+    return askModel(
+      this.env,
+      this.ctx.props.machine,
+      {
+        may: (asked) => this.guard.mayAsk(asked),
+        spent: (id, tokens, cut) => {
+          // It is told to the end, though whoever asked has gone.
+          const told = this.guard.spent(id, tokens, cut)
+          this.ctx.waitUntil(told)
+          return told
+        },
+      },
+      call,
+    )
+  }
+
+  /** The machine waits for this call no more, or for any that it made before. */
+  left(id?: string): Promise<void> {
+    return this.guard.left(id)
+  }
+
+  /** A public page's words. */
+  page(address: string): Promise<Page> {
+    const net = this.ctx.exports.JobNet({}) as { fetch(request: Request): Promise<Response> }
+    return readPage(address, isPublic, (request) => net.fetch(request))
+  }
+
+  /** Runs the body of an async function, with nothing to reach but, where `net`, what anyone does. */
+  run(code: string, net: boolean): Promise<Ran> {
+    // A new isolate for each: nothing of one run is there in another.
+    const id = `code:${this.ctx.props.machine}:${crypto.randomUUID()}`
+    const worker = this.env.LOADER.get(id, () => ({
+      compatibilityDate: "2026-12-17",
+      compatibilityFlags: ["nodejs_compat"],
+      mainModule: "main.js",
+      modules: {
+        "main.js": { js: runner },
+        "program.js": { js: `export default async () => {\n${code}\n}\n` },
+      },
+      env: {},
+      globalOutbound: net ? this.ctx.exports.JobNet({}) : null,
+      limits: { cpuMs: 30_000, subRequests: 50 },
+    }))
+    return (worker.getEntrypoint() as { run(): Promise<Ran> }).run()
+  }
+
+  /** Shows the open pages the fleet; answers how many there are. */
+  async tell(fleet: string): Promise<number> {
+    return this.guard.tell(fleet)
+  }
+}

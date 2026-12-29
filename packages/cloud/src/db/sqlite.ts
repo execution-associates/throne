@@ -3,6 +3,7 @@
 // another way. A statement it cannot say is an error, never a guess.
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { Db, Param } from "@throne/chat-server/pg"
+import { agentTables } from "../agents/tables.ts"
 import schema from "./schema.json"
 
 const each = (list: string) => `json_each(${list})`
@@ -568,6 +569,7 @@ const everything = [
   ...schema.statements,
   ...said,
   ...flows,
+  ...agentTables,
   ...triggers,
   ...native,
   ...askEvents,

@@ -1,0 +1,189 @@
+// What the cloud's agents reach outside, answered by the test itself over HTTP: a model that says what
+// a script has it say, the meter that counts it, and a few web pages.
+import type { Asked, Spent } from "../src/agents/model.ts"
+
+/** One answer of the model's: words, tools it uses, or how it goes wrong. */
+export type Step =
+  | string
+  | { readonly use: ReadonlyArray<readonly [name: string, input: object]>; readonly say?: string }
+  | { readonly status: number; readonly error?: string; readonly after?: number }
+  /** Begins to answer, and no more comes until `release`. */
+  | { readonly hang: string }
+
+export interface ModelRequest {
+  readonly key: string | null
+  readonly body: {
+    readonly model: string
+    readonly max_tokens: number
+    readonly system: ReadonlyArray<{ text: string }>
+    readonly tools: ReadonlyArray<{ name: string; description: string; input_schema: object }>
+    readonly messages: ReadonlyArray<{
+      role: string
+      content: ReadonlyArray<Record<string, unknown> & { type: string }>
+    }>
+    readonly output_config?: { effort?: string }
+  }
+  /** Its connection was closed before it was answered. */
+  gone: boolean
+}
+
+const scripts = new Map<string, ReadonlyArray<Step> | ((said: ModelRequest) => Step)>()
+/** What the model does when it is told something with this word in it, answer by answer. */
+export const script = (
+  word: string,
+  steps: ReadonlyArray<Step> | ((said: ModelRequest) => Step),
+): void => void scripts.set(word, steps)
+export const requests: ModelRequest[] = []
+export const pages = new Map<string, (request: Request) => Response | Promise<Response>>()
+export const meter = {
+  asked: [] as Asked[],
+  spent: [] as Spent[],
+  /** Why nothing more may be spent. */
+  no: null as string | null,
+  down: false,
+}
+let released = Promise.withResolvers<void>()
+/** Lets every answer that hangs go on. */
+export const release = (): void => {
+  released.resolve()
+  released = Promise.withResolvers()
+}
+
+const said = (one: ModelRequest["body"]["messages"][number]) =>
+  one.role === "user" && one.content.some(({ type }) => type === "text")
+/** Everything a request holds, as one text. */
+export const textOf = (one: ModelRequest) => JSON.stringify(one.body.messages)
+
+function stepFor(asked: ModelRequest): Step {
+  const { messages } = asked.body
+  const last = messages.findLastIndex(said)
+  const words = JSON.stringify(messages[last]?.content ?? "")
+  const [, plan] = [...scripts].find(([word]) => words.includes(word)) ?? []
+  if (!plan) return "Hello."
+  if (typeof plan === "function") return plan(asked)
+  const at = messages.slice(last).filter((one) => one.role === "assistant").length
+  return plan[Math.min(at, plan.length - 1)]!
+}
+
+let n = 0
+function answered(asked: ModelRequest, step: Step, signal: AbortSignal): Response {
+  if (typeof step === "object" && "status" in step)
+    return Response.json(
+      { type: "error", error: { type: "api_error", message: step.error ?? "no" } },
+      {
+        status: step.status,
+        headers: step.after === undefined ? {} : { "retry-after": String(step.after) },
+      },
+    )
+  const hangs = typeof step === "object" && "hang" in step
+  const words = typeof step === "string" ? step : hangs ? step.hang : (step.say ?? "")
+  const uses = typeof step === "object" && "use" in step ? step.use : []
+  return new Response(
+    new ReadableStream({
+      async start(into) {
+        const send = (event: { type: string } & Record<string, unknown>) =>
+          into.enqueue(
+            new TextEncoder().encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`),
+          )
+        const id = `msg_${++n}`
+        send({
+          type: "message_start",
+          message: {
+            id,
+            type: "message",
+            role: "assistant",
+            model: asked.body.model,
+            content: [],
+            usage: { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 1000 },
+          },
+        })
+        let index = 0
+        if (words !== "") {
+          send({ type: "content_block_start", index, content_block: { type: "text", text: "" } })
+          for (const word of words.split(/(?= )/)) {
+            send({ type: "content_block_delta", index, delta: { type: "text_delta", text: word } })
+            await Bun.sleep(1)
+          }
+          if (hangs) {
+            await released.promise
+            if (signal.aborted) return
+          }
+          send({ type: "content_block_stop", index })
+          index++
+        }
+        for (const [name, input] of uses) {
+          const text = JSON.stringify(input)
+          send({
+            type: "content_block_start",
+            index,
+            content_block: { type: "tool_use", id: `toolu_${++n}`, name, input: {} },
+          })
+          for (const part of [text.slice(0, 7), text.slice(7)])
+            send({
+              type: "content_block_delta",
+              index,
+              delta: { type: "input_json_delta", partial_json: part },
+            })
+          send({ type: "content_block_stop", index })
+          index++
+        }
+        send({
+          type: "message_delta",
+          delta: { stop_reason: uses.length > 0 ? "tool_use" : "end_turn" },
+          usage: { output_tokens: 50 },
+        })
+        send({ type: "message_stop" })
+        into.close()
+      },
+    }),
+    { headers: { "content-type": "text/event-stream" } },
+  )
+}
+
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  idleTimeout: 255,
+  async fetch(request) {
+    const url = new URL(request.url)
+    if (url.pathname.endsWith("/v1/messages")) {
+      const asked: ModelRequest = {
+        key: request.headers.get("x-api-key"),
+        body: (await request.json()) as ModelRequest["body"],
+        gone: false,
+      }
+      requests.push(asked)
+      request.signal.addEventListener("abort", () => void (asked.gone = true))
+      return answered(asked, stepFor(asked), request.signal)
+    }
+    if (url.pathname.startsWith("/meter/")) {
+      if (meter.down) return new Response("down", { status: 503 })
+      const body = await request.json()
+      if (url.pathname.endsWith("spent")) meter.spent.push(body as Spent)
+      else meter.asked.push(body as Asked)
+      return Response.json(url.pathname.endsWith("may") ? meter.no : null)
+    }
+    const [, host, path] = /^\/web\/([^/]+)(\/.*)$/.exec(url.pathname) ?? []
+    const page = host && pages.get(`${host}${path}`)
+    return page ? page(request) : new Response("no such page", { status: 404 })
+  },
+})
+const at = `http://127.0.0.1:${server.port}`
+
+/** What the deployment gives the Worker. */
+export const vars = {
+  OUTSIDE: at,
+  MODEL_URL: `${at}/ours`,
+  MODEL_KEY: "the-deployment's-key",
+  OWN_MODEL_URL: `${at}/own`,
+  MODELS: JSON.stringify([
+    {
+      id: "model-large",
+      context: 200_000,
+      max_tokens: 8000,
+      efforts: ["low", "high"],
+      price: { input: 10, output: 50, cache_read: 1, cache_write: 12.5 },
+    },
+    { id: "model-small", context: 200_000, max_tokens: 4000 },
+  ]),
+}
