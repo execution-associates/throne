@@ -44,23 +44,41 @@ const cpuPercent = async () => {
   return percent(last.busy - before.busy, last.total - before.total)
 }
 
-/** Linux's MemAvailable counts reclaimable cache as free, which `freemem` may not. */
-const availableMemory = async () => {
-  const meminfo = await readFile("/proc/meminfo", "utf8").catch(() => "")
-  const kb = /^MemAvailable:\s+(\d+)/m.exec(meminfo)?.[1]
-  return kb ? Number(kb) * 1024 : freemem()
+/**
+ * The machine's RAM and how much of it is available, both from one /proc/meminfo
+ * text, or neither: in a container lxcfs makes it the container's own, while
+ * `totalmem` is still the whole host's. Linux's MemAvailable counts reclaimable
+ * cache as free, which `freemem` may not.
+ */
+export const parseMeminfo = (meminfo: string) => {
+  const bytes = (field: string) => {
+    const kb = new RegExp(`^${field}:\\s+(\\d+)`, "m").exec(meminfo)?.[1]
+    return kb ? Number(kb) * 1024 : undefined
+  }
+  const total = bytes("MemTotal")
+  const available = bytes("MemAvailable")
+  return total && available !== undefined ? { total, available } : undefined
 }
 
+export const readMemory = async () =>
+  parseMeminfo(await readFile("/proc/meminfo", "utf8").catch(() => "")) ?? {
+    total: totalmem(),
+    available: freemem(),
+  }
+
+export const ramPercent = ({ total, available }: { total: number; available: number }) =>
+  percent(total - available, total)
+
 const measure = async (): Promise<HostStats> => {
-  const [cpu, free, fs] = await Promise.all([cpuPercent(), availableMemory(), statfs(homedir())])
+  const [cpu, memory, fs] = await Promise.all([cpuPercent(), readMemory(), statfs(homedir())])
   const used = fs.blocks - fs.bfree
   // As `df` counts it: the blocks kept for root are neither used nor free.
   const size = used + fs.bavail
   return {
     cpu,
-    ram: percent(totalmem() - free, totalmem()),
+    ram: ramPercent(memory),
     disk: percent(used, size),
-    total: { cores: cpus().length, ram: totalmem(), disk: size * fs.bsize },
+    total: { cores: cpus().length, ram: memory.total, disk: size * fs.bsize },
   }
 }
 
