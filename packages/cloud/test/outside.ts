@@ -9,6 +9,8 @@ export type Step =
   | { readonly status: number; readonly error?: string; readonly after?: number }
   /** Begins to answer, and no more comes until `release`. */
   | { readonly hang: string }
+  /** Has the request, and says nothing at all. */
+  | { readonly silent: true }
 
 export interface ModelRequest {
   readonly key: string | null
@@ -43,6 +45,8 @@ export const meter = {
   /** Why nothing more may be spent. */
   no: null as string | null,
   down: false,
+  /** It has the question, and never answers. */
+  hangs: false,
 }
 let released = Promise.withResolvers<void>()
 /** Lets every answer that hangs go on. */
@@ -68,7 +72,11 @@ function stepFor(asked: ModelRequest): Step {
 }
 
 let n = 0
-function answered(asked: ModelRequest, step: Step, signal: AbortSignal): Response {
+function answered(
+  asked: ModelRequest,
+  step: Exclude<Step, { silent: true }>,
+  signal: AbortSignal,
+): Response {
   if (typeof step === "object" && "status" in step)
     return Response.json(
       { type: "error", error: { type: "api_error", message: step.error ?? "no" } },
@@ -157,9 +165,12 @@ const server = Bun.serve({
       }
       requests.push(asked)
       request.signal.addEventListener("abort", () => void (asked.gone = true))
-      return answered(asked, stepFor(asked), request.signal)
+      const step = stepFor(asked)
+      if (typeof step === "object" && "silent" in step) return new Promise<Response>(() => {})
+      return answered(asked, step, request.signal)
     }
     if (url.pathname.startsWith("/meter/")) {
+      if (meter.hangs) return new Promise<Response>(() => {})
       if (meter.down) return new Response("down", { status: 503 })
       const body = await request.json()
       if (url.pathname.endsWith("spent")) meter.spent.push(body as Spent)
@@ -188,5 +199,6 @@ export const vars = {
       price: { input: 10, output: 50, cache_read: 1, cache_write: 12.5 },
     },
     { id: "model-small", context: 200_000, max_tokens: 4000 },
+    { id: "model-tiny", context: 100_000, max_tokens: 4000 },
   ]),
 }

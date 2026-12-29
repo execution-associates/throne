@@ -6,13 +6,20 @@ import { Net as Outside } from "../src/jobs/host.ts"
 export { AgentHost, Door, Guard, Host } from "../src/worker.ts"
 
 interface Env {
-  readonly DOOR: { fetch(request: Request): Promise<Response> }
+  readonly DOOR: {
+    fetch(request: Request): Promise<Response>
+    endStreams(account: string): Promise<void>
+  }
   /** Where the test itself answers, if it does (outside.ts). */
   readonly OUTSIDE?: string
 }
 export default {
-  fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
     const whose = request.headers.get("x-test-account")
+    if (whose && request.headers.has("x-test-sign-out")) {
+      await env.DOOR.endStreams(whose)
+      return new Response("out")
+    }
     // A webhook's caller is nobody the site knows. All else goes as it came, which the door refuses.
     if (!whose) return env.DOOR.fetch(new Request(hookUrl(request.url) ?? request.url, request))
     return env.DOOR.fetch(new Request(machineUrl(whose, request.url), request))

@@ -37,7 +37,12 @@ export interface JobsDeps {
   readonly machine: string
   readonly hold: (work: Promise<unknown>) => void
   /** The agents here (agents/agents.ts), as a script starts and waits for them. */
-  readonly createAgent: (asked: { prompt: string; title: string }) => Promise<{ address: string }>
+  readonly createAgent: (
+    asked: { prompt: string; title: string },
+    run: string,
+  ) => Promise<{ address: string }>
+  /** A run begins, for whoever counts what led to it. */
+  readonly began: (run: string) => Promise<void>
   readonly agentIdle: (address: string) => boolean
   /** What else of the machine's comes round: when it is next due, and doing what is. */
   readonly chores: { at(): Promise<number | null>; tick(): Promise<void> }
@@ -66,9 +71,9 @@ export class Jobs {
       root: "/jobs",
       localUrl: async () => "",
       sendToBot: nobody("bots"),
-      createAgent: async ({ repo, ...asked }) => {
+      createAgent: async ({ repo, run, ...asked }) => {
         if (repo !== "scratch") throw new Error("there are no repositories in the cloud")
-        return deps.createAgent(asked)
+        return deps.createAgent(asked, run)
       },
       agentIdle: deps.agentIdle,
       decide: nobody("decision models"),
@@ -90,7 +95,15 @@ export class Jobs {
       changed: () => this.look(),
       log: say,
     })
-    runner.control = this.flows
+    const { flows } = this
+    runner.control = {
+      start: async (run, input) => {
+        await deps.began(run)
+        return flows.start(run, input)
+      },
+      cancel: (run) => flows.cancel(run),
+      wake: (run) => flows.wake(run),
+    }
     this.clock = new JobClock(store, runner, say)
     // No file is written: an ask's change is only what a job may start on.
     this.asks = new AskEventLog(db, {

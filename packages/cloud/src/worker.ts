@@ -4,7 +4,7 @@
 // neither, and is refused.
 import { WorkerEntrypoint } from "cloudflare:workers"
 import type { Env } from "./guard.ts"
-import { hookOf, machineOf } from "./address.ts"
+import { hookOf, machineOf, machineUrl } from "./address.ts"
 import { heldSocket, stream, streamed } from "./agents/pages.ts"
 export { Guard } from "./guard.ts"
 export { AgentHost } from "./agents/host.ts"
@@ -24,6 +24,13 @@ export class Door extends WorkerEntrypoint<Env> {
     const live = streamed(request, new URL(to.url))
     if (live) return stream(live === "fleet" ? guard : undefined)
     return guard.fetch(new Request(to.url, request))
+  }
+
+  /** Ends all that the account's open pages hear, at once: for the site, as somebody signs out. */
+  async endStreams(account: string): Promise<void> {
+    // Refused where it is no account's id.
+    machineUrl(account, "https://throne.internal/")
+    await this.env.GUARDS.getByName(account).endStreams()
   }
 
   private hook(request: Request, to: { machine: string; url: string }) {

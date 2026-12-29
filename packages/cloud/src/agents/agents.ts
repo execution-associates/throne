@@ -24,6 +24,7 @@ import { gatewayContext } from "../../../server/src/gateway/http.ts"
 import { owner } from "../../../server/src/gateway/registry.ts"
 import type { Harness } from "../../../server/src/harness.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
+import type { Tool } from "../../../server/src/mcp.ts"
 import type { Mask } from "../../../server/src/mask.ts"
 import { ParkedAgents, Seen } from "../../../server/src/parked.ts"
 import { PermissionAsks } from "../../../server/src/permission-asks.ts"
@@ -37,6 +38,7 @@ import type { AgentHost } from "./host.ts"
 import { runOn } from "./sdk.ts"
 import { type AgentTool, toolsOf } from "./tools.ts"
 import { Turns } from "./turns.ts"
+import { mostDeep, speakAs, speaker } from "./who.ts"
 
 /** Of throne's actions for agents, terminals, bots and settings, those that need no machine. */
 const there = new Set(
@@ -71,15 +73,50 @@ export interface AgentsDeps {
   /** Does what may make, change or answer an ask, which a job may start on. */
   readonly asking: <A>(work: () => Promise<A>) => Promise<A>
   /** An agent that stopped working, for the jobs that start on it. */
-  readonly idle: (agent: { address: string; repo: string; title: string }) => Promise<void>
+  readonly idle: (agent: {
+    address: string
+    repo: string
+    title: string
+    /** How many agents and jobs lead to it (who.ts). */
+    depth: number
+  }) => Promise<void>
   /** Every action the machine serves, which are its agents' tools. */
   readonly actions: () => ReadonlyArray<ThroneAction>
 }
 
+/** What allows something, or says on whose key: the person does it, on throne's own page. No client, no tool. */
+const personal = new Set(
+  `answer_permission press_dialog_key answer_question answer_questions
+  set_allowed_tools set_model_key`.split(/\s+/),
+)
+const onlyThem = "Only the person allows this, on throne's own page."
+/** An ask that ran out wakes its agent: soon after soon, and it would never sleep. */
+const leastMinutes = 5
 /** The actions that this file adds. */
 const own = /_(allowed_tools|model_key)$/
 const keyName = "cloud:model-key"
 const allowedKey = "cloud_allowed_tools"
+
+/** Parts of throne's own mod: with them an agent would ask as somebody else, or in a dialog's name. */
+const notTheirs = new Set(["session", "dialog", "group", "session_url"])
+/** An ask tool as an agent has it: it asks as itself, of nothing that passes for a permission. */
+const asOwn = (tool: Tool, asking: AgentsDeps["asking"]): Tool => {
+  const { properties } = tool.inputSchema as { properties: Record<string, unknown> }
+  const own = (of: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(of).filter(([name]) => !notTheirs.has(name)))
+  return {
+    ...tool,
+    inputSchema: { ...tool.inputSchema, properties: own(properties) },
+    run: async (given) => {
+      const args = own(given)
+      if (/^\s*permission:/i.test(String(args.dedupe_key ?? "")))
+        throw new Error("a dedupe_key that begins with permission: is throne's own")
+      if (typeof args.expires_in_minutes === "number")
+        args.expires_in_minutes = Math.max(leastMinutes, args.expires_in_minutes)
+      return asking(() => tool.run(args))
+    },
+  }
+}
 
 export class Agents {
   readonly asks: AgentAskDeps & { readonly asks: AgentAsks }
@@ -96,7 +133,12 @@ export class Agents {
       db: deps.db,
       model: models[0]?.id ?? "",
       changed: () => agents.moved(),
-      idle: ({ address, title }) => deps.hold(deps.idle({ address, repo: "scratch", title })),
+      idle: ({ address, title }, session) =>
+        deps.hold(
+          agents
+            .depthOf(session)
+            .then((depth) => deps.idle({ address, repo: "scratch", title, depth })),
+        ),
     })
     await core.load()
     const agents: Agents = new Agents(deps, core, here)
@@ -128,6 +170,8 @@ export class Agents {
     const terminals = () => core.fleet().terminals
     const asks = new AgentAsks(db, {
       terminals,
+      // Every answer is the person's own, and one to a permission's question allows something.
+      refused: async () => (speaker().by === "person" ? undefined : onlyThem),
       changed: (ask) => {
         deps.hold(this.prompts.settled(ask).catch(() => undefined))
         this.delivery.kick()
@@ -148,7 +192,11 @@ export class Agents {
         const id = core.sessionAt(address)
         return id === undefined ? undefined : { id }
       },
-      send: (terminal, text) => core.call("terminal.send", { terminal, text }),
+      // What it says of an answer is the person's doing; of one that ran out it is nobody's.
+      send: (terminal, text) =>
+        speakAs({ by: /^\[throne inbox\] \S+ answered\b/.test(text) ? "answer" : "other" }, () =>
+          core.call("terminal.send", { terminal, text }),
+        ),
     })
     this.prompts = new PermissionAsks({ asks, terminals, call: core.call })
     this.parked = new ParkedAgents(db)
@@ -214,7 +262,17 @@ export class Agents {
     return [
       ...all.map((one) => (there.has(one.name) ? this.served(one) : { ...one, run: absent })),
       ...this.own(),
-    ]
+    ].map((one) =>
+      personal.has(one.name)
+        ? {
+            ...one,
+            run: async (args: never) => {
+              if (speaker().by !== "person") throw new ActionError(onlyThem, 403)
+              return one.run(args)
+            },
+          }
+        : one,
+    )
   }
 
   private served(one: ThroneAction): ThroneAction {
@@ -265,7 +323,7 @@ export class Agents {
       action({
         name: "set_allowed_tools",
         description:
-          "Set which tools every agent here uses without asking the person first, by name; the list replaces the last one, and [] has them asked about everything again. Only on the person's own word: what an agent reads can then have it use them.",
+          "Set which tools every agent here uses without asking the person first, by name; the list replaces the last one, and [] has them asked about everything again. For throne's own page alone: what an agent reads can then have it use them.",
         method: "PUT",
         path: "agents/allowed-tools",
         input: Schema.Struct({ tools: Schema.Array(Schema.String) }),
@@ -323,10 +381,68 @@ export class Agents {
 
   // ---- an agent's tools -----------------------------------------------------------------------
 
-  /** Starts one for a job. */
-  async start({ prompt, title }: { prompt: string; title: string }): Promise<{ address: string }> {
+  /**
+   * Runs what a request asks for, as whoever it is of (who.ts). `person`: it is theirs, from
+   * throne's own page. Whoever serves the machine has to know that; where it can tell a token's
+   * request from a page's, it says so here, and everything that is only theirs follows from it.
+   */
+  said<A>(person: boolean, work: () => A): A {
+    return speakAs({ by: person ? "person" : "other" }, work)
+  }
+
+  /** Starts one for a job's run. */
+  async start(
+    { prompt, title }: { prompt: string; title: string },
+    run: string,
+  ): Promise<{ address: string }> {
     const create = this.actions.find((one) => one.name === "create_agent")!
-    return (await runAction(create, { prompt, title })) as { address: string }
+    const depth = (await this.runDepth(run)) + 1
+    return speakAs({ depth }, () => runAction(create, { prompt, title })) as Promise<{
+      address: string
+    }>
+  }
+  /** A run begins: what an agent started is one deeper than it. */
+  async began(run: string): Promise<void> {
+    const { depth } = speaker()
+    if (depth > 0)
+      await this.deps.db.run(
+        "INSERT INTO cloud_runs(run,depth) VALUES(?,?) ON CONFLICT(run) DO NOTHING",
+        run,
+        depth,
+      )
+  }
+  /** How many agents and jobs lead to a run: by who started it, and by what it was started on. */
+  private async runDepth(run: string, seen = 0): Promise<number> {
+    const { db } = this.deps
+    const row = await db.get<{
+      depth: number | null
+      input: unknown
+      parent_id: string | null
+      forked_from: string | null
+    }>(
+      "SELECT cloud_runs.depth AS depth, input, parent_id, forked_from FROM job_runs LEFT JOIN cloud_runs ON cloud_runs.run=job_runs.id WHERE job_runs.id=?",
+      run,
+    )
+    if (!row || seen > mostDeep) return seen
+    const input = (typeof row.input === "object" ? row.input : null) as Record<
+      string,
+      unknown
+    > | null
+    const asked =
+      typeof input?.ask_id === "string"
+        ? await db.get<{ depth: number }>(
+            "SELECT cloud_sessions.depth AS depth FROM agent_asks JOIN cloud_sessions ON cloud_sessions.id=agent_asks.session WHERE agent_asks.id=?",
+            input.ask_id,
+          )
+        : undefined
+    const from = [input?.run, row.parent_id, row.forked_from].filter(
+      (one): one is string => typeof one === "string",
+    )
+    const before = await Promise.all(from.map((one) => this.runDepth(one, seen + 1)))
+    return Math.max(row.depth ?? 0, Number(input?.depth) || 0, asked?.depth ?? 0, ...before, 0)
+  }
+  async depthOf(session: string): Promise<number> {
+    return (await this.turns.session(session))?.depth ?? 0
   }
   idle(address: string): boolean {
     const found = this.core.fleet().terminals.find((one) => one.address === address)
@@ -350,10 +466,9 @@ export class Agents {
         {
           ...this.throne,
           asks: (at) =>
-            agentAskTools(this.asks, () => this.asker(at)).map((tool) => ({
-              ...tool,
-              run: (args) => this.deps.asking(() => tool.run(args)),
-            })),
+            agentAskTools(this.asks, () => this.asker(at)).map((tool) =>
+              asOwn(tool, this.deps.asking),
+            ),
           net: this.deps.net,
         },
         address,
@@ -363,7 +478,14 @@ export class Agents {
       found = new Map(
         [...tools].map(([name, one]) => [
           name,
-          { ...one, run: (input) => gatewayContext.run(caller, () => one.run(input)) },
+          {
+            ...one,
+            run: async (input) => {
+              const session = this.core.sessionAt(address)
+              const depth = (session ? await this.depthOf(session) : 0) + 1
+              return speakAs({ depth }, () => gatewayContext.run(caller, () => one.run(input)))
+            },
+          },
         ]),
       )
       this.tools.set(address, found)
@@ -375,8 +497,7 @@ export class Agents {
     const refused = new Set(
       this.actions.map((one) => one.name).filter((name) => !there.has(name) && !own.test(name)),
     )
-    // A key is typed into throne's own page, never said to a model.
-    return actions.filter(({ name }) => !refused.has(name) && name !== "set_model_key")
+    return actions.filter(({ name }) => !refused.has(name) && !personal.has(name))
   }
 
   private asker(address: string) {

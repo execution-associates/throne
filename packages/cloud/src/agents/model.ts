@@ -6,6 +6,7 @@
 // The wire is Anthropic's Messages API, streamed: what a transcript keeps and the page's live stream
 // carry are its own blocks and events, so nothing is translated.
 import type { Ledger } from "./ledger.ts"
+import { inTime, Late } from "./time.ts"
 import { SseReader } from "./sse.ts"
 
 export interface ModelEnv {
@@ -50,6 +51,10 @@ export interface Asked {
   readonly own: boolean
   /** About how many tokens it sends. */
   readonly about: number
+  /** How many it may write in answer. */
+  readonly max_tokens: number
+  /** The most it can cost in dollars, to put aside before it is made; null where it has no price. */
+  readonly most: number | null
 }
 export interface Spent extends Asked {
   readonly tokens: Tokens
@@ -102,18 +107,40 @@ export const priceOf = (env: ModelEnv, model: string) =>
 const refusal = (error: string, status: number, after?: string | null) =>
   Response.json({ error }, { status, headers: after ? { "retry-after": after } : {} })
 
+/** How long a provider may take to begin its answer, and to say nothing in the middle of one. */
+export const waits = { first: 60_000, silent: 90_000 }
+/** How often what an answer has used is put down as it comes. */
+const seenMs = 5000
+
+/** What a machine's guard has for a call: its books, the network, and what ends the call. */
+export interface Calling {
+  readonly machine: string
+  readonly ledger: Pick<Ledger, "may" | "spent" | "seen">
+  readonly net: { fetch(request: Request): Promise<Response> }
+  /** Ends it, whether or not it has begun to answer. */
+  readonly stop: AbortController
+  /** It is over, and what it used is on the books. */
+  readonly over: () => void
+  readonly waits?: typeof waits
+}
+
 /** Asks a model, and answers its events as they come, or `{error}` with why there are none. */
 export async function askModel(
   env: ModelEnv,
-  machine: string,
-  ledger: Pick<Ledger, "may" | "spent">,
-  net: { fetch(request: Request): Promise<Response> },
   call: ModelCall,
+  calling: Calling,
 ): Promise<Response> {
+  const { machine, ledger, net, stop, waits: wait = waits } = calling
   const spec = specs(env).find((one) => one.id === call.model)
   const own = call.key !== undefined
   const base = own ? env.OWN_MODEL_URL : env.MODEL_URL
-  if (!spec || !base) return refusal(`there is no model ${call.model} here`, 404)
+  if (!spec || !base) {
+    calling.over()
+    return refusal(`there is no model ${call.model} here`, 404)
+  }
+  const { price } = spec
+  // No text is more tokens than it has bytes, and none costs more than one written to the cache.
+  const bytes = new TextEncoder().encode(call.body).byteLength
   const asked: Asked = {
     id: call.id,
     machine,
@@ -121,44 +148,71 @@ export async function askModel(
     model: call.model,
     own,
     about: Math.ceil(call.body.length / 4),
+    max_tokens: spec.max_tokens,
+    most: price
+      ? (bytes * Math.max(price.input, price.cache_write) + spec.max_tokens * price.output) / 1e6
+      : null,
   }
-  const no = await ledger.may(asked)
-  if (no !== null) return refusal(no, 402)
-
   const count = new Count()
+  let ended: Promise<void> | undefined
+  const end = (tokens: () => Tokens, cut: boolean) =>
+    (ended ??= ledger.spent(call.id, tokens(), cut).finally(calling.over))
+  const nothing = () => new Count().tokens()
+
+  const no = await ledger.may(asked)
+  if (no !== null) {
+    calling.over()
+    return refusal(no, 402)
+  }
+  if (stop.signal.aborted) {
+    await end(nothing, false)
+    return refusal("it was stopped", 499)
+  }
   let answer: Response
   try {
-    answer = await net.fetch(
-      new Request(`${base.replace(/\/$/, "")}/v1/messages`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "anthropic-version": "2023-06-01",
-          "x-api-key": call.key ?? env.MODEL_KEY ?? "",
-        },
-        body: JSON.stringify({
-          ...(JSON.parse(call.body) as object),
-          ...spec.request,
-          ...(call.effort && spec.efforts?.includes(call.effort)
-            ? { output_config: { effort: call.effort } }
-            : {}),
-          model: spec.id,
-          max_tokens: spec.max_tokens,
-          stream: true,
+    // Beside what the machine sent, so that all of it is not taken apart and put together again.
+    const beside = JSON.stringify({
+      ...spec.request,
+      ...(call.effort && spec.efforts?.includes(call.effort)
+        ? { output_config: { effort: call.effort } }
+        : {}),
+      model: spec.id,
+      max_tokens: spec.max_tokens,
+      stream: true,
+    })
+    answer = await inTime(
+      net.fetch(
+        new Request(`${base.replace(/\/$/, "")}/v1/messages`, {
+          method: "POST",
+          signal: stop.signal,
+          headers: {
+            "content-type": "application/json",
+            "anthropic-version": "2023-06-01",
+            "x-api-key": call.key ?? env.MODEL_KEY ?? "",
+          },
+          body: `${beside.slice(0, -1)},${call.body.slice(1)}`,
         }),
-      }),
+      ),
+      wait.first,
+      stop.signal,
     )
-  } catch {
-    await ledger.spent(call.id, count.tokens(), false)
-    return refusal("the model could not be reached", 502)
+  } catch (error) {
+    // It has it, and may have worked on it: what was sent is counted.
+    const late = error instanceof Late || stop.signal.aborted
+    stop.abort()
+    await end(late ? () => count.tokens(asked.about) : nothing, late)
+    return refusal(
+      late ? "the model did not answer in time" : "the model could not be reached",
+      502,
+    )
   }
   if (!answer.ok || !answer.body) {
-    // A call that a provider refuses costs nothing.
-    await ledger.spent(call.id, count.tokens(), false)
-    const said = (await answer.json().catch(() => undefined)) as
+    const said = (await inTime(answer.json(), 10_000).catch(() => undefined)) as
       | { error?: { message?: unknown } }
       | undefined
-    const words = typeof said?.error?.message === "string" ? said.error.message.slice(0, 500) : ""
+    // A call that a provider refuses costs nothing.
+    await end(nothing, false)
+    const words = typeof said?.error?.message === "string" ? said.error.message.slice(0, 5000) : ""
     // The key is the deployment's to put right, not the person's: they are told no more.
     if (!own && (answer.status === 401 || answer.status === 403))
       return refusal("the model provider did not let Throne in", 502)
@@ -169,33 +223,38 @@ export async function askModel(
     )
   }
   const from = answer.body.getReader()
-  let over = false
-  const end = async (cut: boolean) => {
-    if (over) return
-    over = true
-    await ledger.spent(call.id, count.tokens(cut ? asked.about : 0), cut)
-  }
+  const cut = () => end(() => count.tokens(asked.about), true)
+  const quit = () => void Promise.all([cut(), from.cancel().catch(() => undefined)])
+  stop.signal.addEventListener("abort", quit)
+  if (stop.signal.aborted) quit()
+  let put = 0
   return new Response(
     new ReadableStream<Uint8Array>({
       async pull(into) {
         try {
-          const { done, value } = await from.read()
+          const { done, value } = await inTime(from.read(), wait.silent, stop.signal)
           if (done) {
-            await end(!count.whole)
+            await (count.whole ? end(() => count.tokens(), false) : cut())
             into.close()
             return
           }
           count.feed(value)
           into.enqueue(value)
           // Whoever reads may stop at the last event, and never ask for the end.
-          if (count.whole) await end(false)
+          if (count.whole) await end(() => count.tokens(), false)
+          else if (count.begun && Date.now() - put > seenMs) {
+            put = Date.now()
+            ledger.seen(call.id, count.tokens())
+          }
         } catch (error) {
-          await end(true)
+          quit()
+          await ended
           throw error
         }
       },
       async cancel() {
-        await Promise.all([end(true), from.cancel().catch(() => undefined)])
+        quit()
+        await ended
       },
     }),
     { headers: { "content-type": "text/event-stream" } },
@@ -208,6 +267,10 @@ class Count {
   private said: Partial<Record<string, number>> | undefined
   private written = 0
   whole = false
+  /** The provider has said what it was sent. */
+  get begun(): boolean {
+    return this.said !== undefined
+  }
 
   feed(bytes: Uint8Array): void {
     for (const event of this.events.feed(bytes)) {
