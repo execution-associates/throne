@@ -516,7 +516,80 @@ const slipTarget = (model: AppModel, slip: NeedsMe["slipping"][number]) => {
   return { href: href(milestone ? projectRoute(milestone.projectId) : planRoute()) }
 }
 
-/** Below the asks: what is the person's own, and what the bots carry that is slipping. */
+/** Above the asks: what the bots carry that is off its date, so it is seen before the cards. */
+const Slipping = (h: Html.H<AppMessage>, model: AppModel) => {
+  const needs = model.needsMe
+  if (needs === null || model.planState === "absent") return null
+  return h.section
+    .key("slipping")
+    .class("list list-panel now-slipping clip-rows", panelClass)
+    .attr("aria-label", "Slipping")
+    .children(
+      h.div
+        .class(
+          "list-head flex items-center gap-3 px-page py-2",
+          needs.slipping.length > 0 && "border-b border-line",
+        )
+        .children(
+          h.h2
+            .class("flex min-h-control min-w-0 flex-1 items-center")
+            .children(Kicker(h, "Slipping", needs.slipping.length || undefined)),
+          h.span
+            .class("truncate-1 text-12 text-muted max-md:hidden")
+            .children(
+              needs.slipping.length === 0
+                ? "nothing is slipping"
+                : "what your bots carry that is off its date",
+            ),
+          h.a
+            .class("now-plan-link", buttonClass("quiet"), "no-underline")
+            .attr("href", href(planRoute()))
+            .children("Plan", Icon(h, "onward", { small: true })),
+        ),
+      needs.slipping.length > 0 &&
+        h.ul.class("flex flex-col py-1").children(
+          ...needs.slipping.slice(0, 5).map((slip) => {
+            const target = slipTarget(model, slip)
+            const body = [
+              HealthMarkOf(h, slip.mark),
+              h.span.class("truncate-1 text-13 text-strong").children(slip.title),
+              h.span.class("plan-slip-why truncate-1 text-12 text-muted").children(slip.reason),
+              h.span
+                .class("truncate-1 text-right text-12 text-muted")
+                .children(slip.bot ?? "to route"),
+            ]
+            return h.li.key(`${slip.kind}:${slip.id}`).children(
+              "href" in target
+                ? h.a
+                    .class("plan-slip-row min-h-row px-page text-ink no-underline hover:bg-hover")
+                    .attr("href", target.href)
+                    .children(...body)
+                : h.button
+                    .class(
+                      "plan-slip-row min-h-row w-full cursor-pointer px-page text-left hover:bg-hover",
+                    )
+                    .attr("type", "button")
+                    .on("click", target.open)
+                    .children(...body),
+            )
+          }),
+        ),
+      h.p
+        .class(
+          "now-rest px-page pb-2 text-12 text-muted",
+          needs.slipping.length > 0 ? "pt-1" : "pt-0",
+        )
+        .children(
+          needs.slipping.length > 0 ? "the rest is in hand: " : "in hand: ",
+          h.a
+            .class("text-muted hover:text-strong")
+            .attr("href", href(planRoute()))
+            .children(countsLine(needs.rest, model.plan ? noAreaOf(model.plan).length : 0)),
+        ),
+    )
+}
+
+/** Below the asks: what is the person's own. */
 const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
   const needs = model.needsMe
   if (needs === null || model.planState === "absent") return []
@@ -558,82 +631,16 @@ const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
             .children(...onlyYou.map((task) => MeLine(h, model, task))),
         ),
     rhythmsToday.length > 0 && RhythmsToday(h, rhythmsToday),
-    h.section
-      .key("slipping")
-      .class("list list-panel now-slipping clip-rows", panelClass)
-      .attr("aria-label", "Slipping")
-      .children(
-        h.div
-          .class(
-            "list-head flex items-center gap-3 px-page py-2",
-            needs.slipping.length > 0 && "border-b border-line",
-          )
-          .children(
-            h.h2
-              .class("flex min-h-control min-w-0 flex-1 items-center")
-              .children(Kicker(h, "Slipping", needs.slipping.length || undefined)),
-            h.span
-              .class("truncate-1 text-12 text-muted max-md:hidden")
-              .children(
-                needs.slipping.length === 0
-                  ? "nothing is slipping"
-                  : "what your bots carry that is off its date",
-              ),
-            h.a
-              .class("now-plan-link", buttonClass("quiet"), "no-underline")
-              .attr("href", href(planRoute()))
-              .children("Plan", Icon(h, "onward", { small: true })),
-          ),
-        needs.slipping.length > 0 &&
-          h.ul.class("flex flex-col py-1").children(
-            ...needs.slipping.slice(0, 5).map((slip) => {
-              const target = slipTarget(model, slip)
-              const body = [
-                HealthMarkOf(h, slip.mark),
-                h.span.class("truncate-1 text-13 text-strong").children(slip.title),
-                h.span.class("plan-slip-why truncate-1 text-12 text-muted").children(slip.reason),
-                h.span
-                  .class("truncate-1 text-right text-12 text-muted")
-                  .children(slip.bot ?? "to route"),
-              ]
-              return h.li.key(`${slip.kind}:${slip.id}`).children(
-                "href" in target
-                  ? h.a
-                      .class("plan-slip-row min-h-row px-page text-ink no-underline hover:bg-hover")
-                      .attr("href", target.href)
-                      .children(...body)
-                  : h.button
-                      .class(
-                        "plan-slip-row min-h-row w-full cursor-pointer px-page text-left hover:bg-hover",
-                      )
-                      .attr("type", "button")
-                      .on("click", target.open)
-                      .children(...body),
-              )
-            }),
-          ),
-        h.p
-          .class(
-            "now-rest px-page pb-2 text-12 text-muted",
-            needs.slipping.length > 0 ? "pt-1" : "pt-0",
-          )
-          .children(
-            needs.slipping.length > 0 ? "the rest is in hand: " : "in hand: ",
-            h.a
-              .class("text-muted hover:text-strong")
-              .attr("href", href(planRoute()))
-              .children(countsLine(needs.rest, model.plan ? noAreaOf(model.plan).length : 0)),
-          ),
-      ),
   ]
 }
 
 /**
  * Home: a row with the next meeting (with a calendar set up; else a sentence
- * counting what needs the person), the cards that need the person (newest
- * first), then what is working, what finished a turn since they looked, what is quiet, and what is done: agents marked done
- * and asks settled lately, each with the way to bring it back. j/k move between cards, the digits and y/n
- * answer the focused one.
+ * counting what needs the person), what is slipping, the cards that need the
+ * person (newest first), what is theirs alone, then what is working, what
+ * finished a turn since they looked, what is quiet, and what is done: agents
+ * marked done and asks settled lately, each with the way to bring it back. j/k
+ * move between cards, the digits and y/n answer the focused one.
  */
 export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const world = model.world
@@ -713,6 +720,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
       ? nowBody.onMount(SwipeAway().pipe(Mount.map((id) => AppMessage.ClickedPark({ id }))))
       : nowBody
     ).children(
+      Slipping(h, model),
       loading &&
         Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),
       count > 0 && Cards(h, model, blocked, focus),

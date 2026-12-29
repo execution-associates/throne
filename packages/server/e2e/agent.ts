@@ -422,6 +422,15 @@ export async function run(s: System) {
       (el) => el.getBoundingClientRect().height <= innerHeight * 0.6,
     ),
   )
+  // What is slipping stands above what needs the person.
+  await now.waitForSelector(".now-slipping")
+  assert.ok(
+    await now.evaluate(() => {
+      const top = (selector: string) =>
+        document.querySelector(selector)!.getBoundingClientRect().top
+      return top(".now-slipping") < top(".cards")
+    }),
+  )
   await now.close()
   // The Inbox takes the focus a frame after it opens. With frames held back, as
   // on a loaded machine, a field focused before that frame keeps it: what is
