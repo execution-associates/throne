@@ -99,7 +99,27 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     bots: () => bots,
     decide: (state, questions) => agents.judge(state, questions),
     badDecision: (decision) => agents.badDecision(decision),
+    unjudged: ({ id, name }, why) =>
+      hold(
+        (async () => {
+          // Said once a day of each: a stranger may send any number.
+          const { changes } = await db.run(
+            "INSERT INTO about(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value WHERE about.value<>excluded.value",
+            `unjudged:${id}`,
+            new Date().toISOString().slice(0, 10),
+          )
+          if (changes === 0) return
+          const { ask, created } = await agents.asks.asks.create(throneItself, {
+            question: `What came in by ${JSON.stringify(name)} could not be judged, and is held`,
+            why: `${why}. Its rule keeps some of what comes from going on, so nothing goes on unjudged. It is asked about again; what is not judged in the end is with that webhook's deliveries as failed, where you can send it on.`,
+            alert: true,
+            dedupe_key: `unjudged:${id}`,
+          })
+          if (created) agents.asks.filed?.(ask.id)
+        })().catch((error: unknown) => console.log(`pushes: not told: ${String(error)}`)),
+      ),
     came,
+    hold,
   })
   const apps = cloudApps({
     db,
@@ -124,6 +144,20 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     changing: (work) => jobs().changing(work),
     hold,
     asked: () => hold(notices.sweep()),
+    unplug: async (owner) => {
+      for (const one of await pushes.store.sources())
+        if (one.owner === owner) {
+          await db.run("DELETE FROM mcp_event_subscriptions WHERE id=?", `push_${one.id}`)
+          await pushes.store.removeSource(one.id)
+        }
+      // What it took of other servers' events, and which apps it was given.
+      await db.run(
+        "DELETE FROM mcp_event_subscriptions WHERE target->>'kind'='bot' AND 'bot:' || (target->>'name')=?",
+        owner,
+      )
+      await db.run("DELETE FROM gateway_grants WHERE principal=?", owner)
+      await db.run("DELETE FROM gateway_custom WHERE principal=?", owner)
+    },
     site,
     sealer,
     accepts: (device, payload) => notices.accepts(device, payload),
@@ -231,7 +265,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
         { name: "heard", next: () => heard.next(), tick: () => heard.pass() },
         { name: "notices", next: notices.next, tick: notices.tick },
       ],
-      [pushes.prune, () => pruneNative(db), apps.prune],
+      [pushes.prune, () => pruneNative(db), apps.prune, bots.tidy],
     ),
     answering,
     begin: async () => {

@@ -318,7 +318,7 @@ export class Limits {
       return this.refused({
         limit: "decisions",
         most: most.decisions,
-        why: `Rules have asked a model ${some(most.decisions, "time")} here today, which is as many as they may. Until 00:00 UTC what they would ask about is delivered without being judged.`,
+        why: `Rules have asked a model ${some(most.decisions, "time")} here today, which is as many as they may. What they would ask about waits until 00:00 UTC, unless the rule says otherwise.`,
         until: (day + 1) * dayMs,
       })
     sql.exec("UPDATE limits_days SET decisions=decisions+1 WHERE day=?", day)

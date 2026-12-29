@@ -17,7 +17,7 @@ import type { Session } from "../../../server/src/transcript.ts"
 import { Transcripts } from "../../../server/src/transcript.ts"
 import { home } from "../files/store.ts"
 import type { SdkAgents } from "./sdk.ts"
-import { mostDeep, speaker } from "./who.ts"
+import { mostDeep, speaker, type Voice } from "./who.ts"
 import type { Dialog, Status, Turns } from "./turns.ts"
 
 export const refuses =
@@ -481,11 +481,11 @@ export class Core implements SdkAgents {
       pid: 0,
     }
   }
-  async say(id: string, text: string, persons = false): Promise<void> {
+  async say(id: string, text: string, voice?: Voice): Promise<void> {
     const agent = this.bySdk(id)
     // Said while it asks something: it reads it once that is answered.
     if (!agent.status.dialog) await this.status(agent.session, { state: "working", msg: "" })
-    await this.turns.say(agent.session, text, persons)
+    await this.turns.say(agent.session, text, voice)
   }
   interrupt(id: string): Promise<void> {
     return this.turns.interrupt(this.bySdk(id).session)

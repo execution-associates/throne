@@ -668,6 +668,19 @@ export class PushStore {
   }
 
   /** What a decision came to: the delivery goes on by it, or ends there. */
+  /** It could not be judged, and waits to be asked about `again`; null: it is put aside, for retry to send on. */
+  async undecided(id: number, why: string, attempts: number, again: number | null): Promise<void> {
+    await this.db.run(
+      "UPDATE push_deliveries SET state=?,error=?,attempts=?,lease_until=?,settled=? WHERE id=? AND state='deciding'",
+      again === null ? "failed" : "deciding",
+      `it could not be judged: ${why}`.slice(0, 500),
+      attempts,
+      again ?? 0,
+      again === null ? this.now() : null,
+      id,
+    )
+  }
+
   async decided(id: number, verdict: Verdict): Promise<void> {
     await this.db.tx(async () => {
       const row = await this.db.get<{ route: string; payload: Payload }>(

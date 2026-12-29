@@ -134,6 +134,10 @@ interface AskRow {
   updated_at: string
   closed_at: string | null
 }
+/** Whether an event `e` is the owner's own word from one device, or throne's about an ask. Takes that device. */
+export const comesFirst =
+  "(e.kind NOT IN ('message', 'job', 'external') OR COALESCE(e.device_id, '') = CAST(? AS TEXT))"
+
 export interface BotEventRow {
   id: number
   bot_id: string
@@ -1316,6 +1320,8 @@ export class Store {
     botId: string,
     session: string,
     skip: readonly number[] = [],
+    /** `first`: the device whose messages go before the rest. `only`: nothing but them. */
+    { first, only = false }: { readonly first?: string | undefined; readonly only?: boolean } = {},
   ): Promise<BotEvent | null> {
     const dropped: string[] = []
     const event = await this.tx(async () => {
@@ -1331,11 +1337,15 @@ export class Store {
       )
       for (;;) {
         const e = await this.db.get<BotEventRow>(
-          `SELECT * FROM chat_bot_events WHERE bot_id = ? AND state = 'queued'
-             ${skip.length > 0 ? `AND id NOT IN (${skip.map(() => "?").join(", ")})` : ""}
-             ORDER BY (kind = 'permission') DESC, id LIMIT 1`,
+          // One text however many are passed over: a statement takes only so many values.
+          `SELECT e.* FROM chat_bot_events e WHERE e.bot_id = ? AND e.state = 'queued'
+             ${skip.length > 0 ? "AND CAST(? AS TEXT) NOT LIKE '%,' || e.id || ',%'" : ""}
+             ${only ? `AND ${comesFirst}` : ""}
+             ORDER BY (e.kind = 'permission') DESC, ${first === undefined ? "" : `${comesFirst} DESC,`} e.id LIMIT 1`,
           botId,
-          ...skip,
+          ...(skip.length > 0 ? [`,${skip.join(",")},`] : []),
+          ...(only ? [first ?? ""] : []),
+          ...(first === undefined ? [] : [first]),
         )
         if (!e) return null
         let built: BotEvent | null

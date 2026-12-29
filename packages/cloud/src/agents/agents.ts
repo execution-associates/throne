@@ -20,9 +20,10 @@ import {
   DecisionError,
   type Questions,
 } from "../../../server/src/decisions/model.ts"
-import { asksModel, type Decision } from "../../../server/src/decisions/rules.ts"
+import { asksModel, type Decision, NotNow } from "../../../server/src/decisions/rules.ts"
 import { judge } from "./decisions.ts"
-import { askOnce } from "./once.ts"
+import { isBusy } from "./line.ts"
+import { askOnce, NoAnswer } from "./once.ts"
 import { AgentAsks } from "../../../server/src/agent-asks.ts"
 import type { Seal } from "../../../server/src/agent-secrets.ts"
 import { toolsFor } from "../../../server/src/api-server-settings.ts"
@@ -52,7 +53,7 @@ import type { AgentHost } from "./host.ts"
 import { runOn } from "./sdk.ts"
 import { everyTime, type AgentTool, free, toolsOf } from "./tools.ts"
 import { Turns } from "./turns.ts"
-import { mostDeep, speakAs, speaker } from "./who.ts"
+import { mostDeep, speakAs, speaker, type Voice } from "./who.ts"
 
 /** Of throne's actions for agents, terminals, bots and settings, those that need no machine. */
 const there = new Set(
@@ -181,6 +182,10 @@ const asOwn = (tool: Tool, asking: AgentsDeps["asking"]): Tool => {
     },
   }
 }
+
+/** How long one judgement may take, and when a busy model is asked again. */
+const judgingMs = 45_000
+const busyAgainMs = 120_000
 
 export class Agents {
   readonly asks: AgentAskDeps & { readonly asks: AgentAsks }
@@ -547,7 +552,7 @@ export class Agents {
       )
   }
   /** How many agents and jobs lead to a run: by who started it, who made its job, and what it was started on. */
-  private async runDepth(run: string, seen = 0): Promise<number> {
+  async runDepth(run: string, seen = 0): Promise<number> {
     const { db } = this.deps
     const row = await db.get<{
       depth: number | null
@@ -702,11 +707,11 @@ export class Agents {
   terminals() {
     return this.core.fleet().terminals
   }
-  /** A line of throne's to a bot. `persons`: what it brings is the person's own word. */
-  async say(address: string, line: string, persons: boolean): Promise<void> {
+  /** A line of throne's to a bot, and whose word it brings. */
+  async say(address: string, line: string, voice: Voice): Promise<void> {
     const sdk = this.terminals().find((one) => one.address === address)?.labels["throne.sdk"]
     if (!sdk) throw new Error("the bot is not there")
-    await this.core.say(sdk, line, persons)
+    await this.core.say(sdk, line, voice)
   }
   /** All that a deleted bot said, and was told. */
   async forgetBot(bot: string): Promise<void> {
@@ -743,6 +748,12 @@ export class Agents {
     return this.able(actions).filter(({ name }) => !personal.has(name))
   }
 
+  /** What an agent or a bot is called to others. */
+  called(address: string): string {
+    const one = this.terminals().find((at) => at.address === address)
+    const bot = one?.labels["throne.bot"]
+    return bot === undefined ? (one ? `${titleOf(one)} (${address})` : address) : `the bot ${bot}`
+  }
   private asker(address: string) {
     const terminal = this.core.fleet().terminals.find((one) => one.address === address)
     const session = this.core.sessionAt(address)
@@ -768,7 +779,9 @@ export class Agents {
     const { decides } = this.here
     if (decides.length === 0) throw new DecisionError("questions in words are not answered here")
     const no = await this.deps.mayDecide()
-    if (no) throw new DecisionError(no.why)
+    if (no) throw new NotNow(no.why, no.until ?? Date.now() + 3_600_000)
+    // Less than an item is held for one question (push/deliver.ts): then it is asked about again.
+    const stop = AbortSignal.timeout(judgingMs)
     const [masks, key] = await Promise.all([this.masks(), this.key()])
     return judge(
       (body) =>
@@ -783,10 +796,15 @@ export class Agents {
             ...(key === undefined ? {} : { key }),
           },
           maskText(JSON.stringify(body), masks),
+          stop,
         ),
       state,
       questions,
-    )
+    ).catch((error: unknown) => {
+      if (stop.aborted || (error instanceof NoAnswer && isBusy(error.status)))
+        throw new NotNow("the models are busy", Date.now() + busyAgainMs)
+      throw error
+    })
   }
 
   /** Every value that no model may see. It throws when one can't be read. */

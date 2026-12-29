@@ -267,6 +267,8 @@ export interface Rules {
     readonly outcome: Outcome
   }>
   readonly otherwise: Outcome
+  /** What becomes of an item that the model could not judge; `hold`: it waits, and is asked about again. */
+  readonly unjudged?: Outcome | "hold"
   readonly questions?: Readonly<Record<string, Question>>
   /** A decision model by name; the default one otherwise. */
   readonly model?: string

@@ -137,7 +137,13 @@ export class Jobs {
       secrets: deps.secrets,
       root: "/jobs",
       localUrl: async () => "",
-      sendToBot: (bot, text, clientId) => deps.bots().send(bot, text, clientId),
+      sendToBot: async (bot, text, sentAs) => {
+        // The runner names what it sends by the run it is of (runner.ts).
+        const id = /^job-(run_[0-9a-z]+)-/.exec(sentAs)?.[1] ?? ""
+        const run = await store.run(id)
+        if (!run) throw new Error("no run says it")
+        return deps.bots().tell(bot, text, sentAs, { run: id, job: run.job })
+      },
       botJobs: {
         fire: (run, due) => deps.bots().jobs().fire(run, due),
         state: (run) => deps.bots().jobs().state(run),

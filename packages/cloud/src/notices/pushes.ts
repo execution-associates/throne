@@ -20,7 +20,7 @@ import { jobHooks } from "../../../server/src/push/jobs.ts"
 import { PushError, PushStore } from "../../../server/src/push/store.ts"
 import { mayTake, resume, unwatch, watch, watching } from "../../../server/src/push/watch.ts"
 import { type Here, openPath } from "../address.ts"
-import type { CloudBots } from "../bots/bots.ts"
+import { type CloudBots, Crowded } from "../bots/bots.ts"
 import type { Jobs } from "../jobs/jobs.ts"
 
 /** How often an event whose subscription ended is asked for again: its server may have been signed in to since. */
@@ -44,8 +44,11 @@ export interface PushesDeps {
   /** Asks a model what a rule asks in words (agents/decisions.ts), and why it can't be. */
   readonly decide: (state: unknown, questions: Questions) => Promise<Decided>
   readonly badDecision: (decision: Decision) => string | undefined
+  /** What came by a route is held, as it could not be judged. */
+  readonly unjudged: (route: { id: string; name: string }, why: string) => void
   /** What may be an agent's to hear came. */
   readonly came: () => void
+  readonly hold: (work: Promise<unknown>) => void
 }
 
 export function cloudPushes(deps: PushesDeps) {
@@ -68,7 +71,13 @@ export function cloudPushes(deps: PushesDeps) {
   const delivery = new PushDelivery(
     store,
     {
-      bot: (id, event) => deps.bots().push(id, event),
+      bot: (id, event) =>
+        deps
+          .bots()
+          .push(id, event)
+          .catch((error: unknown) => {
+            throw error instanceof Crowded ? new Away(error.message, 600_000) : error
+          }),
       duet: noProject,
       project: noProject,
       job: (id, run, input) =>
@@ -83,6 +92,12 @@ export function cloudPushes(deps: PushesDeps) {
               throw new Away(error.message, 600_000)
             throw waits ? new Away(error.message, 10_000) : error
           }),
+      // A rule that lets only some of it on is no door that a stranger opens by not being judged.
+      unjudged: ({ rules, otherwise }) =>
+        otherwise === "deliver" && rules.every((one) => one.outcome === "deliver")
+          ? "deliver"
+          : "hold",
+      held: (route, why) => deps.unjudged(route, why),
       // Plain rules are looked at here as well: what asks no model is never sent to one.
       decide: (item, decision, { source, target, excluded }) =>
         decideItem(item, decision, async () => {
@@ -223,7 +238,9 @@ export function cloudPushes(deps: PushesDeps) {
       return times.length > 0 ? Math.min(...times) : undefined
     },
     tick: async (): Promise<void> => {
-      await delivery.tick()
+      // What takes long, a judgement or a send, holds up nothing else: it is looked at again once it is over.
+      await delivery.start()
+      deps.hold(delivery.settled().then(() => deps.jobs().during(async () => {})))
       deps.came()
       await resume(deps.events(), await store.sources())
     },

@@ -195,6 +195,18 @@ export class FileStore {
       if (changes === 0) throw failure("ENOENT", from)
     })
   }
+  /** Gives a folder another name, with all that is in it. */
+  async move(from: string, to: string): Promise<void> {
+    await this.db.tx(async () => {
+      if (!good(to) || (await this.folder(to)) || (await this.file(to))) throw failure("EEXIST", to)
+      await this.db.run(
+        "UPDATE cloud_files SET path=? || substr(path,?) WHERE path>? AND path<?",
+        to,
+        from.length + 1,
+        ...below(from),
+      )
+    })
+  }
   /** Deletes a file, or a folder with all that is in it; answers how many files went. */
   remove(path: string): Promise<number> {
     return this.db.tx(async () => {

@@ -10,7 +10,7 @@ import { hash } from "../gateway/events/model.ts"
 import type { EventItem, EventProvider } from "../event-delivery.ts"
 import { line, message, type Sent } from "./match.ts"
 import type { Decision, Verdict } from "../decisions/rules.ts"
-import type { Payload, PushItem, PushTarget, Receipt, Route } from "./model.ts"
+import type { Outcome, Payload, PushItem, PushTarget, Receipt, Route } from "./model.ts"
 import { type PushStore, whoOfTarget } from "./store.ts"
 
 /** The target is not there now, but may be again: tried on, never counted as a failure. */
@@ -32,7 +32,11 @@ export interface PushSenders {
   readonly received?: (receipt: Receipt) => Promise<boolean>
   /** Starts a run of the job with the items as its input; the same `run` again is that run. */
   readonly job: (id: string, run: string, input: JobInput) => Promise<unknown>
-  /** What becomes of an item by its route's decision. Never rejects: what cannot be judged is delivered. */
+  /** What an item that can't be judged comes to where its decision doesn't say. Default: it is delivered. */
+  readonly unjudged?: (decision: Decision) => Outcome | "hold"
+  /** An item was held, or put aside, as it could not be judged. */
+  readonly held?: (route: { id: string; name: string }, why: string) => void
+  /** What becomes of an item by its route's decision. Never rejects. */
   readonly decide?: (
     item: PushItem,
     decision: Decision,
@@ -64,6 +68,8 @@ interface Undecided {
   decision: Decision | null
   outcome: Route["outcome"]
   target: PushTarget | null
+  attempts: number
+  name: string
 }
 
 interface Row {
@@ -107,6 +113,8 @@ const decidingOfRoute = 3
 /** A push that has waited this long goes to an agent that is at work: it takes it at its next step. */
 const patienceMs = 5 * 60_000
 const leaseMs = 60_000
+/** How often an item is asked about that got no answer, where it is held for that. */
+const judgedMost = 5
 const limits = { bot: 48_000, duet: 19_500, project: 19_500 }
 const backoff = (attempts: number) => Math.min(600_000, 2000 * 2 ** Math.min(attempts, 9))
 const selected = "id IN (SELECT value::bigint FROM jsonb_array_elements_text(?::jsonb))"
@@ -173,10 +181,18 @@ export class PushDelivery {
 
   /** Starts what is due, and waits for what it started. */
   async tick(): Promise<void> {
+    await this.start()
+    await this.settled()
+  }
+  /** Starts what is due. */
+  async start(): Promise<void> {
     this.looking ??= this.look().finally(() => {
       this.looking = undefined
     })
     await this.looking
+  }
+  /** Once all that is under way now is over. */
+  async settled(): Promise<void> {
     await Promise.all([...this.sending.values(), ...this.deciding.values()])
   }
 
@@ -210,7 +226,7 @@ export class PushDelivery {
     const { db } = this.store
     const rows = await db.all<Undecided>(
       // Routes in turn: a burst on one does not hold up the others.
-      `SELECT * FROM (SELECT d.id,d.route,d.payload,r.decision,r.outcome,r.name,r.target,
+      `SELECT * FROM (SELECT d.id,d.route,d.payload,d.attempts,r.decision,r.outcome,r.name,r.target,
            row_number() OVER (PARTITION BY d.route ORDER BY d.id) AS place
          FROM push_deliveries d JOIN push_routes r ON r.id=d.route
          WHERE d.state='deciding' AND r.enabled=1 AND r.paused_at IS NULL AND d.lease_until<=?
@@ -265,6 +281,23 @@ export class PushDelivery {
         )
       } catch (error) {
         verdict = { outcome: "deliver", rule: null, unclassified: String(error).slice(0, 300) }
+      }
+      if (verdict.unclassified !== undefined) {
+        const then = decision.unjudged ?? this.send.unjudged?.(decision) ?? "deliver"
+        if (then === "hold") {
+          const { again } = verdict
+          const tries = row.attempts + Number(again === undefined)
+          await this.store.undecided(
+            row.id,
+            verdict.unclassified,
+            tries,
+            again ?? (tries < judgedMost ? this.now() + 60_000 * 2 ** tries : null),
+          )
+          this.send.held?.({ id: row.route, name: row.name }, verdict.unclassified)
+          return
+        }
+        const { again: _again, ...kept } = verdict
+        verdict = { ...kept, outcome: then }
       }
     }
     await this.store.decided(row.id, verdict)

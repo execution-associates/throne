@@ -42,12 +42,26 @@ export const agentTables = [
   "id" INTEGER PRIMARY KEY AUTOINCREMENT,
   "session" TEXT NOT NULL,
   "text" TEXT NOT NULL,
-  "by" TEXT NOT NULL DEFAULT ('other')
+  "by" TEXT NOT NULL DEFAULT ('other'),
+  "depth" INTEGER NOT NULL DEFAULT 0
 )`,
-  // Which conversation is a bot's own (bots/bots.ts), and which are its with somebody else.
+  // Which conversation is a bot's own (bots/bots.ts).
   `CREATE TABLE cloud_bots (
   "bot" TEXT PRIMARY KEY,
   "session" TEXT NOT NULL
+)`,
+  // Who sent something to a bot that isn't the person, by the name it was sent under (who.ts).
+  `CREATE TABLE cloud_notes (
+  "sent_as" TEXT PRIMARY KEY,
+  "voice" TEXT NOT NULL,
+  "name" TEXT,
+  "depth" INTEGER NOT NULL,
+  "at" INTEGER NOT NULL
+)`,
+  // The bots that were deleted, and when: what names one and is older doesn't mean one of today.
+  `CREATE TABLE cloud_gone (
+  "bot" TEXT PRIMARY KEY,
+  "at" INTEGER NOT NULL
 )`,
   // The web addresses that the person typed to it, and that the pages it read gave it (turns.ts).
   `CREATE TABLE cloud_given (

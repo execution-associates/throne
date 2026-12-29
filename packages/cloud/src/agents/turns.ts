@@ -36,7 +36,7 @@ import {
   findTools,
   instructions,
 } from "./tools.ts"
-import { speakAs, speaker } from "./who.ts"
+import { persons, speakAs, speaker, type Voice, voices } from "./who.ts"
 
 /** Answers since the person last said or answered something: past it, something goes round in circles. */
 const mostSteps = 150
@@ -82,7 +82,7 @@ const retold = ({ type, by, message }: Told, most: number): string => {
     `${who}: ${fit(typeof words === "string" ? words : (JSON.stringify(words) ?? ""), most).replaceAll("\n", "\n  ")}\n`
   if (!message) return ""
   if (typeof message.content === "string")
-    return line(by === "person" ? "OWNER" : "CAME IN", message.content)
+    return line(voices[by as Voice]?.told ?? "CAME IN", message.content)
   return message.content
     .map((one) =>
       one.type === "text"
@@ -263,12 +263,12 @@ export class Turns {
   }
 
   /** Something is said to it, by who.ts's speaker: it reads it now, or at its next step. */
-  async say(session: string, said: string, persons = false): Promise<void> {
+  async say(session: string, said: string, voice?: Voice): Promise<void> {
     const { db } = this.deps
     const lasts = (await this.deps.about(session)) !== undefined
     if (keptBytes(said) > mostSaid)
       throw new Error("that is too long for one message: put it in a doc, and name the doc")
-    const { by } = speaker()
+    const { by, depth } = speaker()
     const alone = await db.tx(async () => {
       if (by !== "other")
         await db.run("UPDATE cloud_sessions SET alone=0, steps=0 WHERE id=?", session)
@@ -283,10 +283,11 @@ export class Turns {
         await db.run("UPDATE cloud_sessions SET links=? WHERE id=?", mostLinks, session)
       }
       await db.run(
-        'INSERT INTO cloud_inputs(session,text,"by") VALUES(?,?,?)',
+        'INSERT INTO cloud_inputs(session,text,"by",depth) VALUES(?,?,?,?)',
         session,
         said,
-        persons || by === "person" ? "person" : "other",
+        voice ?? (by === "person" ? "person" : "other"),
+        depth,
       )
       await db.run("UPDATE cloud_sessions SET going=1, tries=0 WHERE id=?", session)
       return undefined
@@ -563,8 +564,15 @@ export class Turns {
     await db.tx(async () => {
       if (live.epoch !== epoch) return
       if (calls.length > 0) await this.closeCalls(session, calls)
-      for (const { text: one, by } of await this.takeInputs(session))
-        await this.add(session, { ...this.user(one), by })
+      const came = await this.takeInputs(session)
+      for (const { text: one, by } of came) await this.add(session, { ...this.user(one), by })
+      // One that lasts is as deep as what it goes on for now: the person's word begins anew.
+      if (came.length > 0 && (await this.deps.about(session)) !== undefined)
+        await db.run(
+          "UPDATE cloud_sessions SET depth=? WHERE id=?",
+          came.some((one) => persons.has(one.by)) ? 0 : Math.max(...came.map((one) => one.depth)),
+          session,
+        )
     })
     if (live.epoch !== epoch) return false
     // Before the model is asked: its answer would have no place.
@@ -1066,10 +1074,12 @@ export class Turns {
     )
     await this.deps.db.run("DELETE FROM cloud_calls WHERE session=?", session)
   }
-  private async takeInputs(session: string): Promise<Array<{ text: string; by: string }>> {
+  private async takeInputs(
+    session: string,
+  ): Promise<Array<{ text: string; by: string; depth: number }>> {
     const { db } = this.deps
-    const rows = await db.all<{ id: number; text: string; by: string }>(
-      'SELECT id, text, "by" FROM cloud_inputs WHERE session=? ORDER BY id',
+    const rows = await db.all<{ id: number; text: string; by: string; depth: number }>(
+      'SELECT id, text, "by", depth FROM cloud_inputs WHERE session=? ORDER BY id',
       session,
     )
     for (const { id } of rows) await db.run("DELETE FROM cloud_inputs WHERE id=?", id)
@@ -1200,7 +1210,7 @@ export class Turns {
    */
   private async earlier(row: SessionRow): Promise<string> {
     const said = await this.deps.db.all<{ at: string; words: string }>(
-      "SELECT record->>'timestamp' AS at, record->'message'->>'content' AS words FROM cloud_lines WHERE session=? AND n<? AND record->>'by'='person' ORDER BY n DESC LIMIT 60",
+      "SELECT record->>'timestamp' AS at, record->'message'->>'content' AS words FROM cloud_lines WHERE session=? AND n<? AND record->>'by' IN ('person','answer') ORDER BY n DESC LIMIT 60",
       row.id,
       row.since,
     )

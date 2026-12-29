@@ -164,3 +164,85 @@ describe("what a line may say", () => {
     }
   })
 })
+
+describe("a place that says when, and whose word goes first", () => {
+  afterEach(() => h.close())
+
+  const counting = async (budget: { left: number }, first?: () => Promise<string | undefined>) => {
+    const { state, place } = fake()
+    h = await harness({
+      reach: async (name) =>
+        name === "jess"
+          ? {
+              ...place(),
+              turn: async ({ meta }) =>
+                meta.event === "message" || budget.left-- > 0
+                  ? true
+                  : { until: Date.now() + 60_000, rest: true },
+              told: async ({ meta }) => (meta.event === "message" ? { by: "program" } : {}),
+              whole: async ({ meta }) => meta.event === "message",
+            }
+          : null,
+      sweepMs: 0,
+      ...(first ? { first } : {}),
+      log: () => {},
+    })
+    w = await world(h)
+    return state
+  }
+  const outside = (n: number) =>
+    h.store.pushExternal(w.jess.id, {
+      content: `n${n}\nand more`,
+      source: "push",
+      id: `p${n}`,
+      meta: {},
+    })
+
+  test("past its limit a crowd waits, unsaved, and the first device's words pass all of it", async () => {
+    let device: string | undefined
+    const bot = await counting({ left: 1 }, async () => device)
+    for (let n = 0; n < 130; n++) await outside(n)
+    await until("the one that may", () => bot.lines.length === 1)
+    await h.app.door.look()
+    // Only what was said was saved.
+    expect(bot.files.size).toBe(1)
+    device = (await h.store.db.get<{ id: string }>(
+      "SELECT d.id FROM chat_devices d JOIN chat_people p ON p.id=d.person_id WHERE p.name='Ann' LIMIT 1",
+    ))!.id
+    await w.send(w.annToken, "jess", "first line\nsecond line")
+    await until("hers", () => bot.lines.length === 2)
+    expect(bot.lines[1]).toContain(" by=program")
+    expect(bot.lines[1]).toEndWith("] first line\nsecond line")
+    // A bot that nothing runs has nothing due, and this one only once the limit is another.
+    expect(await h.app.door.next(() => false)).toBeUndefined()
+    expect(await h.app.door.next()).toBeGreaterThan(Date.now() + 30_000)
+  }, 20_000)
+
+  test("events passed over are as many as there are", async () => {
+    await counting({ left: 0 })
+    for (let n = 0; n < 150; n++) await outside(n)
+    const ids = (
+      await h.store.db.all<{ id: number }>("SELECT id FROM chat_bot_events ORDER BY id")
+    ).map((one) => one.id)
+    const next = await h.store.claim(w.jess.id, "s", ids.slice(0, -1))
+    expect(next?.id).toBe(ids.at(-1)!)
+    expect(await h.store.claim(w.jess.id, "s", ids)).toBeNull()
+  }, 20_000)
+
+  test("a job's word waits for a bot that is there, however long it was not looked at", async () => {
+    const { place } = fake()
+    let there = true
+    h = await harness({
+      reach: async () => ({ ...place(), turn: async () => ({ until: Date.now() + 60_000 }) }),
+      here: () => there,
+      sweepMs: 0,
+      log: () => {},
+    })
+    w = await world(h)
+    await fire("run_1", "body")
+    h.clock.offset += 24 * 3_600_000
+    expect(await h.store.jobs.dropStale()).toBe(0)
+    there = false
+    expect(await h.store.jobs.dropStale()).toBe(1)
+  })
+})

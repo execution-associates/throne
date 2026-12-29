@@ -49,7 +49,7 @@ import {
 } from "@throne/protocol"
 import { ApiError, notFound, unauthorized } from "./errors.ts"
 import { instructions } from "./instructions.ts"
-import type { BotAuth, Store } from "./store.ts"
+import { type BotAuth, comesFirst, type Store } from "./store.ts"
 
 const VERSION = "0.4.0"
 const MAX_RPC = 512 * 1024
@@ -80,6 +80,17 @@ export interface BotPlace {
    * With a time, this event alone waits until then, and the later ones pass it.
    */
   readonly send: (line: string, event: BotEvent) => Promise<boolean | { readonly until: number }>
+  /**
+   * Whether an event may be said to the bot now, asked before anything of it is saved: a time, and it
+   * waits until then. `rest`: so do all others, but those that come first (`BotDoorOptions.first`).
+   */
+  readonly turn?: (
+    event: BotEvent,
+  ) => Promise<true | { readonly until: number; readonly rest?: true }>
+  /** What the line's bracket says otherwise than Chat has it, such as whose word it is. */
+  readonly told?: (event: BotEvent) => Promise<Readonly<Record<string, string>>>
+  /** Whether a text goes on the line as it is, however long it is and with its line breaks. */
+  readonly whole?: (event: BotEvent) => Promise<boolean>
   /** Writes one new file under `.throne-chat/inbox/<dir>/`, never over another; answers its path in the folder. */
   readonly saveInbox: (dir: string, name: string, bytes: Uint8Array) => Promise<string>
   /** A file the bot put in `.throne-chat/outbox/`, of at most `maxBytes`. */
@@ -106,6 +117,8 @@ export interface BotDoorOptions {
    * serves the door calls `look` when `next` says.
    */
   sweepMs?: number
+  /** The device whose messages go before all else that waits. Default: none, all go as they came. */
+  first?: () => Promise<string | undefined>
   log?: (line: string) => void
 }
 
@@ -116,8 +129,8 @@ export interface BotDoor {
   kick(botName?: string): void
   /** Looks at every bot, and answers once what could be handed over was. */
   look(): Promise<void>
-  /** When an event that waits is next to be tried; undefined when none does. */
-  next(): Promise<number | undefined>
+  /** When an event that waits is next to be tried, of the bots that `here` says; undefined when none is. */
+  next(here?: (botName: string) => boolean): Promise<number | undefined>
   /** Calls one of the bot's tools (`BotTools`) for a session of its own: what it answers, or an error that says why not. */
   call(auth: BotAuth, name: string, args: unknown): Promise<{ text: string; isError: boolean }>
   close(): void
@@ -230,7 +243,11 @@ const FIRST = ["reply_token", "is_owner", "person_id", "event_id"]
  * A message reads `[chat "<person>" <message_id> …]`; a job a webhook started,
  * `[webhook <job> <run_id> …]`; anything else, `[chat <event> …]`.
  */
-export function chatLine(meta: Readonly<Record<string, string>>, body: string): string {
+export function chatLine(
+  meta: Readonly<Record<string, string>>,
+  body: string,
+  whole = false,
+): string {
   const event = meta.event ?? "event"
   const shown = new Set(["event"])
   let head: string
@@ -254,7 +271,7 @@ export function chatLine(meta: Readonly<Record<string, string>>, body: string): 
     return (i < 0 ? FIRST.length : i) - (j < 0 ? FIRST.length : j)
   })
   const attrs = keys.map((key) => ` ${key}=${attrValue(meta[key] ?? "")}`).join("")
-  return `[${head}${attrs}] ${lineText(body)}`
+  return `[${head}${attrs}] ${whole ? body.trim() : lineText(body)}`
 }
 
 /** Where an event's files go: its message's folder, else its run's, else one of its own. */
@@ -275,6 +292,8 @@ interface Prepared {
   readonly of: string
   readonly files: Readonly<Record<string, string>>
   readonly body: string
+  /** The body goes on the line as it is. */
+  readonly whole: boolean
 }
 
 /** An event's content apart from the fences made afresh for each claim. */
@@ -307,6 +326,8 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
   /** An event's line once its files are saved, kept while it waits to be taken: saved once. */
   const prepared = new Map<number, Prepared>()
   const deferred = new Map<number, Deferred>()
+  /** Bots that are told nothing until then but what comes first. */
+  const resting = new Map<string, number>()
   /** Saves that threw what is no refusal, by event: the machine, or the event. */
   const saveFailures = new Map<number, number>()
   /** Bots woken while their pump ran: looked at again once it ends. */
@@ -391,7 +412,8 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
       let body = event.content
       // What a webhook brought is always a file: it is a stranger's data, never part of a line.
       const fromWebhook = event.meta.trigger === "webhook"
-      if (fromWebhook || needsFile(body)) {
+      const whole = !fromWebhook && (await place.whole?.(event)) === true
+      if (fromWebhook || (!whole && needsFile(body))) {
         const dir = inboxDir(event)
         const name =
           event.meta.event === "message"
@@ -413,15 +435,17 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
         saveFailures.delete(event.id)
         body = `(the whole text is in ${path}: read it)`
       }
-      ready = { of, files, body }
+      ready = { of, files, body, whole }
       prepared.set(event.id, ready)
       if (prepared.size > 1000) prepared.delete(prepared.keys().next().value!)
     }
     const meta: Record<string, string> = {}
-    for (const [key, value] of Object.entries({ ...event.meta, ...ready.files })) {
-      if (META_KEY.test(key)) meta[key] = value
+    const told = await place.told?.(event)
+    for (const [key, value] of Object.entries({ ...event.meta, ...told, ...ready.files })) {
+      // A place takes an attribute away by an empty one.
+      if (META_KEY.test(key) && told?.[key] !== "") meta[key] = value
     }
-    return chatLine(meta, ready.body)
+    return chatLine(meta, ready.body, ready.whole)
   }
 
   /** Hands one event over: true once the bot's session took it and it is acknowledged. */
@@ -429,7 +453,7 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
     bot: { id: string },
     place: BotPlace,
     event: BotEvent,
-  ): Promise<boolean | { readonly until: number }> {
+  ): Promise<boolean | { readonly until: number; readonly rest?: true }> {
     if (event.permission) {
       // The owner's verdict: pressed in the terminal if that very dialog is still up.
       await place
@@ -438,6 +462,8 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
       await store.ack(bot.id, [event.id])
       return true
     }
+    const turn = (await place.turn?.(event)) ?? true
+    if (turn !== true) return turn
     const line = await prepare(bot, place, event)
     const taken = await place.send(line, event).catch(() => false)
     if (taken !== true) return taken
@@ -475,7 +501,9 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
       { event: "not_saved", event_id: String(event.id) },
       `Throne could not save ${what} in your folder under .throne-chat/inbox/: ${why}. It is kept and tried again, and later events come first meanwhile. Fix that folder, or tell your owner.`,
     )
-    one.told = (await place.send(line, event).catch(() => false)) === true
+    // What throne says of it is throne's word, and not that of whoever sent it.
+    const own = { ...event, meta: { event: "not_saved" } }
+    one.told = (await place.send(line, own).catch(() => false)) === true
   }
 
   async function pump(bot: { id: string; name: string }): Promise<void> {
@@ -492,12 +520,15 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
           .filter(([, one]) => one.bot === bot.id && Date.now() < one.until)
           .map(([id]) => id)
         // Every claim also marks the bot as here: this loop is its presence.
-        const event = await store.claim(bot.id, session, waiting)
+        const first = await options.first?.()
+        const rests = (resting.get(bot.id) ?? 0) > Date.now()
+        if (!rests) resting.delete(bot.id)
+        const event = await store.claim(bot.id, session, waiting, { first, only: rests })
         if (!event) {
           backoff.delete(bot.id)
           break
         }
-        let taken: boolean | { readonly until: number }
+        let taken: boolean | { readonly until: number; readonly rest?: true }
         try {
           taken = await deliver(bot, place, event)
         } catch (error) {
@@ -508,7 +539,8 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
         }
         if (typeof taken === "object") {
           await store.releaseClaims(bot.id, session)
-          deferred.set(event.id, { bot: bot.id, until: taken.until, failures: 0, told: true })
+          if (taken.rest && options.first) resting.set(bot.id, taken.until)
+          else deferred.set(event.id, { bot: bot.id, until: taken.until, failures: 0, told: true })
           continue
         }
         if (!taken) {
@@ -722,17 +754,29 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
         .catch(() => undefined)
     },
     look: sweep,
-    async next() {
-      const waiting = await store.db.all<{ id: number; bot_id: string }>(
-        "SELECT id, bot_id FROM chat_bot_events WHERE state IN ('queued', 'claimed') ORDER BY id LIMIT 1000",
+    async next(here = () => true) {
+      const first = await options.first?.()
+      const waiting = await store.db.all<{
+        id: number
+        bot_id: string
+        name: string
+        first: number
+      }>(
+        `SELECT e.id, e.bot_id, b.name, CASE WHEN ${comesFirst} THEN 1 ELSE 0 END AS first
+           FROM chat_bot_events e JOIN chat_bots b ON b.id = e.bot_id
+           WHERE e.state IN ('queued', 'claimed') ORDER BY first DESC, e.id LIMIT 1000`,
+        first ?? null,
       )
-      const times = waiting.map((one) =>
-        Math.max(
-          deferred.get(one.id)?.until ?? 0,
-          backoff.get(one.bot_id)?.until ?? 0,
-          Date.now() + 500,
-        ),
-      )
+      const times = waiting
+        .filter((one) => here(one.name))
+        .map((one) =>
+          Math.max(
+            deferred.get(one.id)?.until ?? 0,
+            backoff.get(one.bot_id)?.until ?? 0,
+            one.first === 1 ? 0 : (resting.get(one.bot_id) ?? 0),
+            Date.now() + 500,
+          ),
+        )
       return times.length > 0 ? Math.min(...times) : undefined
     },
     async call(auth, name, args) {
