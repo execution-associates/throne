@@ -422,10 +422,12 @@ export async function askedHere(): Promise<void> {
   await Promise.race([known, new Promise((done) => setTimeout(done, mine ? 3000 : 300))])
 }
 
+let offering: ReturnType<typeof setTimeout> | undefined
 /** Offers this browser's shell to the throne in front, where that has a use for one. Asked again, it does nothing. */
-export function offerShell(): void {
+export function offerShell(wait = 1000): void {
   if (begun || !says("GET shell")) return
   begun = true
+  clearTimeout(offering)
   const front = machines()?.front()
   base = front?.at ?? ""
   named = front?.at === undefined ? undefined : front.id
@@ -460,6 +462,9 @@ export function offerShell(): void {
     })
   })().catch(() => {
     begun = false
+    // Where nothing happens nobody calls this again, and one request that failed would be no shell
+    // until the page is loaded anew.
+    offering = setTimeout(() => offerShell(Math.min(wait * 2, 30_000)), wait)
   })
 }
 addEventListener("visibilitychange", () => {

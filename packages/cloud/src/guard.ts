@@ -57,7 +57,12 @@ const againMs = 60_000
 /** How long those who read a model's answer have to say what it used, once it is ended. */
 const haltMs = 2_000
 
-const gone = () => Response.json({ error: "this machine was deleted" }, { status: 410 })
+// A browser keeps this answer for good unless it is told not to, whoever asks there next.
+const gone = () =>
+  Response.json(
+    { error: "this machine was deleted" },
+    { status: 410, headers: { "cache-control": "no-store" } },
+  )
 
 export class Guard extends DurableObject<Env> {
   private readonly ledger = new Ledger(this.ctx.storage, this.env)

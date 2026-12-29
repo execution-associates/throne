@@ -140,7 +140,9 @@ export const openCloud = (
     try {
       const headers = new Headers(init.headers)
       headers.set(names, id)
-      answer = await site.fetch(prefix + path, { ...init, headers })
+      // A browser may keep an answer for good, as the one of a machine that was deleted, and the next
+      // person here would have it.
+      answer = await site.fetch(prefix + path, { ...init, headers, cache: "no-store" })
     } catch (error) {
       if (init.signal?.aborted) throw error
       reached({ at: "offline", since: heard })
