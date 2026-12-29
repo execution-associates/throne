@@ -5686,6 +5686,7 @@ export const App = Html.component({
         ),
       ),
     model.world.chat === "present" &&
+      offers("GET chat/asks") &&
       Subscription.make("asks", "live", () =>
         chatEvents.pipe(
           Stream.map((event) =>

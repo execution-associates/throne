@@ -3,7 +3,7 @@
 // guard refuses cross-site ones). Functions marked OWED call an endpoint the
 // server does not have yet; they answer `absent` (a 404) until it does, and
 // the screen that asked says "not available yet".
-import type { Steady } from "./machines/machines.ts"
+import { offers, type Steady } from "./machines/machines.ts"
 import {
   Bot,
   Changes,
@@ -246,10 +246,15 @@ export const loadAsks = async (): Promise<
   Read<{ readonly open: ReadonlyArray<Ask>; readonly closed?: ReadonlyArray<Ask> }>
 > => {
   const asks = read((body) => asksOf(body).asks)
+  /** Not asked where it is known that there is no chat. */
+  const chats = async (path: string) =>
+    offers("GET chat/asks")
+      ? asks("GET", path)
+      : ({ ok: false, absent: true, reason: "no chat here" } as const)
   const [bots, agents, botsClosed, agentsClosed] = await Promise.all([
-    asks("GET", "/api/chat/asks"),
+    chats("/api/chat/asks"),
     asks("GET", "/api/agent-asks"),
-    asks("GET", "/api/chat/asks?state=closed&limit=100"),
+    chats("/api/chat/asks?state=closed&limit=100"),
     asks("GET", "/api/agent-asks?state=closed&days=7&limit=100"),
   ])
   // A throne without chat has no bots to ask, and its agents ask all the same.
