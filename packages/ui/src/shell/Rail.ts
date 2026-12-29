@@ -97,7 +97,7 @@ const More = (h: Html.H<AppMessage>, title: string, target: string) =>
 
 /**
  * A row's action. In the rail it is the peek, as a right click (a long press on
- * touch) has the menu. A page's list keeps the ⋯.
+ * touch) has the menu; the row of the page on screen has none. A page's list keeps the ⋯.
  */
 const rowActions = (
   h: Html.H<AppMessage>,
@@ -106,9 +106,14 @@ const rowActions = (
     readonly target: string
     readonly href: string
     readonly inset: Inset
+    readonly here: boolean
   },
 ) =>
-  o.inset === "page" ? [More(h, o.title, o.target)] : [PeekButton(h, o.title, o.target, o.href)]
+  o.inset === "page"
+    ? [More(h, o.title, o.target)]
+    : o.here
+      ? []
+      : [PeekButton(h, o.title, o.target, o.href)]
 
 /** The menu a right click on a row opens. */
 const contextOf = (target: string) => (x: number, y: number) =>
@@ -183,6 +188,7 @@ export const AgentRow = (
       target,
       href: href(agentRoute(id)),
       inset,
+      here,
     }),
     gutter:
       kids.length > 0
@@ -209,7 +215,7 @@ export const AgentRow = (
     ),
     context: contextOf(target),
     ...(pin ? { movable: pin.movable } : {}),
-  })
+  }).attr("data-peeked", here ? target : undefined)
   const pressed = pin ? row.on("pointerdown", pin.press) : row
   if (kids.length === 0 || !open) return [pressed]
   return [pressed, ...kids.flatMap((child) => NestedRow(h, model, child, place, inset, id))]
@@ -235,6 +241,7 @@ const NestedRow = (
   const childTarget = `agent:${idOf(child)}`
   // An agent working for this one (create_agent's parent) shows its status as any agent's row does.
   const agentChild = !isTerminal(child)
+  const here = agentChild && place.kind === "agent" && place.id === idOf(child)
   const childAsks = agentChild && attention(child) === "needs-you"
   const childTime = agentChild ? timeOf(model, child) : ""
   const grandkids =
@@ -248,7 +255,7 @@ const NestedRow = (
     ...(agentChild
       ? {
           href: href(agentRoute(idOf(child))),
-          here: place.kind === "agent" && place.id === idOf(child),
+          here,
         }
       : {
           href: href(agentRoute(host)),
@@ -277,6 +284,7 @@ const NestedRow = (
       target: childTarget,
       href: href(agentRoute(agentChild ? idOf(child) : host)),
       inset,
+      here,
     }),
     gutter: true,
     child: depth > 1 ? "deep" : true,
@@ -285,10 +293,10 @@ const NestedRow = (
       "row-child",
       depth > 1 && "row-grandchild",
       agentChild ? childAsks && "row-asks" : "row-terminal",
-      agentChild && place.kind === "agent" && place.id === idOf(child) && "row-here",
+      here && "row-here",
     ),
     context: contextOf(childTarget),
-  })
+  }).attr("data-peeked", here ? childTarget : undefined)
   return [
     row,
     ...grandkids.flatMap((kid) => NestedRow(h, model, kid, place, inset, idOf(kid), depth + 1)),
@@ -623,6 +631,7 @@ const BotRow = (
       target,
       href: href(botRoute(bot.name)),
       inset,
+      here,
     }),
     gutter: pin ? { fold: pin.grip } : true,
     here,
@@ -635,7 +644,7 @@ const BotRow = (
     ),
     context: contextOf(target),
     ...(pin ? { movable: pin.movable } : {}),
-  })
+  }).attr("data-peeked", here ? target : undefined)
   const pressed = pin ? row.on("pointerdown", pin.press) : row
   const agentRows = kids.flatMap((child) => NestedRow(h, model, child, place, inset, idOf(child)))
   return [pressed, ...agentRows]
