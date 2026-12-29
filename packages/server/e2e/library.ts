@@ -11,6 +11,7 @@ interface Paper {
   text: string
   revision: number
   archived: boolean
+  pinnedAt: number | null
 }
 
 const actions = (title: string) => `button[aria-label="Actions for ${title}"]`
@@ -95,6 +96,12 @@ export async function run(s: System) {
   await page.click(link)
   await page.waitForSelector('[aria-label="Document body"]')
   const more = 'button[aria-label="More for this doc"]'
+  await chooseMenu(page, more, "Pin in Library")
+  await shown("Pinned Winter forecast to the top of the Library.")
+  assert.equal(typeof (await read()).pinnedAt, "number")
+  await chooseMenu(page, more, "Unpin from Library")
+  await shown("Unpinned Winter forecast.")
+  assert.equal((await read()).pinnedAt, null)
   await chooseMenu(page, more, "Archive")
   await shown("This doc is archived. Unarchive it from More.")
   assert.equal((await read()).archived, true)

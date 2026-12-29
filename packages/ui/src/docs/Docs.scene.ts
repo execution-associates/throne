@@ -5,7 +5,15 @@ import { Locator } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { DocRead, DocSummary } from "./client.ts"
-import { DocPage, DocPageMessage, ReadOneDoc, RenameOneDoc, RunRichAction } from "./DocPage.ts"
+import {
+  DocPage,
+  DocPageEvents,
+  DocPageMessage,
+  PinOneDoc,
+  ReadOneDoc,
+  RenameOneDoc,
+  RunRichAction,
+} from "./DocPage.ts"
 import { ShareDialog } from "../share/ShareDialog.ts"
 import { RichDoc } from "./editor.ts"
 
@@ -235,6 +243,32 @@ describe("DocPage", () => {
     }),
   )
 
+  it.effect("⋯ pins the doc in the Library and unpins it, for who manages it", () =>
+    Effect.gen(function* () {
+      const item = (name: string) => HtmlLocator.role("menuitem", { name })
+      const s = yield* page("manage")
+      s.expectMount(rich(true)).click(button("More for this doc"))
+      s.expect(item("Pin in Library")).toExist()
+      s.childEmit(Menu, "doc-menu-1", MenuEvents.Picked({ value: "pin" }))
+      s.expectExact(PinOneDoc.make({ id: "d1", pinned: true }))
+      s.resolve(
+        PinOneDoc,
+        DocPageMessage.SucceededPinDoc({ doc: { ...read, pinnedAt: 1 } }),
+      ).emitted(DocPageEvents.Noticed({ text: "Pinned Trip plan to the top of the Library." }))
+      s.click(button("More for this doc")).expect(item("Unpin from Library")).toExist()
+      s.childEmit(Menu, "doc-menu-2", MenuEvents.Picked({ value: "unpin" }))
+      s.expectExact(PinOneDoc.make({ id: "d1", pinned: false }))
+      s.resolve(PinOneDoc, DocPageMessage.FailedPinDoc({ reason: "throne is away" }))
+      s.expect(Locator.text("throne is away")).toExist()
+      s.click(button("More for this doc")).expect(item("Unpin from Library")).toExist()
+
+      // An archived doc is not in the list a pin puts it at the top of.
+      const archived = yield* page("manage", { archived: true })
+      archived.expectMount(rich(true)).click(button("More for this doc"))
+      archived.expect(item("Unarchive")).toExist().expect(item("Pin in Library")).toBeAbsent()
+    }),
+  )
+
   it.effect("at edit level ⋯ has no Archive", () =>
     Effect.gen(function* () {
       const s = yield* page("edit", { archived: true })
@@ -243,6 +277,8 @@ describe("DocPage", () => {
       s.expect(HtmlLocator.role("menuitem", { name: "History" }))
         .toExist()
         .expect(HtmlLocator.role("menuitem", { name: "Unarchive" }))
+        .toBeAbsent()
+        .expect(HtmlLocator.role("menuitem", { name: "Pin in Library" }))
         .toBeAbsent()
     }),
   )
