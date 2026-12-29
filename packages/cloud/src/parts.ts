@@ -15,6 +15,7 @@ import { type AppsPart, cloudApps } from "./apps/apps.ts"
 import { cloudSecrets, type SecretsPart } from "./apps/secrets.ts"
 import { appTools } from "./apps/tools.ts"
 import { Chores } from "./chores.ts"
+import { type CloudBots, cloudBots } from "./bots/bots.ts"
 import { cloudFiles } from "./files/files.ts"
 import type { Most } from "./limits.ts"
 import type { Host } from "./jobs/host.ts"
@@ -31,7 +32,7 @@ export interface PartsDeps {
   readonly site: string
   /** The origin that pages' frames are loaded from. */
   readonly pages: string
-  readonly host: Pick<Host, "code" | "schema" | "mayAgent" | "atLimit">
+  readonly host: Pick<Host, "code" | "schema" | "mayAgent" | "mayTurn" | "atLimit">
   readonly most: Most
   readonly net: AgentHost
   /** Every action the machine serves, which are its agents' tools. */
@@ -44,6 +45,7 @@ export interface PartsDeps {
 export interface Parts {
   readonly log: EventLog
   readonly agents: Agents
+  readonly bots: CloudBots
   readonly secrets: SecretsPart
   readonly apps: AppsPart
   /** What jobs have to do with. */
@@ -94,6 +96,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     here,
     jobs,
     events: () => apps.events,
+    bots: () => bots,
     decide: async () => {
       throw new Error("decision models are not in the cloud yet")
     },
@@ -147,7 +150,19 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     asking: answering,
     hold,
     idle: (agent) => jobs().happened("agent_idle", agent),
+    bots: () => bots,
     actions: deps.actions,
+  })
+  const bots = cloudBots({
+    db,
+    files: files.store,
+    agents: () => agents,
+    jobs,
+    mayTurn: (other) => deps.host.mayTurn(other),
+    show: (frame) => deps.net.tell("chat", frame),
+    changing: (work) => jobs().changing(work),
+    hold,
+    asked: () => hold(notices.sweep()),
   })
   const heard = new Heard({
     db,
@@ -168,6 +183,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
   return {
     log,
     agents,
+    bots,
     secrets,
     apps,
     beside: {
@@ -204,6 +220,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
           next: async () => (await agents.at()) ?? undefined,
           tick: () => agents.tick(),
         },
+        { name: "chat", next: bots.next, tick: bots.tick },
         { name: "heard", next: () => heard.next(), tick: () => heard.pass() },
         { name: "notices", next: notices.next, tick: notices.tick },
       ],
@@ -219,7 +236,8 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
       heard.look()
     },
     actions: [
-      ...agents.actions,
+      ...agents.actions.map(bots.served),
+      ...bots.actions,
       ...files.actions,
       ...pages.actions,
       ...apps.actions,
@@ -227,6 +245,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
       ...timed(notices.actions),
     ],
     routes: [
+      ...bots.routes,
       ...secrets.routes,
       ...files.routes,
       ...pages.routes,

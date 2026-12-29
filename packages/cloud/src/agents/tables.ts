@@ -26,7 +26,9 @@ export const agentTables = [
   "alone" INTEGER NOT NULL DEFAULT 0,
   "depth" INTEGER NOT NULL DEFAULT 0,
   "ratio" REAL NOT NULL DEFAULT 0,
-  "links" INTEGER NOT NULL DEFAULT 0
+  "links" INTEGER NOT NULL DEFAULT 0,
+  "since" INTEGER NOT NULL DEFAULT 0,
+  "summary" TEXT
 )`,
   // Each line of it, as Claude Code writes a transcript's.
   `CREATE TABLE cloud_lines (
@@ -39,7 +41,20 @@ export const agentTables = [
   `CREATE TABLE cloud_inputs (
   "id" INTEGER PRIMARY KEY AUTOINCREMENT,
   "session" TEXT NOT NULL,
-  "text" TEXT NOT NULL
+  "text" TEXT NOT NULL,
+  "by" TEXT NOT NULL DEFAULT ('other')
+)`,
+  // Which conversation is a bot's own (bots/bots.ts), and which are its with somebody else.
+  `CREATE TABLE cloud_bots (
+  "bot" TEXT PRIMARY KEY,
+  "session" TEXT NOT NULL
+)`,
+  `CREATE TABLE cloud_talks (
+  "bot" TEXT NOT NULL,
+  "person" TEXT NOT NULL,
+  "name" TEXT NOT NULL,
+  "session" TEXT NOT NULL,
+  PRIMARY KEY (bot, person)
 )`,
   // The web addresses that the person typed to it, and that the pages it read gave it (turns.ts).
   `CREATE TABLE cloud_given (

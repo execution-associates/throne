@@ -20,7 +20,7 @@ import {
   type HistoryReadRequest,
 } from "@throne/chat-protocol"
 import { ApiError, invalid, notFound } from "./errors.ts"
-import { Files } from "./files.ts"
+import { type Blobs, Files } from "./files.ts"
 import { cleanAttr, cleanText, hashToken, neutralizeBody, newId, newToken, oneLine } from "./ids.ts"
 import { Jobs } from "./jobs.ts"
 import { type Db, isConflict } from "./pg.ts"
@@ -61,6 +61,10 @@ export interface StoreOptions {
   jobOfflineMs?: number
   /** One attachment's size cap in bytes (10 MiB). */
   attachmentMaxBytes?: number
+  /** Where attachments' bytes are kept, in the place of `<dataDir>/attachments`. */
+  blobs?: Blobs
+  /** Whether a bot is there to be handed something, where that is known otherwise than by its last claim. */
+  here?: (bot: string) => boolean
   /** What one person's attachments may add up to (500 MiB, 2000 files). */
   quotaBytes?: number
   quotaFiles?: number
@@ -312,6 +316,7 @@ function toAsk(r: AskRow): Ask {
 export class Store {
   private readonly now: () => number
   private readonly passed: StoreOptions["passed"]
+  private readonly here: StoreOptions["here"]
   private readonly leaseMs: number
   private readonly askUndoMs: number
   private readonly permissionTtlMs: number
@@ -329,6 +334,7 @@ export class Store {
     options: StoreOptions,
   ) {
     this.passed = options.passed
+    this.here = options.here
     this.now = options.now ?? Date.now
     this.leaseMs = options.leaseMs ?? 60_000
     this.askUndoMs = options.askUndoMs ?? 60_000
@@ -347,6 +353,11 @@ export class Store {
     this.db.afterCommit(() => {
       for (const fn of this.wakes) fn(kind, id)
     })
+  }
+
+  /** Whether a bot's channel, last there at `seen`, is there now. */
+  isHere(bot: string, seen: number | null, within = CONNECTED_MS): boolean {
+    return this.here ? this.here(bot) : seen !== null && this.now() - seen < within
   }
 
   /** The clock, in milliseconds. */
@@ -658,7 +669,7 @@ export class Store {
         id: b.id,
         name: b.name,
         permission_relay: b.permission_relay === 1,
-        connected: b.channel_seen_at !== null && now - b.channel_seen_at < CONNECTED_MS,
+        connected: this.isHere(b.name, b.channel_seen_at),
         ...(b.channel_seen_at !== null
           ? { last_seen_at: new Date(b.channel_seen_at).toISOString() }
           : {}),
@@ -750,7 +761,7 @@ export class Store {
       id: b.id,
       name: b.name,
       is_owner: b.owner === 1,
-      connected: b.channel_seen_at !== null && now - b.channel_seen_at < CONNECTED_MS,
+      connected: this.isHere(b.name, b.channel_seen_at),
       ...(b.channel_seen_at !== null
         ? { last_seen_at: new Date(b.channel_seen_at).toISOString() }
         : {}),

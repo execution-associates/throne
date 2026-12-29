@@ -18,6 +18,7 @@ import type { JobSpec } from "../../../server/src/jobs/spec.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
 import type { PushStore } from "../../../server/src/push/store.ts"
 import type { Telling } from "../../../server/src/push/trouble.ts"
+import type { CloudBots } from "../bots/bots.ts"
 import { CloudPipelines } from "./pipelines.ts"
 import { jobHooks } from "../../../server/src/push/jobs.ts"
 import { readable } from "../../../server/src/push/match.ts"
@@ -31,7 +32,7 @@ import type { Host } from "./host.ts"
 import { answerWith } from "./process.ts"
 
 const note =
-  "This throne is in the cloud, so of what is said below of a machine this is otherwise: a job is a script, or a pipeline of scripts, schedules, events and webhooks (no service, no Duet, no project). It runs in an isolate of its own, with no disk, no programs (Command) and nothing of Bun's; it has effect, throne, its own files and Node's modules that need none of those (crypto, path, buffer, url, zlib). fetch reaches public addresses only. A save checks its syntax, its imports and its contract, not its types: check those before. What stays in memory may be there or not in a later run, so keep nothing there. agent starts one of Throne's own agents in the cloud, in no repository. tellBot and ask have nobody to reach here yet, and fail."
+  "This throne is in the cloud, so of what is said below of a machine this is otherwise: a job is a script, or a pipeline of scripts, schedules, events and webhooks (no service, no Duet, no project). It runs in an isolate of its own, with no disk, no programs (Command) and nothing of Bun's; it has effect, throne, its own files and Node's modules that need none of those (crypto, path, buffer, url, zlib). fetch reaches public addresses only. A save checks its syntax, its imports and its contract, not its types: check those before. What stays in memory may be there or not in a later run, so keep nothing there. agent starts one of Throne's own agents in the cloud, in no repository. tellBot reaches the bots here."
 
 const nobody = (what: string) => async () => {
   throw new Error(`${what} are not in the cloud yet`)
@@ -52,6 +53,7 @@ export interface JobsDeps {
   /** This machine's name in a webhook's address (address.ts). */
   readonly here: Here
   readonly hold: (work: Promise<unknown>) => void
+  readonly bots: () => CloudBots
   /** The agents here (agents/agents.ts), as a script starts and waits for them. */
   readonly createAgent: (
     asked: { prompt: string; title: string },
@@ -105,7 +107,7 @@ const underWayMs = 20_000
 export class Jobs {
   readonly store: JobStore
   readonly actions: ReadonlyArray<ThroneAction>
-  private readonly runner: JobRunner
+  readonly runner: JobRunner
   private readonly flows: Flows
   private readonly clock: JobClock
   private readonly asks: AskEventLog
@@ -127,7 +129,12 @@ export class Jobs {
       secrets: deps.secrets,
       root: "/jobs",
       localUrl: async () => "",
-      sendToBot: nobody("bots"),
+      sendToBot: (bot, text, clientId) => deps.bots().send(bot, text, clientId),
+      botJobs: {
+        fire: (run, due) => deps.bots().jobs().fire(run, due),
+        state: (run) => deps.bots().jobs().state(run),
+        online: (bot) => deps.bots().jobs().online(bot),
+      },
       createAgent: async ({ repo, run, ...asked }) => {
         if (repo !== "scratch") throw new Error("there are no repositories in the cloud")
         return deps.createAgent(asked, run)
@@ -178,7 +185,7 @@ export class Jobs {
           status: run.status,
           run: run.id,
         }),
-      bot: nobody("bots"),
+      bot: async (name) => (await deps.bots().chat.store.botByName(name)).id,
       project: nobody("Claude projects"),
       held: () => true,
       tell: beside.tell,

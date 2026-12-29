@@ -44,7 +44,6 @@ export const readyIn = (dir: string): Ready | undefined => ready.get(dir)
 export function refused(spec: JobSpec): string | undefined {
   if (spec.service)
     return "services do not run in the cloud: a service is a program that is kept going, which needs a machine of your own"
-  if (spec.bot) return "bots do not run in the cloud yet, so nothing can fire one"
   const packages = Object.keys(spec.dependencies ?? {})
   return packages.length === 0
     ? undefined

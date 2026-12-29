@@ -3,7 +3,14 @@
 // labels are those of throne's own SDK agents (server/src/sdk), and its conversation is a file of the
 // name that they give it. All else that herdr-core does needs a machine, and is refused in one sentence.
 import type { Db } from "@throne/chat-server/pg"
-import { type Fleet, maskedLabel, type Terminal, unmaskedLabel } from "@throne/protocol"
+import {
+  botParentKey,
+  type Fleet,
+  maskedLabel,
+  type Terminal,
+  trustedLabel,
+  unmaskedLabel,
+} from "@throne/protocol"
 import { permissionDialog } from "../../../server/src/dialogs.ts"
 import { toTerminal } from "../../../server/src/fleet.ts"
 import type { SdkSpec, SdkState } from "../../../server/src/sdk/runner.ts"
@@ -13,6 +20,10 @@ import { home } from "../files/store.ts"
 import type { SdkAgents } from "./sdk.ts"
 import { mostDeep, speaker } from "./who.ts"
 import type { Dialog, Status, Turns } from "./turns.ts"
+
+/** On a conversation of a bot's with somebody else: who, and which bot. */
+export const guestLabel = "throne.guest"
+export const guestOf = "throne.guestOf"
 
 export const refuses =
   "This throne is in the cloud, where there is no machine: no terminals, folders, repositories, bots or programs such as Claude Code. Run Throne on a machine of your own for that."
@@ -147,12 +158,13 @@ export class Core implements SdkAgents {
     )
   }
   private raw({ address, sdk, title, labels, status, statusMs, turn, createdMs }: Agent) {
+    const cwd = labels["throne.bot"] ? (labels[trustedLabel] ?? home) : home
     return {
       address,
       // What its pane and its pages are kept under, whichever terminal it is in.
       name: sdk,
       title,
-      cwd: home,
+      cwd,
       labels,
       state: "live",
       status: {
@@ -165,7 +177,7 @@ export class Core implements SdkAgents {
       created_ms: createdMs,
       cols: 100,
       rows: 40,
-      foreground: { name: "throne", cwd: home },
+      foreground: { name: "throne", cwd },
     }
   }
   agentOf(session: string): string | undefined {
@@ -338,6 +350,8 @@ export class Core implements SdkAgents {
     const labels = { ...(params.labels as Record<string, string>) }
     const resumed = argv.indexOf("--resume")
     const fresh = argv[0] === "sdk-run"
+    if (labels["throne.kind"] === "bot" && labels["throne.bot"])
+      return this.runBot(labels["throne.bot"], argv, labels)
     if (labels["throne.harness"] !== "claude-sdk" || (!fresh && resumed < 0))
       throw new CoreError(refuses, "unsupported", 409)
     if (speaker().depth > mostDeep)
@@ -390,6 +404,102 @@ export class Core implements SdkAgents {
     if (first.trim() !== "") await this.turns.say(session, first)
     return { address: agent.address }
   }
+  /** A bot starts (server/src/bots.ts): it goes on with its own conversation, however long ago that was. */
+  private async runBot(bot: string, argv: string[], labels: Record<string, string>) {
+    const { db } = this.deps
+    const at = argv.indexOf("--model")
+    const model = at < 0 ? this.deps.model : argv[at + 1]!
+    const had = await db.get<{ session: string }>("SELECT session FROM cloud_bots WHERE bot=?", bot)
+    let session = had?.session
+    if (session === undefined || !(await this.turns.session(session))) {
+      session = crypto.randomUUID()
+      await this.turns.make(session, model, "")
+      await db.run(
+        "INSERT INTO cloud_bots(bot,session) VALUES(?,?) ON CONFLICT(bot) DO UPDATE SET session=excluded.session",
+        bot,
+        session,
+      )
+    } else await db.run("UPDATE cloud_sessions SET model=? WHERE id=?", model, session)
+    return this.up(session, bot, {
+      ...labels,
+      "throne.harness": "claude-sdk",
+      "throne.model": model,
+    })
+  }
+  /** The conversation that a bot has with somebody else, by their id: made with their first word. */
+  async guest(bot: string, person: string, name: string): Promise<string> {
+    const { db } = this.deps
+    const had = await db.get<{ session: string }>(
+      "SELECT session FROM cloud_talks WHERE bot=? AND person=?",
+      bot,
+      person,
+    )
+    const main = [...this.agents.values()].find((one) => one.labels["throne.bot"] === bot)
+    const model = main?.labels["throne.model"] ?? this.deps.model
+    let session = had?.session
+    if (session !== undefined) {
+      const at = this.agentOf(session)
+      if (at !== undefined) return at
+      if (!(await this.turns.session(session))) session = undefined
+    }
+    if (session === undefined) {
+      session = crypto.randomUUID()
+      await this.turns.make(session, model, "")
+      await db.run(
+        "INSERT INTO cloud_talks(bot,person,name,session) VALUES(?,?,?,?) ON CONFLICT(bot,person) DO UPDATE SET session=excluded.session",
+        bot,
+        person,
+        name,
+        session,
+      )
+    }
+    const { address } = await this.up(session, `${name} with ${bot}`.slice(0, 80), {
+      "throne.kind": "agent",
+      "throne.harness": "claude-sdk",
+      "throne.project": "scratch",
+      "throne.parent": botParentKey(bot),
+      "throne.model": model,
+      [guestLabel]: person,
+      [guestOf]: bot,
+    })
+    return address
+  }
+  /** Puts a conversation at an address, with nothing said yet. */
+  private async up(session: string, title: string, labels: Record<string, string>) {
+    const agent: Agent = {
+      address: `t${await this.number()}`,
+      sdk: crypto.randomUUID().replaceAll("-", "").slice(0, 16),
+      session,
+      title,
+      labels: { ...labels, [maskedLabel]: "1" },
+      status: { state: "idle", msg: "" },
+      statusMs: Date.now(),
+      turn: 0,
+      createdMs: Date.now(),
+    }
+    agent.labels["throne.sdk"] = agent.sdk
+    delete agent.labels[unmaskedLabel]
+    this.agents.set(agent.address, agent)
+    await this.keep(agent)
+    this.moved()
+    return { address: agent.address }
+  }
+  /** Which bot a conversation is of, and with whom, if not with the person. */
+  async botOf(
+    session: string,
+  ): Promise<{ bot: string; other?: { id: string; name: string } } | undefined> {
+    const { db } = this.deps
+    const mine = await db.get<{ bot: string }>(
+      "SELECT bot FROM cloud_bots WHERE session=?",
+      session,
+    )
+    if (mine) return mine
+    const talk = await db.get<{ bot: string; person: string; name: string }>(
+      "SELECT bot, person, name FROM cloud_talks WHERE session=?",
+      session,
+    )
+    return talk && { bot: talk.bot, other: { id: talk.person, name: talk.name } }
+  }
   /** Never given twice: an old link never means another agent. */
   private async number(): Promise<number> {
     const row = await this.deps.db.get<{ n: number }>(
@@ -422,11 +532,11 @@ export class Core implements SdkAgents {
       pid: 0,
     }
   }
-  async say(id: string, text: string): Promise<void> {
+  async say(id: string, text: string, persons = false): Promise<void> {
     const agent = this.bySdk(id)
     // Said while it asks something: it reads it once that is answered.
     if (!agent.status.dialog) await this.status(agent.session, { state: "working", msg: "" })
-    await this.turns.say(agent.session, text)
+    await this.turns.say(agent.session, text, persons)
   }
   interrupt(id: string): Promise<void> {
     return this.turns.interrupt(this.bySdk(id).session)

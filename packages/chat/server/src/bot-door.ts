@@ -75,8 +75,11 @@ export interface BotPlace {
    * typed line: nothing is claimed for it, and its events wait. Default: true.
    */
   readonly hears?: boolean
-  /** Hands one event's line to the bot's session: true once it took it, false when it cannot now. */
-  readonly send: (line: string, event: { readonly id: number }) => Promise<boolean>
+  /**
+   * Hands one event's line to the bot's session: true once it took it, false when it cannot now.
+   * With a time, this event alone waits until then, and the later ones pass it.
+   */
+  readonly send: (line: string, event: BotEvent) => Promise<boolean | { readonly until: number }>
   /** Writes one new file under `.throne-chat/inbox/<dir>/`, never over another; answers its path in the folder. */
   readonly saveInbox: (dir: string, name: string, bytes: Uint8Array) => Promise<string>
   /** A file the bot put in `.throne-chat/outbox/`, of at most `maxBytes`. */
@@ -98,7 +101,10 @@ export interface BotDoorOptions {
   reach?: (botName: string) => Promise<BotPlace | null | undefined>
   /** Whether this process hands events over (throne's runner lease). Default: always. */
   active?: () => boolean
-  /** How often every bot is looked at, beside the wake a queued event gives (2 s). */
+  /**
+   * How often every bot is looked at, beside the wake a queued event gives (2 s). 0 never: whoever
+   * serves the door calls `look` when `next` says.
+   */
   sweepMs?: number
   log?: (line: string) => void
 }
@@ -108,8 +114,21 @@ export interface BotDoor {
   fetch(req: Request, url: URL, path: string[]): Promise<Response>
   /** Looks at one bot now (its terminal came up, a dialog cleared). */
   kick(botName?: string): void
+  /** Looks at every bot, and answers once what could be handed over was. */
+  look(): Promise<void>
+  /** When an event that waits is next to be tried; undefined when none does. */
+  next(): Promise<number | undefined>
+  /** Calls one of the bot's tools (`BotTools`) for a session of its own: what it answers, or an error that says why not. */
+  call(auth: BotAuth, name: string, args: unknown): Promise<{ text: string; isError: boolean }>
   close(): void
 }
+
+/** What a bot has of Chat, as MCP lists it. */
+export const botDoorTools = (): ReadonlyArray<{
+  readonly name: BotToolName
+  readonly description: string
+  readonly inputSchema: Record<string, unknown>
+}> => tools
 
 const descriptions: Record<BotToolName, string> = {
   reply:
@@ -333,8 +352,9 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
     await Promise.all(bots.map((bot) => pump(bot)))
   }
 
-  const timer = setInterval(() => void sweep(), options.sweepMs ?? 2000)
-  timer.unref?.()
+  const every = options.sweepMs ?? 2000
+  const timer = every > 0 ? setInterval(() => void sweep(), every) : undefined
+  timer?.unref?.()
 
   // ---- delivery: claim, type, ack ------------------------------------------
 
@@ -405,7 +425,11 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
   }
 
   /** Hands one event over: true once the bot's session took it and it is acknowledged. */
-  async function deliver(bot: { id: string }, place: BotPlace, event: BotEvent): Promise<boolean> {
+  async function deliver(
+    bot: { id: string },
+    place: BotPlace,
+    event: BotEvent,
+  ): Promise<boolean | { readonly until: number }> {
     if (event.permission) {
       // The owner's verdict: pressed in the terminal if that very dialog is still up.
       await place
@@ -416,7 +440,7 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
     }
     const line = await prepare(bot, place, event)
     const taken = await place.send(line, event).catch(() => false)
-    if (!taken) return false
+    if (taken !== true) return taken
     prepared.delete(event.id)
     await store.ack(bot.id, [event.id])
     return true
@@ -451,7 +475,7 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
       { event: "not_saved", event_id: String(event.id) },
       `Throne could not save ${what} in your folder under .throne-chat/inbox/: ${why}. It is kept and tried again, and later events come first meanwhile. Fix that folder, or tell your owner.`,
     )
-    one.told = await place.send(line, event).catch(() => false)
+    one.told = (await place.send(line, event).catch(() => false)) === true
   }
 
   async function pump(bot: { id: string; name: string }): Promise<void> {
@@ -473,13 +497,18 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
           backoff.delete(bot.id)
           break
         }
-        let taken: boolean
+        let taken: boolean | { readonly until: number }
         try {
           taken = await deliver(bot, place, event)
         } catch (error) {
           if (!(error instanceof NotSaved)) throw error
           await store.releaseClaims(bot.id, session)
           await defer(bot, place, event, error.message)
+          continue
+        }
+        if (typeof taken === "object") {
+          await store.releaseClaims(bot.id, session)
+          deferred.set(event.id, { bot: bot.id, until: taken.until, failures: 0, told: true })
           continue
         }
         if (!taken) {
@@ -570,6 +599,20 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
     }
   }
 
+  /** One of its tools, its arguments checked: what it answers, or why it does not. */
+  async function called(auth: BotAuth, name: BotToolName, args: unknown) {
+    const no = (text: string) => ({ text, isError: true })
+    const decoded = decodeExplained(BotTools[name].input, args)
+    if (!decoded.ok) return no(`The arguments do not fit ${name}'s input schema: ${decoded.reason}`)
+    try {
+      return { text: JSON.stringify(await callTool(auth, name, decoded.value)), isError: false }
+    } catch (err) {
+      if (err instanceof ApiError) return no(`Chat refused (${err.code}): ${err.message}`)
+      if (err instanceof PlaceError) return no(err.message)
+      return no("Chat could not do that just now. Try again shortly.")
+    }
+  }
+
   // ---- MCP over HTTP ----------------------------------------------------------
 
   async function request(
@@ -596,22 +639,8 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
         if (typeof name !== "string" || !Object.hasOwn(BotTools, name)) {
           return toolText(`Unknown tool: ${String(name).slice(0, 80)}`, true)
         }
-        const decoded = decodeExplained(BotTools[name as BotToolName].input, params.arguments ?? {})
-        if (!decoded.ok) {
-          return toolText(
-            `The arguments do not fit ${name}'s input schema: ${decoded.reason}`,
-            true,
-          )
-        }
-        try {
-          return toolText(JSON.stringify(await callTool(auth, name as BotToolName, decoded.value)))
-        } catch (err) {
-          if (err instanceof ApiError) {
-            return toolText(`Chat refused (${err.code}): ${err.message}`, true)
-          }
-          if (err instanceof PlaceError) return toolText(err.message, true)
-          return toolText("Chat could not do that just now. Try again shortly.", true)
-        }
+        const { text, isError } = await called(auth, name as BotToolName, params.arguments ?? {})
+        return toolText(text, isError)
       }
     }
     throw new RpcError(-32601, "Method not found")
@@ -691,6 +720,24 @@ export function createBotDoor(store: Store, options: BotDoorOptions = {}): BotDo
           return pump({ id: row.id, name: botName })
         })
         .catch(() => undefined)
+    },
+    look: sweep,
+    async next() {
+      const waiting = await store.db.all<{ id: number; bot_id: string }>(
+        "SELECT id, bot_id FROM chat_bot_events WHERE state IN ('queued', 'claimed') ORDER BY id LIMIT 1000",
+      )
+      const times = waiting.map((one) =>
+        Math.max(
+          deferred.get(one.id)?.until ?? 0,
+          backoff.get(one.bot_id)?.until ?? 0,
+          Date.now() + 500,
+        ),
+      )
+      return times.length > 0 ? Math.min(...times) : undefined
+    },
+    async call(auth, name, args) {
+      if (!Object.hasOwn(BotTools, name)) return { text: `Unknown tool: ${name}`, isError: true }
+      return called(auth, name as BotToolName, args)
     },
     close() {
       closed = true

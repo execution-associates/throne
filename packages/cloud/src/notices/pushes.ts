@@ -1,6 +1,6 @@
 // What is pushed into a cloud machine and where it goes: throne's own webhooks, routes and
-// deliveries (server/src/push/). There is no bot, no Duet and no Claude project to send to here, so a
-// route goes to an agent (agents/heard.ts), to a job, or only to the log.
+// deliveries (server/src/push/). There is no Duet and no Claude project to send to here, so a route goes
+// to an agent (agents/heard.ts), to a bot (bots/bots.ts), to a job, or only to the log.
 import { nextFire, parseCron } from "@throne/chat-server"
 import type { Db } from "@throne/chat-server/pg"
 import { ActionError, runAction, type ThroneAction } from "../../../server/src/actions.ts"
@@ -20,13 +20,14 @@ import { jobHooks } from "../../../server/src/push/jobs.ts"
 import { PushError, PushStore } from "../../../server/src/push/store.ts"
 import { mayTake, resume, unwatch, watch, watching } from "../../../server/src/push/watch.ts"
 import { type Here, openPath } from "../address.ts"
+import type { CloudBots } from "../bots/bots.ts"
 import type { Jobs } from "../jobs/jobs.ts"
 
 /** How often an event whose subscription ended is asked for again: its server may have been signed in to since. */
 const stillMs = 10 * 60_000
 
 const onlyJobs =
-  "Bots, Duet and Claude projects are not reached from the cloud: here a push goes to an agent, a job, or only to the log. From a machine of your own it goes to any of them."
+  "Duet and Claude projects are not reached from the cloud: here a push goes to an agent, a bot, a job, or only to the log. From a machine of your own it goes to any of them."
 const noProject = async (): Promise<never> => {
   throw new ActionError(onlyJobs, 409)
 }
@@ -39,6 +40,7 @@ export interface PushesDeps {
   readonly here: Here
   readonly jobs: () => Jobs
   readonly events: () => Runtime
+  readonly bots: () => CloudBots
   /** Asks a decision model (decisions.ts). */
   readonly decide: (input: {
     state: unknown
@@ -69,9 +71,7 @@ export function cloudPushes(deps: PushesDeps) {
   const delivery = new PushDelivery(
     store,
     {
-      bot: async () => {
-        throw new Away("bots are not in the cloud yet")
-      },
+      bot: (id, event) => deps.bots().push(id, event),
       duet: noProject,
       project: noProject,
       job: (id, run, input) =>
@@ -121,7 +121,7 @@ export function cloudPushes(deps: PushesDeps) {
     bound: () => hooks.boundJobs(),
     rest: {
       log,
-      bots: async () => [],
+      bots: async () => (await deps.bots().chat.store.overview()).bots.map((one) => one.name),
       jobHooks: async () =>
         (await deps.jobs().store.list()).flatMap((job) =>
           job.triggers.flatMap((one) =>
@@ -151,7 +151,8 @@ export function cloudPushes(deps: PushesDeps) {
       if (
         to &&
         Object.entries(to).some(
-          ([kind, given]) => kind !== "job" && kind !== "agent" && given !== undefined,
+          ([kind, given]) =>
+            kind !== "job" && kind !== "agent" && kind !== "bot" && given !== undefined,
         )
       )
         throw new ActionError(onlyJobs, 409)
@@ -212,7 +213,7 @@ export function cloudPushes(deps: PushesDeps) {
         `SELECT min(CASE WHEN d.lease_until>d.due THEN d.lease_until ELSE d.due END) AS at
            FROM push_deliveries d JOIN push_routes r ON r.id=d.route
            WHERE d.state='waiting' AND d.payload IS NOT NULL AND r.enabled=1 AND r.mode='live' AND r.paused_at IS NULL
-             AND r.target->>'kind'='job'`,
+             AND r.target->>'kind' IN ('job','bot')`,
       )
       const still = await db.get(
         "SELECT 1 AS n FROM push_sources p JOIN mcp_event_subscriptions s ON s.id='push_' || p.id WHERE p.enabled=1 AND s.state IN ('blocked','terminated','paused') LIMIT 1",

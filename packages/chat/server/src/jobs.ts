@@ -401,9 +401,7 @@ export class Jobs {
       bot,
     )
     if (!b) throw notFound()
-    return b.channel_seen_at !== null && this.store.clock() - b.channel_seen_at <= this.offlineMs
-      ? b.id
-      : undefined
+    return this.store.isHere(bot, b.channel_seen_at, this.offlineMs + 1) ? b.id : undefined
   }
 
   /**

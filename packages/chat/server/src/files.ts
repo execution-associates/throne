@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { type Attachment, Limits, type Message } from "@throne/chat-protocol"
 import { ApiError, invalid, notFound } from "./errors.ts"
@@ -92,6 +92,23 @@ export function safeName(raw: string | undefined, ext?: readonly string[]): stri
   return name
 }
 
+/** Where the bytes of attachments are, each by its id. */
+export interface Blobs {
+  /** Writes a new one: an id that is there already is refused. */
+  readonly write: (id: string, bytes: Uint8Array) => Promise<void>
+  readonly read: (id: string) => Promise<Uint8Array>
+  /** Nothing, where there is none. */
+  readonly remove: (id: string) => Promise<void>
+}
+const onDisk = (dir: string): Blobs => ({
+  write: async (id, bytes) => {
+    await mkdir(dir, { recursive: true, mode: 0o700 })
+    await writeFile(join(dir, id), bytes, { mode: 0o600, flag: "wx" })
+  },
+  read: (id) => readFile(join(dir, id)),
+  remove: (id) => rm(join(dir, id), { force: true }),
+})
+
 /**
  * Attachments: files people put on a message and files a bot sends back. The
  * bytes live under the data directory, each in a file named by its id alone;
@@ -101,14 +118,14 @@ export class Files {
   readonly maxBytes: number
   private readonly quotaBytes: number
   private readonly quotaFiles: number
-  private readonly dir: string
+  private readonly blobs: Blobs
 
   constructor(
     private readonly store: Store,
     dataDir: string,
     options: StoreOptions,
   ) {
-    this.dir = join(dataDir, "attachments")
+    this.blobs = options.blobs ?? onDisk(join(dataDir, "attachments"))
     this.maxBytes = options.attachmentMaxBytes ?? 10 * 1024 * 1024
     this.quotaBytes = options.quotaBytes ?? 500 * 1024 * 1024
     this.quotaFiles = options.quotaFiles ?? 2000
@@ -118,10 +135,10 @@ export class Files {
     return this.store.db
   }
 
-  private path(id: string): string {
+  private own(id: string): string {
     // Ids are minted here, never taken from a request.
     if (!/^att_[A-Za-z0-9_-]{16}$/.test(id)) throw notFound()
-    return join(this.dir, id)
+    return id
   }
 
   private async save(
@@ -142,12 +159,11 @@ export class Files {
     }
     // Written before its row, and taken away again should the row not be
     // made: the transaction may run more than once (pg.ts), the file must not.
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 })
-    writeFileSync(this.path(id), bytes, { mode: 0o600, flag: "wx" })
+    await this.blobs.write(this.own(id), bytes)
     try {
       await this.insertRow(id, row, owner)
     } catch (err) {
-      rmSync(this.path(id), { force: true })
+      await this.blobs.remove(this.own(id))
       throw err
     }
     return row
@@ -318,9 +334,9 @@ export class Files {
     return row
   }
 
-  private read(row: FileRow): { attachment: Attachment; bytes: Uint8Array } {
+  private async read(row: FileRow): Promise<{ attachment: Attachment; bytes: Uint8Array }> {
     try {
-      return { attachment: toAttachment(row), bytes: readFileSync(this.path(row.id)) }
+      return { attachment: toAttachment(row), bytes: await this.blobs.read(this.own(row.id)) }
     } catch {
       throw notFound()
     }
@@ -352,7 +368,7 @@ export class Files {
       })
       return r
     })
-    rmSync(this.path(row.id), { force: true })
+    await this.blobs.remove(this.own(row.id))
     this.store.wake("person", personId)
   }
 
@@ -362,7 +378,7 @@ export class Files {
       "DELETE FROM chat_attachments WHERE bot_id = ? RETURNING id",
       botId,
     )
-    for (const r of rows) rmSync(this.path(r.id), { force: true })
+    for (const r of rows) await this.blobs.remove(this.own(r.id))
   }
 
   /** Removes uploads no message took within a day. */
@@ -371,7 +387,7 @@ export class Files {
       "DELETE FROM chat_attachments WHERE message_id IS NULL AND created_ms < ? RETURNING id",
       this.store.clock() - 24 * 60 * 60 * 1000,
     )
-    for (const r of stale) rmSync(this.path(r.id), { force: true })
+    for (const r of stale) await this.blobs.remove(this.own(r.id))
     return stale.length
   }
 }

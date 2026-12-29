@@ -1,6 +1,7 @@
 // The agents of a cloud machine: throne's own actions for them (server/src/api.ts) over a core
 // (core.ts) whose terminals are these agents, their turns (turns.ts), and the asks and dialogs with
 // which they reach the person. Everything the page and /mcp show of them comes through here.
+import type { CloudBots } from "../bots/bots.ts"
 import type { Most, Refusal } from "../limits.ts"
 import type { Db } from "@throne/chat-server/pg"
 import { attention } from "@throne/protocol"
@@ -34,7 +35,7 @@ import { Projects } from "../../../server/src/projects.ts"
 import { ReplyInbox } from "../../../server/src/replies.ts"
 import { readSecret, writeSecret } from "../../../server/src/secrets.ts"
 import { voiceActions } from "../../../server/src/voice.ts"
-import { Core, refuses } from "./core.ts"
+import { Core, guestLabel, guestOf, refuses } from "./core.ts"
 import { asAgent, type SecretsPart } from "../apps/secrets.ts"
 import { appPrefix } from "../apps/tools.ts"
 import { home } from "../files/store.ts"
@@ -54,7 +55,9 @@ const there = new Set(
   list_seen mark_seen list_pins pin_agent pin_bot reorder_pins
   list_terminals read_terminal read_transcript send_terminal read_sdk_stream interrupt_terminal
   answer_permission press_dialog_key list_mod_panes get_remote_control list_remote_controls
-  list_bots get_appearance update_appearance list_themes report_scheme get_usage
+  get_appearance update_appearance list_themes report_scheme get_usage
+  list_bots get_bot create_bot update_bot delete_bot start_bot stop_bot restart_bot connect_bot
+  send_bot read_bot_chat answer_bot
   get_ui_state update_ui_state list_providers get_models list_profiles list_subagents
   get_naming report_modal`.split(/\s+/),
 )
@@ -77,6 +80,8 @@ export interface AgentsDeps {
   /** Counts one that an agent or a job starts, or answers why it may not. */
   readonly mayAgent: () => Promise<Refusal | null>
   readonly crowded: () => void
+  /** The bots (bots/bots.ts). */
+  readonly bots: () => CloudBots
   /** Why nothing more can be kept now. */
   readonly full: () => string | undefined
   /** An ask was filed: the person's devices are told. */
@@ -174,6 +179,7 @@ export class Agents {
   private readonly delivery: AskDelivery
   private readonly prompts: PermissionAsks
   private readonly parked: ParkedAgents
+  readonly bots: Bots
 
   static async open(deps: AgentsDeps): Promise<Agents> {
     const here = await deps.net.models()
@@ -217,6 +223,11 @@ export class Agents {
       masks: () => this.masks(),
       key: () => this.key(),
       full: deps.full,
+      about: async (session) => {
+        const of = await core.botOf(session)
+        if (!of) return undefined
+        return of.other ? deps.bots().aboutOther(of.bot, of.other.name) : deps.bots().about(of.bot)
+      },
       atOnce: deps.most.agents_at_once,
       crowded: deps.crowded,
       under: (work) => deps.hold(deps.changing(work)),
@@ -224,6 +235,19 @@ export class Agents {
     })
     runOn(core)
 
+    this.bots = new Bots(db, {
+      connected: () => true,
+      fleet: () => core.fleet(),
+      run: core.run,
+      kill: async (terminal) => void (await core.call("terminal.kill", { terminal })),
+      read: async () => "",
+      keys: async () => {},
+      mod: async () => null,
+      environment: () => undefined,
+      resolveOnce: async () => {
+        throw new Error("a bot in the cloud has the machine's secrets")
+      },
+    })
     const terminals = () => core.fleet().terminals
     const asks = new AgentAsks(db, {
       terminals,
@@ -294,7 +318,7 @@ export class Agents {
       call: core.call,
       runProgram: core.run,
       sdkRunner: ["sdk-run"],
-      bots: new Bots(db, { call: core.call, run: core.run, fleet: () => core.fleet() } as never),
+      bots: this.bots,
       parked: this.parked,
       seen: new Seen(db),
       store: db,
@@ -317,7 +341,7 @@ export class Agents {
         call: core.call,
         replies,
         push: async () => 0,
-        chat: absent,
+        chat: (request, rest) => deps.bots().chat.serveAdmin(request, rest),
         actions: () => this.actions,
         hostname: "cloud",
       }),
@@ -557,6 +581,20 @@ export class Agents {
   private throne: Pick<Parameters<typeof toolsOf>[0], "throne" | "gets"> | undefined
   /** Its tools: throne's, which stay, and the apps' as they are now. */
   private async toolsAt(address: string): Promise<ReadonlyMap<string, AgentTool>> {
+    const { labels } = this.core.fleet().terminals.find((one) => one.address === address) ?? {}
+    const bot = labels?.["throne.bot"] ?? labels?.[guestOf]
+    if (bot === undefined) return this.toolsFor(address)
+    const other = labels?.[guestLabel]
+    const chat = (await this.deps.bots().tools(bot, other)).map((one) => [one.name, one] as const)
+    // With somebody else it has those and no others, whatever the conversation comes to.
+    if (other !== undefined) return new Map(chat)
+    // It asks in its chat, and there alone.
+    const rest = [...(await this.toolsFor(address))].filter(
+      ([name]) => !/^(ask_user|get_ask|list_my_asks|withdraw_ask)$/.test(name),
+    )
+    return new Map([...rest, ...chat])
+  }
+  private async toolsFor(address: string): Promise<ReadonlyMap<string, AgentTool>> {
     const apps = await this.deps.apps(address).catch((error: unknown) => {
       console.log(`agents: the apps' tools were not read: ${String(error)}`)
       return []
@@ -650,6 +688,31 @@ export class Agents {
   terminals() {
     return this.core.fleet().terminals
   }
+  /** Where a bot talks with somebody else than the person: a conversation of their own (core.ts). */
+  guest(bot: string, person: string, name: string): Promise<string> {
+    return this.core.guest(bot, person, name)
+  }
+  /** A line of throne's to a bot. `persons`: what it brings is the person's own word. */
+  async say(address: string, line: string, persons: boolean): Promise<void> {
+    const sdk = this.terminals().find((one) => one.address === address)?.labels["throne.sdk"]
+    if (!sdk) throw new Error("the bot is not there")
+    await this.core.say(sdk, line, persons)
+  }
+  /** All that a deleted bot said, and was told. */
+  async forgetBot(bot: string): Promise<void> {
+    const { db } = this.deps
+    for (const one of this.terminals())
+      if (one.labels["throne.bot"] === bot || one.labels[guestOf] === bot)
+        await this.core.call("terminal.kill", { terminal: one.address })
+    const all = await db.all<{ session: string }>(
+      "SELECT session FROM cloud_bots WHERE bot=? UNION SELECT session FROM cloud_talks WHERE bot=?",
+      bot,
+      bot,
+    )
+    await db.run("DELETE FROM cloud_bots WHERE bot=?", bot)
+    await db.run("DELETE FROM cloud_talks WHERE bot=?", bot)
+    for (const { session } of all) await this.turns.forget(session)
+  }
   /** Says a line to it as delivery does (heard.ts). */
   send(terminal: string, text: string, ifState?: string): Promise<unknown> {
     // What a page, an app or a webhook brings is nobody's word, also where the person's own press
@@ -707,6 +770,8 @@ export class Agents {
   async begin(): Promise<void> {
     await this.sweep()
     await this.turns.begin()
+    // One that was to run, and was cut off before it did.
+    await this.bots.tick()
     await this.prompts.pass()
     this.delivery.kick()
   }
@@ -733,7 +798,7 @@ export class Agents {
       Date.now() - keptDays * 86_400_000,
     )
     const left = await db.all<{ id: string }>(
-      "SELECT id FROM cloud_sessions WHERE id NOT IN (SELECT session FROM cloud_agents) AND id NOT IN (SELECT session FROM parked WHERE session IS NOT NULL)",
+      "SELECT id FROM cloud_sessions WHERE id NOT IN (SELECT session FROM cloud_agents) AND id NOT IN (SELECT session FROM parked WHERE session IS NOT NULL) AND id NOT IN (SELECT session FROM cloud_bots) AND id NOT IN (SELECT session FROM cloud_talks)",
     )
     for (const { id } of left) await this.turns.forget(id)
   }

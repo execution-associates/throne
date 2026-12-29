@@ -27,6 +27,8 @@ export interface AgentTool {
   readonly gives?: (result: string) => Iterable<string>
   /** Asked about each time: no list and no "from now on" allows it (`everyTime`). */
   readonly everyTime?: true
+  /** Its model has it from the start, without looking for it. */
+  readonly first?: true
 }
 
 /**

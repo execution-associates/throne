@@ -21,6 +21,10 @@ export interface Most {
   readonly agents_at_once: number
   /** Agents that agents and jobs start in a day. */
   readonly agents: number
+  /** What bots take up in a day that the person didn't write: their jobs, events, and what others write. */
+  readonly bot_turns: number
+  /** Of those, what others write to them. */
+  readonly other_turns: number
   /** Jobs that agents made, or gave what starts them, and that start by themselves. */
   readonly agent_jobs: number
   /** All that the machine's database holds. */
@@ -35,6 +39,8 @@ export const careful: Most = {
   part_minutes: 15,
   agents_at_once: 10,
   agents: 200,
+  bot_turns: 500,
+  other_turns: 200,
   agent_jobs: 20,
   storage_mb: 1024,
 }
@@ -133,7 +139,7 @@ export const seen = {
 export type Seen = keyof typeof seen
 
 const tables = [
-  "CREATE TABLE IF NOT EXISTS limits_days (day INTEGER PRIMARY KEY, runs INTEGER NOT NULL DEFAULT 0, cpu_ms INTEGER NOT NULL DEFAULT 0, agents INTEGER NOT NULL DEFAULT 0)",
+  "CREATE TABLE IF NOT EXISTS limits_days (day INTEGER PRIMARY KEY, runs INTEGER NOT NULL DEFAULT 0, cpu_ms INTEGER NOT NULL DEFAULT 0, agents INTEGER NOT NULL DEFAULT 0, bot_turns INTEGER NOT NULL DEFAULT 0, other_turns INTEGER NOT NULL DEFAULT 0)",
   // Each run begun, so that one that is asked for again is not counted twice.
   "CREATE TABLE IF NOT EXISTS limits_runs (run TEXT PRIMARY KEY, day INTEGER NOT NULL)",
   // What computes, or did and was not measured yet. `counted` is what the day holds of it.
@@ -267,6 +273,39 @@ export class Limits {
         until: (day + 1) * dayMs,
       })
     sql.exec("UPDATE limits_days SET agents=agents+1 WHERE day=?", day)
+    return null
+  }
+  /** Why a bot takes up nothing now but what the person writes; null when it may, and then it is counted. */
+  turn(other: boolean): Refusal | null {
+    const { most } = this
+    const { day } = this.today()
+    const { sql } = this.storage
+    const [row] = sql
+      .exec<{ bot_turns: number; other_turns: number }>(
+        "SELECT bot_turns, other_turns FROM limits_days WHERE day=?",
+        day,
+      )
+      .toArray()
+    const until = (day + 1) * dayMs
+    if (row!.bot_turns >= most.bot_turns)
+      return this.refused({
+        limit: "bot_turns",
+        most: most.bot_turns,
+        why: `Your bots have taken up ${some(most.bot_turns, "thing")} today beside what you wrote to them, which is as many as they may. What else comes in waits until 00:00 UTC. What you write to them they answer at any time.`,
+        until,
+      })
+    if (other && row!.other_turns >= most.other_turns)
+      return this.refused({
+        limit: "other_turns",
+        most: most.other_turns,
+        why: `Others have written ${some(most.other_turns, "message")} to your bots today, which is as many as they answer. What else they write waits until 00:00 UTC.`,
+        until,
+      })
+    sql.exec(
+      "UPDATE limits_days SET bot_turns=bot_turns+1, other_turns=other_turns+? WHERE day=?",
+      Number(other),
+      day,
+    )
     return null
   }
   /** Why no run could begin now, or null. Nothing is counted. */

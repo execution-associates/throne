@@ -116,6 +116,7 @@ export class Machine extends DurableObject<Env> {
         (one) => !refusedOffLocal("access", one.name, true) && !one.path.startsWith("log/settings"),
       )
       .map((one) => `${one.method} ${one.path}`)
+      .concat(this.parts.bots.offers)
     const app = httpHandler([
       route("/api/offers", () => Response.json({ offers })),
       route("/mcp", ({ request }) =>
@@ -152,6 +153,7 @@ export class Machine extends DurableObject<Env> {
       )
     }
     await this.parts.begin()
+    this.parts.bots.jobs()
     await jobs.begin()
     await this.parts.goOn()
     return {
@@ -258,6 +260,7 @@ export class Machine extends DurableObject<Env> {
       fullFor: (steps) => this.fullFor(steps),
       here,
       hold: (work) => this.ctx.waitUntil(work),
+      bots: () => this.parts.bots,
       createAgent: (asked, run) => this.parts.agents.start(asked, run),
       began: (run) => this.parts.agents.began(run),
       agentIdle: (address) => this.parts.agents.idle(address),

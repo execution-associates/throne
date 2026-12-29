@@ -138,6 +138,10 @@ export class Guard extends DurableObject<Env> {
   async atLimit(limit: Seen): Promise<void> {
     await this.limits.reached(seen[limit](mostOf(this.env, this.ctx.id.toString())))
   }
+  /** Why a bot begins no turn now that the person didn't ask for; null when it may, and then it is counted. */
+  mayTurn(other: boolean): Refusal | null {
+    return this.limits.turn(other)
+  }
   /** Why agents and jobs may start no agent now; null when they may, and then it is counted. */
   mayAgent(): Refusal | null {
     return this.limits.agent()
