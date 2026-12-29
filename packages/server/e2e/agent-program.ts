@@ -1,3 +1,4 @@
+import { givenServers } from "./given-servers.ts"
 import { history, permissionPrompt, ran, status, turn } from "./session.ts"
 
 /** The command a permission dialog on screen asks to run, while one is up. */
@@ -42,6 +43,8 @@ async function respond(input: string) {
   } else if (input.startsWith("FINISH: ")) {
     // A turn that ends as done, for the person to look at.
     turn(input, `Finished ${input.slice(8)}`, "done")
+  } else if (input === "Which servers?") {
+    turn(input, await givenServers(process.argv))
   } else if (input === "Which mod?") {
     const mod = process.argv.find((one) => one.startsWith("--plugin-dir="))
     turn(input, `Mod ${mod ?? "missing"}`)

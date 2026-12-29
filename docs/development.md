@@ -284,8 +284,10 @@ granted to each caller.
     That choice sets every model slot for this session. Tools `list_profiles`,
     `set_profile`, `delete_profile`.
   - `agent-mcp.ts`: the `--mcp-config` file a local Claude Code agent is
-    started or resumed with, its gateway servers (0600, under
-    `THRONE_STATE_DIR/agent-mcp`, pruned after a week).
+    started or resumed with, throne's own server and its gateway servers (0600,
+    under `THRONE_STATE_DIR/agent-mcp`, pruned after a week).
+  - `own-server.ts`: throne's own `/mcp` as `throne` in every local agent's list
+    ([Throne's own server](#thrones-own-server)).
   - `stale-browser-entries.ts`: takes the `/cdp/b/` MCP servers throne 10.37
     and earlier wrote out of a bot's `.mcp.json` as it starts.
   - `llm/`: throne's model gateway at `/llm/` on the local listener, for
@@ -1479,6 +1481,41 @@ enter the harness. Starts and resumes use the current listener address.
   by the user survive cleanup. When the last agent leaves, throne removes its
   entries and deletes an empty file it created. omp loads local skills via
   one `--skill=<dir>` per grant.
+
+#### Throne's own server
+
+Every Claude Code and omp agent throne starts on this machine has this server's
+`/mcp` in its list as `throne`, from its first start, on a fork, on a resume and
+from Done (`own-server.ts`). It is handed over at launch, never written into the
+person's or the project's files: Claude Code's in its `--mcp-config` file, omp's in
+`THRONE_STATE_DIR/omp-mcp/throne/.mcp.json`, a folder given as `--extension`.
+`set_agent_defaults` with `ownServer: "off"` (Settings › Agents › New agents ›
+Throne's tools) stops it from an agent's next start.
+
+- **Not twice.** At each launch throne looks where the harness does: for Claude
+  Code `~/.claude.json` (or `CLAUDE_CONFIG_DIR`'s), its entries for the folder and
+  those above it, and their `.mcp.json`; for omp its own `mcp.json` and the
+  project's. A server at this throne's `/mcp`, by loopback or its hostname behind
+  Access, means it is there already, whatever its name. So does any server named
+  `throne`, which ours would hide. The person's claude.ai connector counts once
+  Claude Code has connected it (`claudeAiMcpEverConnected`), but not for a session
+  on another provider, which has no connectors. One that joins for the first time
+  during a session is met by the mod: the given tools step back (`onceOnly`).
+- **What is listed.** `X-Throne-Surface` says which harness asks, and only narrows
+  the list (`forAgent`): no parts of throne's own clients, nothing listed another
+  way, nothing the session already has. Claude Code hides a mod's `mcp__throne__*`
+  tools behind a server named `throne`, so there the server lists them as the mod
+  describes them, and the mod still answers them (`tool.run`). The asks are the
+  session's own tools. The omp extension has the docs', pages' and log's.
+- **What it costs.** Both harnesses defer: Claude Code puts the tools' names in the
+  first prompt and reads a schema when it wants one, omp has one line,
+  `mcp-throne`, a command with `--help`.
+- **Who asks.** `X-Throne-Terminal`, as for the gateway's servers. `whoami` needs no
+  argument, and `create_agent` nests under its caller.
+- **Not given** to agents on another machine (they do not reach this loopback), to
+  agents on API credits (`sdk-run` takes no servers), to bots (`/bot-mcp` is
+  theirs), or to the agents of a bot that does not get everything
+  (`throne.ownServer=0`, kept for a resume).
 
 Both local harnesses send `X-Throne-Terminal` from `${HC_TERMINAL_ID}` to the
 loopback listener, so the gateway checks each process's own access. Access

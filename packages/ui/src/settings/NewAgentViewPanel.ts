@@ -35,6 +35,9 @@ export const NewAgentViewPanelMessage = UiSchema.TaggedEnum({
   ReceivedHarness: { harness: Harness },
   PickedHarness: { harness: Harness },
   HarnessFailed: { reason: Schema.String },
+  ReceivedServer: { on: Schema.Boolean },
+  PickedServer: { on: Schema.Boolean },
+  ServerFailed: { reason: Schema.String },
 })
 const M = NewAgentViewPanelMessage
 
@@ -94,6 +97,24 @@ export const SaveDefaultHarness = Command.make(
     ),
 )
 
+const serverResult = (answer: Awaited<ReturnType<typeof loadAgentDefaults>>) =>
+  answer.ok
+    ? M.ReceivedServer({ on: answer.value.ownServer !== "off" })
+    : M.ServerFailed({ reason: answer.reason })
+
+export const LoadOwnServer = Command.make("settings/LoadOwnServer", {}, () =>
+  Effect.promise(async () => serverResult(await loadAgentDefaults())),
+)
+
+export const SaveOwnServer = Command.make(
+  "settings/SaveOwnServer",
+  { args: { on: Schema.Boolean } },
+  ({ on }) =>
+    Effect.promise(async () =>
+      serverResult(await saveAgentDefaults({ ownServer: on ? null : "off" })),
+    ),
+)
+
 export const NewAgentViewPanel = Html.component({
   name: "NewAgentViewPanel",
   props: Schema.Struct({ open: OpenRow, core: Schema.String, machines: Schema.Array(Machine) }),
@@ -106,6 +127,9 @@ export const NewAgentViewPanel = Html.component({
     harness: Schema.NullOr(Harness),
     savingHarness: Schema.NullOr(Harness),
     harnessError: Schema.NullOr(Schema.String),
+    server: Schema.NullOr(Schema.Boolean),
+    savingServer: Schema.NullOr(Schema.Boolean),
+    serverError: Schema.NullOr(Schema.String),
   }),
   message: NewAgentViewPanelMessage,
   events: SettingsSectionEvents,
@@ -121,10 +145,14 @@ export const NewAgentViewPanel = Html.component({
       harness: null,
       savingHarness: null,
       harnessError: null,
+      server: null,
+      savingServer: null,
+      serverError: null,
     })
       .run(LoadNewAgentView.make())
       .run(LoadDefaultHarness.make())
-      .run(LoadDefaultMachine.make()),
+      .run(LoadDefaultMachine.make())
+      .run(LoadOwnServer.make()),
   update: {
     ReceivedMachine: ($, { machine }) => $.evolve({ machine, saving: null, machineError: null }),
     PickedMachine: ($, { machine }) =>
@@ -143,6 +171,12 @@ export const NewAgentViewPanel = Html.component({
             SaveDefaultHarness.make({ harness }),
           ),
     HarnessFailed: ($, { reason }) => $.evolve({ savingHarness: null, harnessError: reason }),
+    ReceivedServer: ($, { on }) => $.evolve({ server: on, savingServer: null, serverError: null }),
+    PickedServer: ($, { on }) =>
+      $.model.savingServer !== null || on === $.model.server
+        ? $.model
+        : $.evolve({ savingServer: on, serverError: null }).run(SaveOwnServer.make({ on })),
+    ServerFailed: ($, { reason }) => $.evolve({ savingServer: null, serverError: reason }),
     SucceededLoad: ($, { view }) => $.evolve({ view, error: null }),
     Picked: ($, { view }) =>
       view === $.model.view
@@ -161,6 +195,7 @@ export const NewAgentViewPanel = Html.component({
     const picked = model.saving ?? model.machine
     const selected = picked === core ? "" : picked
     const harness = model.savingHarness ?? model.harness
+    const server = model.savingServer ?? model.server
     const missing = selected && !machines.some((one) => one.name === selected)
     return Setting(
       h,
@@ -262,6 +297,24 @@ export const NewAgentViewPanel = Html.component({
                 ],
               }),
           Hint(h, "Existing agents keep their view. Phones always open Chat."),
+        ),
+        FormRow(
+          h,
+          { label: "Throne's tools" },
+          model.serverError !== null && ErrorLine(h, model.serverError),
+          server === null
+            ? model.serverError === null && Loading(h, "Loading…")
+            : Segmented(h, {
+                label: "Whether agents get Throne's own MCP server",
+                items: [
+                  { label: "On", on: server, message: M.PickedServer({ on: true }) },
+                  { label: "Off", on: !server, message: M.PickedServer({ on: false }) },
+                ],
+              }),
+          Hint(
+            h,
+            "Claude Code and Oh My Pi on this machine get Throne's own MCP server, unless they have it already. It counts from an agent's next start.",
+          ),
         ),
       ),
     )

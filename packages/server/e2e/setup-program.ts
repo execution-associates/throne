@@ -5,6 +5,7 @@
 // one on omp asks its provider for real, with the key its own config names a command for.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { givenServers } from "./given-servers.ts"
 
 const [name, ...args] = process.argv.slice(2) as [string, ...string[]]
 const home = process.env.HOME!
@@ -134,6 +135,7 @@ else if (name === "omp") {
   writeFileSync("/proc/self/comm", "omp")
   say(`omp answered: ${said.choices?.[0]?.message.content ?? answer.status}`)
   say(`skipped its setup: ${process.env.OMP_SKIP_SETUP}`)
+  say(await givenServers(args))
   process.stdout.write("\x1b]7501;state=idle:app=omp\x1b\\")
   process.stdin.resume()
 } else if (name === "claude") {

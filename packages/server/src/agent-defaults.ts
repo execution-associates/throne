@@ -33,6 +33,8 @@ export interface AgentDefaults {
   readonly claudeEffort?: string
   /** The extra CLI flags typed last (Advanced). */
   readonly extraArgs?: string
+  /** off: an agent is not given throne's own MCP server (own-server.ts); absent: it is. */
+  readonly ownServer?: "off"
   readonly projects: Readonly<Record<string, ProjectDefaults>>
 }
 
@@ -48,6 +50,7 @@ export interface DefaultsChange {
   readonly claudeModel?: string | null
   readonly claudeEffort?: string | null
   readonly extraArgs?: string | null
+  readonly ownServer?: "off" | null
 }
 
 export interface ProjectChange {
@@ -114,6 +117,7 @@ export class AgentDefaultsStore {
       claudeModel: text(raw.claudeModel),
       claudeEffort: text(raw.claudeEffort),
       extraArgs: text(raw.extraArgs),
+      ownServer: raw.ownServer === "off" ? "off" : undefined,
       projects,
     })
   }

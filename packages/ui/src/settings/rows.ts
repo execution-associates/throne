@@ -67,7 +67,12 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   row("appearance", "codex-usage", "Show Codex usage", ["Footer"]),
   row("appearance", "exa-mark", "Show EXA wordmark", ["Footer", "Execution Associates"]),
 
-  row("agents", "new", "New agents", ["Default agent", "Default machine", "Default view"]),
+  row("agents", "new", "New agents", [
+    "Default agent",
+    "Default machine",
+    "Default view",
+    "Throne's tools",
+  ]),
   row("agents", "setup", "What agents run on", [
     "Claude, Codex, another provider",
     "Install",

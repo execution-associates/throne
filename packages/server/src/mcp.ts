@@ -143,6 +143,7 @@ async function legacyPost(
   request: Request,
   more?: Instructions,
   views?: ReadonlyArray<View>,
+  about = base,
 ): Promise<Request | Response> {
   const error = (code: number, message: string) =>
     Response.json({ jsonrpc: "2.0", id: null, error: { code, message } }, { status: 400 })
@@ -176,7 +177,7 @@ async function legacyPost(
             : {}),
         },
         serverInfo: { name: "throne", version: throneVersion, icons: [throneIcon] },
-        instructions: base + (more ? await more() : ""),
+        instructions: about + (more ? await more() : ""),
       },
     })
   }
@@ -200,6 +201,8 @@ export async function serveMcp(
   more?: Instructions,
   /** The views this caller may open: the same array on every request. */
   views?: ReadonlyArray<View>,
+  /** What the server says of itself, where that is not the whole of it. */
+  about?: string,
 ): Promise<Response> {
   const version = request.headers.get("MCP-Protocol-Version")
   if (
@@ -209,19 +212,23 @@ export async function serveMcp(
     (version === null || legacyVersions.includes(version)) &&
     request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() === "application/json"
   ) {
-    const adapted = await legacyPost(request, more, views)
+    const adapted = await legacyPost(request, more, views, about)
     if (adapted instanceof Response) return adapted
     request = adapted
   }
   const response = await appOf(views).handler(request, Context.make(RequestTools, tools))
   // Effect's server instructions are static. Only enrich an admitted discovery,
   // never a failed request or another caller's shared registration.
-  if (!more || response.status !== 200 || request.headers.get("Mcp-Method") !== "server/discover")
+  if (
+    (!more && !about) ||
+    response.status !== 200 ||
+    request.headers.get("Mcp-Method") !== "server/discover"
+  )
     return response
-  const extra = await more()
-  if (!extra) return response
+  const extra = more ? await more() : ""
+  if (!extra && !about) return response
   const reply = await response.json()
-  if (reply.result) reply.result.instructions += extra
+  if (reply.result) reply.result.instructions = (about ?? reply.result.instructions) + extra
   const headers = new Headers(response.headers)
   headers.delete("content-length")
   return Response.json(reply, { headers })

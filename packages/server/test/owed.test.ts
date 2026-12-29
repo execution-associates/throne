@@ -107,6 +107,7 @@ async function world(
     provision: async () => ({}),
     projects: () => projectList.list(),
     gatewayUrl: "http://127.0.0.1:8390/llm",
+    agentStateDir: temp(),
     resolve: async (reference) => `resolved(${reference})`,
     terminals: {
       ...(options.drafts && { drafts: options.drafts }),
@@ -409,7 +410,13 @@ test("an agent starts with its title, machine, profile, branch, base, in a scrat
   expect(w.runs[0]).toMatchObject({
     // A profile on throne's gateway, with a model it translates (gateway-mode.ts).
     // Nobody accepted bypass permissions mode in the Claude Code of a test's machine.
-    argv: ["claude", "--permission-mode", "default"],
+    // The file is throne's own MCP server (own-server.ts).
+    argv: [
+      "claude",
+      "--permission-mode",
+      "default",
+      expect.stringMatching(/^--mcp-config=.+\/agent-mcp\/agent-/),
+    ],
     cwd: "/p/throne",
     labels: {
       "throne.kind": "agent",
