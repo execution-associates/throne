@@ -5703,7 +5703,8 @@ export const App = Html.component({
     HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
     // Files agents ask to show (open_file).
     Subscription.make("open-file", "live", () => openFileAsks),
-    Subscription.make("themes", "live", () => themeChanges),
+    // Where no folder of themes is watched, nothing would ever come: a stream less to hold open.
+    offers("GET themes/stream") && Subscription.make("themes", "live", () => themeChanges),
     Subscription.make("send-key", model.appearance.send ?? "enter", (send) => keepSendKey(send)),
     // The agent whose asks the pane shows keeps its terminal's ask band to one line.
     (() => {

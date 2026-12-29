@@ -488,18 +488,21 @@ export class Turns {
   /** Lines of a conversation by their numbers, the first is 1. */
   async lines(session: string, offset: number, limit: number) {
     const { db } = this.deps
-    const last =
-      (await db.get<{ n: number | null }>(
-        "SELECT max(n) AS n FROM cloud_lines WHERE session=?",
-        session,
-      ))!.n ?? 0
     const first = Math.max(1, offset)
-    const rows = await db.all<{ record: string }>(
-      "SELECT record FROM cloud_lines WHERE session=? AND n>=? ORDER BY n LIMIT ?",
-      session,
-      first,
-      Math.min(limit, 500),
-    )
+    // Both of one moment, or a line that comes between them is in the page and past its cursor.
+    const { last, rows } = await db.tx(async () => ({
+      last:
+        (await db.get<{ n: number | null }>(
+          "SELECT max(n) AS n FROM cloud_lines WHERE session=?",
+          session,
+        ))!.n ?? 0,
+      rows: await db.all<{ record: string }>(
+        "SELECT record FROM cloud_lines WHERE session=? AND n>=? ORDER BY n LIMIT ?",
+        session,
+        first,
+        Math.min(limit, 500),
+      ),
+    }))
     const records = rows.map((row) => `${row.record}\n`)
     return { text: records.join(""), first, last: first + records.length - 1, lines: last }
   }

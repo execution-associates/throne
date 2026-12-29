@@ -4,7 +4,8 @@ import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, expect, jest, test } from "bun:test"
 import { Ledger } from "../src/agents/ledger.ts"
 import { askModel, type ModelCall, type ModelEnv, type Spent } from "../src/agents/model.ts"
-import { stream } from "../src/agents/pages.ts"
+import { personsPage } from "../src/address.ts"
+import { joinLive, stream, tellLive } from "../src/agents/pages.ts"
 
 const spent: Spent[] = []
 beforeEach(() => void spent.splice(0))
@@ -208,6 +209,32 @@ test("a stream ends after ten minutes, and has told the page to open another at 
   jest.advanceTimersByTime(60_000)
   await rest
   expect(over).toBe(true)
+})
+
+test("the last that a page hears as it opens is how the fleet stands, also when it changes meanwhile", async () => {
+  const heard: string[] = []
+  const socket = { send: (frame: string) => void heard.push(frame) }
+  const held = { acceptWebSocket: () => {}, getWebSockets: () => [socket] } as never
+  Object.assign(globalThis, {
+    WebSocketPair: function () {
+      return { 0: {}, 1: socket }
+    },
+  })
+  let asked = 0
+  const joins = joinLive(
+    new Request(`${personsPage}/ws/fleet`, { headers: { upgrade: "websocket" } }),
+    held,
+    async () => {
+      if (asked++ > 0) return "now"
+      // It changes while the first answer is on its way, and that is told first.
+      tellLive(held, "fleet", "now")
+      return "before"
+    },
+  )
+  // What answers a socket's request is Cloudflare's own: Bun has no such Response.
+  await joins.catch(() => undefined)
+  expect(heard.length).toBeGreaterThan(1)
+  expect(heard.at(-1)).toBe("now")
 })
 
 test("a guard's table from before is given what it has not, and keeps its calls", async () => {
