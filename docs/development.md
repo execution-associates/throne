@@ -74,6 +74,20 @@ granted to each caller.
     caller. The caller is what the site says it is, in the header `throne-caller`
     (`caller`, `address.ts`), which it sets on every request it hands on and takes
     from none; a page's frame may load some hundreds of files at once.
+  - What a deployment gives the Worker, besides the bindings of `scripts/bundle.ts` (`Env`, `src/guard.ts`):
+
+    | Name                          |                                                                                       | Example                                                                                                                    |
+    | ----------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+    | `SEALING_KEY`                 | secret, and never changed: what is sealed opens with it alone                         | 32 random bytes in base64 (`openssl rand -base64 32`)                                                                      |
+    | `SITE`                        | the site's origin                                                                     | `https://throne.example`                                                                                                   |
+    | `PAGES`                       | the origin that has pages' frames and nothing else; without it they are on the site's | `https://throne-pages.example.workers.dev`                                                                                 |
+    | `MODEL_URL`                   | the models' provider, without `/v1/messages`; none, no agents                         | `https://api.anthropic.com`                                                                                                |
+    | `MODEL_KEY`                   | secret: the key for it                                                                |                                                                                                                            |
+    | `MODELS`                      | the first is the default; `price` is dollars for a million tokens                     | `[{"id":"a-model","context":200000,"max_tokens":8000,"price":{"input":1,"output":5,"cache_read":0.1,"cache_write":1.25}}]` |
+    | `OWN_MODEL_URL`               | where a person's own key is used; none, they can set none                             | `https://api.anthropic.com`                                                                                                |
+    | `METER`                       | a service binding with `may` and `spent`; none, no model but on a person's own key    |                                                                                                                            |
+    | `HOOKS_LIMIT`, `FRAMES_LIMIT` | rate limit bindings                                                                   | 120 and 1200 in 60 seconds                                                                                                 |
+
   - Its tests ask nobody outside: names under `.example` are answered by the
     test itself (`hosts`, `test/running.ts`).
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window
