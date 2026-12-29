@@ -67,8 +67,8 @@ export async function cut(): Promise<void> {
 /** What the Workers printed since they last started. */
 export const printed = () => readFileSync(join(kept, "log"), "utf8")
 
-/** Runs them for the length of a test file. Called once, at its top. */
-export function useMachines(): void {
+/** Runs them for the length of a test file, with what its deployment gives them. Called once, at its top. */
+export function useMachines(vars: Readonly<Record<string, string>> = {}): void {
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "throne-cloud-"))
     kept = mkdtempSync(join(tmpdir(), "throne-cloud-state-"))
@@ -87,8 +87,13 @@ export function useMachines(): void {
         main: "worker.js",
         no_bundle: true,
         ...settings,
-        vars: { SEALING_KEY: key },
-        services: [{ binding: "DOOR", service: "cloud-test", entrypoint: "Door" }],
+        vars: { SEALING_KEY: key, ...vars },
+        services: [
+          { binding: "DOOR", service: "cloud-test", entrypoint: "Door" },
+          ...(vars.OUTSIDE
+            ? [{ binding: "METER", service: "cloud-test", entrypoint: "TestMeter" }]
+            : []),
+        ],
         rules: [{ type: "Text", globs: ["*.txt"], fallthrough: false }],
         worker_loaders: [{ binding: "LOADER" }],
         durable_objects: { bindings: [{ name: "GUARDS", class_name: "Guard" }] },
@@ -139,5 +144,5 @@ export const as = (whose: string) => {
     if (error) throw new Error(error.message)
     return { isError: result.isError === true, text: String(result.content?.[0]?.text) }
   }
-  return { ask, rpc, tool }
+  return { whose, ask, rpc, tool }
 }

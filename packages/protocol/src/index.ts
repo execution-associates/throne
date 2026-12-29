@@ -138,6 +138,11 @@ export const Fleet = Schema.Struct({
   core: Schema.String,
   connected: Schema.Boolean,
   terminals: Schema.Array(Terminal),
+  /**
+   * Another number whenever something a page shows may have changed. Given, the page reads then and
+   * not by the clock, so that a throne nobody uses can sleep (packages/cloud). Absent: by the clock.
+   */
+  news: Schema.optionalKey(Schema.Number),
 })
 export type Fleet = typeof Fleet.Type
 

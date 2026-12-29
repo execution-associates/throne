@@ -6,10 +6,13 @@
 // It holds the machine's alarm too: an object inside another (a facet) can set none.
 import { DurableObject } from "cloudflare:workers"
 import { createHash, hkdfSync } from "node:crypto"
+import { Ledger } from "./agents/ledger.ts"
+import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
+import { joinFleet, tellFleet } from "./agents/pages.ts"
 import { runtime } from "./settings.ts"
 import program from "./throne.txt"
 
-export interface Env {
+export interface Env extends ModelEnv {
   readonly GUARDS: DurableObjectNamespace<Guard>
   readonly LOADER: WorkerLoader
   /** What each machine's own sealing key is made from: 32 bytes or more, in base64. */
@@ -25,7 +28,9 @@ const version = createHash("sha256")
 const againMs = 60_000
 
 export class Guard extends DurableObject<Env> {
-  private machine(): { fetch(request: Request): Promise<Response>; tick(): Promise<void> } {
+  private readonly ledger = new Ledger(this.ctx.storage, this.env)
+
+  private machine() {
     return this.ctx.facets.get("throne", () => {
       const id = this.ctx.id.toString()
       const worker = this.env.LOADER.get(`${id}:${version}`, () => ({
@@ -36,6 +41,7 @@ export class Guard extends DurableObject<Env> {
           SEALING_KEY: sealingKey(this.env.SEALING_KEY, id),
           MACHINE: id,
           HOST: this.ctx.exports.Host({ props: { machine: id } }),
+          AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
         },
         // What it fetches is what somebody typed or a connected app said: public addresses alone.
         globalOutbound: this.ctx.exports.Net({}),
@@ -44,19 +50,38 @@ export class Guard extends DurableObject<Env> {
     })
   }
 
-  override fetch(request: Request): Promise<Response> {
-    return this.machine().fetch(request)
+  override async fetch(request: Request): Promise<Response> {
+    return (
+      (await joinFleet(request, this.ctx, () => this.machine().fleet())) ??
+      this.machine().fetch(request)
+    )
   }
+
+  // What the machine's agents ask through their host (agents/host.ts).
+  ask(call: ModelCall): Promise<Response> {
+    const net = this.ctx.exports.Net({}) as { fetch(request: Request): Promise<Response> }
+    return askModel(this.env, this.ctx.id.toString(), this.ledger, net, call)
+  }
+  left(id?: string): Promise<void> {
+    return this.ledger.left(id)
+  }
+  tell(fleet: string): number {
+    return tellFleet(this.ctx, fleet)
+  }
+  /** A page that left. Being told so is all there is to do. */
+  webSocketClose(): void {}
 
   /** When the machine is to be woken next: its own word alone (jobs/host.ts). */
   async lookAt(at: number | null): Promise<void> {
-    if (at === null) await this.ctx.storage.deleteAlarm()
-    else await this.ctx.storage.setAlarm(at)
+    const soonest = Math.min(at ?? Infinity, this.ledger.owes() ?? Infinity)
+    if (soonest === Infinity) await this.ctx.storage.deleteAlarm()
+    else await this.ctx.storage.setAlarm(soonest)
   }
 
   override async alarm(): Promise<void> {
     // Set first: the machine sets its own in the course of it, and this one stands if it cannot.
     await this.ctx.storage.setAlarm(Date.now() + againMs)
+    await this.ledger.tell()
     try {
       await this.machine().tick()
     } catch (error) {
