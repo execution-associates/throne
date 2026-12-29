@@ -1392,7 +1392,16 @@ test("a terminal comes in the browser where it was asked for, and one that sleep
       await page.setCookie({ name: "as", value: "account-gus-77777", url: at })
       const before = joined
       await page.goto(`${at}${path}`)
-      await until(async () => joined > before)
+      await until(async () => joined > before).catch(async () => {
+        const seen = await page.evaluate(async () => [
+          location.href,
+          document.body.innerText,
+          ...performance.getEntriesByType("resource").map((one) => new URL(one.name).pathname),
+          ...((await navigator.locks.query()).held ?? []).map((one) => `held: ${one.name}`),
+        ])
+        const all = (await from.pages()).map((one) => one.url())
+        throw new Error(`no shell was offered:\n${[...seen, "", ...all].join("\n")}`)
+      })
       await page.goto(`${at}/open/#/agents`)
       return page
     }
