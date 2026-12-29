@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer-core"
 import type { AskEventLine } from "../src/ask-event-log.ts"
 import { migrateAll } from "../src/store.ts"
+import { ownHomes } from "./leftovers.ts"
 
 export interface System {
   readonly base: string
@@ -25,6 +26,8 @@ export interface System {
 
 const root = resolve(import.meta.dir, "../../..")
 const host = "127.0.0.1"
+/** Every journey's home folder starts with it: what is left of a killed run is found by it. */
+const homes = ownHomes(homedir())
 
 export async function chooseMenu(
   page: Page,
@@ -191,7 +194,7 @@ const live = (motion: boolean) =>
     App,
     Effect.gen(function* () {
       const home = yield* Effect.acquireRelease(
-        Effect.promise(() => mkdtemp(join(homedir(), "throne-e2e-"))),
+        Effect.promise(() => mkdtemp(homes)),
         (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
       )
       const { address } = yield* Effect.acquireRelease(
