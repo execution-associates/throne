@@ -416,11 +416,21 @@ export class Shell {
       "unavailable",
     )
   }
-  private async starts(params: Raw): Promise<{ readonly at: Offer; readonly got: Raw }> {
+  /** Said once, in the first terminal of a browser, where they have had one in another. */
+  private greeting({ browser }: Offer): string | undefined {
+    if (this.browsers[browser]) return undefined
+    const others = [...new Set(Object.values(this.browsers).map((one) => one.label))]
+    return others.length === 0
+      ? undefined
+      : `Files you made in ${others.slice(-2).join(" or ")} are not here: each browser has its own.`
+  }
+  private async starts(
+    params: (at: Offer) => Raw,
+  ): Promise<{ readonly at: Offer; readonly got: Raw }> {
     const ask = async () => {
       const at = await this.where()
       const ms = this.seen.has(at.browser) ? answerMs : startMs
-      return { at, got: (await this.ask(at.page, "terminal.run", params, ms)) as Raw }
+      return { at, got: (await this.ask(at.page, "terminal.run", params(at), ms)) as Raw }
     }
     try {
       return await ask()
@@ -435,19 +445,29 @@ export class Shell {
     labels: Readonly<Record<string, string>>,
   ): Promise<{ address: string }> {
     const { argv, cwd, env, stay } = params
-    const { at, got } = await this.starts({
-      // A command's shell stays when it has ended, as throne has it on a machine (launch.ts); without
-      // one it is a login shell alone.
-      ...(stay === true
-        ? {
-            argv: ["sh", "-lc", 'eval "$1"; exec "${SHELL:-sh}" -l', "sh", (argv as string[])[2]],
-          }
-        : {}),
-      ...(cwd === undefined ? {} : { cwd }),
-      ...(env === undefined ? {} : { env }),
-      // It is there again when the page is loaded again, and gone when its shell is left.
-      keep: true,
-      rm: true,
+    const { at, got } = await this.starts((at) => {
+      const greeting = this.greeting(at)
+      return {
+        // A command's shell stays when it has ended, as throne has it on a machine (launch.ts); without
+        // one it is a login shell alone.
+        ...(stay === true || greeting !== undefined
+          ? {
+              argv: [
+                "sh",
+                "-lc",
+                '[ -z "$2" ] || printf "%s\\n\\n" "$2"; eval "$1"; exec "${SHELL:-sh}" -l',
+                "sh",
+                stay === true ? (argv as string[])[2] : "",
+                greeting ?? "",
+              ],
+            }
+          : {}),
+        ...(cwd === undefined ? {} : { cwd }),
+        ...(env === undefined ? {} : { env }),
+        // It is there again when the page is loaded again, and gone when its shell is left.
+        keep: true,
+        rm: true,
+      }
     })
     if (!own.test(String(got?.address)))
       throw new ShellError("no terminal was opened", "spawn_failed")

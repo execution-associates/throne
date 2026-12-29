@@ -1406,6 +1406,7 @@ test("a terminal comes in the browser where it was asked for, and one that sleep
     await until(async () => desk.url().includes("browser-linux~"), startMs)
     await shows(desk, /⇒/)
     expect(await its()).toEqual(["browser-linux/t1"])
+    expect(await screen(desk)).not.toContain("Files you made")
     await type(desk, "echo at the desk > where; clear")
 
     // And one on the phone comes there, though Linux runs at the desk: it is another, with other files.
@@ -1415,9 +1416,15 @@ test("a terminal comes in the browser where it was asked for, and one that sleep
     await until(async () => phone.url().includes("browser-iphone~"), startMs)
     await shows(phone, /⇒/)
     expect(await its()).toEqual(["browser-iphone/t1", "browser-linux/t1"])
-    await type(phone, "ls; echo looked")
+    // They are told once, before they look for their files.
+    const plain = async () => (await screen(phone)).replaceAll("\n", "")
+    expect(await plain()).toContain(
+      "Files you made in Chrome on Linux are not here: each browser has its own.",
+    )
+    if (process.env.SHOTS) await phone.screenshot({ path: `${process.env.SHOTS}/greeting.png` })
+    await type(phone, "clear; ls; echo looked")
     await shows(phone, /^looked$/m)
-    expect(await screen(phone)).not.toContain("where")
+    expect(await screen(phone)).not.toMatch(/^where/m)
     // Each goes on in its own, and the other says so.
     await phone.goto(`${at}/open/#/agent/browser-linux~t1`)
     await until(() =>
