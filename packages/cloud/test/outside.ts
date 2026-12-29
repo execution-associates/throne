@@ -12,6 +12,8 @@ export type Step =
 
 export interface ModelRequest {
   readonly key: string | null
+  /** Which provider was asked. */
+  readonly host: string
   readonly body: {
     readonly model: string
     readonly max_tokens: number
@@ -149,6 +151,7 @@ const server = Bun.serve({
     if (url.pathname.endsWith("/v1/messages")) {
       const asked: ModelRequest = {
         key: request.headers.get("x-api-key"),
+        host: url.pathname.split("/")[2]!,
         body: (await request.json()) as ModelRequest["body"],
         gone: false,
       }
@@ -173,9 +176,9 @@ const at = `http://127.0.0.1:${server.port}`
 /** What the deployment gives the Worker. */
 export const vars = {
   OUTSIDE: at,
-  MODEL_URL: `${at}/ours`,
+  MODEL_URL: "https://ours.example.org",
   MODEL_KEY: "the-deployment's-key",
-  OWN_MODEL_URL: `${at}/own`,
+  OWN_MODEL_URL: "https://own.example.org",
   MODELS: JSON.stringify([
     {
       id: "model-large",

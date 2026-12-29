@@ -2,6 +2,7 @@
 // each of those is named below, and everything else is the same file a machine runs.
 import { builtinModules } from "node:module"
 import { dirname, join, resolve } from "node:path"
+import { runtime } from "../src/settings.ts"
 
 const cloud = join(import.meta.dir, "..")
 const server = join(cloud, "../server/src")
@@ -66,7 +67,6 @@ export async function build(options: {
 }
 
 export const settings = {
-  compatibility_date: "2026-12-17",
-  // The last: what a job's script fetches goes by the public way, also to the site's own addresses.
-  compatibility_flags: ["nodejs_compat", "fetch_redirect_error", "global_fetch_strictly_public"],
+  compatibility_date: runtime.compatibilityDate,
+  compatibility_flags: runtime.compatibilityFlags,
 }

@@ -26,6 +26,7 @@ import { serveMcp } from "../../server/src/mcp.ts"
 import { Sealer } from "../../server/src/sealer.ts"
 import { Agents } from "./agents/agents.ts"
 import type { AgentHost } from "./agents/host.ts"
+import { Chores } from "./chores.ts"
 import { opened } from "./db/sqlite.ts"
 import type { Host } from "./jobs/host.ts"
 import { Jobs } from "./jobs/jobs.ts"
@@ -130,7 +131,7 @@ export class Machine extends DurableObject<Env> {
       hold: (work) => this.ctx.waitUntil(work),
       createAgent: (asked) => agents.start(asked),
       agentIdle: (address) => agents.idle(address),
-      alsoAt: () => agents.nextAt(),
+      chores: new Chores(db, log, () => agents),
     }))
     const agents: Agents = (this.agents = await Agents.open({
       db,
@@ -169,7 +170,6 @@ export class Machine extends DurableObject<Env> {
   /** The guard's alarm: whatever is due. */
   async tick(): Promise<void> {
     const { jobs, agents } = await this.ready()
-    await agents.tick()
     await jobs.tick()
     agents.moved()
   }

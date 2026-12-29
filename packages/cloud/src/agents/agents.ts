@@ -416,7 +416,7 @@ export class Agents {
     await this.turns.goOn()
   }
   /** When the next ask is settled by time alone: it runs out, or its dismissal can't be undone any more. */
-  async nextAt(): Promise<number | null> {
+  async at(): Promise<number | null> {
     const row = await this.deps.db.get<{ at: number | null }>(
       "SELECT min(at) AS at FROM (SELECT min(deadline_ms) AS at FROM agent_asks WHERE state='open' UNION ALL SELECT min(tell_ms) AS at FROM agent_asks WHERE state='dropped')",
     )

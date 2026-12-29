@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Throne: a Bun server (`packages/server`), an Effect UI built into its binary (`packages/ui`), chat (`packages/chat`, in the server's process), the wire types they share (`packages/protocol`), a Claude Code mod (`mod`), a Tauri desktop app that opens a throne server (`desktop`), and a Capacitor iPhone app that does the same, shipped through TestFlight (`mobile`). README.md says what throne is and how to install it; docs/development.md describes every piece and how to run it.
+Throne: a Bun server (`packages/server`), an Effect UI built into its binary (`packages/ui`), chat (`packages/chat`, in the server's process), the wire types they share (`packages/protocol`), the same server on Cloudflare for many accounts (`packages/cloud`), a Claude Code mod (`mod`), a Tauri desktop app that opens a throne server (`desktop`), and a Capacitor iPhone app that does the same, shipped through TestFlight (`mobile`). README.md says what throne is and how to install it; docs/development.md describes every piece and how to run it.
 
 ## Working here
 

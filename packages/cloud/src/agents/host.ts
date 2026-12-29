@@ -4,6 +4,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers"
 import type { Env } from "../guard.ts"
 import { isPublic } from "../jobs/host.ts"
+import { runtime } from "../settings.ts"
 import { askModel, type ModelCall, modelsOf } from "./model.ts"
 import { readPage, type Page } from "./web.ts"
 
@@ -43,6 +44,11 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
     return GUARDS.get(GUARDS.idFromString(this.ctx.props.machine))
   }
 
+  /** The public internet alone (jobs/host.ts), for a page and for a model alike. */
+  private get net() {
+    return this.ctx.exports.Net({}) as { fetch(request: Request): Promise<Response> }
+  }
+
   models() {
     return modelsOf(this.env)
   }
@@ -60,6 +66,7 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
           return told
         },
       },
+      this.net,
       call,
     )
   }
@@ -71,8 +78,7 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
 
   /** A public page's words. */
   page(address: string): Promise<Page> {
-    const net = this.ctx.exports.JobNet({}) as { fetch(request: Request): Promise<Response> }
-    return readPage(address, isPublic, (request) => net.fetch(request))
+    return readPage(address, isPublic, (request) => this.net.fetch(request))
   }
 
   /** Runs the body of an async function, with nothing to reach but, where `net`, what anyone does. */
@@ -80,15 +86,14 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
     // A new isolate for each: nothing of one run is there in another.
     const id = `code:${this.ctx.props.machine}:${crypto.randomUUID()}`
     const worker = this.env.LOADER.get(id, () => ({
-      compatibilityDate: "2026-12-17",
-      compatibilityFlags: ["nodejs_compat"],
+      ...runtime,
       mainModule: "main.js",
       modules: {
         "main.js": { js: runner },
         "program.js": { js: `export default async () => {\n${code}\n}\n` },
       },
       env: {},
-      globalOutbound: net ? this.ctx.exports.JobNet({}) : null,
+      globalOutbound: net ? this.net : null,
       limits: { cpuMs: 30_000, subRequests: 50 },
     }))
     return (worker.getEntrypoint() as { run(): Promise<Ran> }).run()

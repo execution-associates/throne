@@ -2,7 +2,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers"
 import { hookUrl, machineUrl } from "../src/address.ts"
 import type { Asked, Spent } from "../src/agents/model.ts"
-import { JobNet as Net } from "../src/jobs/host.ts"
+import { Net as Outside } from "../src/jobs/host.ts"
 export { AgentHost, Door, Guard, Host } from "../src/worker.ts"
 
 interface Env {
@@ -20,7 +20,7 @@ export default {
 }
 
 /** The internet, where `*.example.org` is the test's. */
-export class JobNet extends Net {
+export class Net extends Outside {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
     const { OUTSIDE } = this.env as unknown as Env

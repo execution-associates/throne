@@ -106,6 +106,7 @@ export async function askModel(
   env: ModelEnv,
   machine: string,
   ledger: Pick<Ledger, "may" | "spent">,
+  net: { fetch(request: Request): Promise<Response> },
   call: ModelCall,
 ): Promise<Response> {
   const spec = specs(env).find((one) => one.id === call.model)
@@ -126,25 +127,26 @@ export async function askModel(
   const count = new Count()
   let answer: Response
   try {
-    answer = await fetch(`${base.replace(/\/$/, "")}/v1/messages`, {
-      method: "POST",
-      redirect: "manual",
-      headers: {
-        "content-type": "application/json",
-        "anthropic-version": "2023-06-01",
-        "x-api-key": call.key ?? env.MODEL_KEY ?? "",
-      },
-      body: JSON.stringify({
-        ...(JSON.parse(call.body) as object),
-        ...spec.request,
-        ...(call.effort && spec.efforts?.includes(call.effort)
-          ? { output_config: { effort: call.effort } }
-          : {}),
-        model: spec.id,
-        max_tokens: spec.max_tokens,
-        stream: true,
+    answer = await net.fetch(
+      new Request(`${base.replace(/\/$/, "")}/v1/messages`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "anthropic-version": "2023-06-01",
+          "x-api-key": call.key ?? env.MODEL_KEY ?? "",
+        },
+        body: JSON.stringify({
+          ...(JSON.parse(call.body) as object),
+          ...spec.request,
+          ...(call.effort && spec.efforts?.includes(call.effort)
+            ? { output_config: { effort: call.effort } }
+            : {}),
+          model: spec.id,
+          max_tokens: spec.max_tokens,
+          stream: true,
+        }),
       }),
-    })
+    )
   } catch {
     await ledger.spent(call.id, count.tokens(), false)
     return refusal("the model could not be reached", 502)

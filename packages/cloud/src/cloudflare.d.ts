@@ -28,7 +28,7 @@ declare global {
   interface OwnExports {
     Host(options: { props: { machine: string } }): unknown
     AgentHost(options: { props: { machine: string } }): unknown
-    JobNet(options: object): unknown
+    Net(options: object): unknown
   }
   interface WorkerCode {
     compatibilityDate: string

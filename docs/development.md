@@ -17,6 +17,19 @@ granted to each caller.
   throne server; see [The desktop app](#the-desktop-app).
 - `packages/link`: the encrypted channel between that app and a machine, over a
   relay that reads none of it; see [The link](#the-link).
+- `packages/cloud`: Throne for many accounts on Cloudflare, out of the server's
+  own code. The site reaches it through `Door` (`worker.ts`), at an address that
+  names the account it verified (`address.ts`). Each account's Throne
+  (`machine.ts`) runs in an isolate and on a database of its own behind a
+  `Guard` (`guard.ts`): the server's modules keep things in memory for one
+  person, and Cloudflare puts many objects of a class in one isolate.
+  - `scripts/build.ts` builds it and names the few modules that are another
+    thing there. Everything else is the file a machine runs.
+  - `src/db/sqlite.ts` runs throne's Postgres SQL on SQLite and refuses what it
+    cannot say. `src/db/schema.json` is throne's schema after every migration:
+    run `scripts/schema.ts` after adding one. A migration that changes rows
+    needs its own step in `grow`.
+  - `test/stores.test.ts` runs the server's own store tests on that database.
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window
   on a phone, shipped through TestFlight; see [The iPhone app](#the-iphone-app).
 - `packages/server`: a Bun server on the host, where herdr-core's socket is. It

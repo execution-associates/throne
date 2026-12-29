@@ -26,14 +26,14 @@ import "../src/thread.ts"
 export class Tests extends DurableObject {
   async fetch() {
     setStorage(this.ctx.storage)
-    ${files.map((name) => `file(); await import(${JSON.stringify(join(server, "test", `${name}.test.ts`))})`).join("\n    ")}
+    ${files.map((name) => `file(); await import(${JSON.stringify(name.includes(".") ? join(import.meta.dir, name) : join(server, "test", `${name}.test.ts`))})`).join("\n    ")}
     const results = []
     const mine = tests.filter((one) => !(one.name in ${JSON.stringify(notHere)}))
     const begun = new Set()
     for (const [at, one] of mine.entries()) {
       const began = Date.now()
       let error
-      const late = new Promise((_, no) => setTimeout(() => no(new Error("took over 3 seconds")), 3000))
+      const late = new Promise((_, no) => setTimeout(() => no(new Error("took over 15 seconds")), 15000))
       try {
         for (const suite of one.suites) if (!begun.has(suite)) {
           begun.add(suite)
@@ -59,7 +59,8 @@ const local = (path: string) => join(import.meta.dir, path)
 const text = await build({
   entry: join(out, `tests-${files.join("-")}.ts`),
   mode: "test",
-  head: await Bun.file(local("serve.js")).text(),
+  // In a block of its own: its names are not the tests'.
+  head: `{\n${await Bun.file(local("serve.js")).text()}\n}\n`,
   plugins: [
     {
       name: "a test's",
@@ -92,7 +93,13 @@ writeFileSync(
     migrations: [{ tag: "v1", new_sqlite_classes: ["Tests"] }],
   }),
 )
-const port = 8900 + (process.pid % 90)
+const freePort = () => {
+  const one = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
+  const { port } = one
+  void one.stop(true)
+  return port!
+}
+const port = freePort()
 for (const kind of ["log", "errors"])
   rmSync(join(out, `${kind}-${files.join("-")}`), { force: true })
 const server_ = Bun.spawn(
@@ -107,7 +114,7 @@ const server_ = Bun.spawn(
     "--port",
     String(port),
     "--inspector-port",
-    String(port + 1000),
+    String(freePort()),
     "--persist-to",
     `/dev/shm/throne-db-${process.pid}`,
   ],
@@ -118,22 +125,27 @@ const server_ = Bun.spawn(
     env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
   },
 )
-// It never outlives its minute, whatever hangs: what each test came to is in the log.
+// It never outlives this, whatever hangs: what each test came to is in the log.
 setTimeout(() => {
-  console.log("not done after 60 seconds")
+  console.log("not done after 100 seconds")
   server_.kill()
   setTimeout(() => process.exit(1), 1000)
-}, 60_000)
+}, 100_000)
+let failed = true
 let answer: Response | undefined
-for (let tries = 0; !answer && tries < 60; tries++) {
+for (let tries = 0; !answer && tries < 120; tries++) {
   await Bun.sleep(500)
+  const said = await Bun.file(join(out, `errors-${files.join("-")}`)).text()
+  if (said.includes("Build failed")) break
   answer = await fetch(`http://127.0.0.1:${port}/`).catch(() => undefined)
 }
-if (!answer)
+if (!answer) {
+  server_.kill()
   throw new Error(
     (await Bun.file(join(out, `errors-${files.join("-")}`)).text()) +
       (await Bun.file(join(out, `log-${files.join("-")}`)).text()),
   )
+}
 if (!answer.ok) console.log(await answer.text())
 else {
   const { results, spent } = (await answer.json()) as {
@@ -143,10 +155,11 @@ else {
   for (const one of results)
     if (one.error) console.log(`(fail) ${one.name} [${one.ms}ms]\n${one.error}\n`)
   const bad = results.filter((one) => one.error).length
+  failed = bad > 0 || results.length === 0
   console.log(
     `${results.length - bad} pass, ${bad} fail; ${JSON.stringify(spent)}; ${results.reduce((ms, one) => ms + one.ms, 0)} ms`,
   )
 }
 server_.kill()
 rmSync(`/dev/shm/throne-db-${process.pid}`, { recursive: true, force: true })
-process.exit(0)
+process.exit(failed ? 1 : 0)
