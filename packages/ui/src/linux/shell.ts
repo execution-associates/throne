@@ -23,7 +23,7 @@ const anothers = 4409
 /** Throne hears of the terminals so often at most: a title may change with every line. */
 const tellMs = 1000
 const mostTerminals = 50
-/** How long what is being written has to reach the disk as the page is locked. */
+/** How long what is being written has to reach the disk as the page is left. */
 const settleMs = 1000
 const notHere = "The shell is not here."
 
@@ -219,18 +219,16 @@ function leave(another = false): void {
   key.reject(new Error(notHere))
   key = Promise.withResolvers()
   mine = false
-  begun = false
-  const end = () => {
+  // A page that is loaded anew offers nothing before.
+  begun = another
+  // What was written in the last second is on the disk first.
+  void Promise.race([had?.settle(), new Promise((done) => setTimeout(done, settleMs))]).then(() => {
     had?.end()
     // The next tab has the disk once this one's Linux has let it go.
     free?.()
-  }
-  if (another) {
-    end()
     // All else on this page is of the one before, too.
-    location.reload()
-  } else
-    void Promise.race([had?.settle(), new Promise((done) => setTimeout(done, settleMs))]).then(end)
+    if (another) location.reload()
+  })
 }
 /** Asks whose page this is now. No answer says nothing: it may be offline. */
 async function whose(): Promise<void> {

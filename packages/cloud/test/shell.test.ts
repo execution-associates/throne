@@ -815,12 +815,14 @@ test("connections, SSH and bytes a day are counted for the account, and the depl
   const told = await until(
     async () => meter.limited.some((of) => of.limit === "shell_mb") && meter.limited,
   )
-  expect(told.map((of) => [of.limit, of.most]).toSorted()).toEqual([
+  // Other tests' machines come to other limits.
+  const its = told.filter((of) => of.limit.startsWith("shell_"))
+  expect(its.map((of) => [of.limit, of.most]).toSorted()).toEqual([
     ["shell_lines", 6],
     ["shell_mb", 60],
     ["shell_ssh_minute", 3],
   ])
-  expect(JSON.stringify(told)).not.toMatch(/example|93\.184/)
+  expect(JSON.stringify(its)).not.toMatch(/example|93\.184/)
 }, 240_000)
 
 test("when the browser becomes another person's, what ran there ends, and they get none of it", async () => {
