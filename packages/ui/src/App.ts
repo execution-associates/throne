@@ -131,6 +131,8 @@ import {
   PostPageEvent,
   themeChanges,
   CopyText,
+  shellTroubles,
+  TryShellAgain,
 } from "./commands.ts"
 import { remembered } from "./storage.ts"
 import { FIELD_GRAIN, FIELD_SURFACE, PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
@@ -1374,6 +1376,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   notice: null,
   toasts: [],
   unmaskedSeen: {},
+  shellTrouble: null,
   held: {},
   awaiting: null,
   creator: {
@@ -2911,6 +2914,10 @@ export const App = Html.component({
       case "TickedToast":
       case "ClosedToast":
         return $.set({ ...model, toasts: model.toasts.filter((one) => one.n !== message.n) })
+      case "HeardShellTrouble":
+        return $.set({ ...model, shellTrouble: message.trouble })
+      case "TriedShellAgain":
+        return $.set({ ...model, shellTrouble: null }).run(TryShellAgain.make())
       case "ClosedUnmasked":
         return $.set({
           ...model,
@@ -5702,6 +5709,7 @@ export const App = Html.component({
     HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
     // Files agents ask to show (open_file).
     Subscription.make("open-file", "live", () => openFileAsks),
+    Subscription.make("shell-trouble", "live", () => shellTroubles),
     Subscription.make("themes", "live", () => themeChanges),
     Subscription.make("send-key", model.appearance.send ?? "enter", (send) => keepSendKey(send)),
     // The agent whose asks the pane shows keeps its terminal's ask band to one line.

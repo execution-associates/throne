@@ -5,6 +5,8 @@ import { FitAddon } from "@xterm/addon-fit"
 import { ImageAddon } from "@xterm/addon-image"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { isLocal, type TermSocket, termSocket } from "../linux/shell.ts"
+import { passes } from "../linux/says.ts"
+import { buttonClass } from "../ui/Button.ts"
 import { arrowsToColumn, arrowsToRow } from "./clickArrows.ts"
 import {
   holdClipboard,
@@ -84,7 +86,7 @@ export const xtermColours = (painting: Painting) => ({
 /** What an attach stream reports: it is flowing, it dropped and is being rejoined, or it is over. */
 export type StreamReport =
   | { readonly state: "live" }
-  | { readonly state: "reconnecting" }
+  | { readonly state: "reconnecting"; readonly why?: string }
   | { readonly state: "ended"; readonly reason: string }
 
 /** Close reasons that say the stream dropped while the terminal lives on. */
@@ -92,6 +94,8 @@ const dropped = new Set(["disconnected", "restarted", "herdr-core is not connect
 
 const firstRetryMs = 500
 const lastRetryMs = 5000
+/** And of a terminal that said why it isn't here: what it waits for takes longer. */
+const lastSaidMs = 30_000
 /** How long a stream must stay open before it counts as joined. */
 const settledMs = 1000
 /** Fewer columns than that are no terminal's that somebody looks at. */
@@ -133,6 +137,8 @@ export const AttachTerminal = Mount.makeStream(
       rows: Schema.Number,
       painting: Schema.optional(Schema.String),
       program: Schema.optional(Schema.NullOr(Schema.String)),
+      /** Another one joins anew. */
+      round: Schema.Number,
     },
   },
   (node: HTMLElement, _args, changes) =>
@@ -337,6 +343,7 @@ export const AttachTerminal = Mount.makeStream(
               rows: number
               painting?: string | undefined
               program?: string | null | undefined
+              round: number
             }
             let current: Args | undefined
             let socket: TermSocket | undefined
@@ -443,12 +450,14 @@ export const AttachTerminal = Mount.makeStream(
                 if (next !== socket) return
                 socket = undefined
                 clearTimeout(settle)
-                if (reason !== undefined && !dropped.has(reason)) {
+                const why = reason !== undefined && passes(reason) ? reason : undefined
+                if (reason !== undefined && why === undefined && !dropped.has(reason)) {
                   report({ state: "ended", reason })
                   return
                 }
-                report({ state: "reconnecting" })
-                retry = setTimeout(() => join(), Math.min(lastRetryMs, firstRetryMs * 2 ** tries))
+                report({ state: "reconnecting", ...(why === undefined ? {} : { why }) })
+                const most = why === undefined ? lastRetryMs : lastSaidMs
+                retry = setTimeout(() => join(), Math.min(most, firstRetryMs * 2 ** tries))
                 tries += 1
               }
               if (!again) socket = next
@@ -527,7 +536,8 @@ export const AttachTerminal = Mount.makeStream(
                 current.address === args.address &&
                 current.watching === args.watching &&
                 current.cols === args.cols &&
-                current.rows === args.rows
+                current.rows === args.rows &&
+                current.round === args.round
               current = args
               if (same) return
               watching = args.watching
@@ -658,8 +668,9 @@ const typingElsewhere = (node: HTMLElement): boolean => {
 
 export const TerminalPaneMessage = UiSchema.TaggedEnum({
   JoinedStream: {},
-  LostStream: {},
+  LostStream: { why: Schema.String },
   EndedStream: { reason: Schema.String },
+  TriedAgain: {},
 })
 
 const TerminalPaneProps = Schema.Struct({
@@ -677,6 +688,8 @@ const TerminalPaneProps = Schema.Struct({
 const TerminalPaneModel = Schema.Struct({
   stream: Schema.Literals(["joining", "live", "reconnecting", "ended"]),
   reason: Schema.String,
+  /** How often the person had it tried again. */
+  round: Schema.Number,
 })
 
 /**
@@ -690,11 +703,12 @@ export const TerminalPane = Html.component({
   model: TerminalPaneModel,
   message: TerminalPaneMessage,
 }).make({
-  init: ($) => $.set({ stream: "joining", reason: "" }),
+  init: ($) => $.set({ stream: "joining", reason: "", round: 0 }),
   update: {
     JoinedStream: ($) => $.evolve({ stream: "live" }),
-    LostStream: ($) => $.evolve({ stream: "reconnecting" }),
+    LostStream: ($, { why }) => $.evolve({ stream: "reconnecting", reason: why }),
     EndedStream: ($, { reason }) => $.evolve({ stream: "ended", reason }),
+    TriedAgain: ($) => $.evolve({ stream: "reconnecting", reason: "", round: $.model.round + 1 }),
   },
   view: (h, model) =>
     h.div
@@ -715,12 +729,13 @@ export const TerminalPane = Html.component({
               rows: h.props.rows,
               painting: h.props.painting,
               program: h.props.program,
+              round: model.round,
             }).pipe(
               Mount.map((report) =>
                 report.state === "live"
                   ? TerminalPaneMessage.JoinedStream()
                   : report.state === "reconnecting"
-                    ? TerminalPaneMessage.LostStream()
+                    ? TerminalPaneMessage.LostStream({ why: report.why ?? "" })
                     : TerminalPaneMessage.EndedStream({ reason: report.reason }),
               ),
             ),
@@ -729,9 +744,18 @@ export const TerminalPane = Html.component({
           h.div
             .class(
               "xterm-note absolute right-4 bottom-3 rounded-control border border-line bg-surface-deep px-2 py-1 text-12 text-muted",
+              model.reason !== "" && "left-4 flex flex-wrap items-center justify-end gap-2",
             )
             .attr("role", "status")
-            .children("Reconnecting…"),
+            .children(
+              model.reason === "" ? "Reconnecting…" : model.reason,
+              model.reason !== "" &&
+                h.button
+                  .class(buttonClass())
+                  .attr("type", "button")
+                  .on("click", TerminalPaneMessage.TriedAgain())
+                  .children("Try again"),
+            ),
         model.stream === "ended" &&
           h.div
             .class(

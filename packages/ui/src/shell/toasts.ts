@@ -129,6 +129,30 @@ export const Toasts = (h: Html.H<AppMessage>, model: AppModel) => {
               AppMessage.ClosedUnmasked({ address: unmasked.address, text: unmasked.text }),
             ),
           ),
+      model.shellTrouble !== null &&
+        h.div
+          .key("shell-trouble")
+          .class(
+            "toast toast-shell pointer-events-auto flex w-full items-start gap-3 rounded-surface border border-faint bg-surface-deep py-2 pl-3 pr-2 text-13 shadow-float",
+          )
+          .children(
+            h.span
+              .class("min-w-0 flex-1 text-strong wrap-anywhere")
+              .children(model.shellTrouble.text),
+            h.span.class("flex flex-none items-center gap-1").children(
+              model.shellTrouble.again &&
+                Button(h, { label: "Try again", hook: "shell-again" }).on(
+                  "click",
+                  AppMessage.TriedShellAgain(),
+                ),
+              Button(h, {
+                kind: "quiet",
+                icon: "close",
+                hook: "toast-close",
+                ariaLabel: "Dismiss",
+              }).on("click", AppMessage.HeardShellTrouble({ trouble: null })),
+            ),
+          ),
       more > 0 &&
         h.button
           .class(

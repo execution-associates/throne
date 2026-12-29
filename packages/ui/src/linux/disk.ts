@@ -142,6 +142,8 @@ export async function isUnreadable(folder: DiskFolder): Promise<boolean> {
   }
 }
 
+/** How long a worker that has ended may still hold the disk's files, on a busy computer. */
+const letGoMs = 10_000
 const inUse = (error: unknown) => (error as Error)?.name === "NoModificationAllowedError"
 /** A folder of this browser's own for the site, by name; made when it isn't there. */
 export async function folderOf(name: string): Promise<DiskFolder> {
@@ -165,7 +167,13 @@ export async function folderOf(name: string): Promise<DiskFolder> {
       const handle = (await here.getFileHandle(file, { create })) as unknown as {
         createSyncAccessHandle(): Promise<DiskFile>
       }
-      return handle.createSyncAccessHandle().catch(busy)
+      // The worker of the page before may have it a moment longer than that page had its lock.
+      for (const over = Date.now() + letGoMs; ; await new Promise((done) => setTimeout(done, 100)))
+        try {
+          return await handle.createSyncAccessHandle()
+        } catch (error) {
+          if (!inUse(error) || Date.now() > over) return busy(error)
+        }
     },
     remove: (file) =>
       here

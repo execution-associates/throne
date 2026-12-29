@@ -12,6 +12,7 @@ import { machines, nativeFetch, NativeSocket, offers, says } from "../machines/m
 import type { Hc } from "./hc.ts"
 import type { Linux } from "./boot.ts"
 import { Pace } from "./pace.ts"
+import { cannot, notStarted, otherTab, passes, unreadable } from "./says.ts"
 import { typed } from "./typed.ts"
 import { couldRun, idOf, labelOf } from "./where.ts"
 
@@ -115,6 +116,8 @@ async function follow(from: Linux): Promise<void> {
   const hc = await from.hc()
   const core = await hc.hello
   let telling: ReturnType<typeof setTimeout> | undefined
+  /** Whether its herdr-core has gone. */
+  let over = false
   let lookedAt = -Infinity
   /** What throne has heard of each, and how soon it hears more: one that never rests holds up no other. */
   let told = new Map<string, { readonly text: string; readonly pace: Pace }>()
@@ -163,12 +166,15 @@ async function follow(from: Linux): Promise<void> {
   let looksAt = Infinity
   /** Looks again in a while; where it was to look later than that, sooner. */
   const soon = (ms = Math.max(80, lookedAt + lookMs - performance.now())) => {
+    if (over) return
     const at = performance.now() + ms
     if (telling !== undefined && looksAt <= at) return
     clearTimeout(telling)
     looksAt = at
-    telling = setTimeout(() => void tell().catch(() => undefined), ms)
+    telling = setTimeout(() => void look(), ms)
   }
+  /** One that failed is done again: throne would go on with what it heard last. */
+  const look = () => tell().catch(() => soon(2 * lookMs))
   tellAgain = (ms) => {
     anew = true
     soon(ms)
@@ -181,12 +187,18 @@ async function follow(from: Linux): Promise<void> {
     },
     // A program in it may have ended herdr-core: it is started again, its terminals with it.
     onClose: () => {
+      over = true
       clearTimeout(telling)
-      setTimeout(() => void follow(from).catch(() => undefined), 500)
+      followAgain(from)
     },
   })
-  await tell()
+  await look()
 }
+const followAgain = (from: Linux, wait = 500): void =>
+  void setTimeout(() => {
+    if (running !== from) return
+    void follow(from).catch(() => followAgain(from, Math.min(wait * 2, 30_000)))
+  }, wait)
 let tellAgain: (ms?: number) => void = () => {}
 
 /** The person chose to have an empty disk instead of one that can't be read. */
@@ -215,23 +227,89 @@ const start = (): Promise<Linux> => {
     }
     running = made
     anew = false
+    const began = performance.now()
     void made.exited.then(() => {
       if (running !== made) return
       running = undefined
-      linux = undefined
+      if (linux === mine) linux = undefined
       say({ fleet: { core: "", terminals: [] } })
+      // It wasn't ended from here, and its terminals are wanted; one that ends each time, more seldom.
+      rest = performance.now() - began > 60_000 ? 1000 : Math.min(rest * 2, 30_000)
+      if (hadTerminals()) keepIn(rest)
     })
-    await follow(made)
+    await follow(made).catch((error: unknown) => {
+      // It would go on without anybody, and hold the disk that the next one needs.
+      made.end()
+      throw error
+    })
+    setTrouble(null)
     return made
   })().catch((error: unknown) => {
+    console.debug(`shell: it did not start: ${String(error)}`)
     // Another may have been begun since, once the page was open again.
     if (linux === mine) linux = undefined
-    throw error
+    const why = error instanceof Error ? error.message : String(error)
+    throw [notHere, cannot, unreadable].includes(why) ? error : new Error(notStarted(why))
   })
   linux = mine
   return mine
 }
 let running: Linux | undefined
+
+/** Whether there were terminals when a page of this browser last had it. */
+const hadTerminals = () => {
+  try {
+    return localStorage.getItem(live()) !== null
+  } catch {
+    return false
+  }
+}
+/** Why the terminals that were here aren't: they are on no page then, so the page says it (shell/toasts.ts). */
+export interface Trouble {
+  readonly text: string
+  /** Whether it helps to try again; else the text says what does. */
+  readonly again: boolean
+}
+let trouble: Trouble | null = null
+const troubled = new Set<(now: Trouble | null) => void>()
+const setTrouble = (now: Trouble | null) => {
+  if (trouble?.text === now?.text) return
+  trouble = now
+  for (const one of troubled) one(now)
+}
+/** Tells of it as it is and as it changes, until what it answers with is called. */
+export const hearTrouble = (hear: (now: Trouble | null) => void): (() => void) => {
+  troubled.add(hear)
+  hear(trouble)
+  return () => void troubled.delete(hear)
+}
+let rest = 1000
+let keeping: ReturnType<typeof setTimeout> | undefined
+/**
+ * Linux for the terminals that were there, though nobody asks for one just now: throne knows of them
+ * by it alone. It is tried until it is there, unless that is the person's to change.
+ */
+const keep = (wait = 1000, failed = 0): void => {
+  const of = about
+  if (!of) return
+  void start().catch((error: unknown) => {
+    if (about !== of) return
+    const text = (error as Error).message
+    const final = [cannot, unreadable].includes(text)
+    // Once may be nothing: the next one comes in a second.
+    if (final || failed > 0) setTrouble({ text, again: !final })
+    if (!final) keepIn(wait, Math.min(wait * 2, 30_000), failed + 1)
+  })
+}
+const keepIn = (ms: number, wait?: number, failed?: number): void => {
+  clearTimeout(keeping)
+  keeping = setTimeout(() => keep(wait, failed), ms)
+}
+/** The person has it tried now, and hears again if it fails. */
+export const tryAgain = (): void => {
+  setTrouble(null)
+  keepIn(0, 1000, 1)
+}
 
 /** What throne asks, done there. */
 async function serve(message: { id: string; method: string; params: object }): Promise<void> {
@@ -276,6 +354,8 @@ function leave(another = false): void {
   socket = undefined
   release = undefined
   clearTimeout(trying)
+  clearTimeout(keeping)
+  setTrouble(null)
   opening?.close()
   opening = undefined
   before?.close()
@@ -453,11 +533,7 @@ export function offerShell(wait = 1000): void {
       mine = true
       connect()
       // It had terminals when a page last had it: they are to be there again.
-      let had = false
-      try {
-        had = localStorage.getItem(live()) !== null
-      } catch {}
-      if (had) void start().catch(() => undefined)
+      if (hadTerminals()) keep()
       await new Promise<void>((done) => (release = done))
     })
   })().catch(() => {
@@ -485,9 +561,7 @@ const elsewhere = async (browser: string): Promise<string | undefined> => {
   if (mine) return undefined
   // It has just been loaded, and hasn't asked for it yet.
   for (let n = 0; n < 20 && !mine; n++) await new Promise((done) => setTimeout(done, 100))
-  return mine
-    ? undefined
-    : "The shell is open in another tab of this browser. Close that one to have it here."
+  return mine ? undefined : otherTab
 }
 
 /** Those on this page. */
@@ -551,7 +625,7 @@ class LocalTerminal implements TermSocket {
     shown.delete(this)
     if (this.readyState === WebSocket.CLOSED) return
     // Linux began anew, and its shell comes in a moment: the pane tries again by itself.
-    const reason = /\b(lost|restarted|stopped)\b/.test(why) ? "disconnected" : why
+    const reason = /\b(lost|restarted|stopped)\b/.test(why) && !passes(why) ? "disconnected" : why
     this.readyState = WebSocket.CLOSED
     const notice: TerminalNotice = { type: "closed", reason }
     this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(notice) }))
