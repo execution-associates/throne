@@ -54,7 +54,6 @@ export async function run(s: System) {
   let taken = false
   const {
     relay,
-    site,
     page: linked,
     mistakes,
     go,

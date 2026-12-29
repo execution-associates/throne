@@ -32,7 +32,7 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     // Build once, outside the individual journey deadlines. Never serve a
     // developer's existing dist or depend on a running dev server.
     await buildThrone()
-    await Bun.$`bunx vite build --outDir ../../.dev/e2e/ui --emptyOutDir --logLevel error`.cwd(
+    await Bun.$`bunx vite build --bypass-lock --outDir ../../.dev/e2e/ui --emptyOutDir --logLevel error`.cwd(
       resolve(import.meta.dir, "../../ui"),
     )
     await Bun.$`bun run build:open`.cwd(resolve(import.meta.dir, "../../.."))

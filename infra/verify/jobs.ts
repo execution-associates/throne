@@ -71,8 +71,9 @@ const atOnce = (each: number, most: number) =>
   Math.max(Math.min(6, Math.floor(cpus / each)), Math.min(most, Math.floor(free / each)), 2)
 const journeysAtOnce = atOnce(4 / 3, 14)
 const serverWorkers = atOnce(2, 12)
-// Each starts a machine on Cloudflare's runtime, and some a Chrome; one starts eight more (stores.test.ts).
-const cloudWorkers = Math.min(atOnce(8, 4), 4)
+// Each starts a machine on Cloudflare's runtime, and some a Chrome; one starts eight more (stores.test.ts):
+// few beside the journeys, which take longer than all of these.
+const cloudWorkers = Math.max(2, Math.min(4, Math.floor(free / 8)))
 const tests = (database: string | undefined): Array<Job> => [
   {
     kind: "test",

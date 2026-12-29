@@ -188,15 +188,16 @@ test("as many runs compute as may, and the rest wait their turn; the person hear
     ann,
     "tide",
     `return yield* Effect.promise(() => fetch("https://sea.example/").then((one) => one.status))`,
-    { settings: { timeout_seconds: 3 } },
+    { settings: { timeout_seconds: 10 } },
   )
   for (let n = 0; n < 5; n++) expect((await run(ann, "tide")).id).toBeString()
   await until(async () => waiting.length === 2)
   expect((await runs(ann, "tide")).filter((one) => one.status === "queued")).toHaveLength(3)
-  for (let n = 1; n <= 5; n++) {
-    await until(async () => waiting.length > 0)
-    await Bun.sleep(900)
-    waiting.shift()!()
+  for (const together of [2, 2, 1]) {
+    await until(async () => waiting.length === together)
+    // The last has then waited longer than its limit.
+    await Bun.sleep(5000)
+    for (const go of waiting.splice(0)) go()
   }
   await all(ann, "tide", "succeeded", 5)
   expect(most).toBe(2)

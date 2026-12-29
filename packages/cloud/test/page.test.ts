@@ -85,7 +85,8 @@ beforeAll(async () => {
   built = mkdtempSync(join(tmpdir(), "throne-cloud-page-"))
   chrome = mkdtempSync(join(tmpdir(), "throne-cloud-chrome-"))
   const ui = join(import.meta.dir, "../../ui")
-  const vite = Bun.spawn(["bunx", "vite", "build", "--outDir", built], {
+  // The journeys may be building it as well, each to a folder of its own.
+  const vite = Bun.spawn(["bunx", "vite", "build", "--bypass-lock", "--outDir", built], {
     cwd: ui,
     stdout: "ignore",
     stderr: "pipe",
