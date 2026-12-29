@@ -4,10 +4,14 @@
 // neither, and is refused.
 import { WorkerEntrypoint } from "cloudflare:workers"
 import type { Env } from "./guard.ts"
-import { hookOf, machineOf } from "./address.ts"
+import { hookOf, isAccount, machineOf } from "./address.ts"
 export { Guard } from "./guard.ts"
 export { Host, Net } from "./jobs/host.ts"
 
+const own = (account: string): string => {
+  if (!isAccount(account)) throw new Error("not an account's id")
+  return account
+}
 const missing = () => new Response("not found", { status: 404 })
 
 export class Door extends WorkerEntrypoint<Env> {
@@ -17,6 +21,26 @@ export class Door extends WorkerEntrypoint<Env> {
     const to = machineOf(request.url)
     if (!to) return missing()
     return this.env.GUARDS.getByName(to.account).fetch(new Request(to.url, request))
+  }
+
+  // What the site does with a whole machine, by the account it has verified. A machine is made by the
+  // first thing asked of it, so none of these is asked for an account that has none.
+
+  /** The machine's id, by which a webhook's address names it (address.ts). It wakes nobody. */
+  machine(account: string): string {
+    return this.env.GUARDS.idFromName(own(account)).toString()
+  }
+  /** Stops all that it does, or lets it go on. */
+  rest(account: string, on: boolean): Promise<void> {
+    return this.env.GUARDS.getByName(own(account)).rest(on)
+  }
+  /** Everything it keeps, as a file for its person. */
+  everything(account: string): Promise<Response> {
+    return this.env.GUARDS.getByName(own(account)).everything()
+  }
+  /** Deletes everything of it. */
+  forget(account: string): Promise<void> {
+    return this.env.GUARDS.getByName(own(account)).forget()
   }
 
   private hook(request: Request, to: { machine: string; url: string }) {

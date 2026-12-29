@@ -25,7 +25,7 @@ const version = createHash("sha256")
 const againMs = 60_000
 
 export class Guard extends DurableObject<Env> {
-  private machine(): { fetch(request: Request): Promise<Response>; tick(): Promise<void> } {
+  private machine() {
     return this.ctx.facets.get("throne", () => {
       const id = this.ctx.id.toString()
       const worker = this.env.LOADER.get(`${id}:${version}`, () => ({
@@ -44,17 +44,54 @@ export class Guard extends DurableObject<Env> {
     })
   }
 
-  override fetch(request: Request): Promise<Response> {
+  override fetch(request: Request): Response | Promise<Response> {
+    // Said here: a machine that rests is not woken to say it.
+    if (this.resting())
+      return Response.json({ error: "this machine is switched off for now" }, { status: 503 })
     return this.machine().fetch(request)
+  }
+
+  private resting(): boolean {
+    return this.ctx.storage.kv.get<boolean>("resting") === true
+  }
+
+  /** Stops all that the machine does, or lets it go on; what it keeps stays as it is. */
+  async rest(on: boolean): Promise<void> {
+    if (on === this.resting()) return
+    if (on) {
+      this.ctx.storage.kv.put("resting", true)
+      await this.ctx.storage.deleteAlarm()
+      this.ctx.facets.abort("throne", new Error("this machine is switched off for now"))
+    } else {
+      this.ctx.storage.kv.delete("resting")
+      // It says itself what is due, and when to look again.
+      await this.ctx.storage.setAlarm(Date.now())
+    }
+  }
+
+  /** All that the machine keeps, as a file for its person (export.ts); also of one that rests. */
+  everything(): Promise<Response> {
+    return this.machine().everything()
+  }
+
+  /** Nothing of the machine is left but that it is over, so that nothing under way begins another. */
+  async forget(): Promise<void> {
+    this.ctx.storage.kv.put("resting", true)
+    this.ctx.facets.delete("throne")
+    await this.ctx.storage.deleteAlarm()
+    await this.ctx.storage.deleteAll()
+    this.ctx.storage.kv.put("resting", true)
   }
 
   /** When the machine is to be woken next: its own word alone (jobs/host.ts). */
   async lookAt(at: number | null): Promise<void> {
+    if (this.resting()) return
     if (at === null) await this.ctx.storage.deleteAlarm()
     else await this.ctx.storage.setAlarm(at)
   }
 
   override async alarm(): Promise<void> {
+    if (this.resting()) return
     // Set first: the machine sets its own in the course of it, and this one stands if it cannot.
     await this.ctx.storage.setAlarm(Date.now() + againMs)
     try {

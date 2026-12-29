@@ -27,6 +27,7 @@ import { pinActions, Pins } from "../../server/src/pins.ts"
 import { Sealer } from "../../server/src/sealer.ts"
 import { Chores } from "./chores.ts"
 import { opened } from "./db/sqlite.ts"
+import { asFile, everythingOf } from "./export.ts"
 import type { Host } from "./jobs/host.ts"
 import { Jobs } from "./jobs/jobs.ts"
 import "./thread.ts"
@@ -152,6 +153,12 @@ export class Machine extends DurableObject<Env> {
   /** The guard's alarm: whatever is due. */
   async tick(): Promise<void> {
     await (await this.ready()).jobs.tick()
+  }
+
+  /** All that is kept here, for its person to take away. */
+  async everything(): Promise<Response> {
+    await this.ready()
+    return asFile(everythingOf(this.ctx.storage, this.docs!))
   }
 
   override async fetch(request: Request): Promise<Response> {

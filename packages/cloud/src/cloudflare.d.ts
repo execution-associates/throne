@@ -12,7 +12,15 @@ declare global {
       get(
         name: string,
         start: () => { class: unknown },
-      ): { fetch(request: Request): Promise<Response>; tick(): Promise<void> }
+      ): {
+        fetch(request: Request): Promise<Response>
+        tick(): Promise<void>
+        everything(): Promise<Response>
+      }
+      /** Ends it as it stands; the next `get` starts it anew. */
+      abort(name: string, reason: Error): void
+      /** The same, and what it kept goes with it. */
+      delete(name: string): void
     }
   }
   /** This Worker's own entrypoints, as another isolate is given them. */
@@ -37,6 +45,7 @@ declare global {
   }
   interface DurableObjectNamespace<T> {
     getByName(name: string): T & { fetch(request: Request): Promise<Response> }
+    idFromName(name: string): cf.DurableObjectId
     /** Throws for one that this namespace did not make. */
     idFromString(id: string): cf.DurableObjectId
     get(id: cf.DurableObjectId): T & { fetch(request: Request): Promise<Response> }
