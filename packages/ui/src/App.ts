@@ -6159,8 +6159,10 @@ export const App = Html.component({
                 })
               : false
           return BotPage(h, {
-            // What a bot is here is known with the fleet (machines.ts, `offers`): then it is drawn anew.
-            key: offers("GET bots/:name/env") ? bot.name : `${bot.name} cloud`,
+            // What there is to set of a bot is known with the fleet (machines.ts, `offers`): its settings
+            // are drawn anew then, and its chat, where somebody may type by now, stays.
+            key:
+              place.tab === "chat" || offers("GET bots/:name/env") ? bot.name : `${bot.name} cloud`,
             props: {
               bot,
               tab: place.tab,

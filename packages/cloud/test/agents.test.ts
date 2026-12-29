@@ -164,6 +164,7 @@ test("what the person allowed is not asked about again, by whichever agent, unti
 }, 60_000)
 
 test("it is interrupted, in an answer and in a question, and goes on when it is told more", async () => {
+  const again = meter.again.length
   script("talk on", [{ hang: "Once upon a time" }, "never"])
   script("and now", ["Now this."])
   const address = await start(ann, "talk on")
@@ -193,7 +194,8 @@ test("it is interrupted, in an answer and in a question, and goes on when it is 
   const { about, tokens } = mine[0]!
   expect(tokens.input + tokens.cache_read).toBe(about)
   expect(tokens.output).toBeGreaterThan(1)
-  expect(new Set(meter.spent.map((one) => one.id)).size).toBe(meter.spent.length)
+  // Nothing went down meanwhile, so it was said once.
+  expect(meter.again).toHaveLength(again)
 }, 60_000)
 
 test("said while it works, it is read at its next step", async () => {
@@ -670,5 +672,5 @@ test("cut off in an answer, in a tool and in a question, each turn goes on and s
   // By what was put down of it as it came. What a provider begins with is a floor: more was sent.
   expect(bill.tokens).toMatchObject({ cache_read: 1000 })
   expect(bill.tokens.input).toBeGreaterThan(100)
-  expect(new Set(meter.spent.map((one) => one.id)).size).toBe(meter.spent.length)
+  expect(meter.spent.slice(before).filter((one) => one.agent === half && one.cut)).toHaveLength(1)
 }, 120_000)

@@ -196,7 +196,10 @@ export function drawn(
   const hadPart = new Set(against?.parts.map((one) => one.id))
   const hasLine = new Set(shown.lines.map((one) => one.id))
   const hasPart = new Set(shown.parts.map((one) => one.id))
-  const lines = [...shown.lines, ...(against?.lines.filter((one) => !hasLine.has(one.id)) ?? [])]
+  // Off, every line is held: that it is off says so already.
+  const own =
+    shown.pipeline.on === false ? shown.lines.map((one) => ({ ...one, held: false })) : shown.lines
+  const lines = [...own, ...(against?.lines.filter((one) => !hasLine.has(one.id)) ?? [])]
   const parts = [...shown.parts, ...(against?.parts.filter((one) => !hasPart.has(one.id)) ?? [])]
   const changeOf = (id: string, here: ReadonlySet<string>, there: ReadonlySet<string>) =>
     !against ? null : !there.has(id) ? "added" : !here.has(id) ? "removed" : null

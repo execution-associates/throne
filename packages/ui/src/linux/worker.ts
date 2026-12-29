@@ -1,0 +1,167 @@
+// Where the Linux of this browser runs (unkernel), beside the page and not in it: the kernel, its disk
+// (disk.ts) and its internet (net.ts), from the files that the site has of it
+// (packages/cloud/scripts/shell.ts). The page says what to begin with, and gives a port for each
+// connection to the herdr-core in it (boot.ts). It ends as the page ends the worker.
+import { type DiskFolder, folderOf, sealed } from "./disk.ts"
+import { backend } from "./net.ts"
+
+export interface Begin {
+  /** Where the site has the files: a whole address that ends in their version and a slash. */
+  readonly files: string
+  /** The disk's name in this browser, and what it is sealed with. */
+  readonly disk: string
+  readonly key: Uint8Array
+  /** Where its internet is had; none without. */
+  readonly relay: string | undefined
+}
+/** What the page asks, and what it hears. */
+export type Asked =
+  | { readonly begin: Begin }
+  | { readonly connect: MessagePort }
+  | { readonly settle: number }
+export type Heard =
+  | { readonly begun: true }
+  | { readonly cannot: true }
+  | { readonly failed: string }
+  | { readonly settled: number }
+  | { readonly over: string }
+
+interface Pipe {
+  readonly stdin: WritableStream<Uint8Array>
+  readonly stdout: ReadableStream<Uint8Array>
+  readonly stderr: ReadableStream<Uint8Array>
+}
+interface Kernel {
+  spawn(file: string, args: ReadonlyArray<string>, options: { pty: false }): Promise<Pipe>
+  exec(
+    file: string,
+    args: ReadonlyArray<string>,
+    options?: { user?: string; input?: Uint8Array | string },
+  ): Promise<{ stdout: string; stderr: string; exitCode: number | null }>
+  readonly exited: Promise<{ kind: string }>
+}
+interface Unkernel {
+  checkSupport(): Promise<{ ok: boolean }>
+  createKernel(options: unknown): Promise<Kernel>
+  bundledBoot(module: WebAssembly.Module): { datadisk?: Uint8Array }
+  openDataDisk(options: unknown): Promise<unknown>
+}
+
+const say = (heard: Heard) =>
+  (self as unknown as { postMessage(of: Heard): void }).postMessage(heard)
+const log = (line: string) => console.debug(`shell: ${line}`)
+
+async function fetched(at: URL): Promise<Response> {
+  const answer = await fetch(at)
+  // A site that has no such file may answer with its page.
+  if (!answer.ok || answer.headers.get("content-type")?.startsWith("text/html"))
+    throw new Error("the shell's files could not be loaded")
+  return answer
+}
+/** Its Alpine, four megabytes that are read and never written. */
+const image = (bytes: Uint8Array) => ({
+  size: bytes.length,
+  readOnly: true,
+  flags: 1,
+  read(at: number, views: ReadonlyArray<Uint8Array>) {
+    for (const view of views) {
+      const part = bytes.subarray(at, at + view.length)
+      view.set(part)
+      view.fill(0, part.length)
+      at += view.length
+    }
+  },
+  write() {
+    throw new Error("it is read alone")
+  },
+})
+/** What is written to it stays in the browser, sealed; in memory alone where a browser keeps nothing. */
+async function disk(unkernel: Unkernel, module: WebAssembly.Module, { disk: name, key }: Begin) {
+  const template = unkernel.bundledBoot(module).datadisk
+  let folder: DiskFolder
+  try {
+    folder = await folderOf(name)
+  } catch (error) {
+    log(`nothing is kept: ${String(error)}`)
+    return unkernel.openDataDisk({ template, name, log, mode: "snapshot", snapshotLimit: -1 })
+  }
+  return unkernel.openDataDisk({ template, name, log, backend: "opfs", dir: sealed(folder, key) })
+}
+
+let kernel: Kernel | undefined
+async function begin(options: Begin): Promise<void> {
+  const at = (name: string) => new URL(name, options.files)
+  const unkernel = (await import(/* @vite-ignore */ at("web.mjs").href)) as Unkernel
+  if (!(await unkernel.checkSupport()).ok) return say({ cannot: true })
+  const [module, alpine] = await Promise.all([
+    fetched(at("unkernel.wasm")).then((one) => WebAssembly.compileStreaming(one)),
+    fetched(at("alpine.erofs")).then((one) => one.arrayBuffer()),
+  ])
+  const made = await unkernel.createKernel({
+    kernel: module,
+    distro: image(new Uint8Array(alpine)),
+    disks: [await disk(unkernel, module, options)],
+    ...(options.relay === undefined ? {} : { net: backend(options.relay) }),
+    log,
+  })
+  const root = async (script: string, input?: Uint8Array) => {
+    const ran = await made.exec("sh", ["-c", script], {
+      user: "root",
+      ...(input ? { input } : {}),
+    })
+    if (ran.exitCode !== 0)
+      throw new Error(`Linux could not be made ready: ${ran.stderr.slice(0, 300)}`)
+    return ran.stdout.trim()
+  }
+  // A page goes without a word, and what was written by then is to be there again: it goes to the
+  // disk every second, and not after the half a minute that Linux would take.
+  const had = await root(
+    `setsid sh -c 'while sleep 1; do sync; done' </dev/null >/dev/null 2>&1 &
+cat /usr/local/share/throne-shell 2>/dev/null || true`,
+  )
+  const version = new URL(options.files).pathname.replaceAll("'", "")
+  if (had !== version)
+    await root(
+      `cat > /usr/local/bin/hc.new && chmod 755 /usr/local/bin/hc.new && mv /usr/local/bin/hc.new /usr/local/bin/hc && echo '${version}' > /usr/local/share/throne-shell`,
+      new Uint8Array(await (await fetched(at("hc"))).arrayBuffer()),
+    )
+  kernel = made
+  void made.exited.then(({ kind }) => say({ over: kind }))
+  say({ begun: true })
+}
+
+/** Its herdr-core, started if it isn't there, over this port: bytes either way, and null at the end. */
+async function connect(port: MessagePort): Promise<void> {
+  try {
+    // A login shell's surroundings are what its terminals have.
+    const started = await kernel!.exec("sh", ["-lc", "hc server start >/dev/null"])
+    if (started.exitCode !== 0) throw new Error(started.stderr.slice(0, 300))
+    const pipe = await kernel!.spawn("hc", ["connect"], { pty: false })
+    void pipe.stderr.cancel().catch(() => undefined)
+    const writer = pipe.stdin.getWriter()
+    port.onmessage = ({ data }: MessageEvent<Uint8Array | null>) =>
+      void (data === null ? writer.close() : writer.write(data)).catch(() => port.postMessage(null))
+    const reader = pipe.stdout.getReader()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      port.postMessage(value.slice())
+    }
+  } catch (error) {
+    log(`no way to its terminals: ${String(error)}`)
+  }
+  port.postMessage(null)
+}
+
+self.addEventListener("message", ({ data }: MessageEvent<Asked>) => {
+  if ("begin" in data)
+    void begin(data.begin).catch((error: unknown) =>
+      say({ failed: error instanceof Error ? error.message : String(error) }),
+    )
+  else if ("connect" in data) void connect(data.connect)
+  else
+    void kernel
+      ?.exec("sync", [])
+      .catch(() => undefined)
+      .then(() => say({ settled: data.settle }))
+})

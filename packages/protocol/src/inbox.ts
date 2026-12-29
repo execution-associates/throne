@@ -53,6 +53,15 @@ export const shellPrograms: ReadonlySet<string> = new Set([
   "nu",
 ])
 
+/** What throne labels a terminal of the Linux in the person's browser with (cloud/src/shell/shell.ts). */
+export const browserShell = { "throne.shell": "browser" } as const
+/**
+ * Whether it is one. Any program may run there, and what it calls itself or writes in its title is
+ * its own word: it is no agent by its name, and nobody finds one by it.
+ */
+export const inBrowser = (terminal: Pick<Terminal, "labels">): boolean =>
+  terminal.labels["throne.shell"] === "browser"
+
 /**
  * A shell or a command rather than an agent: labelled a terminal, or running a
  * program that is no agent. An agent whose claude has exited to its shell is a
@@ -75,6 +84,7 @@ export const isTerminal = (terminal: Terminal): boolean =>
  */
 export const becameAgent = (terminal: Terminal): boolean =>
   terminal.live &&
+  !inBrowser(terminal) &&
   terminal.labels[kindLabel] === "terminal" &&
   terminal.program !== null &&
   agentPrograms.has(terminal.program)

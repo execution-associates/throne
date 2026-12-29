@@ -96,6 +96,14 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
     )
   }
 
+  /** The pages that could run the shell, the newest first (shell/link.ts), and a word to one of them. */
+  async shells(): Promise<string[]> {
+    return this.guard.shells()
+  }
+  async tellShell(page: string, text: string): Promise<boolean> {
+    return this.guard.tellShell(page, text)
+  }
+
   /** Sends the open pages an event of a stream of theirs; answers how many there are. */
   async tell(live: Live, frame: string): Promise<number> {
     return this.guard.tell(live, frame)

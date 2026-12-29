@@ -96,6 +96,54 @@ test("a guard whose table is from before a count was there gets it", () => {
   expect(limits.decision()).toBeNull()
 })
 
+test("the shell's lines are counted by the minute and the day, and SSH's among them again", () => {
+  const most = {
+    shell_lines: 2,
+    shell_lines_minute: 5,
+    shell_lines_day: 8,
+    shell_ssh_minute: 2,
+    shell_ssh_day: 3,
+  }
+  const { limits, told, clock, kept } = counting(most)
+  const names = () => told.map((one) => one.limit)
+  expect(limits.shellLine(false, 2)).toContain("2 connections open at the same time")
+  for (const ssh of [true, true]) expect(limits.shellLine(ssh, 0)).toBeNull()
+  expect(limits.shellLine(true, 0)).toContain("2 SSH connections in a minute")
+  for (const _ of [3, 4, 5]) expect(limits.shellLine(false, 0)).toBeNull()
+  // Also by a guard that began anew.
+  expect(counting(most, kept).limits.shellLine(false, 0)).toContain("5 connections in a minute")
+  clock.now += 60_000
+  expect(limits.shellLine(true, 0)).toBeNull()
+  expect(limits.shellLine(true, 0)).toContain("3 SSH connections today")
+  for (const _ of [7, 8]) expect(limits.shellLine(false, 0)).toBeNull()
+  expect(limits.shellLine(false, 0)).toBe(
+    "The shell has opened 8 connections today, which is as many as it may. It goes on at 00:00 UTC.",
+  )
+  expect(names()).toEqual(["shell_lines", "shell_ssh_minute", "shell_ssh_day", "shell_lines_day"])
+  clock.now = Date.UTC(2026, 0, 6)
+  expect(limits.shellLine(true, 0)).toBeNull()
+})
+
+test("the shell reaches so many addresses a day, fewer by SSH, and each again and again", () => {
+  const { limits, told, clock } = counting({ shell_hosts: 3, shell_ssh_hosts: 1, shell_mb: 1 })
+  for (const _ of [1, 2]) expect(limits.shellHost("a", true)).toBeNull()
+  expect(limits.shellHost("b", true)).toContain("1 address by SSH today")
+  expect(limits.shellHost("b", false)).toBeNull()
+  expect(limits.shellHost("c", false)).toBeNull()
+  expect(limits.shellHost("d", false)).toContain("3 addresses today")
+  expect(limits.shellHost("a", true)).toBeNull()
+  expect(limits.shellCarried(999_999)).toBe(false)
+  expect(limits.shellCarried(1)).toBe(true)
+  expect(told.map((one) => [one.limit, one.most])).toEqual([
+    ["shell_ssh_hosts", 1],
+    ["shell_hosts", 3],
+    ["shell_mb", 1],
+  ])
+  clock.now = Date.UTC(2026, 0, 6)
+  expect(limits.shellHost("d", true)).toBeNull()
+  expect(limits.shellSpent()).toBe(false)
+})
+
 test("what computes is set aside whole, then counts as long as it took, then as it is measured", () => {
   const { limits, clock, told, back } = counting({ cpu_minutes: 1 })
   const may = () => limits.may("compute")
@@ -781,15 +829,15 @@ test("without anybody to report to, the log says it, and nothing of what the mac
   await cut()
   deploy({ METER_OF: "PlainMeter", LIMITS: JSON.stringify({ runs: 0 }) })
   await start()
-  // One that was at no limit yet today: a limit is said once a day.
-  const kay = as("account-kay-12", true)
-  await make(kay, "looking-glass", `return 1`)
-  expect((await run(kay, "looking-glass")).no).toContain("0 runs of jobs today")
+  // One of its own: a limit is told once a day, and another's schedule may have reached it before.
+  const kit = as("account-kit-9", true)
+  await make(kit, "mirror", `return 1`)
+  expect((await run(kit, "mirror")).no).toContain("0 runs of jobs today")
   const line = await until(async () =>
     complained()
       .split("\n")
       .find((one) => one.includes('"limit":"runs"')),
   )
   expect(line).toContain('"most":0')
-  expect(line).not.toContain("looking-glass")
+  expect(line).not.toContain("mirror")
 }, 60_000)

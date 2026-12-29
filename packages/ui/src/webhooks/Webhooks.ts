@@ -1,7 +1,7 @@
 // Everything that comes in and where it goes: the list, one of them with its
 // log, and the form that makes or changes one. Jobs › Webhooks shows them all;
 // a bot's settings, what reaches that bot.
-import { hasTerminals } from "../machines/machines.ts"
+import { agentsInTerminals } from "../machines/machines.ts"
 import { Command, Router, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { clockOfNews } from "../domain/news.ts"
@@ -1336,7 +1336,7 @@ export const Webhooks = Html.component({
                           .children(
                             asked !== null
                               ? "That webhook is gone."
-                              : `A webhook takes what your jobs or outside services push, and hands it to a bot, an agent${hasTerminals() ? ", Duet or a Claude project" : " or a job"}. Each keeps a log.`,
+                              : `A webhook takes what your jobs or outside services push, and hands it to a bot, an agent${agentsInTerminals() ? ", Duet or a Claude project" : " or a job"}. Each keeps a log.`,
                           ),
               ),
           ),

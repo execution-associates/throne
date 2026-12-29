@@ -4,7 +4,7 @@ import { Bot, BotSpec, Terminal } from "@throne/protocol"
 import { Effect, Schema, Stream } from "effect"
 import { inClaude } from "../embed/marker.ts"
 import { loadHarnesses } from "../client.ts"
-import { hasTerminals, offers } from "../machines/machines.ts"
+import { agentsInTerminals, offers } from "../machines/machines.ts"
 import { BotInfo } from "../domain/chat.ts"
 import { forkable } from "../domain/fleet.ts"
 import { chatEvents } from "../chat/stream.ts"
@@ -366,7 +366,9 @@ export const BotPage = Html.component({
     const { state, where, narrow, now, folded } = h.props
     // A phone shows a bot as its chat only: a terminal does not work well there.
     const tab =
-      (narrow || inClaude() || !hasTerminals()) && h.props.tab === "terminal" ? "chat" : h.props.tab
+      (narrow || inClaude() || !agentsInTerminals()) && h.props.tab === "terminal"
+        ? "chat"
+        : h.props.tab
     const reach = h.props.reach ?? null
     const bot: Bot = model.saving === null ? h.props.bot : { ...h.props.bot, ...model.saving }
     const name = bot.name
@@ -493,7 +495,7 @@ export const BotPage = Html.component({
           // the actions fold into the ⋯ at its end, least used first, when they do not fit.
           !narrow &&
             !inClaude() &&
-            hasTerminals() &&
+            agentsInTerminals() &&
             Segmented(h, {
               label: name,
               hook: "mode-toggle",

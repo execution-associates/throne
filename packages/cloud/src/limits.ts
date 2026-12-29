@@ -29,6 +29,19 @@ export interface Most {
   readonly agent_jobs: number
   /** All that the machine's database holds. */
   readonly storage_mb: number
+  /** Lines to the internet that its shell has open at the same time, in all its pages (shell/relay.ts). */
+  readonly shell_lines: number
+  /** Lines that it opens in a minute, and in a day, whether they come about or not. */
+  readonly shell_lines_minute: number
+  readonly shell_lines_day: number
+  /** Addresses that it reaches in a day. */
+  readonly shell_hosts: number
+  /** Of those lines and addresses the ones for SSH, where passwords are guessed. */
+  readonly shell_ssh_minute: number
+  readonly shell_ssh_day: number
+  readonly shell_ssh_hosts: number
+  /** What it carries in a day, both ways. */
+  readonly shell_mb: number
 }
 export const careful: Most = {
   runs: 2000,
@@ -43,6 +56,14 @@ export const careful: Most = {
   decisions: 1000,
   agent_jobs: 20,
   storage_mb: 1024,
+  shell_lines: 32,
+  shell_lines_minute: 200,
+  shell_lines_day: 5000,
+  shell_hosts: 500,
+  shell_ssh_minute: 10,
+  shell_ssh_day: 100,
+  shell_ssh_hosts: 10,
+  shell_mb: 1000,
 }
 export type Limit = keyof Most
 
@@ -149,10 +170,21 @@ const tables = [
 )`,
   "CREATE INDEX IF NOT EXISTS limits_uses_isolate ON limits_uses (isolate, measured)",
   "CREATE INDEX IF NOT EXISTS limits_uses_over ON limits_uses (over, measured)",
+  "CREATE TABLE IF NOT EXISTS limits_shell (day INTEGER PRIMARY KEY, lines INTEGER NOT NULL DEFAULT 0, ssh INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, minute INTEGER NOT NULL DEFAULT 0, lines_minute INTEGER NOT NULL DEFAULT 0, ssh_minute INTEGER NOT NULL DEFAULT 0)",
+  // The addresses that were reached today, each as a hash: they are counted, and nobody reads them.
+  "CREATE TABLE IF NOT EXISTS limits_shell_hosts (host TEXT NOT NULL, ssh INTEGER NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (host, ssh))",
   "CREATE TABLE IF NOT EXISTS limits_told (name TEXT PRIMARY KEY, day INTEGER NOT NULL)",
 ]
 /** What a day counts beside: added to a table that may be from before it was. */
 const counts = ["bot_turns", "decisions"]
+interface ShellDay {
+  readonly lines: number
+  readonly ssh: number
+  readonly bytes: number
+  readonly minute: number
+  readonly lines_minute: number
+  readonly ssh_minute: number
+}
 type Use = { id: string; day: number; since: number; most: number; counted: number; over: number }
 
 export class Limits {
@@ -401,6 +433,128 @@ export class Limits {
   }
   private add(day: number, ms: number): void {
     this.storage.sql.exec("UPDATE limits_days SET cpu_ms=cpu_ms+? WHERE day=?", ms, day)
+  }
+
+  // ---- the shell's internet (shell/link.ts) ---------------------------------------------------
+
+  private shellDay(): { day: number } & ShellDay {
+    const day = dayOf(this.now())
+    const { sql } = this.storage
+    const read = () =>
+      sql
+        .exec<ShellDay & Record<string, number>>("SELECT * FROM limits_shell WHERE day=?", day)
+        .toArray()[0]
+    let row = read()
+    if (!row) {
+      for (const table of ["limits_shell", "limits_shell_hosts"])
+        sql.exec(`DELETE FROM ${table} WHERE day<?`, day)
+      sql.exec("INSERT INTO limits_shell(day) VALUES(?)", day)
+      row = read()!
+    }
+    const minute = Math.floor(this.now() / 60_000)
+    return row.minute === minute
+      ? { ...row, day }
+      : { ...row, day, minute, lines_minute: 0, ssh_minute: 0 }
+  }
+  private shellNo(limit: Limit, what: string, daily: boolean): string {
+    const until = daily ? (dayOf(this.now()) + 1) * dayMs : null
+    return this.refused({
+      limit,
+      most: this.most[limit],
+      why: `The shell ${what}, which is as many as it may. ${daily ? "It goes on at 00:00 UTC." : "It goes on in a minute."}`,
+      until,
+    }).why
+  }
+  /** Why the shell may open no line now, with so many open; null when it may, and then it is counted. */
+  shellLine(ssh: boolean, open: number): string | null {
+    const { most } = this
+    const now = this.shellDay()
+    if (open >= most.shell_lines)
+      return this.shellNo(
+        "shell_lines",
+        `has ${some(most.shell_lines, "connection")} open at the same time`,
+        false,
+      )
+    if (now.lines >= most.shell_lines_day)
+      return this.shellNo(
+        "shell_lines_day",
+        `has opened ${some(most.shell_lines_day, "connection")} today`,
+        true,
+      )
+    if (now.lines_minute >= most.shell_lines_minute)
+      return this.shellNo(
+        "shell_lines_minute",
+        `has opened ${some(most.shell_lines_minute, "connection")} in a minute`,
+        false,
+      )
+    if (ssh && now.ssh >= most.shell_ssh_day)
+      return this.shellNo(
+        "shell_ssh_day",
+        `has opened ${some(most.shell_ssh_day, "SSH connection")} today`,
+        true,
+      )
+    if (ssh && now.ssh_minute >= most.shell_ssh_minute)
+      return this.shellNo(
+        "shell_ssh_minute",
+        `has opened ${some(most.shell_ssh_minute, "SSH connection")} in a minute`,
+        false,
+      )
+    const more = ssh ? 1 : 0
+    this.storage.sql.exec(
+      "UPDATE limits_shell SET lines=?, ssh=?, minute=?, lines_minute=?, ssh_minute=? WHERE day=?",
+      now.lines + 1,
+      now.ssh + more,
+      now.minute,
+      now.lines_minute + 1,
+      now.ssh_minute + more,
+      now.day,
+    )
+    return null
+  }
+  /** Why it may not reach this address, by its hash; null when it may. One that it reached today it may again. */
+  shellHost(host: string, ssh: boolean): string | null {
+    const { most } = this
+    const { day } = this.shellDay()
+    const { sql } = this.storage
+    // Every address is counted among all, and one that SSH goes to among those as well.
+    for (const [kind, limit, what] of [
+      [0, "shell_hosts", "address"],
+      ...(ssh ? [[1, "shell_ssh_hosts", "address"] as const] : []),
+    ] as const) {
+      if (
+        sql.exec("SELECT 1 FROM limits_shell_hosts WHERE host=? AND ssh=?", host, kind).toArray()
+          .length > 0
+      )
+        continue
+      const { n } = sql
+        .exec<{ n: number }>("SELECT count(*) AS n FROM limits_shell_hosts WHERE ssh=?", kind)
+        .toArray()[0]!
+      if (n >= most[limit])
+        return this.shellNo(
+          limit,
+          `has reached ${many(most[limit])} ${what}${most[limit] === 1 ? "" : "es"} ${kind ? "by SSH " : ""}today`,
+          true,
+        )
+      sql.exec("INSERT INTO limits_shell_hosts(host,ssh,day) VALUES(?,?,?)", host, kind, day)
+    }
+    return null
+  }
+  /** It carried so much more. Whether that was all for today. */
+  shellCarried(bytes: number): boolean {
+    const { day, bytes: before } = this.shellDay()
+    this.storage.sql.exec("UPDATE limits_shell SET bytes=? WHERE day=?", before + bytes, day)
+    return this.shellSpent()
+  }
+  shellSpent(): boolean {
+    const { most } = this
+    if (this.shellDay().bytes < most.shell_mb * 1_000_000) return false
+    this.refused({
+      limit: "shell_mb",
+      most: most.shell_mb,
+      why: `The shell has carried ${many(most.shell_mb)} MB to and from the internet today, which is as much as it may. It goes on at 00:00 UTC.`,
+      until: (dayOf(this.now()) + 1) * dayMs,
+    })
+    return true
   }
 
   private refused(no: Reached): Refusal {

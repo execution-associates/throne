@@ -1,4 +1,4 @@
-import { hasTerminals } from "./machines/machines.ts"
+import { agentsInTerminals } from "./machines/machines.ts"
 import { Schema } from "effect"
 import { TextSettings } from "./domain/text.ts"
 import { SdkLive } from "./domain/sdk.ts"
@@ -493,7 +493,7 @@ export const viewOf = (
       ? "chat"
       : "terminal"
     : // A phone shows an agent only as its Chat: a terminal does not work well there. Nor does what has none.
-      (model.narrow || !hasTerminals()) &&
+      (model.narrow || !agentsInTerminals()) &&
         terminal.labels["throne.kind"] !== "terminal" &&
         agentLike(terminal)
       ? "chat"
@@ -510,7 +510,7 @@ export const viewOf = (
 
 /** Whether there is no choice of Chat or Terminal here, and so none to keep: a phone, the panel in Claude, or a throne with no terminals. */
 export const chatOnly = (model: { readonly narrow: boolean }): boolean =>
-  model.narrow || inClaude() || !hasTerminals()
+  model.narrow || inClaude() || !agentsInTerminals()
 
 /** Where a bot's Chat or Terminal pick is kept: beside the agents' views, under a key no agent id has. */
 export const botViewKey = (name: string) => `bot:${name}`

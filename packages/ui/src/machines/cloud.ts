@@ -230,6 +230,7 @@ export const openCloud = (
     name,
     kind: "cloud",
     way,
+    at: prefix,
     reach: { at: "opening" },
     unlock: site.unlock,
     touch,

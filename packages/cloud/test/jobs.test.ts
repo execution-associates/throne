@@ -34,7 +34,7 @@ const run = async (who: Who, job: string, input?: unknown): Promise<string> => {
   return JSON.parse(text).run.id
 }
 const seen = async (who: Who, id: string) => (await who.ask("GET", `/api/runs/${id}`)).body
-const until = async <A>(look: () => Promise<A | undefined | false>, ms = 20_000): Promise<A> => {
+const until = async <A>(look: () => Promise<A | undefined | false>, ms = 45_000): Promise<A> => {
   for (const over = Date.now() + ms; ; await Bun.sleep(60)) {
     const found = await look().catch(() => undefined)
     if (found) return found

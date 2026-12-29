@@ -46,7 +46,10 @@ export interface Tokens {
   readonly cache_write: number
 }
 
-/** What is asked of a meter before a call, and told after. `id` names the call: told twice, it is one. */
+/**
+ * What is asked of a meter before a call, and told after. `id` names the call: told again, it is
+ * still one, and the larger of the two is what it used.
+ */
 export interface Asked {
   readonly id: string
   readonly machine: string

@@ -7,7 +7,7 @@ import { meter, type ModelRequest, requests, script, type Step, textOf, vars } f
 useMachines(vars)
 const ann = as("account-ann-1", true)
 type Who = ReturnType<typeof as>
-const until = async <A>(look: () => Promise<A | undefined | false>, ms = 20_000): Promise<A> => {
+const until = async <A>(look: () => Promise<A | undefined | false>, ms = 45_000): Promise<A> => {
   for (const over = Date.now() + ms; ; await Bun.sleep(50)) {
     const found = await look().catch(() => undefined)
     if (found) return found

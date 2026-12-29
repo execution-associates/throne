@@ -437,58 +437,45 @@ export async function controls(s: System) {
     const { claude, kept, add, heard, times, shown, line } = one
     const captures = join(import.meta.dir, "../../../.dev/e2e")
     await s.tool("create_job", { name: "harbor", files: wiring(), pipeline: true })
-    // Held from its page, through a crash: collecting goes on, nothing leaves, and all of it goes once after.
+    // Held, through a crash: collecting goes on, nothing leaves, and all of it goes once after.
     await s.page.goto(`${s.base}/jobs/harbor`)
-    await s.page.waitForSelector(".pipeline-hold")
-    // Each button says what pressing it does, under the pointer and on keyboard focus, and to a screen reader.
-    const says = async (hook: string, label: string, words: RegExp, by: "pointer" | "keyboard") => {
+    await s.page.waitForSelector(".pipeline-panel")
+    // The page says what is in force and has no button for it: tools begin and end both.
+    const says = async (words: string, there = true) => {
       await s.page.waitForFunction(
-        (at, text) => {
-          const button = document.querySelector<HTMLButtonElement>(at)
-          return button?.textContent === text && !button.disabled
+        (text, wanted) => {
+          const panel = document.querySelector(".pipeline-panel")
+          return panel !== null && panel.textContent!.includes(text) === wanted
         },
         {},
-        `.${hook}`,
-        label,
+        words,
+        there,
       )
-      await s.page.mouse.move(0, 0)
-      await s.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-      await s.page.waitForFunction(() => !document.querySelector(".tip-popup[data-open]"))
-      if (by === "pointer") await s.page.hover(`.${hook}`)
-      else {
-        // A key first, so the focus is a keyboard's.
-        await s.page.keyboard.press("Shift")
-        await s.page.focus(`.${hook}`)
-      }
-      const open = `.tip-anchor:has(.${hook}) .tip-popup[data-open]`
-      await s.page.waitForSelector(open, { visible: true })
-      const tip = await s.page.$eval(open, (el) => ({
-        id: el.id,
-        role: el.getAttribute("role"),
-        text: el.textContent ?? "",
-      }))
-      assert.match(tip.text, words)
-      assert.equal(tip.role, "tooltip")
-      assert.equal(
-        await s.page.$eval(`.${hook}`, (el) => el.getAttribute("aria-describedby")),
-        tip.id,
+      const buttons = await s.page.$$eval(".pipeline-panel button, .pipeline-part button", (all) =>
+        all.map((one) => one.textContent ?? ""),
       )
+      assert.ok(!buttons.some((one) => /hold|release|watch only|for real/i.test(one)))
     }
-    await says(
-      "pipeline-watch",
-      "Watch only",
-      /itself sends nothing.*dropped and never sent/,
-      "pointer",
+    await s.page.waitForSelector(".pipeline-map[data-ready]")
+    await s.page.click('[data-part="script:keep"]')
+    await s.page.waitForSelector(".pipeline-part")
+    await s.tool("watch_pipeline", { pipeline: "harbor", on: true })
+    await says("Not sending: the rest still runs")
+    await s.page.screenshot({ path: `${captures}/pipeline-watch.png` })
+    await s.tool("watch_pipeline", { pipeline: "harbor", on: false })
+    await says("Not sending", false)
+    // One line held, then all of it.
+    const toKeep = await line("merge:merge", "script:keep")
+    await s.tool("hold_pipeline", { pipeline: "harbor", line: toKeep.id })
+    await says("1 line on hold: 0 items waiting")
+    // The part it goes to says which.
+    await s.page.waitForFunction(() =>
+      document.querySelector(".pipeline-part")?.textContent?.includes("on hold"),
     )
-    await s.page.screenshot({ path: `${captures}/pipeline-watch-tip.png` })
-    await s.page.click(".pipeline-watch")
-    await says("pipeline-watch", "Send for real", /from now on.*is not sent/, "pointer")
-    await s.page.click(".pipeline-watch")
-    await says("pipeline-watch", "Watch only", /dropped and never sent/, "keyboard")
-    await says("pipeline-hold", "Hold", /Nothing is lost/, "keyboard")
-    await s.page.click(".pipeline-hold")
-    await says("pipeline-hold", "Release", /once each, oldest first/, "pointer")
-    await s.page.waitForFunction(() => document.body.textContent!.includes("Held, 0 waiting"))
+    await s.tool("release_pipeline", { pipeline: "harbor", line: toKeep.id })
+    await says("on hold", false)
+    await s.tool("hold_pipeline", { pipeline: "harbor" })
+    await says("On hold: 0 items waiting")
     await add({ id: "c1", text: "curlew urgent" }, { id: "c2", text: "dunlin urgent" })
     await s.until(
       async () => (await line("service:collect", "merge:merge")).waiting === 2,
@@ -513,8 +500,24 @@ export async function controls(s: System) {
     )
     assert.deepEqual((await shown()).pipeline, before.pipeline)
     await s.page.reload()
-    await s.page.waitForFunction(() => document.body.textContent!.includes("Held, 3 waiting"))
-    await s.page.click(".pipeline-hold")
+    await says("On hold: 3 items waiting")
+    // Its switch is enough: off and on again, nothing is held.
+    const flip = async (to: boolean) => {
+      await s.page.click(
+        `[role="switch"][aria-label="${to ? "Stopped: what comes in waits" : "On: what comes in goes through"}"]`,
+      )
+      await s.until(
+        async () =>
+          (await s.tool<{ job: { enabled: boolean } }>("get_job", { job: "harbor" })).job
+            .enabled === to,
+        `the switch turned ${to ? "on" : "off"}`,
+      )
+    }
+    await flip(false)
+    await says("On hold", false)
+    await flip(true)
+    await s.until(async () => (await shown()).pipeline.held_at === null, "no hold once on")
+    await says("On hold", false)
     await s.until(
       async () => ["curlew", "dunlin", "egret"].every((one) => times(`${one} urgent`) >= 1),
       "what was held",
@@ -566,8 +569,14 @@ export async function controls(s: System) {
     })
     const on = async (name: string) =>
       (await s.tool<{ job: { enabled: boolean } }>("get_job", { job: name })).job.enabled
+    await s.tool("hold_pipeline", { pipeline: "harbor", line: toKeep.id })
     await s.tool("update_job", { job: "harbor", enabled: false })
     assert.deepEqual([await on("collect"), await on("spare")], [false, false])
+    // Off, its switch says so, and nothing else does.
+    await s.page.waitForFunction(() => {
+      const panel = document.querySelector(".pipeline-panel")
+      return panel !== null && !panel.querySelector(".tag") && !/held/.test(panel.textContent!)
+    })
     await add({ id: "g1", text: "pochard urgent" })
     const clock = async () => {
       const { next_fire, last_fired } = (await shown()).parts.find((one) =>
@@ -579,6 +588,8 @@ export async function controls(s: System) {
     const missed = await clock()
     await s.tool("update_job", { job: "harbor", enabled: true })
     assert.deepEqual([await on("collect"), await on("spare")], [true, false])
+    // The line that was held goes on with the rest.
+    assert.equal((await line("merge:merge", "script:keep")).held, false)
     // What it missed is not made up for: its next time is from now.
     await Bun.sleep(2500)
     assert.equal((await clock()).last, missed.last)

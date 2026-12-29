@@ -229,6 +229,19 @@ describe("a place that says when, and whose word goes first", () => {
     expect(await h.store.claim(w.jess.id, "s", ids)).toBeNull()
   }, 20_000)
 
+  test("what waits for a bot that nothing runs is not due, and is due once it runs", async () => {
+    let runs = false
+    const { place } = fake()
+    h = await harness({ reach: async () => (runs ? place() : null), sweepMs: 0, log: () => {} })
+    w = await world(h)
+    await w.send(w.annToken, "jess", "for later")
+    await h.app.door.look()
+    const next = () => h.app.door.next((name) => name === "jess" && runs)
+    expect(await next()).toBeUndefined()
+    runs = true
+    expect(await next()).toBeLessThan(Date.now() + 1000)
+  })
+
   test("a job's word waits for a bot that is there, however long it was not looked at", async () => {
     const { place } = fake()
     let there = true

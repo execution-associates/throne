@@ -1,0 +1,145 @@
+// The disk of the Linux in the browser, sealed: what lies in the browser's files is what nobody can
+// read who has not the key, and that comes from the person's own machine, to their open page alone
+// (cloud/src/shell/link.ts). So whoever uses the browser after them has nothing of theirs.
+//
+// AES-256 in XTS, as disks are sealed elsewhere: each 512 bytes by themselves and where they lie, with
+// nothing beside them that a page which goes without a word could leave half written. It hides what is
+// there. It does not tell of somebody who changes it, and how much was written, and where, is seen.
+import { ecb } from "@noble/ciphers/aes.js"
+
+const sector = 512
+/** Of a file of the disk, as unkernel uses it: read and written at once, in a worker. */
+export interface DiskFile {
+  read(into: Uint8Array, options: { at: number }): number
+  write(from: Uint8Array, options: { at: number }): number
+  getSize(): number
+  truncate(size: number): void
+  flush(): void
+  close(): void
+}
+/** The folder that it keeps them in (unkernel's `OpfsDiskDir`). */
+export interface DiskFolder {
+  list(): Promise<string[]>
+  open(name: string, create: boolean): Promise<DiskFile>
+  remove(name: string): Promise<void>
+  size(name: string): Promise<number>
+}
+
+const words = (bytes: Uint8Array) =>
+  new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4)
+/** Seals and opens whole sectors, `at` bytes into the file that is number `file`. */
+export function xts(key: Uint8Array) {
+  if (key.length !== 64) throw new Error("the disk's key is not 64 bytes")
+  const [data, place] = [key.slice(0, 32), key.slice(32)]
+  // One that has sealed something seals nothing more, as is right for other ways than this.
+  const block = (with_: Uint8Array) => ecb(with_, { disablePadding: true })
+  /** What each 16 bytes are changed with before and after. */
+  const masks = (file: number, at: number, length: number): Uint32Array => {
+    const count = length / sector
+    const where = new Uint32Array(count * 4)
+    for (let n = 0; n < count; n++) {
+      where[n * 4] = at / sector + n
+      where[n * 4 + 1] = file
+    }
+    const first = words(block(place).encrypt(new Uint8Array(where.buffer)))
+    const out = new Uint32Array(length / 4)
+    for (let n = 0, to = 0; n < count; n++) {
+      let a = first[n * 4]!
+      let b = first[n * 4 + 1]!
+      let c = first[n * 4 + 2]!
+      let d = first[n * 4 + 3]!
+      for (let k = 0; k < sector / 16; k++) {
+        out[to++] = a
+        out[to++] = b
+        out[to++] = c
+        out[to++] = d
+        // Twice as much, in the field of 2^128 elements.
+        const over = d >>> 31
+        d = (d << 1) | (c >>> 31)
+        c = (c << 1) | (b >>> 31)
+        b = (b << 1) | (a >>> 31)
+        a = (a << 1) ^ (over * 0x87)
+      }
+    }
+    return out
+  }
+  return (bytes: Uint8Array, file: number, at: number, how: "encrypt" | "decrypt"): Uint8Array => {
+    if (at % sector !== 0 || bytes.length % sector !== 0)
+      throw new Error("the disk was asked for a part of a sector")
+    if (bytes.length === 0) return bytes
+    const mask = masks(file, at, bytes.length)
+    // A copy, which begins where words do.
+    const mixed = words(bytes.slice())
+    for (let n = 0; n < mask.length; n++) mixed[n]! ^= mask[n]!
+    const out = words(block(data)[how](new Uint8Array(mixed.buffer)))
+    for (let n = 0; n < mask.length; n++) out[n]! ^= mask[n]!
+    return new Uint8Array(out.buffer, out.byteOffset, bytes.length)
+  }
+}
+
+/** The same folder, with all that is in its files sealed. */
+export function sealed(folder: DiskFolder, key: Uint8Array): DiskFolder {
+  const crypt = xts(key)
+  return {
+    ...folder,
+    open: async (name, create) => {
+      const file = await folder.open(name, create)
+      const number = name === "meta" ? 0xffffffff : Number(name.replace(/^e/, ""))
+      if (!Number.isInteger(number)) throw new Error(`the disk has no file ${name}`)
+      return {
+        read(into, { at }) {
+          const got = file.read(into, { at })
+          const whole = got - (got % sector)
+          const read = into.subarray(0, whole)
+          const plain = crypt(read, number, at, "decrypt")
+          for (let n = 0; n < whole; n += sector) {
+            // Never written: a file is nothing but noughts there, which no sealed sector is.
+            const there = read.subarray(n, n + sector)
+            if (there.some((one) => one !== 0)) there.set(plain.subarray(n, n + sector))
+          }
+          return whole
+        },
+        write: (from, { at }) => file.write(crypt(from, number, at, "encrypt"), { at }),
+        getSize: () => file.getSize(),
+        truncate: (size) => file.truncate(size),
+        flush: () => file.flush(),
+        close: () => file.close(),
+      }
+    },
+  }
+}
+
+const inUse = (error: unknown) => (error as Error)?.name === "NoModificationAllowedError"
+/** A folder of this browser's own for the site, by name; made when it isn't there. */
+export async function folderOf(name: string): Promise<DiskFolder> {
+  const root = await navigator.storage.getDirectory()
+  const all = await root.getDirectoryHandle("throne-shell", { create: true })
+  const here = await all.getDirectoryHandle(name, { create: true })
+  /** One that another worker still has is waited for, by this name (unkernel's `DiskInUseError`). */
+  const busy = (error: unknown): never => {
+    if (inUse(error))
+      throw Object.assign(new Error("the disk is open elsewhere"), { name: "DiskInUseError" })
+    throw error
+  }
+  return {
+    async list() {
+      const names: string[] = []
+      for await (const one of (here as unknown as { keys(): AsyncIterable<string> }).keys())
+        names.push(one)
+      return names
+    },
+    async open(file, create) {
+      const handle = (await here.getFileHandle(file, { create })) as unknown as {
+        createSyncAccessHandle(): Promise<DiskFile>
+      }
+      return handle.createSyncAccessHandle().catch(busy)
+    },
+    remove: (file) =>
+      here
+        .removeEntry(file)
+        .catch(
+          (error: unknown) => void ((error as Error)?.name === "NotFoundError" || busy(error)),
+        ),
+    size: async (file) => (await (await here.getFileHandle(file)).getFile()).size,
+  }
+}

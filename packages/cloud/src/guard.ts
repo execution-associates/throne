@@ -8,9 +8,11 @@ import { DurableObject } from "cloudflare:workers"
 import { createHash } from "node:crypto"
 import { sealingKey } from "./address.ts"
 import { Ledger } from "./agents/ledger.ts"
+import { netOf } from "./shell/relay.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
 import { Limits, type LimitsEnv, mostOf, type Refusal, type Seen, seen } from "./limits.ts"
 import { endLive, joinLive, type Live, tellLive } from "./agents/pages.ts"
+import { ShellLink } from "./shell/link.ts"
 import { runtime } from "./settings.ts"
 import program from "./throne.txt"
 
@@ -23,6 +25,16 @@ export interface Env extends ModelEnv, LimitsEnv {
   readonly SITE: string
   /** The origin that pages' frames are loaded from, if the site gives them one; it serves nothing else. */
   readonly PAGES?: string
+  /**
+   * Where the site has the files of the shell that runs in a person's browser (scripts/shell.ts), as a
+   * path of its own. Without it there is no shell.
+   */
+  readonly SHELL?: string
+  /**
+   * "on" where a machine's shell has the internet (shell/relay.ts), as much of it as LIMITS says
+   * (`shell_…`). Without it the shell has no network.
+   */
+  readonly SHELL_NET?: string
   /**
    * How often one caller may knock at one machine unknown, at a webhook or for a page's files.
    * Without them only the machine itself says when it is too much.
@@ -68,27 +80,41 @@ export class Guard extends DurableObject<Env> {
   /** The calls to models under way here, and what ends each. */
   private readonly calls = new Map<string, AbortController>()
 
+  private readonly shell = new ShellLink(
+    this.ctx,
+    this.ctx.storage,
+    this.ctx.id.toString(),
+    this.limits,
+  )
+
   private machine() {
     return this.ctx.facets.get("throne", () => {
       const id = this.ctx.id.toString()
       // Its settings are part of the name: an isolate that is there is never given others.
       const site = new URL(this.env.SITE).origin
       const pages = new URL(this.env.PAGES ?? site).origin
-      const worker = this.env.LOADER.get(`${id}:${version}:${site}:${pages}`, () => ({
-        ...runtime,
-        mainModule: "throne.js",
-        modules: { "throne.js": program },
-        env: {
-          SEALING_KEY: sealingKey(this.env.SEALING_KEY, id),
-          MACHINE: id,
-          SITE: site,
-          PAGES: pages,
-          HOST: this.ctx.exports.Host({ props: { machine: id } }),
-          AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
-        },
-        // What it fetches is what somebody typed or a connected app said: public addresses alone.
-        globalOutbound: this.ctx.exports.Net({}),
-      }))
+      const shell = this.env.SHELL ?? ""
+      const netted = netOf(this.env)
+      const worker = this.env.LOADER.get(
+        `${id}:${version}:${site}:${pages}:${shell}:${netted}`,
+        () => ({
+          ...runtime,
+          mainModule: "throne.js",
+          modules: { "throne.js": program },
+          env: {
+            SEALING_KEY: sealingKey(this.env.SEALING_KEY, id),
+            MACHINE: id,
+            SITE: site,
+            PAGES: pages,
+            SHELL: shell,
+            SHELL_NET: netted,
+            HOST: this.ctx.exports.Host({ props: { machine: id } }),
+            AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
+          },
+          // What it fetches is what somebody typed or a connected app said: public addresses alone.
+          globalOutbound: this.ctx.exports.Net({}),
+        }),
+      )
       return { class: worker.getDurableObjectClass("Machine") }
     })
   }
@@ -97,6 +123,10 @@ export class Guard extends DurableObject<Env> {
     // Said here: a machine that is over, or rests, is not woken to say it.
     const no = this.no()
     if (no) return no
+    if (this.env.SHELL) {
+      const joined = this.shell.join(request)
+      if (joined) return joined
+    }
     return (
       (await joinLive(request, this.ctx, () => this.machine().fleet())) ??
       this.machine().fetch(request)
@@ -166,6 +196,7 @@ export class Guard extends DurableObject<Env> {
   /** Ends every stream that a page of this account holds, now: whoever signed out hears no more. */
   async endStreams(): Promise<void> {
     endLive(this.ctx)
+    this.shell.end("shell", "relay")
     // One that does nothing has no other, and is not begun for it.
     if (!this.no()) await this.machine().endStreams()
   }
@@ -173,8 +204,27 @@ export class Guard extends DurableObject<Env> {
     if (this.no()) return 0
     return tellLive(this.ctx, live, frame)
   }
-  /** A page that left. Being told so is all there is to do. */
-  webSocketClose(): void {}
+  shells(): string[] {
+    return this.no() ? [] : this.shell.pages()
+  }
+  tellShell(page: string, text: string): boolean {
+    return !this.no() && this.shell.say(page, text)
+  }
+  /** A page says something on the shell's socket alone; on any other nobody listens. */
+  async webSocketMessage(socket: WebSocket, said: string | ArrayBuffer): Promise<void> {
+    if (this.no()) return
+    const page = this.shell.heard(socket, said, this.ctx.getTags(socket))
+    if (page !== undefined) await this.machine().shellSaid(page, said as string)
+  }
+  /** A page that left: only of the shell's is there more to do than to be told. */
+  async webSocketClose(socket: WebSocket): Promise<void> {
+    if (!this.ctx.getTags(socket).includes("shell")) return
+    const page = this.shell.left(socket)
+    if (page !== undefined && !this.no()) await this.machine().shellLeft(page)
+  }
+  webSocketError(socket: WebSocket): Promise<void> {
+    return this.webSocketClose(socket)
+  }
 
   // ---- a whole machine, for the site (worker.ts) ----------------------------------------------
 
@@ -199,6 +249,7 @@ export class Guard extends DurableObject<Env> {
    */
   private async halt(end: () => void): Promise<boolean> {
     endLive(this.ctx)
+    this.shell.end("shell", "relay")
     for (const stop of this.calls.values()) stop.abort()
     // Each is counted by whoever reads it, who has the last word on what it used.
     for (const late = Date.now() + haltMs; this.calls.size > 0 && Date.now() < late;)

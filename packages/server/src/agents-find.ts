@@ -7,6 +7,7 @@ import {
   agentPrograms,
   botParentOf,
   type Fleet,
+  inBrowser,
   pageOf,
   parentOf,
   terminalKind,
@@ -182,7 +183,9 @@ export function findAgent(
   const exact = pool.find((one) => one.address === full || one.address === asked)
   if (exact) return exact
   const lower = asked.toLowerCase()
-  const named = pool.filter(
+  // What runs in the person's browser writes its own title: such a one is named by its address alone.
+  const known = pool.filter((one) => !inBrowser(one))
+  const named = known.filter(
     (one) =>
       one.name?.toLowerCase() === lower ||
       one.labels["throne.bot"]?.toLowerCase() === lower ||
@@ -208,10 +211,10 @@ export function findAgent(
   const wanted = words(asked).filter((word) => !filler.has(word))
   if (wanted.length > 0) {
     const phrase = wanted.join(" ")
-    const byPhrase = pick(pool.filter((one) => haystack(one).includes(phrase)))
+    const byPhrase = pick(known.filter((one) => haystack(one).includes(phrase)))
     if (byPhrase) return byPhrase
     const byWords = pick(
-      pool.filter((one) => {
+      known.filter((one) => {
         const hay = ` ${haystack(one)} `
         return wanted.every((word) => hay.includes(word))
       }),

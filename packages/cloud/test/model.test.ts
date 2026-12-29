@@ -136,6 +136,62 @@ test("of two words on one call that nobody has heard yet, the larger is true", a
   expect(spent).toMatchObject([{ tokens: { input: 70, output: 10 } }])
 })
 
+const one = {
+  machine: "m",
+  agent: "t1",
+  model: "m",
+  own: false,
+  about: 9,
+  max_tokens: 1,
+  most: null,
+}
+const used = (input: number) => ({ input, output: 1, cache_read: 0, cache_write: 0 })
+
+test("what the meter heard and could not say so is told again as the same call, never as another", async () => {
+  const { db, ledger } = books()
+  const hears = env.METER!.spent
+  await ledger.may({ id: "a", ...one })
+  // It has it, and the guard is gone before the word comes back.
+  let heard = () => {}
+  const got = new Promise<void>((done) => (heard = done))
+  env.METER!.spent = async (told) => {
+    spent.push(told)
+    heard()
+    return new Promise<never>(() => {})
+  }
+  void ledger.spent("a", used(70), false)
+  await got
+  env.METER!.spent = hears
+  await books(db).ledger.tell()
+  expect(spent).toHaveLength(2)
+  expect(spent[1]).toEqual(spent[0]!)
+  await books(db).ledger.tell()
+  expect(spent).toHaveLength(2)
+})
+
+test("more that is said of a call while the meter hears the first of it is told too", async () => {
+  const { ledger } = books()
+  const hears = env.METER!.spent
+  await ledger.may({ id: "a", ...one })
+  const slow = Promise.withResolvers<void>()
+  env.METER!.spent = async (told) => {
+    await slow.promise
+    spent.push(told)
+  }
+  const first = ledger.spent("a", used(70), true)
+  await Bun.sleep(5)
+  const second = ledger.spent("a", used(90), true)
+  slow.resolve()
+  await Promise.all([first, second])
+  expect(spent.map(({ id, tokens }) => [id, tokens.input])).toEqual([
+    ["a", 70],
+    ["a", 90],
+  ])
+  env.METER!.spent = hears
+  await ledger.tell()
+  expect(spent).toHaveLength(2)
+})
+
 test("a stream ends after ten minutes, and has told the page to open another at once", async () => {
   jest.useFakeTimers()
   const reader = (await stream("quiet", { fetch: async () => new Response() })).body!.getReader()

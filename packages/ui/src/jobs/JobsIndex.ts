@@ -3,7 +3,7 @@ import { Html } from "effect/ui/html"
 import { clockOfNews } from "../domain/news.ts"
 import { Effect, Schema, Stream } from "effect"
 import { when } from "../domain/time.ts"
-import { hasTerminals } from "../machines/machines.ts"
+import { agentsInTerminals } from "../machines/machines.ts"
 import { href, jobRoute, jobsRoute, logRoute, type JobsTab } from "../routes.ts"
 import { Bar, Mark } from "../ui.ts"
 import { fieldClass } from "../ui/Field.ts"
@@ -55,7 +55,7 @@ export const JobsTabs = <N>(h: Html.H<N>, tab: JobsTab | "logs") =>
     hook: "jobs-tabs",
     items: (["pipelines", "jobs", "services", "runs", "webhooks", "logs"] as const)
       // A service is a program that is kept going, which not every throne can.
-      .filter((one) => one !== "services" || hasTerminals())
+      .filter((one) => one !== "services" || agentsInTerminals())
       .map((one) => ({
         label: tabWords[one],
         on: tab === one,

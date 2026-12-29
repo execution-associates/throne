@@ -347,3 +347,67 @@ test("what the person writes in the chat waits for no agent, and an address in i
   await say(eve, "harbor", `read the tides at ${page}`)
   await heard(eve, "harbor", "At nine.")
 }, 60_000)
+
+test("what a bot subscribed to and was granted goes with it, and nothing of another's", async () => {
+  const fay = as("account-fay-66", true)
+  await make(fay, "harbor")
+  await make(fay, "ledger")
+  await cut()
+  const rows = ["harbor", "ledger"].flatMap((bot) => [
+    `INSERT INTO mcp_event_subscriptions(id,key_hash,owner,caller,name,args,mode,requested,target,state)
+       SELECT 'sub-${bot}','k-${bot}','fay','{}','ships','{}','poll','x','{"kind":"bot","name":"${bot}","id":"b"}','paused'
+       WHERE EXISTS (SELECT 1 FROM cloud_bots WHERE bot='ledger')`,
+    `INSERT INTO gateway_grants(principal,kind,target,tools) SELECT 'bot:${bot}','server','reef',NULL
+       WHERE EXISTS (SELECT 1 FROM cloud_bots WHERE bot='ledger')`,
+    `INSERT INTO gateway_custom(principal) SELECT 'bot:${bot}'
+       WHERE EXISTS (SELECT 1 FROM cloud_bots WHERE bot='ledger')`,
+  ])
+  change(...rows)
+  await start()
+  const left = () => [
+    onDisk("mcp_event_subscriptions").map((one) => one.id),
+    ...["gateway_grants", "gateway_custom"].map((table) =>
+      onDisk(table).map((one) => one.principal),
+    ),
+  ]
+  expect(left().map((one) => one.length)).toEqual([2, 2, 2])
+  await tool(fay, "delete_bot", { name: "harbor" })
+  expect(left()).toEqual([["sub-ledger"], ["bot:ledger"], ["bot:ledger"]])
+}, 60_000)
+
+test("once a day what came in long ago is taken out of a bot's folder, and nothing else is", async () => {
+  const gil = as("account-gil-77", true)
+  await make(gil, "harbor", "You keep the tides.")
+  const { source, secret } = await tool(gil, "create_push", {
+    name: "old-ships",
+    from: { webhook: "bearer" },
+    to: { bot: "harbor" },
+  })
+  const push = (text: string) =>
+    fetch(base + new URL(source.url).pathname, {
+      method: "POST",
+      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+      body: JSON.stringify({ text }),
+    })
+  await push("a ship")
+  const folder = "/files/bots/harbor/.throne-chat/inbox/"
+  const files = () =>
+    onDisk("cloud_files").filter((one) => String(one.path).startsWith(folder)).length
+  await until(async () => files() > 0)
+  await cut()
+  // All of it is old by now, and it is another day.
+  change(
+    "UPDATE cloud_files SET modified=1000 WHERE path LIKE '/files/bots/harbor/%'",
+    "INSERT INTO about(name,value) VALUES('tidied','0') ON CONFLICT(name) DO UPDATE SET value='0'",
+  )
+  await start()
+  await push("a new ship")
+  await until(async () =>
+    onDisk("cloud_files").every(
+      (one) => !String(one.path).startsWith(folder) || Number(one.modified) > 1000,
+    ),
+  )
+  const { text } = await gil.tool("read_file", { path: "/files/bots/harbor/CLAUDE.md" })
+  expect(text).toContain("You keep the tides.")
+  await until(async () => files() > 0)
+}, 60_000)

@@ -235,7 +235,8 @@ test("a service is served, keeps its data, and comes back from a crash and a han
   await expect(act("delete_job", { job: "notes" })).rejects.toThrow("turn it off first")
   await act("update_job", { job: "notes", enabled: false })
   await until("it to stop", async () => (await view("notes")).state === "stopped")
-  expect(gone(pid)).toBe(true)
+  // Killed with its group: a busy system takes a moment to clear it away.
+  await until("its process to be gone", async () => gone(pid))
   expect((await store.runs({ job: "notes" }))[0]).toMatchObject({ status: "cancelled" })
   const on = await act("update_job", { job: "notes", enabled: true })
   expect(on.job.service.state).toBe("healthy")

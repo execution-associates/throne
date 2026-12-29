@@ -509,3 +509,16 @@ test("an assistant collects the answers to its own messages, and hears of no oth
   // Theirs are still there to be read.
   expect((await tool("get_replies", { message_id: persons!.id })).json().replies).toHaveLength(1)
 })
+
+test("a terminal of the shell in the person's browser is found by its address, never by its title", () => {
+  const shell = terminal("browser/t1", {
+    title: "Fix the docs",
+    name: null,
+    labels: { "throne.kind": "terminal", "throne.shell": "browser" },
+  })
+  const agent = terminal("t2", { title: "Fix the docs", live: false })
+  expect(findAgent([shell, agent], "Fix the docs").address).toBe("t2")
+  expect(findAgent([shell, agent], "the docs agent").address).toBe("t2")
+  expect(() => findAgent([shell], "Fix the docs")).toThrow("no agent matches")
+  expect(findAgent([shell, agent], "browser/t1").address).toBe("browser/t1")
+})
