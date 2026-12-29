@@ -679,10 +679,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     machine: string | null,
     line: ReadonlyArray<string>,
     input?: string,
+    timeout = 20,
   ): Promise<{ code: number; stdout: string }> => {
     const ran = await call<{ code: number | null; stdout?: string }>("machine.exec", {
       argv: line,
-      timeout: 20,
+      timeout,
       ...(input === undefined ? {} : { input: Buffer.from(input).toString("base64") }),
       ...(machine === null ? {} : { on: machine }),
     })
@@ -2598,15 +2599,18 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           return { models: kept.models }
         }
         try {
+          const list = async (command: string, timeout?: number) => {
+            const line = ["sh", "-c", `exec "\${SHELL:-sh}" -lc "${command}"`]
+            const read = await shellOn(on, line, undefined, timeout)
+            if (read.code !== 0) throw new Error(`${command} failed (is omp installed there?)`)
+            return parseOmpCatalog(read.stdout)
+          }
           // `refresh` asks the providers: without it omp leaves out models it only found
-          // by asking, even the one its config runs by default. It needs an omp that has it.
-          const read = await shellOn(on, [
-            "sh",
-            "-c",
-            'exec "${SHELL:-sh}" -lc "omp models refresh --json || omp models --json"',
-          ])
-          if (read.code !== 0) throw new Error("omp models --json failed (is omp installed there?)")
-          const models = parseOmpCatalog(read.stdout)
+          // by asking, even the one its config runs by default. A provider that stalls, or
+          // an omp without it (which takes the word as a filter and lists nothing), gets the
+          // plain list.
+          const asked = await list("omp models refresh --json", 12).catch(() => [])
+          const models = asked.length > 0 ? asked : await list("omp models --json")
           ompCatalogs.set(key, { at: Date.now(), models })
           return { models }
         } catch (error) {
