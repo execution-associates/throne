@@ -71,6 +71,10 @@ export const HostStats = Schema.Struct({
   cpu: Schema.Number,
   ram: Schema.Number,
   disk: Schema.Number,
+  /** How much there is of each: the cores, and RAM and the disk in bytes. */
+  total: Schema.optionalKey(
+    Schema.Struct({ cores: Schema.Number, ram: Schema.Number, disk: Schema.Number }),
+  ),
   /** What uses most of each; one is absent while the server first reads it. */
   top: Schema.optionalKey(
     Schema.Struct({

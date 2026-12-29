@@ -325,11 +325,21 @@ const hostReadings: ReadonlyArray<readonly ["cpu" | "ram" | "disk", string]> = [
   ["disk", "Disk"],
 ]
 
-/** "12 GB", "840 MB": a size short enough for a row. */
+/** "1.8 TB", "12 GB", "840 MB": a size short enough for a row. */
 export const sizeText = (bytes: number): string => {
   const gb = bytes / 1024 ** 3
+  if (gb >= 1024) return `${(gb / 1024).toFixed(1)} TB`
   if (gb >= 10) return `${Math.round(gb)} GB`
   return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`
+}
+
+/** "34% of 251 GB in use", or without the size where the server does not say it. */
+const inUseText = (host: HostStats, key: "cpu" | "ram" | "disk"): string => {
+  if (host.total === undefined) return `${host[key]}% in use`
+  const { cores } = host.total
+  const total =
+    key === "cpu" ? `${cores} ${cores === 1 ? "core" : "cores"}` : sizeText(host.total[key])
+  return `${host[key]}% of ${total} in use`
 }
 
 const hostWaits = {
@@ -421,7 +431,7 @@ const Host = (h: Html.H<AppMessage>, host: HostStats, now: number, tip: string |
           content: [
             h.span
               .class("tip-title font-medium text-strong")
-              .children(`${label} · ${host[key]}% in use`),
+              .children(`${label} · ${inUseText(host, key)}`),
             ...HostTop(h, key, host.top?.[key], now),
           ],
         })

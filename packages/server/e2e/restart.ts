@@ -135,11 +135,18 @@ export async function run(s: System) {
         .join(""),
     ),
   )
-  // Each one's tip lists what uses it, read since throne started.
+  // Each one's tip says how much there is of it, and lists what uses it, read since throne started.
   await page.hover('.host-reading[aria-label^="RAM"]')
   await page.waitForFunction(() =>
     [...document.querySelectorAll(".host-top-row")].some(
       (row) => row.checkVisibility() && /[MG]B$/.test(row.textContent ?? ""),
+    ),
+  )
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".tip-title")].some(
+      (title) =>
+        title.checkVisibility() &&
+        /^RAM · \d+% of [\d.]+ [MGT]B in use$/.test(title.textContent ?? ""),
     ),
   )
   // A server is removed from its detail: the menu, then the question's own button.
