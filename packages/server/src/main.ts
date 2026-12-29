@@ -378,7 +378,10 @@ const runProgram = async (params: Record<string, unknown>): Promise<{ address?: 
   return call<{ address?: string }>("terminal.run", {
     ...rest,
     env: programEnv(rest.env as Record<string, string> | undefined),
-    argv: fromLoginShell(rest.argv as ReadonlyArray<string>, { stay: stay === true }),
+    argv: fromLoginShell(rest.argv as ReadonlyArray<string>, {
+      stay: stay === true,
+      env: rest.env as Record<string, string> | undefined,
+    }),
   })
 }
 

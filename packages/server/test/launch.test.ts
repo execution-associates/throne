@@ -96,6 +96,46 @@ test("a claude typed in the shell that stays gets throne's mod and servers again
   expect(bare).toBe(`${plugin}${settings}${note}`)
 })
 
+test("a profile's endpoint stays with claude, not with what else is typed in its shell", async () => {
+  const home = mkdtempSync(join(tmpdir(), "throne-claude-env-"))
+  const bin = join(home, "bin")
+  mkdirSync(bin)
+  const print =
+    '#!/bin/sh\necho "${0##*/} $1 ${ANTHROPIC_BASE_URL-none} ${ANTHROPIC_AUTH_TOKEN-none} ${ANTHROPIC_MODEL-none} ${ANTHROPIC_API_KEY-none}"\n'
+  for (const name of ["claude", "omp"]) {
+    writeFileSync(join(bin, name), print)
+    chmodSync(join(bin, name), 0o755)
+  }
+  writeFileSync(join(home, ".bash_profile"), `PATH="${bin}:/usr/bin:/bin"\n`)
+  const env = {
+    ANTHROPIC_BASE_URL: "http://gateway/llm",
+    ANTHROPIC_AUTH_TOKEN: "a $token",
+    ANTHROPIC_MODEL: "deepseek/flash",
+    // One of the profile's extra variables.
+    ANTHROPIC_API_KEY: "key",
+  }
+  const child = Bun.spawn([...fromLoginShell(["claude", "first"], { stay: true, env })], {
+    env: { HOME: home, PATH: "/usr/bin:/bin", ...env },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "ignore",
+  })
+  child.stdin.write(
+    "omp one\nclaude -c\nclaude update\nomp two\nANTHROPIC_MODEL=mine claude -c\nexport ANTHROPIC_BASE_URL=http://own\nomp three\nclaude -c\n",
+  )
+  child.stdin.end()
+  expect((await new Response(child.stdout).text()).trim().split("\n")).toEqual([
+    "claude first http://gateway/llm a $token deepseek/flash key",
+    "omp one none none none none",
+    "claude -c http://gateway/llm a $token deepseek/flash key",
+    "claude update http://gateway/llm a $token deepseek/flash key",
+    "omp two none none none none",
+    "claude -c http://gateway/llm a $token mine key",
+    "omp three http://own none none none",
+    "claude -c http://own a $token deepseek/flash key",
+  ])
+})
+
 test("programs are told to draw pictures without kitty's Unicode placeholders", () => {
   expect(programEnv(undefined)).toEqual({ PI_NO_KITTY_PLACEHOLDERS: "1" })
   expect(programEnv({ A: "b" })).toEqual({ PI_NO_KITTY_PLACEHOLDERS: "1", A: "b" })
