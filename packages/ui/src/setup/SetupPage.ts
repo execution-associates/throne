@@ -9,7 +9,6 @@ import { Effect, Schema, Stream } from "effect"
 import { request } from "../api.ts"
 import { linked } from "../linked/marker.ts"
 import { ErrorLine, State } from "../settings/parts.ts"
-import { screenId } from "../shell/chrome.ts"
 import { Mark, type MarkKind } from "../ui.ts"
 import { ompUnmasked, tapDown } from "../ui/unmasked.ts"
 import { writeClipboard } from "../terminal/clipboard.ts"
@@ -396,7 +395,6 @@ export const SetupPage = Html.component({
         post("agent-start", "/first-agent", {
           folder: $.model.folder.trim(),
           prompt: prompts[$.model.picked] ?? $.model.prompt,
-          screen: screenId,
         }),
       ),
     Started: ($, { address }) => $.emit(SetupEvents.StartedAgent({ address })),
