@@ -1,10 +1,12 @@
 // What is pushed into a cloud machine and where it goes: throne's own webhooks, routes and
 // deliveries (server/src/push/). There is no bot, no Duet and no Claude project to send to here, so a
 // route goes to an agent (agents/heard.ts), to a job, or only to the log.
+import { nextFire, parseCron } from "@throne/chat-server"
 import type { Db } from "@throne/chat-server/pg"
 import { ActionError, runAction, type ThroneAction } from "../../../server/src/actions.ts"
 import type { Seal } from "../../../server/src/agent-secrets.ts"
-import { asksModel } from "../../../server/src/decisions/rules.ts"
+import { asksModel, decideItem, stateOf } from "../../../server/src/decisions/rules.ts"
+import type { Decided, Questions } from "../../../server/src/decisions/model.ts"
 import type { Runtime } from "../../../server/src/gateway/events/model.ts"
 import { Backlog } from "../../../server/src/gateway/events/store.ts"
 import { route } from "../../../server/src/http.ts"
@@ -37,6 +39,12 @@ export interface PushesDeps {
   readonly here: Here
   readonly jobs: () => Jobs
   readonly events: () => Runtime
+  /** Asks a decision model (decisions.ts). */
+  readonly decide: (input: {
+    state: unknown
+    questions: Questions
+    model: string | null
+  }) => Promise<Decided>
   /** What may be an agent's to hear came. */
   readonly came: () => void
 }
@@ -78,6 +86,16 @@ export function cloudPushes(deps: PushesDeps) {
               throw new Away(error.message, 600_000)
             throw waits ? new Away(error.message, 10_000) : error
           }),
+      // Plain rules are looked at here as well: what asks no model is never sent to one.
+      decide: (item, decision, { source, target, excluded }) =>
+        decideItem(item, decision, async () => {
+          if (excluded) throw new Error("it is kept from every model outside")
+          return deps.decide({
+            state: { ...stateOf(item, decision.context), source, target },
+            questions: decision.questions,
+            model: decision.model,
+          })
+        }),
     },
     () => true,
   )
@@ -148,6 +166,22 @@ export function cloudPushes(deps: PushesDeps) {
         { ...input },
       ),
   })
+  /** When what a digest gathered is next sent; now, where it is not known yet which time passed last. */
+  const digestAt = async (): Promise<number | undefined> => {
+    const routes = await db.all<{ digest: { times: string[]; zone: string }; slot: string | null }>(
+      "SELECT digest, slot FROM push_routes r WHERE enabled=1 AND digest IS NOT NULL AND (slot IS NULL OR EXISTS (SELECT 1 FROM push_deliveries d WHERE d.route=r.id AND d.state='digest'))",
+    )
+    const now = Date.now()
+    const times = routes.flatMap(({ digest: { times, zone }, slot }) =>
+      slot === null
+        ? [now]
+        : times.flatMap((one) => {
+            const [hour, minute] = one.split(":")
+            return nextFire(parseCron(`${Number(minute)} ${Number(hour)} * * *`), now, zone) ?? []
+          }),
+    )
+    return times.length > 0 ? Math.min(...times) : undefined
+  }
   return {
     store,
     delivery,
@@ -183,7 +217,11 @@ export function cloudPushes(deps: PushesDeps) {
       const still = await db.get(
         "SELECT 1 AS n FROM push_sources p JOIN mcp_event_subscriptions s ON s.id='push_' || p.id WHERE p.enabled=1 AND s.state IN ('blocked','terminated','paused') LIMIT 1",
       )
-      const times = [row?.at, still && Date.now() + stillMs].filter(
+      const deciding = await db.get<{ at: number | null }>(
+        `SELECT min(d.lease_until) AS at FROM push_deliveries d JOIN push_routes r ON r.id=d.route
+           WHERE d.state='deciding' AND r.enabled=1 AND r.paused_at IS NULL AND (r.held_to IS NULL OR d.id>r.held_to)`,
+      )
+      const times = [row?.at, deciding?.at, await digestAt(), still && Date.now() + stillMs].filter(
         (one) => typeof one === "number",
       )
       return times.length > 0 ? Math.min(...times) : undefined

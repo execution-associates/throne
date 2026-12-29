@@ -127,7 +127,7 @@ test("what cannot be in the cloud is refused in plain words, as it is saved or a
       service: { port: "auto" },
     }),
   ).toContain("services do not run in the cloud")
-  expect(await says("export default 1", { pipeline: true })).toContain("pipelines do not run")
+  expect(await says("export default 1", { pipeline: true })).toContain("its wiring:")
   expect((await ann.ask("GET", "/api/jobs/no")).status).toBe(404)
 
   await make(

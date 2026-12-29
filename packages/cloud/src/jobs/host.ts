@@ -59,7 +59,7 @@ function withKit(all: Record<string, Modules[string]>, wanted: string[]): Module
 }
 
 interface Script {
-  read(): Promise<string>
+  read(pipeline: boolean): Promise<string>
   part(env: PartEnv, sdk: PartSdk): Promise<number>
 }
 
@@ -159,11 +159,16 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   }
 
   /**
-   * What a script says of itself: its contract, as JSON. It is only loaded, which is computing too:
+   * What a job says of itself, as JSON: a script its contract, a pipeline what it wires. It is only loaded, which is computing too:
    * refused at the limit where it is for a save (`asks`), and not for a run that was let go on.
    */
-  read(id: string, code: () => Promise<Modules>, asks: boolean): Promise<string> {
-    return this.script(id, code, asks, (script) => script.read())
+  read(
+    id: string,
+    code: () => Promise<Modules>,
+    asks: boolean,
+    pipeline: boolean,
+  ): Promise<string> {
+    return this.script(id, code, asks, (script) => script.read(pipeline))
   }
 
   /** Runs one part of a run: 0 done, 1 failed, 75 stopped to wait. */

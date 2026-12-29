@@ -59,6 +59,9 @@ export interface Parts {
   readonly routes: ReadonlyArray<ReturnType<typeof route>>
 }
 
+/** Who throne's own alerts are from. */
+const throneItself = { address: "", title: "Throne" }
+
 export async function parts(deps: PartsDeps): Promise<Parts> {
   const { db, sealer, here, site, jobs, hold } = deps
   // A connected app's token, a calendar's password: what throne keeps in the clear on a machine that
@@ -91,6 +94,9 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     here,
     jobs,
     events: () => apps.events,
+    decide: async () => {
+      throw new Error("decision models are not in the cloud yet")
+    },
     came,
   })
   const apps = cloudApps({
@@ -165,6 +171,21 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     secrets,
     apps,
     beside: {
+      pushes: pushes.store,
+      tell: {
+        raise: async (ask) => {
+          const made = await agents.asks.asks.create(throneItself, { ...ask, alert: true })
+          if (made.created) agents.asks.filed?.(made.ask.id)
+        },
+        open: (prefix) =>
+          db.all<{ id: string; key: string }>(
+            "SELECT id, dedupe_key AS key FROM agent_asks WHERE terminal='' AND state='open' AND substr(dedupe_key,1,?)=?",
+            prefix.length,
+            prefix,
+          ),
+        withdraw: (id) =>
+          agents.asks.asks.withdraw(throneItself, id, "it goes on").catch(() => undefined),
+      },
       pushTo: pushes.hooks.pushTo,
       bindHooks: pushes.hooks.bindHooks,
       hookNames: pushes.hooks.names,

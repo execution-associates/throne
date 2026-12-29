@@ -14,7 +14,11 @@ import { type HookDeps, HookLimiter, serveJobHook } from "../../../server/src/jo
 import type { RunInput } from "../../../server/src/jobs/next.ts"
 import { JobRunner } from "../../../server/src/jobs/runner.ts"
 import { JobError, JobStore, type RunSummary } from "../../../server/src/jobs/store.ts"
+import type { JobSpec } from "../../../server/src/jobs/spec.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
+import type { PushStore } from "../../../server/src/push/store.ts"
+import type { Telling } from "../../../server/src/push/trouble.ts"
+import { CloudPipelines } from "./pipelines.ts"
 import { jobHooks } from "../../../server/src/push/jobs.ts"
 import { readable } from "../../../server/src/push/match.ts"
 import { writing } from "../db/room.ts"
@@ -27,7 +31,7 @@ import type { Host } from "./host.ts"
 import { answerWith } from "./process.ts"
 
 const note =
-  "This throne is in the cloud, so of what is said below of a machine this is otherwise: a job is a script (no service, no pipeline). It runs in an isolate of its own, with no disk, no programs (Command) and nothing of Bun's; it has effect, throne, its own files and Node's modules that need none of those (crypto, path, buffer, url, zlib). fetch reaches public addresses only. A save checks its syntax, its imports and its contract, not its types: check those before. What stays in memory may be there or not in a later run, so keep nothing there. agent starts one of Throne's own agents in the cloud, in no repository. tellBot and ask have nobody to reach here yet, and fail."
+  "This throne is in the cloud, so of what is said below of a machine this is otherwise: a job is a script, or a pipeline of scripts, schedules, events and webhooks (no service, no Duet, no project). It runs in an isolate of its own, with no disk, no programs (Command) and nothing of Bun's; it has effect, throne, its own files and Node's modules that need none of those (crypto, path, buffer, url, zlib). fetch reaches public addresses only. A save checks its syntax, its imports and its contract, not its types: check those before. What stays in memory may be there or not in a later run, so keep nothing there. agent starts one of Throne's own agents in the cloud, in no repository. tellBot and ask have nobody to reach here yet, and fail."
 
 const nobody = (what: string) => async () => {
   throw new Error(`${what} are not in the cloud yet`)
@@ -62,6 +66,10 @@ export interface JobsDeps {
 }
 /** What jobs have to do with beside themselves (parts.ts). */
 export interface Beside extends Pick<ReturnType<typeof jobHooks>, "pushTo" | "bindHooks"> {
+  /** Where the lines of pipelines are kept (server/src/push/store.ts). */
+  readonly pushes: PushStore
+  /** Throne's own alerts, in the person's Inbox. */
+  readonly tell: Telling
   readonly hookNames: (ids: ReadonlyArray<string>) => Promise<ReadonlyMap<string, string>>
   readonly alerts: Alerts
   /** Holds the machine until the alerts under way are sent. */
@@ -103,6 +111,7 @@ export class Jobs {
   private readonly asks: AskEventLog
   private readonly hooks: HookDeps
   private readonly alerts: JobAlerts
+  readonly pipelines: CloudPipelines
 
   constructor(private readonly deps: JobsDeps) {
     const { db, log } = deps
@@ -134,7 +143,10 @@ export class Jobs {
           run: run.id,
         })
         await this.alert(run)
+        // What it answered goes on along the lines it is on.
+        if (run.trigger_kind === "pipeline" || run.trigger_kind === "retry") this.pipelines.poke()
       },
+      pipelines: () => this.pipelines,
       unretried: (run) => this.alert(run),
       mayStart: (how) => this.mayStart(how),
       held: (run) => this.flows.held(run),
@@ -151,6 +163,28 @@ export class Jobs {
     }))
     // What a run did is written down, or it would be done again: a machine that is full says so before
     // the next step begins (`mayStep`).
+    this.pipelines = new CloudPipelines({
+      db,
+      jobs: store,
+      push: beside.pushes,
+      start: (job, how) => runner.startRun(job, how),
+      cancel: (run, why) => runner.cancel(run, why),
+      wake: (run) => runner.wake(run),
+      // A script that failed has its own alert; a run of a pipeline is one item's way through it.
+      ended: (run) =>
+        this.happened("run_ended", {
+          job: run.job,
+          job_id: run.job_id,
+          status: run.status,
+          run: run.id,
+        }),
+      bot: nobody("bots"),
+      project: nobody("Claude projects"),
+      held: () => true,
+      tell: beside.tell,
+      under: (work) => deps.hold(this.changing(() => writing("own", work))),
+      log: say,
+    })
     answerWith(
       (request, op) =>
         writing(op === "step/end" || op === "done" ? "kept" : "own", () =>
@@ -179,7 +213,9 @@ export class Jobs {
       cancel: (run) => flows.cancel(run),
       wake: (run) => flows.wake(run),
     }
-    this.clock = new JobClock(store, runner, say)
+    this.clock = new JobClock(store, runner, say, Date.now, (event) =>
+      this.pipelines.happened(event),
+    )
     // No file is written: an ask's change is only what a job may start on.
     this.asks = new AskEventLog(db, {
       dir: "/tmp/ask-events",
@@ -217,6 +253,7 @@ export class Jobs {
     this.actions = jobActions({
       store,
       runner,
+      pipelines: this.pipelines,
       hooks: this.hooks,
       hookPath: (trigger) => openPath(`/hooks/jobs/${trigger}`, deps.here),
       alerts: this.alerts,
@@ -310,7 +347,8 @@ export class Jobs {
 
   /** An event that jobs may start on; one that none waits for is not kept, or it would be an alarm for nothing. */
   async happened(...[event, fields]: Parameters<JobStore["emit"]>): Promise<void> {
-    if ((await this.store.eventTriggers(event)).length > 0) await this.store.emit(event, fields)
+    if ((await this.store.eventTriggers(event)).length > 0 || (await this.pipelines.hears(event)))
+      await this.store.emit(event, fields)
   }
 
   /** The jobs whose settings name each secret. */
@@ -380,6 +418,7 @@ export class Jobs {
       fires?.at,
       await this.deps.chores.at(),
       await this.watched(now),
+      await this.pipelines.next(),
       ...(await this.limits()),
     ]
     if ((await this.store.pendingEvents()).length > 0) times.push(now)
@@ -395,8 +434,13 @@ export class Jobs {
   /** When each run that is going has had its time (settings.timeout_seconds). */
   private async limits(): Promise<number[]> {
     const out: number[] = []
+    // Many runs of one job may be going, an item each: its settings are read once.
+    const known = new Map<string, JobSpec["settings"]>()
     for (const run of await this.store.live()) {
-      const { settings } = await this.store.specAt(run.job_id, run.revision)
+      const key = `${run.job_id} ${run.revision}`
+      if (!known.has(key))
+        known.set(key, (await this.store.specAt(run.job_id, run.revision)).settings)
+      const settings = known.get(key)
       // Past it, as the runner counts it.
       if (settings?.timeout_seconds !== undefined)
         out.push(
@@ -423,6 +467,7 @@ export class Jobs {
     await this.runner.expire()
     await this.clock.tick()
     await this.flows.due()
+    await writing("own", () => this.pipelines.due())
     await this.alerts.tick()
     this.deps.beside.alerted()
     await this.look()

@@ -7,6 +7,8 @@ import { createHash } from "node:crypto"
 import type { Build } from "../../../server/src/jobs/build.ts"
 import { formerlyWritten } from "../../../server/src/jobs/former-name.ts"
 import { filesOf, type JobSpec } from "../../../server/src/jobs/spec.ts"
+import { badGraph, type Graph } from "../../../server/src/jobs/graph.ts"
+import { notHere } from "./pipelines.ts"
 import type { Host } from "./host.ts"
 import { type Modules, modulesOf } from "./modules.ts"
 export type { Build }
@@ -42,7 +44,6 @@ export const readyIn = (dir: string): Ready | undefined => ready.get(dir)
 export function refused(spec: JobSpec): string | undefined {
   if (spec.service)
     return "services do not run in the cloud: a service is a program that is kept going, which needs a machine of your own"
-  if (spec.pipeline) return "pipelines do not run in the cloud yet: they need a machine of your own"
   if (spec.bot) return "bots do not run in the cloud yet, so nothing can fire one"
   const packages = Object.keys(spec.dependencies ?? {})
   return packages.length === 0
@@ -72,13 +73,26 @@ export async function buildRevision(dir: string, spec: JobSpec): Promise<Build> 
     return no(plainly(error))
   }
   try {
-    const contract = JSON.parse(
-      await hosted().read(one.id, async () => one.modules, underway.getStore() !== true),
-    ) as NonNullable<Build["contract"]>
+    const said = JSON.parse(
+      await hosted().read(
+        one.id,
+        async () => one.modules,
+        underway.getStore() !== true,
+        spec.pipeline === true,
+      ),
+    )
+    const made = { ok: true, at, lock: "", resolved: {} } as const
+    if (!spec.pipeline) {
+      keep(dir, one)
+      return { ...made, contract: said as NonNullable<Build["contract"]> }
+    }
+    const graph = said as Graph
+    const bad = badGraph(graph) ?? notHere(graph)
+    if (bad !== undefined) return no(`its wiring: ${bad}`)
     keep(dir, one)
-    return { ok: true, at, lock: "", resolved: {}, contract }
+    return { ...made, graph }
   } catch (error) {
-    return no(`its contract: ${plainly(error)}`)
+    return no(`its ${spec.pipeline ? "wiring" : "contract"}: ${plainly(error)}`)
   }
 }
 
