@@ -11,7 +11,7 @@ import { Schema } from "effect"
 import { action, ActionError, type ThroneAction } from "./actions.ts"
 import { AgentSecretError, type AgentSecrets } from "./agent-secrets.ts"
 import { SecretLinkError, type LoginSummary } from "./secret-links.ts"
-import { maskOf } from "./mask-book.ts"
+import { maskOf } from "./mask.ts"
 
 const S = Schema
 const optional = Schema.optionalKey

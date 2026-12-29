@@ -1,5 +1,6 @@
 // Jobs' alerts (jobs/alerts.ts) through throne's own alert channels: a real
 // webhook channel, sealed as any other, receiving what a rule sends.
+import { fileSealer } from "../src/sealer-file.ts"
 import { afterAll, expect, test } from "bun:test"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -27,7 +28,7 @@ test("a rule sends a failed run once, a slow run once each, a late job once unti
   const now = () => clock
   const alerts = new Alerts({
     db,
-    keyFile: join(mkdtempSync(join(tmpdir(), "job-alerts-")), "k"),
+    sealer: fileSealer(join(mkdtempSync(join(tmpdir(), "job-alerts-")), "k")),
     fleet: () => ({ core: "test", connected: true, terminals: [] }),
     launchedAt: () => undefined,
     launchError: () => undefined,

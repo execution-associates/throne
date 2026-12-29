@@ -7,12 +7,13 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gzipSync } from "node:zlib"
-import { Sealer } from "../src/alerts.ts"
+import { fileSealer } from "../src/sealer-file.ts"
 import { serveLlm } from "../src/llm/gateway.ts"
 import { saveProviders } from "../src/llm/providers.ts"
 import { GatewayMasks } from "../src/tap-client.ts"
 import { serveMasks } from "../src/llm-service.ts"
-import { MaskBook, maskedTerminal, sealMasks } from "../src/mask-book.ts"
+import { MaskBook, sealMasks } from "../src/mask-book.ts"
+import { maskedTerminal } from "../src/mask.ts"
 import { memoryStore } from "../src/store.ts"
 import { Tap } from "../src/tap.ts"
 
@@ -246,7 +247,7 @@ test("a packed request is unpacked and masked, and one that cannot be is refused
 
 test("a process started while throne is down reads what it last knew, sealed; what it is told is newer", async () => {
   const file = join(dir, "masks.sealed")
-  const sealer = new Sealer(join(dir, "key"))
+  const sealer = fileSealer(join(dir, "key"))
   sealMasks(file, sealer, masks, { allowed: ["WORD"] })
   expect(await readFile(file, "utf8")).not.toContain("marigold")
   expect((await stat(file)).mode & 0o777).toBe(0o600)
@@ -255,7 +256,7 @@ test("a process started while throne is down reads what it last knew, sealed; wh
   expect(started.mask(`a ${secret}`, null)).toBe("a ⟨secret WORD⟩")
   expect(started.mask(`a ${secret}`, "allowed")).toBe(`a ${secret}`)
   // Another key's, or none: it knows nothing until throne tells it, over the gateway's socket.
-  const lost = new MaskBook({ file, sealer: new Sealer(join(dir, "other-key")) })
+  const lost = new MaskBook({ file, sealer: fileSealer(join(dir, "other-key")) })
   expect(await lost.ready()).toBe(false)
   const socket = join(dir, "llm.sock")
   const server = serveMasks(socket, lost)

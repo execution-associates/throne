@@ -23,9 +23,8 @@
 // Only the runner lease's holder evaluates and sends; every throne on the
 // database reads the stored result.
 import type { Db } from "@throne/chat-server/pg"
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto"
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { createHmac, randomBytes } from "node:crypto"
+import type { Sealer } from "./sealer.ts"
 import { presentName, stillFailing, type Fleet } from "@throne/protocol"
 
 // ---- settings ---------------------------------------------------------------
@@ -813,48 +812,6 @@ export function scrub(error: unknown, secrets: Record<string, string> = {}): str
   return s.length > 300 ? `${s.slice(0, 300)}…` : s
 }
 
-// ---- secrets at rest ------------------------------------------------------------
-
-/** AES-256-GCM under a 32-byte key in a 0600 file of throne's state, made when there is none. */
-export class Sealer {
-  private key: Buffer | undefined
-  constructor(private readonly file: string) {}
-
-  private get(): Buffer {
-    if (this.key) return this.key
-    if (!existsSync(this.file)) {
-      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 })
-      // Two sealers on one key file (alerts', secrets'): the first to write it wins.
-      try {
-        writeFileSync(this.file, randomBytes(32).toString("base64"), { mode: 0o600, flag: "wx" })
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-      }
-    }
-    chmodSync(this.file, 0o600)
-    const key = Buffer.from(readFileSync(this.file, "utf8").trim(), "base64")
-    if (key.length !== 32) throw new Error(`${this.file} is not a 32-byte key`)
-    this.key = key
-    return key
-  }
-
-  seal(plain: string): string {
-    const nonce = randomBytes(12)
-    const c = createCipheriv("aes-256-gcm", this.get(), nonce)
-    const body = Buffer.concat([c.update(plain, "utf8"), c.final()])
-    return `v1:${Buffer.concat([nonce, body, c.getAuthTag()]).toString("base64")}`
-  }
-
-  open(sealed: string): string {
-    if (!sealed.startsWith("v1:")) throw new Error("unknown format")
-    const raw = Buffer.from(sealed.slice(3), "base64")
-    if (raw.length < 28) throw new Error("too short")
-    const d = createDecipheriv("aes-256-gcm", this.get(), raw.subarray(0, 12))
-    d.setAuthTag(raw.subarray(raw.length - 16))
-    return Buffer.concat([d.update(raw.subarray(12, raw.length - 16)), d.final()]).toString("utf8")
-  }
-}
-
 // ---- channels --------------------------------------------------------------------
 
 export interface AlertChannel {
@@ -999,8 +956,8 @@ export interface Notice {
 
 export interface AlertDeps {
   db: Db
-  /** The key file channel secrets are sealed under. */
-  keyFile: string
+  /** What channel secrets are sealed with. */
+  sealer: Sealer
   fleet: () => Fleet
   /** When the supervisor last launched the bot, epoch ms. */
   launchedAt: (bot: string) => number | undefined
@@ -1040,7 +997,7 @@ export class Alerts {
   constructor(private readonly deps: AlertDeps) {
     this.now = deps.now ?? Date.now
     this.log = deps.log ?? (() => undefined)
-    this.sealer = new Sealer(deps.keyFile)
+    this.sealer = deps.sealer
   }
 
   get db(): Db {

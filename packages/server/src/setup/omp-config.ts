@@ -4,7 +4,7 @@
 // through throne's model gateway (llm/gateway.ts `serveOpenAi`), which hides the secrets in what
 // it sends and holds the key, so omp has none. It says which terminal it runs in, for what the
 // person's agent unmasked there.
-import { terminalHeader } from "../mask-book.ts"
+import { terminalHeader } from "../mask.ts"
 import { parseDocument } from "yaml"
 
 export class OmpConfigError extends Error {}

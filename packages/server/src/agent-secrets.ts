@@ -26,15 +26,8 @@ import type { Db } from "@throne/chat-server/pg"
 import { randomUUID } from "node:crypto"
 import { envNameRule } from "./fnox.ts"
 import { ruleProblem } from "./network-secrets.ts"
-import {
-  fieldPaths,
-  readOnePasswordItem,
-  readSecret,
-  resolveRef,
-  SecretError,
-  writeSecret,
-  type OnePasswordItem,
-} from "./secrets.ts"
+import { fieldPaths, type OnePasswordItem } from "./onepassword.ts"
+import { readSecret, resolveRef, SecretError, writeSecret, onePasswordItem } from "./secrets.ts"
 import type { LinkedEntry, SecretLinks } from "./secret-links.ts"
 import { headerOf } from "@throne/protocol"
 
@@ -174,7 +167,7 @@ export class AgentSecrets {
     private readonly readItem: (
       vault: string,
       item: string,
-    ) => Promise<OnePasswordItem> = readOnePasswordItem,
+    ) => Promise<OnePasswordItem> = onePasswordItem,
   ) {}
 
   /** Serve linked vaults' secrets too. */

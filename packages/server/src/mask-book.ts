@@ -5,51 +5,20 @@
 //
 // Each lives in a process of its own, so that a throne restart cuts no reply off. What it last
 // knew stays in its memory while throne is down. For its own restart throne keeps a sealed copy
-// beside its other sealed secrets (alerts.ts `Sealer`), read when it knows nothing yet. Without
+// beside its other sealed secrets (`Sealer`), read when it knows nothing yet. Without
 // either it does not know what a request may not hold, and says so: `ready` is false, and the
 // request is refused, never sent as it is.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { brotliDecompressSync, inflateSync } from "node:zlib"
-import { Sealer } from "./alerts.ts"
+import { type Mask, maskText, type Unmasked } from "./mask.ts"
+import type { Sealer } from "./sealer.ts"
+import { fileSealer } from "./sealer-file.ts"
 import { stateDir } from "./store.ts"
-
-export interface Mask {
-  readonly name: string
-  readonly value: string
-}
-/** By session: Claude Code's session id, or `terminal:<address>` for one that sends none (omp). */
-export type Unmasked = Readonly<Record<string, ReadonlyArray<string>>>
-
-/** How a program that names no session says which terminal it runs in, and what that is kept under. */
-export const terminalHeader = "x-throne-terminal"
-export const maskedTerminal = (address: string) => `terminal:${address}`
-
-/** What a value is put in place of, in what a session sends its model. */
-export const maskOf = (name: string) => `⟨secret ${name}⟩`
-
-/** `text` with every value of `masks` replaced, but those named in `keep`. */
-export function maskText(
-  text: string,
-  masks: ReadonlyArray<Mask>,
-  keep: ReadonlySet<string> = new Set(),
-): string {
-  let out = text
-  // The longest first, so a value inside another is not cut out of it first.
-  for (const mask of [...masks].sort((a, b) => b.value.length - a.value.length)) {
-    if (keep.has(mask.name) || mask.value === "") continue
-    // As typed, as JSON writes it in a string, and as JSON holds JSON that does.
-    const once = JSON.stringify(mask.value).slice(1, -1)
-    const twice = JSON.stringify(once).slice(1, -1)
-    for (const form of new Set([twice, once, mask.value]))
-      if (out.includes(form)) out = out.split(form).join(maskOf(mask.name))
-  }
-  return out
-}
 
 /** Where throne keeps the sealed copy, and what opens it. */
 export const maskFile = () => join(stateDir(), "masks.sealed")
-export const maskSealer = () => new Sealer(join(stateDir(), "alert-secrets.key"))
+export const maskSealer = () => fileSealer(join(stateDir(), "alert-secrets.key"))
 
 export const sealMasks = (
   file: string,

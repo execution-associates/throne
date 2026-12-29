@@ -12,7 +12,8 @@ import { chmodSync, mkdirSync, rmSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { refuse } from "./guard.ts"
 import { AgentSecrets } from "./agent-secrets.ts"
-import { Sealer } from "./alerts.ts"
+import { fileSealer } from "./sealer-file.ts"
+import { useOnePasswordCli } from "./onepassword-cli.ts"
 import { serveLlm } from "./llm/gateway.ts"
 import { MaskBook, maskFile, maskSealer } from "./mask-book.ts"
 import { masksWaitMs, rulesOf } from "./tap-proxy.ts"
@@ -84,12 +85,13 @@ export async function runLlm(): Promise<void> {
   await startSettings(store, process.env, false)
   setInterval(() => void startSettings(store, process.env, false).catch(() => undefined), 60_000)
   // A provider connected in the setup has its key among the secrets kept for agents.
+  useOnePasswordCli()
   const secrets = new AgentSecrets(
     store,
     undefined,
     undefined,
     undefined,
-    new Sealer(join(stateDir(), "alert-secrets.key")),
+    fileSealer(join(stateDir(), "alert-secrets.key")),
   )
   readKeptSecrets((name) => secrets.one(name, "throne's model gateway"))
   // What to hide from the models, from throne over a socket of its own, as the tap is told.

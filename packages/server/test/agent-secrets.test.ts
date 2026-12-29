@@ -4,7 +4,7 @@ import { agentSecretActions } from "../src/api-agent-secrets.ts"
 import { refusedRoute, toolsFor } from "../src/api-server-settings.ts"
 import { notActions, runAction } from "../src/actions.ts"
 import { AgentSecrets, serveSecretValues } from "../src/agent-secrets.ts"
-import { Sealer } from "../src/alerts.ts"
+import { fileSealer } from "../src/sealer-file.ts"
 import { planExec, readerOf } from "../src/secret-cli.ts"
 import { SecretError } from "../src/secrets.ts"
 import { memoryStore } from "../src/store.ts"
@@ -190,7 +190,7 @@ test("the values route takes names, answers what it could not serve, and logs wh
 
 test("a kept value is sealed in the database; one kept in the clear is sealed when read", async () => {
   const db = await fresh()
-  const sealer = new Sealer(join(mkdtempSync(join(tmpdir(), "throne-seal-")), "key"))
+  const sealer = fileSealer(join(mkdtempSync(join(tmpdir(), "throne-seal-")), "key"))
   const secrets = new AgentSecrets(db, undefined, undefined, undefined, sealer)
   await secrets.set({ name: "STRIPE_API_KEY", value: key })
   const stored = async (name: string) =>
@@ -216,7 +216,7 @@ test("a kept value is sealed in the database; one kept in the clear is sealed wh
   expect(await stored("LEFT")).not.toContain("left-value")
   expect(await secrets.reseal()).toBe(0)
   // Another key cannot open them: named as a problem, never served wrong.
-  const stranger = new Sealer(join(mkdtempSync(join(tmpdir(), "throne-seal-")), "key"))
+  const stranger = fileSealer(join(mkdtempSync(join(tmpdir(), "throne-seal-")), "key"))
   const other = new AgentSecrets(db, undefined, undefined, undefined, stranger)
   expect((await other.values(["STRIPE_API_KEY"])).missing.STRIPE_API_KEY).toContain(
     "a key throne no longer has",
