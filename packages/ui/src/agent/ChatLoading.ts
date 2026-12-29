@@ -41,7 +41,7 @@ export const ChatLoading = <M>(h: Html.H<M>, options: ChatLoadingOptions) =>
             .children(
               h.textarea
                 .class(
-                  "compose-field min-h-child min-w-0 flex-1 resize-none border-0 bg-transparent py-1 text-14 text-strong placeholder:text-muted focus:outline-none",
+                  "compose-field min-h-control min-w-0 flex-1 resize-none border-0 bg-transparent text-14 text-strong placeholder:text-muted focus:outline-none",
                 )
                 .attr("rows", "1")
                 .attr("aria-label", `Message ${options.title}`)

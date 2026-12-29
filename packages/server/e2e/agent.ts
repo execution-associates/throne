@@ -186,6 +186,43 @@ export async function run(s: System) {
   await shown("Echo Report the weather")
   await publicName("")
 
+  // On a phone the message box's one line is level with its Attach, a mention in it or not, as at a desk.
+  const desktop = page.viewport()
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await shown("Echo Report the weather")
+  const level = (tall: number) =>
+    page.waitForFunction(
+      (at, tall) => {
+        const words = document.querySelector(at)!
+        const attach = document.querySelector(".compose-box .attach")!.getBoundingClientRect()
+        const style = getComputedStyle(words)
+        const line =
+          words.getBoundingClientRect().top +
+          parseFloat(style.paddingTop) +
+          parseFloat(style.lineHeight) / 2
+        return attach.height === tall && Math.abs(line - (attach.top + attach.height / 2)) < 0.6
+      },
+      {},
+      field,
+      tall,
+    )
+  await level(36)
+  await page.type(field, `@${core}`)
+  await page.waitForSelector(".mention-item")
+  await page.keyboard.press("Enter")
+  await page.waitForSelector(".compose-chips .mention")
+  await level(36)
+  await page.keyboard.press("Backspace")
+  await page.keyboard.press("Backspace")
+  await page.waitForFunction(
+    (at) => document.querySelector<HTMLTextAreaElement>(at)!.value === "",
+    {},
+    field,
+  )
+  await page.setViewport(desktop)
+  await shown("Echo Report the weather")
+  await level(28)
+
   // The folded sidebar reaches an agent and a place through its icons' menus:
   // under the pointer, and from the keyboard.
   await page.goto(`${base}/now`)
