@@ -1740,6 +1740,25 @@ test("a screen's reported scheme repaints only the omp agents it launched", asyn
   })
 })
 
+test("an omp agent no screen launched follows whichever screen reports", async () => {
+  const claudeHome = mkdtempSync(join(tmpdir(), "throne-claude-home-"))
+  const ompHome = mkdtempSync(join(tmpdir(), "throne-omp-agent-"))
+  const { tool, runs, terminals, calls } = await world({ claudeHome, ompHome })
+  await tool("report_scheme", { scheme: "light", screen: "screen-a" })
+  await tool("create_agent", { project: "throne", prompt: "go", checkout: "none", harness: "omp" })
+  const run = runs.at(-1)!
+  const argv = run.argv as string[]
+  const palette = () => Bun.YAML.parse(readFileSync(argv[argv.indexOf("--config") + 1]!, "utf8"))
+  expect(run.labels).not.toHaveProperty("throne.screen")
+  expect(palette()).toEqual({ theme: { dark: "throne-light", light: "throne-light" } })
+  terminals.push(terminal("t9", { live: true, labels: run.labels as Record<string, string> }))
+  await tool("report_scheme", { scheme: "dark", screen: "screen-b" })
+  await eventually(() => {
+    expect(palette()).toEqual({ theme: { dark: "throne-dark", light: "throne-dark" } })
+    expect(calls).toContain('terminal.label {"terminal":"t9","labels":{"throne.scheme":"dark"}}')
+  })
+})
+
 test("the new-agent defaults are one record, set field by field and per project", async () => {
   const { tool, http, deps } = await world()
   await new AgentDefaultsStore(deps.store).set({ ownServer: null })

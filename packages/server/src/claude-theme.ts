@@ -151,7 +151,7 @@ export class ClaudeTheme {
     await this.syncClaude()
   }
 
-  /** A screen with this id reports its scheme in system mode: only its own live omp agents repaint. */
+  /** A screen with this id reports its scheme in system mode: its own live omp agents repaint, and those no screen launched. */
   async reportScreen(screen: string, scheme: Scheme): Promise<void> {
     return this.ordered(async () => {
       const mode = (await this.appearance()).mode

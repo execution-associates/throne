@@ -157,7 +157,7 @@ const Metric = (
       tooltip
         .trigger(
           h.button.class(
-            "metric inline-flex cursor-default items-center gap-2 font-mono uppercase tracking-label text-muted max-lg:gap-1",
+            "metric inline-flex items-center gap-2 font-mono uppercase tracking-label text-muted max-lg:gap-1",
             // The phone's strip reads a size up: it is the only place a phone shows usage.
             compact ? "text-12" : "text-11",
           ),
@@ -408,7 +408,7 @@ const Host = (h: Html.H<AppMessage>, host: HostStats, now: number, tip: string |
             tooltip
               .trigger(
                 h.button.class(
-                  "host-reading inline-flex cursor-default items-center gap-2 uppercase tracking-label max-lg:gap-1",
+                  "host-reading inline-flex items-center gap-2 uppercase tracking-label max-lg:gap-1",
                 ),
               )
               .attr("type", "button")

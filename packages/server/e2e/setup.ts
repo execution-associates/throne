@@ -410,6 +410,18 @@ export async function run(s: System) {
     await says(agent.address, servers(false, true))
     assert.match(await screen(), /skipped its setup: 1/)
     assert.equal(agent.labels["throne.model"], "throne-local/example-preview")
+    // No browser is its own, so its colours follow the one that is looked at, light or dark.
+    const scheme = async () => {
+      const { terminals } = await s.api<{
+        terminals: Array<{ address: string; labels: Record<string, string> }>
+      }>("fleet")
+      return terminals.find((one) => one.address === agent.address)?.labels["throne.scheme"]
+    }
+    for (const value of ["light", "dark", "light"]) {
+      await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value }])
+      await s.until(async () => (await scheme()) === value, `the agent in ${value}`)
+    }
+    await page.emulateMediaFeatures([])
     assert.equal(api.asked.at(-1)!.key, key)
 
     // Set up, the app opens on Now; Settings leads back, where each thing is changed or removed.
@@ -420,6 +432,12 @@ export async function run(s: System) {
     await page.goto(`${base}/settings/agents/setup`)
     await click('a[href="/setup"]')
     await has(".setup-done")
+    await has(".setup-manage")
+    assert.equal(
+      await page.$eval(".setup-manage", (one) => getComputedStyle(one).cursor),
+      "pointer",
+      "what can be pressed shows the hand",
+    )
     await click(".setup-manage")
     await button('[data-provider="local"]', "Change")
     api.rekey(secondKey)
