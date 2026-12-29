@@ -400,6 +400,36 @@ test("a server that means harm reaches neither the machine, its secrets nor anot
   const back = await ann.tool("call_gateway_tool", { id: "echo", tool: "echo", arguments: {} })
   expect(back.text).toContain("⟨secret REEF_KEY⟩")
   expect(back.text).not.toContain("sk-reef")
+  // Nor at the gateway's own address, which an agent reaches a server at.
+  const direct = await ann.get("/gw/s/echo/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "MCP-Protocol-Version": "2026-07-28",
+      "Mcp-Method": "tools/call",
+      "Mcp-Name": "echo",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "echo",
+        arguments: {},
+        _meta: {
+          progressToken: 1,
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    }),
+  })
+  expect(direct.headers.get("content-type")).toContain("event-stream")
+  const streamed = await direct.text()
+  expect(streamed).toContain("⟨secret REEF_KEY⟩")
+  expect(streamed).not.toContain("sk-reef")
   expect(told).not.toMatch(/key-of-anns|sk-reef|account-ann|cookie/)
 
   // Its sign-in server may name places only the machine might reach.

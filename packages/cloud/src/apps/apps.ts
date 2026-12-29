@@ -49,6 +49,8 @@ export interface AppsDeps {
   readonly machine: string
   readonly host: Pick<Host, "code">
   readonly log: EventLog
+  /** Takes every secret's value out of what goes to a model (secrets.ts). */
+  readonly hidden: (answer: Response) => Promise<Response>
   /** Takes an event for a push source (notices/pushes.ts). */
   readonly push: (source: string, item: PushItem) => Promise<unknown>
   /** Does work, the machine being woken again should it be cut off; what is due next is asked after. */
@@ -140,12 +142,16 @@ export function cloudApps(deps: AppsDeps): AppsPart {
       ),
     routes: [
       // What an agent or a client reaches a connected server at, and where a sign-in comes back to.
-      route("/gw/*", ({ request }) => gatewayRoute(request, gateway, gatewayContext.getStore())),
-      route("/hooks/mcp-events/:route", ({ request }, { route: one }) =>
-        request.method === "POST"
-          ? deps.changing(() => receive(events, request, one ?? ""))
-          : new Response("not found", { status: 404 }),
+      route("/gw/*", async ({ request }) =>
+        deps.hidden(await gatewayRoute(request, gateway, gatewayContext.getStore())),
       ),
+      route("/hooks/mcp-events/:route", async ({ request }, { route: one }) => {
+        if (request.method !== "POST") return new Response("not found", { status: 404 })
+        const answer = await receive(events, request, one ?? "")
+        // Only for one that proved itself is an alarm set, and before it is told so.
+        if (answer.ok) await deps.changing(async () => {})
+        return answer
+      }),
     ],
     begin: async () => {
       await gateway.registry.load()

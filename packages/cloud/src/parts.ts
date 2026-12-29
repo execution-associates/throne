@@ -68,6 +68,7 @@ export function parts(deps: PartsDeps): Parts {
     machine,
     host: deps.host,
     log,
+    hidden: secrets.hiddenAnswer,
     push: pushes.take,
     changing: (work) => jobs().changing(work),
   })

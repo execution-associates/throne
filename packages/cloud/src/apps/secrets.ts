@@ -70,6 +70,8 @@ export interface SecretsPart {
   readonly begin: () => Promise<void>
   /** The tools with every secret's value out of what they answer, but where it was asked for. */
   readonly hidden: (tools: ReadonlyArray<Tool>) => ReadonlyArray<Tool>
+  /** The same for an answer of an MCP server's own address: JSON, or a stream of it. */
+  readonly hiddenAnswer: (answer: Response) => Promise<Response>
   readonly actions: (
     usedBy: () => Promise<ReadonlyMap<string, ReadonlyArray<string>>>,
   ) => ReadonlyArray<ThroneAction>
@@ -118,6 +120,39 @@ export function cloudSecrets(db: Db, sealer: Seal): SecretsPart {
           ...(answer ? { answer: (args) => guarded(() => answer(args)) } : {}),
         }
       }),
+    hiddenAnswer: async (answer) => {
+      const type = answer.headers.get("content-type") ?? ""
+      const headers = new Headers(answer.headers)
+      headers.delete("content-length")
+      const init = { status: answer.status, headers }
+      const json = (text: string) => JSON.stringify(deep(JSON.parse(text), cleaner()))
+      if (type.includes("application/json")) return new Response(json(await answer.text()), init)
+      if (!type.includes("text/event-stream") || !answer.body) return answer
+      // One message to a line, as throne writes them (gateway/dispatch.ts).
+      const from = new TextDecoder()
+      const to = new TextEncoder()
+      let left = ""
+      return new Response(
+        answer.body.pipeThrough(
+          new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, controller) {
+              const lines = (left + from.decode(chunk, { stream: true })).split("\n")
+              left = lines.pop() ?? ""
+              for (const line of lines)
+                controller.enqueue(
+                  to.encode(
+                    `${line.startsWith("data: ") ? `data: ${json(line.slice(6))}` : cleaner()(line)}\n`,
+                  ),
+                )
+            },
+            flush(controller) {
+              if (left !== "") controller.enqueue(to.encode(cleaner()(left)))
+            },
+          }),
+        ),
+        init,
+      )
+    },
     actions: (usedBy) =>
       agentSecretActions({
         secrets,

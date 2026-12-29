@@ -45,8 +45,13 @@ export function cloudPushes(deps: PushesDeps) {
     limiter: new HookLimiter(),
     door: new HookLimiter({ perMinute: 600, burst: 100 }),
   }
+  // Only for a caller that proved itself is an alarm set, and before it is told that it was taken.
+  const proven: PushStore = Object.assign(Object.create(store) as PushStore, {
+    acceptInTurn: (...given: Parameters<PushStore["acceptInTurn"]>) =>
+      deps.jobs().changing(() => store.acceptInTurn(...given)),
+  })
   const hook = (request: Request, id: string) =>
-    deps.jobs().changing(() => servePushHook(request, id, { store, ...limits }))
+    servePushHook(request, id, { store: proven, ...limits })
   const delivery = new PushDelivery(
     store,
     {
