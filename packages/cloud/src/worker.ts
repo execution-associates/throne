@@ -5,7 +5,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers"
 import type { Env } from "./guard.ts"
 import { hookOf, machineOf } from "./address.ts"
-import { stream, streamed } from "./agents/pages.ts"
+import { heldSocket, stream, streamed } from "./agents/pages.ts"
 export { Guard } from "./guard.ts"
 export { AgentHost } from "./agents/host.ts"
 export { Host, Net } from "./jobs/host.ts"
@@ -19,6 +19,8 @@ export class Door extends WorkerEntrypoint<Env> {
     const to = machineOf(request.url)
     if (!to) return missing()
     const guard = this.env.GUARDS.getByName(to.account)
+    const held = heldSocket(request, new URL(to.url))
+    if (held) return held
     const live = streamed(request, new URL(to.url))
     if (live) return stream(live === "fleet" ? guard : undefined)
     return guard.fetch(new Request(to.url, request))

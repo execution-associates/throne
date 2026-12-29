@@ -42,16 +42,31 @@ export function tellFleet(sockets: Sockets, fleet: string): number {
 const headers = { "content-type": "text/event-stream", "cache-control": "no-store" }
 const beat = new TextEncoder().encode(": beat\n\n")
 
+/**
+ * What a page listens to and nothing here ever says: the themes' folder, files that agents show and
+ * other mods' panes (`heldSocket`). Refused, each would be asked for again every few seconds, and
+ * every time wake the machine.
+ */
+const quiet = new Set(["/api/themes/stream", "/api/files/opened"])
+
 /** At the door: whether the page asks for a stream that is answered here. */
 export const streamed = (request: Request, url: URL): "fleet" | "quiet" | undefined =>
   request.method !== "GET" || !request.headers.get("accept")?.includes("text/event-stream")
     ? undefined
     : url.pathname === "/api/fleet"
       ? "fleet"
-      : // The themes' folder: there is none, so it never has news.
-        url.pathname === "/api/themes/stream"
+      : quiet.has(url.pathname)
         ? "quiet"
         : undefined
+
+/** A WebSocket the page opens and opens again: it is held, and says nothing. */
+export function heldSocket(request: Request, url: URL): Response | undefined {
+  if (url.pathname !== "/ws/mods" || request.headers.get("upgrade")?.toLowerCase() !== "websocket")
+    return undefined
+  const { 0: client, 1: server } = new WebSocketPair()
+  server.accept()
+  return new Response(null, { status: 101, webSocket: client })
+}
 
 /** At the door: a stream of what the machine's guard says, or of nothing. */
 export async function stream(guard?: {

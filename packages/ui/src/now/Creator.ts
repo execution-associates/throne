@@ -2745,10 +2745,14 @@ export const Creator = Html.component({
           local && model.worktree && `in a new worktree${start === "" ? "" : ` from ${start}`}`,
           several && `with a worktree of ${list(others)} too`,
         ]
-      : [
-          several ? `a new folder, with a worktree each of ${list(others)}` : "a new empty folder",
-          !local && `on ${model.machine}`,
-        ]
+      : model.own
+        ? ["the cloud"]
+        : [
+            several
+              ? `a new folder, with a worktree each of ${list(others)}`
+              : "a new empty folder",
+            !local && `on ${model.machine}`,
+          ]
     const words = (all: ReadonlyArray<string | false>) => all.filter(Boolean).join(", ")
     const summary = `Works in ${words(place)}. Runs on ${words([
       `${model.own ? ownName : harnessName[model.harness]} (${model.ompModel || "default model"})`,

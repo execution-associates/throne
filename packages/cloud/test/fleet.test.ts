@@ -84,4 +84,11 @@ test("a stream that never has news asks nothing of the machine", async () => {
   const open = await page("account-nobody-1", "/api/themes/stream")
   expect(open.told).toEqual([])
   open.close()
+  const socket = new WebSocket(`${base.replace("http", "ws")}/ws/mods?t=t1`, {
+    headers: { "x-test-account": "account-nobody-1" },
+  } as never)
+  await until(() => socket.readyState === WebSocket.OPEN)
+  await Bun.sleep(200)
+  expect(socket.readyState).toBe(WebSocket.OPEN)
+  socket.close()
 })

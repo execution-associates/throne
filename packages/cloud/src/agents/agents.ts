@@ -50,7 +50,7 @@ const there = new Set(
   answer_permission press_dialog_key list_mod_panes get_remote_control list_remote_controls
   list_bots get_appearance update_appearance list_themes report_scheme get_usage
   get_ui_state update_ui_state list_providers get_models list_profiles list_subagents
-  get_naming`.split(/\s+/),
+  get_naming report_modal`.split(/\s+/),
 )
 /** Its part of throne that somebody else serves here, or nobody yet: it is not this file's to refuse. */
 const others = /gateway|_push|^notify$|_access$|_people|bot_person|secret|^(get|update)_settings$/
@@ -240,6 +240,12 @@ export class Agents {
           if (session) await this.turns.forget(session.id)
           return answer
         },
+      }
+    if (one.name === "get_usage")
+      // Of a computer there is none.
+      return {
+        ...one,
+        run: async (args: never) => ({ ...((await run(args)) as object), host: undefined }),
       }
     return one
   }

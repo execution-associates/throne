@@ -16,7 +16,8 @@ import { readCalendar, writeCalendar } from "../../server/src/calendar.ts"
 import { ownerAccess } from "../../server/src/doc-access.ts"
 import { type DocSocketData, DocSockets } from "../../server/src/docs-socket.ts"
 import { DocStore } from "../../server/src/docs.ts"
-import { gatewayContext, linkCaller } from "../../server/src/gateway/http.ts"
+import { gatewayContext } from "../../server/src/gateway/http.ts"
+import { owner } from "../../server/src/gateway/registry.ts"
 import { type Admitted, actionRoutes, httpHandler, route } from "../../server/src/http.ts"
 import { serveJobUi } from "../../server/src/jobs/ui.ts"
 import { libraryActions } from "../../server/src/library.ts"
@@ -44,6 +45,11 @@ export interface Env {
 }
 
 const missing = () => Response.json({ error: "not found" }, { status: 404 })
+
+/** Whoever the site speaks for: the owner, from elsewhere. */
+const theirs = { ...owner, access: true as const }
+/** What a page says of itself: no other page has anything to read for it. */
+const silent = /^\/api\/(debug\/|appearance\/scheme$|agent-asks\/viewed$)/
 
 /** Throne as it stands once its database is open. */
 interface Throne {
@@ -103,8 +109,8 @@ export class Machine extends DurableObject<Env> {
       jobs,
       agents,
       handle: async (entry) => {
-        const answer = await gatewayContext.run(linkCaller, async () => app(entry))
-        if (entry.request.method !== "GET") agents.moved()
+        const answer = await gatewayContext.run(theirs, async () => app(entry))
+        if (entry.request.method !== "GET" && !silent.test(entry.url.pathname)) agents.moved()
         return answer
       },
       sockets: new DocSockets(this.docs!, ownerAccess),
