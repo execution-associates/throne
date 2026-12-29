@@ -16,7 +16,7 @@ export interface ModelEnv {
   readonly MODELS?: string
   /** Where a key of the person's own is used. None: they can set none. */
   readonly OWN_MODEL_URL?: string
-  /** Who counts what is spent and may refuse it. None: nothing is refused. */
+  /** Who counts what is spent and may refuse it. None: no model is asked but on a person's own key. */
   readonly METER?: Meter
 }
 

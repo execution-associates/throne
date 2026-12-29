@@ -25,7 +25,9 @@ export class Ledger {
   async may(asked: Asked): Promise<string | null> {
     // It decides on what was spent, so it hears all of that first.
     await this.tell()
-    if (this.meter && !asked.own) {
+    if (!asked.own) {
+      // Without somebody who counts there is no limit, so nothing is spent.
+      if (!this.meter) return "Models can't be used here yet: nobody counts what they cost."
       try {
         const no = await this.meter.may(asked)
         if (no !== null) return no
