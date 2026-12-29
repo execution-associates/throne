@@ -126,8 +126,17 @@ export class Shell {
       },
     }
   }
+  /** How many are being opened. */
+  private opening = 0
   terminals(): ReadonlyArray<Terminal> {
-    return (this.seen?.terminals ?? []).map((one) => toTerminal(this.raw(one)))
+    const { core, terminals } = this.seen ?? { core: "", terminals: [] }
+    return (
+      terminals
+        // The page tells of a new one before it is known whose it is, and a page shows an agent's own
+        // beside it as it comes: so it comes once that is known.
+        .filter((one) => this.opening === 0 || this.labels[this.labelled(core, one)] !== undefined)
+        .map((one) => toTerminal(this.raw(one)))
+    )
   }
 
   /** What a page said. */
@@ -253,6 +262,18 @@ export class Shell {
 
   /** Opens one: a shell, or a command in one that stays when it has ended. */
   async run(params: Raw, labels: Readonly<Record<string, string>>): Promise<{ address: string }> {
+    this.opening++
+    try {
+      return await this.begin(params, labels)
+    } finally {
+      this.opening--
+      this.deps.changed()
+    }
+  }
+  private async begin(
+    params: Raw,
+    labels: Readonly<Record<string, string>>,
+  ): Promise<{ address: string }> {
     const { argv, cwd, env, stay } = params
     const got = (await this.ask(
       "terminal.run",
@@ -283,7 +304,6 @@ export class Shell {
       ].slice(-mostKept),
     )
     await this.keep("cloud:shell-labels", this.labels)
-    this.deps.changed()
     return { address: prefix + String(got.address) }
   }
 

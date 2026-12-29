@@ -6,9 +6,9 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer-core"
 import { shellFiles } from "../scripts/shell.ts"
-import { allow, answer, said, stands, start, tool, until, uses } from "./agent.ts"
+import { allow, said, stands, start, tool, until, uses } from "./agent.ts"
 import { as, base, useMachines } from "./running.ts"
-import { script, type Step, textOf, vars } from "./outside.ts"
+import { requests, script, type Step, textOf, vars } from "./outside.ts"
 
 const whose = "account-ann-1"
 let built = ""
@@ -193,10 +193,18 @@ const type = async (page: Page, line: string) => {
   await page.keyboard.press("Enter")
 }
 
+/** Every tool of the shell just runs. */
+const freely = () =>
+  allow(ann, ["start_terminal", "send_terminal", "send_terminal_keys", "close_terminal"])
+/** Whether no terminal is on screen yet. */
+const screenless = (page: Page) => page.evaluate(() => document.querySelector(".xterm") === null)
+
 /** What the model does, step by step, with the terminal that it has by then. */
 const does = (word: string, steps: ReadonlyArray<Step | ((terminal: string) => Step)>) =>
   script(word, (asked) => {
-    const n = asked.body.messages.filter((one) => one.role === "assistant").length
+    const { messages } = asked.body
+    const told = messages.findLastIndex((one) => JSON.stringify(one.content).includes(word))
+    const n = messages.slice(told).filter((one) => one.role === "assistant").length
     const step = steps[n]!
     return typeof step === "function"
       ? step([...textOf(asked).matchAll(/browser\/t\w+/g)].at(-1)?.[0] ?? "none")
@@ -215,44 +223,54 @@ let address = ""
 /** The agent that it was opened by, and the tab of the browser that has the shell. */
 let parent = ""
 let desk: Page
-test("an agent opens a terminal, types in it and reads it; the person is in the same one", async () => {
+test("Run that in a shell so I can see it: a terminal opens beside the agent, and it types there", async () => {
+  await freely()
+  script("Which machine", ["uname -a would say."])
   const page = await opened()
   await until(async () => joined > 0)
-  does("look around", [
+  const agent = await start(ann, "Which machine is this?")
+  await stands(ann, agent, "done")
+  await page.goto(`http://127.0.0.1:${site.port}/agent/${agent}`)
+  expect(await screenless(page)).toBe(true)
+  const asked = requests.length
+  does("Run that in a shell so I can see it", [
     uses("start_terminal", {}),
     (at) => uses("send_terminal", { address: at, text: "echo $((40+2)) > n; cat n; uname -m" }),
     (at) => uses("read_terminal", { address: at }),
     "It is an arm64 machine.",
   ])
-  const agent = await start(ann, "look around")
-  // Each is asked about, with all that it types.
-  expect((await stands(ann, agent, "blocked")).status.permission.title).toContain("start_terminal")
-  await answer(ann, agent, true)
-  const typing = await stands(ann, agent, "blocked")
-  expect(typing.status.permission.title).toContain("send_terminal")
-  expect(typing.status.permission.body).toContain("echo $((40+2)) > n; cat n; uname -m")
-  const [terminal] = await terminals()
-  address = terminal.address
-  expect(terminal.labels).toMatchObject({ "throne.kind": "terminal", "throne.parent": agent })
-  // The person has it open, as a tab beside the agent.
-  await page.goto(`http://127.0.0.1:${site.port}/agent/${agent}`)
-  await shows(page, /⇒/)
-  await answer(ann, agent, true)
-  await shows(page, /^42$[^]*aarch64/m)
+  // As the person says it, on the page that they have open.
+  const words = "textarea[data-chat-draft]"
+  await page.waitForSelector(words, { visible: true })
+  await page.click(words)
+  await page.keyboard.type("Run that in a shell so I can see it")
+  await page.keyboard.press("Enter")
+  // Nothing is pressed: the tab is there and in front, and the command is typed in it.
+  await shows(page, /echo \$\(\(40\+2\)\) > n[^]*^42$[^]*aarch64/m)
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/desk.png` })
   await stands(ann, agent, "done")
   expect(await said(ann, agent)).toContain("aarch64")
+  const [terminal, ...more] = await terminals()
+  expect(more).toEqual([])
+  address = terminal.address
+  expect(terminal.labels).toMatchObject({ "throne.kind": "terminal", "throne.parent": agent })
+  expect((await ann.ask("GET", "/api/jobs")).body.jobs).toEqual([])
+  // It is told so: how, and what not to do instead. A command is typed, never handed over unseen.
+  const { system, tools } = requests[asked]!.body
+  expect(system[0]!.text).toContain("open a terminal with start_terminal")
+  expect(system[0]!.text).toContain("Never make a job for that")
+  const { input_schema } = tools.find((one) => one.name === "start_terminal")!
+  expect(Object.keys((input_schema as { properties: object }).properties)).toEqual(["cwd", "title"])
 
   // What the person types is there for the agent, and is nobody's word but the screen's.
   await type(page, "echo typed by hand")
   await shows(page, /^typed by hand$/m)
   expect((await tool(ann, "read_terminal", { address })).text).toMatch(/^typed by hand$/m)
-  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/desk.png` })
   desk = page
   parent = agent
 }, 120_000)
 
-test("a program that takes the whole screen is used by keys, and one that is allowed for good is not asked about", async () => {
-  await allow(ann, ["send_terminal", "send_terminal_keys"])
+test("a program that takes the whole screen is used by keys", async () => {
   does("write a letter", [
     () => uses("send_terminal", { address, text: "vi letter.txt" }),
     () => uses("send_terminal_keys", { address, keys: ["i", "shift+d", "e", "a", "r", "esc"] }),
@@ -283,7 +301,6 @@ test("a program that takes the whole screen is used by keys, and one that is all
   const other = await start(ann, "type at another")
   await stands(ann, other, "done")
   expect((await said(ann, other)).match(/That is no terminal of the shell/g)).toHaveLength(2)
-  await allow(ann, [])
 }, 60_000)
 
 test("files and terminals are there again when the page is loaded again", async () => {
@@ -504,8 +521,27 @@ test("the person opens one of their own, and closes it", async () => {
   await until(async () => !(await terminals()).some((one: any) => one.address === address))
 }, 60_000)
 
-test("another account in the same browser has another Linux, and a program with a token has none", async () => {
+test("a browser that can't run it says so in one sentence, and the agent does nothing else instead", async () => {
   await desk.close()
+  await until(async () => (await terminals()).length === 0)
+  const old = await browser.newPage()
+  // What unkernel's Linux needs, and an older browser hasn't.
+  await old.evaluateOnNewDocument(() => {
+    delete (WebAssembly as { Suspending?: unknown }).Suspending
+    delete (WebAssembly as { promising?: unknown }).promising
+  })
+  const before = joined
+  await old.goto(`http://127.0.0.1:${site.port}/agents`)
+  await until(async () => joined > before)
+  const { isError, text } = await ann.tool("start_terminal", {})
+  expect({ isError, text }).toEqual({
+    isError: true,
+    text: "This browser can't run the shell. It needs a current Chrome or Edge (137), Firefox (153) or Safari (27).",
+  })
+  await old.close()
+}, 60_000)
+
+test("another account in the same browser has another Linux, and a program with a token has none", async () => {
   const page = await browser.newPage()
   await page.setCookie({ name: "as", value: "account-bo-22", url: `http://127.0.0.1:${site.port}` })
   const bo = as("account-bo-22", true)
