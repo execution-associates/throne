@@ -405,6 +405,11 @@ ${memory || "(nothing yet)"}`
             const name = nameOf(args)
             const answer = await run(args)
             await botJobs().removeBot(name)
+            // What still comes for it has nowhere to go, and would be tried again and again.
+            await db.run(
+              "UPDATE push_routes SET enabled=0 WHERE pipeline IS NULL AND target->>'kind'='bot' AND target->>'name'=?",
+              name,
+            )
             await deps.agents().forgetBot(name)
             await chat.store.deleteBot(name).catch(() => undefined)
             return answer
