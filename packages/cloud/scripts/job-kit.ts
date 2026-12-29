@@ -19,6 +19,7 @@ export async function jobKit(): Promise<string> {
       bare: join(cloud, "src/jobs/bare.ts"),
       part: join(cloud, "src/jobs/part.ts"),
       code: join(cloud, "src/apps/code.ts"),
+      schema: join(cloud, "src/apps/schema.ts"),
       throne: join(server, "src/jobs/sdk/index.ts"),
       effect: "effect",
     }
@@ -32,7 +33,10 @@ export async function jobKit(): Promise<string> {
     }
     const entrypoints = Object.entries(entries).map(([name, path]) => {
       const file = join(from, `${name}.ts`)
-      return Bun.write(file, `export * from ${JSON.stringify(path)}\n`).then(() => file)
+      return Bun.write(
+        file,
+        `export * from ${JSON.stringify(path)}\n${name === "schema" ? `export { default } from ${JSON.stringify(path)}\n` : ""}`,
+      ).then(() => file)
     })
     const built = await Bun.build({
       entrypoints: await Promise.all(entrypoints),
@@ -47,6 +51,13 @@ export async function jobKit(): Promise<string> {
         {
           name: "one Effect for all",
           setup(on) {
+            // As in the machine's own program (build.ts): nothing here may make a program of a text.
+            on.onResolve({ filter: /^ajv(\/dist\/2020\.js)?$/ }, () => ({
+              path: join(cloud, "src/ajv.ts"),
+            }))
+            on.onResolve({ filter: /^ajv-formats$/ }, () => ({
+              path: join(cloud, "src/ajv-formats.ts"),
+            }))
             on.onResolve({ filter: /^effect(\/|$)/ }, ({ path }) => ({
               path: Bun.resolveSync(path, server),
             }))

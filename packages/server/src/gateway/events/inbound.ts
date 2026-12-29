@@ -214,7 +214,8 @@ async function terminated(rt: Runtime, sub: Subscription, code: number, id: stri
     if (resume) {
       await rt.db.run(
         `UPDATE mcp_event_subscriptions SET upstream_id=NULL, upstream_expiry=NULL,
-           generation=generation+1, due=0, lease_until=0 WHERE id=?`,
+           generation=generation+1, due=?, lease_until=0 WHERE id=?`,
+        rt.most ? Date.now() + rt.most.soonestMs : 0,
         sub.id,
       )
       rt.db.afterCommit(() => {

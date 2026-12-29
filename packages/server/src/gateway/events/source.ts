@@ -43,7 +43,10 @@ export async function consume(rt: Runtime, sub: Subscription, signal: AbortSigna
   const schedule = async (due: number, error: string | null = null) => {
     await rt.db.run(
       `UPDATE mcp_event_subscriptions SET due=?,last_error=?,failures=CASE WHEN ?::text IS NULL THEN 0 ELSE failures+1 END WHERE id=? AND generation=?`,
-      Math.min(Number.MAX_SAFE_INTEGER, Math.ceil(due)),
+      Math.min(
+        Number.MAX_SAFE_INTEGER,
+        Math.ceil(Math.max(due, server && rt.most ? Date.now() + rt.most.soonestMs : 0)),
+      ),
       error,
       error,
       id,
@@ -123,11 +126,12 @@ export async function consume(rt: Runtime, sub: Subscription, signal: AbortSigna
     }
     const { pollFloorMs } = await policy(rt)
     let stalls = 0
-    for (;;) {
+    const until = Date.now() + (rt.most?.ms ?? Number.POSITIVE_INFINITY)
+    for (let pages = 1; ; pages++) {
       signal.throwIfAborted()
       const result = await poll(rt, caller, server, { ...params, maxEvents: 50 }, signal)
       await commit(result.events, result.cursor, result.truncated)
-      if (!result.hasMore)
+      if (!result.hasMore || pages >= (rt.most?.pages ?? Infinity) || Date.now() >= until)
         return await schedule(Date.now() + pollDelay(pollFloorMs, result.nextPollMs, false))
       stalls = result.cursor === params.cursor ? stalls + 1 : 0
       if (stalls >= 2) throw new Error("Stalled poll")

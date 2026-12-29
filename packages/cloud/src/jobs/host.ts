@@ -94,6 +94,22 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
     return this.script(id, code).part(env, sdk)
   }
 
+  /** Whether a connected server's schemas are sound, and what is given fits them (apps/schema.ts). */
+  schema(request: string): Promise<boolean> {
+    // One for all of a machine's checks: nothing of one stays for the next, and each has the limit.
+    const isolate = this.env.LOADER.get(`schema:${this.ctx.props.machine}:${version}`, () => ({
+      ...runtime,
+      mainModule: "main.js",
+      modules: withKit({ "main.js": { js: `export { default } from "./kit/schema.js"\n` } }, [
+        "schema.js",
+      ]),
+      env: {},
+      globalOutbound: null,
+      limits: { cpuMs: 1000, subRequests: 1 },
+    })).getEntrypoint() as { check(request: string): Promise<boolean> }
+    return isolate.check(request)
+  }
+
   /**
    * Runs code mode's code once, in an isolate that nothing else ever runs in, with no network at
    * all; answers what it came to, as JSON.

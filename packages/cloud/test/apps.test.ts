@@ -468,5 +468,5 @@ test("one account's servers are not another's, and what needs a machine says so"
   // The policy that lets events out to addresses is a machine's alone.
   expect(
     (await ann.ask("PUT", "/api/mcp-events/policy", { allowedUrls: [], grants: [] })).status,
-  ).toBe(403)
+  ).toBe(404)
 })

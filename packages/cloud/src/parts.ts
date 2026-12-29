@@ -27,7 +27,7 @@ export interface PartsDeps {
   readonly sealer: Sealer
   readonly machine: string
   readonly site: string
-  readonly host: Pick<Host, "code">
+  readonly host: Pick<Host, "code" | "schema">
   readonly net: AgentHost
   /** Every action the machine serves, which are its agents' tools. */
   readonly actions: () => ReadonlyArray<ThroneAction>

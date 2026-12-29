@@ -279,14 +279,14 @@ export class Jobs {
     await this.asks.drain().catch((error: unknown) => console.log(`jobs: asks: ${error}`))
     // The clock looks at time limits now and then; an alarm set for one is that moment.
     await this.runner.expire()
-    await this.deps.chores
-      .tick()
-      .catch((error: unknown) => console.log(`chores: put off: ${String(error)}`))
     await this.clock.tick()
     await this.flows.due()
     await this.alerts.tick()
     this.deps.beside.alerted()
     await this.look()
+    // Not waited for: what a connected server or a webhook has due may take its time, and there is one
+    // alarm, which the person's own jobs are not to wait behind.
+    this.deps.hold(this.changing(() => this.deps.chores.tick()))
   }
 
   /** As the machine starts: goes on with what it was cut off from. */

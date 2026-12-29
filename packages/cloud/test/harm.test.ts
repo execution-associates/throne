@@ -1,0 +1,172 @@
+// What a connected server, a page and a stranger may try to cost the person: time, memory, their
+// name, and their sign-ins. Each of these was once a way in.
+import { expect, test } from "bun:test"
+import { slow } from "../src/schema-isolate.ts"
+import { as, hosts, printed, useMachines } from "./running.ts"
+
+useMachines()
+const ann = as("account-ann-1", true)
+type Who = ReturnType<typeof as>
+const until = async <A>(look: () => Promise<A | undefined | false>, ms = 20_000): Promise<A> => {
+  for (const over = Date.now() + ms; ; await Bun.sleep(80)) {
+    const found = await look()
+    if (found) return found
+    if (Date.now() > over) throw new Error(`not in time: ${printed().slice(-3000)}`)
+  }
+}
+const did = async (who: Who, name: string, args: object = {}) => {
+  const { isError, text } = await who.tool(name, args)
+  if (isError) throw new Error(text)
+  return JSON.parse(text)
+}
+/** A server that has events, answered by `run`. */
+const eventful = (host: string, types: object[], run: (method: string, params: any) => object) =>
+  hosts.set(host, async (request) => {
+    if (request.headers.get("authorization") !== "Bearer key-1")
+      return new Response("no", { status: 401 })
+    const { id, method, params } = (await request.json()) as any
+    const answer = (result: object) =>
+      Response.json({ jsonrpc: "2.0", id, result: { resultType: "complete", ...result } })
+    if (method === "server/discover")
+      return answer({
+        supportedVersions: ["2026-07-28"],
+        capabilities: { tools: {}, extensions: { "io.modelcontextprotocol/events": {} } },
+      })
+    if (method === "tools/list") return answer({ tools: [] })
+    if (method === "events/list") return answer({ events: types })
+    return answer(run(method, params))
+  })
+const type = (name: string, delivery: string, payload: object = {}) => ({
+  name,
+  description: name,
+  delivery: [delivery],
+  inputSchema: { type: "object", properties: {} },
+  payloadSchema: { type: "object", properties: payload },
+})
+const connect = (who: Who, id: string) =>
+  who.ask("PUT", `/api/gateway/servers/${id}`, {
+    name: id,
+    description: "",
+    url: `https://${id}.example/mcp`,
+    enabled: true,
+    auth: "bearer",
+    mode: "shared",
+    bearer: "key-1",
+  })
+
+test("a server whose events never end is asked so much and no more, and the person's jobs go on", async () => {
+  let polls = 0
+  eventful("endless.example", [type("drip", "poll")], () => ({
+    events: [],
+    cursor: `c${++polls}`,
+    hasMore: true,
+    nextPollMs: 0,
+    truncated: false,
+  }))
+  await connect(ann, "endless")
+  await did(ann, "create_job", {
+    name: "clock",
+    code: `import { Effect } from "effect"
+import { Script } from "throne"
+export default Script.make("clock", { run: Effect.fn(function* () { return 1 }) })
+`,
+  })
+  await did(ann, "create_push", { name: "Drips", from: { event: { name: "endless_drip" } } })
+  await until(async () => polls >= 20)
+  await Bun.sleep(4000)
+  expect(polls).toBeLessThanOrEqual(21)
+
+  // One that does not answer at all holds up nothing either.
+  const hung = Promise.withResolvers<void>()
+  let asked = false
+  hosts.set("stuck.example", async (request) => {
+    const { id, method } = (await request.clone().json()) as any
+    if (method === "events/poll") {
+      asked = true
+      await hung.promise
+    }
+    return Response.json({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        resultType: "complete",
+        supportedVersions: ["2026-07-28"],
+        capabilities: { tools: {}, extensions: { "io.modelcontextprotocol/events": {} } },
+        tools: [],
+        events: method === "events/list" ? [type("tick", "poll")] : [],
+      },
+    })
+  })
+  await connect(ann, "stuck")
+  await did(ann, "create_push", { name: "Stuck", from: { event: { name: "stuck_tick" } } })
+  await until(async () => asked)
+  const at = Date.now() + 2000
+  await ann.ask("POST", "/api/jobs/clock/triggers", {
+    kind: "schedule",
+    config: { once_at: new Date(at).toISOString() },
+  })
+  await Bun.sleep(3500)
+  const { runs } = (await ann.ask("GET", "/api/runs?job=clock")).body
+  expect(runs).toHaveLength(1)
+  expect(runs[0].started_at - at).toBeLessThan(1000)
+  hung.resolve()
+}, 60_000)
+
+test("a server that wants its webhook renewed at once waits its minute", async () => {
+  let asked = 0
+  eventful("hasty.example", [type("rush", "webhook")], () => {
+    asked++
+    return {
+      id: "up-1",
+      cursor: null,
+      truncated: false,
+      refreshBefore: new Date(Date.now() + 50 + asked * 1000).toISOString(),
+    }
+  })
+  await connect(ann, "hasty")
+  await did(ann, "create_push", { name: "Rush", from: { event: { name: "hasty_rush" } } })
+  await until(async () => asked > 0)
+  await Bun.sleep(6000)
+  expect(asked).toBe(1)
+}, 60_000)
+
+test("a pattern that would take for ever is not tried, and the event with it is not there", async () => {
+  for (const bad of [
+    "^(a+)+$",
+    "(a|a)*b",
+    "(a*)*",
+    "((ab)*c?)+",
+    "(.)\\1",
+    "([a-z]+)*x",
+    "(a{1,9}){2,}",
+  ])
+    expect({ bad, slow: slow(bad) }).toEqual({ bad, slow: true })
+  for (const good of [
+    "^[a-z]+$",
+    "^([0-9a-f]{2}:){5}[0-9a-f]{2}$",
+    "\\d{4}-\\d\\d",
+    "^(on|off)$",
+    "[(+*]+",
+  ])
+    expect({ good, slow: slow(good) }).toEqual({ good, slow: false })
+  eventful(
+    "slow.example",
+    [type("stuck", "poll", { x: { type: "string", pattern: "^(a+)+$" } }), type("fine", "poll")],
+    () => ({ events: [], cursor: "c", hasMore: false, nextPollMs: 0, truncated: false }),
+  )
+  await connect(ann, "slow")
+  const { events } = await until(async () => {
+    const found = await did(ann, "list_mcp_events")
+    return JSON.stringify(found).includes("slow_") && { events: JSON.stringify(found) }
+  })
+  expect(events).toContain("slow_fine")
+  expect(events).not.toContain("slow_stuck")
+}, 60_000)
+
+test("nobody in the cloud says where events are sent out to", async () => {
+  expect((await ann.rpc("tools/list", {})).result.tools.map((one: any) => one.name)).not.toContain(
+    "set_mcp_event_policy",
+  )
+  const set = await ann.ask("PUT", "/api/mcp-events/policy", { allowedUrls: [], grants: [] })
+  expect(set.status).toBe(404)
+})

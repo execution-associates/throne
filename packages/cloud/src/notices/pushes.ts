@@ -6,6 +6,7 @@ import { ActionError, runAction, type ThroneAction } from "../../../server/src/a
 import type { Seal } from "../../../server/src/agent-secrets.ts"
 import { asksModel } from "../../../server/src/decisions/rules.ts"
 import type { Runtime } from "../../../server/src/gateway/events/model.ts"
+import { Backlog } from "../../../server/src/gateway/events/store.ts"
 import { route } from "../../../server/src/http.ts"
 import { HookLimiter } from "../../../server/src/jobs/hook.ts"
 import { JobError } from "../../../server/src/jobs/store.ts"
@@ -14,7 +15,7 @@ import { pushActions } from "../../../server/src/push/actions.ts"
 import { Away, PushDelivery } from "../../../server/src/push/deliver.ts"
 import { servePushHook } from "../../../server/src/push/hook.ts"
 import { jobHooks } from "../../../server/src/push/jobs.ts"
-import { PushStore } from "../../../server/src/push/store.ts"
+import { PushError, PushStore } from "../../../server/src/push/store.ts"
 import { mayTake, resume, unwatch, watch, watching } from "../../../server/src/push/watch.ts"
 import { openPath } from "../address.ts"
 import type { Jobs } from "../jobs/jobs.ts"
@@ -42,7 +43,10 @@ export interface PushesDeps {
 
 export function cloudPushes(deps: PushesDeps) {
   const { db, log } = deps
-  const store = new PushStore(db, log, deps.sealer)
+  const store = new PushStore(db, log, deps.sealer, Date.now, undefined, {
+    waiting: 1000,
+    day: 5000,
+  })
   const limits = {
     limiter: new HookLimiter(),
     door: new HookLimiter({ perMinute: 600, burst: 100 }),
@@ -155,7 +159,13 @@ export function cloudPushes(deps: PushesDeps) {
     },
     take: async (id: string, item: Parameters<PushStore["accept"]>[1]) => {
       const source = await store.source(id)
-      if (source?.enabled) await store.accept(source, item)
+      if (!source?.enabled) return
+      try {
+        await store.accept(source, item)
+      } catch (error) {
+        // The server keeps it, and is asked again later (gateway/events/source.ts).
+        throw error instanceof PushError ? new Backlog() : error
+      }
     },
     actions,
     routes: [route("/hooks/in/:source", ({ request }, { source }) => hook(request, source ?? ""))],

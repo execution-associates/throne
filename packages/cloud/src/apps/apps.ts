@@ -12,6 +12,7 @@ import { policy, policyActions } from "../../../server/src/gateway/events/policy
 import { consume } from "../../../server/src/gateway/events/source.ts"
 import { Supervisor } from "../../../server/src/gateway/events/supervisor.ts"
 import { gatewayContext, gatewayRoute } from "../../../server/src/gateway/http.ts"
+import { HookLimiter } from "../../../server/src/jobs/hook.ts"
 import { route } from "../../../server/src/http.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
 import type { PushItem } from "../../../server/src/push/model.ts"
@@ -19,13 +20,19 @@ import { SecretError } from "../../../server/src/secrets.ts"
 import { openPath } from "../address.ts"
 import type { Host } from "../jobs/host.ts"
 import { isPublic } from "../public.ts"
+import { schemasOn } from "../schema-isolate.ts"
 import { codeOn } from "./codemode-sandbox.ts"
 
 export const programsNeedMachine =
   "An MCP server that is a program started over stdio needs a machine of your own to run on. In the cloud, connect one that is reached at an https address."
 const note = " This throne is in the cloud: a server is reached at a public https address."
 /** Of skills there are only the ones that connected servers offer: a folder of them needs a disk. */
-const onMachine = new Set(["list_gateway_skills", "set_gateway_skill_roots"])
+const onMachine = new Set([
+  "list_gateway_skills",
+  "set_gateway_skill_roots",
+  // Where events may be sent out to, and who asks how often, is the deployment's to say here.
+  "set_mcp_event_policy",
+])
 
 /** How often a server that can only be asked is asked for its events. */
 const pollMs = 60_000
@@ -47,7 +54,7 @@ export interface AppsDeps {
   /** The site's origin, where a sign-in comes back to. */
   readonly site: string
   readonly machine: string
-  readonly host: Pick<Host, "code">
+  readonly host: Pick<Host, "code" | "schema">
   readonly log: EventLog
   /** Takes every secret's value out of what goes to a model (secrets.ts). */
   readonly hidden: (answer: Response) => Promise<Response>
@@ -77,6 +84,8 @@ export interface AppsPart {
 export function cloudApps(deps: AppsDeps): AppsPart {
   const { db, site } = deps
   codeOn(deps.host)
+  schemasOn(deps.host)
+  const calls = new HookLimiter({ perMinute: 60, burst: 60 })
   const gateway = new Gateway(db, {
     origins: () => [site],
     home: deps.machine,
@@ -92,6 +101,7 @@ export function cloudApps(deps: AppsDeps): AppsPart {
     push: deps.push,
     // A stream held open would keep the machine there all day for the few events that come.
     takes: ["webhook", "poll"],
+    most: { pages: 20, ms: 10_000, soonestMs: pollMs },
     hookPath: (one) => openPath(`/hooks/mcp-events/${one}`, deps.machine),
     // The person is known by the site, not by an address of theirs.
     admins: () => [],
@@ -172,6 +182,10 @@ export function cloudApps(deps: AppsDeps): AppsPart {
       ),
       route("/hooks/mcp-events/:route", async ({ request }, { route: one }) => {
         if (request.method !== "POST") return new Response("not found", { status: 404 })
+        // Its address is only the server's to know, so this is what that one server may send.
+        const wait = calls.take(one ?? "")
+        if (wait > 0)
+          return new Response(null, { status: 429, headers: { "retry-after": String(wait) } })
         const answer = await receive(events, request, one ?? "")
         // Only for one that proved itself is an alarm set, and before it is told so.
         if (answer.ok) await deps.changing(async () => {})

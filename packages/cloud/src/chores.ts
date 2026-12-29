@@ -6,6 +6,8 @@ import type { Db } from "@throne/chat-server/pg"
 import type { EventLog } from "../../server/src/log/log.ts"
 
 const day = 86_400_000
+/** How long one part's work is waited for. It goes on meanwhile, and is not begun again beside itself. */
+const mostMs = 20_000
 
 export interface Chore {
   readonly name: string
@@ -24,12 +26,29 @@ export class Chores {
   ) {}
 
   async at(): Promise<number | null> {
+    const again = Date.now() + mostMs
     const times = [
       await this.tidying(),
-      ...(await Promise.all(this.parts.map((one) => one.next()))),
+      ...(await Promise.all(
+        this.parts.map(async (one) => (this.busy.has(one.name) ? again : one.next())),
+      )),
     ]
     const known = times.filter((one) => typeof one === "number")
     return known.length > 0 ? Math.min(...known) : null
+  }
+
+  private readonly busy = new Set<string>()
+  private async part({ name, tick }: Chore): Promise<void> {
+    if (this.busy.has(name)) return
+    this.busy.add(name)
+    const work = tick()
+      .catch((error: unknown) =>
+        console.log(`${name}: put off: ${error instanceof Error ? error.message : error}`),
+      )
+      .finally(() => this.busy.delete(name))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([work, new Promise((done) => (timer = setTimeout(done, mostMs)))])
+    clearTimeout(timer)
   }
 
   private async tidying(): Promise<number | null> {
@@ -40,13 +59,8 @@ export class Chores {
   }
 
   async tick(): Promise<void> {
-    // One that fails keeps none of the others.
-    for (const one of this.parts)
-      await one
-        .tick()
-        .catch((error: unknown) =>
-          console.log(`${one.name}: put off: ${error instanceof Error ? error.message : error}`),
-        )
+    // One that fails, or takes for ever, keeps none of the others.
+    for (const one of this.parts) await this.part(one)
     const at = await this.tidying()
     if (at === null || at > Date.now()) return
     // Said first: one that cannot be done is tried again tomorrow, not every second.
