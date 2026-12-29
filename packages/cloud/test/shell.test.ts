@@ -774,7 +774,7 @@ test("a program in it passes for no agent, asks nothing of the person and ends n
   expect(wrong).toEqual([])
 }, 240_000)
 
-test("a program is found by its terminal's address, not by what it calls itself, and is told of once a second at most", async () => {
+test("a program is found by its terminal's address, not by what it calls itself, and is told of ever more seldom while it changes", async () => {
   const title = (await ann.ask("GET", "/api/fleet")).body.terminals.find(
     (one: any) => one.address === parent,
   ).title as string
