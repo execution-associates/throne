@@ -1,6 +1,6 @@
 // The shell in the person's browser, in a real Chrome over a cloud machine: an agent and its person
 // are at the same terminals, by throne's own tools and its own terminal face.
-import { afterAll, beforeAll, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -578,8 +578,14 @@ const aPage = async (): Promise<string> => {
   const search = `page=a-page-of-its-own-${++pagesMade}&machine=${machine}`
   const socket = socketTo(`/ws/shell?${search}`)
   await new Promise((done) => socket.addEventListener("message", done))
+  others.push(socket)
   return search
 }
+// None of them has a Linux, and throne would ask one for a terminal while the real page is loaded anew.
+const others: WebSocket[] = []
+afterEach(() => {
+  for (const one of others.splice(0)) one.close()
+})
 /** A relay of the person's own, spoken to as their page does; what it said, and when it was closed. */
 const relay = async (of?: string, reads = true) => {
   const socket = socketTo(`/ws/net/?${of ?? (await aPage())}`)
@@ -601,14 +607,12 @@ const relay = async (of?: string, reads = true) => {
   })
   const closes = new Promise<void>((done) => socket.addEventListener("close", () => done()))
   /** It is ended; waited for no longer than that takes. */
-  const over = {
-    then: (done: () => void, fail: (error: Error) => void) =>
-      void Promise.race([
-        closes,
-        Bun.sleep(30_000).then(() => {
-          throw new Error("the relay went on")
-        }),
-      ]).then(done, fail),
+  const ended = () => {
+    const late = Bun.sleep(30_000).then(() => {
+      throw new Error("the relay went on")
+    })
+    late.catch(() => undefined)
+    return Promise.race([closes, late])
   }
   const open = await Promise.race([
     new Promise<boolean>((done) => socket.addEventListener("open", () => done(true))),
@@ -621,7 +625,18 @@ const relay = async (of?: string, reads = true) => {
     await until(async () => there.has(id))
     socket.send(packet(2, id, `GET /big-${bytes} HTTP/1.1\r\nHost: tides\r\n\r\n`))
   }
-  return { socket, closed, there, open, over, got, all, ask }
+  return {
+    socket,
+    closed,
+    there,
+    open,
+    get over() {
+      return ended()
+    },
+    got,
+    all,
+    ask,
+  }
 }
 const [blocked, throttled] = [0x48, 0x49]
 
