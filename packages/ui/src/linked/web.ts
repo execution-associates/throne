@@ -43,6 +43,7 @@ import {
   keepToken,
   machinesOf,
   newOwnKey,
+  type OwnKey,
   place,
   takeTicket,
   tokenOf,
@@ -274,7 +275,7 @@ interface Meeting {
     readonly name: string
     readonly key: Uint8Array<ArrayBuffer>
   }
-  readonly own: CryptoKeyPair
+  readonly own: OwnKey
 }
 let meeting: Meeting | undefined
 

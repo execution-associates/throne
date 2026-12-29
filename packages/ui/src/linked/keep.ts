@@ -2,6 +2,10 @@
 // key for it. The keys are WebCrypto's and not extractable, so no script can read one, this page's
 // own included: it can only be asked to agree on a secret. Whoever copies the browser's files may
 // still get at them, which is why the machine asks for the passkey as well.
+//
+// Safari can use such a key and can't keep it (seen in 27.2: what it stores comes back as nothing), so
+// there it is kept locked in another, which Safari does keep. A script of this page could ask for it
+// back in the clear; the passkey is asked for all the same.
 import { type HeldKey, heldKey } from "@throne/link"
 
 export interface KeptMachine {
@@ -11,8 +15,16 @@ export interface KeptMachine {
   readonly name: string
   /** The machine's public key, pinned when the six words were compared. */
   readonly key: Uint8Array<ArrayBuffer>
-  readonly own: CryptoKeyPair
+  readonly own: OwnKey
 }
+/** A private key locked in one that this browser can keep. */
+interface LockedKey {
+  readonly publicKey: Uint8Array<ArrayBuffer>
+  readonly locked: ArrayBuffer
+  readonly iv: Uint8Array<ArrayBuffer>
+  readonly lock: CryptoKey
+}
+export type OwnKey = CryptoKeyPair | LockedKey
 /** This browser's leave to use the site's relay, for one account. It opens no machine. */
 export interface KeptToken {
   readonly user: string
@@ -57,7 +69,11 @@ export const machinesOf = async (user: string): Promise<ReadonlyArray<KeptMachin
     (one) => one.user === user,
   )
 export const keepMachine = (machine: KeptMachine) =>
-  run<unknown>("machines", "readwrite", (store) => store.put(machine))
+  run<unknown>("machines", "readwrite", (store) => store.put(machine)).catch(() => {
+    throw new Error(
+      "This browser could not keep its key for the machine, so nothing was connected. A private window keeps nothing: try an ordinary one.",
+    )
+  })
 export const dropMachine = (user: string, id: string) =>
   run<unknown>("machines", "readwrite", (store) => store.delete([user, id]))
 export const tokenOf = (user: string) =>
@@ -106,24 +122,69 @@ export const dropTickets = (machine: string) => takeTickets(machine, true)
 export const keepTicket = (machine: string, ticket: string) =>
   run<unknown>("tickets", "readwrite", (store) => store.add({ machine, ticket }))
 
-export const newOwnKey = async (): Promise<CryptoKeyPair> => {
+/** Whether a key comes through what a browser does to store it. */
+const canKeep = (key: CryptoKey) => {
   try {
-    return (await crypto.subtle.generateKey("X25519", false, ["deriveBits"])) as CryptoKeyPair
+    return structuredClone(key) instanceof CryptoKey
   } catch {
-    // No other way is taken: a key that a script can read is not one to open a machine with.
+    return false
+  }
+}
+const pairOf = async (extractable: boolean) => {
+  try {
+    return (await crypto.subtle.generateKey("X25519", extractable, ["deriveBits"])) as CryptoKeyPair
+  } catch {
+    // No other way is taken: a machine is opened with this kind of key alone.
     throw new Error("old-browser")
   }
 }
+export const newOwnKey = async (): Promise<OwnKey> => {
+  const own = await pairOf(false)
+  if (canKeep(own.privateKey)) return own
+  const { publicKey, privateKey } = await pairOf(true)
+  const lock = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    "wrapKey",
+    "unwrapKey",
+  ])
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  return {
+    publicKey: new Uint8Array(await crypto.subtle.exportKey("raw", publicKey)),
+    locked: await crypto.subtle.wrapKey("pkcs8", privateKey, lock, { name: "AES-GCM", iv }),
+    iv,
+    lock,
+  }
+}
+
+const opened = async (own: OwnKey) =>
+  "locked" in own
+    ? {
+        shown: own.publicKey,
+        privateKey: await crypto.subtle.unwrapKey(
+          "pkcs8",
+          own.locked,
+          own.lock,
+          { name: "AES-GCM", iv: own.iv },
+          "X25519",
+          false,
+          ["deriveBits"],
+        ),
+      }
+    : {
+        shown: new Uint8Array(await crypto.subtle.exportKey("raw", own.publicKey)),
+        privateKey: own.privateKey,
+      }
 
 /** A kept key as the handshake uses it. */
-export const usable = async ({ publicKey, privateKey }: CryptoKeyPair): Promise<HeldKey> =>
-  heldKey(new Uint8Array(await crypto.subtle.exportKey("raw", publicKey)), async (remote) => {
+export const usable = async (own: OwnKey): Promise<HeldKey> => {
+  const { shown, privateKey } = await opened(own)
+  return heldKey(shown, async (remote) => {
     const theirs = await crypto.subtle.importKey("raw", remote, "X25519", false, [])
     // Refused by the browser when it comes out as nothing.
     return new Uint8Array(
       await crypto.subtle.deriveBits({ name: "X25519", public: theirs }, privateKey, 256),
     )
   })
+}
 
 /**
  * The name a machine goes by here, or why it is not taken. An id is one key's for good: another

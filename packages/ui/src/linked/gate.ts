@@ -367,7 +367,7 @@ export const choose = (
           ...met.words.map((word) => element("li", { textContent: word })),
         ),
         words(
-          `If they match, only this ${app.name} and that machine can read what passes between them.`,
+          `If they match, only this ${app.name} and that machine can read what passes between them. Stay on this page until it is done: on a phone, going to another app ends it.`,
         ),
         row,
         wait,
