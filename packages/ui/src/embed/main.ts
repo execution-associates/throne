@@ -7,6 +7,7 @@ import { BrowserHost, BrowserRouter } from "effect/ui/html"
 import { Effect, Layer } from "effect"
 import { App } from "../App.ts"
 import { AppRoute } from "../routes.ts"
+import { modalLog } from "../shell/modalLog.ts"
 import { followKeyboard } from "../ui/keyboard.ts"
 import { longPressMenus } from "../ui/longPress.ts"
 import { focusUnderOutsidePress } from "../ui/pressThrough.ts"
@@ -121,6 +122,7 @@ const start = async () => {
   )
   const Main = BrowserHost.mount(App, props, document.getElementById("app")!).pipe(
     Layer.provide(BrowserRouter.layerHash({ routes: AppRoute })),
+    Layer.provide(modalLog()),
   )
   focusUnderOutsidePress()
   followKeyboard()

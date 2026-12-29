@@ -670,6 +670,7 @@ export * from "./mcp.ts"
 export { shareErrors, shareErrorText } from "./share-errors.ts"
 export * from "./plan.ts"
 export * from "./jobui.ts"
+export * from "./modals.ts"
 
 /**
  * The cell size, in pixels, that throne has herdr-core tell a program, whatever

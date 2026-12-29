@@ -25,6 +25,7 @@ const Part = Schema.Literals([
   "remote",
   "admins",
   "process",
+  "logging",
   "access",
   "cloudflare",
   "typing",
@@ -113,6 +114,7 @@ const parts: Readonly<Record<Part, PartOf>> = {
     description:
       "Where this throne listens: set in /etc/throne.env, read when throne starts, never changed here.",
   },
+  logging: { at: { section: "server", row: "logging" }, names: ["THRONE_LOG_LEVEL"] },
   access: {
     at: { section: "server", row: "advanced" },
     names: [
@@ -184,6 +186,8 @@ const summaryOf = (loaded: ServerSettings, part: Part): string => {
       const port = loaded.process.find((one) => one.name === "THRONE_PORT")?.value ?? ""
       return port === "" ? "Read only" : `Port ${port}, read only`
     }
+    case "logging":
+      return value("THRONE_LOG_LEVEL") || "info"
     case "typing":
       return `Answers ${on("THRONE_ASK_PUSH")}, page events ${on("THRONE_PAGE_PUSH")}`
     case "plan":

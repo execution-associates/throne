@@ -162,6 +162,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   row("server", "remote", "Remote access", ["Public host name", "Set up with Cloudflare"]),
   row("server", "admins", "Admins", ["Who reaches everything"]),
   row("server", "process", "This process", ["Port", "Listeners"]),
+  row("server", "logging", "Logging", ["Log level", "Debug"]),
   row("server", "advanced", "Advanced", [
     "Access team",
     "Application audiences",
