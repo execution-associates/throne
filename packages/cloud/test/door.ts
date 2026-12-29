@@ -19,12 +19,18 @@ interface Env {
   readonly DOOR: { fetch(request: Request): Promise<Response> }
 }
 export default {
-  fetch(request: Request, env: Env): Promise<Response> {
-    const whose = request.headers.get("x-test-account")
+  async fetch(request: Request, env: Env): Promise<Response> {
+    // A browser says it by the cookie of its sign-in, as the site's own does.
+    const cookie = /(?:^|; )account=([^;]+)/.exec(request.headers.get("cookie") ?? "")?.[1]
+    if (new URL(request.url).pathname === "/")
+      return new Response("<!doctype html><title>throne</title>", {
+        headers: { "content-type": "text/html" },
+      })
+    const whose = request.headers.get("x-test-account") ?? cookie
     // A webhook's caller, or a page's frame, is nobody the site knows. All else goes as it came, which the door refuses.
     if (!whose) return env.DOOR.fetch(new Request(openUrl(request.url) ?? request.url, request))
     // As its sign-in's cookie says, and a token does not.
-    const person = request.headers.has("x-test-person")
+    const person = request.headers.has("x-test-person") || cookie !== undefined
     return env.DOOR.fetch(new Request(machineUrl(whose, request.url, { person }), request))
   },
 }

@@ -164,8 +164,10 @@ export function cloudFiles(db: Db): CloudFilesPart {
       route("/api/file/raw", ({ request, url }) => serveFileRaw(request, url, call)),
       route("/api/paste-file", ({ request, url }) => {
         // Read whole: what is larger comes in parts.
-        const size = Number(request.headers.get("content-length") ?? Number.NaN)
-        if (!(size <= limits.file / 2)) return tooBig()
+        const size = request.headers.get("content-length")
+        if (size === null)
+          return Response.json({ error: "say how large it is (content-length)" }, { status: 411 })
+        if (Number(size) > limits.file / 2) return tooBig()
         return taken(() => servePasteFile(request, url, { call }))
       }),
       route("/api/paste-file/*", ({ request, url }) =>

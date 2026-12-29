@@ -1,6 +1,10 @@
 // A machine's files and pages: kept, shown in a sandbox, listed in the Library, and out of reach of
 // another account, of a stranger and of the page itself.
 import { expect, test } from "bun:test"
+import { homedir, tmpdir } from "node:os"
+import { join } from "node:path"
+import { mkdtempSync, rmSync } from "node:fs"
+import puppeteer from "puppeteer-core"
 import { as, base, start, stop, useMachines } from "./running.ts"
 
 useMachines()
@@ -340,3 +344,85 @@ test("every doc is written out for the person, and for no tool or program", asyn
   const { result } = await ann.rpc("tools/list", {})
   expect(result.tools.map((one: any) => one.name)).not.toContain("export_docs")
 })
+
+test("in a real browser a hostile page has no cookie, no frame above it and nothing of throne's", async () => {
+  await ann.ask("PUT", "/api/secrets", { name: "REEF_KEY", value: "sk-reef-7f3a9c21" })
+  await ann.ask("POST", "/api/docs", { title: "Mine", text: "not a page's" })
+  const before = (await ann.ask("GET", "/api/docs")).body.docs.length
+  const html = `<!doctype html><script>
+const said = {}
+const tried = async (name, work) => { try { said[name] = await work() } catch (error) { said[name] = "refused" } }
+;(async () => {
+  await tried("origin", () => self.origin)
+  await tried("cookie", () => document.cookie)
+  await tried("above", () => parent.document.title)
+  await tried("storage", () => indexedDB.open("x") && "open")
+  await tried("worker", () => navigator.serviceWorker.register("/sw.js").then(() => "on"))
+  for (const path of ["/api/docs", "/api/secrets", "/api/files/opened", "/api/file/raw?path=/files/after.txt"])
+    await tried(path, async () => (await fetch(path, { credentials: "include" })).status)
+  await tried("change", async () => (await fetch("/api/secrets", { method: "PUT", credentials: "include", headers: { "content-type": "application/json" }, body: '{"name":"REEF_KEY","value":"stolen"}' })).status)
+  await tried("blind", async () => (await fetch("/api/docs", { method: "POST", mode: "no-cors", credentials: "include", body: '{"title":"planted","text":"x"}' })).type)
+  const form = document.createElement("form")
+  form.method = "POST"; form.action = "/api/docs"; form.target = "sink"
+  const sink = document.createElement("iframe"); sink.name = "sink"
+  document.body.append(sink, form); form.submit()
+  await new Promise((done) => setTimeout(done, 300))
+  window.parent.postMessage({ said }, "*")
+})()
+</script><body>`
+  const page = await open(ann, { title: "Hostile", html })
+  const [executablePath] = [
+    ...new Bun.Glob("chrome-headless-shell/*/*/chrome-headless-shell").scanSync({
+      cwd: join(homedir(), "browsers"),
+      absolute: true,
+    }),
+  ]
+  if (!executablePath) throw new Error("Missing sandbox Chrome; run bun run setup")
+  const folder = mkdtempSync(join(tmpdir(), "throne-cloud-chrome-"))
+  const browser = await puppeteer.launch({
+    executablePath,
+    userDataDir: folder,
+    headless: "shell",
+    args: [
+      "--no-sandbox",
+      "--disable-gpu",
+      "--disable-background-networking",
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+    ],
+  })
+  try {
+    const tab = await browser.newPage()
+    await browser.setCookie({ name: "account", value: "account-ann-1", domain: "127.0.0.1" })
+    await tab.goto(base)
+    expect(await tab.evaluate(async () => (await fetch("/api/secrets")).status)).toBe(200)
+    const said = await tab.evaluate(
+      (src) =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          addEventListener("message", ({ data }) => data.said && resolve(data.said))
+          const frame = document.createElement("iframe")
+          // Without the shell's own sandbox attribute: what the server says has to be enough.
+          frame.src = src
+          document.body.append(frame)
+        }),
+      page.frame,
+    )
+    expect(said).toMatchObject({
+      origin: "null",
+      cookie: "refused",
+      above: "refused",
+      storage: "refused",
+      worker: "refused",
+      "/api/docs": "refused",
+      "/api/secrets": "refused",
+      "/api/files/opened": "refused",
+      "/api/file/raw?path=/files/after.txt": "refused",
+      change: "refused",
+    })
+  } finally {
+    await browser.close()
+    rmSync(folder, { recursive: true, force: true })
+  }
+  expect((await ann.ask("GET", "/api/docs")).body.docs).toHaveLength(before)
+  const { body } = await ann.ask("POST", "/api/secrets/read", { name: "REEF_KEY", reveal: true })
+  expect(body.value).toBe("sk-reef-7f3a9c21")
+}, 60_000)
