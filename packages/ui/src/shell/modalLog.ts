@@ -44,8 +44,6 @@ const short = (text: string) => text.slice(0, 200)
 
 const kinds: Readonly<Record<string, string>> = {
   keydown: "key",
-  popstate: "navigation",
-  hashchange: "navigation",
   message: "page message",
 }
 
@@ -53,6 +51,24 @@ const kinds: Readonly<Record<string, string>> = {
 const seen = (input: Held, now: number, named: boolean): ModalInput => {
   const { at, key, ...rest } = input
   return { ...rest, ...(named && key !== undefined ? { key } : {}), ago: Math.max(0, now - at) }
+}
+
+const nameOf = (component: unknown): string =>
+  (component as { readonly definition?: { readonly name?: string } }).definition?.name ?? "?"
+
+/**
+ * The modal by its own key, and the components it is in without theirs: those
+ * may be a folder's path or a name the person gave.
+ */
+const placeOf = (path: string) => {
+  const own = Math.max(0, path.lastIndexOf("/Dialog"))
+  return {
+    modal: short(path.slice(own + 1)),
+    path: path
+      .slice(0, own)
+      .replaceAll(/\[.*?\](?=\/|$)/g, "")
+      .slice(-200),
+  }
 }
 
 /** Reads the runtime's log and says when a modal opens or closes. */
@@ -93,6 +109,8 @@ export const traceModals = (
         const event = /^effect\/ui\/html\/(?:document|window)$/.test(source.name)
           ? String(source.deps?.[0] ?? "")
           : undefined
+        // A route that changed: the link pressed, or Back, is what was done before.
+        if (source.name === "effect/ui/Router") return of("navigation")
         return event === undefined
           ? of(`subscription ${source.name}`)
           : of(event || source.name, event)
@@ -116,8 +134,9 @@ export const traceModals = (
       steps.unshift(fact)
       at = fact.issued
     }
-    const root = steps[0]
-    const before = root === undefined ? lastInput() : root.before
+    // One it has let go of, or too far back: the steps still known are not the beginning.
+    const root = at === undefined ? steps[0] : undefined
+    const before = root === undefined ? (steps[0]?.before ?? lastInput()) : root.before
     const chain = steps.map((one) => short([one.source, ...one.sent].join(" > ")))
     return {
       trigger: short(
@@ -144,8 +163,7 @@ export const traceModals = (
     tell({
       event: next ? "opened" : "closed",
       at: entry.at,
-      modal: short(entry.path.split("/").at(-1) ?? entry.path),
-      path: entry.path.slice(-200),
+      ...placeOf(entry.path),
       ...causeOf(entry),
       ...(was === undefined ? {} : { openFor: entry.at - was.at }),
     })
@@ -157,7 +175,7 @@ export const traceModals = (
       const fact = entry.causedBy === undefined ? factOf(entry) : facts.get(entry.causedBy)
       if (entry._tag === "Update" && fact && fact.sent.length < messagesKept) {
         const tag = (entry.message as { readonly _tag?: unknown } | null)?._tag
-        fact.sent.push(`${entry.path.split("/").at(-1)}.${typeof tag === "string" ? tag : "?"}`)
+        fact.sent.push(`${nameOf(entry.component)}.${typeof tag === "string" ? tag : "?"}`)
       }
       // Those a later entry may name: what began something, and what issued a command.
       if (
@@ -272,32 +290,63 @@ const page = (): ModalReport["page"] => ({
   age: Math.round(performance.now()),
 })
 
+/** What throne has not taken yet, kept over a reload: a deploy restarts throne and reloads its pages. */
+const waitingKey = "throne.modals"
 const waiting: Array<ModalReport> = []
-let sending = false
+const keepWaiting = () => {
+  try {
+    if (waiting.length === 0) sessionStorage.removeItem(waitingKey)
+    else sessionStorage.setItem(waitingKey, JSON.stringify(waiting))
+  } catch {
+    // No storage here: they wait in memory alone.
+  }
+}
+const takeWaiting = () => {
+  try {
+    waiting.push(...(JSON.parse(sessionStorage.getItem(waitingKey) ?? "[]") as Array<ModalReport>))
+  } catch {
+    // None kept.
+  }
+}
 
-/** In order, one at a time; what throne does not answer to is said again. */
+let sending = false
+let retry: ReturnType<typeof setTimeout> | undefined
+let wait = 5000
+
+/** In order, one at a time; what throne does not take is said again, less and less often. */
 const send = async () => {
-  if (sending) return
+  if (sending || retry !== undefined) return
   sending = true
   while (waiting.length > 0) {
     const answer = await request("POST", "/api/debug/modals", waiting[0], true)
-    if (!answer.ok && (answer.status === 0 || answer.status >= 500)) {
-      setTimeout(() => void send(), 5000)
+    // A throne that does not know of these, or refuses this one, will not take it later either.
+    if (!answer.ok && answer.status !== 400 && answer.status !== 404) {
+      retry = setTimeout(() => {
+        retry = undefined
+        void send()
+      }, wait)
+      wait = Math.min(wait * 2, 60_000)
       break
     }
+    wait = 5000
     waiting.shift()
+    keepWaiting()
   }
   sending = false
+}
+
+const tell = (traced: Traced) => {
+  if (waiting.length >= 200) waiting.splice(1, 1)
+  waiting.push({ ...traced, page: page() })
+  keepWaiting()
+  void send()
 }
 
 /** Follows this page's modals; provide it to the App's mount. */
 export const modalLog = (): Layer.Layer<never> => {
   follow()
-  const tell = (traced: Traced) => {
-    if (waiting.length >= 200) waiting.splice(1, 1)
-    waiting.push({ ...traced, page: page() })
-    void send()
-  }
+  takeWaiting()
+  void send()
   // The browser's own dialogs, which are no component: a job's page asks with one.
   for (const name of ["alert", "confirm", "prompt"] as const) {
     const native = window[name].bind(window) as (...args: Array<unknown>) => unknown
@@ -306,8 +355,12 @@ export const modalLog = (): Layer.Layer<never> => {
       const modal = `window.${name}`
       const last = lastInput()
       const before = last && at - last.at < nearMs ? { before: seen(last, at, false) } : {}
-      tell({ event: "opened", at, modal, path: modal, trigger: "script", chain: [], ...before })
-      return native(...args)
+      const said = { modal, path: modal, chain: [] }
+      tell({ ...said, event: "opened", at, trigger: "unknown", ...before })
+      const answer = native(...args)
+      const now = Date.now()
+      tell({ ...said, event: "closed", at: now, trigger: "answered", openFor: now - at })
+      return answer
     }
     Object.assign(window, { [name]: told })
   }

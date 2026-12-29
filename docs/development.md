@@ -2255,7 +2255,7 @@ line names the modal, what began it, and then the whole report as JSON. The
 beginning is read from the UI runtime's own message log, which says of every
 change what fact it follows from, back through the commands in between: a key or a
 click, a subscription (`subscription fleet` is the server's live stream), a mount,
-the page's load. One it cannot follow is `unknown`, with the last thing done on the
+the page's load, a `navigation`. One it cannot follow is `unknown`, with the last thing done on the
 page as `before`. It also says which browser and window it was, whether that was
 visible and focused, and whether a script made the press (`trusted: false`), as
 when Claude drives the page. A control is named by its tags and hook classes, a key

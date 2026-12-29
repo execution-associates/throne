@@ -19,21 +19,44 @@ const traced = (...entries: ReadonlyArray<Record<string, unknown>>) => {
     (one) => told.push(one),
   )
   for (const entry of entries)
-    log.record({ at: 100, session: "s", path: "App", ...entry } as unknown as MessageLog.Entry)
+    log.record({ at: 100, session: "s", path: "/App", ...entry } as unknown as MessageLog.Entry)
   return told
 }
-const dialog = { component: Dialog, instance: 7, path: "App/Creator/Dialog:new" }
-const update = { _tag: "Update", component: {}, instance: 1, commands: [] }
+const dialog = {
+  component: Dialog,
+  instance: 7,
+  path: "/App/Picker[base:/home/me/repo]/Dialog[new]",
+}
+const update = {
+  _tag: "Update",
+  component: { definition: { name: "App" } },
+  instance: 1,
+  commands: [],
+}
 const opened = { ...dialog, _tag: "Mounted", props: { open: true }, commands: [] }
 
 describe("traceModals", () => {
   it("says unknown, never nothing, when no cause was seen, and keeps the last key to itself", () => {
     const [one] = traced({ ...opened, seq: 5 })
     expect(one).toMatchObject({ event: "opened", trigger: "unknown", chain: [] })
+    expect(one).toMatchObject({ modal: "Dialog[new]", path: "/App/Picker" })
     expect(one?.before).toMatchObject({ type: "keydown", ago: 10 })
     expect(one?.before).not.toHaveProperty("key")
     // The same for a cause this has let go of.
     expect(traced({ ...opened, seq: 5, causedBy: 1 })[0]?.trigger).toBe("unknown")
+  })
+
+  it("does not take a step on the way for the beginning", () => {
+    const [one] = traced(
+      {
+        ...update,
+        seq: 2,
+        source: { _tag: "Command", name: "Load", issued: { seq: 1, index: 0 } },
+        message: { _tag: "Loaded" },
+      },
+      { ...opened, seq: 3, causedBy: 2 },
+    )
+    expect(one).toMatchObject({ trigger: "unknown", chain: ["command Load > App.Loaded"] })
   })
 
   it("goes back from a command's answer to the key that asked", () => {
