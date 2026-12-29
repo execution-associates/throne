@@ -9,6 +9,7 @@ import { type Device, type Identity, IdentityFile, isSame, keysOf } from "./iden
 import { policyLines } from "./policy.ts"
 import { RelayLink } from "./relay.ts"
 import { admit, pair } from "./pairing.ts"
+import { thisProcess, type Writer } from "./running.ts"
 import { type ManagedDeps, ManagedSession, type SessionView, type Trust } from "./session.ts"
 import { Tickets } from "./tickets.ts"
 
@@ -36,6 +37,8 @@ export interface LinkStatus {
   readonly since: number
   readonly sessions: ReadonlyArray<SessionView>
 }
+/** The status file: the status as it was, and who said so. An older throne wrote no `server`. */
+export type LinkStatusFile = LinkStatus & { readonly server?: Writer }
 
 export class ManagedLink {
   private readonly file: IdentityFile
@@ -55,6 +58,7 @@ export class ManagedLink {
   private inviting = false
   private telling: ReturnType<typeof setTimeout> | undefined
   private askedGone = 0
+  private readonly writer = thisProcess()
 
   constructor(
     private readonly dir: string,
@@ -306,7 +310,8 @@ export class ManagedLink {
         try {
           mkdirSync(this.dir, { recursive: true, mode: 0o700 })
           const file = join(this.dir, "status.json")
-          writeFileSync(`${file}.new`, JSON.stringify(this.status()), { mode: 0o600 })
+          const said: LinkStatusFile = { ...this.status(), server: this.writer }
+          writeFileSync(`${file}.new`, JSON.stringify(said), { mode: 0o600 })
           renameSync(`${file}.new`, file)
         } catch {}
       },

@@ -19,6 +19,8 @@ export interface System {
   readonly browser: Browser
   readonly page: Page
   restart(mode?: "crash"): Promise<void>
+  /** SIGKILL, with nothing started again: `restart` does that. */
+  kill(): Promise<void>
   api<T>(path: string, body?: unknown, method?: string): Promise<T>
   tool<T>(name: string, args: Record<string, unknown>, headers?: Record<string, string>): Promise<T>
   until: typeof until
@@ -346,6 +348,11 @@ const live = (motion: boolean) =>
         await page.goto(`${base}/now`, { waitUntil: "domcontentloaded" })
         await page.waitForSelector("#app button")
       })
+      async function kill() {
+        processHandle?.kill("SIGKILL")
+        await processHandle?.exited
+        processHandle = undefined
+      }
       return App.of({
         home,
         env,
@@ -356,13 +363,10 @@ const live = (motion: boolean) =>
         page,
         until,
         async restart(mode) {
-          if (mode === "crash" && processHandle) {
-            processHandle.kill("SIGKILL")
-            await processHandle.exited
-            processHandle = undefined
-          } else await stop()
+          await (mode === "crash" ? kill() : stop())
           await start()
         },
+        kill,
         async tool<T>(
           name: string,
           args: Record<string, unknown>,

@@ -360,7 +360,7 @@ export default Script.make("ebb", { run: () => Effect.succeed(null) })`,
     // The network goes, and comes back: the same app, a new session, the same shell.
     relay.cut()
     await app.closed
-    const again = await s.until(
+    let again = await s.until(
       () => TestApp.open(relay.site, pinned).catch(() => undefined),
       "the link to come back",
     )
@@ -376,6 +376,22 @@ export default Script.make("ebb", { run: () => Effect.succeed(null) })`,
       return /laptop.*open now/.test(listing)
     }, "the app listed as open")
     const id = /^(d_\S+) {2}laptop/m.exec(listing)![1]!
+
+    // A killed server leaves what it last said behind, which is no longer so.
+    await s.kill()
+    const dead = (await throne(s, ["throne", "devices"])).out
+    assert.match(dead, /: not running$/m)
+    assert.match(dead, /laptop/)
+    assert.doesNotMatch(dead, /open now|connected/)
+    await s.restart()
+    await s.until(
+      async () => /: connected$/m.test((await throne(s, ["throne", "devices"])).out),
+      "the started server to be listed as connected",
+    )
+    again = await s.until(
+      () => TestApp.open(relay.site, pinned).catch(() => undefined),
+      "the app back after the restart",
+    )
     const fleetStream = again.open("/api/fleet")
     await s.until(async () => fleetStream.heard().includes(shellAt), "a stream that is open")
     // The agent is at work for some seconds, and a request waits for it to stop.

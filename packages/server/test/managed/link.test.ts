@@ -1,7 +1,7 @@
 // The link against a relay that is somebody else's: what the owner of the site, its database
 // and its pages can do to a machine, which is to be nothing. The journey (packages/server/e2e)
 // has the whole of throne behind it.
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, spyOn, test } from "bun:test"
 import {
   existsSync,
   mkdtempSync,
@@ -28,7 +28,9 @@ import {
   sessionPrologue,
   toJson,
 } from "@throne/link"
+import { runLinkCli } from "../../src/managed/cli.ts"
 import { IdentityFile, keysOf, newIdentity, siteOf } from "../../src/managed/identity.ts"
+import { thisProcess } from "../../src/managed/running.ts"
 import { pairWith, type PinnedMachine, TestApp } from "./app.ts"
 import { markFor, ownId } from "../../src/managed/mark.ts"
 import { clean, cleanups, machineAt, relayFor, until } from "./machine.ts"
@@ -670,4 +672,37 @@ test("a site knows a machine that left it and joined anew by its mark, and learn
   // an image's placeholder is shared by every machine made from it
   expect(ownId("0123456789abcdef0123456789abcdef\n")).toBe("0123456789abcdef0123456789abcdef")
   for (const none of ["uninitialized\n", "", "0".repeat(32)]) expect(ownId(none)).toBeUndefined()
+})
+
+test("throne devices takes no dead server's word, nor that of a process given its pid since", async () => {
+  const machine = machineAt(relayFor())
+  await machine.joined()
+  machine.link.stop()
+  const file = join(machine.dir, "status.json")
+  const listed = async () => {
+    const said: string[] = []
+    const write = spyOn(process.stdout, "write").mockImplementation((text) => {
+      said.push(String(text))
+      return true
+    })
+    try {
+      await runLinkCli(["devices"], machine.dir)
+    } finally {
+      write.mockRestore()
+    }
+    return said.join("")
+  }
+  const device = machine.file.read()!.devices[0]!.id
+  const status = { connected: true, since: 0, sessions: [{ device }] }
+  const say = (server?: object) => writeFileSync(file, JSON.stringify({ ...status, server }))
+
+  say(thisProcess())
+  expect(await listed()).toMatch(/: connected\n[\s\S]*open now/)
+  say({ ...thisProcess()!, started: "before this one" })
+  expect(await listed()).toMatch(/: not running\n/)
+  expect(await listed()).not.toContain("open now")
+  // As the version before wrote it.
+  say()
+  expect(await listed()).toMatch(/: unknown, .*restart throne\n/)
+  expect(await listed()).not.toContain("open now")
 })
