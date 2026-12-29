@@ -7,7 +7,7 @@
 import { DurableObject } from "cloudflare:workers"
 import { createHash, hkdfSync } from "node:crypto"
 import { Ledger } from "./agents/ledger.ts"
-import type { Asked, ModelEnv, Tokens } from "./agents/model.ts"
+import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
 import { joinFleet, tellFleet } from "./agents/pages.ts"
 import { runtime } from "./settings.ts"
 import program from "./throne.txt"
@@ -58,11 +58,9 @@ export class Guard extends DurableObject<Env> {
   }
 
   // What the machine's agents ask through their host (agents/host.ts).
-  mayAsk(asked: Asked): Promise<string | null> {
-    return this.ledger.may(asked)
-  }
-  spent(id: string, tokens: Tokens, cut: boolean): Promise<void> {
-    return this.ledger.spent(id, tokens, cut)
+  ask(call: ModelCall): Promise<Response> {
+    const net = this.ctx.exports.Net({}) as { fetch(request: Request): Promise<Response> }
+    return askModel(this.env, this.ctx.id.toString(), this.ledger, net, call)
   }
   left(id?: string): Promise<void> {
     return this.ledger.left(id)

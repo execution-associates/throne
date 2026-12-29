@@ -445,7 +445,8 @@ export class Agents {
   }
 
   private news = Date.now()
-  private watched = false
+  /** Whether any page is open: not known as the machine wakes, so it tells once and hears. */
+  private watched = true
   private telling: ReturnType<typeof setTimeout> | undefined
   /** The fleet as the page's stream has it. Whoever asks is a page that opened, and hears what follows. */
   fleet(): string {

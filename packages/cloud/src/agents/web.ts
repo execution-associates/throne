@@ -76,10 +76,7 @@ async function wordsOf(got: Response): Promise<string> {
     size += text.length
   }
   const read = new HTMLRewriter()
-    .on("title", {
-      text: (one) => void add(one.text),
-      element: (one) => one.onEndTag(() => add("\n\n")),
-    })
+    .on("title", { element: (one) => one.onEndTag(() => add("\n\n")) })
     .on("script,style,noscript,svg,template,iframe", {
       element(one) {
         hidden++
@@ -103,7 +100,8 @@ async function wordsOf(got: Response): Promise<string> {
         if (/^https?:/.test(href)) one.onEndTag(() => add(` (${href}) `))
       },
     })
-    .on("body", { text: (one) => add(one.text) })
+    // Every word: many a page has no body tag.
+    .onDocument({ text: (one) => add(one.text) })
     .transform(got)
   await read.arrayBuffer()
   return plain(parts.join(""))

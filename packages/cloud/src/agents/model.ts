@@ -1,5 +1,6 @@
-// The one way to a model. It runs in the guard's Worker, not in the machine: the provider's key stays
-// out of an account's isolate, and what a call used is counted where no account's code can change it.
+// The one way to a model. It runs in the machine's guard, not in the machine: the provider's key stays
+// out of an account's isolate, and what a call used is counted beside the books it is kept in
+// (ledger.ts), also when whoever asked stops listening. Nothing else would outlive that.
 // Which models there are, where they are and what they cost is the deployment's to say (`ModelEnv`).
 //
 // The wire is Anthropic's Messages API, streamed: what a transcript keeps and the page's live stream

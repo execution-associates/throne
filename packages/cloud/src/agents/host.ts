@@ -5,7 +5,7 @@ import { WorkerEntrypoint } from "cloudflare:workers"
 import type { Env } from "../guard.ts"
 import { isPublic } from "../jobs/host.ts"
 import { runtime } from "../settings.ts"
-import { askModel, type ModelCall, modelsOf } from "./model.ts"
+import { type ModelCall, modelsOf } from "./model.ts"
 import { readPage, type Page } from "./web.ts"
 
 const runner = `import { WorkerEntrypoint } from "cloudflare:workers"
@@ -44,7 +44,7 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
     return GUARDS.get(GUARDS.idFromString(this.ctx.props.machine))
   }
 
-  /** The public internet alone (jobs/host.ts), for a page and for a model alike. */
+  /** The public internet alone (jobs/host.ts). */
   private get net() {
     return this.ctx.exports.Net({}) as { fetch(request: Request): Promise<Response> }
   }
@@ -53,22 +53,9 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
     return modelsOf(this.env)
   }
 
+  /** A model's answer, by the guard, which holds the books (model.ts). */
   ask(call: ModelCall): Promise<Response> {
-    return askModel(
-      this.env,
-      this.ctx.props.machine,
-      {
-        may: (asked) => this.guard.mayAsk(asked),
-        spent: (id, tokens, cut) => {
-          // It is told to the end, though whoever asked has gone.
-          const told = this.guard.spent(id, tokens, cut)
-          this.ctx.waitUntil(told)
-          return told
-        },
-      },
-      this.net,
-      call,
-    )
+    return this.guard.ask(call)
   }
 
   /** The machine waits for this call no more, or for any that it made before. */
