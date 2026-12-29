@@ -176,7 +176,7 @@ document.querySelector("button").onclick = () => throne.emit("sail", { ship: "Ve
         await ada.tool("open_page", {
           title: "Harbour",
           html,
-          events: { forward: ["sail"] },
+          events: { deliver: { sail: "idle" } },
         })
       ).text,
     ) as { page: string; tab: string }

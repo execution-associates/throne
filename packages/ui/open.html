@@ -4,10 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark light" />
-    <!-- Throne in an ordinary browser, at the site: its own script alone, and only the site's relay to talk to. -->
+    <!-- Throne in an ordinary browser, at the site: its own script alone, and only the site's relay to talk to.
+         Which one other origin may be framed, a cloud machine's pages', only the site can say, in the policy it sends. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src 'self' blob:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src blob:; font-src 'self' data:; connect-src 'self' blob:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-src https: http://localhost:*"
     />
     <meta name="referrer" content="no-referrer" />
     <title>throne</title>
