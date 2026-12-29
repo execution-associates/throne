@@ -377,6 +377,8 @@ test("a bot is made from the page, is talked to there, asks there, and has its s
 
   await page.goto(`${at}/bot/harbor/setup`)
   await shows(page, "Keep running")
+  // What a bot is here comes with the fleet, a moment after the page.
+  await shows(page, "Channels")
   const tabs = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>('.bot-settings [role="tab"]')].map(
       (one) => one.innerText,

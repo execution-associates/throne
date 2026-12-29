@@ -146,7 +146,7 @@ test("what cannot be in the cloud is refused in plain words, as it is saved or a
   for (const [which, why] of [
     ["shell", "a job in the cloud starts no programs"],
     ["file", "a job in the cloud has no disk"],
-    ["bot", "bots are not in the cloud yet"],
+    ["bot", "there is no bot named jess"],
     ["secret", "the secret NOPE is not among this job's settings"],
   ])
     expect((await ended(ann, await run(ann, "uses", { which }))).run.error).toContain(why)

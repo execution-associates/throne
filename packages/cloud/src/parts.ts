@@ -184,7 +184,8 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     wake: bots.wake,
     pages: pages.events,
     pushes: pushes.delivery,
-    hold: (work) => hold(jobs().changing(() => work)),
+    // It looks for what there is to say. An agent that is told something says so itself.
+    hold: (work) => hold(jobs().during(() => work)),
   })
   /** One that changes when there is next something to do. */
   const timed = (all: ReadonlyArray<ThroneAction>): ReadonlyArray<ThroneAction> =>

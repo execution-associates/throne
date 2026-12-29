@@ -390,7 +390,8 @@ export class Jobs {
   async changing<A>(work: () => Promise<A>): Promise<A> {
     return this.during(work).finally(() => this.deps.changed())
   }
-  private async during<A>(work: () => Promise<A>): Promise<A> {
+  /** The same for work that shows on a page only by what it leads to, which says so itself. */
+  async during<A>(work: () => Promise<A>): Promise<A> {
     this.changes++
     try {
       await this.look()
@@ -496,7 +497,8 @@ export class Jobs {
     await this.look()
     // Not waited for: what a connected server or a webhook has due may take its time, and there is one
     // alarm, which the person's own jobs are not to wait behind.
-    this.deps.hold(this.changing(() => this.deps.chores.tick()))
+    // Each says itself what it changed.
+    this.deps.hold(this.during(() => this.deps.chores.tick()))
   }
 
   /** As the machine starts: goes on with what it was cut off from. */
