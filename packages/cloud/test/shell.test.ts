@@ -462,11 +462,20 @@ test("the person opens one of their own, and closes it", async () => {
   await desk.goto(`http://127.0.0.1:${site.port}/agents`)
   await desk.waitForSelector('button[aria-label="New terminal"]')
   await desk.click('button[aria-label="New terminal"]')
-  await until(() => desk.evaluate(() => document.body.innerText.includes("New terminal")))
-  if (process.env.SHOTS) await desk.screenshot({ path: `${process.env.SHOTS}/new.png` })
-  await desk.keyboard.down("Control")
-  await desk.keyboard.press("Enter")
-  await desk.keyboard.up("Control")
+  /** The form's own button, once it is there and can be pressed. */
+  const press = () =>
+    desk.evaluate(() => {
+      const button = [...document.querySelectorAll("button")].find(
+        (one) => one.innerText.trim() === "Open terminal" && !one.disabled,
+      )
+      button?.click()
+      return button !== undefined
+    })
+  if (process.env.SHOTS) {
+    await Bun.sleep(500)
+    await desk.screenshot({ path: `${process.env.SHOTS}/new.png` })
+  }
+  await until(press)
   const made = await until(async () =>
     (await terminals()).find((one: any) => !had.includes(one.address)),
   )
