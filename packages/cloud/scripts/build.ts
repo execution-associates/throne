@@ -9,6 +9,9 @@ const server = join(cloud, "../server/src")
 /** Throne's modules that hold a disk, a process or Postgres, and the cloud's own of each. */
 const instead: Readonly<Record<string, string>> = {
   [join(server, "gateway/events/schema-isolate.ts")]: join(cloud, "src/schema-isolate.ts"),
+  [join(server, "jobs/build.ts")]: join(cloud, "src/jobs/build.ts"),
+  [join(server, "jobs/process.ts")]: join(cloud, "src/jobs/process.ts"),
+  [join(server, "jobs/scan.ts")]: join(cloud, "src/jobs/read.ts"),
 }
 /** Packages: loaded and never used (nothing.ts), or another way of doing the same. */
 const packages: ReadonlyArray<readonly [RegExp, string]> = [
@@ -36,8 +39,8 @@ export async function build(options: {
     entrypoints: [options.entry],
     target: "node",
     format: "esm",
-    // Throne's program goes to the guard as text, built apart.
-    external: ["cloudflare:*", "node:*", "*/throne.txt"],
+    // Throne's program and what its jobs' scripts load go to the guard as text, built apart.
+    external: ["cloudflare:*", "node:*", "*/throne.txt", "*/job-kit.txt"],
     define: { "process.env.NODE_ENV": JSON.stringify(options.mode) },
     plugins: [
       ...(options.plugins ?? []),
@@ -63,5 +66,6 @@ export async function build(options: {
 
 export const settings = {
   compatibility_date: "2026-12-17",
-  compatibility_flags: ["nodejs_compat", "fetch_redirect_error"],
+  // The last: what a job's script fetches goes by the public way, also to the site's own addresses.
+  compatibility_flags: ["nodejs_compat", "fetch_redirect_error", "global_fetch_strictly_public"],
 }

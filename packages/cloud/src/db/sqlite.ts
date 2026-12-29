@@ -33,6 +33,10 @@ const rules: ReadonlyArray<readonly [RegExp, string]> = [
   ],
   [/\bdata-'(\w+)'-'(\w+)'/g, "json_remove(data,'$.$1','$.$2')"],
   [/jsonb_set\((\w+),\s*'\{(\w+)\}',\s*'(\w+)'::jsonb\)/g, "json_set($1,'$.$2',json('$3'))"],
+  [
+    /SELECT to_regclass\('(\w+)'\)::text AS (\w+)/g,
+    "SELECT max(name) AS $2 FROM sqlite_master WHERE name='$1'",
+  ],
   // Nothing else is at work in this object while a transaction is: no row needs a lock.
   [/SELECT pg_advisory_xact_lock\(hashtextextended\(\?,0\)\)/g, "SELECT ?"],
   [/SELECT pg_advisory_xact_lock\(\d+\)/g, "SELECT 1"],
@@ -527,6 +531,18 @@ const sources = [
 /** What is said for the length of one transaction. */
 const said = ["CREATE TABLE said (name TEXT PRIMARY KEY, value TEXT NOT NULL)"]
 
+/** Where each run of a job is, and when it goes on (jobs/flows.ts): what DBOS keeps on a machine. */
+const flows = [
+  `CREATE TABLE job_flows (
+  "run" TEXT PRIMARY KEY,
+  "input" TEXT NOT NULL,
+  "stage" TEXT NOT NULL,
+  "wake_at" INTEGER,
+  "woken" INTEGER NOT NULL DEFAULT 0,
+  "tries" INTEGER NOT NULL DEFAULT 0
+)`,
+]
+
 /** The log's words, kept beside it: what Postgres does with a column of its own. */
 const words = [
   `CREATE VIRTUAL TABLE log_words USING fts5(title,from_who,to_who,body,content='log_entries',content_rowid='id',tokenize='porter unicode61')`,
@@ -551,6 +567,7 @@ const words = [
 const everything = [
   ...schema.statements,
   ...said,
+  ...flows,
   ...triggers,
   ...native,
   ...askEvents,

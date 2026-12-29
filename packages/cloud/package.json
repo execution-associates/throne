@@ -6,10 +6,13 @@
     "check": "tsc -p ."
   },
   "dependencies": {
+    "@babel/parser": "8.1.9",
     "@cfworker/json-schema": "4.1.1",
     "@throne/chat-server": "workspace:*",
     "@throne/docs": "workspace:*",
     "@throne/protocol": "workspace:*",
+    "ipaddr.js": "2.2.0",
+    "sucrase": "3.35.1",
     "yjs": "13.6.33"
   },
   "devDependencies": {

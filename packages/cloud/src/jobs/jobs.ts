@@ -1,0 +1,251 @@
+// Jobs on a cloud machine: throne's own store, runner, clock, webhooks and actions
+// (server/src/jobs/), with an isolate where a machine has a process (host.ts) and a row and an alarm
+// where it has DBOS (flows.ts). Nothing here looks at the time by itself: between two alarms the
+// machine may be gone.
+import type { Db } from "@throne/chat-server/pg"
+import type { ThroneAction } from "../../../server/src/actions.ts"
+import type { AgentSecrets, Seal } from "../../../server/src/agent-secrets.ts"
+import { AskEventLog } from "../../../server/src/ask-event-log.ts"
+import { jobActions } from "../../../server/src/jobs/api.ts"
+import { JobClock } from "../../../server/src/jobs/clock.ts"
+import { type HookDeps, HookLimiter, serveJobHook } from "../../../server/src/jobs/hook.ts"
+import type { RunInput } from "../../../server/src/jobs/next.ts"
+import { JobRunner } from "../../../server/src/jobs/runner.ts"
+import { JobStore } from "../../../server/src/jobs/store.ts"
+import type { EventLog } from "../../../server/src/log/log.ts"
+import { readable } from "../../../server/src/push/match.ts"
+import { hookPath } from "../address.ts"
+import { refused, runOn } from "./build.ts"
+import { Flows } from "./flows.ts"
+import type { Host } from "./host.ts"
+import { answerWith } from "./process.ts"
+
+const note =
+  "This throne is in the cloud, so of what is said below of a machine this is otherwise: a job is a script (no service, no pipeline). It runs in an isolate of its own, with no disk, no programs (Command) and nothing of Bun's; it has effect, throne, its own files and Node's modules that need none of those (crypto, path, buffer, url, zlib). fetch reaches public addresses only. A save checks its syntax, its imports and its contract, not its types: check those before. What stays in memory may be there or not in a later run, so keep nothing there. tellBot, agent, ask and push have nobody to reach here yet, and fail."
+
+const nobody = (what: string) => async () => {
+  throw new Error(`${what} are not in the cloud yet`)
+}
+
+export interface JobsDeps {
+  readonly db: Db
+  readonly sealer: Seal
+  readonly secrets: Pick<AgentSecrets, "values">
+  readonly log: EventLog
+  readonly host: Pick<Host, "lookAt" | "read" | "part">
+  /** This machine's name in a webhook's address (address.ts). */
+  readonly machine: string
+  readonly hold: (work: Promise<unknown>) => void
+}
+
+/** While something is under way the machine is looked at this often, should it be cut off. */
+const underWayMs = 20_000
+
+export class Jobs {
+  readonly store: JobStore
+  readonly actions: ReadonlyArray<ThroneAction>
+  private readonly runner: JobRunner
+  private readonly flows: Flows
+  private readonly clock: JobClock
+  private readonly asks: AskEventLog
+  private readonly hooks: HookDeps
+
+  constructor(private readonly deps: JobsDeps) {
+    const { db, log } = deps
+    const say = (line: string) => console.log(line)
+    runOn(deps.host)
+    const store = (this.store = new JobStore(db, Date.now, deps.sealer))
+    const runner = (this.runner = new JobRunner({
+      store,
+      secrets: deps.secrets,
+      root: "/jobs",
+      localUrl: async () => "",
+      sendToBot: nobody("bots"),
+      createAgent: nobody("agents"),
+      agentIdle: () => true,
+      decide: nobody("decision models"),
+      push: nobody("webhooks to push to"),
+      ended: (run) =>
+        this.happened("run_ended", {
+          job: run.job,
+          job_id: run.job_id,
+          status: run.status,
+          run: run.id,
+        }),
+      log: say,
+    }))
+    answerWith((request, op) => runner.serveSdk(request, op))
+    this.flows = new Flows({
+      db,
+      work: runner,
+      hold: deps.hold,
+      changed: () => this.look(),
+      log: say,
+    })
+    runner.control = this.flows
+    this.clock = new JobClock(store, runner, say)
+    // No file is written: an ask's change is only what a job may start on.
+    this.asks = new AskEventLog(db, {
+      dir: "/tmp/ask-events",
+      enabled: () => false,
+      onChange: (line) =>
+        this.happened("ask_changed", {
+          event_id: line.event_id,
+          ask_id: line.ask_id,
+          kind: line.kind,
+          source: line.source,
+          state: line.state,
+          asker: "agent" in line.asker ? line.asker.agent : line.asker.bot,
+          ask: line,
+        }),
+    })
+    this.hooks = {
+      store,
+      runner: {
+        ready: (ms) => runner.ready(ms),
+        // Only a caller who proved itself comes this far, and only then is there an alarm to set.
+        startRun: (job, how) => this.changing(() => runner.startRun(job, how)),
+      },
+      limiter: new HookLimiter(),
+      started: async ({ trigger, run_id, input, delivery }) =>
+        log.later({
+          kind: "push",
+          source: `webhook:${trigger.id}`,
+          externalId: delivery ?? run_id,
+          from: "webhook",
+          to: `job:${(await store.get(trigger.job_id))?.name ?? trigger.job_id}`,
+          thread: run_id,
+          text: typeof input === "string" ? input : readable(input),
+        }),
+    }
+    this.actions = jobActions({
+      store,
+      runner,
+      hooks: this.hooks,
+      hookPath: (trigger) => hookPath(trigger, deps.machine),
+      here: { note, refuses: refused },
+    }).map((one) =>
+      one.method === "GET"
+        ? one
+        : { ...one, run: (args: never) => this.changing(async () => one.run(args)) },
+    )
+  }
+
+  /** An event that jobs may start on; one that none waits for is not kept, or it would be an alarm for nothing. */
+  private async happened(...[event, fields]: Parameters<JobStore["emit"]>): Promise<void> {
+    if ((await this.store.eventTriggers(event)).length > 0) await this.store.emit(event, fields)
+  }
+
+  // ---- when to look -------------------------------------------------------------------------
+
+  /** Changes under way: the machine may be cut off in the middle of one. */
+  private changes = 0
+  private told: number | null | undefined
+  private looking: Promise<void> = Promise.resolve()
+
+  /** Does `work`, an alarm set before it begins, so that nothing it starts is ever left lying. */
+  async changing<A>(work: () => Promise<A>): Promise<A> {
+    this.changes++
+    try {
+      await this.look()
+      return await work()
+    } finally {
+      this.changes--
+      await this.look()
+    }
+  }
+  /** Does what may make, change or answer an ask, which a job may start on. */
+  async asking<A>(work: () => Promise<A>): Promise<A> {
+    const does = async () => {
+      const answer = await work()
+      await this.asks.drain()
+      return answer
+    }
+    const waited = (await this.store.eventTriggers("ask_changed")).length > 0
+    return waited ? this.changing(does) : does()
+  }
+
+  /** Has the machine woken when there is next something to do. */
+  private look(): Promise<void> {
+    this.looking = this.looking.then(async () => {
+      try {
+        const at = await this.next()
+        if (at === this.told) return
+        await this.deps.host.lookAt(at)
+        this.told = at
+      } catch (error) {
+        this.told = undefined
+        console.log(`jobs: the next look was not set: ${error}`)
+      }
+    })
+    return this.looking
+  }
+
+  private async next(): Promise<number | null> {
+    const { db } = this.deps
+    const now = Date.now()
+    const { at, busy } = await this.flows.times()
+    const fires = await db.get<{ at: number | null }>(
+      "SELECT min(t.next_fire) AS at FROM job_triggers t JOIN jobs j ON j.id = t.job_id WHERE t.enabled AND j.enabled AND t.kind = 'schedule'",
+    )
+    const times = [at, fires?.at, ...(await this.limits())]
+    if ((await this.store.pendingEvents()).length > 0) times.push(now)
+    if (busy || this.changes > 0) {
+      // The one that is set will do, or each look would write another.
+      const set = this.told
+      times.push(set && set > now && set <= now + underWayMs ? set : now + underWayMs)
+    }
+    const soonest = Math.min(...times.filter((one): one is number => typeof one === "number"))
+    // Never twice in one second, whatever is wrong.
+    return Number.isFinite(soonest) ? Math.max(soonest, this.ticked + 1000) : null
+  }
+  /** When each run that is going has had its time (settings.timeout_seconds). */
+  private async limits(): Promise<number[]> {
+    const out: number[] = []
+    for (const run of await this.store.live()) {
+      const { settings } = await this.store.specAt(run.job_id, run.revision)
+      // Past it, as the runner counts it.
+      if (settings?.timeout_seconds !== undefined)
+        out.push(run.started_at + settings.timeout_seconds * 1000 + 1)
+    }
+    return out
+  }
+
+  private ticked = 0
+  /** The alarm: whatever is due. Never rejects. */
+  async tick(): Promise<void> {
+    this.ticked = Date.now()
+    this.told = undefined
+    await this.asks.drain().catch((error: unknown) => console.log(`jobs: asks: ${error}`))
+    // The clock looks at time limits now and then; an alarm set for one is that moment.
+    await this.runner.expire()
+    await this.clock.tick()
+    await this.flows.due()
+    await this.look()
+  }
+
+  /** As the machine starts: goes on with what it was cut off from. */
+  async begin(): Promise<void> {
+    // A run whose row was made, and then nothing.
+    const { db } = this.deps
+    const left = await db.all<Record<string, unknown>>(
+      "SELECT id,job_id,revision,trigger_kind,trigger_id,input FROM job_runs WHERE status='queued' AND ended_at IS NULL AND id NOT IN (SELECT run FROM job_flows)",
+    )
+    for (const one of left)
+      await this.flows.start(String(one.id), {
+        job: String(one.job_id),
+        revision: Number(one.revision),
+        trigger_kind: String(one.trigger_kind),
+        ...(one.trigger_id === null ? {} : { trigger_id: String(one.trigger_id) }),
+        input: one.input ?? null,
+      } satisfies RunInput)
+    await this.asks.drain()
+    await this.flows.due()
+    await this.look()
+  }
+
+  /** A webhook's caller, who proves itself with the webhook's own key or signature. */
+  hook(request: Request, trigger: string): Promise<Response> {
+    return serveJobHook(request, trigger, this.hooks)
+  }
+}

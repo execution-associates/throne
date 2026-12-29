@@ -7,8 +7,13 @@ declare module "cloudflare:workers" {
     fetch?(request: Request): Response | Promise<Response>
     alarm?(): void | Promise<void>
   }
-  export abstract class WorkerEntrypoint<Env> {
-    protected readonly ctx: { waitUntil(work: Promise<unknown>): void }
+  export abstract class RpcTarget {}
+  export abstract class WorkerEntrypoint<Env = unknown, Props = unknown> {
+    protected readonly ctx: {
+      waitUntil(work: Promise<unknown>): void
+      readonly props: Props
+      readonly exports: OwnExports
+    }
     protected readonly env: Env
     fetch?(request: Request): Response | Promise<Response>
   }

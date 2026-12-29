@@ -1,0 +1,86 @@
+// In the place of the server's jobs/build.ts, whose folders, `bun install` and processes are not
+// here: a revision is its files as JavaScript, kept in memory while it is used and made again from
+// the database after. Its types are not checked, for which a machine has tsc.
+import { basename, dirname } from "node:path"
+import { createHash } from "node:crypto"
+import type { Build } from "../../../server/src/jobs/build.ts"
+import { formerlyWritten } from "../../../server/src/jobs/former-name.ts"
+import { filesOf, type JobSpec } from "../../../server/src/jobs/spec.ts"
+import type { Host } from "./host.ts"
+import { type Modules, modulesOf } from "./modules.ts"
+export type { Build }
+
+/** What the scripts run on: the machine says it as it starts. */
+let host: Pick<Host, "read" | "part"> | undefined
+export const runOn = (one: typeof host): void => {
+  host = one
+}
+export const hosted = () => {
+  if (!host) throw new Error("scripts cannot run here yet")
+  return host
+}
+
+export interface Ready {
+  /** The same for the same code of the same job, whatever its revision. */
+  readonly id: string
+  readonly modules: Modules
+}
+const ready = new Map<string, Ready>()
+const most = 100
+const keep = (dir: string, one: Ready): Ready => {
+  ready.delete(dir)
+  ready.set(dir, one)
+  if (ready.size > most) ready.delete(ready.keys().next().value!)
+  return one
+}
+export const readyIn = (dir: string): Ready | undefined => ready.get(dir)
+
+/** Why a job cannot be here, whatever its code; undefined when it can. */
+export function refused(spec: JobSpec): string | undefined {
+  if (spec.service)
+    return "services do not run in the cloud: a service is a program that is kept going, which needs a machine of your own"
+  if (spec.pipeline) return "pipelines do not run in the cloud yet: they need a machine of your own"
+  if (spec.bot) return "bots do not run in the cloud yet, so nothing can fire one"
+  const packages = Object.keys(spec.dependencies ?? {})
+  return packages.length === 0
+    ? undefined
+    : `a job in the cloud takes no npm packages (${packages.join(", ")}): it has effect, throne, its own files and Node's own modules`
+}
+
+/** The isolate's own words around an error are nothing to whoever wrote the script. */
+const plainly = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error))
+    .replace(/^Failed to start Worker:\s*(Uncaught )?/, "")
+    .replaceAll("file:///bundle/job/", "")
+
+/** Makes `dir` hold the revision: read, and loaded once for its contract, with nothing to call. */
+export async function buildRevision(dir: string, spec: JobSpec): Promise<Build> {
+  const at = Date.now()
+  const no = (error: string): Build => ({ ok: false, at, error })
+  const why = refused(spec) ?? formerlyWritten(filesOf(spec))
+  if (why !== undefined) return no(why)
+  let one: Ready
+  try {
+    const modules = modulesOf(spec)
+    const job = /^r\d+$/.test(basename(dir)) ? basename(dirname(dir)) : "check"
+    const code = createHash("sha256").update(JSON.stringify(modules)).digest("hex").slice(0, 32)
+    one = { id: `${job}:${code}`, modules }
+  } catch (error) {
+    return no(plainly(error))
+  }
+  try {
+    const contract = JSON.parse(
+      await hosted().read(one.id, async () => one.modules),
+    ) as NonNullable<Build["contract"]>
+    keep(dir, one)
+    return { ok: true, at, lock: "", resolved: {}, contract }
+  } catch (error) {
+    return no(`its contract: ${plainly(error)}`)
+  }
+}
+
+export const built = (dir: string): boolean => ready.has(dir)
+export const copyBuild = (from: string, to: string): void => void keep(to, ready.get(from)!)
+export const dropBuild = (dir: string): void => void ready.delete(dir)
+/** The library comes with the isolate, not with the revision. */
+export const refreshSdk = (): void => {}

@@ -18,6 +18,7 @@ import { ownerAccess } from "../../server/src/doc-access.ts"
 import { type DocSocketData, DocSockets } from "../../server/src/docs-socket.ts"
 import { DocStore } from "../../server/src/docs.ts"
 import { type Admitted, actionRoutes, httpHandler, route } from "../../server/src/http.ts"
+import { serveJobUi } from "../../server/src/jobs/ui.ts"
 import { libraryActions } from "../../server/src/library.ts"
 import { logActions } from "../../server/src/log/actions.ts"
 import { EventLog } from "../../server/src/log/log.ts"
@@ -25,11 +26,17 @@ import { serveMcp } from "../../server/src/mcp.ts"
 import { pinActions, Pins } from "../../server/src/pins.ts"
 import { Sealer } from "../../server/src/sealer.ts"
 import { opened } from "./db/sqlite.ts"
+import type { Host } from "./jobs/host.ts"
+import { Jobs } from "./jobs/jobs.ts"
 import "./thread.ts"
 
 export interface Env {
   /** What this machine seals its secrets with: 32 bytes, in base64. */
   readonly SEALING_KEY: string
+  /** Its own id, by which a webhook's address names it. */
+  readonly MACHINE: string
+  /** What it cannot do itself: its alarm, and the isolates its jobs run in. */
+  readonly HOST: Host
 }
 
 const missing = () => Response.json({ error: "not found" }, { status: 404 })
@@ -39,6 +46,7 @@ interface Throne {
   readonly actions: ReadonlyArray<ThroneAction>
   readonly handle: (entry: Admitted) => Promise<Response>
   readonly sockets: DocSockets
+  readonly jobs: Jobs
 }
 
 export class Machine extends DurableObject<Env> {
@@ -61,28 +69,42 @@ export class Machine extends DurableObject<Env> {
       terminals: () => [],
       pushes: () => false,
     }
+    const jobs = this.jobs!
     const tools = [
       ...toolsFor("access", actionTools(actions)),
-      ...agentAskTools(asks, () => ({ address: "", title: "claude.ai" })),
+      ...agentAskTools(asks, () => ({ address: "", title: "claude.ai" })).map((tool) =>
+        /^(get|list)_/.test(tool.name)
+          ? tool
+          : { ...tool, run: (args: Record<string, unknown>) => jobs.asking(() => tool.run(args)) },
+      ),
     ]
     const { routes } = actionRoutes("access", actions, (_entry, run) => run())
     const app = httpHandler([
       route("/mcp", ({ request }) => serveMcp(request, tools)),
       ...routes,
-      route(
-        "/api/agent-asks/*",
-        async ({ request, url }) => (await serveAgentAsks(request, url, asks)) ?? missing(),
+      route("/api/jobs/:name/ui", ({ request }, { name }) =>
+        serveJobUi(request, jobs.store, name ?? ""),
       ),
+      route("/hooks/jobs/:trigger", ({ request }, { trigger }) =>
+        jobs.hook(request, trigger ?? ""),
+      ),
+      route("/api/agent-asks/*", async ({ request, url }) => {
+        const answer = async () => (await serveAgentAsks(request, url, asks)) ?? missing()
+        return request.method === "GET" ? answer() : jobs.asking(answer)
+      }),
       route("/*", missing),
     ])
+    await jobs.begin()
     return {
       actions,
+      jobs,
       handle: (entry) => Promise.resolve(app(entry)),
       sockets: new DocSockets(this.docs!, ownerAccess),
     }
   }
 
   private docs: DocStore | undefined
+  private jobs: Jobs | undefined
 
   private actionsOver(db: Db): ReadonlyArray<ThroneAction> {
     const sealer = new Sealer(() => Buffer.from(this.env.SEALING_KEY, "base64"))
@@ -90,7 +112,17 @@ export class Machine extends DurableObject<Env> {
     // What the log must never keep, read again each time a secret changes.
     const log = new EventLog(db)
     const docs = (this.docs = new DocStore(db, { writer: true }))
+    this.jobs = new Jobs({
+      db,
+      sealer,
+      secrets,
+      log,
+      host: this.env.HOST,
+      machine: this.env.MACHINE,
+      hold: (work) => this.ctx.waitUntil(work),
+    })
     return [
+      ...this.jobs.actions,
       ...logActions(log),
       ...pinActions({
         pins: new Pins(db),
@@ -113,6 +145,11 @@ export class Machine extends DurableObject<Env> {
       ...docActions({ docs, access: ownerAccess, caller: () => "owner" }),
       ...libraryActions(db, async () => {}),
     ]
+  }
+
+  /** The guard's alarm: whatever is due. */
+  async tick(): Promise<void> {
+    await (await this.ready()).jobs.tick()
   }
 
   override async fetch(request: Request): Promise<Response> {

@@ -5,29 +5,40 @@ import type * as cf from "@cloudflare/workers-types"
 declare global {
   type SqlStorageValue = cf.SqlStorageValue
   type DurableObjectStorage = cf.DurableObjectStorage
-  type DurableObjectState = Omit<cf.DurableObjectState, "waitUntil" | "facets"> & {
+  type DurableObjectState = Omit<cf.DurableObjectState, "waitUntil" | "facets" | "exports"> & {
     waitUntil(work: Promise<unknown>): void
+    readonly exports: OwnExports
     readonly facets: {
       get(
         name: string,
         start: () => { class: unknown },
-      ): { fetch(request: Request): Promise<Response> }
+      ): { fetch(request: Request): Promise<Response>; tick(): Promise<void> }
     }
+  }
+  /** This Worker's own entrypoints, as another isolate is given them. */
+  interface OwnExports {
+    Host(options: { props: { machine: string } }): unknown
+    JobNet(options: object): unknown
+  }
+  interface WorkerCode {
+    compatibilityDate: string
+    compatibilityFlags: string[]
+    mainModule: string
+    modules: Record<string, string | { js: string } | { json: unknown } | { text: string }>
+    env: Record<string, unknown>
+    globalOutbound?: unknown
   }
   interface WorkerLoader {
     get(
       id: string,
-      code: () => {
-        compatibilityDate: string
-        compatibilityFlags: string[]
-        mainModule: string
-        modules: Record<string, string>
-        env: Record<string, unknown>
-      },
-    ): { getDurableObjectClass(name: string): unknown }
+      code: () => WorkerCode | Promise<WorkerCode>,
+    ): { getDurableObjectClass(name: string): unknown; getEntrypoint(): unknown }
   }
   interface DurableObjectNamespace<T> {
     getByName(name: string): T & { fetch(request: Request): Promise<Response> }
+    /** Throws for one that this namespace did not make. */
+    idFromString(id: string): cf.DurableObjectId
+    get(id: cf.DurableObjectId): T & { fetch(request: Request): Promise<Response> }
   }
   const WebSocketPair: { new (): { 0: WebSocket; 1: WebSocket & { accept(): void } } }
   interface ResponseInit {
