@@ -2,13 +2,14 @@
 // and the apps on it. The identity file is looked at twice a second, so what the machine's shell
 // decides, a device removed or the link ended, closes what it must within a second.
 import { randomBytes } from "node:crypto"
-import { mkdirSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { closed, defaultTimes, type KeyPair, toBase64url, tokenHash } from "@throne/link"
 import { type Device, type Identity, IdentityFile, isSame, keysOf } from "./identity.ts"
 import { policyLines } from "./policy.ts"
 import { RelayLink } from "./relay.ts"
 import { admit, pair } from "./pairing.ts"
+import { thisProcess, type Writer } from "./running.ts"
 import { type ManagedDeps, ManagedSession, type SessionView, type Trust } from "./session.ts"
 import { Tickets } from "./tickets.ts"
 
@@ -36,6 +37,8 @@ export interface LinkStatus {
   readonly since: number
   readonly sessions: ReadonlyArray<SessionView>
 }
+/** The status file: the status as it was, and who said so. An older throne wrote no `server`. */
+export type LinkStatusFile = LinkStatus & { readonly server?: Writer | undefined }
 
 export class ManagedLink {
   private readonly file: IdentityFile
@@ -55,6 +58,8 @@ export class ManagedLink {
   private inviting = false
   private telling: ReturnType<typeof setTimeout> | undefined
   private askedGone = 0
+  private stopped = false
+  private readonly writer = thisProcess()
 
   constructor(
     private readonly dir: string,
@@ -299,6 +304,7 @@ export class ManagedLink {
 
   /** For `throne devices`, which another process runs: soon, and once however much changes. */
   private tell() {
+    if (this.stopped) return
     this.telling ??= setTimeout(
       () => {
         this.telling = undefined
@@ -306,7 +312,8 @@ export class ManagedLink {
         try {
           mkdirSync(this.dir, { recursive: true, mode: 0o700 })
           const file = join(this.dir, "status.json")
-          writeFileSync(`${file}.new`, JSON.stringify(this.status()), { mode: 0o600 })
+          const said: LinkStatusFile = { ...this.status(), server: this.writer }
+          writeFileSync(`${file}.new`, JSON.stringify(said), { mode: 0o600 })
           renameSync(`${file}.new`, file)
         } catch {}
       },
@@ -315,8 +322,13 @@ export class ManagedLink {
   }
 
   stop() {
+    this.stopped = true
     for (const timer of this.timers) clearInterval(timer)
     clearTimeout(this.telling)
+    // The process outlives its link while the rest shuts down: nothing is connected from now.
+    try {
+      rmSync(join(this.dir, "status.json"), { force: true })
+    } catch {}
     for (const session of this.sessions.values()) session.gone()
     this.relay?.stop()
     this.tickets.stop()
