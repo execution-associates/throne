@@ -10,7 +10,8 @@ import { type TapReader, tapEnv } from "./tap-client.ts"
 import type { TapStatus } from "./tap-proxy.ts"
 import { maskedLabel, unmaskedLabel, type UnmaskedWhy } from "@throne/protocol"
 import type { Db } from "@throne/chat-server/pg"
-import { basename, isAbsolute } from "node:path"
+import { homedir } from "node:os"
+import { basename, isAbsolute, join } from "node:path"
 import {
   archivableAgent,
   attention,
@@ -176,6 +177,15 @@ import {
   skillsPath,
 } from "./gateway-handoff.ts"
 import { OmpProjects } from "./omp-mcp.ts"
+import {
+  claudeHasThrone,
+  ompHasThrone,
+  ompServerDir,
+  ownEntry,
+  ownServer,
+  withheldLabel,
+} from "./own-server.ts"
+import { publicHostname } from "./cloudflare.ts"
 import { stateDir } from "./store.ts"
 import { Gateway } from "./gateway/catalog.ts"
 import { admin, gatewayContext, overLink } from "./gateway/http.ts"
@@ -984,11 +994,32 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   const agentModArgs = async (machine: string | null, cwd: string, env: Record<string, string>) =>
     modArgs(await deps.agentMod?.(machine, { cwd, configDir: env.CLAUDE_CONFIG_DIR }))
 
+  /**
+   * An agent that a bot of narrower access started before throne gave out its own server says
+   * nothing of it: one with grants of its own and a bot over it is taken for such.
+   */
+  const withholdFromBots = (
+    labels: Record<string, string>,
+    was: Terminal,
+    selected: ReturnType<typeof snapshot> | null,
+  ) => {
+    if (selected && labels[withheldLabel] === undefined && botOwnerOf(fleet().terminals, was))
+      labels[withheldLabel] = "0"
+  }
+
   /** One handoff of throne's gateway for create, resume and Done.
    * herdr-core sets HC_TERMINAL_ID in the child before either harness reads its file. */
   const handAgent = async (
     machine: string | null,
     harness: string | undefined,
+    /** What the session starts in and with, for what it has of its own (own-server.ts). */
+    here: {
+      readonly cwd: string
+      readonly labels: Readonly<Record<string, string>>
+      readonly configDir?: string | undefined
+      /** The person's own flags for it. */
+      readonly flags: ReadonlyArray<string>
+    },
     address?: string | null,
     selected?: ReturnType<typeof selection>,
   ) => {
@@ -996,15 +1027,28 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       env: Record<string, string>
       claude: string[]
       skillDirs: string[]
+      /** What omp takes throne's own server from. */
+      omp: { server?: string }
       run: ApiDeps["runProgram"]
-    } = { env: {}, claude: [], skillDirs: [], run: deps.runProgram }
+    } = { env: {}, claude: [], skillDirs: [], omp: {}, run: deps.runProgram }
     if (machine !== null) return launch
     if (harness === "claude-sdk") return launch
     const principal = address ? `agent:${address}` : "agents"
     const access = handoff(gateway, principal, selected)
+    const state = deps.agentStateDir ?? stateDir()
+    // Throne's own server, for whoever has none of it.
+    const where = { cwd: here.cwd, base: agentBase(), publicHost: publicHostname(process.env) }
+    const wanted =
+      here.labels[withheldLabel] !== "0" &&
+      !access.servers.includes(ownServer) &&
+      (await agentDefaults.read()).ownServer !== "off"
     if (harness === "omp")
       return {
         ...launch,
+        omp:
+          wanted && !ompHasThrone(where, deps.ompHome ?? join(homedir(), ".omp", "agent"))
+            ? { server: await ompServerDir(state, where.base) }
+            : {},
         skillDirs: (selected
           ? gateway.skills.granted(undefined).filter((s) => selected.skills.includes(s.name))
           : gateway.skills.granted(principal)
@@ -1012,12 +1056,25 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         run: (params: Record<string, unknown>) =>
           projects.launch(params.cwd as string, access.servers, () => deps.runProgram(params)),
       }
-    const servers = entries(access, agentBase())
+    const elsewhere = Boolean(here.labels["throne.gateway"] || here.labels["throne.profile"])
+    const own =
+      wanted &&
+      !claudeHasThrone(where, {
+        off: JSON.parse(here.labels[mcpOffLabel] ?? "[]") as ReadonlyArray<string>,
+        configDir: here.configDir ?? process.env.CLAUDE_CONFIG_DIR,
+        flags: here.flags,
+        connectors: !elsewhere,
+      })
+    if (own) launch.env.THRONE_SERVER = "1"
+    const servers = {
+      ...entries(access, where.base),
+      ...(own ? { [ownServer]: ownEntry(where.base, "claude") } : {}),
+    }
     // No servers, no file: Claude Code keeps its own configuration alone.
     if (!Object.keys(servers).length) return launch
     // Claude can otherwise select the legacy handshake before trying discovery.
     launch.env.MCP_PROTOCOL_NEGOTIATION = "auto"
-    const file = writeAgentMcpConfig(deps.agentStateDir ?? stateDir(), servers)
+    const file = writeAgentMcpConfig(state, servers)
     // The `=` form: the flag is variadic, and spaced it would take a prompt after it as a file.
     return { ...launch, claude: [`--mcp-config=${file}`] }
   }
@@ -1448,8 +1505,20 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       ...resumedLabels(found.labels, found.createdMs),
       "throne.shareOwner": ownerIdentity(found),
     }
+    withholdFromBots(labels, found, selected)
     Object.assign(env, await resumeEnvironment(machine, labels))
-    const handed = await handAgent(machine, labels["throne.harness"], found.address, selected)
+    const handed = await handAgent(
+      machine,
+      labels["throne.harness"],
+      {
+        cwd: found.cwd ?? homedir(),
+        labels,
+        configDir: env.CLAUDE_CONFIG_DIR,
+        flags: argsFromLabels(labels),
+      },
+      found.address,
+      selected,
+    )
     Object.assign(env, handed.env)
     const channels = channelsFromLabels(labels)
     let argv: ReadonlyArray<string>
@@ -1459,6 +1528,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       else delete labels[ompOverlayLabels.agent]
       argv = ompArgv({
         skillDirs: handed.skillDirs,
+        server: handed.omp.server,
         prompt: "",
         ...(await ompBridge(machine, labels)),
         overlay,
@@ -2033,14 +2103,19 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           if (machine !== null || sdk)
             throw new ActionError("Gateway grants require a local Claude Code or omp agent")
           selected = selection(gateway, args)
+          labels[withheldLabel] = "1"
         } else {
           const principal = gatewayContext.getStore()?.principal
           if (principal?.startsWith("bot:")) {
             const access = gateway.access(principal)
-            if (!access.all) selected = access
+            if (!access.all) {
+              selected = access
+              // Throne's own server is the owner's whole throne: more than its bot was given.
+              labels[withheldLabel] = "0"
+            }
           }
         }
-        const handed = await handAgent(machine, harness, undefined, selected)
+        let handed: Awaited<ReturnType<typeof handAgent>>
         if (!sdk && args.scheme) await claudeTheme?.report(args.scheme)
         const themed = !omp && !sdk ? await themeArgs(args.scheme, machine) : []
         // In launch mode, a `claude` typed in its shell later starts on the same theme.
@@ -2079,10 +2154,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         // Show the launch settings until the session reports its own selection.
         if (claudeModel || ompModel) labels["throne.model"] = claudeModel || ompModel
         if (claudeEffort || ompEffort) labels["throne.effort"] = claudeEffort || ompEffort
-        claude.push(...handed.claude)
         const keep = keptArgs(extra)
         if (keep.length > 0) labels[argsLabel] = JSON.stringify(keep)
-        Object.assign(env, handed.env)
         if (preset !== "") labels["throne.preset"] = preset
         if (archive) {
           withArchiveNote(claude)
@@ -2132,6 +2205,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             ? ompArgv({
                 prompt: told,
                 skillDirs: handed.skillDirs,
+                server: handed.omp.server,
                 preset,
                 model: args.model,
                 effort: args.effort,
@@ -2192,6 +2266,15 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             withClaudeSettings(claude, { disabledMcpjsonServers: off })
             labels[mcpOffLabel] = JSON.stringify(off)
           }
+          handed = await handAgent(
+            machine,
+            harness,
+            { cwd, labels, configDir: env.CLAUDE_CONFIG_DIR, flags: extra },
+            undefined,
+            selected,
+          )
+          claude.push(...handed.claude)
+          Object.assign(env, handed.env)
           const overlay = sdk ? undefined : await ompOverlay()
           if (overlay) labels[ompOverlayLabels.agent] = overlay
           const argv = sdk
@@ -2577,6 +2660,14 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         claudeModel: optional(S.NullOr(S.String)),
         claudeEffort: optional(S.NullOr(S.String)),
         extraArgs: optional(S.NullOr(S.String)),
+        ownServer: optional(
+          S.NullOr(
+            S.Literals(["off"]).annotate({
+              description:
+                "off: agents started on this machine are not given throne's own MCP server (`throne`). Null gives it again.",
+            }),
+          ),
+        ),
         for_project: optional(S.String),
         base: optional(S.NullOr(S.String)),
         prefix: optional(S.NullOr(S.String)),
@@ -2593,6 +2684,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         claudeModel,
         claudeEffort,
         extraArgs,
+        ownServer: serverOff,
         for_project,
         base,
         prefix,
@@ -2648,6 +2740,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           ...(claudeModel === undefined ? {} : { claudeModel }),
           ...(claudeEffort === undefined ? {} : { claudeEffort }),
           ...(extraArgs === undefined ? {} : { extraArgs }),
+          ...(serverOff === undefined ? {} : { ownServer: serverOff }),
         }
         const forProject =
           for_project === undefined
@@ -3270,6 +3363,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             taken.params.labels as Record<string, string>,
             taken.parked.parkedMs,
           )
+          withholdFromBots(
+            labels,
+            { address: taken.parked.address, labels: taken.params.labels } as Terminal,
+            selected,
+          )
           const machine = taken.parked.machine
           // Its worktree may have been removed with it, or since.
           const path = labels["throne.checkout"]
@@ -3286,6 +3384,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           const handed = await handAgent(
             machine,
             labels["throne.harness"],
+            { cwd: taken.parked.cwd, labels, flags: argsFromLabels(labels) },
             undefined,
             selected ?? undefined,
           )
@@ -3295,6 +3394,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             else delete labels[ompOverlayLabels.agent]
             taken.params.argv = ompArgv({
               skillDirs: handed.skillDirs,
+              server: handed.omp.server,
               prompt: "",
               ...(await ompBridge(machine, labels)),
               overlay,

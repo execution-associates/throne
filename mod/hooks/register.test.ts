@@ -2,6 +2,7 @@
 // The mod against the engine's `$`. The test's own hooks sit beneath it and stand for
 // the engine: the environment, the network, the connector and the dialog itself.
 import { CONNECTORS } from "./asks.ts"
+import { onceOnly } from "./page-tools.ts"
 import { FORMER_CONNECTORS } from "./former-name.ts"
 import { describe, expect, test } from "claude-code/testing"
 
@@ -517,6 +518,7 @@ describe("finding throne", () => {
       "LASSO_ASKS_QUIET", // former-name
       "LASSO_URL", // former-name
       "THRONE_ASKS_QUIET",
+      "THRONE_SERVER",
       "THRONE_URL",
     ])
   })
@@ -950,6 +952,38 @@ describe("a turn that ends leaving something with the person", () => {
     await $.tool.describe({ tool: "mcp__throne-chat__reply", description: "d", isDeferred: true })
     expect((await stop($)).block).toBeUndefined()
     expect(bot.judged).toEqual([])
+  })
+})
+
+describe("throne's own server, given to the session", () => {
+  const listed = ["list_agents", "create_doc"].flatMap((name) => [
+    { name: `mcp__throne__${name}`, description: "d", inputSchema: {} },
+    { name: `mcp__claude_ai_Throne__${name}`, description: "d", inputSchema: {} },
+  ])
+
+  test("a connector that joins has its tools once: the given ones step back, not those the mod answers", () => {
+    const names = (tools: ReadonlyArray<{ name: string }>) => tools.map((one) => one.name)
+    expect(names(onceOnly(listed, ["create_doc"]))).toEqual([
+      "mcp__claude_ai_Throne__list_agents",
+      "mcp__throne__create_doc",
+      "mcp__claude_ai_Throne__create_doc",
+    ])
+    const alone = listed.filter((one) => one.name.startsWith("mcp__throne__"))
+    expect(onceOnly(alone, ["create_doc"])).toEqual(alone)
+  })
+
+  test("while the server does not answer, the mod answers its own tools under their plain names", async ($, on) => {
+    const w = world(on, {
+      verdict: "allow",
+      env: { HC_TERMINAL_ID: "t7", THRONE_URL: LOOPBACK, THRONE_SERVER: "1" },
+    })
+    await start($)
+    await $.tool.run({ tool: "delete_doc", id: "doc_A" })
+    await $.tool.run({ tool: "open_file", path: "a.md" })
+    await $.tool.run({ tool: "open_page", path: "a.html" })
+    const asked = w.sent.map((one) => `${one.method} ${one.url.slice(LOOPBACK.length)}`)
+    for (const one of ["DELETE /api/docs/doc_A", "POST /api/open-file", "POST /api/open-page"])
+      expect(asked).toContain(one)
   })
 })
 

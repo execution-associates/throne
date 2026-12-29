@@ -118,6 +118,8 @@ export const AgentDefaults = Schema.Struct({
   claudeEffort: Schema.optionalKey(Schema.String),
   /** The extra CLI flags typed last, and whether Settings names new agents from their prompt. */
   extraArgs: Schema.optionalKey(Schema.String),
+  /** off: new agents are not given throne's own MCP server. */
+  ownServer: Schema.optionalKey(Schema.Literal("off")),
   autoTitle: Schema.optionalKey(Schema.Boolean),
   /** Who may read a new agent's prompt for its settings (Settings › Agents › Naming). */
   readWithDecision: Schema.optionalKey(Schema.Boolean),
@@ -146,6 +148,7 @@ export const AgentDefaultsChange = Schema.Struct({
   claudeModel: Schema.optionalKey(Schema.NullOr(Schema.String)),
   claudeEffort: Schema.optionalKey(Schema.NullOr(Schema.String)),
   extraArgs: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  ownServer: Schema.optionalKey(Schema.NullOr(Schema.Literal("off"))),
   for_project: Schema.optionalKey(Schema.String),
   base: Schema.optionalKey(Schema.NullOr(Schema.String)),
   prefix: Schema.optionalKey(Schema.NullOr(Schema.String)),

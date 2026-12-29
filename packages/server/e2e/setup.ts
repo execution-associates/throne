@@ -287,7 +287,42 @@ export async function run(s: System) {
     await page.goto(`${base}/agent/${tapped.address}`)
     await shown("Survey the harbor")
     assert.equal(await page.$(".session-unmasked"), null)
-    for (const { address } of [tapped, untapped])
+    // Throne's own tools are in its list from its first start, and again when it is resumed.
+    const reads = (address: string) => Bun.$`hc read ${address}`.env(s.env).text()
+    const servers = (docs: boolean, asks: boolean) =>
+      `Given servers: throne knows me: true, lists me: true, asks: ${asks}, docs: ${docs}, opens: true, twice: 0.`
+    // A terminal breaks a long line where it ends.
+    const says = (address: string, words: string) =>
+      s.until(
+        async () => (await reads(address)).replace(/\s+/g, "").includes(words.replace(/\s+/g, "")),
+        `${address} saying: ${words}`,
+      )
+    const asked = { scratch: true, prompt: "Which servers?" }
+    const first = await s.api<Started>("agents", asked)
+    await says(first.address, servers(true, false))
+    const { parked } = await s.api<{ parked: { id: string } }>("terminals/park", {
+      agent: first.address,
+    })
+    const resumed = await s.api<Started>(`parked/${parked.id}/resume`, {})
+    await s.until(async () => {
+      const { terminals } = await s.api<{
+        terminals: Array<{ address: string; status?: { state: string } | null }>
+      }>("fleet")
+      return terminals.find((one) => one.address === resumed.address)?.status?.state === "idle"
+    }, "the resumed agent, idle")
+    await Bun.$`hc send ${resumed.address} "Which servers?"`.env(s.env).quiet()
+    await says(resumed.address, servers(true, false))
+    // Whoever has it already, under a name of their own, is given no second one.
+    const settings = join(s.home, ".claude.json")
+    const before = await readFile(settings, "utf8")
+    await writeFile(
+      settings,
+      JSON.stringify({ ...JSON.parse(before), mcpServers: { mine: { url: `${base}/mcp` } } }),
+    )
+    const theirs = await s.api<Started>("agents", asked)
+    await says(theirs.address, "Given servers: none.")
+    await writeFile(settings, before)
+    for (const { address } of [tapped, untapped, resumed, theirs])
       await s.api("terminals/close", { terminal: address })
     await page.goto(`${base}/setup`)
 
@@ -372,6 +407,7 @@ export async function run(s: System) {
     }, "the first agent")
     const screen = () => Bun.$`hc read ${agent.address}`.env(s.env).text()
     await s.until(async () => (await screen()).includes("Read: Hello, World"), "the model's answer")
+    await says(agent.address, servers(false, true))
     assert.match(await screen(), /skipped its setup: 1/)
     assert.equal(agent.labels["throne.model"], "throne-local/example-preview")
     assert.equal(api.asked.at(-1)!.key, key)

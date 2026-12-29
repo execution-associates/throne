@@ -362,16 +362,18 @@ pub async fn link_pair(
     let code = code::read(&typed).ok_or("wrong-code")?;
     let (room, psk) = code::parts(&code);
     let (site, token) = link.site()?;
-    let mut socket = Site {
+    let there = Site {
         origin: &site,
         token: &token,
-    }
-    .dial(&format!("pair?room={room}"))
-    .await
-    .map_err(|refused| match refused {
-        relay::Refused::Offline => "wrong-code".to_string(),
-        other => other.into(),
-    })?;
+    };
+    let mut socket = match there.dial(&format!("pair?room={room}")).await {
+        Ok(socket) => socket,
+        // Nobody is in that room, or the site opens nothing just now and says why.
+        Err(relay::Refused::Offline) => {
+            return Err(there.why().await.unwrap_or("wrong-code".into()))
+        }
+        Err(other) => return Err(other.into()),
+    };
     let secret = noise::new_key()?;
     let mut handshake = Handshake::pairing(&secret, &psk)?;
     relay::say(&mut socket, handshake.write(&[])?).await?;

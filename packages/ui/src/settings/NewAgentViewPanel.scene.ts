@@ -5,10 +5,12 @@ import {
   LoadDefaultHarness,
   LoadDefaultMachine,
   LoadNewAgentView,
+  LoadOwnServer,
   NewAgentViewPanel,
   NewAgentViewPanelMessage as M,
   SaveDefaultHarness,
   SaveDefaultMachine,
+  SaveOwnServer,
 } from "./NewAgentViewPanel.ts"
 
 it.effect(
@@ -26,6 +28,10 @@ it.effect(
         M.SucceededLoad({ view: "chat" }),
       )
       s.resolve(LoadDefaultHarness, M.ReceivedHarness({ harness: "omp" }))
+      s.resolve(LoadOwnServer, M.ReceivedServer({ on: true }))
+      s.click(HtmlLocator.role("radio", { name: "Off" }))
+      assert.deepStrictEqual(s.pending[0]?.command.args, { on: false })
+      s.resolve(SaveOwnServer, M.ReceivedServer({ on: false }))
       const agent = HtmlLocator.role("combobox", { name: "Default agent" })
       s.expect(agent).toHaveValue("omp")
       s.change(agent, "claude")

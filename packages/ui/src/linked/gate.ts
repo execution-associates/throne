@@ -4,7 +4,8 @@
 // look, as the site's own pages do, so that nothing changes on the way from there into throne.
 import type { AssistantLevel, InviteTold, PasskeyProof, SessionProve } from "@throne/link/talk"
 import { inFours } from "@throne/link"
-import type { Asking, Chosen, Host, Machine, Seen, Told } from "./host.ts"
+import type { Asking, Chosen, Host, Machine, Seen, Told, Why } from "./host.ts"
+import { whyFrom } from "./why.ts"
 import type { Link, LinkState } from "./wire.ts"
 import { FIELD_GRAIN } from "../domain/character.ts"
 import { defaultThemes, dress } from "../domain/dress.ts"
@@ -171,6 +172,15 @@ export const offline = (one: Seen | undefined, name: string): string =>
       : one.since === null
         ? `${name} has not been online yet.`
         : `${name} has been offline since ${since(one.since)}.`
+
+/** The way on the site that a reason names. */
+const wayOut = (why: Why, app: Host) =>
+  why.path && why.label ? [button(why.label, () => void app.visit(why.path!), true)] : []
+
+/** What the site said last of each machine, so that it stays while the page tries again. */
+const held = new Map<string, Why>()
+/** What a reason is drawn in, while it is on the screen. */
+let drawn: Node | undefined
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -438,6 +448,9 @@ export const choose = (
       if (last) return open(last)
       if (told.machines.length === 0) return connect(told)
       const wrong = problem()
+      const note = element("p", { role: "status" })
+      const way = element("div", { className: "row" })
+      let noted = ""
       const rows = told.machines.map((machine) => {
         const status = element("span", { textContent: "Looking…" })
         const row = element(
@@ -455,6 +468,8 @@ export const choose = (
         "page",
         title("Your machines"),
         element("ul", { className: "machines" }, ...rows.map((one) => one.row)),
+        note,
+        way,
         wrong,
         element(
           "div",
@@ -472,8 +487,16 @@ export const choose = (
           wrong.textContent = ""
           for (const { machine, status } of rows) {
             const one = all.find((seen) => seen.id === machine.id)
-            status.textContent = one?.online ? "Online" : offline(one, "It")
+            const why = one?.online ? undefined : whyFrom(one?.why)
+            status.textContent = one?.online ? "Online" : (why?.title ?? offline(one, "It"))
             status.dataset.on = String(one?.online ?? false)
+          }
+          const why = all.map((one) => (one.online ? undefined : whyFrom(one.why))).find(Boolean)
+          // Drawn again only when it changes: a person may be about to press it.
+          if (JSON.stringify(why ?? "") !== noted) {
+            noted = JSON.stringify(why ?? "")
+            note.textContent = why?.text ?? ""
+            way.replaceChildren(...(why ? wayOut(why, app) : []))
           }
         } catch (error) {
           if (screen !== at) return
@@ -494,10 +517,31 @@ export const cover = (
   { opened, unlock, leave }: { opened: boolean; unlock: () => void; leave: () => void },
 ) => {
   const back = element("div", { className: "row" }, button("Your machines", leave))
+  /** The site's own reason in place of ours, for as long as it gives one. */
+  const because = (why: Why) => {
+    if (opened) {
+      const text = element("span", { role: "status", textContent: why.title })
+      show("bar", text, ...wayOut(why, app))
+      drawn = text
+      return
+    }
+    const text = words(why.text)
+    show(
+      "page",
+      title(why.title),
+      text,
+      element("div", { className: "row" }, ...wayOut(why, app), button("Your machines", leave)),
+    )
+    drawn = text
+  }
+  const before = held.get(machine.id)
   switch (state.at) {
     case "open":
+      held.delete(machine.id)
       return show("none")
     case "opening":
+      // A reason stays on the screen while it is tried again, unless the machine opens.
+      if (before) return void (drawn?.isConnected || because(before))
       return opened
         ? show("bar", "Connecting…")
         : show("page", title(`Opening ${machine.name}…`), back)
@@ -507,22 +551,35 @@ export const cover = (
         role: "status",
         textContent: "Connection lost. Trying again…",
       })
-      if (opened) show("bar", text)
-      else
-        show(
-          "page",
-          title(`${machine.name} can't be opened now`),
-          why,
-          words("Trying again…"),
-          back,
-        )
+      const ours = () =>
+        opened
+          ? show("bar", text)
+          : show(
+              "page",
+              title(`${machine.name} can't be opened now`),
+              why,
+              words("Trying again…"),
+              back,
+            )
+      if (!before) ours()
+      else if (!drawn?.isConnected) because(before)
       if (state.why === "offline")
         void app.seen().then(
           (all) => {
-            const words_ = offline(
-              all.find((one) => one.id === machine.id),
-              machine.name,
-            )
+            const one = all.find((seen) => seen.id === machine.id)
+            const given = one?.online ? undefined : whyFrom(one?.why)
+            // The machine opened, or was left, while the site was asked.
+            if (!(before ? drawn : opened ? text : why)?.isConnected) return
+            if (given) {
+              held.set(machine.id, given)
+              if (JSON.stringify(given) !== JSON.stringify(before)) because(given)
+              return
+            }
+            if (before) {
+              held.delete(machine.id)
+              ours()
+            }
+            const words_ = offline(one, machine.name)
             why.textContent = words_
             text.textContent = `${words_} Trying again…`
           },

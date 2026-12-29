@@ -3,6 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core"
 import { fromBase64url } from "@throne/link"
 import { sixWords } from "@throne/link/words"
 import type { Host, Machine, Seen } from "./host.ts"
+import { onSite } from "./why.ts"
 import type { OpenSession } from "./wire.ts"
 
 interface AppTold {
@@ -99,6 +100,12 @@ export const app: Host = {
   },
   signOut: () => invoke("link_sign_out"),
   seen: () => invoke<ReadonlyArray<Seen>>("link_seen"),
+  // In the person's own browser, where they are signed in to the site: this window shows no other page.
+  visit: async (path) => {
+    const { site } = await invoke<AppTold>("link_state")
+    const url = site && onSite(path, site)
+    if (url) window.open(url, "_blank")
+  },
   forget: (id) => invoke("link_forget", { id }),
   holdUpdates: (hold) => invoke("link_hold_updates", { hold }),
   pair,
