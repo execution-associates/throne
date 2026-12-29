@@ -1467,6 +1467,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   plan: null,
   planState: "unknown",
   needsMe: null,
+  needsMeSettled: false,
   jobRuns: null,
   sheet: null,
   capture: { open: false, text: "", n: 0 },
@@ -3244,10 +3245,14 @@ export const App = Html.component({
       case "FailedPlan":
         // A throne with no Plan says so once; any other failure keeps what was read.
         return message.status === 404
-          ? $.set({ ...model, planState: model.plan === null ? "absent" : model.planState })
-          : model
+          ? $.set({
+              ...model,
+              planState: model.plan === null ? "absent" : model.planState,
+              needsMeSettled: true,
+            })
+          : $.set({ ...model, needsMeSettled: true })
       case "LoadedNeedsMe":
-        return $.set({ ...model, needsMe: message.needsMe })
+        return $.set({ ...model, needsMe: message.needsMe, needsMeSettled: true })
       case "ChangedPlanRevision":
         return model.planState === "absent" || model.plan?.revision === message.revision
           ? model

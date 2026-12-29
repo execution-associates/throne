@@ -462,6 +462,8 @@ export const AppModel = Schema.Struct({
   planState: Availability,
   /** What Now draws around the asks: what is slipping above them, the work only the person can do below. */
   needsMe: Schema.NullOr(NeedsMe),
+  /** Whether Plan has answered for `needsMe`, or failed to: Now holds the asks until then, so what is slipping never pushes them down. */
+  needsMeSettled: Schema.Boolean,
   /**
    * Jobs as the rail marks them: the runs going or waiting, and how many
    * failed in the last day. Null until throne has answered.

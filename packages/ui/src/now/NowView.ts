@@ -721,9 +721,10 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
       : nowBody
     ).children(
       Slipping(h, model),
-      loading &&
+      // The asks wait for what is slipping too: coming in above them later, it would move an answer from under a tap.
+      (loading || (count > 0 && !model.needsMeSettled)) &&
         Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),
-      count > 0 && Cards(h, model, blocked, focus),
+      count > 0 && model.needsMeSettled && Cards(h, model, blocked, focus),
       ...PlanLists(h, model),
       // What is working now, then what is done and quiet.
       busy.length > 0 &&

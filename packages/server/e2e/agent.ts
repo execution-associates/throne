@@ -468,6 +468,24 @@ export async function run(s: System) {
       return top(".now-slipping") < top(".cards")
     }),
   )
+  // The asks wait for what is slipping, which would push an answer from under a
+  // tap; when that cannot be read, they show without it.
+  await now.setRequestInterception(true)
+  let fail = () => {}
+  const asked = new Promise<void>((resolve) => {
+    now.on("request", (request) => {
+      if (!request.url().endsWith("/api/plan/needs-me")) return void request.continue()
+      fail = () => void request.abort()
+      resolve()
+    })
+  })
+  await now.reload({ waitUntil: "domcontentloaded" })
+  await asked
+  await now.waitForSelector('button.inbox-button[aria-label*="need you"]')
+  await now.waitForSelector(".view-now .skeleton")
+  assert.equal(await now.$(".cards"), null)
+  fail()
+  await now.waitForSelector(".cards-slide button::-p-text(Write, but ask first)")
   await now.close()
   // The Inbox takes the focus a frame after it opens. With frames held back, as
   // on a loaded machine, a field focused before that frame keeps it: what is
