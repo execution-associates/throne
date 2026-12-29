@@ -448,6 +448,8 @@ export class Turns {
     const address = this.deps.agentOf(session)
     if (!row || row.going !== 1 || address === undefined || live.epoch !== epoch) return false
     const calls = await this.calls(session)
+    // From here to what each of the two waits for first, nothing else runs: it is stopped or it is not.
+    if (live.epoch !== epoch) return false
     const next = calls.find((one) => one.state !== "done")
     if (next) return this.call(row, address, live, epoch, next)
     await db.tx(async () => {
@@ -468,8 +470,10 @@ export class Turns {
         epoch,
         "It was cut off again and again at the same place, and was stopped.",
       )
+    if (live.epoch !== epoch) return false
     await this.deps.status(session, { state: "working", msg: "" })
     this.deps.changed()
+    if (live.epoch !== epoch) return false
     return this.think(row, address, live, epoch)
   }
 
