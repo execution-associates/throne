@@ -620,6 +620,7 @@ test("usage: Claude Code's windows, cached, and the last good reading through a 
     top: {},
     ram: expect.any(Number),
     disk: expect.any(Number),
+    total: { cores: expect.any(Number), ram: expect.any(Number), disk: expect.any(Number) },
   })
   expect(first.providers[0]).toMatchObject({ name: "Claude Code" })
   expect(

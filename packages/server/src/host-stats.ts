@@ -1,5 +1,5 @@
 // How busy the machine throne runs on is, for the footer: CPU, RAM and the
-// disk that holds the home folder, each as a percent used.
+// disk that holds the home folder, each as a percent used and how much there is.
 import { readFile, statfs } from "node:fs/promises"
 import { cpus, freemem, homedir, totalmem } from "node:os"
 
@@ -7,6 +7,8 @@ export interface HostStats {
   readonly cpu: number
   readonly ram: number
   readonly disk: number
+  /** How much there is of each: the cores, and RAM and the disk in bytes. */
+  readonly total: { readonly cores: number; readonly ram: number; readonly disk: number }
 }
 
 const cpuTimes = () => {
@@ -52,11 +54,13 @@ const availableMemory = async () => {
 const measure = async (): Promise<HostStats> => {
   const [cpu, free, fs] = await Promise.all([cpuPercent(), availableMemory(), statfs(homedir())])
   const used = fs.blocks - fs.bfree
+  // As `df` counts it: the blocks kept for root are neither used nor free.
+  const size = used + fs.bavail
   return {
     cpu,
     ram: percent(totalmem() - free, totalmem()),
-    // As `df` counts it: the blocks kept for root are neither used nor free.
-    disk: percent(used, used + fs.bavail),
+    disk: percent(used, size),
+    total: { cores: cpus().length, ram: totalmem(), disk: size * fs.bsize },
   }
 }
 

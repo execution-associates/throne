@@ -9,4 +9,5 @@ test("readers close together share one reading, so none measures a sliver of CPU
     expect(percent).toBeGreaterThanOrEqual(0)
     expect(percent).toBeLessThanOrEqual(100)
   }
+  for (const total of Object.values(one.total)) expect(total).toBeGreaterThan(0)
 })

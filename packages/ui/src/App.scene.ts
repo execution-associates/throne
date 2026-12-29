@@ -272,7 +272,12 @@ describe("the footer's server figures", () => {
 
   it.effect("each one's tip says what uses it, or that it is still being read", () =>
     Effect.gen(function* () {
-      const host = { cpu: 12, ram: 34, disk: 91 }
+      const host = {
+        cpu: 12,
+        ram: 34,
+        disk: 91,
+        total: { cores: 40, ram: 251 * 1024 ** 3, disk: 1.8 * 1024 ** 4 },
+      }
       const s = yield* scene(nowRoute, [], [], undefined, [], undefined, host)
       const open = (id: string) =>
         s.childEmit(Tooltip, id, TooltipEvents.RequestedOpen({ triggerId: null }))
@@ -286,6 +291,12 @@ describe("the footer's server figures", () => {
         ],
       }
       // A scene draws the three tips whether open or not.
+      for (const text of [
+        "CPU · 12% of 40 cores in use",
+        "RAM · 34% of 251 GB in use",
+        "Disk · 91% of 1.8 TB in use",
+      ])
+        s.expect(Locator.text(text)).toExist()
       open("host:ram")
       s.expect(withClass("host-wait")).toHaveCount(3)
       again({ ram })

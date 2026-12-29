@@ -741,7 +741,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
     action({
       name: "get_usage",
       description:
-        "Claude Code's usage windows on this machine's sign-in: the 5-hour block, the 7-day window and a model's weekly limit, each with its percent used, when it resets and how far through it is. With Codex usage on (Settings › Appearance › Footer), Codex's 5-hour and weekly windows on this machine's ChatGPT login too. `host` is the CPU, RAM and disk this machine has in use, as percents; its `top` lists what uses most of each: containers, services and programs for CPU (read every minute, over the time since the last) and RAM, folders for disk (read every two hours). A list not in it is still being read.",
+        "Claude Code's usage windows on this machine's sign-in: the 5-hour block, the 7-day window and a model's weekly limit, each with its percent used, when it resets and how far through it is. With Codex usage on (Settings › Appearance › Footer), Codex's 5-hour and weekly windows on this machine's ChatGPT login too. `host` is the CPU, RAM and disk this machine has in use, as percents, with how much there is of each in `total` (cores, and bytes of RAM and disk); its `top` lists what uses most of each: containers, services and programs for CPU (read every minute, over the time since the last) and RAM, folders for disk (read every two hours). A list not in it is still being read.",
       method: "GET",
       path: "usage",
       run: async () => {
