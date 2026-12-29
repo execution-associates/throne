@@ -8,7 +8,7 @@ import { DurableObject } from "cloudflare:workers"
 import { createHash, hkdfSync } from "node:crypto"
 import { Ledger } from "./agents/ledger.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
-import { joinFleet, tellFleet } from "./agents/pages.ts"
+import { joinLive, type Live, tellLive } from "./agents/pages.ts"
 import { runtime } from "./settings.ts"
 import program from "./throne.txt"
 
@@ -17,6 +17,8 @@ export interface Env extends ModelEnv {
   readonly LOADER: WorkerLoader
   /** What each machine's own sealing key is made from: 32 bytes or more, in base64. */
   readonly SEALING_KEY: string
+  /** The origin of the site that its machines are reached at. */
+  readonly SITE: string
 }
 
 const version = createHash("sha256")
@@ -33,13 +35,16 @@ export class Guard extends DurableObject<Env> {
   private machine() {
     return this.ctx.facets.get("throne", () => {
       const id = this.ctx.id.toString()
-      const worker = this.env.LOADER.get(`${id}:${version}`, () => ({
+      // Its settings are part of the name: an isolate that is there is never given others.
+      const site = new URL(this.env.SITE).origin
+      const worker = this.env.LOADER.get(`${id}:${version}:${site}`, () => ({
         ...runtime,
         mainModule: "throne.js",
         modules: { "throne.js": program },
         env: {
           SEALING_KEY: sealingKey(this.env.SEALING_KEY, id),
           MACHINE: id,
+          SITE: site,
           HOST: this.ctx.exports.Host({ props: { machine: id } }),
           AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
         },
@@ -52,7 +57,7 @@ export class Guard extends DurableObject<Env> {
 
   override async fetch(request: Request): Promise<Response> {
     return (
-      (await joinFleet(request, this.ctx, () => this.machine().fleet())) ??
+      (await joinLive(request, this.ctx, () => this.machine().fleet())) ??
       this.machine().fetch(request)
     )
   }
@@ -65,8 +70,8 @@ export class Guard extends DurableObject<Env> {
   left(id?: string): Promise<void> {
     return this.ledger.left(id)
   }
-  tell(fleet: string): number {
-    return tellFleet(this.ctx, fleet)
+  tell(live: Live, frame: string): number {
+    return tellLive(this.ctx, live, frame)
   }
   /** A page that left. Being told so is all there is to do. */
   webSocketClose(): void {}

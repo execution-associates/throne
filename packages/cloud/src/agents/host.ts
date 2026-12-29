@@ -3,8 +3,9 @@
 // jobs' Host is (jobs/host.ts).
 import { WorkerEntrypoint } from "cloudflare:workers"
 import type { Env } from "../guard.ts"
-import { isPublic } from "../jobs/host.ts"
+import { isPublic } from "../public.ts"
 import { runtime } from "../settings.ts"
+import type { Live } from "./pages.ts"
 import { type ModelCall, modelsOf } from "./model.ts"
 import { readPage, type Page } from "./web.ts"
 
@@ -86,8 +87,8 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
     return (worker.getEntrypoint() as { run(): Promise<Ran> }).run()
   }
 
-  /** Shows the open pages the fleet; answers how many there are. */
-  async tell(fleet: string): Promise<number> {
-    return this.guard.tell(fleet)
+  /** Sends the open pages an event of a stream of theirs; answers how many there are. */
+  async tell(live: Live, frame: string): Promise<number> {
+    return this.guard.tell(live, frame)
   }
 }

@@ -54,8 +54,11 @@ interface Sub {
 
 const kindsKey = "lasso_push_kinds"
 
+/** What of chat keeps the devices and sends to them. */
+export type PushChat = Pick<Chat, "store" | "notifier" | "adminPersonId">
+
 export class AdminPush {
-  constructor(private readonly chat: Chat) {}
+  constructor(private readonly chat: PushChat) {}
 
   private get db() {
     return this.chat.store.db

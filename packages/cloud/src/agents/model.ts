@@ -206,6 +206,8 @@ export async function askModel(
 class Count {
   private readonly events = new SseReader()
   private said: Partial<Record<string, number>> | undefined
+  /** Whether the last word on what it used was said: some providers begin with next to nothing. */
+  private final = false
   private written = 0
   whole = false
 
@@ -218,23 +220,34 @@ class Count {
         delta?: Record<string, unknown>
       }
       if (one.type === "message_start") this.said = { ...one.message?.usage }
-      else if (one.type === "message_delta") this.said = { ...this.said, ...numbers(one.usage) }
-      else if (one.type === "message_stop") this.whole = true
+      else if (one.type === "message_delta") {
+        const usage = numbers(one.usage)
+        this.said = { ...this.said, ...usage }
+        this.final ||= Object.keys(usage).length > 0
+      } else if (one.type === "message_stop") this.whole = this.final = true
       else if (one.type === "content_block_delta")
-        for (const text of Object.values(one.delta ?? {}))
-          if (typeof text === "string") this.written += text.length
+        // Its thinking and what it gives a tool too: all of it was written.
+        for (const [name, text] of Object.entries(one.delta ?? {}))
+          if (name !== "type" && typeof text === "string") this.written += text.length
     }
   }
 
-  /** As the provider says; `about` was sent, when it was cut off before it said anything. */
+  /**
+   * As the provider says. Of a call that was cut off before its last word, what it began with is a
+   * floor and no more: `about` was sent, and what came was written. What was read from a cache is
+   * counted as that, and the rest that is missing as new.
+   */
   tokens(about = 0): Tokens {
     const { said } = this
+    const cache_read = said?.cache_read_input_tokens ?? 0
+    const cache_write = said?.cache_creation_input_tokens ?? 0
+    const input = said?.input_tokens ?? 0
     const guess = this.whole ? 0 : Math.ceil(this.written / 4)
     return {
-      input: said?.input_tokens ?? about,
+      input: this.final ? input : Math.max(input, about - cache_read - cache_write),
       output: Math.max(said?.output_tokens ?? 0, guess),
-      cache_read: said?.cache_read_input_tokens ?? 0,
-      cache_write: said?.cache_creation_input_tokens ?? 0,
+      cache_read,
+      cache_write,
     }
   }
 }

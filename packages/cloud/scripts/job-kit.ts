@@ -1,4 +1,4 @@
-// What every job's script in the cloud is loaded with, made once: throne's library as it is, all of
+// What every job's script in the cloud, and code mode's code, is loaded with, made once: throne's library as it is, all of
 // Effect, and what starts a part (src/jobs/part.ts), as modules that share their pieces. A save then
 // has nothing to bundle, and an isolate is given only the modules its job comes to (src/jobs/host.ts).
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -18,6 +18,7 @@ export async function jobKit(): Promise<string> {
     const entries: Record<string, string> = {
       bare: join(cloud, "src/jobs/bare.ts"),
       part: join(cloud, "src/jobs/part.ts"),
+      code: join(cloud, "src/apps/code.ts"),
       throne: join(server, "src/jobs/sdk/index.ts"),
       effect: "effect",
     }

@@ -12,9 +12,9 @@
 // already holds and import only what is missing.
 import type { Db } from "@throne/chat-server/pg"
 import { createHash } from "node:crypto"
-import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { action, type ThroneAction } from "./actions.ts"
+import { mkdir, writeFile } from "./disk.ts"
 import { throneVersion } from "./version.ts"
 
 export interface ExportCounts {
@@ -50,12 +50,12 @@ export async function exportDocs(
   dir: string,
   now: () => number = Date.now,
 ): Promise<ExportManifest> {
-  mkdirSync(join(dir, "docs"), { recursive: true })
+  await mkdir(join(dir, "docs"), { recursive: true })
   const files: Record<string, string> = {}
-  const write = (path: string, text: string) => {
+  const write = async (path: string, text: string) => {
     const full = join(dir, path)
-    mkdirSync(join(full, ".."), { recursive: true })
-    writeFileSync(full, text)
+    await mkdir(join(full, ".."), { recursive: true })
+    await writeFile(full, text)
     files[path] = createHash("sha256").update(text).digest("hex")
   }
   const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`
@@ -82,15 +82,17 @@ export async function exportDocs(
     reason: string
   }>("SELECT doc_id, n, text, by, at, reason FROM doc_snapshots ORDER BY doc_id, n")
   const snapshotsOf = groupBy(snapshots, (one) => one.doc_id)
-  const index = docs.map((doc) => {
+  const index: object[] = []
+  for (const doc of docs) {
     const name = fileId(doc.id)
-    write(`docs/${name}.md`, doc.text ?? "")
-    const history = (snapshotsOf.get(doc.id) ?? []).map((one) => {
+    await write(`docs/${name}.md`, doc.text ?? "")
+    const history: object[] = []
+    for (const one of snapshotsOf.get(doc.id) ?? []) {
       const path = `docs/${name}.history/${one.n}.md`
-      write(path, one.text)
-      return { n: one.n, file: path, by: one.by, at: one.at, reason: one.reason }
-    })
-    return {
+      await write(path, one.text)
+      history.push({ n: one.n, file: path, by: one.by, at: one.at, reason: one.reason })
+    }
+    index.push({
       throneId: doc.id,
       title: doc.title,
       createdBy: doc.created_by,
@@ -101,9 +103,9 @@ export async function exportDocs(
       deleted: doc.deleted !== 0,
       file: `docs/${name}.md`,
       history,
-    }
-  })
-  write("docs.json", json(index))
+    })
+  }
+  await write("docs.json", json(index))
 
   const manifest: ExportManifest = {
     exportedAt: new Date(now()).toISOString(),
@@ -115,7 +117,7 @@ export async function exportDocs(
     files,
   }
   // The manifest names every other file, so it is written last and names none of its own.
-  writeFileSync(join(dir, "manifest.json"), json(manifest))
+  await writeFile(join(dir, "manifest.json"), json(manifest))
   return manifest
 }
 

@@ -38,7 +38,21 @@ granted to each caller.
     (`ui/src/domain/news.ts`). The one way to a model is `model.ts`, in the guard: the Worker's
     `MODEL_URL`, `MODEL_KEY` and `MODELS` (`ModelSpec`, as JSON) say which there are, `OWN_MODEL_URL`
     where a person's own key goes, and `METER`, a binding with `may` and `spent`, refuses and counts.
-    Without `METER` nothing is refused.
+    Without `METER` no model is asked but on a person's own key.
+  - `src/parts.ts` puts together what a machine has beside docs, asks and jobs:
+    its files (`files/`, rows of its database, 256 MB in all) and pages
+    (`pages/`), its secrets and connected apps (`apps/`), webhooks in,
+    notifications and alerts (`notices/`). `ask.ts` says who asks and refuses
+    another site's page, which every page an agent wrote is. `chores.ts` is
+    where a part says when it is next due.
+  - The site gives `Door` the address of `machineUrl` for whoever it signed in,
+    with `person: true` only for a person known by their own sign-in's cookie:
+    that alone may change a secret. Of a caller it does not know it hands on
+    what `openUrl` answers: webhooks, connected servers' events and the files
+    of a page's frame, whose addresses name the machine. The Worker needs
+    `SITE`, the site's origin, beside `SEALING_KEY`.
+  - Its tests ask nobody outside: names under `.example` are answered by the
+    test itself (`hosts`, `test/running.ts`).
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window
   on a phone, shipped through TestFlight; see [The iPhone app](#the-iphone-app).
 - `packages/server`: a Bun server on the host, where herdr-core's socket is. It

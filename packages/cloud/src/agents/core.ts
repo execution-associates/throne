@@ -9,6 +9,7 @@ import { toTerminal } from "../../../server/src/fleet.ts"
 import type { SdkSpec, SdkState } from "../../../server/src/sdk/runner.ts"
 import type { Session } from "../../../server/src/transcript.ts"
 import { Transcripts } from "../../../server/src/transcript.ts"
+import { home } from "../files/store.ts"
 import type { SdkAgents } from "./sdk.ts"
 import type { Dialog, Status, Turns } from "./turns.ts"
 
@@ -142,11 +143,13 @@ export class Core implements SdkAgents {
       kind && dialog ? { msg: status.msg, since: agent.statusMs, dialog } : undefined,
     )
   }
-  private raw({ address, title, labels, status, statusMs, turn, createdMs }: Agent) {
+  private raw({ address, sdk, title, labels, status, statusMs, turn, createdMs }: Agent) {
     return {
       address,
+      // What its pane and its pages are kept under, whichever terminal it is in.
+      name: sdk,
       title,
-      cwd: "/",
+      cwd: home,
       labels,
       state: "live",
       status: {
@@ -159,7 +162,7 @@ export class Core implements SdkAgents {
       created_ms: createdMs,
       cols: 100,
       rows: 40,
-      foreground: { name: "throne", cwd: "/" },
+      foreground: { name: "throne", cwd: home },
     }
   }
   agentOf(session: string): string | undefined {
@@ -227,6 +230,8 @@ export class Core implements SdkAgents {
       case "terminal.send":
         if (agent.status.dialog && params.force !== true)
           throw new CoreError("it is waiting on a dialog; answer that first", "blocked", 409)
+        if (params.if !== undefined && params.if !== agent.status.state)
+          throw new CoreError("it is at something else now", "blocked", 409)
         await this.say(agent.sdk, String(params.text))
         return { status: "working", started: true }
       case "terminal.keys":
@@ -375,7 +380,7 @@ export class Core implements SdkAgents {
   }
   spec(id: string): SdkSpec {
     this.bySdk(id)
-    return { cwd: "/", prompt: "" }
+    return { cwd: home, prompt: "" }
   }
   state(id: string): SdkState {
     const { session, status } = this.bySdk(id)

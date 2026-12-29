@@ -1,37 +1,49 @@
 // The site's part of a request, for a test: it says whose it is, which the site does after a sign-in.
 import { WorkerEntrypoint } from "cloudflare:workers"
-import { hookUrl, machineUrl } from "../src/address.ts"
+import { machineUrl, openUrl } from "../src/address.ts"
 import type { Asked, Spent } from "../src/agents/model.ts"
-import { Net as Outside } from "../src/jobs/host.ts"
+import { Net as Real } from "../src/jobs/host.ts"
 export { AgentHost, Door, Guard, Host } from "../src/worker.ts"
+
+/**
+ * The internet, for a test, where nobody else is: names under .example are the test's own servers
+ * (running.ts), and those under .example.org what its agents reach (outside.ts).
+ */
+export class Net extends Real {
+  protected override out(url: URL, init: RequestInit): Promise<Response> {
+    const { HOSTS, OUTSIDE } = this.env as unknown as Env
+    const path = url.pathname + url.search
+    if (OUTSIDE && url.hostname.endsWith(".example.org"))
+      return fetch(`${OUTSIDE}/web/${url.hostname}${path}`, init)
+    if (!url.hostname.endsWith(".example"))
+      return Promise.resolve(new Response("a test asks nobody outside", { status: 599 }))
+    const headers = new Headers(init.headers)
+    headers.set("x-test-host", url.host)
+    return fetch(HOSTS + path, { ...init, headers })
+  }
+}
 
 interface Env {
   readonly DOOR: { fetch(request: Request): Promise<Response> }
+  readonly HOSTS: string
   /** Where the test itself answers, if it does (outside.ts). */
   readonly OUTSIDE?: string
 }
 export default {
-  fetch(request: Request, env: Env): Promise<Response> {
-    const whose = request.headers.get("x-test-account")
-    // A webhook's caller is nobody the site knows. All else goes as it came, which the door refuses.
-    if (!whose) return env.DOOR.fetch(new Request(hookUrl(request.url) ?? request.url, request))
-    return env.DOOR.fetch(new Request(machineUrl(whose, request.url), request))
+  async fetch(request: Request, env: Env): Promise<Response> {
+    // A browser says it by the cookie of its sign-in, as the site's own does.
+    const cookie = /(?:^|; )account=([^;]+)/.exec(request.headers.get("cookie") ?? "")?.[1]
+    if (new URL(request.url).pathname === "/")
+      return new Response("<!doctype html><title>throne</title>", {
+        headers: { "content-type": "text/html" },
+      })
+    const whose = request.headers.get("x-test-account") ?? cookie
+    // A webhook's caller, or a page's frame, is nobody the site knows. All else goes as it came, which the door refuses.
+    if (!whose) return env.DOOR.fetch(new Request(openUrl(request.url) ?? request.url, request))
+    // As its sign-in's cookie says, and a token does not.
+    const person = request.headers.has("x-test-person") || cookie !== undefined
+    return env.DOOR.fetch(new Request(machineUrl(whose, request.url, { person }), request))
   },
-}
-
-/** The internet, where `*.example.org` is the test's. */
-export class Net extends Outside {
-  override async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url)
-    const { OUTSIDE } = this.env as unknown as Env
-    if (!OUTSIDE || !url.hostname.endsWith(".example.org")) return super.fetch(request)
-    return fetch(
-      new Request(`${OUTSIDE}/web/${url.hostname}${url.pathname}${url.search}`, request),
-      {
-        redirect: "manual",
-      },
-    )
-  }
 }
 
 /** Who counts what is spent: the test. */

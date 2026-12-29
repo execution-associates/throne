@@ -107,7 +107,7 @@ export interface TurnsDeps {
   /** The agent a conversation is in now; undefined for one that was archived. */
   readonly agentOf: (session: string) => string | undefined
   readonly status: (session: string, status: Status, ended?: boolean) => Promise<void>
-  readonly tools: (address: string) => ReadonlyMap<string, AgentTool>
+  readonly tools: (address: string) => Promise<ReadonlyMap<string, AgentTool>>
   /** The tools that the person said are always fine. */
   readonly allowed: () => Promise<ReadonlySet<string>>
   /** What no model may see; it throws when that is not known, and then nothing is sent. */
@@ -388,7 +388,8 @@ export class Turns {
     const { db } = this.deps
     const session = row.id
     const input = JSON.parse(call.input) as Record<string, unknown>
-    const tool = this.deps.tools(address).get(call.name)
+    const tools = await this.deps.tools(address)
+    const tool = tools.get(call.name)
     const set = (state: CallRow["state"], result: string | null = null, bad = false) =>
       db.run(
         "UPDATE cloud_calls SET state=?, result=?, bad=? WHERE session=? AND n=? AND id=?",
@@ -404,7 +405,7 @@ export class Turns {
       return true
     }
     if (call.name === findTool.name) {
-      const found = findTools(this.deps.tools(address), String(input.words ?? ""))
+      const found = findTools(tools, String(input.words ?? ""))
       const names = new Set([
         ...(JSON.parse(row.tools) as string[]),
         ...found.map((one) => one.name),
@@ -509,7 +510,7 @@ export class Turns {
     let body: string
     let key: string | undefined
     try {
-      const tools = this.deps.tools(address)
+      const tools = await this.deps.tools(address)
       const added = new Set(JSON.parse(row.tools) as string[])
       const offered = [
         ...[...tools.values()].filter(({ name }) => atFirst(name)),

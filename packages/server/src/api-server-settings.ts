@@ -46,9 +46,18 @@ const localOnlyTools = new Set([
   exportDocsTool,
 ])
 
+/**
+ * Of those, what the person may do on their own page where throne has no machine to do it at
+ * (`Admitted.person`, http.ts): their secrets, and every doc written out. The rest needs one.
+ */
+const personsOwn = new Set([setSecretTool, removeSecretTool, exportDocsTool])
+
 /** Whether this listener may not run the action: off the local listener, the local-only ones. */
-export const refusedOffLocal = (role: "local" | "access" | "bots", action: string): boolean =>
-  role !== "local" && localOnlyTools.has(action)
+export const refusedOffLocal = (
+  role: "local" | "access" | "bots",
+  action: string,
+  person = false,
+): boolean => role !== "local" && localOnlyTools.has(action) && !(person && personsOwn.has(action))
 
 /**
  * The local-only action an `/api` request would reach on a listener that may
@@ -61,12 +70,13 @@ export function refusedRoute(
   method: string,
   pathname: string,
   actions: ReadonlyArray<ThroneAction>,
+  person = false,
 ): string | undefined {
   if (role === "local") return undefined
   const segments = apiSegments(pathname)
   if (!segments) return undefined
   const found = matchAction(actions, method, segments)
-  return found && refusedOffLocal(role, found.action.name) ? found.action.name : undefined
+  return found && refusedOffLocal(role, found.action.name, person) ? found.action.name : undefined
 }
 
 /** The tools a listener offers: behind Access, never those that change the Access settings or the secrets. */

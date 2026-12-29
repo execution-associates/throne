@@ -6,7 +6,7 @@ import { gateAccess, Health } from "../src/healthz.ts"
 import { checkClientMetadata } from "../src/gateway/metadata.ts"
 import { boundedBody } from "../src/gateway/protocol.ts"
 import { handoff } from "../src/gateway-handoff.ts"
-import { sandbox } from "../src/gateway/codemode.ts"
+import { sandbox } from "../src/gateway/codemode-sandbox.ts"
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { type GatewayInput, mcpHeaders } from "@throne/protocol"
 import { actionTools, serveAction } from "../src/actions.ts"
@@ -1107,7 +1107,7 @@ test("compiled Bun executable embeds the code mode WASM runtime", async () => {
   )
   writeFileSync(
     src,
-    `import {sandbox} from ${JSON.stringify(join(import.meta.dir, "../src/gateway/codemode.ts"))}; console.log(JSON.stringify(await sandbox('console.log(6);return await codemode.demo({x:6})',[{name:'demo'}],async (_,args)=>args.x*7)))`,
+    `import {sandbox} from ${JSON.stringify(join(import.meta.dir, "../src/gateway/codemode-sandbox.ts"))}; console.log(JSON.stringify(await sandbox('console.log(6);return await codemode.demo({x:6})',[{name:'demo'}],async (_,args)=>args.x*7)))`,
   )
   const built = Bun.spawnSync([
     process.execPath,

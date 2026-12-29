@@ -7,8 +7,6 @@ import type { Db } from "@throne/chat-server/pg"
 import type { ThroneAction } from "../../server/src/actions.ts"
 import { actionTools } from "../../server/src/actions.ts"
 import { agentAskTools, serveAgentAsks } from "../../server/src/agent-asks-http.ts"
-import { AgentSecrets } from "../../server/src/agent-secrets.ts"
-import { agentSecretActions } from "../../server/src/api-agent-secrets.ts"
 import { calendarActions } from "../../server/src/api-calendar.ts"
 import { docActions } from "../../server/src/api-docs.ts"
 import { toolsFor } from "../../server/src/api-server-settings.ts"
@@ -16,21 +14,20 @@ import { readCalendar, writeCalendar } from "../../server/src/calendar.ts"
 import { ownerAccess } from "../../server/src/doc-access.ts"
 import { type DocSocketData, DocSockets } from "../../server/src/docs-socket.ts"
 import { DocStore } from "../../server/src/docs.ts"
-import { gatewayContext } from "../../server/src/gateway/http.ts"
-import { owner } from "../../server/src/gateway/registry.ts"
+import { gatewayInstructions } from "../../server/src/gateway/actions.ts"
 import { type Admitted, actionRoutes, httpHandler, route } from "../../server/src/http.ts"
 import { serveJobUi } from "../../server/src/jobs/ui.ts"
-import { libraryActions } from "../../server/src/library.ts"
 import { logActions } from "../../server/src/log/actions.ts"
-import { EventLog } from "../../server/src/log/log.ts"
 import { serveMcp } from "../../server/src/mcp.ts"
 import { Sealer } from "../../server/src/sealer.ts"
-import { Agents } from "./agents/agents.ts"
 import type { AgentHost } from "./agents/host.ts"
-import { Chores } from "./chores.ts"
+import { asClient, asPage } from "./apps/secrets.ts"
+import { asked } from "./ask.ts"
 import { opened } from "./db/sqlite.ts"
 import type { Host } from "./jobs/host.ts"
+import type { Agents } from "./agents/agents.ts"
 import { Jobs } from "./jobs/jobs.ts"
+import { type Parts, parts } from "./parts.ts"
 import "./thread.ts"
 
 export interface Env {
@@ -38,6 +35,8 @@ export interface Env {
   readonly SEALING_KEY: string
   /** Its own id, by which a webhook's address names it. */
   readonly MACHINE: string
+  /** The site's own origin, where the person's page is. */
+  readonly SITE: string
   /** What it cannot do itself: its alarm, and the isolates its jobs run in. */
   readonly HOST: Host
   /** The same for its agents: models, public pages, programs, and the pages that are open. */
@@ -46,8 +45,6 @@ export interface Env {
 
 const missing = () => Response.json({ error: "not found" }, { status: 404 })
 
-/** Whoever the site speaks for: the owner, from elsewhere. */
-const theirs = { ...owner, access: true as const }
 /** What a page says of itself: no other page has anything to read for it. */
 const silent = /^\/api\/(debug\/|appearance\/scheme$|agent-asks\/viewed$)/
 
@@ -75,21 +72,29 @@ export class Machine extends DurableObject<Env> {
   private async start(): Promise<Throne> {
     const db = await opened(this.ctx.storage)
     const actions = await this.actionsOver(db)
-    const jobs = this.jobs!
-    const agents = this.agents!
+    const { secrets, agents } = this.parts
     const { asks } = agents
-    const tools = [
+    const jobs = this.jobs!
+    const tools = secrets.hidden([
       ...toolsFor("access", actionTools(agents.offered(actions))),
       ...agentAskTools(asks, () => ({ address: "", title: "claude.ai" })).map((tool) =>
         /^(get|list)_/.test(tool.name)
           ? tool
-          : { ...tool, run: (args: Record<string, unknown>) => jobs.asking(() => tool.run(args)) },
+          : {
+              ...tool,
+              run: (args: Record<string, unknown>) => this.parts.answering(() => tool.run(args)),
+            },
       ),
-    ]
-    const { routes } = actionRoutes("access", actions, (_entry, run) => run())
+    ])
+    const { routes } = actionRoutes("access", actions, (_entry, run) => this.parts.asking(run))
     const app = httpHandler([
-      route("/mcp", ({ request }) => serveMcp(request, tools)),
+      route("/mcp", ({ request }) =>
+        asClient(() =>
+          serveMcp(request, tools, () => gatewayInstructions(this.parts.apps.gateway)),
+        ),
+      ),
       ...routes,
+      ...this.parts.routes,
       route("/api/jobs/:name/ui", ({ request }, { name }) =>
         serveJobUi(request, jobs.store, name ?? ""),
       ),
@@ -98,18 +103,19 @@ export class Machine extends DurableObject<Env> {
       ),
       route("/api/agent-asks/*", async ({ request, url }) => {
         const answer = async () => (await serveAgentAsks(request, url, asks)) ?? missing()
-        return request.method === "GET" ? answer() : jobs.asking(answer)
+        return request.method === "GET" ? answer() : this.parts.answering(answer)
       }),
       route("/*", missing),
     ])
+    await this.parts.begin()
     await jobs.begin()
-    await agents.begin()
+    await this.parts.goOn()
     return {
       actions,
       jobs,
       agents,
       handle: async (entry) => {
-        const answer = await gatewayContext.run(theirs, async () => app(entry))
+        const answer = await asPage(async () => app(entry))
         if (entry.request.method !== "GET" && !silent.test(entry.url.pathname)) agents.moved()
         return answer
       },
@@ -119,56 +125,46 @@ export class Machine extends DurableObject<Env> {
 
   private docs: DocStore | undefined
   private jobs: Jobs | undefined
-  private agents: Agents | undefined
+  private parts!: Parts
 
   private async actionsOver(db: Db): Promise<ReadonlyArray<ThroneAction>> {
     const sealer = new Sealer(() => Buffer.from(this.env.SEALING_KEY, "base64"))
-    const secrets = new AgentSecrets(db, undefined, undefined, undefined, sealer)
-    // What the log must never keep, read again each time a secret changes.
-    const log = new EventLog(db)
+    this.parts = await parts({
+      db,
+      sealer,
+      machine: this.env.MACHINE,
+      site: this.env.SITE,
+      host: this.env.HOST,
+      hold: (work) => this.ctx.waitUntil(work),
+      jobs: () => this.jobs!,
+      net: this.env.AGENTS,
+      actions: () => actions,
+    })
+    const { log, secrets } = this.parts
     const docs = (this.docs = new DocStore(db, { writer: true }))
     const jobs = (this.jobs = new Jobs({
       db,
       sealer,
-      secrets,
+      secrets: secrets.secrets,
       log,
+      beside: this.parts.beside,
       host: this.env.HOST,
       machine: this.env.MACHINE,
       hold: (work) => this.ctx.waitUntil(work),
-      createAgent: (asked) => agents.start(asked),
-      agentIdle: (address) => agents.idle(address),
-      chores: new Chores(db, log, () => agents),
-    }))
-    const agents: Agents = (this.agents = await Agents.open({
-      db,
-      log,
-      secrets,
-      sealer,
-      net: this.env.AGENTS,
-      changing: (work) => jobs.changing(work),
-      asking: (work) => jobs.asking(work),
-      hold: (work) => this.ctx.waitUntil(work),
-      idle: (agent) => jobs.happened("agent_idle", agent),
-      actions: () => actions,
+      createAgent: (asked) => this.parts.agents.start(asked),
+      agentIdle: (address) => this.parts.agents.idle(address),
+      chores: this.parts.chores,
     }))
     const actions: ReadonlyArray<ThroneAction> = [
-      ...agents.actions,
       ...jobs.actions,
       ...logActions(log),
       ...calendarActions({
         settings: () => readCalendar(db),
         save: (settings) => writeCalendar(db, settings),
       }),
-      ...agentSecretActions({
-        secrets,
-        sessionOf: async () => undefined,
-        unmask: async () => {},
-        caller: () => "owner",
-        usedBy: async () => new Map(),
-        changed: async () => {},
-      }),
+      ...secrets.actions(() => this.jobs!.using()),
       ...docActions({ docs, access: ownerAccess, caller: () => "owner" }),
-      ...libraryActions(db, async () => {}),
+      ...this.parts.actions,
     ]
     return actions
   }
@@ -185,15 +181,17 @@ export class Machine extends DurableObject<Env> {
   }
 
   override async fetch(request: Request): Promise<Response> {
+    const entry = asked(request, { machine: this.env.MACHINE, site: this.env.SITE })
+    if (entry instanceof Response) return entry
     const throne = await this.ready()
-    const url = new URL(request.url)
+    const { url } = entry
     const doc = /^\/ws\/docs\/([^/]+)$/.exec(url.pathname)?.[1]
     if (doc !== undefined) {
       if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
         return new Response("expected a websocket", { status: 400 })
       return this.socket(throne.sockets, decodeURIComponent(doc))
     }
-    return throne.handle({ request, url, caller: { email: "", commonName: "" }, link: true })
+    return throne.handle(entry)
   }
 
   /** A doc's live editing: throne's own rules over a WebSocket of this object's. */

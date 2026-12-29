@@ -8,8 +8,7 @@ import puppeteer, { type Browser, type ElementHandle, type Page } from "puppetee
 import { base, useMachines } from "./running.ts"
 import { script, vars } from "./outside.ts"
 
-useMachines(vars)
-const whose = { "x-test-account": "account-ann-1" }
+const whose = { "x-test-account": "account-ann-1", "x-test-person": "1" }
 
 let built = ""
 let chrome = ""
@@ -24,7 +23,7 @@ const site = Bun.serve<{ to: string; peer?: WebSocket }>({
   idleTimeout: 0,
   async fetch(request, server) {
     const { pathname, search } = new URL(request.url)
-    if (/^\/(api|ws)\//.test(pathname)) {
+    if (/^\/(api|ws|page-files)\//.test(pathname)) {
       asked.push(`${request.method} ${pathname}`)
       const to = `${base}${pathname}${search}`
       if (pathname.startsWith("/ws/"))
@@ -38,7 +37,11 @@ const site = Bun.serve<{ to: string; peer?: WebSocket }>({
       )
       return new Response(got.body, {
         status: got.status,
-        headers: { "content-type": got.headers.get("content-type") ?? "" },
+        headers: Object.fromEntries(
+          [...got.headers].filter(
+            ([name]) => !/^(transfer-encoding|content-(length|encoding))$/.test(name),
+          ),
+        ),
       })
     }
     const file = Bun.file(join(built, pathname))
@@ -56,6 +59,7 @@ const site = Bun.serve<{ to: string; peer?: WebSocket }>({
   },
 })
 
+useMachines({ ...vars, SITE: `http://127.0.0.1:${site.port}` })
 beforeAll(async () => {
   built = mkdtempSync(join(tmpdir(), "throne-cloud-page-"))
   chrome = mkdtempSync(join(tmpdir(), "throne-cloud-chrome-"))

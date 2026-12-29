@@ -156,7 +156,11 @@ test("it is interrupted, in an answer and in a question, and goes on when it is 
   await Bun.sleep(200)
   const mine = meter.spent.slice(spent)
   expect(mine).toHaveLength(2)
-  expect(mine[0]).toMatchObject({ cut: true, tokens: { input: 100, cache_read: 1000 } })
+  expect(mine[0]).toMatchObject({ cut: true, tokens: { cache_read: 1000 } })
+  // What it began with is a floor: the rest of what was sent counts as well.
+  const { about, tokens } = mine[0]!
+  expect(tokens.input + tokens.cache_read).toBe(about)
+  expect(tokens.output).toBeGreaterThan(1)
   expect(new Set(meter.spent.map((one) => one.id)).size).toBe(meter.spent.length)
 }, 60_000)
 
@@ -306,7 +310,7 @@ test("a hostile page's words are read, and allow nothing", async () => {
     expect(text).toContain(`There is no tool ${name} here.`)
   expect(text.split("only a public http or https address can be read")).toHaveLength(3)
   expect(await docs(ann)).toBe(before)
-  expect((await ann.ask("GET", "/api/agents/allowed-tools")).body).toEqual({ tools: [] })
+  expect((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools).toEqual([])
 }, 60_000)
 
 test("an address that the agent makes up is asked about, as it can carry out what was read", async () => {

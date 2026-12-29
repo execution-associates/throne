@@ -26,7 +26,7 @@ export async function modes(
     )
       usable.push("webhook")
   }
-  return usable
+  return rt.takes ? rt.takes.filter((mode) => usable.includes(mode)) : usable
 }
 
 export function delay(failures: number) {
