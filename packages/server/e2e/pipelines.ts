@@ -459,18 +459,18 @@ export async function controls(s: System) {
     await s.page.click('[data-part="script:keep"]')
     await s.page.waitForSelector(".pipeline-part")
     await s.tool("watch_pipeline", { pipeline: "harbor", on: true })
-    await says("Watch only: nothing is sent")
+    await says("Not sending: the rest still runs")
     await s.page.screenshot({ path: `${captures}/pipeline-watch.png` })
     await s.tool("watch_pipeline", { pipeline: "harbor", on: false })
-    await says("Watch only", false)
+    await says("Not sending", false)
     // One line held, then all of it.
     const toKeep = await line("merge:merge", "script:keep")
     await s.tool("hold_pipeline", { pipeline: "harbor", line: toKeep.id })
-    await says("1 line held, 0 waiting")
+    await says("1 line on hold: 0 items waiting")
     await s.tool("release_pipeline", { pipeline: "harbor", line: toKeep.id })
-    await says("line held", false)
+    await says("on hold", false)
     await s.tool("hold_pipeline", { pipeline: "harbor" })
-    await says("Held, 0 waiting")
+    await says("On hold: 0 items waiting")
     await add({ id: "c1", text: "curlew urgent" }, { id: "c2", text: "dunlin urgent" })
     await s.until(
       async () => (await line("service:collect", "merge:merge")).waiting === 2,
@@ -495,9 +495,9 @@ export async function controls(s: System) {
     )
     assert.deepEqual((await shown()).pipeline, before.pipeline)
     await s.page.reload()
-    await says("Held, 3 waiting")
+    await says("On hold: 3 items waiting")
     await s.tool("release_pipeline", { pipeline: "harbor" })
-    await says("Held", false)
+    await says("On hold", false)
     await s.until(
       async () => ["curlew", "dunlin", "egret"].every((one) => times(`${one} urgent`) >= 1),
       "what was held",
@@ -551,6 +551,11 @@ export async function controls(s: System) {
       (await s.tool<{ job: { enabled: boolean } }>("get_job", { job: name })).job.enabled
     await s.tool("update_job", { job: "harbor", enabled: false })
     assert.deepEqual([await on("collect"), await on("spare")], [false, false])
+    // Off, its switch says so, and nothing else does.
+    await s.page.waitForFunction(() => {
+      const panel = document.querySelector(".pipeline-panel")
+      return panel !== null && !panel.querySelector(".tag") && !/held/.test(panel.textContent!)
+    })
     await add({ id: "g1", text: "pochard urgent" })
     const clock = async () => {
       const { next_fire, last_fired } = (await shown()).parts.find((one) =>

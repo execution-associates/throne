@@ -388,9 +388,11 @@ export const PipelineView = Html.component({
       )
 
     const ends = parts.filter((one) => isEnd(one))
-    const held = pipeline.held_at !== null
+    // Off, the switch above says all there is to say: only what keeps one that is on from its work is told.
+    const on = pipeline.on === true
     const waiting = lines.reduce((n, one) => n + (one.held ? (one.waiting ?? 0) : 0), 0)
     const some = lines.filter((one) => one.held).length
+    const count = `${waiting} ${waiting === 1 ? "item" : "items"} waiting`
     return h.div.class("flex min-w-0 flex-col gap-4").children(
       Problem(h, model.error),
       Panel(
@@ -398,18 +400,18 @@ export const PipelineView = Html.component({
         {
           title: "Pipeline",
           hook: "pipeline-panel",
-          description: h.span
-            .class("inline-flex items-center gap-2")
-            .children(
-              pipeline.on === false
-                ? Tag(h, `Stopped, ${waiting} waiting`)
-                : held
-                  ? Tag(h, `Held, ${waiting} waiting`)
-                  : some > 0
-                    ? Tag(h, `${some} ${some === 1 ? "line" : "lines"} held, ${waiting} waiting`)
-                    : false,
-              pipeline.watch === true && Tag(h, "Watch only: nothing is sent"),
-            ),
+          description: h.span.class("inline-flex flex-wrap items-center gap-2").children(
+            on && pipeline.held_at !== null
+              ? Tag(h, `On hold: ${count}`, { tone: "accent" })
+              : on && some > 0
+                ? Tag(h, `${some} ${some === 1 ? "line" : "lines"} on hold: ${count}`, {
+                    tone: "accent",
+                  })
+                : false,
+            on &&
+              pipeline.watch === true &&
+              Tag(h, "Not sending: the rest still runs", { tone: "accent" }),
+          ),
         },
         h.div.class("flex min-w-0 flex-wrap items-center gap-3").children(
           ends.length > 1 &&
