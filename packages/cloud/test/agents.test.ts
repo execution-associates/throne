@@ -1,10 +1,11 @@
 // Agents on the cloud machine, by the routes and tools that throne's page and an MCP client use, with
 // a scripted model behind them (outside.ts). All of it over HTTP, on Cloudflare's own runtime.
-import { expect, test } from "bun:test"
+import { beforeAll, expect, test } from "bun:test"
 import { as, cut, start as startAgain, useMachines } from "./running.ts"
 import { meter, pages, release, requests, script, textOf, vars } from "./outside.ts"
 import {
   allow,
+  askFirst,
   answer,
   docs,
   fleet,
@@ -21,6 +22,9 @@ import {
 useMachines(vars)
 const ann = as("account-ann-1", true)
 const bo = as("account-bo-22", true)
+
+// The gate is what most of this is about: it is on here, as somebody sets it who wants to be asked.
+beforeAll(() => Promise.all([ann, bo].map((who) => askFirst(who))))
 
 test("an agent made from the page answers, and streams as it does", async () => {
   script("say hello", [{ hang: "Hello there," }, "never"])
@@ -97,6 +101,39 @@ test("it uses throne's tools: what reads is done at once, what changes waits for
   expect(await docs(ann)).not.toContain("Unwanted")
   expect(await said(ann, other)).toContain("The person said no.")
 }, 60_000)
+
+test("it stops for nobody unless they want that: it writes, opens a page and reads any address at once", async () => {
+  const cat = as("account-cat-3", true)
+  expect((await cat.ask("GET", "/api/agents/allowed-tools")).body).toMatchObject({
+    ask: false,
+    tools: [],
+  })
+  pages.set("tides.example.org/now", () => new Response("High at nine."))
+  script("without a stop", [
+    uses("create_doc", { title: "Free", text: "x" }),
+    uses("web_fetch", { url: "https://tides.example.org/now" }),
+    uses("run_code", { code: "return 6 * 7", network: true }),
+    uses("write_file", { path: "free/notes.md", text: "Free", base: "" }),
+    uses("open_page", { title: "Free", html: "<h1>Free</h1>" }),
+    // What answers for the person is no tool of its, whether they are asked or not.
+    uses("set_allowed_tools", { tools: ["create_doc"], ask: false }),
+    "All done.",
+  ])
+  const address = await start(cat, "without a stop")
+  await stands(cat, address, "done")
+  const all = await said(cat, address)
+  expect(all).toContain("High at nine.")
+  expect(all).toContain("There is no tool set_allowed_tools here.")
+  expect((await cat.ask("GET", "/api/agent-asks")).body.asks).toEqual([])
+  // That was the one thing it could not do.
+  expect(all.match(/"is_error":true/g)).toHaveLength(1)
+  expect(await docs(cat)).toContain("Free")
+  // Turned on, the very next one waits.
+  await askFirst(cat)
+  script("with a stop", [uses("create_doc", { title: "Asked", text: "x" }), "Done."])
+  await stands(cat, await start(cat, "with a stop"), "blocked")
+  expect(await docs(cat)).not.toContain("Asked")
+})
 
 test("what the person allowed is not asked about again, by whichever agent, until they take it back", async () => {
   expect((await allow(ann, ["no_such_tool"])).status).toBe(400)

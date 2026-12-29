@@ -12,7 +12,7 @@ import { differs, picture } from "./picture.ts"
 import { elementOf, glow, inView, outline, scroller, stage, withText } from "./outline.ts"
 
 const paths =
-  "/now, /agents, /agent/ID (a machine's: /agent/laptop~t7), /agent/ID/changes, /bots, /bot/NAME, /bot/NAME/(chat|jobs|setup), /jobs, /jobs/NAME, /jobs/NAME/(ui|code|runs|triggers|settings), /jobs/webhooks, /scripts, /services, /runs, /library, /library/ID (a doc), /library/page/OWNER/ID (a page an agent opened), /log, /settings, /settings/(appearance|agents|models|notifications|connections|server)"
+  "/now, /agents, /agent/ID (a machine's: /agent/laptop~t7), /agent/ID/changes, /bots, /bot/NAME, /bot/NAME/(chat|jobs|setup), /jobs, /jobs/NAME (its UI when it has one, else its overview), /jobs/NAME/(ui|overview|code|runs|triggers|settings), /jobs/webhooks, /scripts, /services, /runs, /library, /library/ID (a doc), /library/page/OWNER/ID (a page an agent opened), /log, /settings, /settings/(appearance|agents|models|notifications|connections|server)"
 
 const reads = { readOnlyHint: true, openWorldHint: false } as const
 const tool = (

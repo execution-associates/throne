@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer-core"
 import { shellFiles } from "../scripts/shell.ts"
-import { allow, said, stands, start, tool, until, uses } from "./agent.ts"
+import { said, stands, start, tool, until, uses } from "./agent.ts"
 import { as, base, useMachines } from "./running.ts"
 import { requests, script, type Step, textOf, vars } from "./outside.ts"
 
@@ -193,9 +193,6 @@ const type = async (page: Page, line: string) => {
   await page.keyboard.press("Enter")
 }
 
-/** Every tool of the shell just runs. */
-const freely = () =>
-  allow(ann, ["start_terminal", "send_terminal", "send_terminal_keys", "close_terminal"])
 /** Whether no terminal is on screen yet. */
 const screenless = (page: Page) => page.evaluate(() => document.querySelector(".xterm") === null)
 
@@ -224,7 +221,6 @@ let address = ""
 let parent = ""
 let desk: Page
 test("Run that in a shell so I can see it: a terminal opens beside the agent, and it types there", async () => {
-  await freely()
   script("Which machine", ["uname -a would say."])
   const page = await opened()
   await until(async () => joined > 0)

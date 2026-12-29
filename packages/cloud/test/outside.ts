@@ -181,8 +181,12 @@ const server = Bun.serve({
       if (meter.hangs) return new Promise<Response>(() => {})
       if (meter.down) return new Response("down", { status: 503 })
       const body = await request.json()
-      if (url.pathname.endsWith("spent")) meter.spent.push(body as Spent)
-      else meter.asked.push(body as Asked)
+      if (url.pathname.endsWith("spent")) {
+        const had = meter.spent.find((one) => one.id === (body as Spent).id)
+        if (had) console.log("TWICE", Date.now(), JSON.stringify(had), JSON.stringify(body))
+        console.log("SPENT", Date.now(), (body as Spent).id)
+        meter.spent.push(body as Spent)
+      } else meter.asked.push(body as Asked)
       return Response.json(url.pathname.endsWith("may") ? meter.no : null)
     }
     const [, host, path] = /^\/web\/([^/]+)(\/.*)$/.exec(url.pathname) ?? []

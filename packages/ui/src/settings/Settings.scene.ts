@@ -74,7 +74,7 @@ describe("Settings › the search", () => {
     const names = (can?: ReadonlyArray<string>) => {
       setSaid(can)
       try {
-        return ["allowed tools", "own key"].flatMap((query) =>
+        return ["ask before acting", "own key"].flatMap((query) =>
           findSettings(query)
             .filter(({ field }) => field === null)
             .map(({ row }) => row.id),

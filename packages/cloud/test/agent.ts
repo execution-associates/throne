@@ -21,6 +21,9 @@ export const stands = (who: Who, address: string, state: string, ms?: number) =>
     const found = (await fleet(who)).find((one) => one.address === address)
     return found?.status.state === state && found
   }, ms)
+/** Has the agents of `who` ask before they act, or not, as Settings does. */
+export const askFirst = (who: Who, ask = true) =>
+  who.ask("PUT", "/api/agents/allowed-tools", { ask })
 export const start = async (who: Who, prompt: string, more: object = {}): Promise<string> => {
   const { status, body } = await who.ask("POST", "/api/agents", { prompt, scratch: true, ...more })
   if (status !== 200) throw new Error(JSON.stringify(body))
