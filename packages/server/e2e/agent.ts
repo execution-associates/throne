@@ -701,6 +701,7 @@ export async function run(s: System) {
     name: "elsewhere",
     baseUrl: "http://127.0.0.1:9/elsewhere",
     model: "example-model",
+    env: { ANTHROPIC_API_KEY: "example-key" },
   })
   const profiled = await s.tool<{ address: string }>("create_agent", {
     scratch: true,
@@ -717,10 +718,10 @@ export async function run(s: System) {
   await says("Endpoint http://127.0.0.1:9/elsewhere for example-model")
   await Bun.$`hc keys ${profiled.address} ctrl+c`.env(s.env).quiet()
   await running("bash", profiled.address)
-  await Bun.$`hc send ${profiled.address} ${'echo "others get ${ANTHROPIC_BASE_URL-Anthropic}"'}`
+  await Bun.$`hc send ${profiled.address} ${'echo "others get ${ANTHROPIC_BASE_URL-Anthropic} ${ANTHROPIC_API_KEY-keyless}"'}`
     .env(s.env)
     .quiet()
-  await says("others get Anthropic")
+  await says("others get Anthropic keyless")
   await Bun.$`hc send ${profiled.address} ${"clear; claude 'Which endpoint?'"}`.env(s.env).quiet()
   await running("claude", profiled.address)
   await says("Endpoint http://127.0.0.1:9/elsewhere for example-model")

@@ -573,7 +573,7 @@ granted to each caller.
   The shell an agent leaves when it exits has a `claude` function
   (`claudeAgain`, `launch.ts`), so a session started there by hand
   (`claude -c`) gets the mod, the gateway servers and the theme
-  too. A profile's endpoint, token and models are that function's alone:
+  too. A profile's endpoint, keys and models are that function's alone:
   another program typed there (`omp`) uses its own login.
   On another machine, `remote-mod.ts` uses Python 3 through `machine.exec` to
   check plugin settings and `~/.throne/mod/<digest>` in one call. The login

@@ -4,8 +4,6 @@
 // status line command. So throne starts programs the way a person would, from
 // their interactive login shell, which then becomes the program.
 
-import { managedEnv } from "./profiles.ts"
-
 const quote = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
 
 /** What throne gives a session that belongs to its terminal, not to one conversation in it. */
@@ -19,12 +17,13 @@ const claudeKept = new Set(["--plugin-dir", "--settings", "--mcp-config", "--app
  * person's to choose. A subcommand (`claude update`) runs as typed. Empty for
  * another program.
  *
- * The profile's endpoint, token and models are that function's alone. Left in
+ * What throne's launch set of Anthropic's own (a profile's endpoint, keys and
+ * models) is that function's alone. Left in
  * the shell they would reach every program typed there, and omp reads
  * ANTHROPIC_BASE_URL too: its Claude models would go to throne's gateway,
  * which has none.
  */
-function claudeAgain(argv: ReadonlyArray<string>): string {
+function claudeAgain(argv: ReadonlyArray<string>, env: Readonly<Record<string, string>>): string {
   if (argv[0] !== "claude") return ""
   const given: string[] = []
   for (let i = 1; i < argv.length; i++) {
@@ -44,12 +43,20 @@ function claudeAgain(argv: ReadonlyArray<string>): string {
       tests.length ? `if ${tests.map((one) => `[ ${one} ]`).join(" && ")}; then ${add}; fi` : add,
     )
   }
+  const own = Object.keys(env).filter((name) =>
+    /^(ANTHROPIC|CLAUDE_CODE)_[A-Za-z0-9_]+$/.test(name),
+  )
+  if (given.length === 0 && own.length === 0) return ""
   // The session itself does not inherit the function: a `claude` its own
   // commands run is not this terminal's agent.
   const body = [
     "() {",
     // First, so that a subcommand has them too. One the person set since is theirs.
-    `local name kept; for name in ${managedEnv.join(" ")}; do kept=${keptPrefix}$name; if [ -n "\${!kept+x}" ] && [ -z "\${!name+x}" ]; then local -x "$name=\${!kept}"; fi; done`,
+    ...(own.length
+      ? [
+          `local name kept; for name in ${own.join(" ")}; do kept=${keptPrefix}$name; if [ -n "\${!kept+x}" ] && [ -z "\${!name+x}" ]; then local -x "$name=\${!kept}"; fi; done`,
+        ]
+      : []),
     'case "${1--}" in -* | /* | *[[:space:]]*) ;; *) command claude "$@"; return ;; esac',
     'local strict= word; for word in "$@"; do [ "$word" != --strict-mcp-config ] || strict=1; done',
     ...given,
@@ -57,8 +64,10 @@ function claudeAgain(argv: ReadonlyArray<string>): string {
     "}",
   ].join("\n")
   // In the shell itself, not as arguments of `env`, where `ps` would show the token.
-  const keep = `for name in ${managedEnv.join(" ")}; do if [ -n "\${!name+x}" ]; then export "${keptPrefix}$name=\${!name}"; unset "$name"; fi; done`
-  return `${keep}; exec env ${names.map((name) => quote(`${name}=${body}`)).join(" ")} bash -li`
+  const keep = own.length
+    ? `for name in ${own.join(" ")}; do if [ -n "\${!name+x}" ]; then export "${keptPrefix}$name=\${!name}"; unset "$name"; fi; done; `
+    : ""
+  return `${keep}exec env ${names.map((name) => quote(`${name}=${body}`)).join(" ")} bash -li`
 }
 
 /** What the shell that stays holds a profile's variables under, for its `claude` function. */
@@ -78,7 +87,11 @@ const names = ["BASH_FUNC_claude%%", "__BASH_FUNC<claude>()"]
  */
 export function fromLoginShell(
   argv: ReadonlyArray<string>,
-  options: { readonly stay?: boolean } = {},
+  options: {
+    readonly stay?: boolean
+    /** What the launch adds to the terminal's environment. */
+    readonly env?: Readonly<Record<string, string>> | undefined
+  } = {},
 ): ReadonlyArray<string> {
   if (process.env.THRONE_LAUNCH_SHELL === "0" || argv.length === 0) return argv
   // `"$@"` hands over the arguments untouched, so nothing is re-quoted.
@@ -92,7 +105,7 @@ export function fromLoginShell(
         "bash",
         "-lic",
         `"$@"; ${
-          claudeAgain(argv) ||
+          claudeAgain(argv, options.env ?? {}) ||
           'if [ -n "$THRONE_OMP_CONFIG" ] && [ -f "$HOME/.throne/omp/bashrc" ]; then exec bash --rcfile "$HOME/.throne/omp/bashrc" -i; fi; exec bash -li'
         }`,
         "throne",
