@@ -9,10 +9,7 @@ import { xtermGlyphRuns } from "./vite.config.ts"
 const open = process.env.THRONE_LINKED === "open"
 const page = open ? "open.html" : "linked.html"
 /** Where it goes unless `--outDir` says otherwise. */
-let outDir = resolve(
-  import.meta.dirname,
-  open ? "../../.dev/open" : "../../desktop/connect/linked",
-)
+let outDir = resolve(import.meta.dirname, open ? "../../.dev/open" : "../../desktop/connect/linked")
 
 export default defineConfig({
   root: import.meta.dirname,
