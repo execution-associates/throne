@@ -342,7 +342,8 @@ async function both(a: System, b: System) {
     await shows(page, "You are still signed in")
     assert.equal(out.times, 0)
     out.down = false
-    await press(page, "Sign out")
+    // The one that is said it with, over the settings' own.
+    await page.click("#gate .row button")
     await page.waitForFunction(() => location.pathname === "/", { timeout: 15_000 })
     assert.equal(out.times, 1)
   } catch (error) {
