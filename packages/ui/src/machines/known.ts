@@ -194,7 +194,12 @@ export const noteFront = (model: AppModel): void => {
     Object.fromEntries(
       Object.entries(model.chatFiles).map(([key, all]) => [
         key,
-        all.filter((one) => one.state === "landed"),
+        // One still on its way ends with the app that sent it, and says so.
+        all.map((one) =>
+          one.state === "sending"
+            ? { ...one, state: "failed" as const, error: "you turned to another machine meanwhile" }
+            : one,
+        ),
       ]),
     ),
     byAgent,

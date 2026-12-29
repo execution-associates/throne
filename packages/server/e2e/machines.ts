@@ -214,7 +214,7 @@ async function both(a: System, b: System) {
         )
     }, box)
     await a.until(async () => (await files()) === 1, "the file beside what is typed")
-    await page.waitForFunction(() => !document.querySelector(".chat-files [role=progressbar]"), {
+    await page.waitForFunction(() => !document.querySelector(".chat-file-progress"), {
       timeout: 15_000,
     })
     await open("Chart the reef")
@@ -250,6 +250,11 @@ async function both(a: System, b: System) {
       const found = await page.waitForSelector(
         `xpath///*[@role="menuitem"][starts-with(normalize-space(.), ${JSON.stringify(item)})]`,
         { visible: true, timeout: 10_000 },
+      )
+      // A machine coming to the front fades in, and a press lands on nothing until it has.
+      await page.waitForFunction(
+        () => !document.documentElement.matches(":active-view-transition"),
+        { timeout: 10_000 },
       )
       await found!.click()
     }
