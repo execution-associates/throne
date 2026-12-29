@@ -1,10 +1,10 @@
 // The door to the cloud machines. Nothing here answers the internet: the site calls it, over a
 // binding of Cloudflare's, at an address that names the account it has verified (`machineUrl`), or
-// the machine a job's webhook is on (`hookUrl`). A person's request handed on as it came names
+// the machine that a webhook or a page's frame is on (`openUrl`). A person's request handed on as it came names
 // neither, and is refused.
 import { WorkerEntrypoint } from "cloudflare:workers"
 import type { Env } from "./guard.ts"
-import { hookOf, machineOf } from "./address.ts"
+import { machineOf, openOf } from "./address.ts"
 export { Guard } from "./guard.ts"
 export { Host, JobNet } from "./jobs/host.ts"
 
@@ -12,16 +12,17 @@ const missing = () => new Response("not found", { status: 404 })
 
 export class Door extends WorkerEntrypoint<Env> {
   override fetch(request: Request): Response | Promise<Response> {
-    const hook = hookOf(request.url)
-    if (hook) return this.hook(request, hook)
+    const open = openOf(request.url)
+    if (open) return this.open(request, open)
     const to = machineOf(request.url)
     if (!to) return missing()
     return this.env.GUARDS.getByName(to.account).fetch(new Request(to.url, request))
   }
 
-  private hook(request: Request, to: { machine: string; url: string }) {
+  private open(request: Request, to: NonNullable<ReturnType<typeof openOf>>) {
     // Said here: no machine is woken to say it.
-    if (request.method !== "POST") return Response.json({ error: "POST only" }, { status: 405 })
+    if (!to.method.includes(request.method))
+      return Response.json({ error: `${to.method.join(" or ")} only` }, { status: 405 })
     const { GUARDS } = this.env
     let id
     try {

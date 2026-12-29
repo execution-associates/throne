@@ -21,8 +21,22 @@ const freePort = () => {
   void server.stop(true)
   return port!
 }
+const configured = (site: string) =>
+  JSON.stringify({
+    name: "cloud-test",
+    main: "worker.js",
+    no_bundle: true,
+    ...settings,
+    vars: { SEALING_KEY: key, SITE: site },
+    services: [{ binding: "DOOR", service: "cloud-test", entrypoint: "Door" }],
+    rules: [{ type: "Text", globs: ["*.txt"], fallthrough: false }],
+    worker_loaders: [{ binding: "LOADER" }],
+    durable_objects: { bindings: [{ name: "GUARDS", class_name: "Guard" }] },
+    migrations: [{ tag: "v1", new_sqlite_classes: ["Guard"] }],
+  })
 export async function start(): Promise<void> {
   const port = freePort()
+  writeFileSync(join(dir, "wrangler.json"), configured(`http://127.0.0.1:${port}`))
   running = Bun.spawn(
     [
       join(import.meta.dir, "../node_modules/.bin/wrangler"),
@@ -80,21 +94,6 @@ export function useMachines(): void {
     writeFileSync(join(dir, "worker.js"), door)
     writeFileSync(join(dir, "throne.txt"), throne)
     writeFileSync(join(dir, "job-kit.txt"), kit)
-    writeFileSync(
-      join(dir, "wrangler.json"),
-      JSON.stringify({
-        name: "cloud-test",
-        main: "worker.js",
-        no_bundle: true,
-        ...settings,
-        vars: { SEALING_KEY: key },
-        services: [{ binding: "DOOR", service: "cloud-test", entrypoint: "Door" }],
-        rules: [{ type: "Text", globs: ["*.txt"], fallthrough: false }],
-        worker_loaders: [{ binding: "LOADER" }],
-        durable_objects: { bindings: [{ name: "GUARDS", class_name: "Guard" }] },
-        migrations: [{ tag: "v1", new_sqlite_classes: ["Guard"] }],
-      }),
-    )
     await start()
   }, 60_000)
   afterAll(async () => {
@@ -105,13 +104,17 @@ export function useMachines(): void {
   })
 }
 
-/** An account, as the site speaks for it. */
-export const as = (whose: string) => {
+/** An account, as the site speaks for it; `person`, at their own page, by a browser. */
+export const as = (whose: string, person = false) => {
+  const who = {
+    "x-test-account": whose,
+    ...(person ? { "x-test-person": "1", "sec-fetch-site": "same-origin" } : {}),
+  }
   const ask = async (method: string, path: string, body?: unknown) => {
     const got = await fetch(`${base}${path}`, {
       method,
       headers: {
-        "x-test-account": whose,
+        ...who,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -123,7 +126,7 @@ export const as = (whose: string) => {
     const got = await fetch(`${base}/mcp`, {
       method: "POST",
       headers: {
-        "x-test-account": whose,
+        ...who,
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         "MCP-Protocol-Version": "2025-06-18",
@@ -139,5 +142,12 @@ export const as = (whose: string) => {
     if (error) throw new Error(error.message)
     return { isError: result.isError === true, text: String(result.content?.[0]?.text) }
   }
-  return { ask, rpc, tool }
+  /** As a browser asks: whatever it answers, whole. */
+  const get = (path: string, init: RequestInit = {}) =>
+    fetch(`${base}${path}`, {
+      redirect: "manual",
+      ...init,
+      headers: { ...who, ...(init.headers as Record<string, string>) },
+    })
+  return { ask, rpc, tool, get }
 }

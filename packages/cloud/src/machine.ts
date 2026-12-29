@@ -19,15 +19,16 @@ import { type DocSocketData, DocSockets } from "../../server/src/docs-socket.ts"
 import { DocStore } from "../../server/src/docs.ts"
 import { type Admitted, actionRoutes, httpHandler, route } from "../../server/src/http.ts"
 import { serveJobUi } from "../../server/src/jobs/ui.ts"
-import { libraryActions } from "../../server/src/library.ts"
 import { logActions } from "../../server/src/log/actions.ts"
 import { EventLog } from "../../server/src/log/log.ts"
 import { serveMcp } from "../../server/src/mcp.ts"
 import { pinActions, Pins } from "../../server/src/pins.ts"
 import { Sealer } from "../../server/src/sealer.ts"
+import { asked } from "./ask.ts"
 import { opened } from "./db/sqlite.ts"
 import type { Host } from "./jobs/host.ts"
 import { Jobs } from "./jobs/jobs.ts"
+import { type Parts, parts } from "./parts.ts"
 import "./thread.ts"
 
 export interface Env {
@@ -35,6 +36,8 @@ export interface Env {
   readonly SEALING_KEY: string
   /** Its own id, by which a webhook's address names it. */
   readonly MACHINE: string
+  /** The site's own origin, where the person's page is. */
+  readonly SITE: string
   /** What it cannot do itself: its alarm, and the isolates its jobs run in. */
   readonly HOST: Host
 }
@@ -82,6 +85,7 @@ export class Machine extends DurableObject<Env> {
     const app = httpHandler([
       route("/mcp", ({ request }) => serveMcp(request, tools)),
       ...routes,
+      ...this.parts.routes,
       route("/api/jobs/:name/ui", ({ request }, { name }) =>
         serveJobUi(request, jobs.store, name ?? ""),
       ),
@@ -105,6 +109,7 @@ export class Machine extends DurableObject<Env> {
 
   private docs: DocStore | undefined
   private jobs: Jobs | undefined
+  private parts!: Parts
 
   private actionsOver(db: Db): ReadonlyArray<ThroneAction> {
     const sealer = new Sealer(() => Buffer.from(this.env.SEALING_KEY, "base64"))
@@ -121,6 +126,7 @@ export class Machine extends DurableObject<Env> {
       machine: this.env.MACHINE,
       hold: (work) => this.ctx.waitUntil(work),
     })
+    this.parts = parts({ db, machine: this.env.MACHINE })
     return [
       ...this.jobs.actions,
       ...logActions(log),
@@ -143,7 +149,7 @@ export class Machine extends DurableObject<Env> {
         changed: async () => {},
       }),
       ...docActions({ docs, access: ownerAccess, caller: () => "owner" }),
-      ...libraryActions(db, async () => {}),
+      ...this.parts.actions,
     ]
   }
 
@@ -153,15 +159,17 @@ export class Machine extends DurableObject<Env> {
   }
 
   override async fetch(request: Request): Promise<Response> {
+    const entry = asked(request, { machine: this.env.MACHINE, site: this.env.SITE })
+    if (entry instanceof Response) return entry
     const throne = await this.ready()
-    const url = new URL(request.url)
+    const { url } = entry
     const doc = /^\/ws\/docs\/([^/]+)$/.exec(url.pathname)?.[1]
     if (doc !== undefined) {
       if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
         return new Response("expected a websocket", { status: 400 })
       return this.socket(throne.sockets, decodeURIComponent(doc))
     }
-    return throne.handle({ request, url, caller: { email: "", commonName: "" }, link: true })
+    return throne.handle(entry)
   }
 
   /** A doc's live editing: throne's own rules over a WebSocket of this object's. */

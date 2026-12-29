@@ -13,6 +13,8 @@ export interface Env {
   readonly LOADER: WorkerLoader
   /** What each machine's own sealing key is made from: 32 bytes or more, in base64. */
   readonly SEALING_KEY: string
+  /** The origin of the site that its machines are reached at. */
+  readonly SITE: string
 }
 
 const version = createHash("sha256").update(program).digest("hex").slice(0, 16)
@@ -23,13 +25,16 @@ export class Guard extends DurableObject<Env> {
   private machine(): { fetch(request: Request): Promise<Response>; tick(): Promise<void> } {
     return this.ctx.facets.get("throne", () => {
       const id = this.ctx.id.toString()
-      const worker = this.env.LOADER.get(`${id}:${version}`, () => ({
+      // Its settings are part of the name: an isolate that is there is never given others.
+      const site = new URL(this.env.SITE).origin
+      const worker = this.env.LOADER.get(`${id}:${version}:${site}`, () => ({
         ...settings,
         mainModule: "throne.js",
         modules: { "throne.js": program },
         env: {
           SEALING_KEY: sealingKey(this.env.SEALING_KEY, id),
           MACHINE: id,
+          SITE: site,
           HOST: this.ctx.exports.Host({ props: { machine: id } }),
         },
       }))

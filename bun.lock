@@ -57,6 +57,7 @@
         "@throne/chat-server": "workspace:*",
         "@throne/docs": "workspace:*",
         "@throne/protocol": "workspace:*",
+        "effect": "^4.2.2",
         "ipaddr.js": "2.2.0",
         "sucrase": "3.35.1",
         "yjs": "13.6.33",

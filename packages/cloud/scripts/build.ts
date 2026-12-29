@@ -8,6 +8,7 @@ const server = join(cloud, "../server/src")
 
 /** Throne's modules that hold a disk, a process or Postgres, and the cloud's own of each. */
 const instead: Readonly<Record<string, string>> = {
+  [join(server, "disk.ts")]: join(cloud, "src/files/disk.ts"),
   [join(server, "gateway/events/schema-isolate.ts")]: join(cloud, "src/schema-isolate.ts"),
   [join(server, "jobs/build.ts")]: join(cloud, "src/jobs/build.ts"),
   [join(server, "jobs/process.ts")]: join(cloud, "src/jobs/process.ts"),
