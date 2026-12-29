@@ -3,7 +3,10 @@
 import { closeSync, copyFileSync, mkdirSync, openSync, writeFileSync } from "node:fs"
 
 if (process.argv[2] === "models") {
-  console.log(JSON.stringify({ models: [{ selector: "example/fast", contextWindow: 272_000 }] }))
+  // Like omp's own: a model only the provider's API names is listed once it is asked.
+  const asked = process.argv[3] === "refresh" ? [{ selector: "example/newest-1214" }] : []
+  const models = [{ selector: "example/fast", contextWindow: 272_000 }, ...asked]
+  console.log(JSON.stringify({ models }))
   process.exit(0)
 }
 

@@ -26,6 +26,7 @@ const mentionIcon: Readonly<Record<MentionKind, IconName>> = {
 const groupName: Readonly<Record<MentionGroup, string>> = {
   repo: "Repositories",
   "model:claude": "Claude Code",
+  "model:omp-role": "Oh My Pi roles",
   "model:omp": "Oh My Pi",
   agent: "Agents",
   bot: "Bots",
