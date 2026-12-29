@@ -440,78 +440,37 @@ export async function controls(s: System) {
     // Held, through a crash: collecting goes on, nothing leaves, and all of it goes once after.
     await s.page.goto(`${s.base}/jobs/harbor`)
     await s.page.waitForSelector(".pipeline-panel")
-    // The page offers no hold and no watch only: a tool begins them, and the page ends them.
-    const gone = (hook: string) =>
-      s.page.waitForFunction(
-        (at) => document.querySelector(".pipeline-panel") && !document.querySelector(at),
-        {},
-        `.${hook}`,
-      )
-    await gone("pipeline-watch")
-    await gone("pipeline-hold")
-    // Each button says what pressing it does, under the pointer and on keyboard focus, and to a screen reader.
-    const says = async (hook: string, label: string, words: RegExp, by: "pointer" | "keyboard") => {
+    // The page says what is in force and has no button for it: tools begin and end both.
+    const says = async (words: string, there = true) => {
       await s.page.waitForFunction(
-        (at, text) => {
-          const button = document.querySelector<HTMLButtonElement>(at)
-          return button?.textContent === text && !button.disabled
+        (text, wanted) => {
+          const panel = document.querySelector(".pipeline-panel")
+          return panel !== null && panel.textContent!.includes(text) === wanted
         },
         {},
-        `.${hook}`,
-        label,
+        words,
+        there,
       )
-      await s.page.mouse.move(0, 0)
-      await s.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-      await s.page.waitForFunction(() => !document.querySelector(".tip-popup[data-open]"))
-      if (by === "pointer") await s.page.hover(`.${hook}`)
-      else {
-        // A key first, so the focus is a keyboard's.
-        await s.page.keyboard.press("Shift")
-        await s.page.focus(`.${hook}`)
-      }
-      const open = `.tip-anchor:has(.${hook}) .tip-popup[data-open]`
-      await s.page.waitForSelector(open, { visible: true })
-      const tip = await s.page.$eval(open, (el) => ({
-        id: el.id,
-        role: el.getAttribute("role"),
-        text: el.textContent ?? "",
-      }))
-      assert.match(tip.text, words)
-      assert.equal(tip.role, "tooltip")
-      assert.equal(
-        await s.page.$eval(`.${hook}`, (el) => el.getAttribute("aria-describedby")),
-        tip.id,
+      const buttons = await s.page.$$eval(".pipeline-panel button, .pipeline-part button", (all) =>
+        all.map((one) => one.textContent ?? ""),
       )
+      assert.ok(!buttons.some((one) => /hold|release|watch only|for real/i.test(one)))
     }
-    await s.tool("watch_pipeline", { pipeline: "harbor", on: true })
-    await says("pipeline-watch", "Send for real", /from now on.*is not sent/, "pointer")
-    await s.page.screenshot({ path: `${captures}/pipeline-watch-tip.png` })
-    await says("pipeline-watch", "Send for real", /from now on.*is not sent/, "keyboard")
-    await s.page.click(".pipeline-watch")
-    await gone("pipeline-watch")
-    assert.equal((await shown()).pipeline.watch, false)
-    // One line held: only it has a Release beside it, in what is said of the part it goes to.
-    const toKeep = await line("merge:merge", "script:keep")
     await s.page.click('[data-part="script:keep"]')
     await s.page.waitForSelector(".pipeline-part")
-    await gone("pipeline-hold-line")
+    await s.tool("watch_pipeline", { pipeline: "harbor", on: true })
+    await says("Watch only: nothing is sent")
+    await s.page.screenshot({ path: `${captures}/pipeline-watch.png` })
+    await s.tool("watch_pipeline", { pipeline: "harbor", on: false })
+    await says("Watch only", false)
+    // One line held, then all of it.
+    const toKeep = await line("merge:merge", "script:keep")
     await s.tool("hold_pipeline", { pipeline: "harbor", line: toKeep.id })
-    await says("pipeline-hold", "Release", /once each, oldest first/, "pointer")
-    await s.page.waitForSelector(".pipeline-hold-line")
-    // Released by tool under the pointer, its tooltip does not come back with it.
+    await says("1 line held, 0 waiting")
     await s.tool("release_pipeline", { pipeline: "harbor", line: toKeep.id })
-    await gone("pipeline-hold")
-    await s.page.mouse.move(0, 0)
-    await s.tool("hold_pipeline", { pipeline: "harbor", line: toKeep.id })
-    await s.page.waitForSelector(".pipeline-hold")
-    assert.equal(await s.page.$(".tip-popup[data-open]"), null)
-    await s.page.click(".pipeline-hold-line")
-    await gone("pipeline-hold-line")
-    await gone("pipeline-hold")
-    assert.equal((await line("merge:merge", "script:keep")).held, false)
+    await says("line held", false)
     await s.tool("hold_pipeline", { pipeline: "harbor" })
-    await says("pipeline-hold", "Release", /once each, oldest first/, "pointer")
-    await s.page.waitForFunction(() => document.body.textContent!.includes("Held, 0 waiting"))
+    await says("Held, 0 waiting")
     await add({ id: "c1", text: "curlew urgent" }, { id: "c2", text: "dunlin urgent" })
     await s.until(
       async () => (await line("service:collect", "merge:merge")).waiting === 2,
@@ -536,9 +495,9 @@ export async function controls(s: System) {
     )
     assert.deepEqual((await shown()).pipeline, before.pipeline)
     await s.page.reload()
-    await s.page.waitForFunction(() => document.body.textContent!.includes("Held, 3 waiting"))
-    await s.page.click(".pipeline-hold")
-    await gone("pipeline-hold")
+    await says("Held, 3 waiting")
+    await s.tool("release_pipeline", { pipeline: "harbor" })
+    await says("Held", false)
     await s.until(
       async () => ["curlew", "dunlin", "egret"].every((one) => times(`${one} urgent`) >= 1),
       "what was held",

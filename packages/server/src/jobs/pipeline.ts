@@ -1288,7 +1288,7 @@ export class Pipelines {
         if (n > 0)
           alerts.set(`pipeline-held:${row.job_id}`, {
             question: `The pipeline ${row.name} is held, with ${n} ${n === 1 ? "item" : "items"} waiting`,
-            why: "Nothing is lost while it is held. Release it on its page in Jobs › Pipelines.",
+            why: "Nothing is lost while it is held. Ask an agent to release it (release_pipeline).",
           })
       }
       for (const edge of row.graph.edges)

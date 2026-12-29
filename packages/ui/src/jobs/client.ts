@@ -487,15 +487,6 @@ export const getPipeline = (name: string, revision?: number) =>
     "GET",
     `${pipelineAt(name)}${revision === undefined ? "" : `?revision=${revision}`}`,
   )
-/** Holds all of it or one line, or lets it go on. */
-export const holdPipeline = (name: string, on: boolean, line?: string) =>
-  read(PipelineShown)(
-    "POST",
-    `${pipelineAt(name)}/${on ? "hold" : "release"}`,
-    line === undefined ? {} : { line },
-  )
-export const watchPipeline = (name: string, on: boolean) =>
-  read(PipelineShown)("POST", `${pipelineAt(name)}/watch`, { on })
 export const listRevisions = (name: string) =>
   read(
     Schema.Struct({
