@@ -52,6 +52,10 @@ import {
 import { onSite, whyFrom } from "./why.ts"
 import type { OpenSession, Session } from "./wire.ts"
 
+/** This browser's other tabs of the page: signed out in one is signed out in all. */
+const otherTabs =
+  typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel("throne-signed-out")
+
 /** The browser's own ways, from before the page's are put over the link. */
 const ask = window.fetch.bind(window)
 const Socket = window.WebSocket
@@ -559,14 +563,31 @@ export const web: Host = {
     }
   },
   signOut: async () => {
-    // Out of the site itself. One that has no such address (404) keeps nobody signed in by it.
+    // What would open a machine again without the passkey goes first, wherever this is asked from.
+    const own = here()
+    for (const { id } of await machinesOf(own)) await dropTickets(id)
     const out = await ask("/api/signin/out", {
       ...post({}),
       signal: AbortSignal.timeout(20_000),
     }).catch(() => undefined)
-    if (!out || out.status >= 500) throw new Error("unreachable")
-    await json("/api/link/app/leave", await authorized({ method: "POST" })).catch(() => undefined)
-    await dropToken(here())
+    // Out is what the site says is out: its yes, nobody signed in (401), or, where it has no such
+    // address, nobody that it knows.
+    const gone =
+      out?.ok === true ||
+      out?.status === 401 ||
+      (out?.status === 404 && (await user().catch(() => undefined)) === null)
+    if (!gone) throw new Error("unreachable")
+    // The place at the relay is this browser's own, and may be over already.
+    try {
+      await json("/api/link/app/leave", await authorized({ method: "POST" }))
+    } catch {
+      // It is worth nothing without what is dropped here.
+    }
+    await dropToken(own)
+    otherTabs?.postMessage("out")
+  },
+  onSignedOut: (then) => {
+    if (otherTabs) otherTabs.onmessage = then
   },
   seen,
   visit: (path) => {

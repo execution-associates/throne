@@ -335,6 +335,10 @@ async function both(a: System, b: System) {
     assert.deepEqual(mistakes, [])
 
     // Out of the site, from Settings: every machine is locked, and it is said when the site didn't hear it.
+    // Another tab of this browser has a machine open too, and goes with it.
+    const beside = await page.browserContext().newPage()
+    await beside.goto(`${site}/open/`)
+    await shows(beside, "Your machines")
     await page.evaluate(() => (location.hash = "#/settings"))
     await page.waitForSelector(".settings-sign-out", { visible: true, timeout: 15_000 })
     out.down = true
@@ -346,6 +350,29 @@ async function both(a: System, b: System) {
     await page.click("#gate .row button")
     await page.waitForFunction(() => location.pathname === "/", { timeout: 15_000 })
     assert.equal(out.times, 1)
+    await beside.waitForFunction(() => location.pathname === "/", { timeout: 15_000 })
+    // And nothing is left that would open one again without the passkey.
+    await page.goto(`${site}/open/`)
+    const left = await page.evaluate(async () => {
+      const names = (await indexedDB.databases()).map((one) => one.name!)
+      let found = 0
+      for (const name of names) {
+        const db = await new Promise<IDBDatabase>((done, no) => {
+          const asked = indexedDB.open(name)
+          asked.onsuccess = () => done(asked.result)
+          asked.onerror = () => no(asked.error)
+        })
+        for (const store of ["tickets", "tokens"])
+          if (db.objectStoreNames.contains(store))
+            found += await new Promise<number>((done) => {
+              const count = db.transaction(store).objectStore(store).count()
+              count.onsuccess = () => done(count.result)
+            })
+        db.close()
+      }
+      return found
+    })
+    assert.equal(left, 0, "no ticket and no token stays")
   } catch (error) {
     await page
       .screenshot({ path: `${import.meta.dir}/../../../.dev/e2e/machines-page.png` })
