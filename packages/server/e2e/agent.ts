@@ -74,6 +74,17 @@ export async function run(s: System) {
   assert.match(address, /^t[0-9a-z]+$/)
   await send("Report the weather")
   await shown("Echo Report the weather")
+  // A wide column in an answer's table leaves the narrow one beside it its whole words.
+  await send("TABLE")
+  await page.waitForSelector(".chat-stream .prose-table td")
+  const lines = await page.$$eval(".chat-stream .prose-table :is(th, td):first-child", (cells) =>
+    cells.map((cell) => {
+      const words = document.createRange()
+      words.selectNodeContents(cell)
+      return new Set([...words.getClientRects()].map((box) => box.top)).size
+    }),
+  )
+  assert.deepEqual(lines, [1, 1])
 
   // What another mod draws at Claude Code's prompt, as the throne mod mirrors it, stands
   // by the Chat's composer: its picture and its words, gone when the mod puts it away.
