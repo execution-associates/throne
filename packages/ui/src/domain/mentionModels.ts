@@ -20,7 +20,8 @@ export const loadMentionModels = async (source: string): Promise<ReadonlyArray<M
 
 /**
  * omp's catalog is all its providers offer, hundreds of models: the ones its config
- * names come first, then the rest of those providers', so a short list shows them.
+ * names come first, in the order it names them (its roles' before its fallbacks'),
+ * then the rest of those providers', so a short list shows them.
  */
 export const usedFirst = <A extends { readonly selector: string }>(
   models: ReadonlyArray<A>,
@@ -28,7 +29,10 @@ export const usedFirst = <A extends { readonly selector: string }>(
 ): ReadonlyArray<A> => {
   const provider = (selector: string) => selector.slice(0, selector.indexOf("/"))
   const providers = new Set(used.filter((one) => !one.startsWith("@")).map(provider))
-  const rank = ({ selector }: A) =>
-    used.includes(selector) ? 0 : providers.has(provider(selector)) ? 1 : 2
+  const rank = ({ selector }: A) => {
+    const at = used.indexOf(selector)
+    if (at !== -1) return at
+    return providers.has(provider(selector)) ? used.length : used.length + 1
+  }
   return models.toSorted((a, b) => rank(a) - rank(b))
 }

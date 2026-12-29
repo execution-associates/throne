@@ -2575,7 +2575,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "list_omp_models",
       description:
-        "Every chat model a machine's omp can run (omp models --json): each one's selector (create_agent's model), name, provider and context window, in omp's order. Read on that machine in its login shell, and kept for five minutes; refresh reads it again. When omp cannot be read, models is empty and error says why.",
+        "Every chat model a machine's omp can run (omp models refresh --json): each one's selector (create_agent's model), name, provider and context window, in omp's order. Read on that machine in its login shell, and kept for five minutes; refresh reads it again. When omp cannot be read, models is empty and error says why.",
       method: "GET",
       path: "omp-models",
       input: S.Struct({
@@ -2598,10 +2598,12 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           return { models: kept.models }
         }
         try {
+          // `refresh` asks the providers: without it omp leaves out models it only found
+          // by asking, even the one its config runs by default. It needs an omp that has it.
           const read = await shellOn(on, [
             "sh",
             "-c",
-            'exec "${SHELL:-sh}" -lc "omp models --json"',
+            'exec "${SHELL:-sh}" -lc "omp models refresh --json || omp models --json"',
           ])
           if (read.code !== 0) throw new Error("omp models --json failed (is omp installed there?)")
           const models = parseOmpCatalog(read.stdout)

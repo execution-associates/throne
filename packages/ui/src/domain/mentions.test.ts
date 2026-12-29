@@ -218,8 +218,9 @@ describe("models and their harness", () => {
   })
 
   it("puts the models omp's config names before the rest of its catalog", () => {
-    const catalog = ["big/a", "mine/b", "mine/c"].map((selector) => ({ selector }))
-    expect(usedFirst(catalog, ["@slow", "mine/c"]).map((one) => one.selector)).toEqual([
+    const catalog = ["big/a", "mine/b", "mine/c", "mine/d"].map((selector) => ({ selector }))
+    expect(usedFirst(catalog, ["@slow", "mine/d", "mine/c"]).map((one) => one.selector)).toEqual([
+      "mine/d",
       "mine/c",
       "mine/b",
       "big/a",
