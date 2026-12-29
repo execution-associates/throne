@@ -41,6 +41,14 @@ Resolve conflicts here. Read `.claude/skills/wrap/SKILL.md` again now that main 
 
 ## 2. Review with fresh eyes
 
+CLAUDE.md asks for this review as soon as the work is finished, before any wrap. Note the commit it reads as it starts (`git rev-parse HEAD`), and once its findings are settled record that one, never a later one, so that its fixes count as changes since:
+
+```bash
+echo "<the commit it read>" >"$(git rev-parse --absolute-git-dir)/throne-reviewed"
+```
+
+With that file, review only what this branch changed since that commit, and go straight on to verify when it is nothing but what main brought in cleanly, the version and the notes. Without it, review the whole diff. A conflict resolved by hand is always reviewed, and so is a fix in the risky paths below. When a review is still running, wait for it rather than start another.
+
 Have a fresh subagent that did not work on the change review `git diff origin/main...HEAD`: the Agent tool with `model: "opus"` and `effort: "medium"`.
 
 The reviewer gets only the diff, this repo's CLAUDE.md and what the change is for, never this conversation's reasoning. Tell it not to edit, build or commit. How much review depends on what the diff touches:
@@ -57,7 +65,7 @@ For behavior changes, include in the review whether the changed workflow is cove
 bun run verify
 ```
 
-This is the single release gate. It includes the browser journeys in the server tests and prints the output of failed jobs. Do not run a separate end-to-end suite or substitute a subset. If anything fails, fix it here, commit, and run verification again. Never on main. It ends with `verified: tree <hash>` when it passed with nothing uncommitted: that is what lets step 5 build without running them a second time, so nothing is committed after it.
+This is the single release gate. It includes the browser journeys in the server tests and prints the output of failed jobs. Do not run a separate end-to-end suite or substitute a subset. If anything fails, fix it here, commit, and run verification again. Never on main. It ends with `verified: <hash>`. When the same files were verified while the work was being finished (CLAUDE.md asks for that), it takes seconds: a commit, the version and the release notes do not undo it, while a review's fix or anything new from main does. The stamp is also what lets step 5 build without running them a second time, so nothing but those is committed after it.
 
 ## 4. Land, under the lock
 
@@ -73,11 +81,12 @@ If another agent holds it, wait for the directory to go away in a background `un
 With the lock:
 
 ```bash
+git status --porcelain   # prints nothing: what was verified is what is committed
 git fetch origin
 git merge-base --is-ancestor origin/main HEAD && echo current
 ```
 
-When it prints `current`, main has not moved since step 1 and the verified tree is final: merge it. Otherwise main moved, and the tree must be merged and verified again. Release the lock first (`rm -rf "$LOCK"`), so the wraps behind this one land while it verifies. Then `git merge origin/main`, make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted (another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists), commit, `bun run verify`, and take the lock again from the top of this step. Review again only when resolving a conflict changed code. After two such misses, the third pass keeps the lock while it merges and verifies, so a busy main cannot starve this wrap. Then:
+Anything `git status` lists was part of what was verified and would not land: release the lock, commit it or move it away, and verify again. When it prints `current`, main has not moved since step 1 and what was verified is final: merge it. Otherwise main moved, and the tree must be merged and verified again. Release the lock first (`rm -rf "$LOCK"`), so the wraps behind this one land while it verifies. Then `git merge origin/main`, make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted (another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists), commit, `bun run verify`, and take the lock again from the top of this step. Review again only a conflict resolved by hand. After two such misses, the third pass keeps the lock while it merges and verifies, so a busy main cannot starve this wrap. Then:
 
 ```bash
 git -C "$MAIN" merge --no-ff "$feature" -m "Merge $feature: <one line>"   # the hook pushes main

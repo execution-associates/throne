@@ -371,6 +371,7 @@ import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { endPeek, leavePeek, peekEnding, peekOpen, turnPeek } from "./domain/peek.ts"
 import {
+  escapedPeek,
   leftPeek,
   peekAfter,
   peekLanding,
@@ -1467,7 +1468,6 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   plan: null,
   planState: "unknown",
   needsMe: null,
-  needsMeSettled: false,
   jobRuns: null,
   sheet: null,
   capture: { open: false, text: "", n: 0 },
@@ -2734,8 +2734,12 @@ export const App = Html.component({
           ...model,
           menu: { target: message.target, x: message.x, y: message.y, n: model.menus + 1 },
           menus: model.menus + 1,
-          // The menu takes the place of a peek that was only looked at.
-          peek: model.peek?.stage === "kept" ? model.peek : null,
+          // A row's menu opens beside its own peek; any other takes the place of one only looked at.
+          peek:
+            model.peek?.stage === "kept" ||
+            (peekOpen(model.peek) && model.peek.target === message.target)
+              ? model.peek
+              : null,
         })
       case "EnteredPeek":
         // Back under the pointer as a kept one closes, or already on its way; and one on
@@ -2766,13 +2770,6 @@ export const App = Html.component({
         return model.peek?.target === message.target && model.peek.stage === "shown"
           ? showPeek("kept", message.target)
           : model
-      case "OpenedPeekMenu": {
-        const { target, x, y } = message
-        if (model.peek?.target !== target || !peekOpen(model.peek)) return model
-        const n = model.menus + 1
-        const kept = model.peek.stage === "kept" ? $.set(model) : showPeek("kept", target)
-        return kept.evolve({ menu: { target, x, y, n }, menus: n })
-      }
       case "KeptPeek": {
         const kept = showPeek("kept", message.target)
         return kept.run(FocusLanding.make({ key: peekLanding(message.target), pane: null }))
@@ -3001,8 +2998,7 @@ export const App = Html.component({
         if (kind === "agent") {
           switch (message.id) {
             case "open":
-              // From its peek, over that page or another: the peek is done with.
-              return $.set({ ...model, peek: leavePeek(model.peek) }).run(go(agentRoute(id)))
+              return $.set(model).run(go(agentRoute(id)))
             case "park":
               return park([id], raw === "agentf")
             case "rename": {
@@ -3097,9 +3093,7 @@ export const App = Html.component({
               )
         }
         if (message.id.startsWith("nav:")) {
-          return $.set({ ...model, peek: leavePeek(model.peek) }).run(
-            go(botRoute(id, message.id.slice(4) as BotTab)),
-          )
+          return $.set(model).run(go(botRoute(id, message.id.slice(4) as BotTab)))
         }
         // A link item: its anchor opened the page; the menu only closes.
         if (message.id === "remote") return $.set(model)
@@ -3264,11 +3258,10 @@ export const App = Html.component({
           ? $.set({
               ...model,
               planState: model.plan === null ? "absent" : model.planState,
-              needsMeSettled: true,
             })
-          : $.set({ ...model, needsMeSettled: true })
+          : model
       case "LoadedNeedsMe":
-        return $.set({ ...model, needsMe: message.needsMe, needsMeSettled: true })
+        return $.set({ ...model, needsMe: message.needsMe })
       case "ChangedPlanRevision":
         return model.planState === "absent" || model.plan?.revision === message.revision
           ? model
@@ -6195,6 +6188,7 @@ export const App = Html.component({
         : false
     })(),
     // A peek: shown after a moment on its button, gone as the pointer leaves it and its button.
+    // The pointer is off both on its row's menu, which holds the peek until it closes.
     model.peek?.stage === "waiting" &&
       Subscription.make("peek-rest", model.peek.target, (target) =>
         Stream.tick(peekAfter).pipe(
@@ -6204,6 +6198,7 @@ export const App = Html.component({
         ),
       ),
     model.peek !== null &&
+      model.menu === null &&
       model.peek.stage !== "kept" &&
       model.peek.stage !== "leaving" &&
       Subscription.make(
@@ -6211,6 +6206,7 @@ export const App = Html.component({
         model.peek.target,
         (target) => leftPeek(target, model.peek?.stage === "shown"),
       ),
+    peekOpen(model.peek) && Subscription.make("peek-escape", model.peek.target, () => escapedPeek),
     // A finished turn it has shown for a few seconds is seen; one that ends meanwhile has its own.
     (() => {
       const terminal = model.visible ? peekUnread(model) : undefined

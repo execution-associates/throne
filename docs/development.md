@@ -1569,8 +1569,13 @@ listeners as a normal session. `bun run setup` supplies Chrome and copies
 `bun run test` is the full suite (`bun test` at the root is bun's own runner,
 not this).
 `bun run verify` adds the static checks. CI and an unstamped deploy call the
-same job list, `infra/verify/jobs.ts` (`bun infra/verify/jobs.ts all`). Wrap runs `bun run verify` once for
-the tree it lands. A focused run during development is not a release gate.
+same job list, `infra/verify/jobs.ts` (`bun infra/verify/jobs.ts all`). It is run in
+the background as soon as a change is finished, beside `bun run dev`, whose sandbox
+is another. A pass stamps the files it ran on (`content`, `infra/src/checkout.ts`),
+committed or not, so the wrap's own `bun run verify` takes seconds: it runs only the
+checks that read the release's version and notes. Any other change, one merged from
+main included, needs a full run again; `bun run verify --again` forces one.
+A focused run during development is not a release gate.
 
 `bun run dev` (`scripts/dev.ts`) runs Vite in a sandbox of its own
 (`isb.dev-web.yaml`, so ending it never stops the build sandbox), published
@@ -2018,8 +2023,8 @@ on and what is in front of it. Each install's settings live in
 which the tools resolve with `op run`, so no secret sits in the file.
 
 `infra/deploy.ts` (`bun run deploy:script`; `--plan`, `--hotfix`) builds throne in the sandbox (the
-typechecks and tests first, unless `bun run verify` passed on this tree: its
-stamp in the checkout's git directory names that tree), then deploys it with
+typechecks and tests first, unless `bun run verify` passed on these files, all committed: its
+stamp in the checkout's git directory names them), then deploys it with
 `infra/host.ts`, holding the host's deploy lock throughout (a flock on
 `~/.local/state/lasso-deploy.lock`: a second deploy waits for the first, a
 hotfix takes the next turn, and the kernel drops it when its holder dies). It installs nothing older than what is installed (`NOT
@@ -2535,11 +2540,12 @@ A sidebar row's button is its peek (`packages/ui/src/shell/Peek.ts`): a moment
 under the pointer shows the agent's, bot's or terminal's chat or terminal over
 the page, while the pointer is on the button or the peek; a click in the peek keeps
 it open to type in, and one on the button goes to the page, as on the rest of the
-row. A tap or the keyboard on the button opens the peek kept. A finished turn (the
+row. A tap or the keyboard on the button opens the peek kept. Escape closes it wherever the
+keys are, and reaches neither a chat nor a terminal. The row of the page on screen has no peek. A finished turn (the
 row's check) counts as seen once the peek has shown it for 3 seconds, or at once
 when kept; its row keeps its place in the priority order until the pointer has left. A terminal in it is taken over at the peek's size, as on its
-page, and has no keys until it is kept. The row's menu is its right click, or a long press on touch,
-and the ☰ in its peek; archiving or deleting what a peek shows closes the peek.
+page, and has no keys until it is kept. The row's menu is its right click, or a long press on touch, and
+the ☰ in its peek; a peek on screen stays under it. Archiving or deleting what a peek shows closes the peek.
 
 The footer's tips say more of what its rings show. A quota's has the bar, with a
 notch at how far through the window it is. CPU, RAM and disk each list what uses

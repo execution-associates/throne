@@ -2,8 +2,10 @@
 // list of them. Runs where the dependencies are: in the sandbox
 // (infra/verify/verify.ts puts it there), or on a CI runner set up as one.
 //
-//   bun infra/verify/jobs.ts [check|test|all]
+//   bun infra/verify/jobs.ts [check|test|all|release]
 //
+// `release` is the checks that read a release's version and notes: all that is left to run
+// once the rest has passed on the same files (verify.ts).
 // A job's output is shown only when it fails. Exits non-zero when any job did.
 import { availableParallelism, loadavg } from "node:os"
 import { resolve } from "node:path"
@@ -170,8 +172,8 @@ const runJob = async (job: Job, cwd: string): Promise<Result> => {
 }
 
 const what = process.argv[2] ?? "all"
-if (!["check", "test", "all"].includes(what)) {
-  console.error("usage: bun infra/verify/jobs.ts [check|test|all]")
+if (!["check", "test", "all", "release"].includes(what)) {
+  console.error("usage: bun infra/verify/jobs.ts [check|test|all|release]")
   process.exit(2)
 }
 const cwd = resolve(import.meta.dir, "../..")
@@ -186,7 +188,8 @@ if (share.exitCode !== 0) process.exit(1)
 
 const early: Array<Result> = []
 let database: string | undefined
-if (what !== "check") {
+const testing = what === "test" || what === "all"
+if (testing) {
   try {
     database = process.env.THRONE_TEST_DATABASE_URL || ensurePostgres()
   } catch (error) {
@@ -205,8 +208,13 @@ process.env.THRONE_TEST_RUN = run
 // A SIGKILL (the host's end of `isb exec` killed) runs no handler here, and the jobs
 // would go on alone. Postgres is not of the run: it was started above, without the mark.
 guard(`THRONE_TEST_RUN=${run}`)
-const jobs = [...checks(), ...tests(database)].filter((job) => what === "all" || job.kind === what)
-if (what !== "check")
+const jobs = [...checks(), ...tests(database)].filter(
+  (job) =>
+    what === "all" ||
+    job.kind === what ||
+    (what === "release" && (job.name === "names" || job.name === "lint")),
+)
+if (testing)
   console.log(
     `${cpus} CPUs, ${Math.round(free)} free: ${journeysAtOnce} journeys and ${serverWorkers} server test files at once`,
   )
