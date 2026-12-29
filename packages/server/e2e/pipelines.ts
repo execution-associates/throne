@@ -456,6 +456,7 @@ export async function controls(s: System) {
       )
       assert.ok(!buttons.some((one) => /hold|release|watch only|for real/i.test(one)))
     }
+    await s.page.waitForSelector(".pipeline-map[data-ready]")
     await s.page.click('[data-part="script:keep"]')
     await s.page.waitForSelector(".pipeline-part")
     await s.tool("watch_pipeline", { pipeline: "harbor", on: true })
@@ -467,6 +468,10 @@ export async function controls(s: System) {
     const toKeep = await line("merge:merge", "script:keep")
     await s.tool("hold_pipeline", { pipeline: "harbor", line: toKeep.id })
     await says("1 line on hold: 0 items waiting")
+    // The part it goes to says which.
+    await s.page.waitForFunction(() =>
+      document.querySelector(".pipeline-part")?.textContent?.includes("on hold"),
+    )
     await s.tool("release_pipeline", { pipeline: "harbor", line: toKeep.id })
     await says("on hold", false)
     await s.tool("hold_pipeline", { pipeline: "harbor" })

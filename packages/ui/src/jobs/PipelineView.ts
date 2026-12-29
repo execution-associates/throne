@@ -241,6 +241,7 @@ export const PipelineView = Html.component({
 
     const lineRow = (line: PipelineLine) => {
       const count = [
+        line.held === true && pipeline.on === true ? "on hold" : null,
         (line.waiting ?? 0) > 0
           ? `${line.waiting} waiting${line.oldest ? `, the oldest ${ago(now, line.oldest)}` : ""}`
           : null,
