@@ -375,6 +375,7 @@ import {
   leftPeek,
   peekAfter,
   peekLanding,
+  PeekMenuAt,
   peekSeenAfter,
   PeekView,
   type PeekViewOptions,
@@ -2008,10 +2009,16 @@ export const App = Html.component({
         held[String(made)] = action
         ids.push(made)
       }
-      const next = notice({ ...base, held, made, confirm: null, menu: null }, text, { undo: ids })
       const leaving = actions.map((action) => {
         const terminal = base.world.terminals.find((one) => one.address === action.terminal)
         return terminal ? idOf(terminal) : ""
+      })
+      // A peek at one of them goes with it.
+      const peek = leaving.some((id) => base.peek?.target === `agent:${id}`)
+        ? leavePeek(base.peek)
+        : base.peek
+      const next = notice({ ...base, held, made, confirm: null, menu: null, peek }, text, {
+        undo: ids,
       })
       const run = ids.reduce(
         (step, id) => step.run(Hold.make({ id, ms: holdMs })),
@@ -2764,6 +2771,17 @@ export const App = Html.component({
         return model.peek?.target === message.target && model.peek.stage === "shown"
           ? showPeek("kept", message.target)
           : model
+      case "OpenedPeekMenu": {
+        const { target, x, y } = message
+        if (!peekOpen(model.peek) || model.peek.target !== target) return model
+        // A pressed button has no focus in Safari, so the press itself keeps the peek.
+        if (model.peek.stage !== "kept")
+          return showPeek("kept", target).run(PeekMenuAt.make({ target, x, y }))
+        if (x === 0 && y === 0) return $.run(PeekMenuAt.make({ target, x, y }))
+        const n = model.menus + 1
+        const keys = message.keys === true
+        return $.set({ ...model, menu: { target, x, y, n, keys }, menus: n })
+      }
       case "KeptPeek": {
         const kept = showPeek("kept", message.target)
         return kept.run(FocusLanding.make({ key: peekLanding(message.target), pane: null }))
@@ -6828,6 +6846,7 @@ export const App = Html.component({
             key: `menu-${menu.n}`,
             x: menu.x,
             y: menu.y,
+            keys: menu.keys,
             label: menuFor.label,
             items: menuFor.items,
             grid: menuFor.grid,

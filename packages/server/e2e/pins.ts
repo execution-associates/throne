@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { expect } from "bun:test"
 import { mkdir, rename, writeFile } from "node:fs/promises"
-import { chooseMenu, installCli, type System } from "./system.ts"
+import { chooseItem, chooseMenu, installCli, type System } from "./system.ts"
 
 type Pins = { pins: string[] }
 
@@ -265,6 +265,19 @@ async function peek(s: System, address: string) {
   await page.waitForSelector(".peek textarea.compose-field")
   assert.equal(await page.$(".peek .xterm-screen"), null)
   assert.equal(page.url(), at)
+  // Its ☰ has its row's menu, over it: Escape closes the menu alone, and the rename alone.
+  const more = '.peek [aria-label="More for Reef survey"]'
+  const noMenu = () => page.waitForFunction(() => document.querySelector('[role="menu"]') === null)
+  await page.click(more)
+  await page.waitForSelector('[role="menu"][aria-label="Reef survey"]')
+  await page.keyboard.press("Escape")
+  await noMenu()
+  assert.ok(await page.$('.peek[aria-modal="true"]'), "the peek stays")
+  await chooseMenu(page, more, "Rename…")
+  await page.waitForFunction(() => document.activeElement?.matches("input") === true)
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => document.activeElement?.matches("input") !== true)
+  assert.ok(await page.$('.peek[aria-modal="true"]'), "the peek stays")
   // Escape closes its @ list first, and leaves it open.
   await page.click(".peek textarea.compose-field")
   await page.keyboard.type("@")
@@ -358,6 +371,30 @@ async function peek(s: System, address: string) {
   await there()
   await Bun.sleep(600)
   assert.equal(await page.$(".peek"), null)
+
+  // Archived from the ☰ of a peek only looked at: it goes too, and Undo brings its row back.
+  await page.goto(at)
+  row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
+  await rest()
+  await page.waitForSelector(".peek:not([aria-modal])")
+  // Safari gives a pressed button no focus: the click alone keeps the peek. With no pointer, as
+  // from the keyboard, the menu is still by its button.
+  await page.$eval(more, (node) => (node as HTMLElement).click())
+  await page.waitForSelector('.peek[aria-modal="true"]')
+  await page.waitForSelector(".menu-item[data-highlighted]", { visible: true })
+  const [menuBox, moreBox] = await Promise.all(
+    [".menu", more].map(async (one) => (await page.$(one))!.boundingBox()),
+  )
+  assert.ok(Math.abs(menuBox!.y - (moreBox!.y + moreBox!.height)) < 12, "under its button")
+  assert.ok(menuBox!.x <= moreBox!.x && menuBox!.x + menuBox!.width >= moreBox!.x)
+  await chooseItem(page, "Archive")
+  await gone()
+  await page.waitForFunction(
+    () => document.querySelector('[aria-label="Pinned"] a[title="Reef survey"]') === null,
+  )
+  await page.waitForSelector(".notice-undo")
+  await page.click(".notice-undo")
+  await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
 }
 
 /**
