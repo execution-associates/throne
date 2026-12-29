@@ -50,8 +50,6 @@ const each =
 const hostName = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i
 const email = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
 
-const checkBriefTime = (value: string) =>
-  /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? null : "a time in HH:MM (24-hour clock)"
 export const serverSettings: ReadonlyArray<ServerSetting> = [
   {
     name: "THRONE_ACCESS_EMAILS",
@@ -284,53 +282,6 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: true,
   },
   {
-    name: "THRONE_PLAN_TIME_ZONE",
-    section: "agents",
-    kind: "text",
-    label: "Plan time zone",
-    hint: "The time zone Plan's days, due dates, rhythms and briefs follow, e.g. America/Los_Angeles. Empty: the server's.",
-    check: (timeZone) => {
-      try {
-        Intl.DateTimeFormat("en", { timeZone })
-        if (!/^[+-]/.test(timeZone)) return null
-      } catch {
-        // Intl rejects unknown zone names.
-      }
-      return "use an IANA time zone such as America/Los_Angeles"
-    },
-    localOnly: false,
-    live: true,
-  },
-  {
-    name: "THRONE_PLAN_BRIEFS",
-    section: "agents",
-    kind: "switch",
-    label: "Plan briefs",
-    hint: "Send leads a chat message when their brief has work to review.",
-    localOnly: false,
-    live: true,
-  },
-  {
-    name: "THRONE_PLAN_BRIEF_TIME",
-    section: "agents",
-    kind: "text",
-    label: "Weekday brief",
-    hint: "Plan time, HH:MM. Defaults to 08:00.",
-    check: checkBriefTime,
-    localOnly: false,
-    live: true,
-  },
-  {
-    name: "THRONE_PLAN_UPDATE_TIME",
-    section: "agents",
-    kind: "text",
-    label: "Friday project updates",
-    hint: "Plan time, HH:MM. Defaults to 15:00.",
-    check: checkBriefTime,
-    localOnly: false,
-    live: true,
-  },
-  {
     name: "THRONE_ADMIN_PERSON",
     section: "agents",
     label: "Administrator in chat",
@@ -354,6 +305,10 @@ export const retiredSettings: ReadonlyArray<string> = [
   "THRONE_CHROME",
   "THRONE_BROWSER_CPU",
   "THRONE_BROWSER_MEM",
+  "THRONE_PLAN_TIME_ZONE",
+  "THRONE_PLAN_BRIEFS",
+  "THRONE_PLAN_BRIEF_TIME",
+  "THRONE_PLAN_UPDATE_TIME",
 ]
 
 /** Both rows, and the secrets, name a setting by its former name (formerName), as every release has. */
@@ -378,18 +333,6 @@ const writeJson = (db: Db, key: string, value: Record<string, string>) =>
     key,
     JSON.stringify(value),
   )
-
-export async function planScheduleSettings(db: Db) {
-  const values = await readJson(db, kvKey)
-  return {
-    timeZone:
-      values[formerName("THRONE_PLAN_TIME_ZONE")] ||
-      Intl.DateTimeFormat().resolvedOptions().timeZone,
-    enabled: values[formerName("THRONE_PLAN_BRIEFS")] !== "0",
-    weekday: values[formerName("THRONE_PLAN_BRIEF_TIME")] || "08:00",
-    friday: values[formerName("THRONE_PLAN_UPDATE_TIME")] || "15:00",
-  }
-}
 
 /** A setting's value as kept: "" when unset. */
 export async function settingValue(db: Db, name: string): Promise<string> {
@@ -466,10 +409,6 @@ export async function startSettings(
       if (given !== "" && bringIn) {
         unused.push(setting.name)
         if ((await importedDigest(db, seen, setting)) !== digest(given)) {
-          if (setting.name === "THRONE_PLAN_TIME_ZONE") {
-            const why = setting.check?.(given)
-            if (why) throw new SettingError(`${setting.name}: ${why}`)
-          }
           await store(db, setting, given)
           await rememberDigest(db, seen, setting, given)
           imported.push(setting.name)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { fitMenu, menuMargin, startCell, stepCell, type MenuGrid } from "./Menu.ts"
+import { fitMenu, menuMargin } from "./Menu.ts"
 
 const viewport = { width: 1000, height: 650 }
 const inside = (fit: ReturnType<typeof fitMenu>, width: number) => {
@@ -63,40 +63,5 @@ describe("a menu's fit", () => {
     })
     expect(fit.x + 180).toBe(viewport.width - 16)
     inside(fit, 180)
-  })
-})
-
-describe("a calendar page's keys", () => {
-  it("walks a day left or right and a week up or down, stopping at its edges", () => {
-    expect(stepCell("ArrowRight", 3, 14, 7)).toBe(4)
-    expect(stepCell("ArrowLeft", 3, 14, 7)).toBe(2)
-    expect(stepCell("ArrowDown", 3, 14, 7)).toBe(10)
-    expect(stepCell("ArrowUp", 10, 14, 7)).toBe(3)
-    expect(stepCell("ArrowUp", 3, 14, 7)).toBeNull()
-    expect(stepCell("ArrowDown", 10, 14, 7)).toBeNull()
-    expect(stepCell("ArrowLeft", 0, 14, 7)).toBeNull()
-    expect(stepCell("ArrowRight", 13, 14, 7)).toBeNull()
-    expect(stepCell("Home", 10, 14, 7)).toBe(7)
-    expect(stepCell("End", 8, 14, 7)).toBe(13)
-    expect(stepCell("x", 3, 14, 7)).toBeNull()
-  })
-
-  it("starts on today when it can be marked, else on the latest day that can", () => {
-    const cell = (key: string, choice: string | null, today = false) => ({
-      key,
-      text: key,
-      mark: "off" as const,
-      today,
-      choice,
-      label: key,
-    })
-    const grid = (today: string | null): MenuGrid => ({
-      title: "",
-      back: "page:root",
-      columns: [],
-      rows: [[cell("a", "day:a"), cell("b", "day:b"), cell("c", today, true), cell("d", null)]],
-    })
-    expect(startCell(grid("log"))).toBe("c")
-    expect(startCell(grid(null))).toBe("b")
   })
 })

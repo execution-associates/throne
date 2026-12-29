@@ -83,10 +83,10 @@ export function machineAt(relay: TestRelay, name = "home") {
     now: () => Date.now() + clock,
     actions: () => [
       action({
-        name: "list_tasks",
-        description: "tasks",
+        name: "list_docs",
+        description: "docs",
         method: "GET",
-        path: "plan/tasks",
+        path: "docs",
         run: () => 0,
       }),
       action({
@@ -120,7 +120,7 @@ export function machineAt(relay: TestRelay, name = "home") {
         })
         return new Response(body, { headers: { "content-type": "text/event-stream" } })
       }
-      return Response.json({ tasks: ["the-plan-nobody-else-reads"] })
+      return Response.json({ docs: ["the-doc-nobody-else-reads"] })
     },
     connect: (_url, peer) => {
       const one = { peer, said: [] as string[], closed: false }

@@ -1,4 +1,3 @@
-import { linked } from "../linked/marker.ts"
 // Every row of Settings, section by section: the one list the sections, the
 // search in the header and the command palette are drawn from. `words` are the
 // fields inside a row, by their labels, so searching for a field finds its row.
@@ -125,11 +124,6 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Recent alerts",
   ]),
   row("notifications", "channels", "Alert channels", ["Webhook, Slack, Discord, heartbeat"]),
-  row("notifications", "plan", "Plan briefs", [
-    "Weekday brief",
-    "Friday project updates",
-    "Plan time zone",
-  ]),
   row("notifications", "typing", "Typing into terminals", [
     "Type answers into terminals",
     "Type page events into terminals",
@@ -181,7 +175,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Tools kept by name only",
     "Bots that search all of it",
   ]),
-  row("server", "export", "Export to Duet", ["Export Plan and the Library"]),
+  row("server", "export", "Export docs", ["Send to Duet"]),
 ]
 
 /** A row by its section and id. */
@@ -200,9 +194,7 @@ export interface FoundSetting {
 /** The rows there are on this page: "Your machines" only where another can be added. */
 /** The rows this page has. */
 export const shown = (): ReadonlyArray<SettingsRow> =>
-  settingsRows.filter((one) =>
-    one.id === "beside" ? machines() !== undefined : one.id !== "plan" || !linked(),
-  )
+  settingsRows.filter((one) => one.id !== "beside" || machines() !== undefined)
 
 /**
  * What a search finds: rows whose section and title hold every word, then the

@@ -50,10 +50,10 @@ page.control({
   t: "request",
   id: 999,
   method: "GET",
-  path: "/api/plan/tasks",
+  path: "/api/docs",
   headers: bad,
 } as never)
-said["a request after it"] = await ended(page.request("GET", "/api/plan/tasks"))
+said["a request after it"] = await ended(page.request("GET", "/api/docs"))
 for (const path of [{ toString: 1, valueOf: 1 }, null, 7]) {
   const one = await TestApp.open(relay.site, app)
   one.control({ t: "request", id: 1, method: "GET", path } as never)

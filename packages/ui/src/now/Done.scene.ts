@@ -2,7 +2,6 @@ import { EdgeBack } from "../ui/EdgeBack.ts"
 import { PaintField } from "../spindrift/Field.ts"
 import { PaintWater } from "../spindrift/Tide.ts"
 import { LoadJobRuns } from "../jobs/live.ts"
-import { LoadNeedsMe, LoadPlan } from "../plan/commands.ts"
 import { Component } from "effect/ui"
 import { AnswerPastes } from "./answerFiles.ts"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
@@ -107,8 +106,6 @@ const scene = () =>
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
       .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
-      .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
-      .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
       .resolve(LoadSetupNeed, Component.noop)
     if (s.pending.some((run) => run.command.name === RenderTexture.name))

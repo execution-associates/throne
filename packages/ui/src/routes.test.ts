@@ -12,7 +12,6 @@ import {
   jobRoute,
   oldLinkOf,
   placeOf,
-  planRoute,
   runRoute,
 } from "./routes.ts"
 
@@ -26,24 +25,9 @@ test("Library links open the index and document, old /docs links too", () => {
   expect(oldLinkOf(docsRoute)).toBeUndefined()
 })
 
-test("Plan's old Clients address opens Plan", () => {
-  const old = Option.getOrThrow(AppRoute.parse("/plan/clients"))
-  expect(oldLinkOf(old)).toEqual(AppRoute.Plan())
-  expect(href(oldLinkOf(old)!)).toBe("/plan")
-  expect(placeOf(old)).toEqual({ kind: "plan", lens: "upcoming" })
-})
-
-test("Plan opens on Upcoming, and Areas has its own address", () => {
-  expect(href(planRoute())).toBe("/plan")
-  expect(placeOf(Option.getOrThrow(AppRoute.parse("/plan")))).toEqual({
-    kind: "plan",
-    lens: "upcoming",
-  })
-  expect(href(planRoute("areas"))).toBe("/plan/areas")
-  expect(placeOf(Option.getOrThrow(AppRoute.parse("/plan/areas")))).toEqual({
-    kind: "plan",
-    lens: "areas",
-  })
+test("an address throne has no page for opens Now", () => {
+  for (const path of ["/plan", "/plan/tasks", "/plan/task/k1", "/plan/project/p1", "/task/k1"])
+    expect(Option.getOrThrow(AppRoute.parse(path))._tag).toBe("NotFound")
 })
 
 describe("askRoute", () => {

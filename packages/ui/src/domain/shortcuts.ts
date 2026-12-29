@@ -18,8 +18,6 @@ export const shortcutActions = [
   { id: "agent-view", title: "Chat or Terminal", keys: "mod+shift+j" },
   { id: "inbox", title: "The inbox", keys: "mod+j" },
   { id: "now", title: "Now", keys: "mod+u" },
-  // No key outside a Mac: Ctrl+E is the end of the line in a text field.
-  { id: "new-task", title: "New task", keys: "mod+e" },
   { id: "sidebar", title: "Hide or show the sidebar", keys: "mod+b" },
   { id: "pane", title: "Hide or show the pane beside an agent or a bot", keys: "mod+\\" },
   { id: "mode", title: "Appearance: System, Light, Dark", keys: "mod+shift+l" },
@@ -29,15 +27,22 @@ export const shortcutActions = [
 export type ShortcutId = (typeof shortcutActions)[number]["id"]
 export type ShortcutKeys = Readonly<Record<string, string>>
 
-export const defaultKeys = (id: ShortcutId, onMac = mac()): string =>
-  id === "new-task" && !onMac ? "" : shortcutActions.find((one) => one.id === id)!.keys
+export const defaultKeys = (id: ShortcutId): string =>
+  shortcutActions.find((one) => one.id === id)!.keys
+
+/**
+ * What the person chose for an action. "New task" was an action once: a key it
+ * took from another goes back to that one.
+ */
+const choiceOf = (id: ShortcutId, chosen: ShortcutKeys): string | undefined =>
+  chosen[id] === "" && chosen["new-task"] === defaultKeys(id) ? undefined : chosen[id]
 
 /** The person's key, else the default, unless they gave that one to something else. */
 export const keysFor = (id: ShortcutId, chosen: ShortcutKeys = held): string => {
-  const mine = chosen[id]
+  const mine = choiceOf(id, chosen)
   if (mine !== undefined) return mine
   const fallback = defaultKeys(id)
-  return Object.values(chosen).includes(fallback) ? "" : fallback
+  return shortcutActions.some((one) => chosen[one.id] === fallback) ? "" : fallback
 }
 
 let held: ShortcutKeys = {}
@@ -73,8 +78,8 @@ export const takenBy = (id: ShortcutId, chosen: ShortcutKeys) =>
     (one) =>
       one.id !== id &&
       [true, false].some((onMac) => {
-        const mine = chosen[id] ?? defaultKeys(id, onMac)
-        const theirs = chosen[one.id] ?? defaultKeys(one.id, onMac)
+        const mine = choiceOf(id, chosen) ?? defaultKeys(id)
+        const theirs = choiceOf(one.id, chosen) ?? defaultKeys(one.id)
         return mine !== "" && theirs !== "" && pressOf(mine, onMac) === pressOf(theirs, onMac)
       }),
   )
@@ -179,9 +184,9 @@ export const ariaKeys = (id: ShortcutId): string | undefined => {
 /** The choices once `id` has `keys` ("" for none, null for its default), and what lost its key to it. */
 export const withShortcut = (id: ShortcutId, keys: string | null, chosen: ShortcutKeys) => {
   const next: Record<string, string> = { ...chosen }
-  // Left out only when it is the default everywhere: a Mac's can be another than elsewhere.
-  if (keys === null || [true, false].every((onMac) => defaultKeys(id, onMac) === keys))
-    delete next[id]
+  for (const one of shortcutActions) if (choiceOf(one.id, chosen) === undefined) delete next[one.id]
+  delete next["new-task"]
+  if (keys === null || keys === defaultKeys(id)) delete next[id]
   else next[id] = keys
   // One key does one thing: whatever had it before loses it.
   const taken = takenBy(id, next)

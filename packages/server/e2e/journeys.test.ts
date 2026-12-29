@@ -14,7 +14,6 @@ import { run as linkBrowser } from "./link-browser.ts"
 import { run as machinesTogether } from "./machines.ts"
 import { run as log } from "./log.ts"
 import { run as mcpEvents } from "./mcp-events.ts"
-import { run as plan } from "./plan.ts"
 import { run as jobLibrary, saves } from "./job-library.ts"
 import { calls, controls as pipelineControls, run as pipelines } from "./pipelines.ts"
 import { run as setup } from "./setup.ts"
@@ -148,10 +147,5 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     "a server added by its URL has its auth detected, signs in on save and shows connected",
     () => journey("gateway-signin", gatewaySignIn),
     120_000,
-  )
-  test(
-    "Only you scrolls past eight rows, while a short list leaves Now's page scroll alone",
-    () => journey("plan", plan),
-    90_000,
   )
 })

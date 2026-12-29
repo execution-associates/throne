@@ -7,13 +7,9 @@
 // It always fits the window: below the point, or above it when there is more
 // room there, slid left or right and then up or down to stay a margin inside;
 // never taller than the window less its margins, its rows scrolling within.
-// A page that changes its height (a menu's "Log a past day…") is a new
-// opening, placed again. A page can be a calendar's days instead of rows
-// (`MenuGrid`), walked with the arrow keys.
-import { Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Menu, Positioning } from "effect/ui/kit"
-import { Effect, Schema, Stream } from "effect"
+import { Schema } from "effect"
 import { Icon, type IconName } from "../icons.ts"
 
 /** An item's icon before its label (one of icons.ts). */
@@ -136,32 +132,6 @@ export const fitMenu = (input: {
   return { x: placed.x, y: placed.y, height, side: placed.side }
 }
 
-/** A day of a calendar page: kept ●, missed ○, open today ◌, or one that does not count or is to come. */
-export type MenuGridMark = "kept" | "missed" | "open" | "off" | "future"
-
-export interface MenuGridCell {
-  /** Its day, `YYYY-MM-DD`. */
-  readonly key: string
-  /** The day of the month. */
-  readonly text: string
-  readonly mark: MenuGridMark
-  readonly today: boolean
-  /** The menu item id a click picks; null for a day that cannot be marked. */
-  readonly choice: string | null
-  /** Its words for a reader: "Dec 12: kept. Take back". */
-  readonly label: string
-}
-
-/** A page of a menu drawn as a calendar: a title, a way back, and weeks of days. */
-export interface MenuGrid {
-  readonly title: string
-  /** The item id the back button picks. */
-  readonly back: string
-  /** The weekday letters over the columns. */
-  readonly columns: ReadonlyArray<string>
-  readonly rows: ReadonlyArray<ReadonlyArray<MenuGridCell>>
-}
-
 export interface RowMenuOptions<Msg> {
   /** Distinguishes one opening from the next. */
   readonly key: string
@@ -171,8 +141,6 @@ export interface RowMenuOptions<Msg> {
   readonly keys?: boolean | undefined
   readonly label: string
   readonly items: ReadonlyArray<MenuItem>
-  /** A calendar page drawn after the items (none, for a page that is only its days). */
-  readonly grid?: MenuGrid | undefined
   readonly onChose: (id: string) => Msg
   readonly onDismissed: Msg
 }
@@ -267,215 +235,8 @@ export const RowMenu = <Msg>(h: Html.H<Msg>, options: RowMenuOptions<Msg>) => {
                   ? draw(run[0]!)
                   : menu.radioGroup(h.div.key(`group-${run[0]!.id}`)).children(run.map(draw))
               }),
-              options.grid !== undefined && Calendar(h, options.grid, options.onChose),
             ),
           ),
       ),
   })
-}
-
-const markGlyph: Record<MenuGridMark, string> = {
-  kept: "●",
-  missed: "○",
-  open: "◌",
-  off: "",
-  future: "",
-}
-
-const markTone: Record<MenuGridMark, string> = {
-  kept: "text-ink",
-  missed: "text-muted",
-  open: "text-accent",
-  off: "text-faint",
-  future: "text-faint",
-}
-
-/** The cell focus starts on: today when it can be marked, else the latest day that can. */
-export const startCell = (grid: MenuGrid): string | null => {
-  const cells = grid.rows.flat()
-  const today = cells.find((cell) => cell.today && cell.choice !== null)
-  return today?.key ?? cells.findLast((cell) => cell.choice !== null)?.key ?? null
-}
-
-/**
- * Where an arrow key moves in a calendar of `columns` days a row, from cell
- * `at` of `count`: a day left or right, a week up or down; null past an edge.
- */
-export const stepCell = (key: string, at: number, count: number, columns: number) => {
-  const to =
-    key === "ArrowLeft"
-      ? at - 1
-      : key === "ArrowRight"
-        ? at + 1
-        : key === "ArrowUp"
-          ? at - columns
-          : key === "ArrowDown"
-            ? at + columns
-            : key === "Home"
-              ? at - (at % columns)
-              : key === "End"
-                ? at - (at % columns) + columns - 1
-                : null
-  return to === null || to < 0 || to >= count ? null : to
-}
-
-/**
- * A calendar's keys: the arrows walk its days (Up from the first week goes
- * to the back button, Down from it into the days), Enter or Space marks the
- * one with focus. Focus starts on `startCell` once the menu has settled its own.
- * Escape and Tab are left to the menu, which closes.
- */
-const CalendarKeys = Mount.makeStream(
-  "MenuCalendarKeys",
-  { args: { start: Schema.NullOr(Schema.String), columns: Schema.Number } },
-  (node: HTMLElement, { start, columns }) =>
-    Stream.callback<never>(() =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          const cells = () => [...node.querySelectorAll<HTMLElement>("[data-cell]")]
-          const back = () => node.querySelector<HTMLElement>("[data-back]")
-          const first = () =>
-            cells().find((cell) => cell.dataset["cell"] === start) ??
-            cells().find((cell) => cell.getAttribute("aria-disabled") !== "true") ??
-            back()
-          const frame = requestAnimationFrame(() => first()?.focus())
-          const key = (event: KeyboardEvent) => {
-            if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
-            const target = event.target instanceof HTMLElement ? event.target : null
-            if (target === null) return
-            const all = cells()
-            const at = all.indexOf(target)
-            let to: HTMLElement | null | undefined = null
-            if (target.hasAttribute("data-back")) {
-              if (event.key === "ArrowDown") to = first()
-              else if (event.key === "Enter" || event.key === " ") to = target
-              else return
-              event.preventDefault()
-              event.stopPropagation()
-              if (to === target) target.click()
-              else to?.focus()
-              return
-            }
-            if (at < 0) return
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault()
-              event.stopPropagation()
-              if (target.getAttribute("aria-disabled") !== "true") target.click()
-              return
-            }
-            const next = stepCell(event.key, at, all.length, columns)
-            if (next === null && event.key === "ArrowUp") to = back()
-            else if (next !== null) to = all[next]
-            else if (!event.key.startsWith("Arrow") && event.key !== "Home" && event.key !== "End")
-              return
-            event.preventDefault()
-            event.stopPropagation()
-            to?.focus()
-          }
-          node.addEventListener("keydown", key)
-          return () => {
-            cancelAnimationFrame(frame)
-            node.removeEventListener("keydown", key)
-          }
-        }),
-        (stop) => Effect.sync(stop),
-      ),
-    ),
-)
-
-/** A menu page drawn as a calendar: its title with a way back, the weekdays, and its days. */
-const Calendar = <Msg>(h: Html.H<Msg>, grid: MenuGrid, onChose: (id: string) => Msg) => {
-  const titleId = `menu-grid-${grid.back}`
-  return h.div
-    .class("menu-grid flex flex-col gap-1 px-2 pb-1")
-    .onMount(CalendarKeys({ start: startCell(grid), columns: grid.columns.length }))
-    .children(
-      h.div.class("flex h-control items-center gap-1").children(
-        h.button
-          .class(
-            "menu-grid-back flex size-control flex-none cursor-pointer items-center justify-center rounded-control text-13 text-muted outline-none hover:bg-hover hover:text-strong focus-visible:bg-accent-tint focus-visible:text-accent",
-          )
-          .attr("type", "button")
-          .attr("data-back", "")
-          .attr("tabindex", "-1")
-          .attr("aria-label", "Back")
-          .attr("title", "Back")
-          .on("click", onChose(grid.back))
-          .children(Icon(h, "left", { small: true })),
-        h.span
-          .class("menu-grid-title min-w-0 flex-1 truncate-1 text-12 text-muted")
-          .attr("id", titleId)
-          .children(grid.title),
-      ),
-      h.div
-        .class("menu-grid-days flex flex-col gap-1")
-        .attr("role", "grid")
-        .attr("aria-labelledby", titleId)
-        .children(
-          h.div
-            .class("flex")
-            .attr("role", "row")
-            .children(
-              grid.columns.map((column, index) =>
-                h.span
-                  .key(String(index))
-                  .class("menu-grid-cell flex-1 text-center text-11 text-muted")
-                  .attr("role", "columnheader")
-                  .children(column),
-              ),
-            ),
-          grid.rows.map((row, index) =>
-            h.div
-              .key(`week-${index}`)
-              .class("flex")
-              .attr("role", "row")
-              .children(
-                row.map((cell) =>
-                  h.span
-                    .key(cell.key)
-                    .class("flex flex-1 justify-center")
-                    .attr("role", "gridcell")
-                    .children(
-                      (cell.choice === null ? h.button : h.button.on("click", onChose(cell.choice)))
-                        .class(
-                          "menu-grid-day flex flex-col items-center rounded-chip outline-none",
-                          cell.choice === null
-                            ? "cursor-default"
-                            : "cursor-pointer hover:bg-hover focus-visible:bg-accent-tint",
-                          cell.mark === "off" && "opacity-50",
-                          cell.today
-                            ? "rounded-chip border border-accent"
-                            : "rounded-chip border border-transparent",
-                        )
-                        .attr("type", "button")
-                        .attr("tabindex", "-1")
-                        .attr("data-cell", cell.key)
-                        .attr("data-mark", cell.mark)
-                        .attr("aria-disabled", cell.choice === null ? "true" : undefined)
-                        .attr("aria-current", cell.today ? "date" : undefined)
-                        .attr("aria-label", cell.label)
-                        .attr("title", cell.label)
-                        .children(
-                          h.span
-                            .class(
-                              "text-11",
-                              cell.today
-                                ? "text-accent"
-                                : cell.choice === null
-                                  ? "text-faint"
-                                  : "text-strong",
-                            )
-                            .attr("aria-hidden", "true")
-                            .children(cell.text),
-                          h.span
-                            .class("menu-grid-mark font-mono text-12", markTone[cell.mark])
-                            .attr("aria-hidden", "true")
-                            .children(markGlyph[cell.mark]),
-                        ),
-                    ),
-                ),
-              ),
-          ),
-        ),
-    )
 }

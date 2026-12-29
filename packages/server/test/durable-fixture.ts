@@ -90,7 +90,6 @@ export function useDurable() {
       log: (line) => lines.push(line),
     })
     work = await startDurable({
-      brief: async () => {},
       share: async (job, input) => {
         if (holds.runShare) return holds.runShare(job, input)
         shareSteps.push(job + input)

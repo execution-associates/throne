@@ -464,22 +464,15 @@ export async function run(s: System) {
   const stateOf = async (id: string) =>
     ((await (await fetch(`${mine}/${id}`, { headers })).json()) as { state: string }).state
   const now = await page.browser().newPage()
-  await now.goto(new URL("/now", page.url()).href)
+  // An address throne has no page for, as an old bookmark may be, opens Now.
+  await now.goto(new URL("/plan/tasks", page.url()).href)
+  await now.waitForFunction(() => location.pathname === "/now")
   await now.waitForSelector(".cards-slide button::-p-text(Write, but ask first)")
   assert.ok(
     await now.$eval(
       ".cards-viewport",
       (el) => el.getBoundingClientRect().height <= innerHeight * 0.6,
     ),
-  )
-  // What is slipping stands right below what needs the person.
-  await now.waitForSelector(".now-slipping")
-  assert.ok(
-    await now.evaluate(() => {
-      const top = (selector: string) =>
-        document.querySelector(selector)!.getBoundingClientRect().top
-      return top(".cards") < top(".now-slipping")
-    }),
   )
   await now.close()
   // The Inbox takes the focus a frame after it opens. With frames held back, as

@@ -27,10 +27,6 @@
 .app[data-theme^="anthropocentric"] .tabbar-tab-on .glyph {
   color: var(--white);
 }
-/* On a plain ground what is barely there elsewhere would not be there at all. */
-.app[data-theme^="anthropocentric"] :is(.plan-glance-add, .plan-star).text-faint {
-  color: var(--muted);
-}
 .app[data-theme^="anthropocentric"] .control:disabled {
   opacity: 0.75;
 }
@@ -131,7 +127,7 @@
   pointer-events: none;
 }
 
-/* Settings and the log are none of the six. */
+/* The log is none of the six. */
 .tabbar-tabs:not(:has(.tabbar-tab-on))::before {
   opacity: 0;
 }

@@ -97,8 +97,8 @@
 .peek > .field-ground {
   position: absolute;
 }
-/* One picture under everything. Text set straight on it (a chat, a terminal, the Plan's
-   lists) has a wash of the page's own colour; panels, cards and the composer are lightly frosted
+/* One picture under everything. Text set straight on it (a chat, a terminal)
+   has a wash of the page's own colour; panels, cards and the composer are lightly frosted
    sheets with some of its ink soaked into their corners. A panel inside another is only
    a line on it. The sidebar and bars are solid and soaked over any whole-window backdrop,
    the field or a picture. */
@@ -121,7 +121,6 @@
 .app[data-backdrop="whole"] :is(.main, .peek) {
   --stage: var(--wash);
 }
-.app[data-field] .view-plan,
 .app[data-backdrop="whole"] .chat-view {
   background-color: var(--wash);
 }
@@ -617,7 +616,7 @@ header > .tide > .tide-water {
     [data-arrived="fade"] {
       animation: fade-fill 220ms ease-out;
     }
-    :is(.toast, .notice, .plan-bulk) {
+    :is(.toast, .notice) {
       animation: fx-in 220ms var(--settle);
       mask-clip: no-clip;
     }
@@ -714,7 +713,6 @@ header > .tide > .tide-water {
   .chat-scroll,
   .toast,
   .notice,
-  .plan-bulk,
   .loading-reveal,
   .job-shape > *,
   .creator-advanced,

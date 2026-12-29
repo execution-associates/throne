@@ -250,7 +250,6 @@ const refusal = (r: Answered) =>
   `throne refused: ${r.json?.error ?? (r.text || `status ${r.status}`)}`
 
 const ASK_FIELDS = [
-  "task",
   "question",
   "why",
   "options",
