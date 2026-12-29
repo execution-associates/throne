@@ -1922,7 +1922,7 @@ built app through WebDriver.
 
 ## Setting a machine up
 
-A throne nobody has used yet, for agents, bots, terminals, jobs, docs or the plan
+A throne nobody has used yet, for agents, bots, terminals, jobs or docs
 (`usedBefore`), opens at `/setup`: what its agents run on, then the first of them. Settings › Agents › What agents run on
 leads back to it. The page (`packages/ui/src/setup/SetupPage.ts`) is part of
 the ordinary App, so it works over the link too. Its actions are
