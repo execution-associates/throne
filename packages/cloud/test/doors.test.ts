@@ -279,22 +279,27 @@ test("whose word it is stays with a message as long as it is there, and what say
 test("a stopped bot keeps what a job brought, and is told once it starts", async () => {
   const di = as("account-di-44", true)
   await make(di, "harbor")
+  await make(di, "tender")
   await cut()
-  change(
+  const here = "EXISTS (SELECT 1 FROM chat_bots WHERE name='tender')"
+  // The one that runs is told of the same: a round of the chat's chores goes over both.
+  const queued = (bot: string, words: string) => [
     `INSERT INTO jobs(id,name,description,enabled,revision,spec,owner_kind,owner,created_at,updated_at)
-       SELECT 'job_t','swabbing','',1,1,'{"bot":{"name":"harbor","message":"Swab the deck."}}','person','you',1,1
-       WHERE (SELECT count(*) FROM cloud_bots)=1 AND NOT EXISTS (SELECT 1 FROM chat_messages)`,
+       SELECT 'job_${bot}','for-${bot}','',1,1,'{"bot":{"name":"${bot}","message":"${words}"}}','person','you',1,1 WHERE ${here}`,
     `INSERT INTO chat_bot_events(bot_id,kind,job_id,body,count,state,created_at)
-       SELECT (SELECT id FROM chat_bots WHERE name='harbor'),'job','job_t','{"job":{"name":"swabbing","message":"Swab the deck.","time_zone":"UTC","timeout_seconds":60},"triggers":["schedule"],"first_at":"2026-01-01T00:00:00Z","last_at":"2026-01-01T00:00:00Z","payloads":[],"omitted":0}',1,'queued','2026-01-01T00:00:00Z'
-       WHERE EXISTS (SELECT 1 FROM jobs WHERE id='job_t')`,
-    "UPDATE bots SET held=1 WHERE EXISTS (SELECT 1 FROM jobs WHERE id='job_t')",
-    "UPDATE chat_bots SET channel_seen_at=1000 WHERE EXISTS (SELECT 1 FROM jobs WHERE id='job_t')",
+       SELECT (SELECT id FROM chat_bots WHERE name='${bot}'),'job','job_${bot}','{"job":{"name":"for-${bot}","message":"${words}","time_zone":"UTC","timeout_seconds":60},"triggers":["schedule"],"first_at":"2026-01-01T00:00:00Z","last_at":"2026-01-01T00:00:00Z","payloads":[],"omitted":0}',1,'queued','2026-01-01T00:00:00Z' WHERE ${here}`,
+  ]
+  change(
+    ...queued("harbor", "Swab the deck."),
+    ...queued("tender", "Coil the ropes."),
+    `UPDATE bots SET held=1 WHERE name='harbor' AND ${here}`,
+    `UPDATE chat_bots SET channel_seen_at=1000 WHERE ${here}`,
   )
   await start()
-  await tool(di, "stop_bot", { name: "harbor" }).catch(() => undefined)
-  await tool(di, "create_doc", { title: "x", text: "x" })
-  await Bun.sleep(1500)
-  expect(onDisk("chat_bot_events").find((one) => one.job_id === "job_t")!.state).toBe("queued")
+  await tool(di, "create_doc", { title: "Wakes it", text: "x" })
+  await until(async () => requests.some((one) => textOf(one).includes("Coil the ropes.")))
+  await Bun.sleep(300)
+  expect(onDisk("chat_bot_events").find((one) => one.job_id === "job_harbor")!.state).toBe("queued")
   await tool(di, "start_bot", { name: "harbor" })
   await until(async () => requests.some((one) => textOf(one).includes("Swab the deck.")))
 }, 60_000)
