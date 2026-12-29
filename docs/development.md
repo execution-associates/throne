@@ -1789,7 +1789,8 @@ on` leaves only that one.
   sees a room's name derived from the code, never the code. `throne join`
   again lets in another app; `throne devices` lists them and `throne devices
   remove <id>` closes what one has open within a second; `throne leave` ends all
-  of it. **Those two are the only real removals**: taking an app or a machine off
+  of it. What `throne devices` says is connected or open now is what a server
+  that is still running last wrote; with none, it says so. **Those two are the only real removals**: taking an app or a machine off
   the site only keeps it from the relay, and the machine still knows the app's
   key. Each command reads the identity again under a lock before it changes it,
   so a `throne join` that waited brings nothing back. The app takes no machine
