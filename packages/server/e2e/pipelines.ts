@@ -439,7 +439,16 @@ export async function controls(s: System) {
     await s.tool("create_job", { name: "harbor", files: wiring(), pipeline: true })
     // Held from its page, through a crash: collecting goes on, nothing leaves, and all of it goes once after.
     await s.page.goto(`${s.base}/jobs/harbor`)
-    await s.page.waitForSelector(".pipeline-hold")
+    await s.page.waitForSelector(".pipeline-panel")
+    // The page offers no hold and no watch only: a tool begins them, and the page ends them.
+    const gone = (hook: string) =>
+      s.page.waitForFunction(
+        (at) => document.querySelector(".pipeline-panel") && !document.querySelector(at),
+        {},
+        `.${hook}`,
+      )
+    await gone("pipeline-watch")
+    await gone("pipeline-hold")
     // Each button says what pressing it does, under the pointer and on keyboard focus, and to a screen reader.
     const says = async (hook: string, label: string, words: RegExp, by: "pointer" | "keyboard") => {
       await s.page.waitForFunction(
@@ -474,19 +483,14 @@ export async function controls(s: System) {
         tip.id,
       )
     }
-    await says(
-      "pipeline-watch",
-      "Watch only",
-      /itself sends nothing.*dropped and never sent/,
-      "pointer",
-    )
-    await s.page.screenshot({ path: `${captures}/pipeline-watch-tip.png` })
-    await s.page.click(".pipeline-watch")
+    await s.tool("watch_pipeline", { pipeline: "harbor", on: true })
     await says("pipeline-watch", "Send for real", /from now on.*is not sent/, "pointer")
+    await s.page.screenshot({ path: `${captures}/pipeline-watch-tip.png` })
+    await says("pipeline-watch", "Send for real", /from now on.*is not sent/, "keyboard")
     await s.page.click(".pipeline-watch")
-    await says("pipeline-watch", "Watch only", /dropped and never sent/, "keyboard")
-    await says("pipeline-hold", "Hold", /Nothing is lost/, "keyboard")
-    await s.page.click(".pipeline-hold")
+    await gone("pipeline-watch")
+    assert.equal((await shown()).pipeline.watch, false)
+    await s.tool("hold_pipeline", { pipeline: "harbor" })
     await says("pipeline-hold", "Release", /once each, oldest first/, "pointer")
     await s.page.waitForFunction(() => document.body.textContent!.includes("Held, 0 waiting"))
     await add({ id: "c1", text: "curlew urgent" }, { id: "c2", text: "dunlin urgent" })
@@ -515,6 +519,7 @@ export async function controls(s: System) {
     await s.page.reload()
     await s.page.waitForFunction(() => document.body.textContent!.includes("Held, 3 waiting"))
     await s.page.click(".pipeline-hold")
+    await gone("pipeline-hold")
     await s.until(
       async () => ["curlew", "dunlin", "egret"].every((one) => times(`${one} urgent`) >= 1),
       "what was held",

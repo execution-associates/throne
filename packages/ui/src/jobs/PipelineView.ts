@@ -112,8 +112,8 @@ export const PipelineMessage = UiSchema.TaggedEnum({
   Pressed: { id: Schema.String },
   PickedEnd: { end: Schema.NullOr(Schema.String) },
   PickedRevision: { revision: Schema.String },
-  ClickedHold: { on: Schema.Boolean, line: Schema.NullOr(Schema.String) },
-  ClickedWatch: { on: Schema.Boolean },
+  ClickedRelease: { line: Schema.NullOr(Schema.String) },
+  ClickedSend: {},
   OpenedTip: { id: Schema.String },
   ClosedTip: { id: Schema.String },
 })
@@ -151,24 +151,22 @@ const LoadRevisions = Command.make(
       })
     }),
 )
-const Hold = Command.make(
-  "pipeline/Hold",
-  { args: { name: Schema.String, on: Schema.Boolean, line: Schema.NullOr(Schema.String) } },
-  ({ name, on, line }) =>
-    Effect.promise(async () => answer(await holdPipeline(name, on, line ?? undefined))),
+const Release = Command.make(
+  "pipeline/Release",
+  { args: { name: Schema.String, line: Schema.NullOr(Schema.String) } },
+  ({ name, line }) =>
+    Effect.promise(async () => answer(await holdPipeline(name, false, line ?? undefined))),
 )
-const Watch = Command.make(
-  "pipeline/Watch",
-  { args: { name: Schema.String, on: Schema.Boolean } },
-  ({ name, on }) => Effect.promise(async () => answer(await watchPipeline(name, on))),
+const Send = Command.make("pipeline/Send", { args: { name: Schema.String } }, ({ name }) =>
+  Effect.promise(async () => answer(await watchPipeline(name, false))),
 )
 const reachWords: Record<string, string> = { host: "", database: "database ", program: "runs " }
-/** What pressing each of the pipeline's buttons does, by its label. */
+/**
+ * What pressing each of the pipeline's buttons does, by its label. Holding and
+ * watch only are begun by tool, so the page only ends them.
+ */
 const does = {
-  Hold: "New items are still collected, and wait where they are until you press Release. Nothing is lost.",
   Release: "Every waiting item goes on, once each, oldest first.",
-  "Watch only":
-    "Every step still runs, and scripts and pipelines inside it can still send, but this pipeline itself sends nothing to Duet, a bot, a project or a webhook. What is already waiting to be sent, digest items included, is dropped and never sent.",
   "Send for real": "Sends from now on. What passed during watch only is not sent.",
 }
 /** A database by its file's name: its folder says little and takes the room. */
@@ -227,10 +225,10 @@ export const PipelineView = Html.component({
       revision === ""
         ? $.evolve({ other: null })
         : $.run(LoadOther.make({ name: $.props.name, revision: Number(revision) })),
-    ClickedHold: ($, { on, line }) =>
-      $.evolve({ busy: true }).run(Hold.make({ name: $.props.name, on, line })),
-    ClickedWatch: ($, { on }) =>
-      $.evolve({ busy: true }).run(Watch.make({ name: $.props.name, on })),
+    ClickedRelease: ($, { line }) =>
+      $.evolve({ busy: true, tip: null }).run(Release.make({ name: $.props.name, line })),
+    ClickedSend: ($) =>
+      $.evolve({ busy: true, tip: null }).run(Send.make({ name: $.props.name })),
     OpenedTip: ($, { id }) => $.evolve({ tip: id }),
     ClosedTip: ($, { id }) => ($.model.tip === id ? $.evolve({ tip: null }) : $),
   },
@@ -324,11 +322,12 @@ export const PipelineView = Html.component({
           path === null &&
             pipeline.held_at === null &&
             pipeline.on === true &&
+            line.held === true &&
             Button(h, {
-              label: line.held ? "Release" : "Hold here",
+              label: "Release",
               hook: "pipeline-hold-line",
               pending: model.busy,
-            }).on("click", M.ClickedHold({ on: !(line.held ?? false), line: line.id })),
+            }).on("click", M.ClickedRelease({ line: line.id })),
         )
     }
 
@@ -478,16 +477,14 @@ export const PipelineView = Html.component({
             ),
           actions: [
             pipeline.on === true &&
-              explained(
-                "pipeline-watch",
-                pipeline.watch ? "Send for real" : "Watch only",
-                M.ClickedWatch({ on: !(pipeline.watch ?? false) }),
-              ),
+              pipeline.watch === true &&
+              explained("pipeline-watch", "Send for real", M.ClickedSend()),
             pipeline.on === true &&
+              (held || some > 0) &&
               explained(
                 "pipeline-hold",
-                held || some > 0 ? "Release" : "Hold",
-                M.ClickedHold({ on: !(held || some > 0), line: null }),
+                "Release",
+                M.ClickedRelease({ line: null }),
                 held ? "primary" : "secondary",
               ),
           ],
