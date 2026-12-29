@@ -32,6 +32,8 @@ export interface PartsDeps {
   readonly site: string
   /** The origin that pages' frames are loaded from. */
   readonly pages: string
+  /** Where a guest opens a bot, if the site has such a page (bots/guests.ts). */
+  readonly guestPage?: string
   readonly host: Pick<Host, "code" | "schema" | "mayAgent" | "mayTurn" | "mayDecide" | "atLimit">
   readonly most: Most
   readonly net: AgentHost
@@ -126,6 +128,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     asked: () => hold(notices.sweep()),
     site,
     here,
+    guestPage: deps.guestPage,
     sealer,
     filed: (ask) => agents.asks.filed?.(ask),
     accepts: (device, payload) => notices.accepts(device, payload),

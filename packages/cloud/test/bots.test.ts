@@ -182,6 +182,27 @@ export default Script.make("teller", { run: Effect.fn(function* () { yield* tell
   await heard(ann, "harbor", "Good.")
 }, 90_000)
 
+test("an open page hears its chat as it goes, and nobody else's page does", async () => {
+  const hears = async (who: typeof ann) => {
+    const stop = new AbortController()
+    const got = await who.get("/api/chat/stream", { signal: stop.signal })
+    expect(got.headers.get("content-type")).toStartWith("text/event-stream")
+    const one = { text: "", stop }
+    void (async () => {
+      const read = new TextDecoder()
+      for await (const part of got.body!) one.text += read.decode(part, { stream: true })
+    })().catch(() => undefined)
+    return one
+  }
+  const [mine, other] = [await hears(ann), await hears(bo)]
+  plays("call me when ready", (asked) => reply(asked, "Ready now."))
+  await say(ann, "harbor", "call me when ready")
+  await until(async () => mine.text.includes("Ready now."))
+  expect(other.text).not.toContain("Ready now.")
+  mine.stop.abort()
+  other.stop.abort()
+}, 30_000)
+
 test("deleted, nothing of it is left but its files", async () => {
   expect((await ann.ask("DELETE", "/api/bots/harbor")).status).toBe(200)
   await until(async () => (await fleet(ann)).length === 0)

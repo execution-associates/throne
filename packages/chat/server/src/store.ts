@@ -622,7 +622,6 @@ export class Store {
 
   /** People, bots, grants and devices as an admin reads them: never a token or its hash. */
   async overview(): Promise<AdminOverview> {
-    const now = this.now()
     // One snapshot: nothing changes between the reads.
     const { people, grantsOf, devicesOf, bots, grants } = await this.tx(async () => ({
       people: await this.db.all<{ id: string; name: string; disabled: number }>(
@@ -744,7 +743,6 @@ export class Store {
   // ---- a person's own view -----------------------------------------------
 
   private async botInfos(personId: string): Promise<BotInfo[]> {
-    const now = this.now()
     return (
       await this.db.all<{
         id: string

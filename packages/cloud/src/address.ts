@@ -35,16 +35,17 @@ const hook = new RegExp(
 const frame = new RegExp(`^/page-files/(${machine})-(${mark})((?:/[^/]+){3})(?:/.*)?$`)
 
 /** Who a machine is asked by, as the door tells it: the address says so, and nothing in a request can. */
-export type Asker = "person" | "account" | "nobody"
+export type Asker = "person" | "account" | "guest" | "nobody"
 const askers: Readonly<Record<Asker, string>> = {
   person: "person.throne.internal",
   account: "throne.internal",
+  guest: "guest.throne.internal",
   nobody: "nobody.throne.internal",
 }
 /** Where the door itself asks a machine for the person's open page. */
 export const personsPage = `https://${askers.person}`
 export const askerOf = (url: URL): Asker =>
-  url.host === askers.person ? "person" : url.host === askers.account ? "account" : "nobody"
+  (Object.keys(askers) as Asker[]).find((one) => url.host === askers[one]) ?? "nobody"
 
 /**
  * Where `account`'s machine answers what was asked at `url`. `person`: the site knows it by the
@@ -54,6 +55,41 @@ export const askerOf = (url: URL): Asker =>
 export function machineUrl(whose: string, url: string | URL, by?: { person: boolean }): string {
   const { pathname, search } = new URL(url)
   return `https://${by?.person === true ? persons : host}/${accountOf(whose)}${pathname}${search}`
+}
+
+const guests = "guest.machine.throne.internal"
+const guest = new RegExp(`^/(${machine})/([a-z0-9][a-z0-9-]{0,30})/([0-9a-f]{2,512})(/.*)$`)
+/**
+ * Where somebody is answered whom the site signed in and who isn't the account's person: a guest of one
+ * bot, by the address of theirs that the site has verified. `at` names the machine by its id
+ * (`Door.machine`), which a guest's page may have in its own address: it opens nothing by itself.
+ */
+export function guestUrl(
+  at: { readonly machine: string; readonly bot: string; readonly email: string },
+  url: string | URL,
+): string {
+  const { pathname, search } = new URL(url)
+  const who = Buffer.from(at.email.trim().toLowerCase()).toString("hex")
+  const path = `/${at.machine}/${at.bot}/${who}${pathname}`
+  if (!guest.test(path)) throw new Error("not a guest's address")
+  return `https://${guests}${path}${search}`
+}
+/** Which machine a guest asks, and what, as that machine is told. */
+export function guestOf(
+  address: string,
+): { machine: string; who: string; url: string } | undefined {
+  const url = new URL(address)
+  if (url.host !== guests || url.protocol !== "https:") return undefined
+  const [, at, bot, who, path] = guest.exec(url.pathname) ?? []
+  return at && bot && who
+    ? { machine: at, who, url: `https://${askers.guest}/${bot}/${who}${path}${url.search}` }
+    : undefined
+}
+const asGuest = /^\/([a-z0-9][a-z0-9-]{0,30})\/([0-9a-f]+)\/api\/chat\/(.+)$/
+/** What a guest's request asks for, on the machine; undefined where it isn't of the chat. */
+export function guestAsks(url: URL): { bot: string; email: string; path: string } | undefined {
+  const [, bot, who, path] = asGuest.exec(url.pathname) ?? []
+  return bot && who && path ? { bot, email: Buffer.from(who, "hex").toString(), path } : undefined
 }
 
 /** Refused where it is no account's id. */

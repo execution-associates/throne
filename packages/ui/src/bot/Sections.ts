@@ -185,7 +185,8 @@ export const BotPeople = Html.component({
       {
         title: "People",
         actions:
-          data === null
+          // One without an application of its own at Cloudflare has none to be out of step.
+          data === null || data.access.app === ""
             ? []
             : [
                 data.access.drifted

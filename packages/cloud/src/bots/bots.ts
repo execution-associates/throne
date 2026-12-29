@@ -28,7 +28,9 @@ import type { AgentTool } from "../agents/tools.ts"
 import type { Agents } from "../agents/agents.ts"
 import type { Here } from "../address.ts"
 import { speakAs, speaker } from "../agents/who.ts"
+import { callersOf, peopleOf } from "./callers.ts"
 import { cloudChannels } from "./channels.ts"
+import { cloudGuests } from "./guests.ts"
 import { type FileStore, home } from "../files/store.ts"
 import type { Sealer } from "../../../server/src/sealer.ts"
 import type { Refusal } from "../limits.ts"
@@ -61,6 +63,8 @@ export interface BotsDeps {
   readonly asked: () => void
   readonly site: string
   readonly here: Here
+  /** Where a guest opens a bot, without its name, if the site has such a page (guests.ts). */
+  readonly guestPage: string | undefined
   /** An ask was filed: the person's devices are told. */
   readonly filed: (ask: string) => void
   readonly sealer: Sealer
@@ -232,17 +236,24 @@ export function cloudBots(deps: BotsDeps) {
     log: (line) => console.log(line),
   })
 
+  const callers = callersOf(db, chat)
+  const onlyThem = () => {
+    if (speaker().by !== "person")
+      throw new ActionError("Only the person does this, on throne's own page.", 403)
+  }
+  const guests = cloudGuests({ chat, callers, page: deps.guestPage, changing, onlyThem })
   const channels = cloudChannels({
     db,
     sealer: deps.sealer,
     chat,
+    callers,
     asks: () => deps.agents().asks.asks,
     filed: deps.filed,
     site: deps.site,
     here: deps.here,
     changing,
     hold: deps.hold,
-    persons: () => speaker().by === "person",
+    onlyThem,
   })
 
   // ---- the open pages ---------------------------------------------------------------------------
@@ -538,6 +549,7 @@ ${instructions || "Be polite, say that you are a bot and that you were not told 
             const answer = await run(args)
             await botJobs().removeBot(name)
             await channels.forget(name)
+            await callers.forget(peopleOf(name))
             await deps.agents().forgetBot(name)
             await chat.store.deleteBot(name).catch(() => undefined)
             return answer
@@ -595,7 +607,8 @@ ${instructions || "Be polite, say that you are a bot and that you were not told 
     served,
     serve,
     channels,
-    actions: [...jobActions, ...channels.actions],
+    guest: guests.serve,
+    actions: [...jobActions, ...channels.actions, ...guests.actions],
     jobs: botJobs,
     /** What a person's page asks of the chat: throne's own door for its administrator. */
     routes: [

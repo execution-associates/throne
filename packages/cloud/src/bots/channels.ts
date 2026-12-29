@@ -17,6 +17,7 @@ import { route } from "../../../server/src/http.ts"
 import { HookLimiter, readCapped } from "../../../server/src/jobs/hook.ts"
 import type { Sealer } from "../../../server/src/sealer.ts"
 import { type Here, openPath } from "../address.ts"
+import { type Caller, type Callers, mostText } from "./callers.ts"
 
 type Kind = "telegram" | "slack"
 interface Channel {
@@ -28,19 +29,6 @@ interface Channel {
   readonly enabled: number
   readonly created: number
   readonly problem: string | null
-}
-interface Caller {
-  readonly channel: string
-  readonly outside: string
-  readonly name: string
-  /** `asked`: the person was, and has not said. */
-  readonly state: "asked" | "in" | "out"
-  readonly person: string | null
-  readonly device: string | null
-  readonly said: string | null
-  readonly sent: number
-  readonly retry: number | null
-  readonly tries: number
 }
 interface Keys {
   readonly token: string
@@ -55,10 +43,6 @@ interface Came {
   readonly id: string
 }
 
-/** What one who was let in may write, and how much may wait for an answer. */
-const rate = { perMinute: 15, burst: 10 }
-const mostWaiting = 20
-const mostText = 8000
 /** How many strangers of a channel the person is asked about at a time: a crowd is not let to ring forever. */
 const mostAsked = 5
 const mostTries = 8
@@ -214,6 +198,7 @@ export interface ChannelsDeps {
   readonly db: Db
   readonly sealer: Sealer
   readonly chat: Chat
+  readonly callers: Callers
   readonly asks: () => AgentAsks
   /** An ask was filed: the person's devices are told. */
   readonly filed: (ask: string) => void
@@ -221,42 +206,27 @@ export interface ChannelsDeps {
   readonly here: Here
   readonly changing: <A>(work: () => Promise<A>) => Promise<A>
   readonly hold: (work: Promise<unknown>) => void
-  /** Whether what runs now is the person's own doing, on their own page. */
-  readonly persons: () => boolean
+  /** Throws unless what runs now is the person's own doing, on their own page. */
+  readonly onlyThem: () => void
 }
 
 const throneItself = { address: "", title: "Throne" }
 const askKey = (channel: string, outside: string) => `caller:${channel}:${outside}`
 
 export function cloudChannels(deps: ChannelsDeps) {
-  const { db, sealer, chat, changing } = deps
-  const limiter = new HookLimiter(rate)
+  const { db, sealer, chat, callers, changing } = deps
   const door = new HookLimiter({ perMinute: 600, burst: 100 })
 
   const all = (where: string, ...given: string[]) =>
     db.all<Channel>(`SELECT * FROM cloud_channels WHERE ${where} ORDER BY created`, ...given)
   const channelOf = async (id: string) => (await all("id=?", id))[0]
   const keysOf = (one: Channel) => JSON.parse(sealer.open(one.secret)) as Keys
-  const callerOf = (channel: string, outside: string) =>
-    db.get<Caller>("SELECT * FROM cloud_callers WHERE channel=? AND outside=?", channel, outside)
+  const callerOf = callers.get
+  const pass = (channel: Channel, caller: Caller, { text, id }: Pick<Came, "text" | "id">) =>
+    callers.pass(channel.bot, caller, text, `${channel.kind}:${id}`)
   const urlOf = (one: Pick<Channel, "id">) =>
     deps.site + openPath(`/hooks/channels/${one.id}`, deps.here)
 
-  /** Puts what one of the let in wrote into the chat; false where too much of theirs waits already. */
-  const pass = async (channel: Channel, caller: Caller, came: Pick<Came, "text" | "id">) => {
-    const waiting = await db.get<{ n: number }>(
-      "SELECT count(*) AS n FROM chat_bot_events WHERE person_id=? AND state IN ('queued','claimed')",
-      caller.person!,
-    )
-    if ((waiting?.n ?? 0) >= mostWaiting) return false
-    await chat.store.sendMessage(
-      { personId: caller.person!, deviceId: caller.device! },
-      channel.bot,
-      came.text.slice(0, mostText),
-      `${channel.kind}:${came.id}`,
-    )
-    return true
-  }
   /** Somebody nobody knows wrote: the person is asked, and until they say so nothing comes of it. */
   const knock = async (channel: Channel, came: Came) => {
     const open = await db.get<{ n: number }>(
@@ -294,34 +264,9 @@ export function cloudChannels(deps: ChannelsDeps) {
 
   const admit = async (channel: Channel, caller: Caller) => {
     if (caller.state === "in") return
-    const { person, device } = await db.tx(async () => {
-      const made =
-        caller.person === null ? (await chat.store.addPerson(caller.name)).id : caller.person
-      await chat.store.setPersonDisabled(made, false)
-      await chat.store.grant(made, channel.bot, false)
-      const by = caller.device ?? (await chat.store.addDevice(made, channel.kind)).id
-      await db.run(
-        "UPDATE cloud_callers SET state='in', person=?, device=?, said=NULL WHERE channel=? AND outside=?",
-        made,
-        by,
-        channel.id,
-        caller.outside,
-      )
-      return { person: made, device: by }
-    })
-    if (caller.said)
-      await pass(channel, { ...caller, person, device }, JSON.parse(caller.said) as Came)
+    const now = await callers.admit(channel.bot, caller)
+    if (caller.said) await pass(channel, now, JSON.parse(caller.said) as Came)
   }
-  const refuse = async (channel: Channel, caller: Caller) => {
-    await db.run(
-      "UPDATE cloud_callers SET state='out', said=NULL WHERE channel=? AND outside=?",
-      channel.id,
-      caller.outside,
-    )
-    // Whatever of theirs waits is dropped as it is looked at (chat's `claim`).
-    if (caller.person) await chat.store.setPersonDisabled(caller.person, true)
-  }
-
   /** What a service sends. It is told no more than that it was taken, or not. */
   const hear = async (request: Request, id: string): Promise<Response> => {
     const no = (status: number) => new Response(null, { status })
@@ -343,7 +288,7 @@ export function cloudChannels(deps: ChannelsDeps) {
     if (came instanceof Response) return came
     if (!came || channel.enabled !== 1 || came.text.trim() === "") return no(200)
     // Taken, as far as the service knows: one that is told of a limit sends it again and again.
-    if (limiter.take(`${id} ${came.outside}`) > 0) return no(200)
+    if (!callers.mayWrite(id, came.outside)) return no(200)
     await changing(async () => {
       const caller = await callerOf(id, came.outside)
       if (!caller) await knock(channel, came)
@@ -411,10 +356,7 @@ export function cloudChannels(deps: ChannelsDeps) {
 
   // ---- what the person does with them -----------------------------------------------------------
 
-  const onlyThem = () => {
-    if (!deps.persons())
-      throw new ActionError("Only the person does this, on throne's own page.", 403)
-  }
+  const { onlyThem } = deps
   const must = async (id: string) => {
     const found = await channelOf(id)
     if (!found) throw new ActionError("no such channel", 404)
@@ -429,12 +371,11 @@ export function cloudChannels(deps: ChannelsDeps) {
     problem: one.problem,
     // What Slack is told to send its events to. Telegram was told already.
     url: one.kind === "slack" ? urlOf(one) : null,
-    callers: (
-      await db.all<Caller>(
-        "SELECT * FROM cloud_callers WHERE channel=? ORDER BY asked DESC LIMIT 200",
-        one.id,
-      )
-    ).map(({ outside, name, state }) => ({ id: outside, name, state })),
+    callers: (await callers.all(one.id)).map(({ outside, name, state }) => ({
+      id: outside,
+      name,
+      state,
+    })),
   })
   const S = Schema
   const actions: ReadonlyArray<ThroneAction> = [
@@ -517,19 +458,14 @@ export function cloudChannels(deps: ChannelsDeps) {
         const one = await must(channel)
         const who = await callerOf(channel, caller)
         if (one.bot !== name || !who) throw new ActionError("nobody of that name wrote there", 404)
-        await changing(() => (may ? admit(one, who) : refuse(one, who)))
+        await changing(() => (may ? admit(one, who) : callers.refuse(who)))
         return { channel: await shown(one) }
       },
     }),
   ]
   const remove = async (one: Channel) => {
     await services[one.kind].end(keysOf(one)).catch(() => undefined)
-    for (const { person } of await db.all<{ person: string | null }>(
-      "SELECT person FROM cloud_callers WHERE channel=?",
-      one.id,
-    ))
-      if (person) await chat.store.setPersonDisabled(person, true)
-    await db.run("DELETE FROM cloud_callers WHERE channel=?", one.id)
+    await callers.forget(one.id)
     await db.run("DELETE FROM cloud_channels WHERE id=?", one.id)
   }
 
@@ -546,7 +482,7 @@ export function cloudChannels(deps: ChannelsDeps) {
       if (!channel) return
       const may = ask.state === "answered" && ask.answer?.choice === "in"
       if (may) await changing(() => admit(channel, caller))
-      else if (caller.state === "asked") await changing(() => refuse(channel, caller))
+      else if (caller.state === "asked") await changing(() => callers.refuse(caller))
     },
     /** Something in the chat changed: an answer may be on its way out. */
     moved: () =>

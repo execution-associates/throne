@@ -1,6 +1,6 @@
 // The site's part of a request, for a test: it says whose it is, which the site does after a sign-in.
 import { WorkerEntrypoint } from "cloudflare:workers"
-import { machineUrl, openUrl } from "../src/address.ts"
+import { guestUrl, machineUrl, openUrl } from "../src/address.ts"
 import type { Asked, Spent } from "../src/agents/model.ts"
 import { Net as Real } from "../src/jobs/host.ts"
 export { AgentHost, Door, Guard, Host, Measured } from "../src/worker.ts"
@@ -70,6 +70,12 @@ export default {
     const { pathname, search } = new URL(request.url)
     const at =
       (request.headers.get("x-test-origin") ?? new URL(request.url).origin) + pathname + search
+    // The site knows a guest by a sign-in of their own.
+    const guest = request.headers.get("x-test-guest")
+    if (guest) {
+      const [machine = "", bot = "", email = ""] = guest.split(" ")
+      return env.DOOR.fetch(new Request(guestUrl({ machine, bot, email }, request.url), request))
+    }
     if (!whose)
       return env.DOOR.fetch(
         new Request(openUrl(at, { site: env.SITE, pages: env.PAGES }) ?? request.url, request),

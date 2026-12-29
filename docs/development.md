@@ -74,6 +74,12 @@ granted to each caller.
     Inbox asks once for each, five at a time for a channel. Only the person, on their page, adds a channel
     or lets anybody in. Answers go out from the chat's rows, and one that isn't taken is tried eight times. What only
     brings something in, a mail service's webhook among them, is a push to the bot.
+  - `bots/guests.ts`: somebody the person invited to one bot, by email, whom the site signs in by themselves.
+    The site hands on what they ask at `guestUrl({machine, bot, email}, url)`, the email being one it has
+    verified and the machine what `GUESTS`' address names (`<GUESTS>/<machine>/<bot>`); `Door` and the
+    machine let it reach that guest's own conversation, `GET` and `POST /api/chat/bots/<bot>/messages`, and
+    nothing else. It has no live stream: a guest's page asks again for what is new. The page itself is the
+    site's to have. Without `GUESTS` nobody can be invited.
   - `jobs/pipelines.ts`: throne's pipelines over the same tables, moved by the machine's alarm. No services,
     Duet or Claude projects are among their parts here. What a rule asks in words is judged by the first
     of the models in `DECIDES` that answers (`agents/decisions.ts`), whose number is its own estimate; without it such a rule
@@ -135,6 +141,7 @@ granted to each caller.
     | `OWN_MODEL_URL`               | where a person's own key is used; none, they can set none                                                                                      | `https://api.anthropic.com`                                                                                                                                                                                                                                        |
     | `METER`                       | a service binding with `may` and `spent`; none, no model but on a person's own key                                                             |                                                                                                                                                                                                                                                                    |
     | `LIMITS`                      | how much a machine may compute, ask for and keep, as JSON; `machines` sets it for one by its id (`Door.machine`). What is left out is as shown | `{"runs":2000,"runs_at_once":10,"cpu_minutes":30,"requests":1000,"schedule_seconds":60,"part_minutes":15,"agents_at_once":10,"agents":200,"bot_turns":500,"other_turns":200,"decisions":1000,"agent_jobs":20,"storage_mb":1024,"machines":{"<id>":{"runs":5000}}}` |
+    | `GUESTS`                      | where the site lets in guests of a bot, before `/<machine>/<bot>`; none, nobody can be invited                                                 | `https://throne.example/b`                                                                                                                                                                                                                                         |
     | `HOOKS_LIMIT`, `FRAMES_LIMIT` | rate limit bindings                                                                                                                            | 120 and 1200 in 60 seconds                                                                                                                                                                                                                                         |
 
   - Its tests ask nobody outside: names under `.example` are answered by the

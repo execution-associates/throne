@@ -4,7 +4,7 @@
 import { refuseCrossSite } from "../../server/src/guard.ts"
 import type { Admitted } from "../../server/src/http.ts"
 import { pageFilesPath } from "../../server/src/page-assets.ts"
-import { askerOf, ownFrame } from "./address.ts"
+import { askerOf, guestAsks, ownFrame } from "./address.ts"
 
 export interface Place {
   /** This machine's id. */
@@ -21,6 +21,11 @@ const refused = () => Response.json({ error: "not found" }, { status: 404 })
 export function asked(request: Request, place: Place): Admitted | Response {
   const url = new URL(request.url)
   const asker = askerOf(url)
+  // Of this machine a guest reaches one thing, which is theirs alone (machine.ts).
+  if (asker === "guest")
+    return guestAsks(url)
+      ? (refuseCrossSite(request, new URL(place.site).host) ?? { request, url, caller: undefined })
+      : refused()
   // A frame's address names the machine, which the page's own token and paths know nothing of.
   if (url.pathname.startsWith(pageFilesPath)) {
     const own = ownFrame(url.pathname, place.machine)
