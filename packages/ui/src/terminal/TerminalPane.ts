@@ -96,6 +96,9 @@ const lastRetryMs = 5000
 const settledMs = 1000
 /** Fewer columns than that are no terminal's that somebody looks at. */
 const leastCols = 10
+/** A size that stands for so long is one; and so long a shell has to draw its line for it. */
+const sizedMs = 120
+const redrawMs = 250
 /** The most of a watched terminal's height a miniature shows, in pixels. */
 const peekHeight = 200
 
@@ -381,14 +384,18 @@ export const AttachTerminal = Mount.makeStream(
               })
             })
 
-            const join = () => {
+            // `again`: the stream there is goes on until the next one is there, so no key is lost.
+            const join = (again = false) => {
               const args = current
               if (!args) return
-              clearTimeout(retry)
-              clearTimeout(settle)
               const previous = socket
-              socket = undefined
-              previous?.close()
+              if (again && previous?.readyState !== WebSocket.OPEN) return
+              if (!again) {
+                clearTimeout(retry)
+                clearTimeout(settle)
+                socket = undefined
+                previous?.close()
+              }
               const query = new URLSearchParams({
                 t: args.address,
                 cols: String(term.cols),
@@ -407,7 +414,12 @@ export const AttachTerminal = Mount.makeStream(
                 report({ state: "live" })
               }
               next.onopen = () => {
-                if (next !== socket) return
+                if (again) {
+                  // Another came meanwhile, or this pane is gone.
+                  if (socket !== previous) return next.close()
+                  socket = next
+                  previous?.close()
+                } else if (next !== socket) return
                 // The stream replays the screen, so what the last one drew goes.
                 term.reset()
                 settle = setTimeout(settled, settledMs)
@@ -415,7 +427,7 @@ export const AttachTerminal = Mount.makeStream(
                 control({ type: "resize", cols: term.cols, rows: term.rows })
                 // A reconnect or a remount comes at any time, so it takes the keys
                 // only when nothing else is holding them.
-                if (!typingElsewhere(node)) term.focus()
+                if (!again && !typingElsewhere(node)) term.focus()
               }
               next.onmessage = (event) => {
                 if (next !== socket) return
@@ -436,10 +448,10 @@ export const AttachTerminal = Mount.makeStream(
                   return
                 }
                 report({ state: "reconnecting" })
-                retry = setTimeout(join, Math.min(lastRetryMs, firstRetryMs * 2 ** tries))
+                retry = setTimeout(() => join(), Math.min(lastRetryMs, firstRetryMs * 2 ** tries))
                 tries += 1
               }
-              socket = next
+              if (!again) socket = next
             }
 
             let painted: string | undefined = ""
@@ -551,9 +563,30 @@ export const AttachTerminal = Mount.makeStream(
               if (watching || socket?.readyState !== WebSocket.OPEN) return
               socket.send(Uint8Array.from(data, (char) => char.charCodeAt(0)))
             })
-            const resized = term.onResize(({ cols, rows }) =>
-              control({ type: "resize", cols, rows }),
-            )
+            // As the width changes, xterm leaves the line where it is that is typed or written just
+            // then, and herdr-core moves it as all others. The shell of a browser's own Linux,
+            // busybox's, reckons with the second: what it draws next would wipe out here what stood
+            // above, or part of the line itself. So that terminal is drawn anew as herdr-core has it,
+            // and hears of the sizes in between, as a phone is turned, not at all.
+            let sizing: ReturnType<typeof setTimeout> | undefined
+            let width = 0
+            /** It was another width meanwhile, whatever it is now. */
+            let turned = false
+            const resized = term.onResize(({ cols, rows }) => {
+              if (watching || !isLocal(current?.address))
+                return control({ type: "resize", cols, rows })
+              turned ||= cols !== width
+              width = cols
+              clearTimeout(sizing)
+              sizing = setTimeout(() => {
+                control({ type: "resize", cols: term.cols, rows: term.rows })
+                if (!turned) return
+                sizing = setTimeout(() => {
+                  turned = false
+                  join(true)
+                }, redrawMs)
+              }, sizedMs)
+            })
             const onFocus = () => control({ type: "focus", focused: true })
             const onBlur = () => control({ type: "focus", focused: false })
             term.textarea?.addEventListener("focus", onFocus)
@@ -586,6 +619,7 @@ export const AttachTerminal = Mount.makeStream(
                 resized.dispose()
                 clearTimeout(retry)
                 clearTimeout(settle)
+                clearTimeout(sizing)
                 current = undefined
                 const open = socket
                 socket = undefined

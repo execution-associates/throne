@@ -448,6 +448,52 @@ test("what a command comes to is one answer, also of a slow one, and programs ar
   expect(await run("cat /etc/apk/repositories")).toMatch(/(v[\d.]+)\/main\n[^]*\1\/community$/)
 }, 240_000)
 
+test("a line that is typed while the page is turned runs whole, and nothing above it is lost", async () => {
+  await desk.goto(`http://127.0.0.1:${site.port}/agent/${parent}`)
+  await shows(desk, /⇒/)
+  const line = "echo one two three four five six seven eight | wc -w; echo and it is whole"
+  const flat = (text: string) => text.replaceAll(/\s/g, "")
+  for (const [first, then] of [
+    // A phone's keyboard, which takes half of the page and gives it back; and a phone that is turned.
+    [
+      { width: 390, height: 844 },
+      { width: 390, height: 480 },
+    ],
+    [
+      { width: 600, height: 390 },
+      { width: 390, height: 700 },
+    ],
+  ] as const)
+    for (const round of [0, 1, 2]) {
+      await desk.setViewport(first)
+      await press(desk, "sh")
+      await Bun.sleep(500)
+      await type(desk, "clear; echo before")
+      await Bun.sleep(500)
+      for (const [n, key] of [...line].entries()) {
+        // Early in it, as it begins a second row, and near its end.
+        if (n === [6, 45, 68][round]) await desk.setViewport(then)
+        await desk.keyboard.type(key)
+        await Bun.sleep(20)
+      }
+      await desk.keyboard.press("Enter")
+      // And back as its output comes.
+      await desk.setViewport(first)
+      // It ran once and whole, what was above is there, and the page shows what herdr-core has. The
+      // line itself may stand there twice: busybox's shell draws it anew, and leaves what it drew.
+      const read = async () => flat((await tool(ann, "read_terminal", { address, lines: 50 })).text)
+      const same = await until(async () => {
+        const [shown, kept] = [flat(await screen(desk)), await read()]
+        return shown.endsWith("8anditiswhole~⇒") && kept.endsWith(shown) && shown
+      }, 5000).catch(async () => {
+        throw new Error(`round ${round}: it shows\n${await screen(desk)}\n${await read()}`)
+      })
+      expect(same).toStartWith("before~⇒echoone")
+      expect(same).not.toContain("notfound")
+    }
+  await desk.setViewport({ width: 1300, height: 850 })
+}, 240_000)
+
 test("a program that takes the whole screen is used by keys", async () => {
   does("write a letter", [
     () => uses("send_terminal", { address, text: "vi letter.txt" }),
