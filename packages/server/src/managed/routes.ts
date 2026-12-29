@@ -178,6 +178,7 @@ export const linkAccess: Readonly<Record<string, LinkAccess>> = {
   get_appearance: open,
   update_appearance: open,
   report_scheme: open,
+  report_modal: open,
   get_theme_schema: open,
   list_themes: open,
   get_theme: open,

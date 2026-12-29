@@ -2277,8 +2277,29 @@ are never changed.
 | `THRONE_APNS_TOPIC`                       | Notifications | at once | the iPhone app's bundle id, else `com.orangecountyai.Lasso.ios`                                                                      |
 | `THRONE_LAUNCH_SHELL`                     | Machines      | at once | `0` starts programs with herdr-core's own environment instead of the login shell                                                     |
 | `THRONE_MOD_DIR`                          | Machines      | at once | where the throne mod for Claude Code is installed from (default: the release's own)                                                  |
+| `THRONE_LOG_LEVEL`                        | Machines      | at once | `debug` adds the debug log's lines to throne's own output (Debug log, below); empty or `info`: none                                  |
 | `THRONE_NAMING_CLAUDE_MODEL`              | Agents        | at once | the Claude Code model that names agents when no naming endpoint is set (default `haiku`)                                             |
 | `THRONE_ADMIN_PERSON`                     | Agents        | restart | the chat person the administrator is, by id or name, when several people own bots                                                    |
+
+### Debug log
+
+`THRONE_LOG_LEVEL=debug` (Settings › Server › Logging, or `set_server_settings`)
+adds lines that start with `debug:` to what throne writes: `journalctl -u throne -f
+| grep 'debug: modal'` follows them. It is off unless set, and read at each line, so
+turning it on or off needs no restart (`debug-log.ts`).
+
+A page tells throne of each modal that opens or closes in it (`shell/modalLog.ts`,
+`POST /api/debug/modals`), and throne writes it down or drops it by the level. The
+line names the modal, what began it, and then the whole report as JSON. The
+beginning is read from the UI runtime's own message log, which says of every
+change what fact it follows from, back through the commands in between: a key or a
+click, a subscription (`subscription fleet` is the server's live stream), a mount,
+the page's load, a `navigation`. One it cannot follow is `unknown`, with the last thing done on the
+page as `before`. It also says which browser and window it was, whether that was
+visible and focused, and whether a script made the press (`trusted: false`), as
+when Claude drives the page. A page reloaded as it
+sends may say one twice: the same `at` and `window` are the same opening. A control is named by its tags and hook classes, a key
+only when a shortcut took it: never a title, a field's text or what was typed.
 
 ### Sending a secret to a host
 

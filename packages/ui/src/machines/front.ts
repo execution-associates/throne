@@ -8,6 +8,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { App } from "../App.ts"
 import { AppRoute } from "../routes.ts"
 import { sendHeld } from "../shell/held.ts"
+import { dropModalReports, modalLog } from "../shell/modalLog.ts"
 import { setSwitch } from "./commands.ts"
 import { setHearOutcome } from "./known.ts"
 import { type Machines, setMachines, setSteady } from "./machines.ts"
@@ -66,6 +67,8 @@ export const runFront = (
     { capture: true },
   )
 
+  // One for the page: it follows the page's own events, whichever machine is in front.
+  const log = modalLog()
   let app: Fiber.Fiber<unknown, unknown> | undefined
   const begin = () => {
     const front = all.front()!
@@ -80,6 +83,7 @@ export const runFront = (
       Layer.launch(
         BrowserHost.mount(App, props, root).pipe(
           Layer.provide(BrowserRouter.layerHash({ routes: AppRoute })),
+          Layer.provide(log),
         ),
       ),
     )
@@ -130,6 +134,7 @@ export const runFront = (
     app = undefined
     sitting?.end()
     setHearOutcome(undefined)
+    dropModalReports()
     if (before) await Effect.runPromise(Fiber.interrupt(before))
     document.getElementById("app")!.replaceChildren()
     all.bringForward(id)
