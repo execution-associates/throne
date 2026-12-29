@@ -1,4 +1,4 @@
-import { type Definition, ToolError } from "./codemode-messages.ts"
+import { ToolError } from "./codemode-messages.ts"
 import { sandbox } from "./codemode-sandbox.ts"
 import type { GatewayCodeMode } from "@throne/protocol"
 import type { Gateway } from "./catalog.ts"
