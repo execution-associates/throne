@@ -8,7 +8,7 @@ const files = `
   agent-asks agent-secrets alerts api-docs app-bridge ask-cloud-delivery ask-delivery ask-orphans calendar chat-queue
   chrome claude-updates cloudflare decisions docs-export docs-socket docs event-delivery events-dispatch
   events-inbound events-management events-policy events-store events-wakes job-alerts llm-fallbacks llm-model-list llm-providers
-  log omp-asks page-state parked permission-asks pins pipeline profiles secret-links
+  log omp-asks page-state parked permission-asks pins pipeline profiles push guard secret-links
   database.cases.ts
 `
   .trim()

@@ -1,9 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import type { Db } from "@throne/chat-server/pg"
 import { readSecret, writeSecret } from "./secrets.ts"
-import { opendir, lstat } from "node:fs/promises"
-import { homedir } from "node:os"
-import { join } from "node:path"
+import { homedir, sizeHere } from "./disk.ts"
 import { excluded } from "./share-publish.ts"
 import type { Call } from "./files.ts"
 
@@ -83,6 +81,19 @@ export class PageTokens {
       .digest("hex")
   }
 
+  /** What lets a frame on another address than throne's have the document, while its token is live. */
+  documentKey(page: string, id: string, nonce = "") {
+    return createHmac("sha256", this.#secret)
+      .update(JSON.stringify(["document", page, id, nonce]))
+      .digest("hex")
+  }
+
+  opensDocument(page: string, id: string, nonce: string | undefined, given: string | null) {
+    const key = Buffer.from(this.documentKey(page, id, nonce))
+    const said = Buffer.from(given ?? "")
+    return said.length === key.length && timingSafeEqual(said, key)
+  }
+
   revoke(page: string, id: string) {
     this.live.delete(keyOf(page, id))
   }
@@ -159,28 +170,7 @@ export async function folderVersion(call: Call, host: string | null, root: strin
   let size = 0
   let newest = 0
   if (host === null) {
-    const pending = [root]
-    let left = 2000
-    while (pending.length && left > 0) {
-      const dir = pending.pop()!
-      // Some runtimes open lazily, so an unreadable folder may fail on
-      // the iterator's first read as well as on opendir itself.
-      try {
-        for await (const entry of await opendir(dir)) {
-          if (--left < 0) break
-          const file = join(dir, entry.name)
-          if (entry.isDirectory() && entry.name !== "node_modules" && !entry.name.startsWith("."))
-            pending.push(file)
-          if (!entry.isFile()) continue
-          const stat = await lstat(file).catch(() => undefined)
-          if (!stat?.isFile()) continue
-          size += stat.size
-          newest = Math.max(newest, stat.mtimeMs)
-        }
-      } catch {
-        continue
-      }
-    }
+    ;({ size, newest } = await sizeHere(root))
   } else {
     // One machine round trip. Only numbers cross the wire, never filenames.
     const script = `cd -- "$1" && find . -mindepth 1 \\( -type d \\( -name '.*' -o -name node_modules \\) -prune \\) -o -type f -printf '%s %T@\\n' | head -n 2000`

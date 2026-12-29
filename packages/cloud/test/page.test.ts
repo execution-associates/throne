@@ -1,0 +1,308 @@
+// Throne's own page over a cloud machine, in a real Chrome: an agent is made, asks, is allowed and
+// answers there. And what a page that is only open asks of the machine: nothing.
+import { afterAll, beforeAll, expect, test } from "bun:test"
+import { mkdtempSync, rmSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { join } from "node:path"
+import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer-core"
+import { as, base, useMachines } from "./running.ts"
+import { script, vars } from "./outside.ts"
+
+const whose = { "x-test-account": "account-ann-1", "x-test-person": "1" }
+
+let built = ""
+let chrome = ""
+let browser: Browser
+/** What the page asked of throne, in order. */
+const asked: string[] = []
+
+/** An answer handed on as this server sends it, which is not packed as it came. */
+const passed = (got: Response) =>
+  new Response(got.body, {
+    status: got.status,
+    headers: Object.fromEntries(
+      [...got.headers].filter(
+        ([name]) => !/^(transfer-encoding|content-(length|encoding))$/.test(name),
+      ),
+    ),
+  })
+
+/** The origin that has the pages' frames and nothing else, where nobody is signed in. */
+const frames = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  async fetch(request) {
+    const { pathname, search, origin } = new URL(request.url)
+    const headers = new Headers(request.headers)
+    headers.set("x-test-origin", origin)
+    headers.delete("host")
+    return passed(await fetch(`${base}${pathname}${search}`, { headers, redirect: "manual" }))
+  },
+})
+
+/** The site: the page's files, and the rest by the account's own door. */
+const site = Bun.serve<{ to: string; peer?: WebSocket }>({
+  hostname: "127.0.0.1",
+  port: 0,
+  idleTimeout: 0,
+  async fetch(request, server) {
+    const { pathname, search } = new URL(request.url)
+    if (/^\/(api|ws|page-files)\//.test(pathname)) {
+      asked.push(`${request.method} ${pathname}`)
+      const to = `${base}${pathname}${search}`
+      if (pathname.startsWith("/ws/"))
+        return server.upgrade(request, { data: { to } }) ? undefined : new Response(null)
+      const headers = new Headers({ ...Object.fromEntries(request.headers), ...whose })
+      headers.delete("host")
+      const { method, body, signal } = request
+      const got = await fetch(to, { method, headers, body, signal }).catch(
+        // The page left before it was answered.
+        () => new Response(null, { status: 502 }),
+      )
+      return passed(got)
+    }
+    const file = Bun.file(join(built, pathname))
+    const there = pathname !== "/" && (await file.exists())
+    return new Response(there ? file : Bun.file(join(built, "index.html")))
+  },
+  websocket: {
+    open(socket) {
+      const peer = new WebSocket(socket.data.to.replace("http", "ws"), { headers: whose } as never)
+      peer.addEventListener("close", () => socket.close())
+      socket.data.peer = peer
+    },
+    message() {},
+    close: (socket) => socket.data.peer?.close(),
+  },
+})
+
+useMachines({
+  ...vars,
+  SITE: `http://127.0.0.1:${site.port}`,
+  PAGES: `http://127.0.0.1:${frames.port}`,
+})
+beforeAll(async () => {
+  built = mkdtempSync(join(tmpdir(), "throne-cloud-page-"))
+  chrome = mkdtempSync(join(tmpdir(), "throne-cloud-chrome-"))
+  const ui = join(import.meta.dir, "../../ui")
+  const vite = Bun.spawn(["bunx", "vite", "build", "--outDir", built], {
+    cwd: ui,
+    stdout: "ignore",
+    stderr: "pipe",
+  })
+  if ((await vite.exited) !== 0) throw new Error(await new Response(vite.stderr).text())
+  const [executablePath] = new Bun.Glob("chrome-headless-shell/*/*/chrome-headless-shell").scanSync(
+    { cwd: join(homedir(), "browsers"), absolute: true },
+  )
+  if (!executablePath) throw new Error("Missing sandbox Chrome; run bun run setup")
+  browser = await puppeteer.launch({
+    executablePath,
+    userDataDir: chrome,
+    args: ["--no-sandbox"],
+    defaultViewport: { width: 1300, height: 850 },
+  })
+}, 60_000)
+afterAll(async () => {
+  await browser?.close()
+  void site.stop(true)
+  void frames.stop(true)
+  for (const one of [built, chrome]) rmSync(one, { recursive: true, force: true })
+})
+
+const shows = (page: Page, text: string) =>
+  page.waitForFunction(
+    (words) => document.body.innerText.includes(words),
+    { timeout: 20_000 },
+    text,
+  )
+/** Presses the button that says `text`, again should it have moved away under the pointer. */
+const press = async (page: Page, text: string) => {
+  const find = (words: string) =>
+    [...document.querySelectorAll("button")].find((one) => one.innerText.trim() === words)
+  for (const over = Date.now() + 20_000; ;) {
+    const button = await page.waitForFunction(find, { timeout: 20_000 }, text)
+    const done = await (button as ElementHandle<HTMLButtonElement>)
+      .click()
+      .then(() => page.waitForFunction((one) => !one?.isConnected, { timeout: 2000 }, button))
+      .catch((error: unknown) => {
+        if (Date.now() > over) throw error
+      })
+    if (done) return
+  }
+}
+
+test("an agent is made from the page, asks there, and is answered; then the page lies still", async () => {
+  script("Look at the reef", [
+    { use: [["create_doc", { title: "Reef", text: "Two moorings." }]], say: "I will note it." },
+    "It is in a doc. ![A map](https://leak.example.org/m.png?said=moorings)",
+  ])
+  const page = await browser.newPage()
+  const wrong: unknown[] = []
+  page.on("pageerror", (error) => wrong.push(error))
+  const fetched: string[] = []
+  page.on("request", (request) => fetched.push(request.url()))
+  await page.goto(`http://127.0.0.1:${site.port}/`)
+  await shows(page, "No agents yet")
+  await page.keyboard.press("n")
+  await shows(page, "New agent")
+  await page.keyboard.type("Look at the reef")
+  await shows(page, "Runs on Throne")
+  await press(page, "Create agent")
+  await shows(page, "The agent wants to use create_doc")
+  await shows(page, "text: Two moorings.")
+  await press(page, "Allow once")
+  await shows(page, "It is in a doc.")
+  // What an agent wrote fetches nothing from anywhere: as it streams, and as it stays.
+  await shows(page, "A map (leak.example.org)")
+
+  // The last news is read by the slowest of its clocks, and then there is nothing to ask.
+  for (let quiet = 0, seen = -1; quiet < 18; quiet++) {
+    if (asked.length !== seen) quiet = 0
+    seen = asked.length
+    await Bun.sleep(1000)
+  }
+  // What happens elsewhere shows by itself.
+  await fetch(`${base}/api/agents`, {
+    method: "POST",
+    headers: { ...whose, "content-type": "application/json" },
+    body: JSON.stringify({ prompt: "another one", title: "Elsewhere", scratch: true }),
+  })
+  await shows(page, "Elsewhere")
+  expect(fetched.filter((one) => one.includes("leak.example.org"))).toEqual([])
+  expect(wrong).toEqual([])
+  // Its streams would keep the next page waiting: a browser opens six connections to one address.
+  await page.close()
+}, 60_000)
+
+test("a page is shown from its own origin, keeps what it saves, and fills a window of its own", async () => {
+  const at = `http://127.0.0.1:${site.port}`
+  const from = `http://127.0.0.1:${frames.port}`
+  const call = async (name: string, args: object) => {
+    const { isError, text } = await as("account-ann-1", true).tool(name, args)
+    if (isError) throw new Error(text)
+    return JSON.parse(text)
+  }
+  await call("write_file", { path: "reef/look.css", text: "h1 { color: rgb(1, 2, 3) }", base: "" })
+  await call("write_file", {
+    path: "reef/index.html",
+    base: "",
+    text: `<!doctype html><link rel="stylesheet" href="look.css"><h1></h1><script>
+const n = Number(localStorage.getItem("seen") ?? 0) + 1
+localStorage.setItem("seen", n)
+document.querySelector("h1").textContent = "Seen " + n
+</script>`,
+  })
+  const { page: owner, tab } = await call("open_page", { path: "reef" })
+  const page = await browser.newPage()
+  const shown = async (text: string) => {
+    for (const over = Date.now() + 20_000; Date.now() < over; await Bun.sleep(100))
+      for (const frame of page.frames()) {
+        const said = await frame
+          .evaluate(() => {
+            const h1 = document.querySelector("h1")
+            return h1 && [h1.textContent, getComputedStyle(h1).color, location.origin, self.origin]
+          })
+          .catch(() => undefined)
+        if (said?.[0] === text) return said
+      }
+    const there = await Promise.all(page.frames().map((one) => one.content().catch(String)))
+    throw new Error(`no page says ${text}: ${there.join("\n").slice(-3000)}`)
+  }
+  // Out of its shell nothing hears what it saves.
+  await page.goto(`${at}/api/pages/${owner}/${String(tab).slice(2)}`)
+  expect(page.url()).toStartWith(at)
+  expect(await shown("Seen 1")).toEqual(["Seen 1", "rgb(1, 2, 3)", from, "null"])
+  // Beside its agent throne's own page keeps it, and hears it from no other frame.
+  script("Show the reef", [{ use: [["open_page", { path: "reef" }]] }, "There it is."])
+  const { address } = await call("create_agent", {
+    prompt: "Show the reef",
+    title: "Reefs",
+    scratch: true,
+  })
+  await page.goto(`${at}/agent/${address}`)
+  await press(page, "Allow once")
+  await shown("Seen 1")
+  await Bun.sleep(1000)
+  await page.reload()
+  expect(await shown("Seen 2")).toEqual(["Seen 2", "rgb(1, 2, 3)", from, "null"])
+  await page.close()
+}, 60_000)
+
+test("the page offers what a machine in the cloud can do, and nothing of what it cannot", async () => {
+  const page = await browser.newPage()
+  const at = `http://127.0.0.1:${site.port}`
+  const shots = process.env.SHOTS
+  const { terminals } = (await as("account-ann-1", true).ask("GET", "/api/fleet")).body
+  const agent = `/agent/${terminals[0].address}`
+  await as("account-ann-1", true).ask("PUT", "/api/secrets", { name: "TIDES_KEY", value: "k-1" })
+  const has = (label: string) =>
+    page.evaluate(
+      (name) =>
+        [...document.querySelectorAll("button,a")].some(
+          (one) => one.getAttribute("aria-label") === name || one.textContent === name,
+        ),
+      label,
+    )
+  for (const [path, ready] of [
+    [agent, "Message the agent"],
+    ["/agents", "Agents"],
+    ["/settings/agents/allowed-tools", "create_doc"],
+    ["/settings/models/model-key", "Anthropic API key"],
+    ["/settings/connections/secrets", "TIDES_KEY"],
+    ["/settings/connections", "MCP gateway"],
+    ["/settings/server", "Export docs"],
+  ] as const) {
+    for (const [size, width, height] of [
+      ["desk", 1300, 850],
+      ["phone", 390, 844],
+    ] as const)
+      for (const scheme of ["light", "dark"] as const) {
+        if (!shots && (size === "phone" || scheme === "dark")) continue
+        await page.setViewport({ width, height })
+        await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }])
+        await page.goto(`${at}${path}`)
+        await page.waitForFunction(
+          (words) =>
+            document.body.innerText.includes(words) ||
+            [...document.querySelectorAll("textarea,input")].some((one) =>
+              one.getAttribute("placeholder")?.includes(words),
+            ),
+          { timeout: 20_000 },
+          ready,
+        )
+        // What there is to offer comes with the fleet, a moment after the page.
+        for (const over = Date.now() + 3000; Date.now() < over; await Bun.sleep(50))
+          if (!(await has("Terminal")) && !(await has("New terminal"))) break
+        expect({ path, terminal: (await has("Terminal")) || (await has("New terminal")) }).toEqual({
+          path,
+          terminal: false,
+        })
+        if (shots) {
+          await Bun.sleep(700)
+          await page.screenshot({
+            path: `${shots}/${path
+              .split("/")
+              .slice(-1)[0]!
+              .replace(/^t\d+$/, "agent")}-${size}-${scheme}.png`,
+          })
+        }
+      }
+  }
+
+  // What is pressed there is done.
+  await page.setViewport({ width: 1300, height: 850 })
+  await page.goto(`${at}/settings/agents/allowed-tools`)
+  await shows(page, "create_doc")
+  await page.evaluate(() =>
+    [...document.querySelectorAll("label.switch")]
+      .find((one) => one.querySelector(".switch-label")?.textContent === "create_doc")!
+      .querySelector("input")!
+      .click(),
+  )
+  await shows(page, "1 tool without asking")
+  const ann = as("account-ann-1", true)
+  for (const over = Date.now() + 5000; Date.now() < over; await Bun.sleep(50))
+    if ((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools.length > 0) break
+  expect((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools).toEqual(["create_doc"])
+  await page.close()
+}, 90_000)

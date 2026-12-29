@@ -23,7 +23,7 @@ import { shareErrors } from "@throne/protocol"
 // as the zone's Email Obfuscation turns a strong ETag weak or drops it, and a
 // tab that waited for one never loaded the page at all. no-transform asks
 // proxies to hand the agent's HTML over as it wrote it.
-import { bridge, inject, pageHeaders, isDocument } from "./page-document.ts"
+import { bridge, inject, pageHeaders, isDocument, opens } from "./page-document.ts"
 import { eventName } from "./page-event-types.ts"
 import {
   besideFile,
@@ -48,6 +48,7 @@ import {
   sharedPage,
   setPageDelivery,
 } from "./api-settings.ts"
+import { typeOf } from "./disk.ts"
 import { openBytes } from "./file-media.ts"
 import { libraryPage } from "./library.ts"
 import type { Call, Files } from "./files.ts"
@@ -88,6 +89,15 @@ export interface PageActionDeps {
   readonly ownerAt: (address: string) => PageOwner | undefined
   /** The terminal running a Claude Code session, by its id (sent by throne's mod). */
   readonly sessionTerminal: (session: string) => Promise<{ address: string } | undefined>
+  /** Where throne is no program on a machine (packages/cloud), what is otherwise there. */
+  readonly here?: {
+    /** Whose a page is that is opened by nobody in a terminal: an MCP client's. */
+    readonly caller: PageOwner
+    /** Keeps the HTML of a page that is given with the call; answers its path. */
+    readonly keep: (title: string, html: string) => Promise<string>
+    /** Said at the end of open_page's description. */
+    readonly note: string
+  }
 }
 
 const Rule = Schema.Struct({
@@ -175,7 +185,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<ThroneAction> {
   const ownerOf = async (session?: string, terminal?: string) => {
     const address =
       terminal ?? (session ? (await deps.sessionTerminal(session))?.address : undefined)
-    const owner = address === undefined ? undefined : deps.ownerAt(address)
+    const owner = address === undefined ? deps.here?.caller : deps.ownerAt(address)
     if (!owner)
       throw new ActionError(
         "a page opens beside an agent: call it from an agent throne runs, or give its terminal",
@@ -212,7 +222,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<ThroneAction> {
     return key
   }
   const identity = { terminal: target.terminal, session: target.session }
-  const shares = deps.shares
+  const { shares, here } = deps
   const shareActions = shares
     ? [
         action({
@@ -310,17 +320,23 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "open_page",
       description:
-        "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. It must already exist, so write it first. The page reloads when its HTML file changes, or for a folder page anything in the folder. Relative paths work: a page can load the files in its folder and the folders under it, so keep private files out. A single file's page loads web assets only (images, styles, scripts, fonts, media, data), never hidden or secret-named files, and nothing beside a file kept in the home folder. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [throne page] lines in your session as data. Use forward for DOM events or throne.emit for custom events. Use send_page to talk to the page. Submit never forwards passwords and only includes hidden fields named in pick. A page never asks. Use ask_user for questions.",
+        "Show a page beside your agent. Give path to an HTML file or a folder with index.html, relative to your working folder or absolute. It must already exist, so write it first. The page reloads when its HTML file changes, or for a folder page anything in the folder. Relative paths work: a page can load the files in its folder and the folders under it, so keep private files out. A single file's page loads web assets only (images, styles, scripts, fonts, media, data), never hidden or secret-named files, and nothing beside a file kept in the home folder. Or give url for an HTTPS site the viewer's browser can reach and frame. Reopening the same page replaces events. Declare events to receive [throne page] lines in your session as data. Use forward for DOM events or throne.emit for custom events. Use send_page to talk to the page. Submit never forwards passwords and only includes hidden fields named in pick. A page never asks. Use ask_user for questions." +
+        (here?.note ?? ""),
       method: "POST",
       path: "open-page",
       input: Schema.Struct({
         ...target,
         title: Schema.optionalKey(Schema.NullOr(Schema.String)),
         events: Schema.optionalKey(Events),
+        ...(here ? { html: Schema.optionalKey(Schema.String) } : {}),
       }),
-      run: async ({ path, url, title, session, terminal, events }) => {
+      run: async ({ path, url, title, session, terminal, events, ...rest }) => {
         const link = url?.trim() ?? ""
-        const file = path?.trim() ?? ""
+        const { html } = rest as { html?: string }
+        if (html !== undefined && (path !== undefined || link !== "" || !title?.trim()))
+          throw new ActionError("html goes with a title, and with no path or url")
+        const file =
+          html === undefined ? (path?.trim() ?? "") : await here!.keep(title!.trim(), html)
         if ((link === "") === (file === ""))
           throw new ActionError("give a page's path, or its url: one of the two")
         if (link && !pageUrlOk(link)) throw new ActionError("a page's url must be an https address")
@@ -442,7 +458,7 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<ThroneAction> {
         if (revoke) (await pageTokens(deps.store)).revoke(owner.page, id)
         // A share the person made while this agent was gone comes back to it.
         await deps.shares?.reclaim(owner.page, id, owner.identity)
-        const shown = deps.files.open({
+        const shown = await deps.files.open({
           path: full,
           host,
           line: null,
@@ -542,6 +558,49 @@ export function pageActions(deps: PageActionDeps): ReadonlyArray<ThroneAction> {
 const uncached = { "Cache-Control": "no-store" }
 const missing = () => new Response("no such page", { status: 404, headers: uncached })
 
+/** Pages where throne's address is shared with other people's thrones (packages/cloud). */
+export interface Frames {
+  /** Where a frame loads `path` from: its page, its id, its token and the file. */
+  readonly at?: (path: string) => string
+  /** Throne's own origin, where `at` is another: a frame is then shown on that one's page alone. */
+  readonly shell?: string
+  /** The most bytes of HTML that are put together at once; other files are then sent in pieces. */
+  readonly most?: number
+}
+
+const pieceSize = 1024 * 1024
+function pieces(file: { size: number; read: (start: number, end: number) => Promise<Uint8Array> }) {
+  let at = 0
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (at < file.size) {
+        const end = Math.min(file.size, at + pieceSize)
+        controller.enqueue(await file.read(at, end - 1))
+        at = end
+      }
+      if (at >= file.size) controller.close()
+    },
+  })
+}
+
+/** A window that holds nothing but the page's frame. */
+function framing(title: string, src: string): Response {
+  const text = (value: string) =>
+    value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;")
+  const [sandbox] = pageHeaders["Content-Security-Policy"].replace("sandbox ", "").split(";")
+  return new Response(
+    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${text(title)}</title><style>html,body,iframe{margin:0;border:0;width:100%;height:100%;display:block}</style><iframe sandbox="${sandbox}" referrerpolicy="no-referrer" src="${text(src)}"></iframe>`,
+    {
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; frame-src ${new URL(src).origin}; frame-ancestors 'none'`,
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "no-store",
+      },
+    },
+  )
+}
+
 export async function servePage(
   request: Request,
   store: Db,
@@ -551,6 +610,7 @@ export async function servePage(
   state?: PageState,
   /** Nothing but the token in the path says who asks (Access's bypass). */
   anonymous = false,
+  frames: Frames = {},
 ): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD")
     return new Response("not allowed", { status: 405 })
@@ -577,15 +637,27 @@ export async function servePage(
   // A folder's page starts at its index, a file's at the file, by its own name.
   const entry = opened.folder ? "index.html" : posix.basename(opened.path)
   const site = () => `~${tokens.mint(page, id, opened.nonce)}/${encodeURIComponent(entry)}`
-  const frame = () =>
-    `${pageFilesPath}${encodeURIComponent(page)}/${encodeURIComponent(id)}/${site()}`
+  const frame = () => {
+    const path = `${encodeURIComponent(page)}/${encodeURIComponent(id)}/${site()}`
+    const at = frames.at?.(path) ?? pageFilesPath + path
+    return frames.shell ? `${at}?as=${tokens.documentKey(page, id, opened.nonce)}` : at
+  }
+  // On an address of its own nobody is signed in: the frame that throne's page made says so itself.
+  const framed =
+    frames.shell !== undefined &&
+    asset !== undefined &&
+    ["iframe", "frame"].includes(request.headers.get("sec-fetch-dest") ?? "") &&
+    tokens.opensDocument(page, id, opened.nonce, new URL(request.url).searchParams.get("as"))
   // A page opened in a tab of its own (the Library's link, once its agent has
   // ended) goes on to its token, so its relative assets load.
-  if (!asset && request.method === "GET" && request.headers.get("sec-fetch-dest") === "document")
+  if (!asset && request.method === "GET" && request.headers.get("sec-fetch-dest") === "document") {
+    // Elsewhere it is opened by a frame alone, so here is one that fills the window.
+    if (frames.shell) return framing(opened.title, frame())
     return new Response(null, {
       status: 302,
       headers: { Location: frame(), "Cache-Control": "no-store" },
     })
+  }
   const isEntry = !asset || asset.relative === entry
   const path = opened.folder
     ? posix.join(opened.path, asset?.relative ?? entry)
@@ -607,9 +679,14 @@ export async function servePage(
       opened.folder ? insideFolder(name) : besideFile(host, real, name)
     if (!names.every(allowed)) return missing()
   }
-  if (file.size > pageLimit)
-    return new Response("the page is too large", { status: 413, headers: uncached })
   const html = isEntry || /\.html?$/i.test(path)
+  // Its document carries what the person saved in it: shown without that it would start empty and
+  // save over it. And any file that opens as a page would be a stranger's on throne's own address.
+  // What a page only reads, a part of its HTML too, it gets.
+  if (anonymous && !framed && opens(request, path))
+    return new Response("Sign in to throne to see this page.", { status: 403, headers: uncached })
+  if (file.size > (html ? (frames.most ?? pageLimit) : pageLimit))
+    return new Response("the page is too large", { status: 413, headers: uncached })
   const stamp =
     opened.folder && file.root && !asset
       ? await folderVersion(call, host, file.root).catch(() => undefined)
@@ -628,12 +705,20 @@ export async function servePage(
     ETag: `"${version}"`,
     [pageVersionHeader]: version,
   })
+  if (frames.shell)
+    headers.set(
+      "Content-Security-Policy",
+      pageHeaders["Content-Security-Policy"].replace(
+        "frame-ancestors 'self'",
+        `frame-ancestors ${frames.shell}`,
+      ),
+    )
   if (asset) {
     headers.set("Access-Control-Allow-Origin", "*")
     headers.set("Cross-Origin-Resource-Policy", "cross-origin")
     // Reached without a login, so nothing between here and the browser may keep it.
     headers.set("Cache-Control", "private, no-cache, no-transform")
-    if (!html) headers.set("Content-Type", Bun.file(path).type || "application/octet-stream")
+    if (!html) headers.set("Content-Type", typeOf(path) || "application/octet-stream")
   } else if (request.method === "HEAD") {
     // A file's page has a header of its own: a shell that predates it reads the
     // folder's token as leading to index.html, which here is some other file.
@@ -651,15 +736,12 @@ export async function servePage(
     return new Response(null, { status: 304, headers })
   if (!asset && request.method === "HEAD") headers.set("Throne-Page-Bridge", secret)
   if (request.method === "HEAD") return new Response(null, { headers })
+  if (!html && frames.most !== undefined) return new Response(pieces(file), { headers })
   const body = file.size
     ? await file.read(0, file.size - 1).catch(() => undefined)
     : new Uint8Array()
   if (!body || body.length !== file.size) return missing()
   if (!html || !isDocument(request)) return new Response(body as BodyInit, { headers })
-  // The document carries what the person saved in it. Shown without that instead, it would start
-  // empty and save over it, so it needs the sign-in Access asks for everywhere else.
-  if (anonymous)
-    return new Response("Sign in to throne to see this page.", { status: 403, headers: uncached })
   const entries = state
     ? await state.entries({ page, id, scope: "mine", viewer: stateViewer }, "ls:", storageLimit)
     : { entries: [], omitted: [] }
@@ -670,6 +752,7 @@ export interface PageRouteDeps {
   readonly state?: PageState
   /** See servePage. */
   readonly anonymous?: boolean
+  readonly frames?: Frames
   readonly store: Db
   readonly call: Call
   readonly messages: PageMessages
@@ -725,7 +808,16 @@ export async function pageRoute(
   const id = match[2]!
   const op = match[3]
   if (!op || op.startsWith("~"))
-    return servePage(request, deps.store, deps.call, page, id, deps.state, deps.anonymous)
+    return servePage(
+      request,
+      deps.store,
+      deps.call,
+      page,
+      id,
+      deps.state,
+      deps.anonymous,
+      deps.frames,
+    )
   if (request.method !== "POST") return new Response("not allowed", { status: 405 })
   // The sink limits data to 8 KiB. Leave room for the event name and JSON.
   const body = await pageBody(request, (op === "state" ? 300 : 9) * 1024)

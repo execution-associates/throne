@@ -27,6 +27,24 @@ export function inject(
     )![0]
   return start + script + html.slice(start.length)
 }
+/** What no browser opens as a page, whatever is in it. */
+const inert =
+  /\.(?:css|[cm]?js|json|map|csv|tsv|txt|md|wasm|a?png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|mp3|mp4|m4[av]|mov|webm|ogg|wav|flac|vtt|gltf|glb)$/i
+/**
+ * Whether `path` is asked for to be opened, as an SVG or an XML file is too, with its scripts and
+ * forms. One that does not say what for may be only what cannot be a page.
+ */
+export function opens(request: Request, path: string) {
+  const dest = request.headers.get("sec-fetch-dest")
+  // A PDF within a page: it has no scripts that reach anything, and no form of ours.
+  if (/\.pdf$/i.test(path) && dest !== null && dest !== "document") return false
+  return (
+    request.headers.get("sec-fetch-mode") === "navigate" ||
+    (dest === null
+      ? !inert.test(path)
+      : ["iframe", "document", "frame", "embed", "object"].includes(dest))
+  )
+}
 export function isDocument(request: Request) {
   const dest = request.headers.get("sec-fetch-dest")
   return dest === null || ["iframe", "document", "frame", "embed", "object"].includes(dest)

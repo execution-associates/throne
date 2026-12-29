@@ -319,7 +319,17 @@ const Plan = (h: Html.H<AppMessage>, plan: string) =>
     .attr("aria-label", "Plan")
     .attr("tabindex", "0")
     .on("keydown", stay)
-    .children(h.div.class("max-w-plan").children(Prose(h, plan)))
+    .children(h.div.class("max-w-plan").children(Prose(h, plan, { noOutside: true })))
+
+/** A dialog's own text, whole: it scrolls inside the card when it is long. */
+const dialogClass =
+  "card-dialog max-h-plan min-w-0 overflow-y-auto overscroll-contain rounded-control border border-line bg-stage px-2 py-1 font-mono text-12 text-ink whitespace-pre-wrap wrap-anywhere"
+/** An agent's permission dialog, filed as an ask by throne (the server's permission-asks.ts). */
+const isPermissionAsk = (ask: Ask): boolean =>
+  ask.agent?.source === "hook" &&
+  ask.options.length === 2 &&
+  ask.options[0]?.id === "allow" &&
+  ask.options[1]?.id === "deny"
 
 /**
  * What a permission dialog would allow, in full: the person answers on it.
@@ -351,9 +361,7 @@ const Permission = (
           CardDetail(h, asked.what),
           asked.detail !== "" &&
             h.pre
-              .class(
-                "card-dialog max-h-plan min-w-0 overflow-y-auto overscroll-contain rounded-control border border-line bg-stage px-2 py-1 font-mono text-12 text-ink whitespace-pre-wrap wrap-anywhere",
-              )
+              .class(dialogClass)
               .attr("tabindex", "0")
               .on("keydown", stay)
               .children(asked.detail),
@@ -708,7 +716,12 @@ export const AskCard = (
                   .children(ask.question)
               : ask.question,
           ),
-          ask.why ? CardProse(h, ask.why, isPlanAsk(ask)) : false,
+          ask.why
+            ? isPermissionAsk(ask)
+              ? // What a yes allows, as it is: never drawn as Markdown, whose signs can hide some of it.
+                h.pre.class(dialogClass).attr("tabindex", "0").on("keydown", stay).children(ask.why)
+              : CardProse(h, ask.why, isPlanAsk(ask))
+            : false,
           ask.permission ? Code(h, model, `ask:${ask.id}`, ask.permission.input_preview) : false,
           terminalOnly &&
             CardDetail(

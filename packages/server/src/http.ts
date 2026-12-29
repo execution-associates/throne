@@ -21,6 +21,12 @@ export interface Admitted {
    * itself, in this process: nothing a request holds sets it.
    */
   readonly link?: true
+  /**
+   * The person themself, on their own page, where throne is kept in the cloud and has no machine
+   * for them to sit at. Said only by what holds it there (packages/cloud), of a request that the
+   * site knows is theirs and that their page made: never of a token's, an agent's or a job's.
+   */
+  readonly person?: true
 }
 
 // Never reconstruct the caller from headers inside a route. The native listener
@@ -75,7 +81,7 @@ export function actionRoutes(
     const { request, url } = entry
     const decoded = apiSegments(url.pathname)
     if (!decoded) return missing()
-    const refused = refusedRoute(role, request.method, url.pathname, actions)
+    const refused = refusedRoute(role, request.method, url.pathname, actions, entry.person)
     if (refused) return denied(refused)
     return (await withCaller(entry, () => serveAction(request, url, decoded, actions))) ?? missing()
   }
@@ -83,7 +89,6 @@ export function actionRoutes(
   for (const one of actions) {
     // Fleet also negotiates a live response on this exact path.
     if (one.path === "fleet") continue
-    const forbidden = refusedOffLocal(role, one.name)
     routes.push(
       route(
         `/api/${one.path}`,
@@ -91,7 +96,7 @@ export function actionRoutes(
           const { request, url } = entry
           // An encoded literal or an empty segment may match a parameter.
           if (url.pathname.includes("%") || url.pathname.includes("//")) return alternate(entry)
-          if (forbidden) return denied(one.name)
+          if (refusedOffLocal(role, one.name, entry.person)) return denied(one.name)
           return withCaller(entry, () => serveMatchedAction(request, url, one, params))
         },
         one.method,

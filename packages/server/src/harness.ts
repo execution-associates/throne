@@ -1,7 +1,7 @@
 // The programs an agent can run: Claude Code, and Oh My Pi (omp). A bot's
 // omp launch is its own (bots.ts `ompBotArgv`).
 
-export type HarnessId = "claude" | "omp"
+export type HarnessId = "claude" | "omp" | "claude-sdk"
 
 export interface Harness {
   readonly id: HarnessId

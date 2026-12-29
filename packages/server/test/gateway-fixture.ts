@@ -32,6 +32,8 @@ export function upstream() {
     advertised: "/oauth",
     cloudflare: false,
     cimd: false,
+    /** What else its sign-in server says of itself. */
+    issuer: {} as Record<string, unknown>,
     registration: true,
     refusal: "",
     documentId: "",
@@ -88,6 +90,7 @@ export function upstream() {
           response_types_supported: ["code"],
           code_challenge_methods_supported: ["S256"],
           token_endpoint_auth_methods_supported: ["client_secret_post", "none"],
+          ...state.issuer,
         })
       if (path === "/register") {
         state.dcr++

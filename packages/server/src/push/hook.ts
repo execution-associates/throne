@@ -11,7 +11,7 @@ import {
 } from "../jobs/hook.ts"
 import { nestsTooDeep, readable } from "./match.ts"
 import type { PushItem } from "./model.ts"
-import type { PushStore } from "./store.ts"
+import { PushError, type PushStore } from "./store.ts"
 
 export const pushHookPath = /^\/hooks\/in\/(src_[A-Za-z0-9]+)$/
 
@@ -111,10 +111,17 @@ export async function servePushHook(
   }
   const over = limited(id)
   if (over) return over
-  const { entry, duplicate } = await deps.store.acceptInTurn(
-    source,
-    itemOf(bytes, request.headers, delivery === "" ? undefined : delivery.slice(0, 256)),
-  )
+  let taken
+  try {
+    taken = await deps.store.acceptInTurn(
+      source,
+      itemOf(bytes, request.headers, delivery === "" ? undefined : delivery.slice(0, 256)),
+    )
+  } catch (error) {
+    if (error instanceof PushError) return refuse(error.status, error.message)
+    throw error
+  }
+  const { entry, duplicate } = taken
   deps.taken?.()
   return Response.json({ entry, ...(duplicate ? { duplicate } : {}) }, { status: 202 })
 }

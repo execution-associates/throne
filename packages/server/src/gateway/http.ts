@@ -5,7 +5,7 @@ import { ActionError } from "../actions.ts"
 import { mcpAdmitted } from "../mcp.ts"
 import type { Gateway } from "./catalog.ts"
 import { serveGateway } from "./dispatch.ts"
-import { type Caller, owner } from "./registry.ts"
+import { type Caller, callbackPath, owner } from "./registry.ts"
 import { headerOf } from "@throne/protocol"
 
 // Both action adapters use the same static action table. Identity comes from the
@@ -66,9 +66,15 @@ export function gatewayCaller(
 export async function gatewayRoute(req: Request, gateway: Gateway, caller: Caller | undefined) {
   const url = new URL(req.url)
   if (!caller) return new Response("forbidden", { status: 403 })
-  if (url.pathname !== "/gw/oauth/callback") return serveGateway(req, gateway, caller)
+  if (url.pathname !== callbackPath && !url.pathname.startsWith(`${callbackPath}/`))
+    return serveGateway(req, gateway, caller)
   if (caller.principal || req.method !== "GET") return new Response("not found", { status: 404 })
-  const result = await gateway.credentials.complete(url.searchParams, caller.user)
+  const result = await gateway.credentials.complete(
+    url.searchParams,
+    caller.user,
+    undefined,
+    url.pathname,
+  )
   // Sync now, so every open page sees it connected without asking for a refresh.
   const server = result.ok && gateway.registry.all().find((s) => s.id === result.id)
   if (server) void gateway.refresh(server, caller.user)

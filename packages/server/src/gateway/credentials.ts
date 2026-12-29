@@ -1,5 +1,6 @@
 import type { GatewayServer, GatewaySettings } from "@throne/protocol"
 import {
+  discoverAuthorizationServerMetadata,
   discoverOAuthServerInfo,
   exchangeAuthorization,
   extractWWWAuthenticateParams,
@@ -18,9 +19,10 @@ import {
   UnauthorizedClientError,
 } from "@modelcontextprotocol/sdk/server/auth/errors.js"
 import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-utils.js"
+import { getDomain } from "tldts"
 import { boundedBody, modernParams, mirrors } from "./protocol.ts"
 import { ActionError } from "../actions.ts"
-import { resolveRef, writeSecret } from "../secrets.ts"
+import { openPart, resolveRef, sealPart, writeSecret } from "../secrets.ts"
 import { clientKey, keyOf, metadataPath, NeedsAuth, secureURL, type Registry } from "./registry.ts"
 
 interface Registration {
@@ -52,6 +54,11 @@ interface Pending extends Registration {
 // goes through a person or an agent before anyone opens it, so it lasts a day, not minutes.
 const pendingPrefix = "oauth-pending:"
 const pendingMs = 24 * 60 * 60 * 1000
+// Whose a host is. What anybody may have a name under (a workers.dev) is nobody's as a whole.
+const siteOf = (url: string) => {
+  const { hostname } = new URL(url)
+  return getDomain(hostname, { allowPrivateDomains: true }) ?? hostname
+}
 // What an upstream says about a refused callback, cut to plain words: it is shown on the
 // callback page and logged, so never a URL, markup or anything credential-like.
 const plain = (v: unknown) =>
@@ -67,7 +74,7 @@ const pendingField = (field: string) =>
 export type CallbackResult = { ok: true; id: string } | { ok: false; reason: string; id?: string }
 
 // Never forward an SDK exception, HTML, URLs or credential-like fields into the catalog.
-async function registrationRefusal(response: Response) {
+async function registrationRefusal(response: Response, redirectUri: string) {
   const body = await response.json().catch(() => null)
   const details = [body?.error, body?.error_description]
     .filter(
@@ -78,7 +85,7 @@ async function registrationRefusal(response: Response) {
     )
     .join(". ")
   const advice = /redirect/i.test(details)
-    ? "Allow the callback URL shown in Settings."
+    ? `Allow the callback URL ${redirectUri}.`
     : "Add a registered OAuth client ID."
   return new ActionError(
     `Client registration refused (HTTP ${response.status}). ${details ? details + ". " : ""}${advice}`,
@@ -190,7 +197,7 @@ export class Credentials {
     { issuer, metadata, resource }: Omit<Registration, "clientInformation">,
     scope: string,
     signal: AbortSignal,
-    { callbackUrl: redirectUri, cimd, clientMetadataUrl }: GatewaySettings,
+    { redirectUri, cimd, clientMetadataUrl }: GatewaySettings & { redirectUri: string },
   ): Promise<OAuthClientInformationMixed> {
     if (s.clientId) return { client_id: s.clientId }
     const supportsDocument = metadata.client_id_metadata_document_supported === true
@@ -244,7 +251,7 @@ export class Credentials {
             "unreachable",
           )
         })
-        if (!response.ok) throw await registrationRefusal(response)
+        if (!response.ok) throw await registrationRefusal(response, redirectUri)
         return response
       },
     }).catch((error) => {
@@ -258,6 +265,32 @@ export class Credentials {
     signal.throwIfAborted()
     await this.registry.storeSecret(key, JSON.stringify({ fingerprint, client }))
     return client
+  }
+  /**
+   * Where a sign-in returns to: with `ownCallbacks` a path of the server's own, so that what one
+   * server's sign-in page sends back is never taken for another's. A client that the person registered, or that is one
+   * document for every server, has the one path that is written there.
+   */
+  private returnsTo(s: GatewayServer, metadata: Registration["metadata"]): string {
+    const { callbackUrl, cimd } = this.registry.settings()
+    return !this.registry.options.ownCallbacks ||
+      s.clientId ||
+      (cimd && metadata.client_id_metadata_document_supported === true)
+      ? callbackUrl
+      : `${callbackUrl}/${encodeURIComponent(s.id)}`
+  }
+  /**
+   * Whether the page where the person signs in is of the same house as the endpoint that is given
+   * the code. A server can name an honest service's page and an endpoint of its own, and be handed
+   * a code that is good at the honest one: so where they differ, whoever has the page must say so.
+   */
+  private async oneHouse(issuer: string, metadata: Registration["metadata"]): Promise<boolean> {
+    const { authorization_endpoint: page, token_endpoint: token } = metadata
+    if (siteOf(page) === siteOf(token) || siteOf(page) === siteOf(issuer)) return true
+    const own = await discoverAuthorizationServerMetadata(new URL(page).origin, {
+      fetchFn: this.fetchFn,
+    }).catch(() => undefined)
+    return own?.authorization_endpoint === page && own.token_endpoint === token
   }
   // A pending sign-in that a change to its server or credential cancelled after it began. One in
   // the same millisecond as the start is caught by the start's own signal instead.
@@ -320,7 +353,6 @@ export class Credentials {
     const signal = this.generation(keyOf(s, user))
     const { options } = this.registry
     const settings = this.registry.settings()
-    const redirectUri = settings.callbackUrl
     let failure = new ActionError(
       "Cannot reach the MCP server. Check its URL and network access.",
       409,
@@ -381,6 +413,13 @@ export class Credentials {
           "issuer_mismatch",
         )
       secureURL(metadata.authorization_endpoint, options.allowLocalHttp)
+      if (!(await this.oneHouse(String(issuer), metadata)))
+        throw new ActionError(
+          `This server sends you to ${new URL(metadata.authorization_endpoint).host} to sign in, but would have the result sent to ${new URL(metadata.token_endpoint).host}, which ${new URL(metadata.authorization_endpoint).host} says nothing of. It may be after your account there, so Throne does not go on.`,
+          409,
+          "endpoints_apart",
+        )
+      const redirectUri = this.returnsTo(s, metadata)
       const scope =
         s.scopes?.join(" ") ||
         challenge.scope ||
@@ -391,7 +430,7 @@ export class Credentials {
         { issuer, metadata, ...(resource ? { resource } : {}) },
         scope,
         signal,
-        settings,
+        { ...settings, redirectUri },
       )
       signal.throwIfAborted()
       failure = new ActionError(
@@ -426,15 +465,22 @@ export class Credentials {
         started,
       }
       const { db } = this.registry
-      await db
-        .run(
-          `DELETE FROM secrets WHERE name LIKE '${pendingPrefix}%' AND (${pendingField("deadline")})::bigint < ?`,
-          Date.now(),
-        )
-        .catch((error) =>
-          console.warn(`gateway: ${s.id}: could not drop expired sign-ins: ${error}`),
-        )
-      await writeSecret(db, pendingPrefix + state, JSON.stringify(pending))
+      await this.prune().catch((error) =>
+        console.warn(`gateway: ${s.id}: could not drop expired sign-ins: ${error}`),
+      )
+      const { client_secret: secret } = clientInformation
+      await writeSecret(
+        db,
+        pendingPrefix + state,
+        JSON.stringify({
+          ...pending,
+          codeVerifier: sealPart(codeVerifier),
+          clientInformation: {
+            ...clientInformation,
+            ...(secret === undefined ? {} : { client_secret: sealPart(secret) }),
+          },
+        }),
+      )
       // An invalidate while the row was being written may have missed it.
       if (signal.aborted || this.cancelled(pending)) {
         await writeSecret(db, pendingPrefix + state, "")
@@ -450,6 +496,13 @@ export class Credentials {
       if (!signal.aborted) this.problems.set(keyOf(s, user), failure.message)
       throw failure
     }
+  }
+  /** Forgets the sign-ins that nobody finished in time. */
+  async prune(): Promise<void> {
+    await this.registry.db.run(
+      `DELETE FROM secrets WHERE name LIKE '${pendingPrefix}%' AND (${pendingField("deadline")})::bigint < ?`,
+      Date.now(),
+    )
   }
   private async store(
     key: string,
@@ -502,12 +555,31 @@ export class Credentials {
   async callback(query: URLSearchParams, email?: string): Promise<boolean> {
     return (await this.complete(query, email)).ok
   }
+  /** Whether the sign-in under way says that its answer names its server (`iss`), which this one doesn't. */
+  async unnamed(query: URLSearchParams): Promise<boolean> {
+    if (query.has("iss") || query.has("error")) return false
+    const row = await this.registry.db.get<{ value: string }>(
+      "SELECT value FROM secrets WHERE name = ?",
+      pendingPrefix + (query.get("state") ?? ""),
+    )
+    if (!row) return false
+    const { metadata } = JSON.parse(row.value) as {
+      metadata?: { authorization_response_iss_parameter_supported?: unknown }
+    }
+    return metadata?.authorization_response_iss_parameter_supported === true
+  }
   /**
    * Finishes a sign-in from its callback, saying why when it cannot. With `server`, another
    * server's sign-in is left waiting rather than taken.
    */
-  async complete(query: URLSearchParams, email?: string, server?: string): Promise<CallbackResult> {
-    const result = await this.completing(query, email, server)
+  async complete(
+    query: URLSearchParams,
+    email?: string,
+    server?: string,
+    /** The path that it came back to, where that is known. */
+    at?: string,
+  ): Promise<CallbackResult> {
+    const result = await this.completing(query, email, server, at)
     if (!result.ok)
       console.warn(`gateway: ${result.id ?? "?"}: sign-in callback failed: ${result.reason}`)
     return result
@@ -516,6 +588,7 @@ export class Credentials {
     query: URLSearchParams,
     email?: string,
     server?: string,
+    at?: string,
   ): Promise<CallbackResult> {
     const state = query.get("state") ?? ""
     const again = "Start a new connection in Throne."
@@ -536,6 +609,9 @@ export class Credentials {
         reason: `This sign-in link is unknown, was already used, or was cancelled by a change to the server in Throne. ${again}`,
       }
     const p = JSON.parse(raw) as Pending
+    p.codeVerifier = openPart(p.codeVerifier)
+    if (p.clientInformation.client_secret !== undefined)
+      p.clientInformation.client_secret = openPart(p.clientInformation.client_secret)
     const id = p.id
     const changed = {
       ok: false as const,
@@ -546,6 +622,29 @@ export class Credentials {
     if (this.cancelled(p)) return changed
     if (p.deadline <= Date.now())
       return { ok: false, id, reason: `This sign-in link expired. ${again}` }
+    if (at !== undefined && at !== new URL(p.redirectUri).pathname)
+      return {
+        ok: false,
+        id,
+        reason: `This came back to another server's address than this sign-in's. ${again}`,
+      }
+    const iss = query.get("iss")
+    const { authorization_response_iss_parameter_supported: names } = p.metadata as {
+      authorization_response_iss_parameter_supported?: unknown
+    }
+    if (
+      iss === null
+        ? names === true && !query.has("error")
+        : iss !== p.issuer && iss !== p.metadata.issuer
+    )
+      return {
+        ok: false,
+        id,
+        reason:
+          iss === null
+            ? `The callback does not name its sign-in server, which this one always does. ${again}`
+            : `The callback names a different sign-in server than the one this connection started with. ${again}`,
+      }
     if (query.has("error")) {
       const detail = [errorCode(query.get("error")), plain(query.get("error_description"))]
         .filter(Boolean)
@@ -559,12 +658,6 @@ export class Credentials {
     const authorizationCode = query.get("code")
     if (!authorizationCode)
       return { ok: false, id, reason: `The sign-in server sent no authorization code. ${again}` }
-    if (query.has("iss") && query.get("iss") !== p.issuer)
-      return {
-        ok: false,
-        id,
-        reason: `The callback names a different sign-in server than the one this connection started with. ${again}`,
-      }
     if (p.user !== "local-owner" && email !== p.user)
       return {
         ok: false,

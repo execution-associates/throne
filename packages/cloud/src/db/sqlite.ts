@@ -4,6 +4,8 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash } from "node:crypto"
 import type { Db, Param } from "@throne/chat-server/pg"
+import { agentTables } from "../agents/tables.ts"
+import { fileTables } from "../files/store.ts"
 import schema from "./schema.json"
 
 const each = (list: string) => `json_each(${list})`
@@ -231,6 +233,8 @@ function jsonIn(sql: string): ReadonlySet<string> {
       named.flatMap((table) => schema.json[table] as string[]).filter((name) => !plain.has(name)),
     )
     for (const [, name] of sql.matchAll(/\barray_agg\([^()]*\) AS (\w+)/g)) json.add(name!)
+    // A part of a column that is JSON.
+    for (const [, name] of sql.matchAll(/->'\w+' AS (\w+)/g)) json.add(name!)
     // A list that a query of its own makes: (SELECT jsonb_agg(…) …) AS name.
     for (const { index } of sql.matchAll(/\(SELECT (?:jsonb_agg|array_agg)\(/g)) {
       let deep = 0
@@ -580,6 +584,8 @@ const everything = [
   ...schema.statements,
   ...said,
   ...flows,
+  ...agentTables,
+  ...fileTables,
   ...triggers,
   ...native,
   ...askEvents,

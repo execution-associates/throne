@@ -249,9 +249,17 @@ export class AskError extends Error {
   }
 }
 
-const LIMITS = { question: 2000, why: 8000, option: 2000, options: 9 }
+/** `shown`: what a yes is about, an omp plan or a permission dialog, which is decided on by reading it whole. */
+const LIMITS = { question: 2000, why: 8000, shown: 128_000, option: 2000, options: 9 }
 
 const clean = (text: string, max: number): string => text.replace(/\0/g, "").trim().slice(0, max)
+/** The same, saying where something is missing. */
+const marked = (text: string, max: number): string => {
+  const whole = clean(text, Infinity)
+  return whole.length <= max
+    ? whole
+    : `${whole.slice(0, max - 40)}\n… (cut: there is more than is shown)`
+}
 
 const optionId = (label: string, index: number, taken: Set<string>): string => {
   let id =
@@ -690,8 +698,8 @@ export class AgentAsks {
     const question = clean(input.question ?? "", LIMITS.question)
     if (question === "") throw new AskError("question is empty")
     // omp supplies its plan only at review time, not in the tool transcript.
-    const plan = input.source === "hook" && question === "Approve omp's plan?"
-    const why = input.why === undefined ? "" : clean(input.why, plan ? 128_000 : LIMITS.why)
+    const read = input.source === "hook"
+    const why = input.why === undefined ? "" : marked(input.why, read ? LIMITS.shown : LIMITS.why)
     const taken = new Set<string>()
     const alert = input.alert === true
     const given = alert ? [] : (input.options ?? [])

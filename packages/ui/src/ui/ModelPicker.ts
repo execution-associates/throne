@@ -40,13 +40,15 @@ const ClaudeSource = Schema.Struct({
   providers: Schema.Array(Provider),
   description: Schema.String,
   empty: Schema.String,
+  /** The models there are, and no others, where throne names them itself. */
+  models: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 /** What runs a session, each with the models it offers. A value names both: `runnerValue`. */
 const AnySource = Schema.Struct({
   kind: Schema.Literal("any"),
   machine: Schema.String,
-  claude: ClaudeSource,
-  omp: OmpSource,
+  claude: Schema.NullOr(ClaudeSource),
+  omp: Schema.NullOr(OmpSource),
   sdk: Schema.NullOr(ClaudeSource),
 })
 const Source = Schema.Union([OmpSource, ClaudeSource, AnySource])
@@ -72,7 +74,12 @@ export const readRunner = (
 
 /** The omp catalog a source reads: that machine's, or null for none. */
 const catalogOf = (source: Source): string | null =>
-  source.kind === "claude" ? null : source.machine
+  source.kind === "claude" || (source.kind === "any" && source.omp === null) ? null : source.machine
+
+/** What an agent of throne's own is called, where nothing else runs. */
+export const ownName = "Throne"
+const nameIn = (source: Source, harness: Harness): string =>
+  source.kind === "any" && source.sdk?.models ? ownName : harnessName[harness]
 
 export const ModelPickerMessage = UiSchema.TaggedEnum({
   Opened: {},
@@ -163,6 +170,11 @@ const ompRows = (
 const claudeRows = (source: Extract<Source, { kind: "claude" }>): Row[] => {
   const { scope, providers, empty } = source
   const rows: Row[] = [{ value: "", label: empty, detail: "", group: "" }]
+  if (source.models)
+    return [
+      ...rows,
+      ...source.models.map((one) => ({ value: one, label: one, detail: "", group: "" })),
+    ]
   if (scope !== "gateway") {
     const subscription = providers.find((one) => one.api === "subscription")
     for (const value of modelAliases) {
@@ -204,7 +216,7 @@ export const modelRows = (
       ["claude-sdk", source.sdk],
     ] as const
     return each.flatMap(([harness, own]) => {
-      const name = harnessName[harness]
+      const name = nameIn(source, harness)
       // Naming the harness finds its models too.
       const words = query.trim().split(/\s+/)
       const rest = words.filter(
@@ -233,7 +245,7 @@ export const modelRows = (
     return words.every((word) => hay.includes(word))
   })
   if (source.kind === "claude") {
-    if (/\s/.test(typed)) return hits
+    if (source.models || /\s/.test(typed)) return hits
     // A disabled model must not reappear as a custom choice.
     if (
       source.providers.some((provider) =>
@@ -372,7 +384,7 @@ export const ModelPicker = Html.component({
     const runner = source.kind === "any" ? readRunner(value) : null
     const current =
       runner !== null
-        ? `${harnessName[runner.harness]} · ${runner.model || "default"}`
+        ? `${nameIn(source, runner.harness)} · ${runner.model || "default"}`
         : value || (source.kind === "claude" ? source.empty : "default")
     const rows = model.open
       ? modelRows(source, model.catalog, model.query, h.props.allowDefault)

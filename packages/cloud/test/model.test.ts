@@ -1,0 +1,171 @@
+// The guard's side of a call to a model, with time held short: who waits how long, and that each call
+// is on the bill once, with what is true of it.
+import { Database } from "bun:sqlite"
+import { afterEach, beforeEach, expect, jest, test } from "bun:test"
+import { Ledger } from "../src/agents/ledger.ts"
+import { askModel, type ModelCall, type ModelEnv, type Spent } from "../src/agents/model.ts"
+import { stream } from "../src/agents/pages.ts"
+
+const spent: Spent[] = []
+beforeEach(() => void spent.splice(0))
+afterEach(() => jest.useRealTimers())
+
+const env: ModelEnv = {
+  MODEL_URL: "https://model.example.org",
+  MODELS: JSON.stringify([{ id: "m", context: 1000, max_tokens: 100 }]),
+  METER: { may: async () => null, spent: async (one) => void spent.push(one) },
+}
+/** A guard's books, on a database that outlives it. */
+const books = (db = new Database(":memory:")) => {
+  const storage = {
+    sql: {
+      exec: (sql: string, ...given: never[]) => {
+        const rows = db.query(sql).all(...given)
+        return { toArray: () => rows }
+      },
+    },
+    getAlarm: async () => null,
+    setAlarm: async () => undefined,
+  }
+  return { db, ledger: new Ledger(storage as never, env) }
+}
+const call = (id: string): ModelCall => ({
+  id,
+  agent: "t1",
+  model: "m",
+  effort: "",
+  body: `{"system":[],"messages":[{"role":"user","content":"${"word ".repeat(40)}"}]}`,
+})
+const event = (one: object) => new TextEncoder().encode(`data: ${JSON.stringify(one)}\n\n`)
+const begins = event({
+  type: "message_start",
+  message: { usage: { input_tokens: 70, cache_read_input_tokens: 5, output_tokens: 1 } },
+})
+const word = event({ type: "content_block_delta", delta: { text: "x".repeat(40) } })
+/** A provider that sends these, and then nothing more. */
+const sends = (...parts: Uint8Array[]) => ({
+  fetch: async () =>
+    new Response(
+      new ReadableStream({
+        start(into) {
+          for (const one of parts) into.enqueue(one)
+        },
+      }),
+    ),
+})
+const asking = (
+  id: string,
+  ledger: Ledger,
+  net: { fetch(request: Request): Promise<Response> },
+) => {
+  const stop = new AbortController()
+  const answer = askModel(env, call(id), {
+    machine: "machine",
+    ledger,
+    net,
+    stop,
+    over: () => {},
+    waits: { first: 50, silent: 50 },
+  })
+  return { stop, answer }
+}
+
+test("a provider that does not begin, and one that falls silent, are left, and what they had is counted", async () => {
+  const { ledger } = books()
+  const first = await asking("a", ledger, { fetch: () => new Promise(() => {}) }).answer
+  expect(first.status).toBe(502)
+  expect(spent).toMatchObject([{ id: "a", cut: true, tokens: { output: 0 } }])
+  expect(spent[0]!.tokens.input).toBeGreaterThan(40)
+
+  const second = await asking("b", ledger, sends(begins, word)).answer
+  expect(await second.text().catch(() => "broke off")).toBe("broke off")
+  expect(spent[1]).toMatchObject({
+    id: "b",
+    cut: true,
+    tokens: { input: 70, output: 10, cache_read: 5 },
+  })
+}, 5000)
+
+test("what was seen of an answer is on the bill though the guard itself is gone", async () => {
+  const { db, ledger } = books()
+  const { answer } = asking("a", ledger, sends(begins, word))
+  const reader = (await answer).body!.getReader()
+  await reader.read()
+  // Another guard, on the same database: nothing it holds knows of the call.
+  const next = books(db).ledger
+  await next.left(undefined, new Set())
+  expect(spent).toMatchObject([{ id: "a", cut: true, tokens: { input: 70, cache_read: 5 } }])
+  // The first one's own count comes too late to be a second.
+  await ledger.spent("a", { input: 70, output: 99, cache_read: 5, cache_write: 0 }, true)
+  expect(spent).toHaveLength(1)
+}, 5000)
+
+test("a call that is left while it still comes is counted by who reads it, once", async () => {
+  const { ledger } = books()
+  const { stop, answer } = asking("a", ledger, sends(begins, word))
+  const reader = (await answer).body!.getReader()
+  await reader.read()
+  await reader.read()
+  stop.abort()
+  await ledger.left("a", new Set(["a"]))
+  await Bun.sleep(20)
+  expect(spent).toMatchObject([{ id: "a", cut: true, tokens: { input: 70, output: 10 } }])
+}, 5000)
+
+test("of two words on one call that nobody has heard yet, the larger is true", async () => {
+  const { db, ledger } = books()
+  const down = env.METER!.spent
+  env.METER!.spent = async () => {
+    throw new Error("down")
+  }
+  await ledger.may({
+    id: "a",
+    machine: "m",
+    agent: "t1",
+    model: "m",
+    own: false,
+    about: 9,
+    max_tokens: 1,
+    most: null,
+  })
+  await ledger.left("a", new Set())
+  await ledger.spent("a", { input: 70, output: 10, cache_read: 0, cache_write: 0 }, true)
+  await ledger.spent("a", { input: 1, output: 0, cache_read: 0, cache_write: 0 }, true)
+  env.METER!.spent = down
+  await books(db).ledger.tell()
+  expect(spent).toMatchObject([{ tokens: { input: 70, output: 10 } }])
+})
+
+test("a stream ends after ten minutes, and has told the page to open another at once", async () => {
+  jest.useFakeTimers()
+  const reader = (await stream("quiet", { fetch: async () => new Response() })).body!.getReader()
+  const { value } = await reader.read()
+  expect(new TextDecoder().decode(value)).toBe("retry: 500\n\n")
+  jest.advanceTimersByTime(9 * 60_000)
+  let over = false
+  const rest = (async () => {
+    while (!(await reader.read()).done);
+    over = true
+  })()
+  await Promise.resolve()
+  expect(over).toBe(false)
+  jest.advanceTimersByTime(60_000)
+  await rest
+  expect(over).toBe(true)
+})
+
+test("a guard's table from before is given what it has not, and keeps its calls", async () => {
+  const old = new Database(":memory:")
+  old.run(
+    "CREATE TABLE model_calls (id TEXT PRIMARY KEY, asked TEXT NOT NULL, tokens TEXT, cut INTEGER NOT NULL DEFAULT 0)",
+  )
+  old.run("INSERT INTO model_calls(id,asked) VALUES('a',?)", [
+    JSON.stringify({ model: "m", about: 9 }),
+  ])
+  const { ledger } = books(old)
+  const seen = { input: 40, output: 2, cache_read: 0, cache_write: 0 }
+  ledger.seen("a", seen)
+  await ledger.left("a", new Set())
+  expect(spent).toMatchObject([{ tokens: seen, cut: true }])
+  books(old)
+})

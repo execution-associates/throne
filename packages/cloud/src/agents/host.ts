@@ -1,0 +1,94 @@
+// What the machine asks of the guard's Worker for its agents: a model's answer, a public page's words,
+// a program run in an isolate of its own, and word to the open pages. Reached by a machine alone, as
+// jobs' Host is (jobs/host.ts).
+import { WorkerEntrypoint } from "cloudflare:workers"
+import type { Env } from "../guard.ts"
+import { isPublic } from "../public.ts"
+import { runtime } from "../settings.ts"
+import type { Live } from "./pages.ts"
+import { type ModelCall, modelsOf } from "./model.ts"
+import { readPage, type Page } from "./web.ts"
+
+const runner = `import { WorkerEntrypoint } from "cloudflare:workers"
+import { format } from "node:util"
+import program from "./program.js"
+const said = []
+let size = 0
+for (const name of ["log", "info", "debug", "warn", "error"])
+  console[name] = (...all) => {
+    const line = format(...all)
+    if ((size += line.length) <= 200000) said.push(line)
+  }
+Object.defineProperty(globalThis, "caches", { value: undefined })
+export default class extends WorkerEntrypoint {
+  async run() {
+    let answer, error
+    try {
+      const value = await program()
+      answer = value === undefined ? undefined : typeof value === "string" ? value : JSON.stringify(value, null, 2)
+    } catch (thrown) {
+      error = String(thrown?.stack ?? thrown).slice(0, 4000)
+    }
+    return { said: said.join("\\n"), answer: answer?.slice(0, 200000), error }
+  }
+}
+`
+export interface Ran {
+  readonly said: string
+  readonly answer?: string
+  readonly error?: string
+}
+
+export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string }> {
+  private get guard() {
+    const { GUARDS } = this.env
+    return GUARDS.get(GUARDS.idFromString(this.ctx.props.machine))
+  }
+
+  /** The public internet alone (jobs/host.ts). */
+  private get net() {
+    return this.ctx.exports.Net({}) as { fetch(request: Request): Promise<Response> }
+  }
+
+  models() {
+    return modelsOf(this.env)
+  }
+
+  /** A model's answer, by the guard, which holds the books (model.ts). */
+  ask(call: ModelCall): Promise<Response> {
+    return this.guard.ask(call)
+  }
+
+  /** The machine waits for this call no more, or for any that it made before. */
+  left(id?: string): Promise<void> {
+    return this.guard.left(id)
+  }
+
+  /** A public page's words. */
+  page(address: string): Promise<Page> {
+    return readPage(address, isPublic, (request) => this.net.fetch(request))
+  }
+
+  /** Runs the body of an async function, with nothing to reach but, where `net`, what anyone does. */
+  run(code: string, net: boolean): Promise<Ran> {
+    // A new isolate for each: nothing of one run is there in another.
+    const id = `code:${this.ctx.props.machine}:${crypto.randomUUID()}`
+    const worker = this.env.LOADER.get(id, () => ({
+      ...runtime,
+      mainModule: "main.js",
+      modules: {
+        "main.js": { js: runner },
+        "program.js": { js: `export default async () => {\n${code}\n}\n` },
+      },
+      env: {},
+      globalOutbound: net ? this.net : null,
+      limits: { cpuMs: 30_000, subRequests: 50 },
+    }))
+    return (worker.getEntrypoint() as { run(): Promise<Ran> }).run()
+  }
+
+  /** Sends the open pages an event of a stream of theirs; answers how many there are. */
+  async tell(live: Live, frame: string): Promise<number> {
+    return this.guard.tell(live, frame)
+  }
+}

@@ -1,6 +1,7 @@
 // Every row of Settings, section by section: the one list the sections, the
 // search in the header and the command palette are drawn from. `words` are the
 // fields inside a row, by their labels, so searching for a field finds its row.
+import { offers, type Offering } from "../domain/can.ts"
 import { machines } from "../machines/machines.ts"
 import type { SettingsSection } from "../routes.ts"
 
@@ -11,6 +12,8 @@ export interface SettingsRow {
   readonly words: ReadonlyArray<string>
   /** Too big to open in place: it has a page of its own under its section. */
   readonly page?: true
+  /** What throne has to say that it offers for the row to be there (domain/can.ts). */
+  readonly needs?: string
 }
 
 export const settingsSections: ReadonlyArray<{
@@ -79,6 +82,10 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Install",
     "Sign in",
   ]),
+  {
+    ...row("agents", "allowed-tools", "Allowed tools", ["Use without asking"]),
+    needs: "allowed-tools",
+  },
   row("agents", "repos", "Repo folders", ["Git repos directories"]),
   row("agents", "naming", "Naming", [
     "Auto-title new agents and terminals",
@@ -97,6 +104,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   ]),
 
   row("models", "providers", "Providers", ["Add a provider"]),
+  { ...row("models", "model-key", "Your own key", ["Anthropic API key"]), needs: "model-key" },
   row("models", "claude-api", "Claude API", [
     "API key",
     "Admin API key",
@@ -191,26 +199,31 @@ export interface FoundSetting {
   readonly field: string | null
 }
 
-/** The rows there are on this page: "Your machines" only where another can be added. */
-/** The rows this page has. */
-export const shown = (): ReadonlyArray<SettingsRow> =>
-  settingsRows.filter((one) => one.id !== "beside" || machines() !== undefined)
+/** The rows this page has: "Your machines" only where another can be added, and what throne offers. */
+export const shown = (offering: Offering = {}): ReadonlyArray<SettingsRow> =>
+  settingsRows.filter(
+    (one) =>
+      (one.id !== "beside" || machines() !== undefined) &&
+      (one.needs === undefined || offers(offering, one.needs)),
+  )
 
 /**
  * What a search finds: rows whose section and title hold every word, then the
  * fields that do. A row called Advanced is found by its fields alone.
  */
-export const findSettings = (query: string): ReadonlyArray<FoundSetting> => {
+export const findSettings = (
+  query: string,
+  offering: Offering = {},
+): ReadonlyArray<FoundSetting> => {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (words.length === 0) return []
   const holds = (value: string) => words.every((word) => value.toLowerCase().includes(word))
-  const rows = shown()
+  const all = shown(offering)
+  const rows = all
     .filter((one) =>
       one.id === "advanced" ? holds(one.title) : holds(`${sectionLabel(one.section)} ${one.title}`),
     )
     .map((one) => ({ row: one, field: null }))
-  const fields = shown().flatMap((one) =>
-    one.words.filter(holds).map((field) => ({ row: one, field })),
-  )
+  const fields = all.flatMap((one) => one.words.filter(holds).map((field) => ({ row: one, field })))
   return [...rows, ...fields]
 }

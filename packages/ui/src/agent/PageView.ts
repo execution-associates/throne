@@ -49,7 +49,7 @@ export const pageVersion = (headers: Headers): string =>
 
 /** The frame's address for a version: the version in the query, so each one is a fresh load. */
 export const pageSrc = (url: string, version: string): string =>
-  version === "" ? url : `${url}?v=${encodeURIComponent(version)}`
+  version === "" ? url : `${url}${url.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}`
 
 const frameArgs = {
   url: Schema.String,

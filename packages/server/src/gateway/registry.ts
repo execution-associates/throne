@@ -24,6 +24,12 @@ export interface GatewayOptions {
   ttlMs?: number
   /** Names this throne's state, so a copy of its database never refreshes its OAuth grants. */
   home?: string
+  /**
+   * Has each server's sign-in come back to a path of its own. A throne that people have connected
+   * already leaves it out: their providers know the one path and refuse any other, and a page and an
+   * endpoint of different houses are refused in any case (`oneHouse`, credentials.ts).
+   */
+  ownCallbacks?: boolean
   /** What stdio servers need: Settings › Connections › Secrets and herdr-core's machines. */
   stdio?: StdioOptions
 }
@@ -53,6 +59,8 @@ export function secureURL(value: string, allowLocalHttp = false) {
     throw new ActionError("HTTPS required")
   return url
 }
+/** Where a sign-in returns to; each server that throne registers itself with has its own below it. */
+export const callbackPath = "/gw/oauth/callback"
 export const metadataPath = "/gw/oauth/client-metadata.json"
 export const keyOf = (s: GatewayServer, user: string) =>
   `gateway:${s.id}:credential:${s.mode === "shared" ? "shared" : user}`
@@ -222,8 +230,8 @@ export class Registry {
       clientMetadataUrl,
     }
     const callbackUrl = redirectBase
-      ? `${redirectBase}/gw/oauth/callback`
-      : (this.options.redirect?.() ?? `${this.options.origins()[0]}/gw/oauth/callback`)
+      ? redirectBase + callbackPath
+      : (this.options.redirect?.() ?? this.options.origins()[0] + callbackPath)
     if (input && (clientMetadataUrl || cimd)) {
       const value = clientMetadataUrl || new URL(metadataPath, callbackUrl).href
       const url = secureURL(value, this.options.allowLocalHttp)

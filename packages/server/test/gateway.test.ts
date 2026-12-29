@@ -6,7 +6,7 @@ import { gateAccess, Health } from "../src/healthz.ts"
 import { checkClientMetadata } from "../src/gateway/metadata.ts"
 import { boundedBody } from "../src/gateway/protocol.ts"
 import { handoff } from "../src/gateway-handoff.ts"
-import { sandbox } from "../src/gateway/codemode.ts"
+import { sandbox } from "../src/gateway/codemode-sandbox.ts"
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { type GatewayInput, mcpHeaders } from "@throne/protocol"
 import { actionTools, serveAction } from "../src/actions.ts"
@@ -475,18 +475,21 @@ for (const manual of [false, true])
       ...(manual ? { clientId: "manual", clientSecret: "private-manual" } : {}),
     })
     const user = "a@example.org"
+    // The one path that a provider may know this throne by: it is not to change under it.
+    const back = `${local}/gw/oauth/callback`
     const start = async () => {
       const { authorizationUrl } = await gateway.credentials.start(s, user)
       expect(authorizationUrl).not.toContain("private-")
       const query = new URL(authorizationUrl).searchParams
-      expect(query.get("redirect_uri")).toBe(local + "/gw/oauth/callback")
+      // The one that the person registered with the server, or the server's own.
+      expect(query.get("redirect_uri")).toBe(back)
       expect(query.get("resource")).toBe(fake.url + "/oauth")
       expect(query.get("code_challenge_method")).toBe("S256")
       fake.state.challenge = query.get("code_challenge") ?? ""
       return query.get("state")
     }
     const callback = (state: string | null, email = user) =>
-      gatewayRoute(new Request(`${local}/gw/oauth/callback?code=good&state=${state}`), gateway, {
+      gatewayRoute(new Request(`${back}?code=good&state=${state}`), gateway, {
         user: email,
       })
     expect((await callback("unknown")).status).toBe(400)
@@ -705,6 +708,72 @@ test("a pending OAuth sign-in outlives a restart and the old five minutes, and a
   expect(restarted.view(s, owner.user).secretSet).toBe(true)
 })
 
+test("one server's sign-in is never finished with another's code", async () => {
+  const { fake, save, gateway, registry, db } = await world()
+  registry.options.ownCallbacks = true
+  const s = await save("oauth", { auth: "oauth", mode: "shared" })
+  const begin = async () => {
+    const url = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
+    fake.state.challenge = url.searchParams.get("code_challenge") ?? ""
+    return url.searchParams.get("state") ?? ""
+  }
+  const back = async (path: string, query: Record<string, string>) =>
+    (
+      await gatewayRoute(
+        new Request(`${local}/gw/oauth/callback${path}?${new URLSearchParams(query)}`),
+        gateway,
+        owner,
+      )
+    ).text()
+  // It came back to another server's address, or to the one that is nobody's own.
+  for (const path of ["/other", ""])
+    expect(await back(path, { state: await begin(), code: "good" })).toContain("another server's")
+  // One that began before servers had their own goes on where it was to come back.
+  const old = await begin()
+  await db.run(
+    "UPDATE secrets SET value=replace(value,'/callback/oauth','/callback') WHERE name=?",
+    `oauth-pending:${old}`,
+  )
+  expect(await back("", { state: old, code: "good" })).toContain("Connected")
+
+  // One that says it always names itself has to, and to be the one.
+  fake.state.issuer = { authorization_response_iss_parameter_supported: true }
+  expect(await back("/oauth", { state: await begin(), code: "good" })).toContain("does not name")
+  expect(
+    await back("/oauth", { state: await begin(), code: "good", iss: "https://honest.example" }),
+  ).toContain("different sign-in server")
+  expect(await back("/oauth", { state: await begin(), code: "good", iss: fake.url })).toContain(
+    "Connected",
+  )
+
+  // An honest service's page, and the code for itself: the person is never sent there.
+  const honest = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) =>
+      new URL(request.url).pathname === "/.well-known/oauth-authorization-server"
+        ? Response.json(said)
+        : new Response(null, { status: 404 }),
+  })
+  const page = `http://localhost:${honest.port}/authorize`
+  let said: object = {
+    issuer: `http://localhost:${honest.port}`,
+    authorization_endpoint: page,
+    token_endpoint: `http://localhost:${honest.port}/token`,
+    response_types_supported: ["code"],
+  }
+  try {
+    fake.state.issuer = { authorization_endpoint: page }
+    expect(begin()).rejects.toThrow("may be after your account there")
+    await begin().catch(() => undefined)
+    // Two houses of one service are, when the one with the page says so.
+    said = { ...said, token_endpoint: `${fake.url}/token` }
+    expect(await begin()).not.toBe("")
+  } finally {
+    await honest.stop(true)
+  }
+})
+
 test("an administrator finishes a sign-in with complete_gateway_server", async () => {
   const { fake, save, gateway, request } = await world()
   const s = await save("oauth", { auth: "oauth", mode: "shared" })
@@ -743,6 +812,14 @@ test("an administrator finishes a sign-in with complete_gateway_server", async (
     '"status": "connected"',
   )
   expect(await finish({ id: "oauth", callbackUrl: callbackUrl(state) })).toContain("already used")
+  // A provider that names itself in its answer: a call that leaves that out uses nothing up.
+  fake.state.issuer = { authorization_response_iss_parameter_supported: true }
+  const named = await begin()
+  expect(await finish({ id: "oauth", code: "good", state: named })).toContain("still waits")
+  expect(await finish({ id: "oauth", code: "good", state: named, iss: fake.url })).toContain(
+    '"status": "connected"',
+  )
+  fake.state.issuer = {}
   const theirs = await begin("a@example.org")
   expect(await finish({ id: "oauth", code: "good", state: theirs })).toContain(
     "started by another person",
@@ -1107,7 +1184,7 @@ test("compiled Bun executable embeds the code mode WASM runtime", async () => {
   )
   writeFileSync(
     src,
-    `import {sandbox} from ${JSON.stringify(join(import.meta.dir, "../src/gateway/codemode.ts"))}; console.log(JSON.stringify(await sandbox('console.log(6);return await codemode.demo({x:6})',[{name:'demo'}],async (_,args)=>args.x*7)))`,
+    `import {sandbox} from ${JSON.stringify(join(import.meta.dir, "../src/gateway/codemode-sandbox.ts"))}; console.log(JSON.stringify(await sandbox('console.log(6);return await codemode.demo({x:6})',[{name:'demo'}],async (_,args)=>args.x*7)))`,
   )
   const built = Bun.spawnSync([
     process.execPath,

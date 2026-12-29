@@ -1770,3 +1770,41 @@ test("sent again by hand, what had arrived after all is not; a session that will
   expect(sent.at(-1)!.text).toContain("curlew")
   expect(sent.at(-1)!.text).toContain("dunlin")
 })
+
+test("where a source may only have so much, what is past it is refused and not kept", async () => {
+  store = new PushStore(
+    db,
+    log,
+    { seal: (text) => text, open: (text) => text },
+    () => now,
+    undefined,
+    { waiting: 2, day: 4 },
+  )
+  const { source } = await store.addSource({ name: "Flood", kind: "webhook", owner: "you" })
+  const route = await store.saveRoute(source.id, {
+    name: "r",
+    target: { kind: "job", id: "j", name: "j" },
+    filter: [],
+    outcome: "deliver",
+    digest: null,
+    gather: null,
+    decision: null,
+    mode: "live",
+    content: "inline",
+    instructions: null,
+    enabled: true,
+  })
+  const kept = async () => (await db.get<{ n: number }>("SELECT count(*) AS n FROM log_entries"))!.n
+  await store.accept(source, { text: "one" })
+  await store.accept(source, { text: "two" })
+  expect(store.accept(source, { text: "three" })).rejects.toMatchObject({ status: 503 })
+  await db.run("UPDATE push_deliveries SET state='delivered' WHERE route=?", route.id)
+  await store.accept(source, { text: "four" })
+  await store.accept(source, { text: "five" })
+  await db.run("UPDATE push_deliveries SET state='delivered' WHERE route=?", route.id)
+  await expect(store.accept(source, { text: "six" })).rejects.toMatchObject({ status: 429 })
+  expect(await kept()).toBe(4)
+  now += 86_400_000
+  await store.accept(source, { text: "seven" })
+  expect(await kept()).toBe(5)
+})

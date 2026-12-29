@@ -5,8 +5,8 @@ import { createHmac } from "node:crypto"
 import { as, base, cut, printed, start, useMachines } from "./running.ts"
 
 useMachines()
-const ann = as("account-ann-1")
-const bo = as("account-bo-22")
+const ann = as("account-ann-1", true)
+const bo = as("account-bo-22", true)
 type Who = ReturnType<typeof as>
 
 const script = (
@@ -387,7 +387,7 @@ test("a webhook finds its machine by its address and opens with its own key alon
   const add = async (auth?: string) =>
     JSON.parse((await ann.tool("add_trigger", { job: "hooked", kind: "webhook", auth })).text)
   const { webhook, trigger } = await add()
-  expect(webhook.path).toMatch(/^\/hooks\/jobs\/trg_[A-Za-z0-9]+\/[0-9a-f]{64}$/)
+  expect(webhook.path).toMatch(/^\/hooks\/jobs\/trg_[A-Za-z0-9]+\/[0-9a-f]{64}-[0-9a-f]{20}$/)
   // It says nothing of whose it is.
   expect(webhook.path).not.toContain("ann")
   expect((await ann.ask("GET", "/api/jobs/hooked")).body.job.triggers[0].path).toBe(webhook.path)

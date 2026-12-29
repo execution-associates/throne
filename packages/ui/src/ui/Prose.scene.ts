@@ -39,6 +39,17 @@ const ShownFigures = Html.component({
   view: (h) => Prose(h, h.props.text, { figures: true }),
 })
 
+const ShownSafe = Html.component({
+  name: "ShownSafe",
+  props: Schema.Struct({ text: Schema.String }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+}).make({
+  init: () => ({}),
+  update: {},
+  view: (h) => Prose(h, h.props.text, { noOutside: true }),
+})
+
 // The shape jessica sent: Messages' group form, a long percent-encoded body
 // with `~` either side of an amount (which read as strikethrough) and `_`s.
 const smsUrl =
@@ -48,6 +59,27 @@ const smsLink = `Here it is:\n\n[Tap to send to Saul + JT](${smsUrl})`
 const tags = (text: string) => parseLenient(text).blocks.map((block) => block._tag)
 
 describe("Prose", () => {
+  it.effect(
+    "fetches no picture from another site where it may not, and says which site it is",
+    () =>
+      Effect.gen(function* () {
+        const text =
+          "![A reef](https://evil.example/i.png?said=secret) ![](//evil.example/x) ![own](/art/a.png)"
+        const s = yield* HtmlScene.make(ShownSafe, { text })
+        s.expect(Locator.tag("img"))
+          .toHaveCount(1)
+          .expect(Locator.tag("img"))
+          .toHaveAttribute("src", "/art/a.png")
+        s.expect(Locator.text("A reef (evil.example)")).toHaveAttribute(
+          "href",
+          "https://evil.example/i.png?said=secret",
+        )
+        // On a machine of the person's own it is as it was.
+        const own = yield* HtmlScene.make(Shown, { text })
+        own.expect(Locator.tag("img")).toHaveCount(3)
+      }),
+  )
+
   it.effect(
     "draws paragraphs apart, a bullet list, a code chip and real links, an artifact marked",
     () =>

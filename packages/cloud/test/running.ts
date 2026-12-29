@@ -1,11 +1,13 @@
 // The cloud machine as it runs on Cloudflare's own runtime (workerd), spoken to as the site would.
 import { afterAll, beforeAll } from "bun:test"
+import { Database } from "bun:sqlite"
 import { randomBytes } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build, settings } from "../scripts/build.ts"
 import { jobKit } from "../scripts/job-kit.ts"
+import { freePort } from "./port.ts"
 
 // Each test file's own, in the one process that runs them all: the Worker's folder, and what is
 // kept beside it, as wrangler builds again at each change in the first.
@@ -14,15 +16,60 @@ let kept = ""
 const key = randomBytes(32).toString("base64")
 let running: Bun.Subprocess | undefined
 export let base = ""
+/** What its deployment gives the Worker. */
+let given: Readonly<Record<string, string>> = {}
 
-const freePort = () => {
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
-  const { port } = server
-  void server.stop(true)
-  return port!
-}
+/** Who is on the internet of a test (door.ts), by host name: each answers as a server of its own. */
+export const hosts = new Map<string, (request: Request) => Response | Promise<Response>>()
+const outside = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  idleTimeout: 30,
+  fetch: (request) => {
+    const host = request.headers.get("x-test-host") ?? ""
+    return hosts.get(host)?.(request) ?? new Response("nobody", { status: 502 })
+  },
+})
+outside.unref()
+
+const configured = (site: string) =>
+  JSON.stringify({
+    name: "cloud-test",
+    main: "worker.js",
+    no_bundle: true,
+    ...settings,
+    vars: {
+      SEALING_KEY: key,
+      SITE: site,
+      HOSTS: `http://127.0.0.1:${outside.port}`,
+      ...given,
+      // The same server by its other name, which is another origin.
+      ...(given.PAGES === "apart" ? { PAGES: site.replace("127.0.0.1", "localhost") } : {}),
+    },
+    services: [
+      { binding: "DOOR", service: "cloud-test", entrypoint: "Door" },
+      ...(given.OUTSIDE
+        ? [{ binding: "METER", service: "cloud-test", entrypoint: "TestMeter" }]
+        : []),
+    ],
+    // As a deployment sets them, but smaller.
+    ...(given.LIMITED
+      ? {
+          ratelimits: ["HOOKS_LIMIT", "FRAMES_LIMIT"].map((name, at) => ({
+            name,
+            namespace_id: String(at + 1),
+            simple: { limit: at === 0 ? 20 : 200, period: 60 },
+          })),
+        }
+      : {}),
+    rules: [{ type: "Text", globs: ["*.txt"], fallthrough: false }],
+    worker_loaders: [{ binding: "LOADER" }],
+    durable_objects: { bindings: [{ name: "GUARDS", class_name: "Guard" }] },
+    migrations: [{ tag: "v1", new_sqlite_classes: ["Guard"] }],
+  })
 export async function start(): Promise<void> {
   const port = freePort()
+  writeFileSync(join(dir, "wrangler.json"), configured(`http://127.0.0.1:${port}`))
   running = Bun.spawn(
     [
       join(import.meta.dir, "../node_modules/.bin/wrangler"),
@@ -67,9 +114,26 @@ export async function cut(): Promise<void> {
 /** What the Workers printed since they last started. */
 export const printed = () => readFileSync(join(kept, "log"), "utf8")
 
-/** Runs them for the length of a test file. Called once, at its top. */
-export function useMachines(): void {
+/** What the machines' databases hold in `table`, as whoever got at the disk would read it. */
+export function onDisk(table: string): Record<string, unknown>[] {
+  const state = join(kept, "state")
+  return [...new Bun.Glob("**/*.sqlite").scanSync({ cwd: state, absolute: true })].flatMap((at) => {
+    const db = new Database(at, { readonly: true })
+    try {
+      return db.query(`SELECT * FROM ${table}`).all() as Record<string, unknown>[]
+    } catch {
+      // Not a machine's.
+      return []
+    } finally {
+      db.close()
+    }
+  })
+}
+
+/** Runs them for the length of a test file, with what its deployment gives them. Called once, at its top. */
+export function useMachines(vars: Readonly<Record<string, string>> = {}): void {
   beforeAll(async () => {
+    given = vars
     dir = mkdtempSync(join(tmpdir(), "throne-cloud-"))
     kept = mkdtempSync(join(tmpdir(), "throne-cloud-state-"))
     const [door, throne, kit] = await Promise.all([
@@ -80,21 +144,6 @@ export function useMachines(): void {
     writeFileSync(join(dir, "worker.js"), door)
     writeFileSync(join(dir, "throne.txt"), throne)
     writeFileSync(join(dir, "job-kit.txt"), kit)
-    writeFileSync(
-      join(dir, "wrangler.json"),
-      JSON.stringify({
-        name: "cloud-test",
-        main: "worker.js",
-        no_bundle: true,
-        ...settings,
-        vars: { SEALING_KEY: key },
-        services: [{ binding: "DOOR", service: "cloud-test", entrypoint: "Door" }],
-        rules: [{ type: "Text", globs: ["*.txt"], fallthrough: false }],
-        worker_loaders: [{ binding: "LOADER" }],
-        durable_objects: { bindings: [{ name: "GUARDS", class_name: "Guard" }] },
-        migrations: [{ tag: "v1", new_sqlite_classes: ["Guard"] }],
-      }),
-    )
     await start()
   }, 60_000)
   afterAll(async () => {
@@ -105,13 +154,17 @@ export function useMachines(): void {
   })
 }
 
-/** An account, as the site speaks for it. */
-export const as = (whose: string) => {
+/** An account, as the site speaks for it; `person`, at their own page, by a browser. */
+export const as = (whose: string, person = false) => {
+  const who = {
+    "x-test-account": whose,
+    ...(person ? { "x-test-person": "1", "sec-fetch-site": "same-origin" } : {}),
+  }
   const ask = async (method: string, path: string, body?: unknown) => {
     const got = await fetch(`${base}${path}`, {
       method,
       headers: {
-        "x-test-account": whose,
+        ...who,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -123,7 +176,7 @@ export const as = (whose: string) => {
     const got = await fetch(`${base}/mcp`, {
       method: "POST",
       headers: {
-        "x-test-account": whose,
+        ...who,
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         "MCP-Protocol-Version": "2025-06-18",
@@ -139,5 +192,12 @@ export const as = (whose: string) => {
     if (error) throw new Error(error.message)
     return { isError: result.isError === true, text: String(result.content?.[0]?.text) }
   }
-  return { ask, rpc, tool }
+  /** As a browser asks: whatever it answers, whole. */
+  const get = (path: string, init: RequestInit = {}) =>
+    fetch(`${base}${path}`, {
+      redirect: "manual",
+      ...init,
+      headers: { ...who, ...(init.headers as Record<string, string>) },
+    })
+  return { whose, ask, rpc, tool, get }
 }

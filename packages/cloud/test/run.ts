@@ -4,6 +4,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { build, settings } from "../scripts/build.ts"
+import { freePort } from "./port.ts"
 
 const out = join(import.meta.dir, "../.out")
 const server = join(import.meta.dir, "../../server")
@@ -23,6 +24,10 @@ import { file, tests } from "bun:test"
 import { setStorage } from "../test/store.ts"
 import { spent } from "../src/db/sqlite.ts"
 import "../src/thread.ts"
+import { schemasOn } from "../src/schema-isolate.ts"
+import { checkSchemas } from "../../server/src/gateway/events/schema-check.ts"
+// There is no loader here to make an isolate apart with (apps/schema.ts).
+schemasOn({ schema: async (text) => { try { return checkSchemas(JSON.parse(text)) } catch { return false } } })
 export class Tests extends DurableObject {
   async fetch() {
     setStorage(this.ctx.storage)
@@ -69,6 +74,10 @@ const text = await build({
           importer.includes("/packages/server/test/") ? { path: local("pg.ts") } : undefined,
         )
         on.onResolve({ filter: /^bun:test$/ }, () => ({ path: local("bun-test.ts") }))
+        // The tests of what writes files read them back with node's own.
+        on.onResolve({ filter: /\/disk\.ts$/ }, ({ path, importer }) => ({
+          path: resolve(dirname(importer), path),
+        }))
         on.onResolve({ filter: /\/store\.ts$/ }, ({ path, importer }) =>
           resolve(dirname(importer), path) === join(server, "src/store.ts")
             ? { path: local("store.ts") }
@@ -93,12 +102,6 @@ writeFileSync(
     migrations: [{ tag: "v1", new_sqlite_classes: ["Tests"] }],
   }),
 )
-const freePort = () => {
-  const one = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
-  const { port } = one
-  void one.stop(true)
-  return port!
-}
 const port = freePort()
 for (const kind of ["log", "errors"])
   rmSync(join(out, `${kind}-${files.join("-")}`), { force: true })

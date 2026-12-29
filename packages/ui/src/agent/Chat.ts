@@ -41,7 +41,7 @@ import {
   throneMentions,
   withoutLinks,
 } from "../domain/mentions.ts"
-import { type AppModel, type ChatFile, chatOnly, draftOf, mentionsOf } from "../model.ts"
+import { inCloud, type AppModel, type ChatFile, chatOnly, draftOf, mentionsOf } from "../model.ts"
 import { loadHarnesses, loadOmpModels } from "../client.ts"
 import { AgentCard, AskCard } from "../now/Cards.ts"
 import { PromptSlots } from "./ModPanes.ts"
@@ -511,8 +511,8 @@ const ChatFiles = (
     )
 
 /** A reply as Markdown, in claude.ai's chat layout. */
-const Rich = (h: Html.H<AppMessage>, text: string) =>
-  Prose(h, withoutLinks(text), { figures: true })
+const Rich = (h: Html.H<AppMessage>, text: string, noOutside = false) =>
+  Prose(h, withoutLinks(text), { figures: true, noOutside })
 
 /** The slash commands the composer offers: Claude Code's own. */
 export const slashCommands: ReadonlyArray<{ readonly name: string; readonly what: string }> = [
@@ -709,7 +709,8 @@ const ToolDetail = (h: Html.H<AppMessage>, model: AppModel, key: string, event: 
   const label = toolLabel(event)
   const parts: Array<Html.Element<AppMessage, never, any, any, any>> = []
   const plan = planOf(event)
-  if (plan !== undefined) parts.push(h.div.class("chat-plan text-ink").children(Prose(h, plan)))
+  if (plan !== undefined)
+    parts.push(h.div.class("chat-plan text-ink").children(Prose(h, plan, { noOutside: true })))
   else if (label.kind === "command" && label.detail !== "")
     parts.push(h.pre.class(preClass, "chat-command text-strong").children(`$ ${label.detail}`))
   else if (
@@ -1001,7 +1002,7 @@ const Stream = (
           h.div
             .key(`l${index}`)
             .class("chat-text chat-answer text-ink")
-            .children(Rich(h, event.text ?? "")),
+            .children(Rich(h, event.text ?? "", inCloud(model))),
         ),
         turn.work.length > 0
           ? Work(h, model, id, turn, live, cut && at === 0 && turn.prompt === undefined)
@@ -1010,7 +1011,7 @@ const Stream = (
           h.div
             .key(`a${index}`)
             .class("chat-text chat-answer text-ink")
-            .children(Rich(h, event.text ?? "")),
+            .children(Rich(h, event.text ?? "", inCloud(model))),
         ),
         turn.after.map(({ event, index }) => After(h, id, event, index)),
       )
@@ -1447,7 +1448,7 @@ const WorkBody = (h: Html.H<AppMessage>, model: AppModel, id: string, turn: Turn
           h.div
             .key(`n${index}`)
             .class("chat-text chat-narration text-ink")
-            .children(Rich(h, event.text ?? "")),
+            .children(Rich(h, event.text ?? "", inCloud(model))),
         )
         break
       case "thinking":
@@ -1550,6 +1551,7 @@ const LiveTurn = (
   shown: ReadonlyArray<ShownBlock>,
   /** An omp agent's status can lag its stream's first words: what it drew shows anyway. */
   early: boolean,
+  noOutside: boolean,
 ) => {
   if (!live || (shown.length === 0 && live.error === null)) return false
   // A turn that ended without an end event leaves no draft: once herdr-core says
@@ -1563,7 +1565,7 @@ const LiveTurn = (
           h.div
             .key(`live-${live.message ?? ""}-${index}`)
             .class("chat-text chat-answer chat-live-text text-ink")
-            .children(Prose(h, text, { words: "live-word" }))
+            .children(Prose(h, text, { words: "live-word", noOutside }))
         : block.kind === "thinking"
           ? h.details
               .key(`live-${live.message ?? ""}-${index}`)
@@ -1832,7 +1834,7 @@ export const ChatView = (
   const live = model.sdkLive[terminal.address]
   const ompAgent = isOmpAgent(terminal)
   const liveWords = live && livePrompt(live, events)
-  const reply = LiveTurn(h, live, live ? onScreen(live, events) : [], ompAgent)
+  const reply = LiveTurn(h, live, live ? onScreen(live, events) : [], ompAgent, inCloud(model))
   const liveHere = liveWords !== undefined || reply !== false
   // An omp agent works before its session exists: its first reply is still to be written.
   const waiting = ompAgent && terminal.status?.state === "working"
