@@ -191,7 +191,7 @@ export class Guard extends DurableObject<Env> {
     const no = !ask
       ? null
       : isolate.startsWith("check:")
-        ? this.limits.check()
+        ? this.limits.check(isolate)
         : this.limits.may("compute")
     if (!no) this.limits.begins(id, isolate, most)
     return no

@@ -11,13 +11,16 @@ Object.assign(globalThis, {
   __throneHmac: (
     algorithm: string,
     encoding: "hex" | "base64",
-    secret: Uint8Array,
-    ...message: Uint8Array[]
+    secret: string | Uint8Array,
+    ...message: Array<string | Uint8Array>
   ) => {
     if (!["sha1", "sha256", "sha512"].includes(algorithm) || !["hex", "base64"].includes(encoding))
       throw new Error("signed knows sha256, sha1 and sha512, in hex or base64")
-    const hmac = createHmac(algorithm, secret)
-    for (const one of message) hmac.update(one)
+    // A text comes as JSON (sdk/webhook.ts, `handed`).
+    const bytes = (one: string | Uint8Array) =>
+      typeof one === "string" ? new TextEncoder().encode(JSON.parse(one) as string) : one
+    const hmac = createHmac(algorithm, bytes(secret))
+    for (const one of message) hmac.update(bytes(one))
     return hmac.digest(encoding)
   },
 })

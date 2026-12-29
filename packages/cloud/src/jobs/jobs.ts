@@ -20,6 +20,7 @@ import {
 import type { RunInput } from "../../../server/src/jobs/next.ts"
 import { JobRunner } from "../../../server/src/jobs/runner.ts"
 import { JobError, JobStore, type RunSummary } from "../../../server/src/jobs/store.ts"
+import { checkMs } from "../../../server/src/jobs/hook-check.ts"
 import type { JobSpec } from "../../../server/src/jobs/spec.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
 import type { PushStore } from "../../../server/src/push/store.ts"
@@ -282,16 +283,26 @@ export class Jobs {
       },
       limiter: new HookLimiter(),
       checks: new HookChecks({
-        run: ({ code, ...call }) => {
+        run: async ({ code, ...call }, { known }) => {
           const one = checking.get(code)
           if (!one) throw new Error("the job is not ready")
           // Cloudflare ends one that computes too long. Its caller is not kept for it.
-          return Promise.race([
-            hosted().check(one.id, async () => one.modules, call),
-            new Promise<never>((_, no) =>
-              setTimeout(() => no(new Error("the check took too long")), checkWaitMs),
+          const began = Date.now()
+          const over = await Promise.race([
+            hosted()
+              .check(one.id, async () => one.modules, call, known)
+              .then(
+                (said) => ({ said }),
+                (error: unknown) => ({
+                  error: error instanceof Error ? error.message : String(error),
+                }),
+              ),
+            new Promise<{ error: string }>((done) =>
+              setTimeout(() => done({ error: "the check took too long" }), checkWaitMs),
             ),
           ])
+          // As long as it lasted, of which it computed a part: only its guard hears how much (limits.ts).
+          return { ...over, ms: Math.min(checkMs, Math.max(1, Date.now() - began)) }
         },
         secrets: (names, by) => deps.secrets.values(names, false, by),
       }),

@@ -215,9 +215,15 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
    * Asks a job's own check who calls, for a stranger's request: with no network at all, and little time.
    * Its isolate stays for the next, as a service may have to be answered in a few seconds.
    */
-  check(id: string, code: () => Promise<Modules>, call: Omit<CheckCall, "code">): Promise<string> {
+  check(
+    id: string,
+    code: () => Promise<Modules>,
+    call: Omit<CheckCall, "code">,
+    /** Whether somebody was let in lately from where the caller is: those have a part of their own (limits.ts). */
+    known: boolean,
+  ): Promise<string> {
     const { machine } = this.ctx.props
-    const isolate = `check:${machine}:${id}:${version}`
+    const isolate = `check:${known ? "known" : "new"}:${machine}:${id}:${version}`
     const checks = this.env.LOADER.get(isolate, async () => ({
       ...foreign,
       mainModule: "main.js",

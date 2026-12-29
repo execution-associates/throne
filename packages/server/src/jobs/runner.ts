@@ -31,6 +31,7 @@ import { checkFile } from "./hook-check.ts"
 import { type ScriptProcess, startScript } from "./process.ts"
 import { retryDelaySeconds, secretsOf, hooksOf, type JobSpec } from "./spec.ts"
 import {
+  type Claims,
   JobError,
   type Job,
   type JobStore,
@@ -295,6 +296,8 @@ export class JobRunner implements JobWorkService {
       input?: unknown
       id?: string
       parent_id?: string
+      /** The delivery that a webhook begins it for: noted with the run's row, or not at all. */
+      claims?: Claims
     },
   ): Promise<RunSummary> {
     if (!this.control) throw new JobError("jobs are not running on this throne (DBOS is down)", 503)
@@ -343,9 +346,37 @@ export class JobRunner implements JobWorkService {
       ...(how.parent_id === undefined ? {} : { parent_id: how.parent_id }),
       input,
       oneAtATime: settings.one_at_a_time === true,
+      ...(how.claims === undefined ? {} : { claims: how.claims }),
     })
-    await this.launch(id, job, job.revision, how.trigger_kind, input, how.trigger_id)
+    try {
+      await this.launch(id, job, job.revision, how.trigger_kind, input, how.trigger_id)
+    } catch (error) {
+      // Its row was made, and the delivery noted with it. As nothing began, the sender's next try is no replay.
+      for (const one of how.claims?.ids ?? [])
+        await this.deps.store.releaseDelivery(how.claims!.trigger, one)
+      throw error
+    }
     return (await this.deps.store.run(id))!
+  }
+
+  /**
+   * Launches what webhooks began before throne stopped: their senders heard that it was taken. One that is
+   * going already is the same run to DBOS.
+   */
+  async launchLeft(before: number): Promise<void> {
+    for (const run of await this.deps.store.leftQueued(before)) {
+      const job = await this.deps.store.get(run.job_id)
+      if (!job) continue
+      const input = await this.deps.store.runInput(run.id)
+      await this.launch(
+        run.id,
+        job,
+        run.revision,
+        run.trigger_kind,
+        input,
+        run.trigger_id ?? undefined,
+      ).catch((error: unknown) => this.deps.log?.(`jobs: run ${run.id} was not launched: ${error}`))
+    }
   }
 
   private async launch(

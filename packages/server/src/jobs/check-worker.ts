@@ -12,14 +12,18 @@ import { createHmac } from "node:crypto"
 import { type CheckCall, checkMs } from "./hook-check.ts"
 
 /** `load`: it is only loaded, as a save does, to say whether it can be. */
-export type ToCheck = { readonly id: number } & (
-  | CheckCall
-  | { readonly code: string; readonly load: true }
-)
+export type ToCheck = {
+  readonly id: number
+  /** `throne/webhook` as this throne has it, and never as it was when the job was saved. */
+  readonly library: string
+} & (CheckCall | { readonly code: string; readonly load: true })
 export type FromCheck = { readonly id: number } & (
   | { readonly said: string }
   | { readonly error: string }
-)
+) & {
+    /** How long it took. */
+    readonly ms: number
+  }
 
 const engine = () =>
   // What QuickJS counts itself misses arrays: 64 MiB, in pages of 64 KiB, is all there is.
@@ -29,8 +33,9 @@ const engine = () =>
 let made: ReturnType<typeof engine> | undefined
 
 const bytesOf = (vm: QuickJSContext, handle: QuickJSHandle): Uint8Array => {
-  // Never a text: one would end at the first zero in it (sdk/webhook.ts, `bytesOf`).
-  if (vm.typeof(handle) !== "object") throw new Error("an HMAC is made of bytes")
+  // A text is JSON: as it is it would end at the first zero in it (sdk/webhook.ts, `handed`).
+  if (vm.typeof(handle) === "string")
+    return new TextEncoder().encode(JSON.parse(vm.getString(handle)) as string)
   const buffer = vm.getProp(handle, "buffer")
   const from = vm.getProp(handle, "byteOffset").consume((one) => vm.getNumber(one))
   const length = vm.getProp(handle, "byteLength").consume((one) => vm.getNumber(one))
@@ -55,10 +60,8 @@ const places = ["", ".ts", ".js", "/index.ts"]
 
 async function judge(call: ToCheck): Promise<string> {
   const { code } = call
-  const { files, library } = JSON.parse(code) as {
-    readonly files: Readonly<Record<string, string>>
-    readonly library: string
-  }
+  const { files } = JSON.parse(code) as { readonly files: Readonly<Record<string, string>> }
+  const { library } = call
   const vm = (await (made ??= engine())).newContext()
   try {
     vm.runtime.setMemoryLimit(32 * 1024 * 1024)
@@ -98,14 +101,16 @@ async function judge(call: ToCheck): Promise<string> {
       return ""
     }
     const { request, bytes, secrets } = call
-    // Every byte that is there: a mark at the head of a text would otherwise be left out. As JSON, in
-    // which a zero does not end it.
-    const body = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)
-    const given = JSON.stringify([{ ...request, body }, secrets])
+    const given = JSON.stringify([request, secrets])
+    // The text only where it is looked at. Every byte that is there: a mark at the head of it would
+    // otherwise be left out. As JSON, in which a zero does not end it.
+    vm.newFunction("__text", () =>
+      vm.newString(JSON.stringify(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes))),
+    ).consume((one) => vm.setProp(vm.global, "__text", one))
     vm.newString(given).consume((one) => vm.setProp(vm.global, "__given", one))
     vm.newArrayBuffer(bytes.slice().buffer).consume((one) => vm.setProp(vm.global, "__bytes", one))
     const said = vm.evalCode(
-      "(() => { const [request, secrets] = JSON.parse(__given); return __throneCheck({ ...request, bytes: new Uint8Array(__bytes) }, secrets) })()",
+      "(() => { const [request, secrets] = JSON.parse(__given); let text; return __throneCheck({ ...request, get body() { return (text ??= JSON.parse(__text())) }, bytes: new Uint8Array(__bytes) }, secrets) })()",
     )
     if (said.error) {
       const error = thrown(vm, said.error)
@@ -123,13 +128,16 @@ async function judge(call: ToCheck): Promise<string> {
 }
 
 globalThis.addEventListener("message", ({ data }: MessageEvent<ToCheck>) => {
+  const began = performance.now()
+  const ms = () => performance.now() - began
   void judge(data).then(
-    (said) => postMessage({ id: data.id, said } satisfies FromCheck),
+    (said) => postMessage({ id: data.id, said, ms: ms() } satisfies FromCheck),
     (error: unknown) => {
       // What a failure of the engine's own left behind is nobody's.
       if (!(error instanceof Its)) made = undefined
       postMessage({
         id: data.id,
+        ms: ms(),
         error: error instanceof Error ? error.message : "the check failed",
       } satisfies FromCheck)
     },

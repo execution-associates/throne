@@ -219,16 +219,24 @@ test("nobody else is let in, no run is begun for them, and they hear nothing of 
   expect(await runsOf("heron")).toBe(before + 1)
 }, 60_000)
 
-test("a caller who is refused again and again is not looked at, and keeps nobody else out", async () => {
-  const from = "198.51.100.9"
-  const all = []
-  for (let n = 0; n < 24; n++) all.push((await post(heronUrl, "{}", {}, from)).status)
-  expect(all.slice(0, 20)).toEqual(all.slice(0, 20).map(() => 401))
-  expect(all.at(-1)).toBe(429)
-  expect(
-    (await heron.send(heronUrl, JSON.stringify({ id: "h3", text: "still here" }))).status,
-  ).toBe(202)
-  expect((await post(heronUrl, new Uint8Array((1 << 20) + 1), {}, "198.51.100.10")).status).toBe(
+test("those who are refused, however many call, keep out nobody else", async () => {
+  const until = performance.now() + 4000
+  const statuses = new Set<number>()
+  const attacker = async (from: string) => {
+    while (performance.now() < until) statuses.add((await post(heronUrl, "{}", {}, from)).status)
+  }
+  const all = Array.from({ length: 30 }, (_, n) => attacker(`198.51.100.${n % 12}`))
+  await Bun.sleep(2500)
+  for (const id of ["h3", "h4"]) {
+    const began = performance.now()
+    expect((await heron.send(heronUrl, JSON.stringify({ id, text: "still here" }))).status).toBe(
+      202,
+    )
+    expect(performance.now() - began).toBeLessThan(4000)
+  }
+  await Promise.all(all)
+  for (const one of statuses) expect([401, 429]).toContain(one)
+  expect((await post(heronUrl, new Uint8Array((1 << 20) + 1), {}, "198.51.100.90")).status).toBe(
     413,
   )
 }, 60_000)

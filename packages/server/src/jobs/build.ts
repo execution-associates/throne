@@ -240,7 +240,7 @@ async function makeCheck(
     if (code !== 0) return `${file}: ${err.trim().slice(-4000) || `bun build exited ${code}`}`
     files[file] = out
   }
-  const program = checkProgramOf(files)
+  const program = JSON.stringify({ files })
   if (Buffer.byteLength(program) > checkCodeCap)
     return `${checkFile} comes to over ${checkCodeCap / 1024} KB with the files it imports: it is loaded for whoever calls, so keep it small`
   try {
@@ -251,15 +251,6 @@ async function makeCheck(
   writeFileSync(join(dir, checkProgram), program)
   return undefined
 }
-/** The program as the check's thread takes it: beside its files, throne's own module for it. */
-const checkProgramOf = (files: Readonly<Record<string, string>>): string =>
-  JSON.stringify({ files, library: checkLibrary() })
-let library: string | undefined
-const checkLibrary = (): string =>
-  (library ??= new Bun.Transpiler({ loader: "ts" }).transformSync(
-    webhookModule as unknown as string,
-  ))
-
 /**
  * Makes `dir` the revision's folder. With `lock` (the revision was built
  * before) its packages are installed from it and nothing else.

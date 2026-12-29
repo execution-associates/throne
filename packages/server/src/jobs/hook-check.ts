@@ -36,6 +36,9 @@ export interface CheckCall {
   readonly secrets: Readonly<Record<string, string>>
 }
 
+/** What came of a check: its words, or why there are none; and how long it computed. */
+export type Ran = { readonly ms: number } & ({ readonly said: string } | { readonly error: string })
+
 /** More checks are asked for than are run. */
 export class Busy extends Error {}
 

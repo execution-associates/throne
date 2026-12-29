@@ -14,14 +14,14 @@
 //
 // Instead of a key, a job's own webhook.ts may say who calls (config.check): it is run on the request as
 // it came, apart from everything (checks.ts), and lets it in, refuses it or answers it itself. No run is
-// begun, nor counted, before it lets one in. It is run for strangers, so whoever knocks pays first, by
-// where they are, and has it back once they are let in (`HookChecks.admits`); and those who were let in
-// lately have room that strangers can't take. With config.answer_seconds the caller is kept waiting that
+// begun, nor counted, before it lets one in. It is run for strangers, so what it computes for nothing is
+// what is limited, and whose turn it is goes by that (hook-line.ts). With config.answer_seconds the caller is kept waiting that
 // long for what the run answers, and else hears 202. With config.get the check is asked by GET too, where
 // it can only answer: whatever else opens such a link sees nothing.
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { isIP } from "node:net"
 import { sign } from "../gateway/events/signature.ts"
+import { Line } from "./hook-line.ts"
 import {
   answered,
   Busy,
@@ -29,12 +29,13 @@ import {
   checkedRequest,
   nothing,
   type Judged,
+  type Ran,
   judged,
   waitingMost,
   type WebhookConfig,
 } from "./hook-check.ts"
 import type { JobRunner } from "./runner.ts"
-import { JobError, type JobStore, type Trigger } from "./store.ts"
+import { Already, JobError, type JobStore, type Trigger } from "./store.ts"
 
 /** The most a webhook's body may be. */
 export const hookBodyCap = 1 << 20
@@ -101,10 +102,13 @@ export class HookLimiter {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** Gives back what was taken for `id`. */
-  give(id: string): void {
+  /** The seconds until `id` may send one, 0 when it may now. Nothing is taken. */
+  wait(id: string): number {
     const was = this.buckets.get(id)
-    if (was) was.tokens = Math.min(this.rate.burst, was.tokens + 1)
+    if (!was) return 0
+    const perMs = this.rate.perMinute / 60_000
+    const tokens = was.tokens + (this.now() - was.at) * perMs
+    return tokens >= 1 ? 0 : Math.max(1, Math.ceil((1 - tokens) / perMs / 1000))
   }
 
   /** Takes one request for `id`: 0 when it may go, else the seconds until one may. */
@@ -132,21 +136,11 @@ export class HookLimiter {
 /** What a check came to, for whoever writes it: a caller hears nothing of it. */
 export interface Checked {
   readonly at: number
-  readonly outcome: "accepted" | "refused" | "answered" | "failed"
+  /** `duplicate`: a run was begun for the same request before. */
+  readonly outcome: "accepted" | "duplicate" | "refused" | "answered" | "failed"
   readonly why?: string
 }
 
-/**
- * What may be asked of one webhook's check in a minute. `stranger`: by each network that nobody was let in
- * from lately; `strangers`: by all of those together; `known`: by each that somebody was. More than that
- * is not looked at. A service is known by its own requests, also where its address is shared with others
- * who try theirs: so there is room for theirs beside.
- */
-const checkRates = {
-  stranger: hookRate,
-  strangers: { perMinute: 120, burst: 60 },
-  known: { perMinute: 600, burst: 200 },
-} as const
 /** How long a network is known after its last request that was let in. */
 const knownMs = 7 * 86400_000
 /** How long a stranger has to send the body. */
@@ -156,11 +150,8 @@ const secretsMs = 60_000
 
 /** Jobs' own checks of who calls, on this throne. */
 export class HookChecks {
-  private readonly rates = {
-    stranger: new HookLimiter(checkRates.stranger),
-    strangers: new HookLimiter(checkRates.strangers),
-    known: new HookLimiter(checkRates.known),
-  }
+  /** Who waits at each webhook, and what their checks have cost it. */
+  private readonly lines = new Map<string, Line>()
   /** The last of each webhook, since this throne started. */
   readonly last = new Map<string, Checked>()
   /** How many callers wait for an answer, by the webhook. */
@@ -169,13 +160,13 @@ export class HookChecks {
     string,
     { until: number; readonly values: Promise<Readonly<Record<string, string>>> }
   >()
-  /** Until when networks are known, as the store has it. */
-  private readonly known = new Map<string, number>()
 
   constructor(
     private readonly deps: {
-      /** `turn`: whose turn it is among all that wait for a check. */
-      readonly run: (call: CheckCall, turn: string) => Promise<string>
+      readonly run: (
+        call: CheckCall,
+        of: { readonly trigger: string; readonly job: string; readonly known: boolean },
+      ) => Promise<Ran>
       readonly secrets: (
         names: ReadonlyArray<string>,
         by: string,
@@ -205,66 +196,13 @@ export class HookChecks {
     if (this.kept.size > 1000) this.kept.delete(this.kept.keys().next().value!)
     return values
   }
-  run(call: CheckCall, turn: string): Promise<string> {
-    return this.deps.run(call, turn)
+  get run() {
+    return this.deps.run
   }
-  /**
-   * Whether somebody's request is looked at, paid for before anything of it is read: `wait`, the seconds
-   * until one may be, or what to do once it was let in.
-   */
-  async admits(
-    trigger: string,
-    from: HookFrom,
-    store: Pick<JobStore, "knowsCaller" | "keepCaller">,
-  ): Promise<
-    { readonly wait: number } | { readonly known: boolean; readonly letIn: () => Promise<void> }
-  > {
-    const { rates } = this
-    // Throne's own listeners on this machine: whoever is there is no stranger, and has no address to go by.
-    if (from.listener === "own") {
-      const own = `${trigger}:own`
-      const wait = rates.known.take(own)
-      return wait > 0 ? { wait } : { known: true, letIn: async () => rates.known.give(own) }
-    }
-    const network = from.address === undefined ? undefined : networkOf(from.address)
-    const key = `${trigger}:${network ?? ""}`
-    const now = Date.now()
-    let until = this.known.get(key) ?? 0
-    if (network !== undefined && until <= now && (await store.knowsCaller(trigger, network))) {
-      until = now + 3600_000
-      this.keep(key, until)
-    }
-    const known = network !== undefined && until > now
-    const taken: Array<readonly [HookLimiter, string]> = []
-    const take = (of: HookLimiter, id: string): number => {
-      const wait = of.take(id)
-      if (wait === 0) taken.push([of, id])
-      return wait
-    }
-    const wait = known
-      ? take(rates.known, key)
-      : (network === undefined ? 0 : take(rates.stranger, key)) || take(rates.strangers, trigger)
-    if (wait > 0) return { wait }
-    return {
-      known,
-      letIn: async () => {
-        for (const [of, id] of taken) of.give(id)
-        if (network === undefined || (known && until - now > 1800_000 && this.told.has(key))) return
-        this.keep(key, now + 3600_000)
-        this.told.add(key)
-        await store.keepCaller(trigger, network, knownMs)
-      },
-    }
-  }
-  /** Those whose last request the store has heard of since this throne started. */
-  private readonly told = new Set<string>()
-  private keep(key: string, until: number) {
-    this.known.delete(key)
-    this.known.set(key, until)
-    if (this.known.size <= 5000) return
-    const oldest = this.known.keys().next().value!
-    this.known.delete(oldest)
-    this.told.delete(oldest)
+  line(trigger: string): Line {
+    let line = this.lines.get(trigger)
+    if (!line) this.lines.set(trigger, (line = new Line()))
+    return line
   }
   note(trigger: string, outcome: Checked["outcome"], why?: string) {
     this.last.delete(trigger)
@@ -484,13 +422,14 @@ export async function serveJobHook(
   }
   const over = limited(triggerId)
   if (over) return over
-  if (trigger.auth !== "bearer" && verified?.ok && verified.delivery !== "") {
+  if (trigger.auth !== "bearer" && verified?.ok && verified.delivery !== "")
     delivery = verified.delivery
-    if (!(await deps.store.claimDelivery(trigger.id, delivery, keepDelivery[trigger.auth]))) {
-      return refuse(409, `delivery ${delivery} was already taken: a replay`)
-    }
-  }
-  return startFromHook(bytes, trigger, deps, delivery === undefined ? [] : [delivery])
+  const claims =
+    trigger.auth === "bearer" || delivery === undefined
+      ? undefined
+      : { ids: [delivery], keepMs: keepDelivery[trigger.auth] }
+  const came = await startFromHook(bytes, trigger, deps, claims)
+  return came === "already" ? refuse(409, `delivery ${delivery} was already taken: a replay`) : came
 }
 
 /** How long the id of a delivery that a check let in is kept, to begin no second run for it. */
@@ -523,79 +462,103 @@ async function checkedAnswer(
   const { checks, runner, store } = deps
   const { id } = trigger
   const no = (...given: Parameters<typeof refuse>) => ({ response: refuse(...given) })
+  const busy = () => no(429, "too many requests to this webhook", { "retry-after": "5" })
   if (!checks || !runner.checkCode)
     return no(503, "this throne runs no checks of a job's own yet", { "retry-after": "60" })
-  const admitted = await checks.admits(id, from, store)
-  if ("wait" in admitted)
-    return no(429, "too many requests to this webhook", { "retry-after": String(admitted.wait) })
-  const bytes = asks ? new Uint8Array() : await readSoon(request, bodyMs)
-  if (bytes === "too big") return no(413, `a body is at most ${hookBodyCap} bytes`)
-  if (bytes === "too slow") return no(408, "the body did not come in time")
-  const given = checkedRequest(request, from.address, Date.now())
-  if (!given) return no(431, "the headers are too long")
-  let verdict: Judged
-  let values: Readonly<Record<string, string>> = {}
+  // At a listener of this machine's own is no stranger.
+  const network =
+    from.listener === "own" ? "own" : from.address === undefined ? "" : networkOf(from.address)
+  const known = network === "own" || (network !== "" && (await store.knowsCaller(id, network)))
+  const place = checks.line(id).enter(network, known)
+  if (!place) return busy()
   try {
-    const job = await store.must(trigger.job_id)
-    if (!job.enabled) return no(409, "this webhook is turned off")
-    const code = await runner.checkCode(job)
-    if (code === undefined) throw new Error("its job's webhook.ts isn't ready: save the job again")
-    // What the settings no longer name is not the check's either.
-    const names = (trigger.config as WebhookConfig).secrets ?? []
-    const gone = names.find((one) => !job.spec.settings?.secrets?.includes(one))
-    if (gone !== undefined) throw new Error(`secret ${gone}: the job's settings no longer name it`)
-    values = await checks.secrets(id, names, `job ${job.name}'s webhook check`)
-    verdict = judged(
-      await checks.run(
+    const bytes = asks
+      ? new Uint8Array()
+      : await Promise.race([readSoon(request, bodyMs), place.gone.then(() => "gone" as const)])
+    if (bytes === "gone") return busy()
+    if (bytes === "too big") return no(413, `a body is at most ${hookBodyCap} bytes`)
+    if (bytes === "too slow") return no(408, "the body did not come in time")
+    const given = checkedRequest(request, from.address, Date.now())
+    if (!given) return no(431, "the headers are too long")
+    let verdict: Judged
+    let back = () => {}
+    let values: Readonly<Record<string, string>> = {}
+    try {
+      const job = await store.must(trigger.job_id)
+      if (!job.enabled) return no(409, "this webhook is turned off")
+      const code = await runner.checkCode(job)
+      if (code === undefined)
+        throw new Error("its job's webhook.ts isn't ready: save the job again")
+      // What the settings no longer name is not the check's either.
+      const names = (trigger.config as WebhookConfig).secrets ?? []
+      const gone = names.find((one) => !job.spec.settings?.secrets?.includes(one))
+      if (gone !== undefined)
+        throw new Error(`secret ${gone}: the job's settings no longer name it`)
+      values = await checks.secrets(id, names, `job ${job.name}'s webhook check`)
+      if (!(await place.turn())) return busy()
+      const ran = await checks.run(
         { code, request: given, bytes, secrets: values },
-        // Those who were let in before wait behind no stranger.
-        `${id}:${admitted.known ? "known" : "strangers"}`,
-      ),
-    )
-    if (
-      verdict.kind === "accept" &&
-      Buffer.byteLength(JSON.stringify(verdict.input?.of) ?? "") > hookBodyCap
-    )
-      throw new Error(`the input it gives the run is over ${hookBodyCap} bytes`)
-  } catch (error) {
-    if (error instanceof Busy) return no(503, "too many callers at once", { "retry-after": "5" })
-    const why = without(error instanceof Error ? error.message : String(error), values)
-    checks.note(id, "failed", why)
-    // It says nothing of what is wrong with it, and a service that sent in good faith tries again.
-    return no(503, "this webhook could not check the request", { "retry-after": "60" })
-  }
-  if (verdict.kind === "refuse") {
-    checks.note(id, "refused", without(verdict.why, values))
-    return no(401, "refused")
-  }
-  if (verdict.kind === "answer") {
-    // Nobody has proved anything by it: it is paid for as a refusal is.
-    const answer = answered(verdict.answer)
-    if (answer instanceof Response) {
-      checks.note(id, "answered")
-      return { response: answer, said: true }
+        { trigger: id, job: job.id, known },
+      )
+      // Paid for whatever it says, and given back below where a run is begun by it.
+      back = place.ran(ran.ms)
+      if ("error" in ran) throw new Error(ran.error)
+      verdict = judged(ran.said)
+      if (
+        verdict.kind === "accept" &&
+        Buffer.byteLength(JSON.stringify(verdict.input?.of) ?? "") > hookBodyCap
+      )
+        throw new Error(`the input it gives the run is over ${hookBodyCap} bytes`)
+    } catch (error) {
+      if (error instanceof Busy) return no(503, "too many callers at once", { "retry-after": "5" })
+      const why = without(error instanceof Error ? error.message : String(error), values)
+      checks.note(id, "failed", why)
+      // It says nothing of what is wrong with it, and a service that sent in good faith tries again.
+      return no(503, "this webhook could not check the request", { "retry-after": "60" })
     }
-    checks.note(id, "failed", `its answer can't be sent: ${answer.why}`)
-    return no(500, "this webhook has no answer")
-  }
-  if (asks) {
-    checks.note(id, "refused", "a GET begins no run: the check can only answer it")
-    return no(401, "refused")
-  }
-  await admitted.letIn()
-  const over = deps.limiter.take(id)
-  if (over > 0) return no(429, "too many requests to this webhook", { "retry-after": String(over) })
-  checks.note(id, "accepted")
-  const claimed: string[] = []
-  for (const one of verdict.ids) {
-    if (await store.claimDelivery(id, one, keepChecked)) {
-      claimed.push(one)
-      continue
+    if (verdict.kind === "refuse") {
+      checks.note(id, "refused", without(verdict.why, values))
+      return no(401, "refused")
     }
-    // A service that sends again until it hears that it was taken hears so.
+    if (verdict.kind === "answer") {
+      const answer = answered(verdict.answer)
+      if (answer instanceof Response) {
+        checks.note(id, "answered")
+        return { response: answer, said: true }
+      }
+      checks.note(id, "failed", `its answer can't be sent: ${answer.why}`)
+      return no(500, "this webhook has no answer")
+    }
+    if (asks) {
+      checks.note(id, "refused", "a GET begins no run: the check can only answer it")
+      return no(401, "refused")
+    }
+    const over = deps.limiter.wait(id)
+    if (over > 0)
+      return no(429, "too many requests to this webhook", { "retry-after": String(over) })
+    const came = await startFromHook(
+      bytes,
+      trigger,
+      deps,
+      { ids: verdict.ids, keepMs: keepChecked },
+      {
+        ...(verdict.input ? { input: verdict.input } : {}),
+        // Only a run that was begun gives anything back, or a request that somebody saw would be free to send again.
+        begun: async () => {
+          back()
+          deps.limiter.take(id)
+          checks.note(id, "accepted")
+          if (network !== "own" && network !== "") await store.keepCaller(id, network, knownMs)
+        },
+      },
+    )
+    if (came !== "already") return { response: came }
+    checks.note(id, "duplicate", "a run was begun for the same request before")
+    // A service that sends again until it hears that it was taken hears so: its run is there.
     return { response: Response.json({ already: true }) }
+  } finally {
+    place.leave()
   }
-  return { response: await startFromHook(bytes, trigger, deps, claimed, verdict.input) }
 }
 /** Words that a job's author reads, with none of its secrets in them. */
 const without = (text: string, values: Readonly<Record<string, string>>): string =>
@@ -654,7 +617,7 @@ export async function serveBotJobHook(
   // No rate limit: chat set none on these addresses.
   const bytes = await readCapped(request)
   if (bytes === "too big") return refuse(413, `a body is at most ${hookBodyCap} bytes`)
-  return startFromHook(bytes, trigger, deps, [])
+  return (await startFromHook(bytes, trigger, deps)) as Response
 }
 
 /** The body as a run's input: its JSON, else its text; null when empty. */
@@ -672,33 +635,35 @@ async function startFromHook(
   bytes: Uint8Array,
   trigger: Trigger,
   deps: HookDeps,
-  /** What it is known by when it comes again: let go if nothing begins. */
-  claimed: ReadonlyArray<string>,
-  /** The run's input, where the check gave it another than the body. */
-  instead?: { readonly of: unknown },
-): Promise<Response> {
-  const input = instead ? instead.of : hookInput(bytes)
-  const [delivery] = claimed
-  const letGo = async () => {
-    for (const one of claimed) await deps.store.releaseDelivery(trigger.id, one)
-  }
-  if (!(await deps.runner.ready(deps.readyMs ?? hookReadyMs))) {
-    await letGo()
+  /** What the delivery is known by when it comes again: noted with the run's row, or not at all. */
+  claims?: { readonly ids: ReadonlyArray<string>; readonly keepMs: number },
+  how: {
+    /** The run's input, where the check gave it another than the body. */
+    readonly input?: { readonly of: unknown }
+    /** The run is there. */
+    readonly begun?: () => Promise<void>
+  } = {},
+): Promise<Response | "already"> {
+  const input = how.input ? how.input.of : hookInput(bytes)
+  const [delivery] = claims?.ids ?? []
+  if (!(await deps.runner.ready(deps.readyMs ?? hookReadyMs)))
     return refuse(503, "jobs are not running on this throne yet", { "retry-after": "30" })
-  }
   let run
   try {
     run = await deps.runner.startRun(trigger.job_id, {
       trigger_kind: "webhook",
       trigger_id: trigger.id,
       input,
+      ...(claims === undefined || claims.ids.length === 0
+        ? {}
+        : { claims: { trigger: trigger.id, ...claims } }),
     })
   } catch (error) {
-    // Not started: the sender's retry of this delivery is no replay.
-    await letGo()
+    if (error instanceof Already) return "already"
     if (error instanceof JobError) return refuse(error.status, error.message)
     throw error
   }
+  await how.begun?.()
   await deps.store.fired(trigger.id, Date.now())
   if (deps.started) {
     const log = deps.log ?? console.log

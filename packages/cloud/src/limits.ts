@@ -125,6 +125,13 @@ interface Reports {
   limited?(of: { machine: string; limit: Limit; most: number; until: number | null }): Promise<void>
 }
 
+/** Whose check an isolate is (jobs/host.ts, `check`); undefined for any other isolate. */
+const checkOf = (
+  isolate: string,
+): { readonly job: string; readonly known: boolean } | undefined => {
+  const [kind, who, , job = ""] = isolate.split(":")
+  return kind === "check" ? { job, known: who === "known" } : undefined
+}
 const many = (n: number) => n.toLocaleString("en-US")
 const some = (n: number, what: string) => `${many(n)} ${what}${n === 1 ? "" : "s"}`
 const dayMs = 86_400_000
@@ -180,10 +187,13 @@ const tables = [
   "CREATE TABLE IF NOT EXISTS limits_shell (day INTEGER PRIMARY KEY, lines INTEGER NOT NULL DEFAULT 0, ssh INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, minute INTEGER NOT NULL DEFAULT 0, lines_minute INTEGER NOT NULL DEFAULT 0, ssh_minute INTEGER NOT NULL DEFAULT 0)",
   // The addresses that were reached today, each as a hash: they are counted, and nobody reads them.
   "CREATE TABLE IF NOT EXISTS limits_shell_hosts (host TEXT NOT NULL, ssh INTEGER NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (host, ssh))",
+  // What jobs' own checks of who calls computed (`check`): of which job, and whether for a caller that was
+  // let in lately.
+  "CREATE TABLE IF NOT EXISTS limits_checks (day INTEGER NOT NULL, job TEXT NOT NULL, known INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (day, job, known))",
   "CREATE TABLE IF NOT EXISTS limits_told (name TEXT PRIMARY KEY, day INTEGER NOT NULL)",
 ]
 /** What a day counts beside: added to a table that may be from before it was. */
-const counts = ["bot_turns", "decisions", "check_ms"]
+const counts = ["bot_turns", "decisions"]
 interface ShellDay {
   readonly lines: number
   readonly ssh: number
@@ -250,7 +260,7 @@ export class Limits {
     if (row) return { day, ...row }
     // A new day: of those before nothing is asked any more.
     sql.exec("DELETE FROM limits_days WHERE day<?", day)
-    for (const table of ["limits_runs", "limits_uses"])
+    for (const table of ["limits_runs", "limits_uses", "limits_checks"])
       sql.exec(`DELETE FROM ${table} WHERE day<?`, day - 1)
     sql.exec("INSERT INTO limits_days(day) VALUES(?)", day)
     return { day, runs: 0, cpu_ms: 0 }
@@ -371,18 +381,35 @@ export class Limits {
     sql.exec("UPDATE limits_days SET decisions=decisions+1 WHERE day=?", day)
     return null
   }
-  /** Why no webhook's own check is run now, for whoever calls; null when it may. */
-  check(): Refusal | null {
+  /**
+   * Why a job's own check isn't run now, for whoever calls; null when it may. No webhook has more than half
+   * of what there is, and strangers no more than half of that: so a flood at one leaves the others theirs,
+   * and those who were let in lately theirs at this one.
+   */
+  check(isolate: string): Refusal | null {
     const { most } = this
     const { day } = this.today()
-    const [row] = this.storage.sql
-      .exec<{ check_ms: number }>("SELECT check_ms FROM limits_days WHERE day=?", day)
+    const { job, known } = checkOf(isolate)!
+    const rows = this.storage.sql
+      .exec<{ job: string; known: number; ms: number }>(
+        "SELECT job, known, ms FROM limits_checks WHERE day=?",
+        day,
+      )
       .toArray()
-    if (row!.check_ms < most.check_minutes * 60_000) return null
+    const used = (of: (row: { job: string; known: number }) => boolean) =>
+      rows.reduce((sum, row) => sum + (of(row) ? row.ms : 0), 0)
+    const all = most.check_minutes * 60_000
+    const spent =
+      used(() => true) >= all ||
+      used((row) => row.job === job) >= all / 2 ||
+      (!known &&
+        (used((row) => row.known === 0) >= all / 2 ||
+          used((row) => row.known === 0 && row.job === job) >= all / 4))
+    if (!spent) return null
     return this.refused({
       limit: "check_minutes",
       most: most.check_minutes,
-      why: `Your jobs' own checks of who calls their webhooks have used the ${some(most.check_minutes, "minute")} of computing that they have in a day: many calls came, perhaps from strangers. Those webhooks answer that they are busy until 00:00 UTC. All else goes on, webhooks with a key too.`,
+      why: `So many calls came to webhooks whose jobs check who calls, perhaps from strangers, that a part of the ${some(most.check_minutes, "minute")} of computing for that is used for today. Until 00:00 UTC some of those calls are answered that the webhook is busy: first those from where nobody was let in this week. All else goes on, webhooks with a key too.`,
       until: (day + 1) * dayMs,
     })
   }
@@ -461,10 +488,21 @@ export class Limits {
     this.storage.sql.exec("UPDATE limits_uses SET counted=? WHERE id=?", ms, use.id)
     this.add(use.day, ms - use.counted, use.isolate)
   }
-  /** To the day's computing, or to what strangers have of it. */
+  /** To the day's computing, or to what jobs' own checks have of it. */
   private add(day: number, ms: number, isolate: string): void {
-    const of = isolate.startsWith("check:") ? "check_ms" : "cpu_ms"
-    this.storage.sql.exec(`UPDATE limits_days SET ${of}=${of}+? WHERE day=?`, ms, day)
+    const { sql } = this.storage
+    const check = checkOf(isolate)
+    if (!check) {
+      sql.exec("UPDATE limits_days SET cpu_ms=cpu_ms+? WHERE day=?", ms, day)
+      return
+    }
+    sql.exec(
+      "INSERT INTO limits_checks(day,job,known,ms) VALUES(?,?,?,?) ON CONFLICT(day,job,known) DO UPDATE SET ms=ms+excluded.ms",
+      day,
+      check.job,
+      check.known ? 1 : 0,
+      ms,
+    )
   }
 
   // ---- the shell's internet (shell/link.ts) ---------------------------------------------------

@@ -849,28 +849,38 @@ test("without anybody to report to, the log says it, and nothing of what the mac
   expect(line).not.toContain("mirror")
 }, 60_000)
 
-test("strangers' knocks at jobs' own checks spend a share of their own, and nothing of the person's", () => {
-  const { limits, told, clock } = counting({ cpu_minutes: 1, check_minutes: 0.01 })
+test("strangers' knocks at jobs' own checks spend a part of their own, and leave each webhook and who is known theirs", () => {
+  const { limits, told, clock } = counting({ cpu_minutes: 1, check_minutes: 0.04 })
   let n = 0
-  const knock = (ms: number) => {
+  const at = (job: string, who: "new" | "known") => `check:${who}:m1:${job}:code:1`
+  const knock = (job: string, who: "new" | "known", ms: number) => {
+    const isolate = at(job, who)
     const id = `k${n++}`
-    limits.begins(id, "check:m1:job", 500)
+    if (limits.check(isolate)) return false
+    limits.begins(id, isolate, 500)
     limits.over(id)
-    limits.measured("check:m1:job", ms)
+    limits.measured(isolate, ms)
+    return true
   }
-  for (let one = 0; one < 5; one++) {
-    expect(limits.check()).toBeNull()
-    knock(120)
+  const many = (job: string, who: "new" | "known") => {
+    let times = 0
+    while (times < 100 && knock(job, who, 100)) times++
+    return times
   }
-  // 600 ms are used: no check is run any more, and all else goes on as if there had been none.
-  expect(limits.check()).toMatchObject({ limit: "check_minutes" })
-  expect(limits.may("run")).toBeNull()
+  // Of 2,400 ms strangers have a quarter at one webhook, and a half at all.
+  expect(many("harbor", "new")).toBe(6)
+  expect(many("reef", "new")).toBe(6)
+  expect(many("tide", "new")).toBe(0)
+  // Who was let in lately goes on at each of them, up to a half of it at one.
+  expect(many("harbor", "known")).toBe(6)
+  expect(knock("reef", "known", 100)).toBe(true)
+  expect(told.map((one) => one.limit)).toEqual(["check_minutes"])
+  expect(told[0]!.why).toContain("webhooks with a key too")
+  // And all else is as if there had been none.
   limits.begins("run", "job:m1:job", 59_900)
   limits.over("run")
   limits.measured("job:m1:job", 59_900)
   expect(limits.may("compute")).toBeNull()
-  expect(told.map((one) => one.limit)).toEqual(["check_minutes"])
-  expect(told[0]!.why).toContain("webhooks with a key too")
   clock.now += 12 * 3600_000
-  expect(limits.check()).toBeNull()
+  expect(limits.check(at("tide", "new"))).toBeNull()
 })

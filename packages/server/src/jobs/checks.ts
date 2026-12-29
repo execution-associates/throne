@@ -1,7 +1,8 @@
 // Where a machine runs its jobs' own checks of who calls: a thread that is kept, as the first call of a
 // service may have to be answered in a few seconds, and is ended if a check keeps it.
 import type { FromCheck, ToCheck } from "./check-worker.ts"
-import { Busy, type CheckCall, checkMs } from "./hook-check.ts"
+import webhookModule from "./sdk/webhook.ts" with { type: "text" }
+import { Busy, type CheckCall, checkMs, type Ran } from "./hook-check.ts"
 
 // As the thread of code mode (gateway/codemode-sandbox.ts): beside this module, but in a compiled throne.
 const workerUrl = new URL(
@@ -24,21 +25,27 @@ const end = () => {
   thread = undefined
 }
 type Call = CheckCall | { readonly code: string; readonly load: true }
-const one = (call: Call): Promise<string> => {
+/** What a check may import of throne's: always this throne's own, whenever the job was saved. */
+let library: string | undefined
+const libraryNow = (): string =>
+  (library ??= new Bun.Transpiler({ loader: "ts" }).transformSync(
+    webhookModule as unknown as string,
+  ))
+const one = (call: Call): Promise<Ran> => {
   clearTimeout(resting)
   const worker = (thread ??= new Worker(workerUrl))
   const id = ++n
-  return new Promise<string>((done, fail) => {
+  const began = performance.now()
+  return new Promise<Ran>((done) => {
     const no = (error: string) => {
       end()
-      fail(new Error(error))
+      done({ error, ms: performance.now() - began })
     }
     const timer = setTimeout(() => no(`the check took over ${checkMs} ms`), patienceMs)
     const heard = ({ data }: MessageEvent<FromCheck>) => {
       if (data.id !== id) return
       over()
-      if ("said" in data) done(data.said)
-      else fail(new Error(data.error))
+      done(data)
     }
     const lost = () => {
       over()
@@ -53,7 +60,7 @@ const one = (call: Call): Promise<string> => {
     }
     worker.addEventListener("message", heard)
     worker.addEventListener("error", lost)
-    worker.postMessage({ ...call, id } satisfies ToCheck)
+    worker.postMessage({ ...call, id, library: libraryNow() } satisfies ToCheck)
   })
 }
 
@@ -76,11 +83,11 @@ const go = async () => {
   }
   going = false
 }
-const inTurn = (key: string, call: Call): Promise<string> => {
+const inTurn = (key: string, call: Call): Promise<Ran> => {
   const queue = queues.get(key) ?? []
   if (queue.length >= mostWaiting.one || waiting >= mostWaiting.all)
     return Promise.reject(new Busy("too many callers at once"))
-  return new Promise<string>((done, fail) => {
+  return new Promise<Ran>((done, fail) => {
     queue.push(() => one(call).then(done, fail))
     queues.set(key, queue)
     waiting++
@@ -88,8 +95,10 @@ const inTurn = (key: string, call: Call): Promise<string> => {
   })
 }
 
-/** What a check says, as JSON (`judged`). `of`: whose turn it is, a webhook's or some of its callers'. */
-export const runCheck = (call: CheckCall, of = ""): Promise<string> => inTurn(of, call)
+/** What a check says, as JSON (`judged`), and how long it took. `of`: which webhook's turn it is. */
+export const runCheck = (call: CheckCall, of = ""): Promise<Ran> => inTurn(of, call)
 /** Loads a check as a save does: refused with why where it can't be. */
-export const loadCheck = async (code: string): Promise<void> =>
-  void (await inTurn("a save", { code, load: true }))
+export const loadCheck = async (code: string): Promise<void> => {
+  const ran = await inTurn("a save", { code, load: true })
+  if ("error" in ran) throw new Error(ran.error)
+}

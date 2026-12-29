@@ -19,6 +19,15 @@ import {
 } from "./spec.ts"
 
 export type OwnerKind = "person" | "bot" | "agent"
+/** What a webhook's delivery is known by, and for how long it begins no second run. */
+export interface Claims {
+  readonly trigger: string
+  readonly ids: ReadonlyArray<string>
+  readonly keepMs: number
+}
+/** A run was begun for that delivery before. */
+export class Already extends Error {}
+
 export type RunStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled"
 export type StepStatus = "running" | "waiting" | "succeeded" | "failed" | "skipped"
 
@@ -849,25 +858,27 @@ export class JobStore {
   }
 
   /**
-   * Notes a delivery's id (Standard Webhooks' webhook-id, GitHub's
-   * X-GitHub-Delivery) for a while; false when that trigger has it already:
-   * a replay.
+   * Notes the ids of a delivery (Standard Webhooks' webhook-id, GitHub's X-GitHub-Delivery, or what a job's
+   * own check knows it by) for a while; Already when that trigger has one of them: a replay. Only in the
+   * transaction that makes the run: what is noted has a run, and what has none can be sent again.
    */
-  async claimDelivery(triggerId: string, delivery: string, keepMs: number): Promise<boolean> {
+  private async claim({ trigger, ids, keepMs }: Claims): Promise<void> {
     const now = this.now()
-    const claimed = await this.db.run(
-      `INSERT INTO job_hook_deliveries (trigger_id, delivery, expires_at) VALUES (?, ?, ?)
-       ON CONFLICT (trigger_id, delivery) DO UPDATE SET expires_at = excluded.expires_at
-       WHERE job_hook_deliveries.expires_at < ?`,
-      triggerId,
-      delivery,
-      now + keepMs,
-      now,
-    )
-    return claimed.changes === 1
+    for (const one of ids) {
+      const claimed = await this.db.run(
+        `INSERT INTO job_hook_deliveries (trigger_id, delivery, expires_at) VALUES (?, ?, ?)
+         ON CONFLICT (trigger_id, delivery) DO UPDATE SET expires_at = excluded.expires_at
+         WHERE job_hook_deliveries.expires_at < ?`,
+        trigger,
+        one,
+        now + keepMs,
+        now,
+      )
+      if (claimed.changes === 0) throw new Already()
+    }
   }
 
-  /** Lets a delivery's id go again: its run did not start, so its sender's retry is no replay. */
+  /** Nothing begins for that delivery after all: its sender's next try is no replay. */
   async releaseDelivery(triggerId: string, delivery: string): Promise<void> {
     await this.db.run(
       "DELETE FROM job_hook_deliveries WHERE trigger_id = ? AND delivery = ?",
@@ -944,6 +955,8 @@ export class JobStore {
     attempt?: number
     /** Refuse while another run of this job is going. */
     oneAtATime?: boolean
+    /** The delivery that it is begun for. */
+    claims?: Claims
   }): Promise<RunSummary> {
     // One start of a job at a time: its run number, and one_at_a_time's check,
     // would otherwise race between two starts in the same moment.
@@ -953,6 +966,8 @@ export class JobStore {
           "SELECT pg_advisory_xact_lock(hashtextextended(?,0))",
           `job:${input.job.id}`,
         )
+        // Before all else: what was taken once is so also while the job is busy.
+        if (input.claims) await this.claim(input.claims)
         if (input.oneAtATime) {
           const going = await this.db.get<{ n: number }>(
             "SELECT n FROM job_runs WHERE job_id = ? AND ended_at IS NULL AND id <> ? LIMIT 1",
@@ -1002,6 +1017,16 @@ export class JobStore {
       if (!next) return this.run(at)
       at = next.id
     }
+  }
+
+  /** Runs that webhooks began and nothing launched: throne stopped between the two. */
+  async leftQueued(before: number): Promise<ReadonlyArray<RunSummary>> {
+    const rows = await this.db.all<Record<string, unknown>>(
+      `SELECT r.*, j.name AS job FROM job_runs r JOIN jobs j ON j.id = r.job_id
+       WHERE r.status = 'queued' AND r.trigger_kind = 'webhook' AND r.started_at < ? ORDER BY r.started_at`,
+      before,
+    )
+    return rows.map(runOf)
   }
 
   async runInput(id: string): Promise<unknown> {

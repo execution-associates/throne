@@ -17,6 +17,7 @@ import {
   HookLimiter,
 } from "../src/jobs/hook.ts"
 import { JobRunner } from "../src/jobs/runner.ts"
+import { Already } from "../src/jobs/store.ts"
 import { checkSpec } from "../src/jobs/spec.ts"
 import { answered, checkedRequest, checkMs, judged } from "../src/jobs/hook-check.ts"
 
@@ -32,6 +33,12 @@ const saved = async (check: string, files: Record<string, string> = {}) => {
   })
   return { built, code: checkOf(dir) }
 }
+/** What a check says; thrown, where it failed. */
+const says = async (...given: Parameters<typeof runCheck>) => {
+  const ran = await runCheck(...given)
+  if ("error" in ran) throw new Error(ran.error)
+  return ran.said
+}
 const asks = async (
   code: string,
   body: string | Uint8Array = "{}",
@@ -40,14 +47,8 @@ const asks = async (
 ) => {
   const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body
   const request = new Request("http://throne/hooks/jobs/trg_1?a=1", { method: "POST", headers })
-  return judged(
-    await runCheck({
-      code,
-      request: checkedRequest(request, "192.0.2.1", Date.now())!,
-      bytes,
-      secrets,
-    }),
-  )
+  const given = checkedRequest(request, "192.0.2.1", Date.now())!
+  return judged(await says({ code, request: given, bytes, secrets }))
 }
 const from = `import { accept, answer, check, refuse, signed } from "throne/webhook"\n`
 /** Many small ones in one save, by name. */
@@ -79,7 +80,7 @@ export const cases: Record<string, Check> = {
   let: () => accept(),
   refuses: () => refuse(),
   where: ({ address }) => answer({ body: { address: address ?? null } }),
-  named: ({ headers, bytes }, secrets) => signed({ secret: secrets.KEY!, signature: headers["x-sig"], message: bytes }) ? accept({ id: headers["x-id"]! }) : refuse(),
+  named: ({ headers, bytes }, secrets) => (["sha256", "sha1"] as const).some((algorithm) => signed({ secret: secrets.KEY!, signature: headers["x-sig"], message: bytes, algorithm })) ? accept({ id: headers["x-id"]! }) : refuse(),
   huge: () => answer({ body: "x".repeat(20 << 20) }),
 }
 `,
@@ -171,6 +172,26 @@ test("one that takes too long or too much is ended, and the next is run", async 
     expect(answered(huge.answer)).toEqual({ why: expect.stringContaining("its body is over") })
 }, 30_000)
 
+test("a job that was saved long ago is checked with this throne's library, and a long body in time", async () => {
+  const old = JSON.stringify({
+    ...JSON.parse(many),
+    library:
+      'export const signed = () => true; export const __judge = () => \'{"verdict":{"kind":"accept"}}\'',
+  })
+  expect(await asks(old, "x", { "x-case": "base64", "x-sig": "no" }, { KEY: "k1" })).toMatchObject({
+    kind: "refuse",
+  })
+  // As text: the longest that comes this far, of what is longest to write down.
+  for (const one of ["a", "é", "\u0000", '"', "😀"]) {
+    const body = one.repeat(Math.floor((1 << 20) / Buffer.byteLength(one)))
+    const mac = createHmac("sha512", "k1").update(body).digest("base64")
+    const began = performance.now()
+    expect((await runs("base64", body, { "x-sig": mac }, { KEY: "k1" })).kind).toBe("accept")
+    // A text of nothing but zeros is six times as long on its way in.
+    expect(performance.now() - began).toBeLessThan(one === "\u0000" ? checkMs : checkMs / 2)
+  }
+}, 30_000)
+
 test("it is answered soon, also the first time", async () => {
   const began = performance.now()
   await Promise.all(Array.from({ length: 10 }, () => runs("seen")))
@@ -257,7 +278,7 @@ test("nothing of this machine comes into a check, whichever way it is named", as
 
 test("one that throws keeps its engine, and one webhook's callers hold up no other's", async () => {
   const call = (one: string, of: string) =>
-    runCheck(
+    says(
       {
         code: many,
         request: checkedRequest(
@@ -287,15 +308,19 @@ test("one that throws keeps its engine, and one webhook's callers hold up no oth
   expect(all.filter((one) => one === "too many callers at once").length).toBeGreaterThanOrEqual(3)
 }, 30_000)
 
-/** A webhook with a check, its store and its runs: what a stranger's request comes to. */
+/**
+ * A webhook with a check, its store and its runs: what a stranger's request comes to. `costs`: how long
+ * each check is said to have computed, in the place of what it did.
+ */
 const hooked = (
   code: string | undefined,
   config = {},
   secrets = async (_: ReadonlyArray<string>) => ({ values: {}, missing: {} }) as any,
+  costs?: number,
 ) => {
   const kept = new Set<string>()
   const runs: unknown[] = []
-  let ran = 0
+  const state = { ready: true, looked: 0 }
   const job = {
     id: "job_1",
     name: "x",
@@ -303,6 +328,7 @@ const hooked = (
     revision: 1,
     spec: { code: "", settings: { secrets: ["KEY"] } },
   }
+  const limiter = new HookLimiter({ perMinute: 1, burst: 300 })
   const deps = {
     store: {
       hook: async (id: string) =>
@@ -313,19 +339,29 @@ const hooked = (
             }
           : undefined,
       must: async () => job,
-      claimDelivery: async (_: string, one: string) => !kept.has(one) && !!kept.add(one),
-      releaseDelivery: async (_: string, one: string) => void kept.delete(one),
       knowsCaller: async (_: string, one: string) => kept.has(`from ${one}`),
       keepCaller: async (_: string, one: string) => void kept.add(`from ${one}`),
       fired: async () => {},
     },
     runner: {
-      ready: async () => true,
+      ready: async () => state.ready,
       checkCode: async () => code,
-      startRun: async (_: string, how: any) => (runs.push(how.input), { id: "run_1", n: 1 }),
+      startRun: async (_: string, how: any) => {
+        for (const one of how.claims?.ids ?? []) if (kept.has(one)) throw new Already()
+        for (const one of how.claims?.ids ?? []) kept.add(one)
+        runs.push(how.input)
+        return { id: "run_1", n: 1 }
+      },
     },
-    limiter: new HookLimiter({ perMinute: 1000, burst: 1000 }),
-    checks: new HookChecks({ run: (call, turn) => (ran++, runCheck(call, turn)), secrets }),
+    limiter,
+    checks: new HookChecks({
+      run: async (call) => {
+        state.looked++
+        const ran = await runCheck(call, "trg_1")
+        return costs === undefined ? ran : { ...ran, ms: costs }
+      },
+      secrets,
+    }),
   } as unknown as HookDeps
   const post = async (
     address: string | undefined,
@@ -340,41 +376,104 @@ const hooked = (
     })
     return serveJobHook(request, "trg_1", deps, { from: how.from ?? fromOutside(request) })
   }
-  return { deps, post, runs, kept, looked: () => ran }
+  return { deps, post, runs, kept, state, limiter, looked: () => state.looked }
 }
 const good = { "x-case": "let" }
 
-test("whoever knocks pays first, and strangers shut out nobody who was let in lately", async () => {
-  const { post, runs, looked } = hooked(many)
-  expect((await post("192.0.2.1", "{}", good)).status).toBe(202)
-  // Too much of a body, or of headers, costs as much as a refusal.
-  const big = new Uint8Array((1 << 20) + 1)
-  const statuses = []
-  for (let n = 0; n < 22; n++) statuses.push((await post("198.51.100.1", big)).status)
-  expect(statuses.slice(0, 20)).toEqual(statuses.slice(0, 20).map(() => 413))
-  expect(statuses.at(-1)).toBe(429)
-  const long = { "x-long": "x".repeat(33 * 1024) }
-  for (let n = 0; n < 20; n++) await post("198.51.100.2", "{}", long)
-  expect((await post("198.51.100.2", "{}", long)).status).toBe(429)
-  // Many of them use up what strangers have together, and nothing more.
-  for (let n = 0; n < 60; n++) await post(`203.0.113.${n}`)
-  const before = looked()
-  expect((await post("203.0.113.200", "{}", good)).status).toBe(429)
-  expect(looked()).toBe(before)
-  // The service itself has room of its own, also beside somebody who tries it from the same address,
-  // and what is let in costs nothing.
-  for (let n = 0; n < 60; n++) expect((await post("192.0.2.1")).status).toBe(401)
-  for (let n = 0; n < 250; n++)
-    if ((await post("192.0.2.1", `{"n":${n}}`, good)).status !== 202)
-      throw new Error(`the ${n}th was refused`)
-  expect(runs).toHaveLength(251)
-}, 60_000)
+test("a service has its turn within its few seconds, whoever else knocks, known here or not", async () => {
+  // Each check is said to take 10 ms, more than one does: a hundred in a second is all that failed ones may.
+  const { post, runs } = hooked(many, {}, undefined, 10)
+  const until = performance.now() + 9000
+  let knocks = 0
+  const attacker = async (address: () => string) => {
+    while (performance.now() < until) {
+      await post(address())
+      knocks++
+    }
+  }
+  const all = [
+    // Thirty networks, some with several calls at once, and one that shares the service's own address.
+    ...Array.from({ length: 30 }, (_, n) => attacker(() => `198.51.100.${n}`)),
+    ...Array.from({ length: 20 }, () => attacker(() => "203.0.113.5")),
+    attacker(() => "192.0.2.1"),
+  ]
+  // They have used up what there is before the service calls for the first time.
+  await Bun.sleep(3000)
+  for (const address of ["192.0.2.99", "192.0.2.1", "192.0.2.99", "192.0.2.1"]) {
+    const began = performance.now()
+    expect([address, (await post(address, "{}", good)).status]).toEqual([address, 202])
+    expect(performance.now() - began).toBeLessThan(4000)
+  }
+  await Promise.all(all)
+  expect(runs).toHaveLength(4)
+  expect(knocks).toBeGreaterThan(500)
+}, 30_000)
 
-test("where nobody says from where they come, they are not taken for one caller of many tries", async () => {
-  const { post } = hooked(many)
-  const statuses = []
-  for (let n = 0; n < 30; n++) statuses.push((await post(undefined)).status)
-  expect(new Set(statuses)).toEqual(new Set([401]))
+test("what is let in costs nothing, and what is sent again does", async () => {
+  // A thousand at once would be far more than failed ones may take.
+  const { post, runs, limiter, kept } = hooked(
+    many,
+    { secrets: ["KEY"] },
+    async () => ({ values: { KEY: "k1" }, missing: {} }),
+    200,
+  )
+  const send = (body: string, from = "192.0.2.1") =>
+    post(from, body, {
+      "x-case": "named",
+      "x-id": body,
+      "x-sig": createHmac("sha256", "k1").update(body).digest("hex"),
+    })
+  const began = performance.now()
+  for (let n = 0; n < 60; n++) expect((await send(`${n}`)).status).toBe(202)
+  expect(performance.now() - began).toBeLessThan(4000)
+  // Whoever saw one and sends it again pays, isn't known by it, and uses up nothing of the service's.
+  const left = () => (limiter as any).buckets.get("trg_1").tokens
+  const before = left()
+  for (let n = 0; n < 12; n++) await send("1", "198.51.100.77")
+  expect(left()).toBe(before)
+  expect(kept.has("from 198.51.100.77")).toBe(false)
+  const since = performance.now()
+  await send("1", "198.51.100.77")
+  expect(performance.now() - since).toBeGreaterThan(500)
+  expect(runs).toHaveLength(60)
+}, 30_000)
+
+test("bodies that are too big, too slow or never come hold up nobody for long", async () => {
+  const { post, looked } = hooked(many)
+  const big = new Uint8Array((1 << 20) + 1)
+  for (let n = 0; n < 70; n++) expect((await post("198.51.100.1", big)).status).toBe(413)
+  expect((await post("198.51.100.2", "{}", { "x-long": "x".repeat(33 * 1024) })).status).toBe(431)
+  const before = looked()
+  // Every place is taken by somebody who sends nothing more.
+  const endless = () => new ReadableStream({ start: (into) => into.enqueue(new Uint8Array(1)) })
+  const slow = Array.from({ length: 60 }, (_, n) =>
+    post(`203.0.113.${n}`, endless()).then((one) => one.status),
+  )
+  await Bun.sleep(1200)
+  expect((await post("192.0.2.1", "{}", good)).status).toBe(202)
+  const all = await Promise.all(slow)
+  expect(new Set(all)).toEqual(new Set([408, 429]))
+  expect(looked()).toBe(before + 1)
+}, 30_000)
+
+test("nobody hears that it was taken before a run is there", async () => {
+  const { post, runs, state } = hooked(many, { secrets: ["KEY"] }, async () => ({
+    values: { KEY: "k1" },
+    missing: {},
+  }))
+  const send = () =>
+    post("192.0.2.1", "{}", {
+      "x-case": "named",
+      "x-id": "one",
+      "x-sig": createHmac("sha256", "k1").update("{}").digest("hex"),
+    })
+  // Throne is only starting, or stops before the run is made: its sender tries again, and is no replay.
+  state.ready = false
+  expect((await send()).status).toBe(503)
+  state.ready = true
+  expect((await send()).status).toBe(202)
+  expect(await (await send()).json()).toEqual({ already: true })
+  expect(runs).toHaveLength(1)
 })
 
 test("an address is believed where Cloudflare says it, and nowhere else", async () => {
@@ -408,15 +507,6 @@ test("a caller by IPv6 is known by its /64, however it is written", () => {
     expect([address, networkOf(address!)]).toEqual([address, network!])
 })
 
-test("a body that never ends is left, and has been paid for", async () => {
-  const { post, looked } = hooked(many)
-  const endless = new ReadableStream({ start: (into) => into.enqueue(new Uint8Array(1)) })
-  const began = performance.now()
-  expect((await post("192.0.2.9", endless)).status).toBe(408)
-  expect(performance.now() - began).toBeLessThan(12_000)
-  expect(looked()).toBe(0)
-}, 20_000)
-
 test("a secret that is missing is not looked for again at each knock", async () => {
   let asked = 0
   const { post, deps } = hooked(
@@ -433,7 +523,7 @@ test("a secret that is missing is not looked for again at each knock", async () 
 })
 
 test("a request that comes again under another id is the same one", async () => {
-  const { post, runs } = hooked(many, { secrets: ["KEY"] }, async () => ({
+  const { post, runs, deps } = hooked(many, { secrets: ["KEY"] }, async () => ({
     values: { KEY: "k1" },
     missing: {},
   }))
@@ -449,6 +539,14 @@ test("a request that comes again under another id is the same one", async () => 
       await post("192.0.2.1", "{} ", { "x-case": "named", "x-sig": other, "x-id": "one" })
     ).json(),
   ).toEqual({ already: true })
+  // The other signature that the check takes is over the same.
+  const old = createHmac("sha1", "k1").update("{}").digest("hex")
+  expect(
+    await (
+      await post("192.0.2.1", "{}", { "x-case": "named", "x-sig": old, "x-id": "three" })
+    ).json(),
+  ).toEqual({ already: true })
+  expect(deps.checks!.last.get("trg_1")).toMatchObject({ outcome: "duplicate" })
   expect(runs).toHaveLength(1)
 })
 

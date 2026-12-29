@@ -1108,7 +1108,7 @@ const hookDeps: HookDeps = {
   runner: jobRunner,
   limiter: new HookLimiter(),
   checks: new HookChecks({
-    run: runCheck,
+    run: (call, { trigger }) => runCheck(call, trigger),
     secrets: (names, by) => agentSecrets.values(names, false, by),
   }),
   started: async ({ trigger, run_id, input, delivery }) =>
@@ -1901,6 +1901,11 @@ eventRuntime.push = async (id, item) => {
 gateway.log = eventLog
 if (runsLoops) {
   startEventDelivery(eventRuntime)
+  const began = Date.now()
+  void jobRunner
+    .ready(5 * 60_000)
+    .then((ready) => (ready ? jobRunner.launchLeft(began) : undefined))
+    .catch((error: unknown) => console.log(`jobs: runs left queued were not launched: ${error}`))
   // A stranger's request waits for no build (jobs/runner.ts, `checkCode`).
   void jobRunner
     .readyChecks()
