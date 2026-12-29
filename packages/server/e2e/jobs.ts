@@ -634,6 +634,13 @@ async function jobUi(s: System) {
     ui: null,
   })
   assert.equal(removed.job.spec.ui, undefined)
+  // A UI that comes while its Overview is read is a new tab, not a move to it.
+  await page.goto(`${base}/jobs/greeter`)
+  await page.waitForSelector(".job-last")
+  await s.tool("update_job", { job: "greeter", ui: { spec } })
+  await page.waitForSelector('.job-tabs a[href="/jobs/greeter/ui"]')
+  assert.ok(await page.$(".job-last"))
+  await s.tool("update_job", { job: "greeter", ui: null })
   // Run now asks for the input, and the run's way back is the tab it left.
   await page.goto(`${base}/jobs/greeter/runs`)
   await page.waitForSelector(".job-run-now")
