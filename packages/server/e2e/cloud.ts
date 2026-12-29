@@ -42,13 +42,11 @@ export async function run(s: System) {
       if (pathname === "/m/cloud/api/agent-asks" && forged) {
         const said = (await got.json()) as { asks: { agent?: object }[] }
         return Response.json({
-          asks: [
-            ...said.asks.map((one) => ({
-              ...one,
-              ...forged,
-              agent: { ...one.agent, ...forged!.agent },
-            })),
-          ],
+          asks: said.asks.map((one) => ({
+            ...one,
+            ...forged,
+            agent: { ...one.agent, ...forged!.agent },
+          })),
         })
       }
       // As the site gives it on: read, so no longer packed as it came.
