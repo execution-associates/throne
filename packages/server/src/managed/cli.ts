@@ -15,8 +15,9 @@ import {
   newIdentity,
   siteOf,
 } from "./identity.ts"
-import type { LinkStatus } from "./link.ts"
+import type { LinkStatusFile } from "./link.ts"
 import { admit, pair, PairingError, plainName } from "./pairing.ts"
+import { isRunning } from "./running.ts"
 
 /** What is not so yet, said every time somebody relies on it. */
 const warning = `Agents on this machine run as the same user as throne. So any agent here, and any
@@ -232,6 +233,21 @@ async function leave(file: IdentityFile) {
   return 0
 }
 
+/** What the status file says, as far as the server that wrote it is still there to say it. */
+function linkNow(dir: string) {
+  let status: LinkStatusFile | undefined
+  try {
+    status = JSON.parse(readFileSync(join(dir, "status.json"), "utf8")) as LinkStatusFile
+  } catch {}
+  if (status && !status.server)
+    return {
+      state: "unknown, an older throne wrote the last status: restart throne",
+      sessions: [],
+    }
+  if (!status?.server || !isRunning(status.server)) return { state: "not running", sessions: [] }
+  return { state: status.connected ? "connected" : "not connected", sessions: status.sessions }
+}
+
 function devices(file: IdentityFile, dir: string, rest: ReadonlyArray<string>) {
   const kept = file.read()
   if (rest[0] === "remove") {
@@ -298,13 +314,10 @@ function devices(file: IdentityFile, dir: string, rest: ReadonlyArray<string>) {
     say("Nothing can open this machine from outside. throne join lets a browser or the app in.")
     return 0
   }
-  let status: LinkStatus | undefined
-  try {
-    status = JSON.parse(readFileSync(join(dir, "status.json"), "utf8")) as LinkStatus
-  } catch {}
-  say(`${kept.name} on ${kept.site}: ${status?.connected ? "connected" : "not connected"}`)
+  const { state, sessions } = linkNow(dir)
+  say(`${kept.name} on ${kept.site}: ${state}`)
   for (const one of kept.devices) {
-    const now = status?.sessions.filter((session) => session.device === one.id).length ?? 0
+    const now = sessions.filter((session) => session.device === one.id).length
     say(
       `${one.id}  ${one.name}  ${one.kind === "assistant" ? `assistant (${one.level})` : (one.kind ?? "app")}  since ${new Date(one.addedAt).toISOString().slice(0, 10)}${now > 0 ? "  open now" : ""}`,
     )
