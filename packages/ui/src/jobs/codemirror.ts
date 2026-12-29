@@ -80,7 +80,7 @@ const fileLinks = (file: string, files: ReadonlyArray<string>, open: (path: stri
         Decoration.mark({
           tagName: "a",
           class:
-            "code-link cursor-pointer underline decoration-faint underline-offset-4 hover:text-accent hover:decoration-current",
+            "code-link cursor-pointer underline decoration-muted underline-offset-4 hover:text-accent hover:decoration-current",
           attributes: { role: "link", title: `Open ${ref.path}`, "data-file": ref.path },
         }).range(from + ref.from, from + ref.to),
       )
