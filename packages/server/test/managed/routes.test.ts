@@ -17,12 +17,12 @@ import {
 } from "../../src/managed/routes.ts"
 
 const actions = [
-  action({ name: "list_tasks", description: "", method: "GET", path: "plan/tasks", run: () => 0 }),
+  action({ name: "list_docs", description: "", method: "GET", path: "docs", run: () => 0 }),
   action({
-    name: "update_task",
+    name: "update_doc",
     description: "",
     method: "PATCH",
-    path: "plan/tasks/:id",
+    path: "docs/:id",
     run: () => 0,
   }),
   action({
@@ -40,13 +40,13 @@ const why = (method: string, path: string) => {
 }
 
 test("only what is listed as open goes through, however its address is spelled", () => {
-  expect(why("GET", "/api/plan/tasks?a=1")).toBe("/api/plan/tasks?a=1")
+  expect(why("GET", "/api/docs?a=1")).toBe("/api/docs?a=1")
   // A HEAD is its own question, which the page asks of a page alone.
-  expect(why("HEAD", "/api/plan/tasks")).toBe("unknown")
+  expect(why("HEAD", "/api/docs")).toBe("unknown")
   expect(why("HEAD", "/api/file/raw?path=/x")).toBe("unknown")
   expect(why("HEAD", "/api/pages/t1/p1")).toBe("/api/pages/t1/p1")
-  expect(why("PATCH", "/api/plan/tasks/a%2Fb")).toBe("/api/plan/tasks/a%2Fb")
-  expect(why("POST", "/api/plan/tasks")).toBe("unknown")
+  expect(why("PATCH", "/api/docs/a%2Fb")).toBe("/api/docs/a%2Fb")
+  expect(why("POST", "/api/docs")).toBe("unknown")
   // One nobody decided on is refused, and so is every spelling of one that was refused.
   expect(why("GET", "/api/brand/new")).toBe("undecided")
   for (const path of [
@@ -54,8 +54,8 @@ test("only what is listed as open goes through, however its address is spelled",
     "/api//secrets/read",
     "/api/%73ecrets/read",
     "/api/secrets/read/",
-    "/api/plan/../secrets/read",
-    "/api/plan/%2e%2e/secrets/read",
+    "/api/docs/../secrets/read",
+    "/api/docs/%2e%2e/secrets/read",
   ])
     expect(why("GET", path)).toBe("secret")
   for (const path of [
@@ -68,9 +68,9 @@ test("only what is listed as open goes through, however its address is spelled",
     "/hooks/in/src_x",
     "/api",
     "/api/",
-    "//elsewhere/api/plan/tasks",
-    "https://elsewhere/api/plan/tasks",
-    "\\\\elsewhere/api/plan/tasks",
+    "//elsewhere/api/docs",
+    "https://elsewhere/api/docs",
+    "\\\\elsewhere/api/docs",
     "/api/%",
     "/page-files/x",
   ])

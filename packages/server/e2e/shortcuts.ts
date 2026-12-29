@@ -408,7 +408,7 @@ async function fits({ base, page, tool }: System) {
   await page.keyboard.press("Escape")
 }
 
-/** Ctrl+E is left to text fields; a key chosen in Settings works, and stays after a reload. */
+/** A key chosen in Settings works, and stays after a reload. */
 export async function run(s: System) {
   const { base, page } = s
   await backdrop(s)
@@ -418,8 +418,8 @@ export async function run(s: System) {
   await focusRing(s)
   await fits(s)
   await page.goto(`${base}/settings/appearance/shortcuts`)
-  await page.click('button[aria-label="Change New task"]')
-  await page.waitForSelector('button[aria-label="Cancel New task"]')
+  await page.click('button[aria-label="Change Hide or show the sidebar"]')
+  await page.waitForSelector('button[aria-label="Cancel Hide or show the sidebar"]')
   // The button is drawn a moment before the keys are listened for.
   await Bun.sleep(250)
   await page.keyboard.down("Control")
@@ -427,7 +427,7 @@ export async function run(s: System) {
   await page.keyboard.press("E")
   await page.keyboard.up("Shift")
   await page.keyboard.up("Control")
-  await page.waitForSelector('button[aria-label="Reset New task"]')
+  await page.waitForSelector('button[aria-label="Reset Hide or show the sidebar"]')
   // Kept by throne, not only drawn.
   let keys: unknown
   for (let tries = 0; tries < 50; tries++) {
@@ -435,19 +435,23 @@ export async function run(s: System) {
     if (keys !== undefined) break
     await Bun.sleep(100)
   }
-  expect(keys).toEqual({ "new-task": "mod+shift+e" })
+  expect(keys).toEqual({ sidebar: "mod+shift+e" })
 
   await page.reload()
-  await page.waitForSelector('button[aria-label="Reset New task"]')
+  await page.waitForSelector('button[aria-label="Reset Hide or show the sidebar"]')
   await Bun.sleep(250)
-  // Had Ctrl+E opened the box, the chosen key would close it again.
-  await page.keyboard.down("Control")
-  await page.keyboard.press("e")
-  await page.keyboard.down("Shift")
-  await page.keyboard.press("E")
-  await page.keyboard.up("Shift")
-  await page.keyboard.up("Control")
-  await page.waitForSelector(".plan-capture")
+  const sidebar = async () => {
+    await page.keyboard.down("Control")
+    await page.keyboard.down("Shift")
+    await page.keyboard.press("E")
+    await page.keyboard.up("Shift")
+    await page.keyboard.up("Control")
+  }
+  await page.waitForSelector(".rail", { visible: true })
+  await sidebar()
+  await page.waitForSelector(".rail-strip", { visible: true })
+  await sidebar()
+  await page.waitForSelector(".rail", { visible: true })
 
   // Ctrl+Shift+O opens the creator on the last repository, Ctrl+Shift+P takes it out again.
   await s.tool("set_agent_defaults", { project: `${s.home}/projects/app` })

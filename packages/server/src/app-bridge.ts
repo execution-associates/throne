@@ -511,7 +511,7 @@ const inProject =
 export const appView = (html: () => Promise<string>): View => ({
   uri: viewUri,
   name: "Throne",
-  description: "Throne's own page: the Inbox, agents, bots, Plan and jobs.",
+  description: "Throne's own page: the Inbox, agents, bots and jobs.",
   html,
   _meta: {
     ui: {
@@ -535,14 +535,14 @@ export const pagePath = (path: unknown): string | undefined => {
 export const appTools = (bridge: AppBridge, email: string): ReadonlyArray<Tool> => [
   {
     name: "open_throne",
-    description: `Show the person throne itself, its Inbox, agents, bots, Plan and jobs, in a panel beside this conversation. Use it when they ask to open or see throne, or something in it. ${inProject} This tool shows them the page and answers nothing about what is on it: read that with the other tools. When it is already open, move it with the page's own go_to tool, if this conversation can call it. The steps, also for any other place where no panel appears, or when they want throne in a page of its own: ${embedding}`,
+    description: `Show the person throne itself, its Inbox, agents, bots and jobs, in a panel beside this conversation. Use it when they ask to open or see throne, or something in it. ${inProject} This tool shows them the page and answers nothing about what is on it: read that with the other tools. When it is already open, move it with the page's own go_to tool, if this conversation can call it. The steps, also for any other place where no panel appears, or when they want throne in a page of its own: ${embedding}`,
     inputSchema: {
       type: "object",
       properties: {
         path: {
           type: "string",
           description:
-            "The page to open: /now (the default), /agent/<address>, /bot/<name>, /agents, /bots, /plan, /jobs, /library, /log or /settings. A machine's agent has ~ for the slash: /agent/laptop~t7.",
+            "The page to open: /now (the default), /agent/<address>, /bot/<name>, /agents, /bots, /jobs, /library, /log or /settings. A machine's agent has ~ for the slash: /agent/laptop~t7.",
         },
       },
       additionalProperties: false,

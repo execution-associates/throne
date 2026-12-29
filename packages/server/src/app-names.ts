@@ -1,5 +1,5 @@
 // Every name throne's page inside Claude can be sent to (packages/ui/src/embed/find.ts):
-// agents, bots, jobs, Plan's things and docs, each with its page. The lists the UI
+// agents, bots, jobs and docs, each with its page. The lists the UI
 // itself reads run to megabytes over the connector; this is the names alone.
 export type Name = readonly [kind: string, name: string, path: string]
 
@@ -8,7 +8,6 @@ type Row = Record<string, unknown>
 const at = (...parts: ReadonlyArray<unknown>) =>
   `/${parts.map((one) => encodeURIComponent(String(one))).join("/")}`
 const rowsOf = (body: Row, key: string) => (Array.isArray(body[key]) ? (body[key] as Row[]) : [])
-const live = (one: Row) => one.archived !== true && one.closedAt == null
 
 const lists: ReadonlyArray<readonly [path: string, names: (body: Row) => ReadonlyArray<Name>]> = [
   [
@@ -32,24 +31,10 @@ const lists: ReadonlyArray<readonly [path: string, names: (body: Row) => Readonl
     (body) => rowsOf(body, "jobs").map((one) => ["job", String(one.name), at("jobs", one.name)]),
   ],
   [
-    "/api/plan",
-    (body) => [
-      ...rowsOf(body, "areas")
-        .filter(live)
-        .map((one) => ["area", String(one.name), at("plan", "area", one.id)] as const),
-      ...rowsOf(body, "projects")
-        .filter(live)
-        .map((one) => ["project", String(one.name), at("plan", "project", one.id)] as const),
-      ...rowsOf(body, "tasks")
-        .filter(live)
-        .map((one) => ["task", String(one.title), at("plan", "task", one.id)] as const),
-    ],
-  ],
-  [
     "/api/docs",
     (body) =>
       rowsOf(body, "docs")
-        .filter(live)
+        .filter((one) => one.archived !== true)
         .map((one) => ["doc", String(one.title), at("library", one.id)]),
   ],
   [

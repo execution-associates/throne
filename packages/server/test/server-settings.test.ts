@@ -80,10 +80,6 @@ describe("throne's own settings", () => {
       { name: "THRONE_LISTEN_ACCESS", value: "127.0.0.1:8096" },
       { name: "THRONE_LISTEN_BOTS", value: "" },
     ])
-    await expect(
-      setSettings(db, env, { THRONE_PLAN_BRIEF_TIME: "09:00", THRONE_PLAN_UPDATE_TIME: "noon" }),
-    ).rejects.toThrow("THRONE_PLAN_UPDATE_TIME")
-    expect(await settingValue(db, "THRONE_PLAN_BRIEF_TIME")).toBe("")
     await expect(setSettings(db, env, { THRONE_ASK_PUSH: "maybe" })).rejects.toThrow('"1" or "0"')
     await expect(setSettings(db, env, { THRONE_ACCESS_PORT: "80" })).rejects.toThrow(
       "1024 to 65535",

@@ -32,7 +32,6 @@ interface BotAsk {
   readonly reopen_until?: string
   readonly permission?: unknown
   readonly answer?: unknown
-  readonly task?: string
   readonly created_at: string
   readonly updated_at: string
   readonly closed_at?: string
@@ -56,7 +55,6 @@ const askEntry = (ask: AgentAskView | BotAsk) => {
     ...(ask.deadline ? { deadline: ask.deadline } : {}),
     ...(ask.reopen_until ? { reopen_until: ask.reopen_until } : {}),
     ...(ask.closed_at ? { closed_at: ask.closed_at } : {}),
-    ...(ask.task ? { task: ask.task } : {}),
     ...(ask.answer ? { answer: ask.answer } : {}),
   }
   if ("agent" in ask && ask.alert) return { from: "alert" as const, ...common }

@@ -66,9 +66,9 @@ test("an app let in at the shell opens the machine, and the relay reads none of 
 
   await until(() => machine.link.status().connected)
   const app = await TestApp.open(relay.site, pinned)
-  const answer = await app.request("GET", "/api/plan/tasks?area=known-question")
+  const answer = await app.request("GET", "/api/docs?query=known-question")
   expect(answer.status).toBe(200)
-  expect(answer.text).toContain("the-plan-nobody-else-reads")
+  expect(answer.text).toContain("the-doc-nobody-else-reads")
   const terminal = app.open("/ws/term?t=t1")
   terminal.send("typed-into-a-terminal")
   await until(() => machine.peers[0]?.said.includes("typed-into-a-terminal"))
@@ -80,11 +80,11 @@ test("an app let in at the shell opens the machine, and the relay reads none of 
   const identity = machine.file.read()!
   expect(carried.length).toBeGreaterThan(500)
   for (const secret of [
-    "the-plan-nobody-else-reads",
+    "the-doc-nobody-else-reads",
     "known-question",
     "typed-into-a-terminal",
     "drawn-by-a-terminal",
-    "/api/plan",
+    "/api/docs",
     "laptop",
     shown,
     identity.secret,
@@ -108,8 +108,8 @@ test("what the list refuses is refused over the link and never reaches throne", 
     "/mcp",
     "/gw/x",
     "/llm/v1",
-    "//evil/api/plan/tasks",
-    "/api/plan/../secrets/read",
+    "//evil/api/docs",
+    "/api/docs/../secrets/read",
   ])
     expect((await app.request("GET", path)).status).toBeGreaterThanOrEqual(403)
   expect(await app.open("/ws/anything").over).toBe(1008)
@@ -210,7 +210,7 @@ test("what was recorded opens nothing: neither a pairing nor a session", async (
   const machine = machineAt(relay)
   const pinned = await machine.joined()
   const app = await TestApp.open(relay.site, pinned)
-  await app.request("GET", "/api/plan/tasks")
+  await app.request("GET", "/api/docs")
   app.close()
   await until(() => machine.link.status().sessions.length === 0)
   const served = machine.served.length
@@ -278,7 +278,7 @@ test("no word over the link or from the site lets another device in", async () =
     .call(machine.file.read()!.machine, (payload) => payload === null && over.resolve())
     .say(toJson({ t: "device", key }))
   await over.promise
-  expect((await app.request("GET", "/api/plan/tasks")).status).toBe(200)
+  expect((await app.request("GET", "/api/docs")).status).toBe(200)
   expect(readFileSync(join(machine.dir, "identity.json"), "utf8")).toBe(before)
   app.close()
 })
@@ -328,12 +328,12 @@ test("a device taken away at the shell: within one second of it, all it had open
   const pinned = await machine.joined()
   const app = await TestApp.open(relay.site, pinned)
   const terminal = app.open("/ws/term?t=t1")
-  const stream = app.open("/api/plan/tasks?never=stream")
-  const asked = app.request("GET", "/api/plan/tasks?never=answer").then(
+  const stream = app.open("/api/docs?never=stream")
+  const asked = app.request("GET", "/api/docs?never=answer").then(
     () => "answered",
     () => "ended",
   )
-  const upload = app.request("GET", "/api/plan/tasks?never=second").then(
+  const upload = app.request("GET", "/api/docs?never=second").then(
     () => "answered",
     () => "ended",
   )
@@ -388,11 +388,11 @@ test("a session ends without its person, and at its longest, whatever its page g
   const idle = await TestApp.open(relay.site, pinned)
   machine.pass(idleMs - 5000)
   idle.control({ t: "active", since: idleMs - 5000 })
-  await idle.request("GET", "/api/plan/tasks")
+  await idle.request("GET", "/api/docs")
   machine.pass(idleMs - 5000)
   await Bun.sleep(1200)
   // Asking is not touching.
-  await idle.request("GET", "/api/plan/tasks")
+  await idle.request("GET", "/api/docs")
   machine.pass(6000)
   await idle.closed
   expect(idle.said.at(-1)).toEqual({ t: "ended", why: "idle" })
@@ -416,26 +416,26 @@ test("a touch that the relay held back is as old as it is, and a session begins 
   const held = await TestApp.open(relay.site, pinned)
   machine.pass(29 * part)
   held.control({ t: "active", since: 10 * part })
-  await held.request("GET", "/api/plan/tasks")
+  await held.request("GET", "/api/docs")
   expect(machine.link.status().sessions[0]!.activeAt).toBeLessThan(Date.now() + 11 * part)
   // An older one after it takes nothing back, and one from ahead of time is now.
   held.control({ t: "active", since: 0 })
   held.control({ t: "active", since: "soon" })
   held.control({ t: "active" })
-  await held.request("GET", "/api/plan/tasks")
+  await held.request("GET", "/api/docs")
   machine.pass(12 * part)
   expect(await gone(held)).toEqual({ t: "ended", why: "idle" })
 
   const ahead = await TestApp.open(relay.site, pinned)
   ahead.control({ t: "active", since: 1e15 })
-  await ahead.request("GET", "/api/plan/tasks")
+  await ahead.request("GET", "/api/docs")
   machine.pass(idleMs + 1000)
   expect(await gone(ahead)).toEqual({ t: "ended", why: "idle" })
 
   // A page that came back by itself, whose person was last there twenty-five parts ago.
   const back = await TestApp.open(relay.site, pinned)
   back.control({ t: "active", since: -25 * part })
-  await back.request("GET", "/api/plan/tasks")
+  await back.request("GET", "/api/docs")
   machine.pass(6 * part)
   expect(await gone(back)).toEqual({ t: "ended", why: "idle" })
 }, 15_000)
@@ -449,7 +449,7 @@ test("the link comes back by itself when the relay was lost", async () => {
   await app.closed
   await until(() => machine.link.status().connected)
   const again = await TestApp.open(relay.site, pinned)
-  expect((await again.request("GET", "/api/plan/tasks")).status).toBe(200)
+  expect((await again.request("GET", "/api/docs")).status).toBe(200)
   again.close()
 })
 

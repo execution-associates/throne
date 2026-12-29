@@ -779,9 +779,6 @@ test("the updates' schedule follows the setting", async () => {
   await work.schedule("04:00", "America/Los_Angeles")
   await work.schedule("04:00", "America/Los_Angeles")
   await work.schedule("05:30", "UTC")
-  await work.scheduleBriefs("08:00", "15:00", "UTC")
-  await work.scheduleBriefs("08:00", "15:00", "America/Los_Angeles")
-  await work.scheduleBriefs("08:30", "14:15", "America/Los_Angeles")
 })
 
 test("share workflows resume by generation and email without repeating completed steps", async () => {

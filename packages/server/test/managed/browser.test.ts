@@ -64,7 +64,7 @@ test("a browser is let in with the passkey, and opens with it", async () => {
     { kind: "browser", passkey: browser.passkey.passkey },
   ])
   const app = await browser.open(pinned)
-  expect((await app.request("GET", "/api/plan/tasks")).status).toBe(200)
+  expect((await app.request("GET", "/api/docs")).status).toBe(200)
   app.close()
 })
 
@@ -103,7 +103,7 @@ test("the browser's key alone opens nothing, and nothing is served before the pa
   const opening = TestApp.open(relay.site, pinned, {
     prove: (_asked, app) => {
       stolen = app
-      app.control({ t: "request", id: 1, method: "GET", path: "/api/plan/tasks" })
+      app.control({ t: "request", id: 1, method: "GET", path: "/api/docs" })
       return undefined
     },
   })
@@ -192,12 +192,12 @@ test("one unlock lasts through lost connections, new pages and a restart, within
   expect(openedOf(first)).toMatchObject({ idle: idleMs })
   machine.pass(5 * hour)
   first.control({ t: "active", since: 5 * hour })
-  await first.request("GET", "/api/plan/tasks")
+  await first.request("GET", "/api/docs")
   first.close()
   // The page itself comes back, and a page loaded anew by the ticket the browser kept.
   const second = (await back(relay.site, pinned, openedOf(first).ticket))!
   const tab = (await back(relay.site, pinned, openedOf(first).spare))!
-  expect((await tab.request("GET", "/api/plan/tasks")).status).toBe(200)
+  expect((await tab.request("GET", "/api/docs")).status).toBe(200)
   // The limits are the unlock's, whoever comes back by it.
   expect(openedOf(tab).lasts).toBeLessThanOrEqual(sessionMs - 5 * hour)
   // Throne starts again, and knows them still; it keeps no ticket, only hashes.
@@ -222,7 +222,7 @@ test("one unlock lasts through lost connections, new pages and a restart, within
     since += sessionMs / 60
     if (day < 59) {
       long.control({ t: "active", since })
-      await long.request("GET", "/api/plan/tasks")
+      await long.request("GET", "/api/docs")
     }
   }
   await long.closed
@@ -386,7 +386,7 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
     (await acts.request("POST", "/call", { name: "list_agents", arguments: ["x"] })).status,
   ).toBe(400)
   // Nor anything a browser may: no route, no stream, no letting in, no times.
-  expect((await acts.request("GET", "/api/plan/tasks")).status).toBe(404)
+  expect((await acts.request("GET", "/api/docs")).status).toBe(404)
   for (const said of [
     { t: "open", id: 99, path: "/api/fleet" },
     { t: "invite" },
@@ -466,7 +466,7 @@ test("a browser's opening that fails ends its channel, and throne goes on", asyn
     IdentityFile.prototype.change = own
   }
   const app = await browser.open(pinned)
-  expect((await app.request("GET", "/api/plan/tasks")).status).toBe(200)
+  expect((await app.request("GET", "/api/docs")).status).toBe(200)
 }, 15_000)
 
 test("only a site that has no passkeys elsewhere is joined without them", async () => {
@@ -608,7 +608,7 @@ test("apps only: a browser is turned away and what it has open ends, and the app
   expect(Date.now() - from).toBeLessThan(1000)
   expect(page.said.at(-1)).toEqual({ t: "ended", why: "apps-only" })
   expect(await why(browser.open(pinned))).toBe("refused: apps-only")
-  expect((await theApp.request("GET", "/api/plan/tasks")).status).toBe(200)
+  expect((await theApp.request("GET", "/api/docs")).status).toBe(200)
   // Nor is another let in, though somebody types the code.
   const { code, ended } = machine.join()
   const pairing = pairWith(relay.site, await code, { browser: browser.pairing })
@@ -779,7 +779,7 @@ test("the tap that lets a browser in opens it too: once, for that browser, withi
   const other = await letIn(machine, relay.site, browser)
   expect(await opens(other.pinned, ticket)).toBeUndefined()
   const app = (await opens(pinned, ticket))!
-  expect((await app.request("GET", "/api/plan/tasks")).status).toBe(200)
+  expect((await app.request("GET", "/api/docs")).status).toBe(200)
   // Its limits count from the tap, and it comes back as any session does.
   const { lasts } = app.said.find((one) => one.t === "opened") as unknown as { lasts: number }
   expect(lasts).toBeLessThanOrEqual(sessionMs)

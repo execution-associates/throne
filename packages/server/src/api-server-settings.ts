@@ -12,7 +12,7 @@ import {
   setSecretTool,
   unlinkVaultTool,
 } from "./api-agent-secrets.ts"
-import { exportPlanDocsTool } from "./plan-export.ts"
+import { exportDocsTool } from "./docs-export.ts"
 import { SettingError, serverSettings } from "./server-settings.ts"
 
 const S = Schema
@@ -43,7 +43,7 @@ const localOnlyTools = new Set([
   importSecretsTool,
   linkVaultTool,
   unlinkVaultTool,
-  exportPlanDocsTool,
+  exportDocsTool,
 ])
 
 /** Whether this listener may not run the action: off the local listener, the local-only ones. */

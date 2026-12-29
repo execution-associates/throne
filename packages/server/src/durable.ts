@@ -1,8 +1,9 @@
 // Durable work on DBOS (effect-dbos), in the throne that owns the database:
 // each job's run is a workflow (jobs/workflow.ts), so one begun before a
-// crash is finished after it; Claude Code updates and the Plan's briefs are
-// schedules; sharing's steps are workflows. DBOS keeps its tables in throne's
+// crash is finished after it; Claude Code updates are a schedule;
+// sharing's steps are workflows. DBOS keeps its tables in throne's
 // database, in the schema `dbos`, and wakes on Postgres's notifications.
+import { DBOS } from "@dbos-inc/dbos-sdk"
 import { withPassword } from "@throne/chat-server/pg"
 import { Context, Effect, Layer, ManagedRuntime, Schema } from "effect"
 import * as Durable from "effect-dbos"
@@ -23,7 +24,6 @@ class Work extends Context.Service<
   Work,
   {
     readonly share: ShareStep
-    readonly brief: BriefStep
     readonly updates: ClaudeUpdates
   }
 >()("throne/Work") {}
@@ -76,19 +76,14 @@ const claudeUpdates = Durable.schedule("claude-updates", {
     }),
 })
 
-type BriefStep = (at: number, updates: boolean) => Promise<void>
-const planBriefs = Durable.schedule("plan-briefs", {
+// Stored schedules nothing answers any more, by the name DBOS keeps each under.
+// Taken out at the start; their workflow stays registered, doing nothing, so a
+// run a throne left unfinished is recovered and ends.
+const endedSchedules = ["weekdays", "friday"]
+const endedSchedule = Durable.schedule("plan-briefs", {
   context: Schema.Boolean,
   success: Schema.Void,
-  execute: ({ scheduledDate, context }) =>
-    Effect.gen(function* () {
-      const { brief } = yield* Work
-      yield* Durable.step(
-        "notify-leads",
-        Effect.promise(() => brief(scheduledDate.getTime(), context)),
-        { success: Schema.Void, retry },
-      )
-    }),
+  execute: () => Effect.void,
 })
 
 export type ShareJob = "share-setup" | "share-publish" | "share-invite"
@@ -115,7 +110,6 @@ const sharing = {
 export interface DurableWork {
   readonly share?: (job: ShareJob, input: string, id: string) => Promise<void>
   /** Moves the daily schedule to the chosen time and zone, when they changed. */
-  readonly scheduleBriefs: (weekday: string, friday: string, timezone: string) => Promise<void>
   readonly schedule: (time: string, timezone: string) => Promise<void>
   /** Starts, forks, cancels and wakes job runs (jobs/). */
   readonly runs: RunControl
@@ -125,7 +119,6 @@ export interface DurableWork {
 
 /** Launches DBOS in throne's database, the Postgres server at `url`. */
 export async function startDurable(options: {
-  readonly brief: BriefStep
   readonly share?: ShareStep
   readonly url: string
   readonly updates: ClaudeUpdates
@@ -138,7 +131,7 @@ export async function startDurable(options: {
     jobFire,
     watchRun,
     claudeUpdates,
-    planBriefs,
+    endedSchedule,
     ...Object.values(sharing),
     jobRun,
   ]
@@ -156,7 +149,6 @@ export async function startDurable(options: {
     Layer.provide(
       Layer.succeed(Work, {
         updates: options.updates,
-        brief: options.brief,
         share:
           options.share ??
           (async () => {
@@ -167,6 +159,7 @@ export async function startDurable(options: {
   )
   const runtime = ManagedRuntime.make(worker)
   await runtime.runPromise(Effect.void)
+  for (const name of endedSchedules) await DBOS.deleteSchedule(name)
 
   let scheduled = ""
   const schedule = async (time: string, timezone: string): Promise<void> => {
@@ -184,23 +177,6 @@ export async function startDurable(options: {
     scheduled = want
   }
 
-  let briefTimes = ""
-  async function scheduleBriefs(weekday: string, friday: string, timezone: string) {
-    const want = `${weekday} ${friday} ${timezone}`
-    if (briefTimes === want) return
-    for (const updates of [false, true]) {
-      const [hour, minute] = (updates ? friday : weekday).split(":").map(Number)
-      await runtime.runPromise(
-        planBriefs.apply(updates ? "friday" : "weekdays", {
-          cron: `${minute} ${hour} * * ${updates ? "5" : "1-5"}`,
-          cronTimezone: timezone,
-          context: updates,
-          automaticBackfill: false,
-        }),
-      )
-    }
-    briefTimes = want
-  }
   const runs: RunControl = {
     start: async (id, input, timeoutMs) => {
       await runtime.runPromise(
@@ -216,7 +192,6 @@ export async function startDurable(options: {
   }
   return {
     runs,
-    scheduleBriefs,
     share: async (job, input, id) => {
       const handle = await runtime.runPromise(sharing[job].start(input, { id }))
       await runtime.runPromise(handle.result)
