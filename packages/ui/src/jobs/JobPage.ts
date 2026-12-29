@@ -1170,7 +1170,7 @@ export const JobPage = Html.component({
                   trigger.kind === "webhook" &&
                     h.code
                       .class("truncate-1 font-mono text-12 text-muted")
-                      .children(`POST /hooks/jobs/${trigger.id}`),
+                      .children(`POST ${trigger.path ?? `/hooks/jobs/${trigger.id}`}`),
                 ),
             ),
           )
@@ -1909,7 +1909,7 @@ export const JobPage = Html.component({
       const legacy = typeof (trigger.config as { legacy_path?: unknown }).legacy_path === "string"
       const path = legacy
         ? (trigger.config as { legacy_path: string }).legacy_path
-        : `/hooks/jobs/${trigger.id}`
+        : (trigger.path ?? `/hooks/jobs/${trigger.id}`)
       const tested = model.tested?.id === trigger.id ? model.tested : null
       const runs = job.recent.filter((run) => run.trigger_id === trigger.id).slice(0, 3)
       return h.div.class("webhook-card flex min-w-0 flex-col gap-2").children(

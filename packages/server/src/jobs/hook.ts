@@ -46,7 +46,7 @@ export interface HookStart {
 
 export interface HookDeps {
   readonly store: JobStore
-  readonly runner: JobRunner
+  readonly runner: Pick<JobRunner, "ready" | "startRun">
   readonly limiter: HookLimiter
   /**
    * Told of each run a webhook started, after it started (its answer is not

@@ -53,6 +53,8 @@ export const Trigger = Schema.Struct({
   kind: TriggerKind,
   config: Schema.Unknown,
   auth: Schema.optionalKey(HookAuth),
+  /** A webhook's path, where it is not `/hooks/jobs/<id>`. */
+  path: Schema.optionalKey(Schema.String),
   enabled: Schema.Boolean,
   next_fire: Schema.NullOr(Schema.Number),
   last_fired: Schema.NullOr(Schema.Number),
