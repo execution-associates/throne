@@ -156,11 +156,13 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
  * All the network a machine and its scripts have. A place that a site sends them on to is asked for
  * anew, and is looked at as the first was. Nothing is kept in Cloudflare's cache, which is one for
  * every account here, whatever a script asks for in its request (`cf`).
+ *
+ * `deployed`: only for what the deployment itself names, its models, which it may have beside it.
  */
-export class Net extends WorkerEntrypoint<Env> {
+export class Net extends WorkerEntrypoint<Env, { readonly deployed?: true }> {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
-    if (!isPublic(url))
+    if (!this.ctx.props.deployed && !isPublic(url))
       return new Response(`throne: the cloud reaches public addresses only, not ${url.host}`, {
         status: 403,
       })
