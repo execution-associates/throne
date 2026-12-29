@@ -265,6 +265,16 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     live: true,
   },
   {
+    name: "THRONE_LOG_LEVEL",
+    section: "machines",
+    label: "Log level",
+    hint: "debug adds a line to throne's own log (journalctl -u throne) each time a modal opens or closes in its UI: which one, and what set it off. Empty or info: no debug lines.",
+    kind: "text",
+    localOnly: false,
+    live: true,
+    check: (value) => (["info", "debug"].includes(value) ? null : "info or debug"),
+  },
+  {
     name: "THRONE_NAMING_CLAUDE_MODEL",
     section: "agents",
     label: "Naming model",

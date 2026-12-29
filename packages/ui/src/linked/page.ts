@@ -14,6 +14,7 @@ import { followMedia } from "../embed/media.ts"
 import { bridgedEventSource, bridgedFetch, bridgedWebSocket } from "../embed/shims.ts"
 import { AppRoute } from "../routes.ts"
 import { atmosphere } from "../spindrift/atmosphere.ts"
+import { modalLog } from "../shell/modalLog.ts"
 import { followKeyboard } from "../ui/keyboard.ts"
 import { longPressMenus } from "../ui/longPress.ts"
 import { focusUnderOutsidePress } from "../ui/pressThrough.ts"
@@ -34,6 +35,7 @@ const mount = () => {
   )
   const Main = BrowserHost.mount(App, props, document.getElementById("app")!).pipe(
     Layer.provide(BrowserRouter.layerHash({ routes: AppRoute })),
+    Layer.provide(modalLog()),
   )
   focusUnderOutsidePress()
   followKeyboard()

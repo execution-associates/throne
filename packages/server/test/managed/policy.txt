@@ -238,6 +238,7 @@
 /api/cloudflare PUT refused: trust
 /api/coordinators GET open
 /api/credits GET open
+/api/debug/modals POST open
 /api/decide POST refused: agents
 /api/decision-models GET open
 /api/decision-models PATCH refused: setup

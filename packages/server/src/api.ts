@@ -71,6 +71,7 @@ import {
   ompPresetNames,
 } from "./harness.ts"
 import { writeAgentMcpConfig } from "./agent-mcp.ts"
+import { debugActions } from "./debug-log.ts"
 import { settingsActions, type SettingsDeps } from "./api-settings.ts"
 import { ClaudeTheme, throneThemeName, type Scheme } from "./claude-theme.ts"
 import {
@@ -1619,6 +1620,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           ),
       },
     }),
+    ...debugActions(),
     ...settingsActions({
       ...deps.settings,
       store: deps.store,

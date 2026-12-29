@@ -1,0 +1,315 @@
+// Tells throne each time a modal opens or closes here and what set it off, for
+// its debug log (the server's debug-log.ts keeps it or drops it by the log level).
+//
+// Every modal is the kit's Dialog (ui/Modal.ts), and the UI's runtime can say of
+// each change what fact it follows from: a DOM event, a subscription, a
+// command's answer. So the cause is read from there, never guessed from what
+// happened about then. The page's own listeners add which key or control it was.
+import { MessageLog } from "effect/ui"
+import { Dialog } from "effect/ui/kit"
+import type { ModalInput, ModalReport } from "@throne/protocol"
+import { Layer } from "effect"
+import { inClaude } from "../embed/marker.ts"
+import { isDesktop } from "../desktop.ts"
+import { linked } from "../linked/marker.ts"
+import { request } from "../api.ts"
+import { screenId } from "./chrome.ts"
+
+/** An input as held here: its key stays here unless a shortcut took it. */
+interface Held extends Omit<ModalInput, "ago"> {
+  readonly at: number
+}
+
+/** Something that reached the UI from outside it, and the messages it led to. */
+interface Fact {
+  readonly source: string
+  /** The entry whose command this is the answer of. */
+  readonly issued?: number
+  readonly input?: Held
+  readonly before?: Held
+  readonly sent: Array<string>
+}
+
+export type Traced = Pick<
+  ModalReport,
+  "event" | "at" | "modal" | "path" | "trigger" | "input" | "before" | "chain" | "openFor"
+>
+
+const factsKept = 2000
+const messagesKept = 4
+const stepsKept = 8
+/** Past this an earlier input is not worth naming beside a cause that is not one. */
+const nearMs = 5000
+const short = (text: string) => text.slice(0, 200)
+
+const kinds: Readonly<Record<string, string>> = {
+  keydown: "key",
+  popstate: "navigation",
+  hashchange: "navigation",
+  message: "page message",
+}
+
+/** An input beside its modal; its key only when it is what a shortcut took. */
+const seen = (input: Held, now: number, named: boolean): ModalInput => {
+  const { at, key, ...rest } = input
+  return { ...rest, ...(named && key !== undefined ? { key } : {}), ago: Math.max(0, now - at) }
+}
+
+/** Reads the runtime's log and says when a modal opens or closes. */
+export const traceModals = (
+  /** The last input of a type, or of any. */
+  lastInput: (type?: string) => Held | undefined,
+  tell: (traced: Traced) => void,
+): MessageLog.MessageLog => {
+  const facts = new Map<number, Fact>()
+  const open = new Map<number, { readonly at: number; readonly path: string }>()
+
+  const keep = (seq: number, fact: Fact) => {
+    facts.set(seq, fact)
+    if (facts.size > factsKept) facts.delete(facts.keys().next().value!)
+  }
+
+  const factOf = (entry: MessageLog.Entry): Fact => {
+    const sent: Array<string> = []
+    const of = (source: string, type?: string, issued?: number): Fact => {
+      const input = type === undefined ? undefined : lastInput(type)
+      const before = input === undefined ? lastInput() : undefined
+      return {
+        source,
+        sent,
+        ...(issued === undefined ? {} : { issued }),
+        ...(input === undefined ? {} : { input }),
+        ...(before === undefined ? {} : { before }),
+      }
+    }
+    if (entry._tag === "SessionStarted") return of("page load")
+    if (entry._tag !== "Update") return of(entry._tag)
+    const { source } = entry
+    switch (source._tag) {
+      case "DomEvent":
+        return of(source.name, source.name)
+      case "Subscription": {
+        // A listener on the document or the window has the event's name for its dep.
+        const event = /^effect\/ui\/html\/(?:document|window)$/.test(source.name)
+          ? String(source.deps?.[0] ?? "")
+          : undefined
+        return event === undefined
+          ? of(`subscription ${source.name}`)
+          : of(event || source.name, event)
+      }
+      case "Command":
+        return of(`command ${source.name}`, undefined, source.issued.seq)
+      case "Mount":
+        return of(`mount ${source.name}`)
+      default:
+        return of(source._tag)
+    }
+  }
+
+  const causeOf = (entry: MessageLog.Entry) => {
+    const steps: Array<Fact> = []
+    let at = entry.causedBy
+    // A command is the answer to something: back to what first asked.
+    for (let n = 0; at !== undefined && n < stepsKept; n++) {
+      const fact = facts.get(at)
+      if (fact === undefined) break
+      steps.unshift(fact)
+      at = fact.issued
+    }
+    const root = steps[0]
+    const before = root === undefined ? lastInput() : root.before
+    const chain = steps.map((one) => short([one.source, ...one.sent].join(" > ")))
+    return {
+      trigger: short(
+        root === undefined
+          ? "unknown"
+          : root.input === undefined
+            ? root.source
+            : (kinds[root.input.type] ?? root.input.type),
+      ),
+      chain,
+      ...(root?.input ? { input: seen(root.input, entry.at, true) } : {}),
+      ...(before && entry.at - before.at < nearMs ? { before: seen(before, entry.at, false) } : {}),
+    }
+  }
+
+  const change = (
+    entry: MessageLog.Entry & { readonly instance: number; readonly path: string },
+    next: boolean,
+  ) => {
+    const was = open.get(entry.instance)
+    if ((was !== undefined) === next) return
+    if (next) open.set(entry.instance, { at: entry.at, path: entry.path })
+    else open.delete(entry.instance)
+    tell({
+      event: next ? "opened" : "closed",
+      at: entry.at,
+      modal: short(entry.path.split("/").at(-1) ?? entry.path),
+      path: entry.path.slice(-200),
+      ...causeOf(entry),
+      ...(was === undefined ? {} : { openFor: entry.at - was.at }),
+    })
+  }
+
+  return {
+    enabled: true,
+    record: (entry) => {
+      const fact = entry.causedBy === undefined ? factOf(entry) : facts.get(entry.causedBy)
+      if (entry._tag === "Update" && fact && fact.sent.length < messagesKept) {
+        const tag = (entry.message as { readonly _tag?: unknown } | null)?._tag
+        fact.sent.push(`${entry.path.split("/").at(-1)}.${typeof tag === "string" ? tag : "?"}`)
+      }
+      // Those a later entry may name: what began something, and what issued a command.
+      if (
+        fact &&
+        (entry.causedBy === undefined || ("commands" in entry && entry.commands.length > 0))
+      )
+        keep(entry.seq, fact)
+      if (!("component" in entry) || (entry.component as unknown) !== Dialog) return
+      if (entry._tag === "Mounted" || entry._tag === "PropsChanged")
+        change(entry, (entry.props as { readonly open?: unknown }).open === true)
+      else if (entry._tag === "Unmounted") change(entry, false)
+    },
+  }
+}
+
+/** A control by its tags and hook classes, outermost first: never its words, which may be the person's. */
+export const controlOf = (target: EventTarget | null): string => {
+  if (!(target instanceof Element)) return target === null ? "nothing" : "page"
+  const names: Array<string> = []
+  const from = target.closest("button, a, input, textarea, select, [role]") ?? target
+  for (let at: Element | null = from; at && names.length < 4; at = at.parentElement) {
+    const hook = at.classList[0]
+    if (hook === undefined && at !== from) continue
+    names.unshift(`${at.localName}${hook === undefined ? "" : `.${hook}`}`)
+  }
+  return names.join(" ").slice(-200)
+}
+
+/** The keys of a press; a character typed into a field is only said to be one. */
+const keysOf = (event: KeyboardEvent): string => {
+  const held = [
+    event.ctrlKey && "Ctrl",
+    event.metaKey && "Meta",
+    event.altKey && "Alt",
+    event.shiftKey && "Shift",
+  ].filter((one) => one !== false)
+  const target = event.target
+  const typing =
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.matches("input, textarea, select"))
+  const typed = typing && event.key.length === 1 && !event.ctrlKey && !event.metaKey
+  return [...held, typed ? "(a character)" : event.key].join("+").slice(0, 200)
+}
+
+const kept = new Map<string, Held>()
+
+const follow = () => {
+  const hold = (event: Event) => {
+    kept.set(event.type, {
+      type: event.type,
+      at: Date.now(),
+      focus: controlOf(document.activeElement),
+      trusted: event.isTrusted,
+      ...(event.target instanceof Element ? { on: controlOf(event.target) } : {}),
+      ...(event instanceof KeyboardEvent
+        ? { key: keysOf(event), ...(event.repeat ? { repeat: true } : {}) }
+        : {}),
+      ...(event.type === "click" && event instanceof MouseEvent && event.detail === 0
+        ? { byKeyboard: true }
+        : {}),
+    })
+  }
+  // Ahead of every other listener, so that the focus is still where it was.
+  for (const type of [
+    "keydown",
+    "click",
+    "dblclick",
+    "contextmenu",
+    "pointerdown",
+    "pointerup",
+    "submit",
+    "popstate",
+    "hashchange",
+    "message",
+    "focus",
+  ])
+    window.addEventListener(type, hold, { capture: true, passive: true })
+}
+
+const lastInput = (type?: string): Held | undefined => {
+  if (type !== undefined) return kept.get(type)
+  let last: Held | undefined
+  // A window's focus and its frames' messages are no one's doing, so they are named only as a cause.
+  for (const one of kept.values())
+    if (one.type !== "focus" && one.type !== "message" && (last === undefined || one.at >= last.at))
+      last = one
+  return last
+}
+
+const windowId = [...crypto.getRandomValues(new Uint32Array(2))]
+  .map((n) => n.toString(16).padStart(8, "0"))
+  .join("")
+
+const page = (): ModalReport["page"] => ({
+  app: inClaude()
+    ? "claude"
+    : linked()
+      ? "linked"
+      : isDesktop()
+        ? "desktop"
+        : navigator.userAgent.endsWith(" Throne")
+          ? "phone"
+          : "browser",
+  browser: screenId.slice(0, 8),
+  window: windowId,
+  path: short(
+    (inClaude() || linked() ? location.hash.slice(1) : location.pathname).split("?")[0] ?? "",
+  ),
+  visible: document.visibilityState === "visible",
+  focused: document.hasFocus(),
+  automated: navigator.webdriver === true,
+  age: Math.round(performance.now()),
+})
+
+const waiting: Array<ModalReport> = []
+let sending = false
+
+/** In order, one at a time; what throne does not answer to is said again. */
+const send = async () => {
+  if (sending) return
+  sending = true
+  while (waiting.length > 0) {
+    const answer = await request("POST", "/api/debug/modals", waiting[0], true)
+    if (!answer.ok && (answer.status === 0 || answer.status >= 500)) {
+      setTimeout(() => void send(), 5000)
+      break
+    }
+    waiting.shift()
+  }
+  sending = false
+}
+
+/** Follows this page's modals; provide it to the App's mount. */
+export const modalLog = (): Layer.Layer<never> => {
+  follow()
+  const tell = (traced: Traced) => {
+    if (waiting.length >= 200) waiting.splice(1, 1)
+    waiting.push({ ...traced, page: page() })
+    void send()
+  }
+  // The browser's own dialogs, which are no component: a job's page asks with one.
+  for (const name of ["alert", "confirm", "prompt"] as const) {
+    const native = window[name].bind(window) as (...args: Array<unknown>) => unknown
+    const told = (...args: Array<unknown>) => {
+      const at = Date.now()
+      const modal = `window.${name}`
+      const last = lastInput()
+      const before = last && at - last.at < nearMs ? { before: seen(last, at, false) } : {}
+      tell({ event: "opened", at, modal, path: modal, trigger: "script", chain: [], ...before })
+      return native(...args)
+    }
+    Object.assign(window, { [name]: told })
+  }
+  return Layer.succeed(MessageLog.MessageLog, traceModals(lastInput, tell))
+}

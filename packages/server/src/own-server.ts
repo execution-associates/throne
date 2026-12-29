@@ -189,7 +189,7 @@ export const agentInstructions =
 
 /** Parts of throne's own clients: no agent has a use for them. */
 const plumbing = new Set(
-  `put_mod_pane put_mod_frame put_mod_commands get_mod_mirror list_mod_panes report_scheme list_seen
+  `put_mod_pane put_mod_frame put_mod_commands get_mod_mirror list_mod_panes report_scheme report_modal list_seen
   mark_seen get_ui_state update_ui_state read_sdk_stream model_gateway add_push_device add_push_iphone
   chat_push_key chat_push_status chat_push_subscribe chat_push_unsubscribe chat_me
   get_machine_setup run_setup_step end_setup_step check_setup_provider use_setup_provider

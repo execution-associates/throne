@@ -106,7 +106,7 @@ const Section = (
           onEmit,
         }),
         ServerPanel(h, {
-          props: { open, parts: ["remote", "admins", "process", "access"] },
+          props: { open, parts: ["remote", "admins", "process", "logging", "access"] },
           onEmit,
         }),
         LogRow(h, { props: {} }),

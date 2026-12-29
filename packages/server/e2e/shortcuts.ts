@@ -1,4 +1,8 @@
 import { expect } from "bun:test"
+import assert from "node:assert/strict"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+import type { ModalReport } from "@throne/protocol"
 import type { System } from "./system.ts"
 
 /** A hash of what a canvas shows, or null while it is blank. */
@@ -468,4 +472,82 @@ export async function run(s: System) {
   await asks("@app ")
   await chord("P")
   await asks("")
+}
+
+/** At the debug level each modal that opens or closes is a line in throne's log with what set it off. */
+export async function modals(s: System) {
+  const { base, page } = s
+  const lines = async () =>
+    (await readFile(join(s.home, "server.log"), "utf8"))
+      .split("\n")
+      .filter((line) => line.startsWith("debug: modal "))
+  const reports = async () =>
+    (await lines()).map((line) => JSON.parse(line.slice(line.indexOf(" {"))) as ModalReport)
+  const next = async (after: number, event: ModalReport["event"]) =>
+    s.until(async () => {
+      const found = (await reports()).slice(after).find((one) => one.event === event)
+      return found && { found, seen: (await reports()).length }
+    }, `the modal's ${event} line`)
+  const answered = () =>
+    page.waitForResponse((answer) => new URL(answer.url()).pathname === "/api/debug/modals")
+
+  // Off until it is asked for.
+  await page.goto(`${base}/now`)
+  await page.waitForSelector(".app")
+  await Bun.sleep(250)
+  let said = answered()
+  await page.keyboard.press("n")
+  assert.deepEqual(await (await said).json(), { logged: false })
+  await page.waitForSelector(".creator")
+  assert.deepEqual(await lines(), [])
+
+  await s.tool("set_server_settings", { settings: { THRONE_LOG_LEVEL: "debug" } })
+  await page.goto(`${base}/now`)
+  await page.waitForSelector(".app")
+  await Bun.sleep(250)
+
+  // A key, with what had the keyboard.
+  await page.keyboard.press("n")
+  const byKey = await next(0, "opened")
+  assert.match(byKey.found.path, /Creator/)
+  assert.equal(byKey.found.trigger, "key")
+  assert.equal(byKey.found.input?.key, "n")
+  assert.equal(byKey.found.input?.focus, "body")
+  assert.equal(byKey.found.input?.trusted, true)
+  assert.match(byKey.found.chain.join(), /OpenedCreator/)
+  assert.equal(byKey.found.page.path, "/now")
+  assert.equal(byKey.found.page.visible, true)
+
+  // What is typed never reaches the log, not even as keys.
+  await page.waitForSelector(".creator .creator-prompt")
+  await page.type(".creator .creator-prompt", "zebra")
+  await page.keyboard.press("Escape")
+  const closed = await next(byKey.seen, "closed")
+  assert.equal(closed.found.path, byKey.found.path)
+  assert.ok(closed.found.openFor! > 0)
+
+  // A control, by its hook.
+  await page.waitForSelector(".creator", { hidden: true })
+  await page.click(".new-agent")
+  const byClick = await next(closed.seen, "opened")
+  assert.equal(byClick.found.trigger, "click")
+  assert.match(byClick.found.input?.on ?? "", /button\.new-agent/)
+  assert.equal(byClick.found.page.window, byKey.found.page.window)
+  await page.keyboard.press("Escape")
+  const again = await next(byClick.seen, "closed")
+
+  // A script's press, as Claude's when it drives the page.
+  await page.waitForSelector(".creator", { hidden: true })
+  await page.evaluate(() => document.querySelector<HTMLElement>(".new-agent")!.click())
+  const byScript = await next(again.seen, "opened")
+  assert.equal(byScript.found.input?.trusted, false)
+
+  const log = (await lines()).join("\n")
+  assert.doesNotMatch(log, /zebra|"key":"[zebra]"/)
+  if (process.env.THRONE_SHOW_LOG) console.log(log)
+
+  await s.tool("set_server_settings", { settings: { THRONE_LOG_LEVEL: "" } })
+  said = answered()
+  await page.keyboard.press("Escape")
+  assert.deepEqual(await (await said).json(), { logged: false })
 }

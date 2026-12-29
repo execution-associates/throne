@@ -322,6 +322,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   update_access: "admin",
   update_appearance: "admin",
   report_scheme: "admin",
+  report_modal: "admin",
   save_theme: "admin",
   delete_theme: "admin",
   update_ui_state: "admin",

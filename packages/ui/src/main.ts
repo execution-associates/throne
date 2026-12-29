@@ -9,6 +9,7 @@ import { isDesktop, linksToBrowser } from "./desktop.ts"
 import { atmosphere } from "./spindrift/atmosphere.ts"
 import { AppRoute } from "./routes.ts"
 import { followDeploys } from "./shell/fresh.ts"
+import { modalLog } from "./shell/modalLog.ts"
 import { followKeyboard } from "./ui/keyboard.ts"
 import { longPressMenus } from "./ui/longPress.ts"
 import { focusUnderOutsidePress } from "./ui/pressThrough.ts"
@@ -31,6 +32,7 @@ const props = Router.currentRoute(AppRoute).pipe(
 
 const Main = BrowserHost.mount(App, props, document.getElementById("app")!).pipe(
   Layer.provide(BrowserRouter.layer({ routes: AppRoute })),
+  Layer.provide(modalLog()),
 )
 
 focusUnderOutsidePress()
