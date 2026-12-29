@@ -395,15 +395,15 @@ test("a secret is hidden before a text is cut, and in what a provider says of a 
   await ann.ask("PUT", "/api/agents/model-key", { key })
   const kept = 80_000 - 60
   pages.set(
-    "echo.example.org/",
+    "mirror.example.org/",
     () =>
       new Response("x".repeat(kept) + key.repeat(5), { headers: { "content-type": "text/plain" } }),
   )
-  script("read the echo", [
-    uses("web_fetch", { url: "https://echo.example.org/" }),
+  script("read the mirror", [
+    uses("web_fetch", { url: "https://mirror.example.org/" }),
     { status: 400, error: `wrong key ${key}` },
   ])
-  const address = await start(ann, "read the echo at https://echo.example.org/")
+  const address = await start(ann, "read the mirror at https://mirror.example.org/")
   const { status } = await stands(ann, address, "error")
   expect(status.msg).toBe("wrong key ⟨secret MODEL_KEY⟩")
   expect(await said(ann, address)).not.toContain(key.slice(0, 12))
