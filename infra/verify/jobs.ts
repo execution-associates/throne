@@ -59,8 +59,8 @@ const checks = (): Array<Job> => [
 // Postgres service; the sandbox starts its own. Browser journeys are ordinary
 // Bun tests under packages/server, not a separate opt-in runner.
 //
-// The journeys run side by side, and the server's test files in processes of
-// their own: one after another, either would outlast every other job here.
+// The journeys run side by side, and the server's and the cloud's test files in
+// processes of their own: one after another, either would outlast every other job here.
 // timings.json has how long each file took, so that the longest start first: one
 // begun last is waited for alone. `--update-timings` beside it writes it again.
 // As many as the CPUs nothing else is using: more only wait on each other until
@@ -71,8 +71,14 @@ const atOnce = (each: number, most: number) =>
   Math.max(Math.min(6, Math.floor(cpus / each)), Math.min(most, Math.floor(free / each)), 2)
 const journeysAtOnce = atOnce(4 / 3, 14)
 const serverWorkers = atOnce(2, 12)
+// Each starts a machine on Cloudflare's runtime, and some a Chrome; one starts eight more (stores.test.ts).
+const cloudWorkers = Math.min(atOnce(8, 4), 4)
 const tests = (database: string | undefined): Array<Job> => [
-  { kind: "test", name: "test-cloud", command: "bun test --timeout 60000 packages/cloud/test" },
+  {
+    kind: "test",
+    name: "test-cloud",
+    command: `bun test --parallel=${cloudWorkers} --timings=infra/verify/timings.json --timeout 60000 packages/cloud/test`,
+  },
   { kind: "test", name: "test-share", command: "cd packages/share && bun run test" },
   ...(database === undefined
     ? []
@@ -218,7 +224,7 @@ const jobs = [...checks(), ...tests(database)].filter(
 )
 if (testing)
   console.log(
-    `${cpus} CPUs, ${Math.round(free)} free: ${journeysAtOnce} journeys and ${serverWorkers} server test files at once`,
+    `${cpus} CPUs, ${Math.round(free)} free: ${journeysAtOnce} journeys, ${serverWorkers} server and ${cloudWorkers} cloud test files at once`,
   )
 const results = [...early, ...(await Promise.all(jobs.map((job) => runJob(job, cwd))))]
 
