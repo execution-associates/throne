@@ -72,7 +72,10 @@ export interface Host {
   readonly name: "app" | "browser"
   readonly signIn: SignIn
   readonly state: () => Promise<Told>
+  /** Fails where the site still knows somebody here. */
   readonly signOut: () => Promise<unknown>
+  /** Told when another tab of this browser has signed out. */
+  readonly onSignedOut?: (then: () => void) => void
   readonly seen: () => Promise<ReadonlyArray<Seen>>
   /** Goes to a page of the site's: `path` is one there, and never another site's. */
   readonly visit: (path: string) => unknown

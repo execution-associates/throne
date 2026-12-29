@@ -2,7 +2,14 @@
 // covers the page while it is closed, as ever; one beside it only says so in the rail, since the
 // rest of the page is another machine's and goes on.
 import type { PasskeyProof, SessionProve } from "@throne/link/talk"
-import { cover, letAnotherIn, stillSignedIn, tapToOpen, uncover } from "../linked/gate.ts"
+import {
+  cover,
+  letAnotherIn,
+  signingOut,
+  stillSignedIn,
+  tapToOpen,
+  uncover,
+} from "../linked/gate.ts"
 import type { Chosen, Host, Machine as Known } from "../linked/host.ts"
 import { setLinkControls } from "../linked/marker.ts"
 import { Link, type LinkState } from "../linked/wire.ts"
@@ -87,8 +94,9 @@ export const openLinks = async (
   }
   const signOut = async (): Promise<void> => {
     // Each machine hears it from here, so before the site lets this browser go.
-    lockAll()
     aside = true
+    lockAll()
+    signingOut()
     try {
       await host.signOut()
     } catch {
@@ -183,6 +191,12 @@ export const openLinks = async (
       },
     })
   }
+
+  host.onSignedOut?.(() => {
+    aside = true
+    lockAll()
+    on.signedOut()
+  })
 
   if (on.first) {
     await add(on.first)

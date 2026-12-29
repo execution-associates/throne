@@ -315,6 +315,20 @@ export const choose = (
       }
     }
 
+    const signOut = async (): Promise<void> => {
+      screen++
+      signingOut()
+      try {
+        await app.signOut()
+      } catch {
+        return stillSignedIn(
+          () => void signOut(),
+          () => void home(),
+        )
+      }
+      void home()
+    }
+
     const connect = (told: Told) => {
       screen++
       const wrong = problem()
@@ -488,7 +502,7 @@ export const choose = (
           "div",
           { className: "row" },
           button("Connect a machine", () => connect(told)),
-          ...(out ? wayBack() : [button("Sign out", () => void app.signOut().then(home, home))]),
+          ...(out ? wayBack() : [button("Sign out", () => void signOut())]),
         ),
         ...(told.keys === null ? [] : [words(told.keys)]),
         ...(app.holdUpdates ? [updates(told, app.holdUpdates)] : []),
@@ -521,6 +535,10 @@ export const choose = (
     }
     void home()
   })
+
+/** While the site is asked: nothing here is to be pressed. */
+export const signingOut = () =>
+  show("page", title("Signing out…"), words("Your machines are locked in this browser."))
 
 /** Signing out didn't reach the site: it is said, with a way to try it again. */
 export const stillSignedIn = (again: () => void, leave: () => void) =>
