@@ -43,6 +43,9 @@ async function respond(input: string) {
   } else if (input.startsWith("FINISH: ")) {
     // A turn that ends as done, for the person to look at.
     turn(input, `Finished ${input.slice(8)}`, "done")
+  } else if (input === "TABLE") {
+    const finding = "The evening tide comes in through every one of the harbor's gates. ".repeat(8)
+    turn(input, `| Severity | Finding |\n| --- | --- |\n| **Medium** | ${finding}|`)
   } else if (input === "Which servers?") {
     turn(input, await givenServers(process.argv))
   } else if (input === "Which mod?") {
