@@ -22,11 +22,10 @@ import type { Jobs } from "../jobs/jobs.ts"
 /** How often an event whose subscription ended is asked for again: its server may have been signed in to since. */
 const stillMs = 10 * 60_000
 
+const onlyJobs =
+  "Bots, agents, Duet and Claude projects are not reached from the cloud: here a push goes to a job, or only to the log. From a machine of your own it goes to any of them."
 const noProject = async (): Promise<never> => {
-  throw new ActionError(
-    "Duet and Claude projects are reached from a machine of your own: in the cloud a push goes to a job, or only to the log.",
-    409,
-  )
+  throw new ActionError(onlyJobs, 409)
 }
 
 export interface PushesDeps {
@@ -110,7 +109,15 @@ export function cloudPushes(deps: PushesDeps) {
     // Whatever changes a delivery is followed by a look at what is due (jobs.ts, `changing`).
     poke: () => {},
     url: (path) => deps.site + openPath(path, deps.machine),
-  })
+  }).map((one) => ({
+    ...one,
+    run: async (args: never) => {
+      const { to } = (args ?? {}) as { to?: Record<string, unknown> | null }
+      if (to && Object.entries(to).some(([kind, given]) => kind !== "job" && given !== undefined))
+        throw new ActionError(onlyJobs, 409)
+      return one.run(args)
+    },
+  }))
   const hooks = jobHooks({
     store,
     create: (input) =>

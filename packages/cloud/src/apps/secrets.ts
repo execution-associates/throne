@@ -28,7 +28,7 @@ import { NetworkSecretsSync } from "../../../server/src/network-secrets.ts"
 import { readKeptSecrets, SecretError } from "../../../server/src/secrets.ts"
 
 /** Runs what an MCP client asked for: the owner's, and not their page's. */
-export const asClient = <A>(run: () => A): A => gatewayContext.run({ ...owner, access: true }, run)
+export const asClient = <A>(run: () => A): A => gatewayContext.run(owner, run)
 /** Runs what the person's page asked for, or whatever else the site lets in to it. */
 export const asPage = <A>(run: () => A): A => gatewayContext.run({ ...owner, link: true }, run)
 
