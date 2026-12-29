@@ -34,6 +34,8 @@ const asked = new Set([
 /** How long an answer may take, and how long when Linux has to start first. */
 const answerMs = 20_000
 const startMs = 90_000
+/** How long a page that was only just loaded has to offer its shell, before there is said to be none. */
+const soonMs = 5_000
 const mostTerminals = 50
 /** How many terminals' labels are kept, of those that may come back when the page does. */
 const mostKept = 300
@@ -54,6 +56,13 @@ export class ShellError extends Error {
     readonly status = 409,
   ) {
     super(message)
+  }
+}
+
+/** What was asked went with the page: nothing of it is left. */
+class PageLeft extends ShellError {
+  constructor() {
+    super("The page with the shell was closed meanwhile.", "unavailable")
   }
 }
 
@@ -210,7 +219,7 @@ export class Shell {
     for (const [id, one] of this.waiting)
       if (one.page === page) {
         this.waiting.delete(id)
-        one.fail(new ShellError("The page with the shell was closed meanwhile.", "unavailable"))
+        one.fail(new PageLeft())
       }
     if (this.seen?.page !== page) return
     this.seen = undefined
@@ -230,7 +239,7 @@ export class Shell {
       if (!(await this.deps.say(page, JSON.stringify({ id, method, params })))) {
         // It went without a word, as a page does whose computer was shut.
         await this.left(page)
-        throw no
+        throw method === "terminal.run" ? new PageLeft() : no
       }
       const late = new Promise<never>(
         (_, fail) =>
@@ -278,29 +287,41 @@ export class Shell {
       this.deps.changed()
     }
   }
+  /** Loaded anew, a page is gone for a moment, and what it was asked is asked of it again. */
+  private async starts(params: Raw): Promise<Raw> {
+    const ask = async () => {
+      for (const until = Date.now() + soonMs; !this.seen && Date.now() < until;) {
+        if ((await this.deps.pages()).length > 0) break
+        await new Promise((done) => setTimeout(done, 200))
+      }
+      return (await this.ask("terminal.run", params, this.seen ? answerMs : startMs)) as Raw
+    }
+    try {
+      return await ask()
+    } catch (error) {
+      if (!(error instanceof PageLeft)) throw error
+      return ask()
+    }
+  }
   private async begin(
     params: Raw,
     labels: Readonly<Record<string, string>>,
   ): Promise<{ address: string }> {
     const { argv, cwd, env, stay } = params
-    const got = (await this.ask(
-      "terminal.run",
-      {
-        // A command's shell stays when it has ended, as throne has it on a machine (launch.ts); without
-        // one it is a login shell alone.
-        ...(stay === true
-          ? {
-              argv: ["sh", "-lc", 'eval "$1"; exec "${SHELL:-sh}" -l', "sh", (argv as string[])[2]],
-            }
-          : {}),
-        ...(cwd === undefined ? {} : { cwd }),
-        ...(env === undefined ? {} : { env }),
-        // It is there again when the page is loaded again, and gone when its shell is left.
-        keep: true,
-        rm: true,
-      },
-      this.seen ? answerMs : startMs,
-    )) as Raw
+    const got = await this.starts({
+      // A command's shell stays when it has ended, as throne has it on a machine (launch.ts); without
+      // one it is a login shell alone.
+      ...(stay === true
+        ? {
+            argv: ["sh", "-lc", 'eval "$1"; exec "${SHELL:-sh}" -l', "sh", (argv as string[])[2]],
+          }
+        : {}),
+      ...(cwd === undefined ? {} : { cwd }),
+      ...(env === undefined ? {} : { env }),
+      // It is there again when the page is loaded again, and gone when its shell is left.
+      keep: true,
+      rm: true,
+    })
     if (!own.test(String(got?.address)))
       throw new ShellError("no terminal was opened", "spawn_failed")
     const created = (await this.ask("terminal.get", { terminal: got.address }, answerMs)) as Raw

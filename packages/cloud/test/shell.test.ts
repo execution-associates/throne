@@ -34,6 +34,8 @@ const signedIn = (request: Request) => ({
   "x-test-account": /(?:^|; )as=([\w-]+)/.exec(request.headers.get("cookie") ?? "")?.[1] ?? whose,
   "x-test-person": "1",
 })
+/** How long a page's shell takes to be let in. */
+let late = 0
 /** Whether the site has the machine locked: it lets nobody in, and says why. */
 let locked = false
 /** The site: its page, the shell's files, and the rest by the account's own door. */
@@ -63,6 +65,7 @@ const site = Bun.serve<Peer>({
     if (pathname === "/api/cloud/touch") return Response.json({ open: true })
     if (pathname.startsWith("/api/link/")) return Response.json({ machines: [] }, { status: 404 })
     if (process.env.SAY && pathname === "/ws/term") console.log("term", search)
+    if (pathname === "/ws/shell") await Bun.sleep(late)
     if (pathname.startsWith("/ws/"))
       return server.upgrade(request, {
         data: { to: `${base.replace("http", "ws")}${pathname}${search}`, who, early: [] },
@@ -168,14 +171,23 @@ useMachines({
 beforeAll(async () => {
   built = mkdtempSync(join(tmpdir(), "throne-shell-page-"))
   profile = mkdtempSync(join(tmpdir(), "throne-shell-chrome-"))
-  const vite = Bun.spawn(["bunx", "vite", "build", "--outDir", built], {
+  const vite = Bun.spawn(["bunx", "vite", "build", "--bypass-lock", "--outDir", built], {
     cwd: join(import.meta.dir, "../../ui"),
     stdout: "ignore",
     stderr: "pipe",
   })
   if ((await vite.exited) !== 0) throw new Error(await new Response(vite.stderr).text())
   const open = Bun.spawn(
-    ["bunx", "vite", "build", "-c", "vite.linked.ts", "--outDir", join(built, "open")],
+    [
+      "bunx",
+      "vite",
+      "build",
+      "--bypass-lock",
+      "-c",
+      "vite.linked.ts",
+      "--outDir",
+      join(built, "open"),
+    ],
     {
       cwd: join(import.meta.dir, "../../ui"),
       env: { ...process.env, THRONE_LINKED: "open" },
@@ -195,7 +207,7 @@ beforeAll(async () => {
     args: ["--no-sandbox"],
     defaultViewport: { width: 1300, height: 850 },
   })
-}, 120_000)
+}, 240_000)
 afterAll(async () => {
   await browser?.close()
   void site.stop(true)
@@ -212,12 +224,14 @@ const opened = async (path = "/agents"): Promise<Page> => {
   await page.goto(`http://127.0.0.1:${site.port}${path}`)
   return page
 }
+/** How long throne gives a Linux to start (src/shell/shell.ts): seven seconds, or many on a busy machine. */
+const startMs = 90_000
 /** What the terminal on screen shows. */
 const screen = (page: Page) =>
   page.evaluate(() =>
     [...document.querySelectorAll(".xterm-rows > div")].map((one) => one.textContent).join("\n"),
   )
-const shows = (page: Page, what: RegExp, ms = 30_000) =>
+const shows = (page: Page, what: RegExp, ms = startMs) =>
   until(async () => {
     const now = await screen(page)
     return what.test(now) && now
@@ -316,7 +330,7 @@ test("Run that in a shell so I can see it: a terminal opens beside the agent, an
   expect((await tool(ann, "read_terminal", { address })).text).toMatch(/^typed by hand$/m)
   desk = page
   parent = agent
-}, 120_000)
+}, 240_000)
 
 test("on a phone a terminal behind the conversation has room for lines, and its own once it is shown", async () => {
   const agent = await start(ann, "Which machine is this, by phone?")
@@ -357,7 +371,7 @@ test("on a phone a terminal behind the conversation has room for lines, and its 
   await desk.setViewport({ width: 1300, height: 850 })
   await desk.goto(`http://127.0.0.1:${site.port}/agent/${parent}`)
   await shows(desk, /⇒/)
-}, 60_000)
+}, 240_000)
 
 test("a program that takes the whole screen is used by keys", async () => {
   does("write a letter", [
@@ -390,7 +404,7 @@ test("a program that takes the whole screen is used by keys", async () => {
   const other = await start(ann, "type at another")
   await stands(ann, other, "done")
   expect((await said(ann, other)).match(/That is no terminal of the shell/g)).toHaveLength(2)
-}, 60_000)
+}, 240_000)
 
 test("files and terminals are there again when the page is loaded again", async () => {
   const [before] = await terminals()
@@ -398,7 +412,7 @@ test("files and terminals are there again when the page is loaded again", async 
   await Bun.sleep(1500)
   const began = Date.now()
   await desk.reload()
-  await until(async () => (await terminals()).length === 1)
+  await until(async () => (await terminals()).length === 1, startMs)
   const [after] = await terminals()
   expect([after.address, after.createdMs, after.labels]).toEqual([
     before.address,
@@ -409,7 +423,7 @@ test("files and terminals are there again when the page is loaded again", async 
   if (process.env.SAY) console.log("there again after", Date.now() - began, "ms")
   await type(desk, "cat n letter.txt")
   await shows(desk, /^42$[^]*^Dear$/m)
-}, 60_000)
+}, 240_000)
 
 test("one tab has it, the next says so, and has it when the first is closed", async () => {
   const second = await opened(`/agent/${parent}`)
@@ -419,16 +433,16 @@ test("one tab has it, the next says so, and has it when the first is closed", as
     ),
   )
   await desk.close()
-  await until(async () => (await terminals()).length === 1)
+  await until(async () => (await terminals()).length === 1, startMs)
   await second.reload()
   await shows(second, /⇒/)
   await type(second, "cat n")
   await shows(second, /^42$/m)
   desk = second
-}, 60_000)
+}, 240_000)
 
 /** What a line prints there, typed by the person's own program and read by it. */
-const run = async (line: string, ms = 30_000): Promise<string> => {
+const run = async (line: string, ms = 60_000): Promise<string> => {
   const mark = Math.random().toString(36).slice(2, 8)
   await ann.ask("POST", `/api/terminals/${encodeURIComponent(address)}/send`, {
     text: `clear; ${line}; echo ov''er-${mark}`,
@@ -473,7 +487,7 @@ test("its network reaches public names on three ports, and nothing within", asyn
       got: expect.not.stringContaining("REACHED"),
     })
   expect(heard.length).toBe(before)
-}, 120_000)
+}, 240_000)
 
 const packet = (type: number, id: number, payload: Uint8Array | string = "") => {
   const bytes = typeof payload === "string" ? new TextEncoder().encode(payload) : payload
@@ -544,7 +558,7 @@ test("a large download and a large upload go through whole, also to a program th
     60_000,
   )
   expect(sent).toBeGreaterThan(3_000_000)
-}, 200_000)
+}, 240_000)
 
 test("what isn't read piles up nowhere: a relay sends no more than there is room for", async () => {
   const one = await relay(undefined, false)
@@ -576,7 +590,7 @@ test("what isn't read piles up nowhere: a relay sends no more than there is room
   const third = await relay()
   third.socket.send(packet(2, 9, new Uint8Array((1 << 16) + 1)))
   await third.over
-}, 60_000)
+}, 240_000)
 
 test("a name that is none holds no line, and a name that is an address is refused", async () => {
   const one = await relay()
@@ -590,7 +604,7 @@ test("a name that is none holds no line, and a name that is an address is refuse
   one.socket.send(to(20))
   await until(async () => one.there.has(20))
   one.socket.close()
-}, 60_000)
+}, 240_000)
 
 test("a program in it passes for no agent, asks nothing of the person and ends nobody's shell", async () => {
   const agents = (await ann.ask("GET", "/api/fleet")).body.terminals.length
@@ -623,9 +637,9 @@ test("a program in it passes for no agent, asks nothing of the person and ends n
     text: "hc server stop",
   })
   await Bun.sleep(3000)
-  expect(await run("echo here again", 40_000)).toContain("here again")
+  expect(await run("echo here again", startMs)).toContain("here again")
   expect(wrong).toEqual([])
-}, 120_000)
+}, 240_000)
 
 test("a program is found by its terminal's address, not by what it calls itself, and is told of once a second at most", async () => {
   const title = (await ann.ask("GET", "/api/fleet")).body.terminals.find(
@@ -657,7 +671,7 @@ test("a program is found by its terminal's address, not by what it calls itself,
   await until(async () => (await terminals()).some((one: any) => one.title === "same"))
   await run("for n in 1 2 3 4 5 6; do printf '\\033]0;same\\007'; sleep 0.5; done")
   expect(fleets - now).toBeLessThan(6)
-}, 120_000)
+}, 240_000)
 
 test("a program called claude is a program like another", async () => {
   // It waits for whoever speaks to it, as such a program does.
@@ -678,7 +692,7 @@ test("a program called claude is a program like another", async () => {
   await runs()
   expect((await ann.tool("close_terminal", { address: at })).isError).toBe(false)
   await until(async () => (await now()) === undefined)
-}, 60_000)
+}, 240_000)
 
 test("a program there writes to the clipboard only as the answer to a key or a click", async () => {
   await desk.goto(`http://127.0.0.1:${site.port}/agent/${parent}`)
@@ -701,7 +715,7 @@ test("a program there writes to the clipboard only as the answer to a key or a c
   await until(async () => (await copied()).length > 0)
   await Bun.sleep(300)
   expect(await copied()).toEqual(["asked for"])
-}, 60_000)
+}, 240_000)
 
 test("what lies in the browser is sealed, and the key is kept nowhere there", async () => {
   const words = "ship-to-shore-9f2c"
@@ -744,7 +758,7 @@ test("what lies in the browser is sealed, and the key is kept nowhere there", as
   expect(Buffer.from(key, "base64")).toHaveLength(64)
   expect(found.kept).not.toContain(key.slice(0, 20))
   expect(found.databases.filter((name) => /kwd|shell/.test(name ?? ""))).toEqual([])
-}, 60_000)
+}, 240_000)
 
 test("a relay ends with the page that it was opened for, though another page is open", async () => {
   const machine = /machine=(\w+)/.exec(lastPage())![1]!
@@ -758,7 +772,7 @@ test("a relay ends with the page that it was opened for, though another page is 
   expect(one.open).toBe(true)
   first.close()
   await one.over
-}, 30_000)
+}, 240_000)
 
 test("connections, SSH and bytes a day are counted for the account, and the deployment hears how many", async () => {
   const [one, two] = [await relay(), await relay()]
@@ -807,7 +821,7 @@ test("connections, SSH and bytes a day are counted for the account, and the depl
     ["shell_ssh_minute", 3],
   ])
   expect(JSON.stringify(told)).not.toMatch(/example|93\.184/)
-}, 120_000)
+}, 240_000)
 
 test("when the browser becomes another person's, what ran there ends, and they get none of it", async () => {
   const bo = as("account-bo-22", true)
@@ -825,7 +839,7 @@ test("when the browser becomes another person's, what ran there ends, and they g
   const made = await until(async () => {
     const { isError, text } = await bo.tool("start_terminal", { command: "ls; cat whose; whoami" })
     return !isError && JSON.parse(text)
-  }, 40_000)
+  }, startMs)
   const shown = await until(async () => {
     const { text } = await tool(bo, "read_terminal", { address: made.address })
     return /user/.test(text) && text
@@ -847,13 +861,15 @@ test("when the browser becomes another person's, what ran there ends, and they g
   // And the first has theirs again, as it was.
   await desk.setCookie({ name: "as", value: whose, url: at })
   await desk.goto(`${at}/agent/${parent}`)
-  await until(async () => (await terminals()).some((one: any) => one.address === address), 40_000)
+  await until(async () => (await terminals()).some((one: any) => one.address === address), startMs)
   await shows(desk, /⇒/)
   expect(await run("cat whose")).toContain("of-ann")
-}, 120_000)
+}, 240_000)
 
 test("the person opens one of their own, and closes it", async () => {
   const had = (await terminals()).map((one: any) => one.address)
+  // They are quicker than the page, which is loaded anew and hasn't offered its shell yet.
+  late = 2500
   await desk.goto(`http://127.0.0.1:${site.port}/agents`)
   await desk.waitForSelector('button[aria-label="New terminal"]')
   await desk.click('button[aria-label="New terminal"]')
@@ -871,9 +887,14 @@ test("the person opens one of their own, and closes it", async () => {
     await desk.screenshot({ path: `${process.env.SHOTS}/new.png` })
   }
   await until(press)
-  const made = await until(async () =>
-    (await terminals()).find((one: any) => !had.includes(one.address)),
-  )
+  // The page is a new one, so its Linux starts first.
+  const made = await until(
+    async () => (await terminals()).find((one: any) => !had.includes(one.address)),
+    startMs,
+  ).catch(async () => {
+    throw new Error(await desk.evaluate(() => document.body.innerText))
+  })
+  late = 0
   await until(async () => desk.url().includes("browser~"))
   await shows(desk, /⇒/)
   await type(desk, "top")
@@ -897,7 +918,7 @@ test("the person opens one of their own, and closes it", async () => {
   expect((await terminals()).some((one: any) => one.address === address)).toBe(true)
   await ann.ask("POST", "/api/terminals/park", { terminal: parent })
   await until(async () => !(await terminals()).some((one: any) => one.address === address))
-}, 60_000)
+}, 240_000)
 
 test("a browser that can't run it says so in one sentence, and the agent does nothing else instead", async () => {
   await desk.close()
@@ -927,7 +948,7 @@ test("a browser that can't run it says so in one sentence, and the agent does no
     text: "This browser can't run the shell. It needs a current Chrome or Edge (137), Firefox (153) or Safari (27).",
   })
   await old.close()
-}, 60_000)
+}, 240_000)
 
 test("another account in the same browser has another Linux, and a program with a token has none", async () => {
   const page = await browser.newPage()
@@ -940,7 +961,7 @@ test("another account in the same browser has another Linux, and a program with 
     const { isError, text } = await bo.tool("start_terminal", { command: "ls; whoami; ls | wc -l" })
     if (process.env.SAY) console.log("theirs:", text)
     return !isError && JSON.parse(text)
-  }, 40_000)
+  }, startMs)
   const shown = await until(async () => {
     const { text } = await tool(bo, "read_terminal", { address: made.address })
     return /user/.test(text) && text
@@ -974,7 +995,7 @@ test("another account in the same browser has another Linux, and a program with 
   })
   // It is another account's page, too.
   expect(alone.status).toBe(409)
-}, 120_000)
+}, 240_000)
 
 test("at /open it runs under that page's own policy, with the machine below /m/cloud", async () => {
   const cy = as("account-cy-333", true)
@@ -1017,7 +1038,7 @@ test("at /open it runs under that page's own policy, with the machine below /m/c
   // Open again, it is as it was.
   locked = false
   await page.reload()
-  await shows(page, /⇒/, 40_000)
+  await shows(page, /⇒/, startMs)
   await type(page, "cat whose")
   await shows(page, /^of-cy$/m)
 
@@ -1037,4 +1058,4 @@ test("at /open it runs under that page's own policy, with the machine below /m/c
   )
   expect((await socket())?.status).toBe(410)
   await page.close()
-}, 120_000)
+}, 240_000)

@@ -108,7 +108,7 @@ async function follow(from: Linux): Promise<void> {
     )
     const terminals = (listed.terminals ?? []).slice(0, mostTerminals).map(looks)
     const now = JSON.stringify(terminals)
-    if (now === told && !anew) return
+    if (!about || (now === told && !anew)) return
     told = now
     anew = false
     try {
@@ -144,8 +144,9 @@ async function follow(from: Linux): Promise<void> {
 }
 let tellAgain = () => {}
 
-const start = (): Promise<Linux> =>
-  (linux ??= (async () => {
+const start = (): Promise<Linux> => {
+  if (linux) return linux
+  const mine: Promise<Linux> = (async () => {
     const of = about
     if (!of) throw new Error(notHere)
     const [{ startLinux }, sealing] = await Promise.all([import("./boot.ts"), key.promise])
@@ -170,9 +171,13 @@ const start = (): Promise<Linux> =>
     await follow(made)
     return made
   })().catch((error: unknown) => {
-    linux = undefined
+    // Another may have been begun since, once the page was open again.
+    if (linux === mine) linux = undefined
     throw error
-  }))
+  })
+  linux = mine
+  return mine
+}
 let running: Linux | undefined
 
 /** What throne asks, done there. */
