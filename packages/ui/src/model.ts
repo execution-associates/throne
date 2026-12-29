@@ -515,6 +515,9 @@ export const botViewKey = (name: string) => `bot:${name}`
 export const botViewOf = (model: AppModel, name: string): "chat" | "terminal" =>
   !chatOnly(model) && model.agentView[botViewKey(name)] === "terminal" ? "terminal" : "chat"
 
+/** Throne in the cloud, where whatever an agent wrote may come from a page it read, and nobody sits at a machine of theirs. */
+export const inCloud = (model: AppModel): boolean => model.world.news !== undefined
+
 /** The programs whose conversation throne reads as a chat: Claude Code, and omp (its session read as Claude Code's). */
 export const chatPrograms: ReadonlySet<string> = new Set(["claude", "omp"])
 

@@ -68,6 +68,8 @@ export interface RunnerDeps {
     repo: string
     prompt: string
     title: string
+    /** The run that asks for it. */
+    run: string
   }) => Promise<{ address: string }>
   readonly agentIdle: (address: string) => boolean
   /** A job that fires a bot (bot-target.ts): its run's firing, and a watch's state. */
@@ -1223,6 +1225,7 @@ export class JobRunner implements JobWorkService {
       }
       case "agent": {
         const made = await this.deps.createAgent({
+          run,
           repo: String(body.repo ?? "scratch"),
           prompt: String(body.prompt ?? ""),
           title: String(body.title ?? `${(await store.run(run))?.job ?? "job"}: ${key}`),

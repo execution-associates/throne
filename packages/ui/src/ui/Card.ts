@@ -108,7 +108,8 @@ export const CardProse = <M>(h: Html.H<M>, text: string, plan = false) =>
       "card-detail min-w-0 text-13 leading-relaxed text-ink",
       plan ? "max-w-plan" : "max-w-prose",
     )
-    .children(Prose(h, text))
+    // What the person decides by tells nobody that they read it.
+    .children(Prose(h, text, { noOutside: true }))
 
 // A bare https link in plain text, up to whitespace; closing punctuation stays text.
 const linkRe = /https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]'”’]/g

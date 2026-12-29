@@ -238,6 +238,11 @@ export interface ProseOptions<M> {
     url: string,
     content: ReadonlyArray<unknown>,
   ) => unknown | undefined
+  /**
+   * No picture is fetched from another site: it is a link that says which. Whoever wrote the text
+   * would learn that it was read, and could have written what it knows into the address.
+   */
+  readonly noOutside?: boolean
   /** A class for each word, as its own element: a live reply's words fade in as they are added. */
   readonly words?: string
   /** Draw the agent's figures in chat: table charts and SVG code fences as images. */
@@ -288,6 +293,17 @@ const appIcon = (url: string) => {
         : "link-facetime"
 }
 
+/** The site a picture would be fetched from, where that is not this page's own; "" for no site at all. */
+const outsideSite = (address: string): string | undefined => {
+  if (/^(data|blob):/i.test(address.trim())) return undefined
+  const url = URL.parse(address, location.href)
+  return url === null
+    ? "no address"
+    : url.origin === location.origin
+      ? undefined
+      : url.host || url.protocol
+}
+
 /** Text as Markdown in claude.ai's chat layout (app.css `.prose`). */
 export const Prose = <M>(h: Html.H<M>, text: string, options: ProseOptions<M> = {}) => {
   const document = documentOf(text, options.html === true)
@@ -310,6 +326,14 @@ export const Prose = <M>(h: Html.H<M>, text: string, options: ProseOptions<M> = 
       Image: (inner, image) => {
         const src = options.image?.(image.url)
         if (src === null) return inner.span.children(image.alt)
+        const site = options.noOutside ? outsideSite(src ?? image.url) : undefined
+        if (site !== undefined)
+          return inner.a
+            .class("prose-link wrap-anywhere")
+            .attr("href", src ?? image.url)
+            .attr("target", "_blank")
+            .attr("rel", "noopener noreferrer")
+            .children(`${image.alt || "A picture"} (${site})`)
         return inner.img
           .class("prose-img")
           .attr("src", src ?? image.url)
