@@ -36,6 +36,8 @@ const inert =
  */
 export function opens(request: Request, path: string) {
   const dest = request.headers.get("sec-fetch-dest")
+  // A PDF within a page: it has no scripts that reach anything, and no form of ours.
+  if (/\.pdf$/i.test(path) && dest !== null && dest !== "document") return false
   return (
     request.headers.get("sec-fetch-mode") === "navigate" ||
     (dest === null

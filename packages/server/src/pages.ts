@@ -682,7 +682,8 @@ export async function servePage(
   const html = isEntry || /\.html?$/i.test(path)
   // Its document carries what the person saved in it: shown without that it would start empty and
   // save over it. And any file that opens as a page would be a stranger's on throne's own address.
-  if (anonymous && !framed && (html || opens(request, path)))
+  // What a page only reads, a part of its HTML too, it gets.
+  if (anonymous && !framed && opens(request, path))
     return new Response("Sign in to throne to see this page.", { status: 403, headers: uncached })
   if (file.size > (html ? (frames.most ?? pageLimit) : pageLimit))
     return new Response("the page is too large", { status: 413, headers: uncached })

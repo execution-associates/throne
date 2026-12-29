@@ -93,6 +93,7 @@ export function cloudApps(deps: AppsDeps): AppsPart {
   const calls = new HookLimiter({ perMinute: 60, burst: 60 })
   const gateway = new Gateway(db, {
     origins: () => [site],
+    ownCallbacks: true,
     home: deps.here.machine,
     resolve: async () => {
       throw new SecretError("a reference is read on a machine of your own")

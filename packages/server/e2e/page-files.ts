@@ -144,6 +144,12 @@ export async function run(s: System, access: string, address: string) {
     const shown = async (base: string) => (await fetch(`${base}${folder}/index.html`)).text()
     assert.match(await shown(s.base), /kept-draft/)
     assert.equal(await status(`${folder}/index.html`), 403)
+    // A part of its HTML that the page itself reads is no page.
+    const read = await fetch(`${access}${folder}/index.html`, {
+      headers: { "sec-fetch-dest": "empty", "sec-fetch-mode": "cors" },
+    })
+    assert.equal(read.status, 200)
+    assert.doesNotMatch(await read.text(), /kept-draft|__throne/)
     assert.doesNotMatch(await shown(access), /kept-draft|__throne/)
     assert.equal(await status(`${folder}/..%2ftide-files%2fbuoy.svg`), 403)
     assert.equal(await status(`/page-files/${owner}/${id}/~${"0".repeat(64)}/buoy.svg`), 403)

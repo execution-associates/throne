@@ -475,7 +475,8 @@ for (const manual of [false, true])
       ...(manual ? { clientId: "manual", clientSecret: "private-manual" } : {}),
     })
     const user = "a@example.org"
-    const back = `${local}/gw/oauth/callback${manual ? "" : "/oauth"}`
+    // The one path that a provider may know this throne by: it is not to change under it.
+    const back = `${local}/gw/oauth/callback`
     const start = async () => {
       const { authorizationUrl } = await gateway.credentials.start(s, user)
       expect(authorizationUrl).not.toContain("private-")
@@ -653,7 +654,7 @@ test("a pending OAuth sign-in outlives a restart and the old five minutes, and a
   }
   const page = async (target: Gateway, query: Record<string, string>) => {
     const response = await gatewayRoute(
-      new Request(`${local}/gw/oauth/callback/oauth?${new URLSearchParams(query)}`),
+      new Request(`${local}/gw/oauth/callback?${new URLSearchParams(query)}`),
       target,
       owner,
     )
@@ -708,7 +709,8 @@ test("a pending OAuth sign-in outlives a restart and the old five minutes, and a
 })
 
 test("one server's sign-in is never finished with another's code", async () => {
-  const { fake, save, gateway, db } = await world()
+  const { fake, save, gateway, registry, db } = await world()
+  registry.options.ownCallbacks = true
   const s = await save("oauth", { auth: "oauth", mode: "shared" })
   const begin = async () => {
     const url = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
@@ -792,7 +794,7 @@ test("an administrator finishes a sign-in with complete_gateway_server", async (
       return body.result.content[0].text as string
     })
   }
-  const callbackUrl = (state: string) => `${local}/gw/oauth/callback/oauth?code=good&state=${state}`
+  const callbackUrl = (state: string) => `${local}/gw/oauth/callback?code=good&state=${state}`
   const state = await begin()
   for (const headers of [{ authorization: "Bearer lbt_bee" }, { "x-throne-terminal": "t7" }])
     expect(await finish({ id: "oauth", code: "good", state }, headers)).toBe(
@@ -810,6 +812,14 @@ test("an administrator finishes a sign-in with complete_gateway_server", async (
     '"status": "connected"',
   )
   expect(await finish({ id: "oauth", callbackUrl: callbackUrl(state) })).toContain("already used")
+  // A provider that names itself in its answer: a call that leaves that out uses nothing up.
+  fake.state.issuer = { authorization_response_iss_parameter_supported: true }
+  const named = await begin()
+  expect(await finish({ id: "oauth", code: "good", state: named })).toContain("still waits")
+  expect(await finish({ id: "oauth", code: "good", state: named, iss: fake.url })).toContain(
+    '"status": "connected"',
+  )
+  fake.state.issuer = {}
   const theirs = await begin("a@example.org")
   expect(await finish({ id: "oauth", code: "good", state: theirs })).toContain(
     "started by another person",
@@ -1083,7 +1093,7 @@ test("code mode activation and cached details, persisted OAuth origin", async ()
     new URL((await gateway.credentials.start(oauth, owner.user)).authorizationUrl).searchParams.get(
       "redirect_uri",
     ),
-  ).toBe("https://example.org/gw/oauth/callback/oauth")
+  ).toBe("https://example.org/gw/oauth/callback")
 })
 test("code search and parallel calls respect grants and contain no host APIs", async () => {
   const { save, rpc, registry, fake } = await world()

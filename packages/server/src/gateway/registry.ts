@@ -24,6 +24,12 @@ export interface GatewayOptions {
   ttlMs?: number
   /** Names this throne's state, so a copy of its database never refreshes its OAuth grants. */
   home?: string
+  /**
+   * Has each server's sign-in come back to a path of its own. A throne that people have connected
+   * already leaves it out: their providers know the one path and refuse any other, and a page and an
+   * endpoint of different houses are refused in any case (`oneHouse`, credentials.ts).
+   */
+  ownCallbacks?: boolean
   /** What stdio servers need: Settings › Connections › Secrets and herdr-core's machines. */
   stdio?: StdioOptions
 }
