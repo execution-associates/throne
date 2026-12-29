@@ -26,6 +26,8 @@ interface Allowed {
 }
 
 function siteFor() {
+  /** How often somebody signed out here, and whether that can be reached. */
+  const out = { times: 0, down: false }
   const allowed: Allowed[] = []
   const known: Array<{ id: string; publicKey: string }> = []
   const machines = new Map<string, string>()
@@ -58,6 +60,12 @@ function siteFor() {
       tokens.add(((await request.json()) as { request: string }).request)
       return Response.json({ kept: true })
     }
+    if (url.pathname === "/api/signin/out" && request.method === "POST") {
+      if (out.down) return new Response("down", { status: 503 })
+      out.times++
+      return Response.json({ signedOut: true })
+    }
+    if (url.pathname === "/api/link/app/leave") return Response.json({ left: true })
     if (url.pathname === "/api/link/app/me") return Response.json({ signedIn: true })
     if (url.pathname === "/api/link/app/machines") {
       if (request.method === "GET")
@@ -76,7 +84,7 @@ function siteFor() {
     }
     return undefined
   })
-  return { relay, known, allowed, closed, site: `http://localhost:${relay.server.port}` }
+  return { relay, known, allowed, closed, out, site: `http://localhost:${relay.server.port}` }
 }
 
 export const authenticator = async (page: Page) => {
@@ -131,7 +139,7 @@ export const isOpen = (page: Page) =>
 
 /** A person's browser with the machine open in it: let in at the shell, and by their passkey. */
 export async function openInBrowser(s: System) {
-  const { relay, known, allowed, closed, site } = siteFor()
+  const { relay, known, allowed, closed, out, site } = siteFor()
   const mistakes: string[] = []
   const watch = (page: Page) => {
     page.on("pageerror", (error) => mistakes.push(String(error)))
@@ -197,7 +205,7 @@ export async function openInBrowser(s: System) {
   assert.equal(own.taps(), 1, "one tap lets a new browser in and opens it")
   /** One of throne's own pages, by the address it has there. */
   const go = (hash: string) => page.evaluate((to) => void (location.hash = to), hash)
-  return { relay, site, page, own, code, mistakes, watch, go, allowed, closed }
+  return { relay, site, page, own, code, mistakes, watch, go, allowed, closed, out }
 }
 
 export async function run(s: System) {

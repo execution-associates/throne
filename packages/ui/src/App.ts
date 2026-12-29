@@ -1,3 +1,4 @@
+import { linked } from "./linked/marker.ts"
 import { chatInput, isSessionCommand } from "./agent/Chat.ts"
 import {
   comboOf,
@@ -1166,9 +1167,8 @@ const menuItemsOf = (
               { id: "agent", label: "New agent", danger: false },
               { id: "terminal", label: "New terminal", danger: false },
             ]),
-        // Tasks are of one machine: a page that shows several has none.
-        ...(several(model) ? [] : [{ id: "task", label: "New task", danger: false, apart: true }]),
-        { id: "doc", label: "New doc", danger: false, apart: several(model) },
+        ...(linked() ? [] : [{ id: "task", label: "New task", danger: false, apart: true }]),
+        { id: "doc", label: "New doc", danger: false, apart: linked() },
         { id: "job", label: "New job", danger: false },
         ...(canAdd()
           ? [{ id: "machine", label: "Add a machine", danger: false, apart: true }]
@@ -1570,7 +1570,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   themeAgents: {},
   importProblems: [],
   plan: null,
-  planState: "unknown",
+  // The page over the link has no tasks.
+  planState: linked() ? "absent" : "unknown",
   needsMe: null,
   jobRuns: null,
   sheet: null,
@@ -6626,7 +6627,9 @@ export const App = Html.component({
       HtmlSubscription.keySequences([
         // g then a letter: the three places.
         { keys: ["g", "n"], message: AppMessage.ClickedGo({ route: nowRoute }) },
-        { keys: ["g", "p"], message: AppMessage.ClickedGo({ route: planRoute() }) },
+        ...(linked()
+          ? []
+          : [{ keys: ["g", "p"] as const, message: AppMessage.ClickedGo({ route: planRoute() }) }]),
         { keys: ["g", "l"], message: AppMessage.ClickedGo({ route: docsRoute }) },
         { key: "?", message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp() },
         // The ⌘/Ctrl shortcuts, on the person's keys (domain/shortcuts.ts).

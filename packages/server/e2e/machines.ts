@@ -92,7 +92,7 @@ async function both(a: System, b: System) {
     await installCli(one.home, "agent")
     await installThrone(one.home)
   }
-  const { relay, site, page, own, mistakes } = await openInBrowser(a)
+  const { relay, site, page, own, mistakes, out } = await openInBrowser(a)
   try {
     // The same number on each, or this proves nothing.
     const [one, two] = [await start(a, "Survey the harbor"), await start(b, "Chart the reef")]
@@ -333,6 +333,18 @@ async function both(a: System, b: System) {
     relay.away.delete(mine)
     await a.until(async () => (await rows(page)).every((one) => !one.away), "both again")
     assert.deepEqual(mistakes, [])
+
+    // Out of the site, from Settings: every machine is locked, and it is said when the site didn't hear it.
+    await page.evaluate(() => (location.hash = "#/settings"))
+    await page.waitForSelector(".settings-sign-out", { visible: true, timeout: 15_000 })
+    out.down = true
+    await page.click(".settings-sign-out")
+    await shows(page, "You are still signed in")
+    assert.equal(out.times, 0)
+    out.down = false
+    await press(page, "Sign out")
+    await page.waitForFunction(() => location.pathname === "/", { timeout: 15_000 })
+    assert.equal(out.times, 1)
   } catch (error) {
     await page
       .screenshot({ path: `${import.meta.dir}/../../../.dev/e2e/machines-page.png` })

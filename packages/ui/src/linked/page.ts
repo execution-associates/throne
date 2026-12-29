@@ -83,6 +83,12 @@ export const start = async (host: Host) => {
   const links = await openLinks(host, all, {
     first: machine,
     leave,
+    signedOut: () => {
+      sessionStorage.removeItem(openKey)
+      // The site's front page, where somebody signs in again; the app asks for its site itself.
+      if (host.name === "browser") location.assign("/")
+      else leave()
+    },
     // The first word from the machine in front starts the app.
     opened: () => {
       if (front) return

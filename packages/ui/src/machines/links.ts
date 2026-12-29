@@ -2,7 +2,7 @@
 // covers the page while it is closed, as ever; one beside it only says so in the rail, since the
 // rest of the page is another machine's and goes on.
 import type { PasskeyProof, SessionProve } from "@throne/link/talk"
-import { cover, letAnotherIn, tapToOpen, uncover } from "../linked/gate.ts"
+import { cover, letAnotherIn, stillSignedIn, tapToOpen, uncover } from "../linked/gate.ts"
 import type { Chosen, Host, Machine as Known } from "../linked/host.ts"
 import { setLinkControls } from "../linked/marker.ts"
 import { Link, type LinkState } from "../linked/wire.ts"
@@ -46,6 +46,8 @@ export const openLinks = async (
     readonly first: Chosen | undefined
     /** Back to the list of machines. */
     readonly leave: () => void
+    /** Out of the site: there is nothing here to go on with. */
+    readonly signedOut: () => void
     /** Told each time the one in front opens. */
     readonly opened: (id: string) => void
   },
@@ -73,13 +75,27 @@ export const openLinks = async (
       name: host.name,
       invite: () => prove && letAnotherIn(link, prove),
       // Whoever locks this page means all that it shows.
-      lock: () => {
-        for (const one of links.values()) one.link.lock()
-      },
+      lock: lockAll,
       times: () => link.times,
       setTimes: (times) => link.setTimes(times, prove),
       leave: on.leave,
+      signOut: () => void signOut(),
     })
+  }
+  const lockAll = () => {
+    for (const { link } of links.values()) link.lock()
+  }
+  const signOut = async (): Promise<void> => {
+    // Each machine hears it from here, so before the site lets this browser go.
+    lockAll()
+    aside = true
+    try {
+      await host.signOut()
+    } catch {
+      // The machines stay locked. That the site still knows this browser is said, not hidden.
+      return stillSignedIn(() => void signOut(), on.leave)
+    }
+    on.signedOut()
   }
 
   /** The press may be too long ago for this browser, once the machine has asked: it takes a new one, on a button. */

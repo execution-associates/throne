@@ -4,6 +4,7 @@ import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { listServers } from "../gateway/client.ts"
+import { linkControls } from "../linked/marker.ts"
 import { href, SettingsSection, settingsRoute } from "../routes.ts"
 import { cx } from "../ui/cx.ts"
 import { loadAgentSecrets } from "./client.ts"
@@ -33,11 +34,20 @@ const every30s = <M>(tick: () => M) =>
 export const SettingsNavMessage = UiSchema.TaggedEnum({
   Ticked: {},
   Counted: { waiting: Schema.Number },
+  ClickedSignOut: {},
+  Done: {},
 })
 const N = SettingsNavMessage
 
 export const CountWaiting = Command.make("settings/CountWaiting", {}, () =>
   Effect.promise(async () => N.Counted({ waiting: (await readServers())?.waiting ?? 0 })),
+)
+
+const SignOut = Command.make("settings/SignOut", {}, () =>
+  Effect.sync(() => {
+    linkControls()?.signOut()
+    return N.Done()
+  }),
 )
 
 /** The sections, the open one marked; Connections has a dot while an MCP server needs the person. */
@@ -52,6 +62,8 @@ export const SettingsNav = Html.component({
   update: {
     Ticked: ($) => $.run(CountWaiting.make()),
     Counted: ($, { waiting }) => $.evolve({ waiting }),
+    ClickedSignOut: ($) => $.run(SignOut.make()),
+    Done: ($) => $,
   },
   subscriptions: ({ model }) => [
     // Short while the dot is lit, so it goes out soon after the sign-in that clears it.
@@ -93,6 +105,16 @@ export const SettingsNav = Html.component({
                   .attr("aria-label", "Needs you"),
             )
         }),
+        // Only where somebody is signed in to a site: throne's own address has no such thing.
+        linkControls() !== undefined &&
+          h.button
+            .key("sign-out")
+            .class(
+              "settings-sign-out flex min-h-row cursor-pointer items-center rounded-control px-3 text-left text-14 text-muted hover:bg-hover hover:text-strong md:mt-3 max-md:min-h-touch max-md:text-strong",
+            )
+            .attr("type", "button")
+            .on("click", N.ClickedSignOut())
+            .children("Sign out"),
       )
   },
 })

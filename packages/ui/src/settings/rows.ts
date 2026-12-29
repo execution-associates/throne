@@ -1,3 +1,4 @@
+import { linked } from "../linked/marker.ts"
 // Every row of Settings, section by section: the one list the sections, the
 // search in the header and the command palette are drawn from. `words` are the
 // fields inside a row, by their labels, so searching for a field finds its row.
@@ -199,7 +200,9 @@ export interface FoundSetting {
 /** The rows there are on this page: "Your machines" only where another can be added. */
 /** The rows this page has. */
 export const shown = (): ReadonlyArray<SettingsRow> =>
-  settingsRows.filter((one) => one.id !== "beside" || machines() !== undefined)
+  settingsRows.filter((one) =>
+    one.id === "beside" ? machines() !== undefined : one.id !== "plan" || !linked(),
+  )
 
 /**
  * What a search finds: rows whose section and title hold every word, then the

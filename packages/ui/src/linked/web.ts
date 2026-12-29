@@ -559,6 +559,12 @@ export const web: Host = {
     }
   },
   signOut: async () => {
+    // Out of the site itself. One that has no such address (404) keeps nobody signed in by it.
+    const out = await ask("/api/signin/out", {
+      ...post({}),
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => undefined)
+    if (!out || out.status >= 500) throw new Error("unreachable")
     await json("/api/link/app/leave", await authorized({ method: "POST" })).catch(() => undefined)
     await dropToken(here())
   },

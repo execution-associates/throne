@@ -488,7 +488,7 @@ export const choose = (
           "div",
           { className: "row" },
           button("Connect a machine", () => connect(told)),
-          ...(out ? wayBack() : [button("Sign out", () => void app.signOut().then(home))]),
+          ...(out ? wayBack() : [button("Sign out", () => void app.signOut().then(home, home))]),
         ),
         ...(told.keys === null ? [] : [words(told.keys)]),
         ...(app.holdUpdates ? [updates(told, app.holdUpdates)] : []),
@@ -521,6 +521,20 @@ export const choose = (
     }
     void home()
   })
+
+/** Signing out didn't reach the site: it is said, with a way to try it again. */
+export const stillSignedIn = (again: () => void, leave: () => void) =>
+  show(
+    "page",
+    title("You are still signed in"),
+    words("The site didn't answer. Your machines are locked in this browser."),
+    element(
+      "div",
+      { className: "row" },
+      button("Sign out", again, true),
+      button("Your machines", leave),
+    ),
+  )
 
 /** Takes the gate's own page away again, over a machine that is open. */
 export const uncover = () => show("none")

@@ -22,6 +22,8 @@ export interface LinkControls {
   readonly setTimes: (times: Times) => Promise<void>
   /** Back to the list of machines. */
   readonly leave: () => void
+  /** Out of the site on this browser or app, with every machine locked. */
+  readonly signOut: () => void
 }
 const held = globalThis as { __throneLink?: LinkControls }
 export const linkControls = (): LinkControls | undefined => held.__throneLink
