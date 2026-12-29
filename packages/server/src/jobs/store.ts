@@ -607,7 +607,10 @@ export class JobStore {
 
   /** A webhook's config, held to what its job has. */
   private webhookOf(job: Job, given: WebhookConfig): WebhookConfig {
-    const { check, secrets, answer_seconds } = given
+    const { check, secrets, get, answer_seconds } = given
+    if (get !== undefined && typeof get !== "boolean") throw new JobError("get is true or false")
+    if (get === true && check !== true)
+      throw new JobError("only a job's own check answers a GET: give check: true with get")
     if (check !== undefined && typeof check !== "boolean")
       throw new JobError("check is true or false")
     if (
@@ -638,6 +641,7 @@ export class JobStore {
       throw new JobError(`answer_seconds is 1 to ${answerSecondsMost}`)
     return {
       ...(check === true ? { check } : {}),
+      ...(get === true ? { get } : {}),
       ...(secrets === undefined || secrets.length === 0 ? {} : { secrets }),
       ...(answer_seconds === undefined ? {} : { answer_seconds }),
     }
@@ -821,6 +825,27 @@ export class JobStore {
     } catch {
       return undefined
     }
+  }
+
+  /** Whether requests from there were let in lately by this webhook's check. A delivery's id has no space. */
+  async knowsCaller(triggerId: string, from: string): Promise<boolean> {
+    return (
+      (await this.db.get(
+        "SELECT 1 AS n FROM job_hook_deliveries WHERE trigger_id=? AND delivery=? AND expires_at>?",
+        triggerId,
+        `from ${from}`,
+        this.now(),
+      )) !== undefined
+    )
+  }
+  async keepCaller(triggerId: string, from: string, keepMs: number): Promise<void> {
+    await this.db.run(
+      `INSERT INTO job_hook_deliveries (trigger_id, delivery, expires_at) VALUES (?, ?, ?)
+       ON CONFLICT (trigger_id, delivery) DO UPDATE SET expires_at = excluded.expires_at`,
+      triggerId,
+      `from ${from}`,
+      this.now() + keepMs,
+    )
   }
 
   /**

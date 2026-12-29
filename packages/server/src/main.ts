@@ -33,7 +33,9 @@ import { jobActions } from "./jobs/api.ts"
 import { JobClock } from "./jobs/clock.ts"
 import { runCheck } from "./jobs/checks.ts"
 import {
+  fromOutside,
   HookChecks,
+  takesGet,
   HookLimiter,
   type HookDeps,
   serveBotJobHook,
@@ -1899,6 +1901,10 @@ eventRuntime.push = async (id, item) => {
 gateway.log = eventLog
 if (runsLoops) {
   startEventDelivery(eventRuntime)
+  // A stranger's request waits for no build (jobs/runner.ts, `checkCode`).
+  void jobRunner
+    .readyChecks()
+    .catch((error: unknown) => console.log(`jobs: webhooks' checks were not made ready: ${error}`))
   const trouble = new PushTrouble(pushStore, {
     raise: async (ask) => {
       const made = await agentAsks.create(throneAsker, { ...ask, alert: true })
@@ -2690,7 +2696,7 @@ function routesFor(role: Role) {
       route("/hooks/jobs/*", (entry) => {
         const hook = jobHookPath.exec(entry.url.pathname)
         return hook
-          ? serveJobHook(entry.request, hook[1]!, hookDeps)
+          ? serveJobHook(entry.request, hook[1]!, hookDeps, { from: fromOutside(entry.request) })
           : new Response("not found", { status: 404 })
       }),
     )
@@ -2909,6 +2915,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         health,
         registry: gateway.registry,
         verify: (token) => access.verify(token),
+        takesGet: (trigger) => takesGet(trigger, jobStore),
       })
       if (entry instanceof Response) return entry
       const upgrade = (data: Socket) =>

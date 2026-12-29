@@ -7,7 +7,7 @@ import { createHash } from "node:crypto"
 import type { Build } from "../../../server/src/jobs/build.ts"
 import { formerlyWritten } from "../../../server/src/jobs/former-name.ts"
 import { checkFile } from "../../../server/src/jobs/hook-check.ts"
-import { filesOf, type JobSpec } from "../../../server/src/jobs/spec.ts"
+import { checkFilesOf, filesOf, type JobSpec } from "../../../server/src/jobs/spec.ts"
 import { badGraph, type Graph } from "../../../server/src/jobs/graph.ts"
 import type { Decision } from "../../../server/src/decisions/rules.ts"
 import { notHere } from "./pipelines.ts"
@@ -104,6 +104,28 @@ export async function buildRevision(dir: string, spec: JobSpec): Promise<Build> 
 /** Where its check of who calls is, for whoever runs it (host.ts); undefined where it has none. */
 export const checkOf = (dir: string): string | undefined =>
   ready.get(dir)?.modules[`job/${checkFile}`] === undefined ? undefined : dir
+/**
+ * What a job's check of who calls is loaded from. It is a stranger who asks: nothing of the job itself is
+ * loaded for it, and its files are read once for each revision.
+ */
+export const checkIn = (job: string, revision: number, spec: JobSpec): Ready | undefined => {
+  if (spec.files?.[checkFile] === undefined) return undefined
+  const key = `check:${job}:${revision}`
+  const had = checks.get(key)
+  if (had) return had
+  const files = checkFilesOf(filesOf(spec))
+  const all = modulesOf({
+    code: "",
+    files: Object.fromEntries(files.map((one) => [one, spec.files![one]!])),
+  })
+  const { "job/main.ts": _, ...modules } = all
+  const code = createHash("sha256").update(JSON.stringify(modules)).digest("hex").slice(0, 32)
+  const made = { id: `${job}:${code}`, modules }
+  checks.set(key, made)
+  if (checks.size > most) checks.delete(checks.keys().next().value!)
+  return made
+}
+const checks = new Map<string, Ready>()
 
 export const built = (dir: string): boolean => ready.has(dir)
 export const copyBuild = (from: string, to: string): void => void keep(to, ready.get(from)!)

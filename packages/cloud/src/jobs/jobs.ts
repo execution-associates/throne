@@ -11,6 +11,7 @@ import { JobAlerts } from "../../../server/src/jobs/alerts.ts"
 import { jobActions } from "../../../server/src/jobs/api.ts"
 import { JobClock } from "../../../server/src/jobs/clock.ts"
 import {
+  fromOutside,
   HookChecks,
   type HookDeps,
   HookLimiter,
@@ -31,7 +32,7 @@ import { writing } from "../db/room.ts"
 import { speaker } from "../agents/who.ts"
 import { agentJobs, type Most, type Refusal } from "../limits.ts"
 import { type Here, openPath } from "../address.ts"
-import { hosted, readyIn, refused, runOn, judgedBy } from "./build.ts"
+import { checkIn, hosted, type Ready, refused, runOn, judgedBy } from "./build.ts"
 import type { Decided, Questions } from "../../../server/src/decisions/model.ts"
 import type { Decision } from "../../../server/src/decisions/rules.ts"
 import { Flows } from "./flows.ts"
@@ -264,19 +265,25 @@ export class Jobs {
           ask: line,
         }),
     })
+    /** The checks that a caller was let in to, by what their isolate is called. */
+    const checking = new Map<string, Ready>()
     this.hooks = {
       store,
       runner: {
         ready: (ms) => runner.ready(ms),
         // Only a caller who proved itself comes this far, and only then is there an alarm to set.
         startRun: (job, how) => this.changing(() => runner.startRun(job, how)),
-        checkCode: (job) => runner.checkCode(job),
+        checkCode: async (job) => {
+          const one = checkIn(job.id, job.revision, job.spec)
+          if (one) checking.set(one.id, one)
+          return one?.id
+        },
         outcome: (run, ms) => runner.outcome(run, ms),
       },
       limiter: new HookLimiter(),
       checks: new HookChecks({
         run: ({ code, ...call }) => {
-          const one = readyIn(code)
+          const one = checking.get(code)
           if (!one) throw new Error("the job is not ready")
           // Cloudflare ends one that computes too long. Its caller is not kept for it.
           return Promise.race([
@@ -555,6 +562,7 @@ export class Jobs {
 
   /** A webhook's caller, who proves itself with the webhook's own key or signature. */
   hook(request: Request, trigger: string): Promise<Response> {
-    return serveJobHook(request, trigger, this.hooks)
+    // The door puts there where the site says that the caller is (worker.ts).
+    return serveJobHook(request, trigger, this.hooks, { from: fromOutside(request) })
   }
 }

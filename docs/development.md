@@ -1090,18 +1090,28 @@ export const workflow = [
 - `hook-check.ts`, `checks.ts`, `check-worker.ts`: a webhook without a key (`config.check`), whose job says
   itself who may call, for a service that signs in a way of its own or asks something first. The job's
   `webhook.ts` (`throne/webhook`, `sdk/webhook.ts`) accepts, refuses or answers a request, and only then is
-  a run begun and counted. It runs for strangers, so it runs apart: on a machine in a QuickJS of its own
-  for each request, half a second and 32 MB, in the cloud in an isolate without a network
+  a run begun and counted. It runs for strangers, so it runs apart: on a machine in a QuickJS context of its
+  own for each request, half a second and 32 MB, in the cloud in an isolate without a network
   (`packages/cloud/src/jobs/check.ts`; its time is Cloudflare's to hold, and only once deployed). There is
   no disk, network, environment or log, and of the secrets only those the trigger names, which the job's
-  settings must name too. It sees neither cookies nor anything of Cloudflare Access, nor an address that the
-  caller wrote itself. Each caller has a rate of refusals, past which it is not looked at, and all of them
-  together one of checks. A delivery is taken once for a week, by the id the check names or by its
-  signature. The caller hears nothing of why; `get_job` (`last_check`) and `test_webhook` say it. With
-  `config.answer_seconds`, also beside a key, the caller waits up to ten seconds for the run's `{status,
-  headers, body}`, else hears 202. What goes out so is no page: no redirect, no cookie, only types that a
-  browser runs nothing of, and sandboxed (`answered`). For an older throne such a trigger is a key that
-  nothing opens.
+  settings must name too. It imports `throne/webhook` and the job's own files, which are refused as they
+  are saved where they name anything else (`checkFilesOf`, `spec.ts`), and nothing bundles them: each is
+  turned to JavaScript by itself with macros off, and QuickJS finds only those. That is done as the job is
+  saved, and as throne starts where it is missing (`readyChecks`), never for a caller.
+  - It sees neither cookies nor anything of Cloudflare Access, and the caller's address only as Cloudflare
+    says it, on the Access listener.
+  - Who knocks pays before anything is read (`HookChecks.admits`): each network its own, and all strangers
+    together. It is given back once they are let in. A network that was let in within a week has more room,
+    which strangers can't take. In the cloud checks have a day's computing of their own (`check_minutes`).
+  - A request is taken once for a week, by its signature and by the id that the check names.
+  - The caller hears nothing of why; `get_job` (`last_check`) and `test_webhook` say it.
+  - With `config.get` the check is asked by GET and HEAD too. It can only answer: no run is begun, and
+    whatever else opens the address sees a plain 404. The Access listener lets a GET in for such a trigger
+    alone (`takesGet`), and one without it is refused there as an address that doesn't exist.
+  - With `config.answer_seconds`, also beside a key, the caller waits up to ten seconds for the run's
+    `{status, headers, body}`, else hears 202. What goes out so is no page: no redirect, no cookie, only
+    types that a browser runs nothing of, and sandboxed (`answered`).
+  - For an older throne such a trigger is a key that nothing opens.
 - `bot-target.ts`, `bot-api.ts`: a bot's jobs. A job whose spec has `bot` (`BotTarget`: the bot, the job's name, its prompt, its zone, a watch's `command` and `timeout_seconds`, and `created_by`) is owned by the bot (owner_kind `bot`, named `<bot>.<job>`), and its script is `fireBot`, which `update_job` does not change and throne does not run: `firePart` (runner.ts) fires the bot in throne's process, in the same `job-run` workflow and under the same step names, so nothing is built or spawned. A watch runs one at a time; a prompt job's firings run side by side and join one event, and its webhook answers 409 while the bot's channel is away, so the sender tries again. Turning a bot job off from the bot's side turns its schedule off, and the job too unless it has a webhook. Deleting a chat bot deletes its jobs. `BotTargets` fires it: a prompt is queued in chat's event queue (`Jobs.queue`: coalesced with what waits, a webhook's body folded in and fenced, the run's id in the event's meta, so its line is `[webhook <job> <run_id> …]`), and a watch's command runs in the bot's folder where the bot runs (`BotPlace.runWatch`), its result handed to chat (`Jobs.watched`) only when it printed something or failed. The run's output says what it did (`fired`, `status`, and a watch's `exit`, `ms` and `streak`); a failed command, a timeout or a bot throne does not reach (`dropped_offline`) fails the run, and a one-off waits for its bot within its hour's grace. `BotTargets` is also chat's backend for the bot's own `job_*` tools, which see only that bot's jobs; `bot-api.ts` is the owners' and the Bots page's: `list_bot_jobs`, `create_bot_job`, `update_bot_job`, `delete_bot_job`, `run_bot_job` and `preview_bot_job_schedule` (`/api/bot-jobs/…`), in chat's job shape. `migrateBotJobs` (at start, each row in a transaction of its own, recorded in `job_bot_moves`) makes each row of chat's `chat_jobs` such a job, reusing the job that mirrored it and its runs, its next time carried as its schedule's `next_fire`, its webhook key hash a bearer trigger at its old address (live even when the chat job is off), and what it had queued for its bot the new job's. A row it cannot move is put in the person's Inbox and tried again at the next start. A row already moved is moved again only when a job mirroring it exists (a script `ctx.botJob("j_…")`: see [Rolling back bots' jobs](#rolling-back-bots-jobs)). A chat job's id (`j_…`) still names its job to the bot's tools. Throne reads `chat_jobs` for nothing else, and deleting a job deletes its row.
 - `alerts.ts`: rules that send to the alert channels (Settings › Notifications) when a run fails, when a job has not succeeded in N hours, or when a run goes past N minutes, each once for what it is about (`job_alert_fired`). They go out through `Alerts.sendJob`, with the same retries and `alert_deliveries` rows as a bot's alerts.
 - `ui.ts` and `@throne/protocol`'s `jobui.ts`: a job's own UI tab, `spec.ui`, saved with its script as a revision and checked as it is saved (`checkJobUi`). A job that has one opens on it (`/jobs/<name>`); it is written through `create_job` and `update_job`, not in the Code tab, where the names of the job's other files are links. `{spec}` is a [json-render](https://json-render.dev) spec drawn natively with throne's components (`packages/ui/src/jobs/JobUi.ts`, its state and actions in `jobui-state.ts`, resolving json-render's expressions and conditions with `@json-render/core`): the catalog is `jobUiComponents`, the actions `jobUiActions` (json-render's `setState`, `pushState`, `removeState`, and throne's `run`, `send_event`, `refresh`, `open`), and throne keeps `/job`, `/runs`, `/last`, `/output`, `/started` and `/error` in its state, read every 3 seconds. `{html}` is a whole document served at `/api/jobs/<name>/ui` with the page sandbox's headers, and framed without `allow-same-origin`; `ui-bridge.js` gives it `window.throne.job` (`on`, `run`, `send`, `refresh`), which the tab answers over `postMessage`. `create_job` and `update_job` take `ui` (null removes it), their descriptions carrying the catalog (`jobUiHelp`).

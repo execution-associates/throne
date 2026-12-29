@@ -22,6 +22,8 @@ export interface WebhookConfig {
   readonly check?: boolean
   /** Which of its job's secrets the check is given. */
   readonly secrets?: ReadonlyArray<string>
+  /** Its check is asked by GET as well, and by HEAD: it may answer, and begins no run by it. */
+  readonly get?: boolean
   /** How long the caller is kept waiting for the run's answer. */
   readonly answer_seconds?: number
 }
@@ -40,7 +42,8 @@ export class Busy extends Error {}
 export type Judged =
   | {
       readonly kind: "accept"
-      readonly id: string | undefined
+      /** What it is known by when it comes again: the id that the check names, and the signature. */
+      readonly ids: ReadonlyArray<string>
       readonly input?: { readonly of: unknown }
     }
   | { readonly kind: "refuse"; readonly why: string }
@@ -56,18 +59,16 @@ export function judged(said: string): Judged {
   const read = object(JSON.parse(said))
   const verdict = object(read?.verdict)
   if (verdict?.kind === "accept") {
-    const id = verdict.id ?? read?.proof
+    const { id } = verdict
     if (id !== undefined && (typeof id !== "string" || id === ""))
       return { kind: "refuse", why: "the check's id is no text" }
     return {
       kind: "accept",
-      // Of one length and one alphabet, whatever the service calls its deliveries.
-      id:
-        id === undefined
-          ? undefined
-          : createHash("sha256")
-              .update(id as string)
-              .digest("hex"),
+      // Both: an id that isn't signed is anybody's to change on a request that they saw. Of one length and
+      // one alphabet, whatever the service calls its deliveries.
+      ids: [read?.proof, id].flatMap((one, n) =>
+        typeof one === "string" ? [createHash("sha256").update(`${n}\0${one}`).digest("hex")] : [],
+      ),
       ...("input" in verdict ? { input: { of: verdict.input } } : {}),
     }
   }
@@ -133,7 +134,15 @@ const shield = {
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
+  "x-robots-tag": "noindex",
 } as const
+
+/** What a GET sees that no check answers: a link that is opened, a preview, a crawler. */
+export const nothing = (): Response =>
+  new Response("not found", {
+    status: 404,
+    headers: { "content-type": "text/plain; charset=utf-8", ...shield },
+  })
 
 /** An answer as it goes out; why not, where it is none. Never a redirect, a cookie, or a page. */
 export function answered(given: unknown): Response | { readonly why: string } {

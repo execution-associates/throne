@@ -848,3 +848,29 @@ test("without anybody to report to, the log says it, and nothing of what the mac
   expect(line).toContain('"most":0')
   expect(line).not.toContain("mirror")
 }, 60_000)
+
+test("strangers' knocks at jobs' own checks spend a share of their own, and nothing of the person's", () => {
+  const { limits, told, clock } = counting({ cpu_minutes: 1, check_minutes: 0.01 })
+  let n = 0
+  const knock = (ms: number) => {
+    const id = `k${n++}`
+    limits.begins(id, "check:m1:job", 500)
+    limits.over(id)
+    limits.measured("check:m1:job", ms)
+  }
+  for (let one = 0; one < 5; one++) {
+    expect(limits.check()).toBeNull()
+    knock(120)
+  }
+  // 600 ms are used: no check is run any more, and all else goes on as if there had been none.
+  expect(limits.check()).toMatchObject({ limit: "check_minutes" })
+  expect(limits.may("run")).toBeNull()
+  limits.begins("run", "job:m1:job", 59_900)
+  limits.over("run")
+  limits.measured("job:m1:job", 59_900)
+  expect(limits.may("compute")).toBeNull()
+  expect(told.map((one) => one.limit)).toEqual(["check_minutes"])
+  expect(told[0]!.why).toContain("webhooks with a key too")
+  clock.now += 12 * 3600_000
+  expect(limits.check()).toBeNull()
+})

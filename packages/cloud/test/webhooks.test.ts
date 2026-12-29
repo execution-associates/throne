@@ -239,7 +239,7 @@ const checked = async (name: string, check: string, run = `return input`, config
     name,
     code: `import { Effect } from "effect"\nimport { Script } from "throne"\nexport default Script.make("${name}", { run: Effect.fn(function* (input: any) { ${run} }) })\n`,
     files: {
-      "webhook.ts": `import { accept, answer, check, refuse, signed } from "throne/webhook"\nexport default check((request, secrets) => { ${check} })\n`,
+      "webhook.ts": `import { accept, answer, check, json, refuse, signed } from "throne/webhook"\nexport default check((request, secrets) => { ${check} })\n`,
     },
     settings: { secrets: ["HERON"] },
   })
@@ -309,6 +309,39 @@ test("a check has no network, no time, no secret but its own, and nothing of wha
   expect(JSON.stringify(onDisk("log_entries"))).not.toContain(heron.secret)
   for (const job of ["later", "lies", "blabs"]) expect(await runsOf(job)).toBe(0)
 }, 90_000)
+
+test("a GET is answered where the check takes it, begins nothing, and shows nothing to anybody else", async () => {
+  const { url, id } = await checked(
+    "asks",
+    `const { query } = request; return query["hub.mode"] === "subscribe" ? answer({ body: query["hub.challenge"]! }) : accept()`,
+    "return 1",
+    { get: true },
+  )
+  const at = (to: string) => base + new URL(to).pathname
+  const get = async (to: string, method = "GET") => {
+    const got = await fetch(to, {
+      method,
+      headers: { "throne-caller": "192.0.2.60" },
+      redirect: "manual",
+    })
+    return [got.status, await got.text(), got.headers.get("content-type")]
+  }
+  expect(await get(`${at(url)}?hub.mode=subscribe&hub.challenge=c7`)).toEqual([
+    200,
+    "c7",
+    "text/plain; charset=utf-8",
+  ])
+  expect(await get(at(url))).toEqual([404, "not found", "text/plain; charset=utf-8"])
+  expect(await runsOf("asks")).toBe(0)
+  // One without, one with a key, and any other of throne's hooks refuse it in the same words.
+  const no = await get(at(heronUrl))
+  expect(no.slice(0, 2)).toEqual([405, `{"error":"POST only"}`])
+  const { source } = await tool(ann, "create_push", { name: "shells", from: { webhook: "bearer" } })
+  expect(await get(at(source.url))).toEqual(no)
+  await tool(ann, "update_trigger", { trigger: id, config: { check: true } })
+  expect(await get(`${at(url)}?hub.mode=subscribe&hub.challenge=c7`)).toEqual(no)
+  expect((await get(at(url).replace(/.$/, (one) => (one === "0" ? "1" : "0"))))[0]).toBe(404)
+}, 60_000)
 
 test("an answer on our own address is nothing to a browser", async () => {
   const page = "<script>alert(1)</script>"
@@ -408,6 +441,7 @@ test("a trigger is held to what its job has, and goes back to a key", async () =
   await refused({ job: "heron", config: { answer_seconds: 11 } }, /1 to 10/)
   await refused({ job: "heron", config: { check: "yes" } }, /true or false/)
   await refused({ job: "heron", config: { check: true, secrets: "HERON" } }, /is a list/)
+  await refused({ job: "heron", config: { get: true } }, /only a job's own check answers a GET/)
   const { id, url } = await checked("turns", "return accept()")
   expect((await post(url, "{}")).status).toBe(202)
   expect((await ann.tool("rotate_webhook", { trigger: id })).isError).toBe(true)

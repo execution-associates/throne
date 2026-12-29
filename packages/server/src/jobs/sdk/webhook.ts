@@ -110,8 +110,11 @@ export function signed(of: Signed): boolean {
 }
 
 /**
- * It is let in: a run begins. `id`: the delivery's own, by which one that is sent twice begins no second
- * run; without it the signature is. `input`: the run's, in the place of the body.
+ * It is let in: a run begins. A request that `signed` found true begins one once, for a week, by its
+ * signature. `id` is the delivery's own beside that, for a service that signs a second try anew: only one
+ * that is itself signed, in the body say. A header that the service doesn't sign is no id, as whoever saw
+ * the request can write another there; and where neither a time nor an id is signed, two deliveries that
+ * are the same are taken for one. `input`: the run's, in the place of the body.
  */
 export const accept = (of: { readonly id?: string; readonly input?: unknown } = {}): Verdict => ({
   kind: "accept",
@@ -125,6 +128,14 @@ export const refuse = (why?: string): Verdict => ({
 /** The caller gets this and no run begins: what a service asks before it sends anything. */
 export const answer = (given: HookAnswer): Verdict => ({ kind: "answer", answer: given })
 export const check = (one: Check): Check => one
+/** A body that should be JSON; undefined where it is none, as a stranger's may be. */
+export const json = (body: string): unknown => {
+  try {
+    return JSON.parse(body)
+  } catch {
+    return undefined
+  }
+}
 
 /** Runs a check, and answers the verdict as JSON. Throne's own to call. */
 export function __judge(

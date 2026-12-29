@@ -74,7 +74,10 @@ export class Door extends WorkerEntrypoint<Env> {
   private async open(request: Request, to: Open): Promise<Response> {
     // Said here: no machine is woken to say it.
     if (!to.method.includes(request.method))
-      return Response.json({ error: `${to.method.join(" or ")} only` }, { status: 405 })
+      return Response.json(
+        { error: `${to.frame ? to.method.join(" or ") : "POST"} only` },
+        { status: 405 },
+      )
     const { GUARDS, SEALING_KEY, FRAMES_LIMIT, HOOKS_LIMIT } = this.env
     if (!marked(SEALING_KEY, to)) return missing()
     const limit = to.frame ? FRAMES_LIMIT : HOOKS_LIMIT

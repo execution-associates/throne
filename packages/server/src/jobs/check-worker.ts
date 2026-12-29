@@ -11,7 +11,11 @@ import {
 import { createHmac } from "node:crypto"
 import { type CheckCall, checkMs } from "./hook-check.ts"
 
-export type ToCheck = CheckCall & { readonly id: number }
+/** `load`: it is only loaded, as a save does, to say whether it can be. */
+export type ToCheck = { readonly id: number } & (
+  | CheckCall
+  | { readonly code: string; readonly load: true }
+)
 export type FromCheck = { readonly id: number } & (
   | { readonly said: string }
   | { readonly error: string }
@@ -37,10 +41,24 @@ const bytesOf = (vm: QuickJSContext, handle: QuickJSHandle): Uint8Array => {
 /** What was thrown in it, in words. */
 const thrown = (vm: QuickJSContext, error: QuickJSHandle): Error => {
   const said = error.consume((one) => vm.dump(one)) as { message?: unknown } | undefined
-  return new Error(String(said?.message ?? said).slice(0, 500))
+  return new Its(String(said?.message ?? said).slice(0, 500))
 }
 
-async function judge({ code, request, bytes, secrets }: CheckCall): Promise<string> {
+/** The check's own doing, and not the engine's: the next can go on with that. */
+class Its extends Error {}
+const main = `import * as own from "/webhook.ts"
+import { __judge } from "throne/webhook"
+if (typeof own.default !== "function") throw new Error("it has no check as its default export")
+globalThis.__throneCheck = (request, secrets) => __judge(own.default, request, secrets)
+`
+const places = ["", ".ts", ".js", "/index.ts"]
+
+async function judge(call: ToCheck): Promise<string> {
+  const { code } = call
+  const { files, library } = JSON.parse(code) as {
+    readonly files: Readonly<Record<string, string>>
+    readonly library: string
+  }
   const vm = (await (made ??= engine())).newContext()
   try {
     vm.runtime.setMemoryLimit(32 * 1024 * 1024)
@@ -55,9 +73,31 @@ async function judge({ code, request, bytes, secrets }: CheckCall): Promise<stri
       for (const one of parts) hmac.update(bytesOf(vm, one))
       return vm.newString(hmac.digest(as as "hex" | "base64"))
     }).consume((one) => vm.setProp(vm.global, "__throneHmac", one))
-    const loaded = vm.evalCode(code, "webhook.ts")
+    // Its files, by where they stand in the job, and throne's module: there is nothing else to be found.
+    vm.runtime.setModuleLoader(
+      (name) => {
+        const own = name === "throne/webhook" ? library : files[name.slice(1)]
+        return own ?? { error: new Error(`there is no ${name}`) }
+      },
+      (from, name) => {
+        if (name === "throne/webhook" || name === "/webhook.ts") return name
+        if (!/^\.{1,2}\//.test(name)) return { error: new Error(`${name} is not given to a check`) }
+        const at = new URL(name, `file://${from}`).pathname
+        const own = places.map((end) => at + end).find((one) => Object.hasOwn(files, one.slice(1)))
+        return own ?? { error: new Error(`the job has no file ${name}`) }
+      },
+    )
+    const loaded = vm.evalCode(main, "/main.js", { type: "module" })
     if (loaded.error) throw thrown(vm, loaded.error)
     loaded.value.dispose()
+    const late = vm.runtime.executePendingJobs()
+    if (late.error) throw thrown(vm, late.error)
+    if ("load" in call) {
+      const is = vm.getProp(vm.global, "__throneCheck").consume((one) => vm.typeof(one))
+      if (is !== "function") throw new Its("it waits as it loads: a check answers at once")
+      return ""
+    }
+    const { request, bytes, secrets } = call
     // Every byte that is there: a mark at the head of a text would otherwise be left out. As JSON, in
     // which a zero does not end it.
     const body = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)
@@ -69,7 +109,7 @@ async function judge({ code, request, bytes, secrets }: CheckCall): Promise<stri
     )
     if (said.error) {
       const error = thrown(vm, said.error)
-      throw performance.now() >= until ? new Error(`the check took over ${checkMs} ms`) : error
+      throw performance.now() >= until ? new Its(`the check took over ${checkMs} ms`) : error
     }
     return said.value.consume((one) => vm.getString(one))
   } finally {
@@ -86,8 +126,8 @@ globalThis.addEventListener("message", ({ data }: MessageEvent<ToCheck>) => {
   void judge(data).then(
     (said) => postMessage({ id: data.id, said } satisfies FromCheck),
     (error: unknown) => {
-      // What a failure left behind is nobody's.
-      made = undefined
+      // What a failure of the engine's own left behind is nobody's.
+      if (!(error instanceof Its)) made = undefined
       postMessage({
         id: data.id,
         error: error instanceof Error ? error.message : "the check failed",

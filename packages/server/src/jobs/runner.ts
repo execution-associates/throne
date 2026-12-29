@@ -551,15 +551,23 @@ export class JobRunner implements JobWorkService {
     })
   }
 
-  /** The code of a job's own check of who calls its webhook, as its revision has it. */
+  /**
+   * A job's own check of who calls its webhook, as its revision was built. It is a stranger who asks, so
+   * nothing is built for it: that is done as the job is saved, and as throne starts (`readyChecks`).
+   */
   async checkCode(job: Job): Promise<string | undefined> {
-    if (job.spec.files?.[checkFile] === undefined) return undefined
-    const dir = join(this.deps.root, job.id, `r${job.revision}`)
-    const kept = await this.deps.store.buildOf(job.id, job.revision)
-    // One that an earlier throne built has it not yet.
-    if (!built(dir, kept?.lock) || checkOf(dir) === undefined)
-      await this.build(job.id, job.revision)
-    return checkOf(dir)
+    return job.spec.files?.[checkFile] === undefined
+      ? undefined
+      : checkOf(join(this.deps.root, job.id, `r${job.revision}`))
+  }
+  /** Builds the jobs whose check of who calls isn't there: an earlier throne made none, or the folder went. */
+  async readyChecks(): Promise<void> {
+    for (const job of await this.deps.store.list()) {
+      if (!job.triggers.some((one) => (one.config as { check?: boolean }).check === true)) continue
+      if ((await this.checkCode(job)) !== undefined) continue
+      const build = await this.build(job.id, job.revision)
+      if (!build.ok) this.deps.log?.(`jobs: ${job.name}'s webhook.ts is not ready: ${build.error}`)
+    }
   }
 
   /** How a run ended, if it does within `ms`. */

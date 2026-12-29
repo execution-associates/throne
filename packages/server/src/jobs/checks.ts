@@ -8,16 +8,14 @@ const workerUrl = new URL(
   Bun.isStandaloneExecutable ? "./jobs/check-worker.ts" : "./check-worker.ts",
   import.meta.url,
 )
-/** How many may wait for their turn: more than that are strangers knocking. */
-const mostWaiting = 50
+/** How many may wait for their turn, of one webhook and of all: more than that are strangers knocking. */
+const mostWaiting = { one: 10, all: 100 }
 /** Past what a check may compute: the time to begin the thread as well. */
 const patienceMs = checkMs + 2500
 const idleMs = 60_000
 
 let thread: Worker | undefined
 let resting: ReturnType<typeof setTimeout> | undefined
-let turn: Promise<unknown> = Promise.resolve()
-let waiting = 0
 let n = 0
 
 const end = () => {
@@ -25,7 +23,8 @@ const end = () => {
   thread?.terminate()
   thread = undefined
 }
-const one = (call: CheckCall): Promise<string> => {
+type Call = CheckCall | { readonly code: string; readonly load: true }
+const one = (call: Call): Promise<string> => {
   clearTimeout(resting)
   const worker = (thread ??= new Worker(workerUrl))
   const id = ++n
@@ -58,11 +57,39 @@ const one = (call: CheckCall): Promise<string> => {
   })
 }
 
-/** What a check says, as JSON (`judged`). */
-export function runCheck(call: CheckCall): Promise<string> {
-  if (waiting >= mostWaiting) return Promise.reject(new Busy("too many callers at once"))
-  waiting++
-  const mine = turn.then(() => one(call))
-  turn = mine.catch(() => undefined).finally(() => void waiting--)
-  return mine
+const queues = new Map<string, Array<() => Promise<unknown>>>()
+let waiting = 0
+let going = false
+/** One after the other, and each webhook in its turn: one that many knock at holds up no other. */
+const go = async () => {
+  if (going) return
+  going = true
+  for (;;) {
+    const [next] = queues
+    if (!next) break
+    const [key, queue] = next
+    const work = queue.shift()!
+    queues.delete(key)
+    if (queue.length > 0) queues.set(key, queue)
+    waiting--
+    await work().catch(() => undefined)
+  }
+  going = false
 }
+const inTurn = (key: string, call: Call): Promise<string> => {
+  const queue = queues.get(key) ?? []
+  if (queue.length >= mostWaiting.one || waiting >= mostWaiting.all)
+    return Promise.reject(new Busy("too many callers at once"))
+  return new Promise<string>((done, fail) => {
+    queue.push(() => one(call).then(done, fail))
+    queues.set(key, queue)
+    waiting++
+    void go()
+  })
+}
+
+/** What a check says, as JSON (`judged`). `of`: whose turn it is, a webhook's or some of its callers'. */
+export const runCheck = (call: CheckCall, of = ""): Promise<string> => inTurn(of, call)
+/** Loads a check as a save does: refused with why where it can't be. */
+export const loadCheck = async (code: string): Promise<void> =>
+  void (await inTurn("a save", { code, load: true }))
