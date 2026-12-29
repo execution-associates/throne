@@ -22,6 +22,7 @@ import { serveMcp } from "../../server/src/mcp.ts"
 import { Sealer } from "../../server/src/sealer.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { asClient, asPage, asProgram } from "./apps/secrets.ts"
+import { Shell } from "./shell/shell.ts"
 import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
 import { opened } from "./db/sqlite.ts"
@@ -39,6 +40,10 @@ export interface Env {
   readonly MACHINE: string
   /** The site's own origin, where the person's page is. */
   readonly SITE: string
+  /** Where the site has the shell's files; "" where it has none. */
+  readonly SHELL: string
+  /** Whether it reaches the internet. */
+  readonly SHELL_NET: boolean
   /** Where its pages' frames are loaded from; SITE where they have no place of their own. */
   readonly PAGES: string
   /** What it cannot do itself: its alarm, and the isolates its jobs run in. */
@@ -99,8 +104,20 @@ export class Machine extends DurableObject<Env> {
         (one) => !refusedOffLocal("access", one.name, true) && !one.path.startsWith("log/settings"),
       )
       .map((one) => `${one.method} ${one.path}`)
+      .concat(this.env.SHELL ? ["GET shell"] : [], this.env.SHELL_NET ? ["GET shell/net"] : [])
     const app = httpHandler([
       route("/api/offers", () => Response.json({ offers })),
+      // Where its files are, and what its disk is called in the browser: each account's is its own.
+      ...(this.env.SHELL
+        ? [
+            route("/api/shell", () =>
+              Response.json({
+                files: this.env.SHELL,
+                disk: `throne-${this.env.MACHINE.slice(0, 24)}`,
+              }),
+            ),
+          ]
+        : []),
       route("/mcp", ({ request }) =>
         asClient(() =>
           serveMcp(request, tools, () => gatewayInstructions(this.parts.apps.gateway)),
@@ -154,6 +171,28 @@ export class Machine extends DurableObject<Env> {
     }
   }
 
+  private shell: Shell | undefined
+  private async shellOver(db: Db): Promise<Shell> {
+    const { AGENTS } = this.env
+    const shell = (this.shell = new Shell({
+      db,
+      pages: () => AGENTS.shells(),
+      say: (page, text) => AGENTS.tellShell(page, text),
+      changed: () => this.parts.agents.moved(),
+    }))
+    await shell.load()
+    return shell
+  }
+  /** What the page with the shell says, and that it is gone (guard.ts). */
+  async shellSaid(page: string, said: string): Promise<void> {
+    await this.ready()
+    await this.shell?.heard(page, said)
+  }
+  async shellLeft(page: string): Promise<void> {
+    await this.ready()
+    await this.shell?.left(page)
+  }
+
   private docs: DocStore | undefined
   private jobs: Jobs | undefined
   private parts!: Parts
@@ -171,6 +210,7 @@ export class Machine extends DurableObject<Env> {
       hold: (work) => this.ctx.waitUntil(work),
       jobs: () => this.jobs!,
       net: this.env.AGENTS,
+      ...(this.env.SHELL ? { shell: await this.shellOver(db) } : {}),
       actions: () => actions,
     })
     const { log, secrets } = this.parts

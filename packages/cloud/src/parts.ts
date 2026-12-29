@@ -12,6 +12,7 @@ import { Agents } from "./agents/agents.ts"
 import { Heard } from "./agents/heard.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { type AppsPart, cloudApps } from "./apps/apps.ts"
+import type { Shell } from "./shell/shell.ts"
 import { cloudSecrets, type SecretsPart } from "./apps/secrets.ts"
 import { appTools } from "./apps/tools.ts"
 import { Chores } from "./chores.ts"
@@ -32,6 +33,7 @@ export interface PartsDeps {
   readonly pages: string
   readonly host: Pick<Host, "code" | "schema">
   readonly net: AgentHost
+  readonly shell?: Shell
   /** Every action the machine serves, which are its agents' tools. */
   readonly actions: () => ReadonlyArray<ThroneAction>
   readonly hold: (work: Promise<unknown>) => void
@@ -121,6 +123,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     secrets,
     sealer,
     net: deps.net,
+    ...(deps.shell ? { shell: deps.shell } : {}),
     apps: (address) =>
       appTools(apps.gateway, {
         ...owner,

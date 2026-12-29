@@ -131,6 +131,8 @@ export interface TurnsDeps {
   readonly agentOf: (session: string) => string | undefined
   readonly status: (session: string, status: Status, ended?: boolean) => Promise<void>
   readonly tools: (address: string) => Promise<ReadonlyMap<string, AgentTool>>
+  /** Whether there is a shell in the person's browser to be had. */
+  readonly shell: boolean
   /** The tools that the person said are always fine. */
   readonly allowed: () => Promise<ReadonlySet<string>>
   /** What no model may see; it throws when that is not known, and then nothing is sent. */
@@ -1046,7 +1048,9 @@ export class Turns {
       // After the others, so that what comes before them stays cached.
       ...[...added].flatMap((name) => tools.get(name) ?? []),
     ]
-    const system = [{ ...text(instructions(new Date())), cache_control: { type: "ephemeral" } }]
+    const system = [
+      { ...text(instructions(new Date(), this.deps.shell)), cache_control: { type: "ephemeral" } },
+    ]
     const head = `{"system":${hidden(system)},"tools":${hidden(
       offered.map(({ name, description, inputSchema }) => ({
         name,

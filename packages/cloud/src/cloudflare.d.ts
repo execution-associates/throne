@@ -7,11 +7,12 @@ declare global {
   type DurableObjectStorage = cf.DurableObjectStorage
   type DurableObjectState = Omit<
     cf.DurableObjectState,
-    "waitUntil" | "facets" | "exports" | "acceptWebSocket" | "getWebSockets"
+    "waitUntil" | "facets" | "exports" | "acceptWebSocket" | "getWebSockets" | "getTags"
   > & {
     waitUntil(work: Promise<unknown>): void
     acceptWebSocket(socket: WebSocket, tags: string[]): void
     getWebSockets(tag: string): WebSocket[]
+    getTags(socket: WebSocket): string[]
     readonly exports: OwnExports
     readonly facets: {
       get(
@@ -23,6 +24,8 @@ declare global {
         everything(): Promise<Response>
         fleet(): Promise<string>
         endStreams(): Promise<void>
+        shellSaid(page: string, said: string): Promise<void>
+        shellLeft(page: string): Promise<void>
       }
       /** Ends it as it stands; the next `get` starts it anew. */
       abort(name: string, reason: Error): void

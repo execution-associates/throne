@@ -30,6 +30,8 @@ export interface Machine {
   readonly name: string
   readonly kind: "cloud" | "own"
   readonly way: Way
+  /** The path on this page's own origin that its sockets are below, where it has one. */
+  readonly at?: string
   readonly reach: Reach
   /**
    * What it can do, by its own word: each of its API's methods and paths, "POST agents". None: all
@@ -204,8 +206,13 @@ export const setSteady = (next: Steady) => void (now = next)
 export const offers = (what: string): boolean => offered()?.includes(what) ?? true
 /** The same of what a throne on a machine has not, or has in another way: only where it is said. */
 export const says = (what: string): boolean => offered()?.includes(what) ?? false
-/** Whether there is a machine under it, with terminals to look at and to open. */
+/** Whether there are terminals to open. */
 export const hasTerminals = (): boolean => offers("POST terminals")
+/** Whether an agent runs in one, to be looked at beside its Chat: on a machine, and nowhere else. */
+export const agentsInTerminals = (): boolean => hasTerminals() && !says("GET shell")
+
+/** The browser's own, whatever stands in its place on a page of several machines (front.ts). */
+export const NativeSocket = globalThis.WebSocket
 
 /** What the one Throne of a page said, where it said anything (`commands.ts`, fleetChanges). */
 let said: ReadonlyArray<string> | undefined

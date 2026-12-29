@@ -8,6 +8,7 @@
 // answer for the person is not among its tools at all (`never`).
 import type { Tool } from "../../../server/src/mcp.ts"
 import { forAgent } from "../../../server/src/own-server.ts"
+import { browser, inBrowser } from "../shell/shell.ts"
 import type { AgentHost } from "./host.ts"
 
 export interface AgentTool {
@@ -45,10 +46,15 @@ export const everyTime: ReadonlySet<string> = new Set([
 
 /** Answers for the person, or decides what needs their answer: no agent has these. */
 const never = new Set(
-  `answer_permission answer_question answer_questions press_dialog_key send_terminal_keys send_terminal
+  `answer_permission answer_question answer_questions press_dialog_key
   queue_message unqueue_message set_allowed_tools inbox_answer inbox_drop inbox_reopen
-  update_settings set_claude_api set_agent_defaults list_terminals read_terminal
-  interrupt_terminal report_modal read_secret update_ui_state report_scheme`.split(/\s+/),
+  update_settings set_claude_api set_agent_defaults
+  report_modal read_secret update_ui_state report_scheme`.split(/\s+/),
+)
+/** Of the shell in the person's browser, as they have it: none of these is there without one. */
+const terminals = new Set(
+  `list_terminals start_terminal read_terminal send_terminal send_terminal_keys interrupt_terminal
+  close_terminal`.split(/\s+/),
 )
 /** Which apps there are, who may use them and whose events are taken: the person's to say. */
 const persons = /gateway|^(?:get|set)_mcp_event_(?:server|policy)/
@@ -60,6 +66,8 @@ const readers = new Set([
   "wait_agent",
   "get_replies",
   "page_events",
+  // What a screen shows, which is a program's word and never the person's.
+  "read_terminal",
 ])
 /** Their one effect is on the agent's own exchange with whoever asked it. */
 export const free: ReadonlySet<string> = new Set([
@@ -75,6 +83,7 @@ const first = new Set(
   `web_fetch run_code find_tools ask_user get_ask withdraw_ask reply_message
   list_docs read_doc create_doc update_doc search_log
   read_file write_file open_page
+  list_terminals start_terminal read_terminal send_terminal send_terminal_keys
   list_jobs get_job run_job get_run read_run_log
   list_agents create_agent send_agent get_replies wait_agent archive_agent`.split(/\s+/),
 )
@@ -88,8 +97,12 @@ export interface ToolDeps {
   /** The connected apps' that it was granted (apps/tools.ts). */
   readonly apps: ReadonlyArray<Tool>
   readonly net: Pick<AgentHost, "page" | "run">
+  /** Whether there is a shell to have terminals in. */
+  readonly shell: boolean
 }
 
+const shellSays =
+  "You have no computer of your own, but the person's browser has a small Linux (Alpine, arm64) with terminals that you and they share: start_terminal opens one beside you, send_terminal types a line and presses Enter, send_terminal_keys presses keys, read_terminal shows the screen. Use them as they would: type, look at the screen, go on. sudo needs no password, apk add installs programs. It runs only while Throne is open in their browser, and says so when it is not."
 const plain = (properties: Record<string, unknown>, required: ReadonlyArray<string>) => ({
   type: "object",
   properties,
@@ -106,12 +119,32 @@ const started = (whole: Record<string, unknown>) => ({
   ),
 })
 const always = () => true
+/**
+ * A tool for terminals as an agent has it: for those of the shell alone, as another agent is spoken to
+ * with tools of its own, and one that it opens is a tab beside it.
+ */
+const inShell =
+  (name: string, address: string, run: Tool["run"]): Tool["run"] =>
+  async (args) => {
+    if (name === "start_terminal") {
+      const { machine: _machine, parent: _parent, ...given } = args
+      return run(address === "" ? given : { ...given, parent: address })
+    }
+    if (name === "list_terminals") return run({ machine: browser })
+    if (!inBrowser(String(args.address)))
+      throw new Error(
+        "That is no terminal of the shell: list_terminals has those. For an agent use read_agent and send_agent.",
+      )
+    return run(args)
+  }
 const no = () => false
 
 /** Every tool of the agent at `address`, by name. */
 export function toolsOf(deps: ToolDeps, address: string): ReadonlyMap<string, AgentTool> {
   const tools: AgentTool[] = [...forAgent(deps.throne, "claude", address), ...deps.asks(address)]
-    .filter(({ name }) => !never.has(name) && !persons.test(name))
+    .filter(
+      ({ name }) => !never.has(name) && !persons.test(name) && (deps.shell || !terminals.has(name)),
+    )
     .map(({ name, description, inputSchema: whole, run }) => {
       const inputSchema = name === "create_agent" ? started(whole) : whole
       const reads = deps.gets.has(name) || readers.has(name)
@@ -127,7 +160,7 @@ export function toolsOf(deps: ToolDeps, address: string): ReadonlyMap<string, Ag
             : reads || free.has(name)
               ? no
               : always,
-        run,
+        run: terminals.has(name) ? inShell(name, address, run) : run,
         ...(everyTime.has(name) ? { everyTime: true as const } : {}),
       }
     })
@@ -218,8 +251,8 @@ export const findTool = {
   inputSchema: plain({ words: { type: "string" } }, ["words"]),
 }
 
-export const instructions = (now: Date) =>
-  `You are an agent in Throne, working for one person, in the cloud. You have no computer: no shell, no programs, no repositories. You have the tools listed, and find_tools for what else Throne can do, with the apps the person connected among it.
+export const instructions = (now: Date, shell: boolean) =>
+  `You are an agent in Throne, working for one person, in the cloud. ${shell ? shellSays : "You have no computer: no shell, no programs, no repositories."} You have the tools listed, and find_tools for what else Throne can do, with the apps the person connected among it.
 Today is ${now.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", year: "numeric", month: "long", day: "numeric" })} (UTC).
 - Do all of what was asked, then answer in a few plain sentences. The person can close the page meanwhile and come back.
 - Find out what you can look up instead of guessing, and give the address of a page you rely on. Say so when something could not be found.

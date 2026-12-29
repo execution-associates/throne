@@ -41,6 +41,7 @@ import type { AgentHost } from "./host.ts"
 import { runOn } from "./sdk.ts"
 import { everyTime, type AgentTool, free, toolsOf } from "./tools.ts"
 import { Turns } from "./turns.ts"
+import type { Shell } from "../shell/shell.ts"
 import { mostDeep, speakAs, speaker } from "./who.ts"
 
 /** Of throne's actions for agents, terminals, bots and settings, those that need no machine. */
@@ -57,6 +58,8 @@ const there = new Set(
   get_ui_state update_ui_state list_providers get_models list_profiles list_subagents
   get_naming report_modal`.split(/\s+/),
 )
+/** And of a shell, where the deployment has one for its person's browser. */
+const shells = new Set(["start_terminal", "close_terminal", "send_terminal_keys"])
 /** Its part of throne that others serve here (parts.ts): it is not this file's to refuse. */
 const others = /gateway|_push|^notify$|_access$|_people|bot_person|secret|^(get|update)_settings$/
 
@@ -68,6 +71,8 @@ export interface AgentsDeps {
   readonly log: EventLog
   readonly secrets: Pick<SecretsPart, "secrets" | "hidden">
   readonly sealer: Seal
+  /** The shell in the person's browser, where the deployment has one. */
+  readonly shell?: Shell
   readonly net: Pick<AgentHost, "models" | "ask" | "left" | "page" | "run" | "tell">
   /** What the connected apps give the agent at an address (apps/tools.ts); "" for any agent. */
   readonly apps: (address: string) => Promise<ReadonlyArray<Tool>>
@@ -171,6 +176,7 @@ export class Agents {
     const { models } = here
     const core = new Core({
       db: deps.db,
+      ...(deps.shell ? { shell: deps.shell } : {}),
       model: models[0]?.id ?? "",
       changed: () => agents.moved(),
       idle: ({ address, title }, session) => {
@@ -200,6 +206,7 @@ export class Agents {
       models,
       agentOf: (session) => core.agentOf(session),
       status: (...args) => core.status(...args),
+      shell: deps.shell !== undefined,
       tools: (address) => this.toolsAt(address),
       allowed: () => this.allowed(),
       masks: () => this.masks(),
@@ -308,7 +315,7 @@ export class Agents {
       }),
     ].filter(({ name }) => there.has(name) || !others.test(name))
     return [
-      ...all.map((one) => (there.has(one.name) ? this.served(one) : { ...one, run: absent })),
+      ...all.map((one) => (this.works(one.name) ? this.served(one) : { ...one, run: absent })),
       ...this.own(),
     ].map((one) =>
       personal.has(one.name)
@@ -550,6 +557,7 @@ export class Agents {
             asOwn(tool, this.deps.asking),
           ),
         apps: hidden(apps),
+        shell: this.deps.shell !== undefined,
         net: this.deps.net,
       },
       address,
@@ -626,10 +634,14 @@ export class Agents {
       }),
     )
   }
+  /** Whether one of throne's own for agents and terminals works here. */
+  private works(name: string): boolean {
+    return there.has(name) || (this.deps.shell !== undefined && shells.has(name))
+  }
   /** The actions that can work here: another's route is there, and says why it doesn't. */
   able(actions: ReadonlyArray<ThroneAction>): ReadonlyArray<ThroneAction> {
     const refused = new Set(
-      this.actions.map((one) => one.name).filter((name) => !there.has(name) && !own.test(name)),
+      this.actions.map((one) => one.name).filter((name) => !this.works(name) && !own.test(name)),
     )
     if (!this.here.own) refused.add("set_model_key")
     return actions.filter(({ name }) => !refused.has(name))

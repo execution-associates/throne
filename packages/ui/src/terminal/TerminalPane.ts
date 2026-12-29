@@ -4,6 +4,7 @@ import type { TerminalControl, TerminalNotice } from "@throne/protocol"
 import { FitAddon } from "@xterm/addon-fit"
 import { ImageAddon } from "@xterm/addon-image"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { type TermSocket, termSocket } from "../linux/shell.ts"
 import { arrowsToColumn, arrowsToRow } from "./clickArrows.ts"
 import {
   holdClipboard,
@@ -318,7 +319,7 @@ export const AttachTerminal = Mount.makeStream(
               program?: string | null | undefined
             }
             let current: Args | undefined
-            let socket: WebSocket | undefined
+            let socket: TermSocket | undefined
             let watching = true
             let tries = 0
             let retry: ReturnType<typeof setTimeout> | undefined
@@ -368,14 +369,13 @@ export const AttachTerminal = Mount.makeStream(
               const previous = socket
               socket = undefined
               previous?.close()
-              const scheme = location.protocol === "https:" ? "wss" : "ws"
               const query = new URLSearchParams({
                 t: args.address,
                 cols: String(term.cols),
                 rows: String(term.rows),
               })
               if (watching) query.set("observe", "1")
-              const next = new WebSocket(`${scheme}://${location.host}/ws/term?${query}`)
+              const next = termSocket(query)
               next.binaryType = "arraybuffer"
               let reason: string | undefined
               let joined = false
@@ -682,6 +682,7 @@ export const TerminalPane = Html.component({
               "xterm-note absolute right-4 bottom-3 rounded-control border border-line bg-surface-deep px-2 py-1 text-12 text-muted",
             )
             .attr("role", "status")
-            .children(`Ended: ${model.reason}`),
+            // A whole sentence says why it isn't here.
+            .children(model.reason.endsWith(".") ? model.reason : `Ended: ${model.reason}`),
       ),
 })

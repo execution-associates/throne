@@ -15,6 +15,7 @@ import {
   openOf,
   pageFiles,
 } from "./address.ts"
+import { relay } from "./shell/relay.ts"
 import { heldSocket, stream, streamed } from "./agents/pages.ts"
 export { Guard } from "./guard.ts"
 export { AgentHost } from "./agents/host.ts"
@@ -40,6 +41,7 @@ export class Door extends WorkerEntrypoint<Env> {
       if (held) return held
       const live = streamed(request, url)
       if (live) return stream(live, guard)
+      if (url.pathname === "/ws/net/") return relay(request, guard, this.env)
     }
     return guard.fetch(new Request(to.url, request))
   }
