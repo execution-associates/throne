@@ -13,6 +13,12 @@
 // production's alone. It gets production's settings by name only (mod dir,
 // hostnames, VAPID subject), never its Access or bots listeners.
 //
+// `bun run dev --own-data` is `--server` on a database and state folder of the
+// checkout's own (scripts/dev-data.ts), with samples in it: everything can be
+// tried, docs edited included, new tables are there, and nothing in it is
+// production's. herdr-core is still production's, so the agents and terminals
+// are real.
+//
 // Vite runs in a sandbox of its own (isb.dev-web.yaml), as that sandbox's
 // `command:` under a FOREGROUND `isb up`, so the sandbox lives exactly as long
 // as this run: isb stops it when Vite exits, on a signal, or when whoever
@@ -28,10 +34,19 @@
 // second, and the kernel drops it even when the run is killed outright. A run
 // killed that way leaves its devices on the stopped sandbox; the next run
 // removes them before it starts.
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import type { Subprocess } from "bun"
-import { attempt, fail, main, notInCloud, root, sandboxEnv } from "../infra/src/checkout.ts"
+import {
+  attempt,
+  fail,
+  isbOutput,
+  main,
+  mustIsb,
+  notInCloud,
+  root,
+  sandboxEnv,
+} from "../infra/src/checkout.ts"
 import { tryLock } from "../infra/src/lock.ts"
 import "../infra/src/former-name.ts"
 
@@ -69,9 +84,13 @@ const freePort = (from: number, to: number): number | undefined => {
 }
 
 const children: Array<Subprocess> = []
+let ownData = false
+/** The device that publishes the build sandbox's Postgres on this machine's loopback. */
+const dataPort = "dev-data"
 const cleanup = () => {
   for (const child of children) child.kill()
   isbQuiet(["-q", "port", "rm", container, "backend", "vite"])
+  if (ownData) isbQuiet(["-q", "port", "rm", env.THRONE_SANDBOX!, dataPort])
 }
 process.on("exit", cleanup)
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
@@ -105,14 +124,52 @@ const child = (
   return { proc }
 }
 
+/** Makes ready the checkout's own database and state folder: what the server is told of them. */
+const prepareData = async (): Promise<Record<string, string>> => {
+  await mustIsb(["-q", "up", "-d"])
+  const made = await isbOutput(["exec", "dev", "--", "bun", "infra/verify/postgres.ts"])
+  const inside = made.match(/^postgresql:\S+$/m)?.[0]
+  if (!inside) return fail(`dev: the sandbox's Postgres did not start:\n${made}`)
+  const url = new URL(inside)
+  const port = freePort(5453, 5553) ?? fail("dev: no free loopback port in 5453-5553")
+  const sandbox = env.THRONE_SANDBOX!
+  isbQuiet(["-q", "port", "rm", sandbox, dataPort])
+  const spec = `127.0.0.1:${port}:${url.port}`
+  if (isbQuiet(["-q", "port", "add", sandbox, spec, "--name", dataPort]).exitCode !== 0)
+    fail("dev: could not publish the sandbox's Postgres")
+  url.port = String(port)
+  const folder = join(root, ".dev/own-data")
+  const state = join(folder, "state")
+  mkdirSync(state, { recursive: true })
+  const ready = Bun.spawnSync(["bun", "scripts/dev-data.ts", url.href, folder], {
+    cwd: root,
+    env,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "inherit",
+  })
+  if (ready.exitCode !== 0) fail("dev: could not make the preview's database")
+  return {
+    THRONE_DATABASE_URL: ready.stdout.toString().trim(),
+    THRONE_STATE_DIR: state,
+    THRONE_DOCS_WRITER: "1",
+  }
+}
+
 main(async () => {
   if (!Bun.which("tailscale")) fail("dev: tailscale is required")
   let withServer = env.THRONE_DEV_SERVER ?? ""
   for (const arg of process.argv.slice(2)) {
     if (arg === "--server") withServer = "1"
-    else fail(`dev: unknown argument ${arg} (--server runs the server with hot reload too)`, 2)
+    else if (arg === "--own-data") ownData = true
+    else
+      fail(
+        `dev: unknown argument ${arg} (--server runs the server with hot reload too, --own-data runs it on data of its own)`,
+        2,
+      )
   }
   if (withServer === "0") withServer = ""
+  if (ownData) withServer = "1"
   const share = (name: string) => {
     const path = join(root, "packages/share/dist", name)
     return existsSync(path) && statSync(path).size > 0
@@ -139,6 +196,9 @@ main(async () => {
     // Production's database: the Postgres server /etc/throne.env names (the
     // password is in ~/.pgpass, not the URL).
     const serverEnv: Record<string, string> = { ...env }
+    // Only ever for a database no other throne writes to.
+    delete serverEnv.THRONE_DOCS_WRITER
+    if (ownData) Object.assign(serverEnv, await prepareData())
     if (!serverEnv.THRONE_DATABASE_URL && existsSync("/etc/throne.env")) {
       try {
         const line = readFileSync("/etc/throne.env", "utf8")

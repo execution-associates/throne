@@ -570,7 +570,10 @@ if (runsLoops) {
   syncLinks()
   setInterval(syncLinks, 5 * 60_000)
 }
-const docs = new DocStore(store, { writer: runsLoops })
+// A dev server on a database of its own (`bun run dev --own-data`) is its only writer.
+const docs = new DocStore(store, {
+  writer: runsLoops || process.env.THRONE_DOCS_WRITER === "1",
+})
 const docSockets = new DocSockets(docs, ownerAccess)
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {

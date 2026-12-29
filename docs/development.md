@@ -1584,6 +1584,7 @@ bun run verify     # both at once; a pass on a checkout with nothing uncommitted
 bun run build      # the UI, then one binary with the UI inside: dist/throne, and the model gateway's bundle
 bun run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the throne on 127.0.0.1:8390
 bun run dev --server       # the same, plus this checkout's server with hot reload (bun --watch)
+bun run dev --own-data     # --server on a database of this checkout's own, with samples in it
 bun run plan       # what a deploy would change
 bun run deploy     # install what dist/ holds; the host restarts what changed
 bun run deploy:script  # build in the sandbox (checks first unless verified), then deploy
@@ -1651,6 +1652,19 @@ started here use this checkout's `mod/`. The explicit `THRONE_DEV_MOD_DIR`
 overrides the installed plugin check. Start a new agent from the dev page to try draft handoff:
 existing agents still connect to the server that started them. A server
 change that production should run still needs a deploy.
+
+On production's database a `--server` run has no tables or columns a new migration
+adds, and docs are read-only, since production is their one writer. `--own-data`
+is for trying such a change: `--server` on a database of the checkout's own
+(`scripts/dev-data.ts`: `throne_dev` in the build sandbox's throwaway Postgres,
+published on this machine's loopback while the run lasts) and a state folder
+in `.dev/own-data`. It has the checkout's tables, sample docs and pages, and
+`THRONE_DOCS_WRITER=1`, which makes the server the docs' writer and is never set
+on a database another throne writes to. What was tried is kept until the sandbox
+stops. Settings, bots, jobs and the Library start empty but for the samples. herdr-core is still
+production's, so **the agents and terminals in it are real**. A new migration needs the run
+started again. With no tap in its state folder, agents started there do not stream.
+Publishing a share and what the runner lease's holder does are still refused or left undone.
 
 ## The desktop app
 
@@ -2321,6 +2335,7 @@ What it covers and what it does not:
 | `THRONE_TAP`           | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                               |
 | `THRONE_TAP_PORT`      | `throne tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                          |
 | `THRONE_RUNNER`        | `0` for a throne beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                  |
+| `THRONE_DOCS_WRITER`   | `1` makes a throne with `THRONE_RUNNER=0` the docs' writer. Only `bun run dev --own-data` sets it: never on a database another throne writes to                                                                 |
 | `THRONE_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                                  |
 
 ### Bot alerts
