@@ -7,7 +7,6 @@ import { type AppModel, hasClaudeSession, chatOnly, viewOf } from "../model.ts"
 import { agentsRoute, type AgentTab, href } from "../routes.ts"
 import { Bar } from "../ui.ts"
 import { Icon } from "../icons.ts"
-import { Unmasked } from "../ui/unmasked.ts"
 import { Tag } from "../ui/Badge.ts"
 import { Button, HeaderMenuButton, RemoteLink } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
@@ -309,7 +308,6 @@ export const AgentView = (
           ),
       ],
     }),
-    Unmasked(h, terminal),
     // Other mods' panes, mirrored by the throne mod, above the chat (the terminal draws its own).
     viewOf(model, terminal) === "chat" &&
       h.section

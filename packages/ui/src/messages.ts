@@ -94,6 +94,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   TickedToast: { n: Schema.Number },
   ClosedToast: { n: Schema.Number },
   OpenedToast: { n: Schema.Number, ask: Schema.String },
+  /** The toast that says nothing masks the session on screen: its time up, or dismissed. */
+  ClosedUnmasked: { address: Schema.String, text: Schema.String },
   ClickedUndo: {},
   /** A line for the notice from a part of the screen that keeps its own state. */
   Noticed: { text: Schema.String },
