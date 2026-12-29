@@ -1,4 +1,4 @@
-import { says } from "../machines/machines.ts"
+import { says as offered } from "../machines/machines.ts"
 import { whoseName } from "../machines/whose.ts"
 import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
@@ -3009,7 +3009,7 @@ export const Creator = Html.component({
             grid(
               picker("Folder"),
               // The shell in this browser is the only one that such a throne has.
-              !says("GET shell") && machineRow,
+              !offered("GET shell") && machineRow,
               row(
                 "name",
                 "Name (optional)",
