@@ -23,6 +23,7 @@ declare global {
   interface WorkerCode {
     compatibilityDate: string
     compatibilityFlags: string[]
+    limits?: { cpuMs?: number; subRequests?: number }
     mainModule: string
     modules: Record<string, string | { js: string } | { json: unknown } | { text: string }>
     env: Record<string, unknown>

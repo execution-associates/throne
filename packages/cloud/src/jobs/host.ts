@@ -67,6 +67,8 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
       modules: whole(await code()),
       env: {},
       globalOutbound: exports.JobNet({}),
+      // Said, so that a script that never stops computing is ended whatever the default is.
+      limits: { cpuMs: 60_000, subRequests: 1000 },
     })).getEntrypoint() as Script
   }
 
