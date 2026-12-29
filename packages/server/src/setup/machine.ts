@@ -123,6 +123,8 @@ export interface MachineSetupDeps {
   readonly used: () => Promise<boolean>
   /** Throne's model gateway as a program here reaches it now, for omp: `http://127.0.0.1:<port>/llm`. */
   readonly gateway: () => string
+  /** A dev server with data of its own: production's entries in Oh My Pi's models.yml are unknown to it. */
+  readonly leavesOmp?: boolean
   readonly ownPorts: () => ReadonlyArray<number>
   /** Runs create_agent, as the UI does. */
   readonly createAgent: (args: Record<string, unknown>) => Promise<unknown>
@@ -690,6 +692,7 @@ export class MachineSetup {
 
   /** Oh My Pi's models.yml, with the providers connected here. Written before omp is installed too. */
   private async writeOmp(mine: Kept["providers"], saved: ReadonlyArray<Provider>) {
+    if (this.deps.leavesOmp) return
     const want = mine.flatMap(({ name, model }): ReadonlyArray<OmpProvider> => {
       const provider = saved.find((one) => one.name === name)
       if (!provider) return []
