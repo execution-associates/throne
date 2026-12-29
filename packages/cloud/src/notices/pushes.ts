@@ -104,7 +104,7 @@ export function cloudPushes(deps: PushesDeps) {
     acting: (caller) => log.acting(caller),
     target: async (principal) => {
       const found = await deps.events().target(principal)
-      return found?.kind === "agent" ? found : undefined
+      return found?.kind === "agent" || found?.kind === "bot" ? found : undefined
     },
     project: noProject,
     job: async (given) => {

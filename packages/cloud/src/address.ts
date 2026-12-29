@@ -30,7 +30,7 @@ const account = /^[A-Za-z0-9_-]{8,128}$/
 const machine = "[0-9a-f]{64}"
 const mark = "[0-9a-f]{20}"
 const hook = new RegExp(
-  `^(/hooks/(?:(?:jobs/trg|in/src)_[A-Za-z0-9]{1,64}|mcp-events/[A-Za-z0-9_-]{16,64}))/(${machine})-(${mark})$`,
+  `^(/hooks/(?:(?:jobs/trg|in/src|channels/ch)_[A-Za-z0-9]{1,64}|mcp-events/[A-Za-z0-9_-]{16,64}))/(${machine})-(${mark})$`,
 )
 const frame = new RegExp(`^/page-files/(${machine})-(${mark})((?:/[^/]+){3})(?:/.*)?$`)
 

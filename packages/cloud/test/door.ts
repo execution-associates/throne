@@ -15,7 +15,11 @@ export class Net extends Real {
     const path = url.pathname + url.search
     if (OUTSIDE && url.hostname.endsWith(".example.org"))
       return fetch(`${OUTSIDE}/web/${url.hostname}${path}`, init)
-    if (!url.hostname.endsWith(".example"))
+    // The two that a bot's channels are at are the test's own as well.
+    if (
+      !url.hostname.endsWith(".example") &&
+      !/^(api\.telegram\.org|slack\.com)$/.test(url.hostname)
+    )
       return Promise.resolve(new Response("a test asks nobody outside", { status: 599 }))
     const headers = new Headers(init.headers)
     headers.set("x-test-host", url.host)

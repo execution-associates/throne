@@ -115,10 +115,26 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     came,
     replaced: (server) => agents.replaced(server),
   })
+  const bots = cloudBots({
+    db,
+    files: files.store,
+    agents: () => agents,
+    jobs,
+    mayTurn: (other) => deps.host.mayTurn(other),
+    show: (frame) => deps.net.tell("chat", frame),
+    changing: (work) => jobs().changing(work),
+    hold,
+    asked: () => hold(notices.sweep()),
+    site,
+    here,
+    sealer,
+    filed: (ask) => agents.asks.filed?.(ask),
+    accepts: (device, payload) => notices.accepts(device, payload),
+  })
   const notices = cloudNotices({
     db,
     sealer,
-    site,
+    chat: bots.chat,
     asks: () => agents.asks.asks,
     terminals: () => agents.terminals(),
     hold,
@@ -151,24 +167,18 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     hold,
     idle: (agent) => jobs().happened("agent_idle", agent),
     bots: () => bots,
+    settled: (ask) =>
+      bots.channels
+        .settled(ask)
+        .catch((error: unknown) => console.log(`channels: not settled: ${String(error)}`)),
     actions: deps.actions,
-  })
-  const bots = cloudBots({
-    db,
-    files: files.store,
-    agents: () => agents,
-    jobs,
-    mayTurn: (other) => deps.host.mayTurn(other),
-    show: (frame) => deps.net.tell("chat", frame),
-    changing: (work) => jobs().changing(work),
-    hold,
-    asked: () => hold(notices.sweep()),
   })
   const heard = new Heard({
     db,
     terminals: () => agents.terminals(),
     send: (address, text, ifState) => agents.send(address, text, ifState),
     events: apps.events,
+    wake: bots.wake,
     pages: pages.events,
     pushes: pushes.delivery,
     hold: (work) => hold(jobs().changing(() => work)),
@@ -229,6 +239,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     answering,
     begin: async () => {
       await secrets.begin()
+      await bots.begin()
       await apps.begin()
     },
     goOn: async () => {

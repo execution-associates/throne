@@ -14,6 +14,7 @@
 // a tool's answer, so each is looked through before it is given (`hidden`), and the log as it is
 // kept. A job's run is handed the values it names, and what it prints and answers is looked through
 // by its runner.
+import { AsyncLocalStorage } from "node:async_hooks"
 import type { Db } from "@throne/chat-server/pg"
 import { ActionError, type ThroneAction } from "../../../server/src/actions.ts"
 import { AgentSecrets, type Seal } from "../../../server/src/agent-secrets.ts"
@@ -33,12 +34,21 @@ export const asClient = <A>(run: () => A): A => gatewayContext.run(owner, run)
 /** A program that holds a token of the person's, at throne's API: it may do what the site lets it. */
 const program: Caller = { ...owner, link: true }
 export const asProgram = <A>(run: () => A): A => gatewayContext.run(program, run)
-/** Runs what an agent asked for: throne knows whose reply, whose child and whose grants by it. */
-export const asAgent = <A>(address: string, run: () => A): A =>
-  gatewayContext.run({ ...owner, principal: `agent:${address}` }, run)
+const at = new AsyncLocalStorage<string>()
+/**
+ * Runs what an agent asked for: throne knows whose reply, whose child and whose grants by it. A bot is
+ * known by its name, as it is at another address each time it starts.
+ */
+export const asAgent = <A>(address: string, run: () => A, bot?: string): A =>
+  at.run(address, () =>
+    gatewayContext.run(
+      { ...owner, principal: bot === undefined ? `agent:${address}` : `bot:${bot}` },
+      run,
+    ),
+  )
 /** The agent that what runs now was asked for by, by its address. */
 export const askingAgent = (): string | undefined =>
-  /^agent:(.+)$/.exec(gatewayContext.getStore()?.principal ?? "")?.[1]
+  gatewayContext.getStore()?.principal === undefined ? undefined : at.getStore()
 /** An action that is done at whoever asks: an agent names no other's terminal, nor needs its own. */
 export const atItself = (one: ThroneAction): ThroneAction => ({
   ...one,

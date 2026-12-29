@@ -14,7 +14,7 @@ import {
   type ThroneAction,
 } from "../../../server/src/actions.ts"
 import { type AgentAskDeps, agentAskTools } from "../../../server/src/agent-asks-http.ts"
-import { AgentAsks } from "../../../server/src/agent-asks.ts"
+import { AgentAsks, type AgentAskView } from "../../../server/src/agent-asks.ts"
 import type { Seal } from "../../../server/src/agent-secrets.ts"
 import { toolsFor } from "../../../server/src/api-server-settings.ts"
 import { type ApiDeps, throneActions } from "../../../server/src/api.ts"
@@ -80,6 +80,8 @@ export interface AgentsDeps {
   /** Counts one that an agent or a job starts, or answers why it may not. */
   readonly mayAgent: () => Promise<Refusal | null>
   readonly crowded: () => void
+  /** An ask was answered, or is over. */
+  readonly settled: (ask: AgentAskView) => Promise<void>
   /** The bots (bots/bots.ts). */
   readonly bots: () => CloudBots
   /** Why nothing more can be kept now. */
@@ -226,7 +228,9 @@ export class Agents {
       about: async (session) => {
         const of = await core.botOf(session)
         if (!of) return undefined
-        return of.other ? deps.bots().aboutOther(of.bot, of.other.name) : deps.bots().about(of.bot)
+        return of.other
+          ? { whole: true, words: await deps.bots().aboutOther(of.bot, of.other.name) }
+          : { whole: false, words: await deps.bots().about(of.bot) }
       },
       atOnce: deps.most.agents_at_once,
       crowded: deps.crowded,
@@ -255,6 +259,7 @@ export class Agents {
       refused: async () => (speaker().by === "person" ? undefined : onlyThem),
       changed: (ask) => {
         deps.hold(this.prompts.settled(ask).catch(() => undefined))
+        deps.hold(deps.settled(ask))
         this.delivery.kick()
         this.moved()
       },
@@ -341,7 +346,7 @@ export class Agents {
         call: core.call,
         replies,
         push: async () => 0,
-        chat: (request, rest) => deps.bots().chat.serveAdmin(request, rest),
+        chat: (request, rest) => deps.bots().serve(request, rest),
         actions: () => this.actions,
         hostname: "cloud",
       }),
@@ -640,7 +645,10 @@ export class Agents {
                   run: async (input) => {
                     const session = this.core.sessionAt(address)
                     const depth = (session ? await this.depthOf(session) : 0) + 1
-                    return speakAs({ depth }, () => asAgent(address, () => one.run(input)))
+                    const bot = this.terminals().find((it) => it.address === address)?.labels[
+                      "throne.bot"
+                    ]
+                    return speakAs({ depth }, () => asAgent(address, () => one.run(input), bot))
                   },
                 } satisfies AgentTool,
               ] as const,
@@ -671,7 +679,12 @@ export class Agents {
     return found && { ...found, machine: null, cwd: home }
   }
   /** The agent that takes an event, as it is now: another at the same address is not it. */
-  target(principal: string): Target | undefined {
+  async target(principal: string): Promise<Target | undefined> {
+    if (principal.startsWith("bot:")) {
+      const name = principal.slice(4)
+      if (!(await this.bots.load()).includes(name)) return undefined
+      return { kind: "bot", name, id: await this.deps.bots().idOf(name) }
+    }
     const one = this.core
       .fleet()
       .terminals.find((at) => principal === `agent:${at.address}` && at.live)

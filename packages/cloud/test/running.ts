@@ -133,6 +133,9 @@ export function onDisk(table: string): Record<string, unknown>[] {
   })
 }
 
+/** The alarms that are set, of every machine: what wakes one that nobody asks anything. */
+export const alarms = () => onDisk("_cf_ALARM")
+
 /** Writes to every machine's database, as it may stand from before; only while none is running. */
 export function change(...statements: string[]): void {
   changeWith("cloud_sessions", ...statements)
