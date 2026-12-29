@@ -60,6 +60,19 @@ describe("shortcuts", () => {
     expect(keysFor("sidebar", { gone: "mod+b" })).toBe("mod+b")
   })
 
+  it("a key that New task had taken goes back to its own shortcut", () => {
+    const old = { "new-task": "mod+b", sidebar: "", now: "" }
+    expect(keysFor("sidebar", old)).toBe("mod+b")
+    expect(keysFor("now", old)).toBe("")
+    expect(takenBy("terminal", { ...old, terminal: "mod+b" }).map((one) => one.id)).toEqual([
+      "sidebar",
+    ])
+    // Taken away on purpose afterwards, it stays away.
+    const { next } = withShortcut("sidebar", "", old)
+    expect(next).toEqual({ now: "", sidebar: "" })
+    expect(keysFor("sidebar", next)).toBe("")
+  })
+
   it("finds a key taken on either platform", () => {
     on("Linux x86_64")
     // ⌃K recorded on a Mac is the palette's Ctrl+K elsewhere.

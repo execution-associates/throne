@@ -270,7 +270,8 @@ export const steps: readonly string[] = [
   // A bot whose channel servers push through throne (bots.ts, `pushViaThrone`).
   `ALTER TABLE bots ADD COLUMN push_via_lasso BIGINT NOT NULL DEFAULT 0;`,
   // The plan_* tables, and task_id on both kinds of ask, hold what earlier releases kept.
-  // No code reads or writes them; the rows stay.
+  // Nothing shows them and the rows stay: setup/machine.ts counts them as use, and
+  // chat_asks' trigger still writes plan_version.
   `CREATE TABLE plan_areas (id TEXT PRIMARY KEY, data JSONB NOT NULL);
   CREATE TABLE plan_projects (id TEXT PRIMARY KEY, data JSONB NOT NULL,
     area_id TEXT GENERATED ALWAYS AS (data->>'areaId') STORED NOT NULL REFERENCES plan_areas);
