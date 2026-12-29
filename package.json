@@ -1,6 +1,6 @@
 {
   "name": "throne",
-  "version": "13.13.0",
+  "version": "13.13.2",
   "private": true,
   "workspaces": [
     "packages/docs",

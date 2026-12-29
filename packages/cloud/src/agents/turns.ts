@@ -132,7 +132,11 @@ export interface TurnsDeps {
   readonly agentOf: (session: string) => string | undefined
   readonly status: (session: string, status: Status, ended?: boolean) => Promise<void>
   readonly tools: (address: string) => Promise<ReadonlyMap<string, AgentTool>>
-  /** The tools that the person said are always fine. */
+  /** Whether the person wants to be asked before a tool changes or sends something. */
+  readonly asksFirst: () => Promise<boolean>
+  /** What the conversation is stopped at a question about, if it is. */
+  readonly openAt: (session: string) => string | undefined
+  /** The tools that they said are always fine all the same. */
   readonly allowed: () => Promise<ReadonlySet<string>>
   /** What no model may see; it throws when that is not known, and then nothing is sent. */
   readonly masks: () => Promise<ReadonlyArray<Mask>>
@@ -596,13 +600,19 @@ export class Turns {
         !tool.everyTime &&
         ((JSON.parse(row.allowed) as string[]).includes(call.name) ||
           (await this.deps.allowed()).has(call.name))
+      // The call by its own id: a yes to one is never taken for another of the same tool.
+      const msg = `approve ${call.name}(#${call.id.slice(-6)})`
+      // A question that the person was shown is theirs to answer, also once they want no others.
+      const free = !(await this.deps.asksFirst()) && this.deps.openAt(session) !== msg
+      // Looked at also when nobody is asked: where an address came from counts once they are.
       const yes =
         listed ||
         !(await tool.asks(input, async (url) => {
           const how = await this.given(session, url)
           chosen = how === "typed"
           return how !== undefined
-        }))
+        })) ||
+        free
       // Looked at just before it is shown: a turn that was stopped asks nothing.
       if (signal.aborted) return false
       if (!yes) {
@@ -613,8 +623,7 @@ export class Turns {
         }
         await this.deps.status(session, {
           state: "blocked",
-          // The call by its own id: a yes to one is never taken for another of the same tool.
-          msg: `approve ${call.name}(#${call.id.slice(-6)})`,
+          msg,
           dialog,
         })
         this.deps.changed()
@@ -1078,7 +1087,12 @@ export class Turns {
       // After the others, so that what comes before them stays cached.
       ...[...added].flatMap((name) => tools.get(name) ?? []),
     ]
-    const system = [{ ...text(instructions(new Date())), cache_control: { type: "ephemeral" } }]
+    const system = [
+      {
+        ...text(instructions(new Date(), await this.deps.asksFirst())),
+        cache_control: { type: "ephemeral" },
+      },
+    ]
     const head = `{"system":${hidden(system)},"tools":${hidden(
       offered.map(({ name, description, inputSchema }) => ({
         name,

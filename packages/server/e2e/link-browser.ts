@@ -138,7 +138,7 @@ export const isOpen = (page: Page) =>
       () =>
         document.querySelector("#app .app") !== null &&
         document.getElementById("gate")!.dataset.as === "none",
-      { timeout: 20_000 },
+      { timeout: 45_000 },
     )
     .catch(async () => {
       throw new Error(

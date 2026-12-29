@@ -12,15 +12,7 @@ import { missingWords, placeOfThing } from "../machines/everywhere.ts"
 import { JobView, listAllJobs } from "./client.ts"
 import { bodyClass, Health, pageClass, Problem } from "./parts.ts"
 import { RunsList } from "./RunsList.ts"
-import {
-  type CardFilter,
-  cardMatches,
-  cardState,
-  cardTab,
-  sortCards,
-  tabOf,
-  triggerLine,
-} from "./spec.ts"
+import { type CardFilter, cardMatches, cardState, sortCards, tabOf, triggerLine } from "./spec.ts"
 
 const StateFilter = Schema.Literals(["any", "attention", "running", "off"])
 const TriggerFilter = Schema.Literals(["any", "schedule", "webhook", "event", "hand"])
@@ -127,7 +119,7 @@ export const JobsIndex = Html.component({
           "job-card group relative flex min-h-row-2 min-w-0 flex-col gap-2 overflow-hidden rounded-surface border border-line bg-plate px-4 py-3 no-underline hover:border-faint hover:bg-hover",
           !job.enabled && "opacity-70",
         )
-        .attr("href", href(jobRoute(job.name, cardTab(job))))
+        .attr("href", href(jobRoute(job.name)))
         .attr("data-edge", state.edge ?? undefined)
         .attr("aria-label", `${shownName(job.name)}: ${state.line}`)
         .children(

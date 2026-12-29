@@ -14,7 +14,8 @@ export const AllowedToolsPanelMessage = UiSchema.TaggedEnum({
   Failed: { reason: Schema.String },
   Searched: { query: Schema.String },
   Toggled: { name: Schema.String },
-  Saved: { tools: Schema.Array(Schema.String) },
+  Asked: {},
+  Saved: { ask: Schema.Boolean, tools: Schema.Array(Schema.String) },
 })
 const M = AllowedToolsPanelMessage
 
@@ -26,13 +27,11 @@ export const LoadAllowedTools = Command.make("settings/LoadAllowedTools", {}, ()
 )
 export const SaveAllowedTools = Command.make(
   "settings/SaveAllowedTools",
-  { args: { tools: Schema.Array(Schema.String) }, mode: "queue" },
-  ({ tools }) =>
+  { args: { ask: Schema.Boolean, tools: Schema.Array(Schema.String) }, mode: "queue" },
+  (to) =>
     Effect.promise(async () => {
-      const answer = await saveAllowedTools(tools)
-      return answer.ok
-        ? M.Saved({ tools: answer.value.tools })
-        : M.Failed({ reason: answer.reason })
+      const answer = await saveAllowedTools(to)
+      return answer.ok ? M.Saved(answer.value) : M.Failed({ reason: answer.reason })
     }),
 )
 
@@ -40,8 +39,8 @@ export const SaveAllowedTools = Command.make(
 const shownMost = 40
 
 /**
- * Settings › Agents › Allowed tools: what the agents of a throne on no machine use without asking
- * first. Those that are allowed come first, so that what was given away is seen at once.
+ * Settings › Agents › Ask before acting: whether the agents of a throne on no machine ask first, and
+ * what they use without asking all the same. Those that are allowed come first, so that what was given away is seen at once.
  */
 export const AllowedToolsPanel = Html.component({
   name: "AllowedToolsPanel",
@@ -72,11 +71,19 @@ export const AllowedToolsPanel = Html.component({
         ? loaded.tools.filter((one) => one !== name)
         : [...loaded.tools, name]
       return $.evolve({ error: null, loaded: { ...loaded, tools } }).run(
-        SaveAllowedTools.make({ tools }),
+        SaveAllowedTools.make({ ask: loaded.ask, tools }),
       )
     },
-    Saved: ($, { tools }) =>
-      $.evolve({ loaded: (loaded) => (loaded === null ? null : { ...loaded, tools }) }),
+    Asked: ($) => {
+      const { loaded } = $.model
+      if (loaded === null) return $.model
+      const ask = !loaded.ask
+      return $.evolve({ error: null, loaded: { ...loaded, ask } }).run(
+        SaveAllowedTools.make({ ask, tools: loaded.tools }),
+      )
+    },
+    Saved: ($, to) =>
+      $.evolve({ loaded: (loaded) => (loaded === null ? null : { ...loaded, ...to }) }),
   },
   view: (h, { loaded, error, query }) => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean)
@@ -87,6 +94,37 @@ export const AllowedToolsPanel = Html.component({
     const given = found.filter((one) => allowed(one.name))
     const asked = found.filter((one) => !allowed(one.name))
     const id = h.id("allowed-tools-search")
+    const tools = (known: typeof AllowedTools.Type) => [
+      h.p
+        .key("about")
+        .class("text-12 text-muted")
+        .children("Tools that are on here are used without asking all the same."),
+      h.label.key("label").class("sr-only").attr("for", id).children("Search tools"),
+      h.input
+        .key("search")
+        .id(id)
+        .class(fieldClass("max-w-field min-w-0"))
+        .attr("type", "search")
+        .attr("spellcheck", "false")
+        .attr("autocomplete", "off")
+        .attr("placeholder", `Search ${known.asked.length} tools`)
+        .value(query)
+        .on("input", ({ value }) => M.Searched({ query: value })),
+      found.length === 0 && Empty(h, "No tool matches."),
+      ...[...given, ...asked.slice(0, shownMost)].map((one) =>
+        Switch(h, {
+          label: one.name,
+          hint: one.about,
+          on: allowed(one.name),
+          message: M.Toggled({ name: one.name }),
+        }),
+      ),
+      asked.length > shownMost &&
+        h.p
+          .key("more")
+          .class("text-12 text-muted")
+          .children(`${asked.length - shownMost} more: search to find one.`),
+    ]
     return Setting(
       h,
       {
@@ -96,44 +134,25 @@ export const AllowedToolsPanel = Html.component({
         summary:
           loaded === null
             ? unread(error)
-            : loaded.tools.length === 0
-              ? "Each is asked about"
-              : `${count(loaded.tools.length, "tool")} without asking`,
-        title: "Allowed tools",
+            : !loaded.ask
+              ? "Off"
+              : loaded.tools.length === 0
+                ? "On"
+                : `On, but for ${count(loaded.tools.length, "tool")}`,
+        title: "Ask before acting",
         hook: "allowed-tools",
         description:
-          "An agent asks you before it changes or sends something. A tool that is on here is used by every agent without asking, also when a page or a mail it read is what told it to. Leave on only what you would allow each time.",
+          "Agents work without stopping, and put what only you can decide in your Inbox. With this on, each waits for your yes before it changes or sends something. That is slower, and safer when agents read pages or mail by strangers, whose words could mislead them.",
       },
       error !== null && ErrorLine(h, error),
       loaded === null
         ? error === null && Loading(h, "Loading the tools…")
-        : h.div.class("flex min-w-0 flex-col gap-3").children(
-            h.label.key("label").class("sr-only").attr("for", id).children("Search tools"),
-            h.input
-              .key("search")
-              .id(id)
-              .class(fieldClass("max-w-field min-w-0"))
-              .attr("type", "search")
-              .attr("spellcheck", "false")
-              .attr("autocomplete", "off")
-              .attr("placeholder", `Search ${loaded.asked.length} tools`)
-              .value(query)
-              .on("input", ({ value }) => M.Searched({ query: value })),
-            found.length === 0 && Empty(h, "No tool matches."),
-            ...[...given, ...asked.slice(0, shownMost)].map((one) =>
-              Switch(h, {
-                label: one.name,
-                hint: one.about,
-                on: allowed(one.name),
-                message: M.Toggled({ name: one.name }),
-              }),
+        : h.div
+            .class("flex min-w-0 flex-col gap-3")
+            .children(
+              Switch(h, { label: "Ask before acting", on: loaded.ask, message: M.Asked() }),
+              ...(loaded.ask ? tools(loaded) : []),
             ),
-            asked.length > shownMost &&
-              h.p
-                .key("more")
-                .class("text-12 text-muted")
-                .children(`${asked.length - shownMost} more: search to find one.`),
-          ),
     )
   },
 })

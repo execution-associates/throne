@@ -82,7 +82,11 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Sign in",
   ]),
   {
-    ...row("agents", "allowed-tools", "Allowed tools", ["Use without asking"]),
+    ...row("agents", "allowed-tools", "Ask before acting", [
+      "Allowed tools",
+      "Permissions",
+      "Use without asking",
+    ]),
     needs: "GET agents/allowed-tools",
   },
   row("agents", "repos", "Repo folders", ["Git repos directories"]),

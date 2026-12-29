@@ -79,8 +79,14 @@ test("Jobs' addresses: tabs, a job and its tabs, a new one from a starter, a run
   expect(at("/jobs/nightly-backup")).toEqual({
     kind: "job",
     name: "nightly-backup",
+    tab: "home",
+  })
+  expect(at("/jobs/nightly-backup/overview")).toEqual({
+    kind: "job",
+    name: "nightly-backup",
     tab: "overview",
   })
+  expect(href(jobRoute("nightly-backup"))).toBe("/jobs/nightly-backup")
   expect(at("/jobs/nightly-backup/code")).toEqual({
     kind: "job",
     name: "nightly-backup",

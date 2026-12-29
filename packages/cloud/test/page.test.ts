@@ -132,6 +132,8 @@ const press = async (page: Page, text: string) => {
   }
 }
 
+beforeAll(() => as("account-ann-1", true).ask("PUT", "/api/agents/allowed-tools", { ask: true }))
+
 test("an agent is made from the page, asks there, and is answered; then the page lies still", async () => {
   script("Look at the reef", [
     { use: [["create_doc", { title: "Reef", text: "Two moorings." }]], say: "I will note it." },
@@ -300,7 +302,7 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
       .querySelector("input")!
       .click(),
   )
-  await shows(page, "1 tool without asking")
+  await shows(page, "On, but for 1 tool")
   const ann = as("account-ann-1", true)
   for (const over = Date.now() + 5000; Date.now() < over; await Bun.sleep(50))
     if ((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools.length > 0) break

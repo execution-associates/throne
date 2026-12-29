@@ -1,8 +1,9 @@
 // What an agent that believes a hostile page tries, and what only wears a machine out. Each of these
 // is an attack that has to come to nothing.
-import { expect, test } from "bun:test"
+import { beforeAll, expect, test } from "bun:test"
 import {
   allow,
+  askFirst,
   answer,
   docs,
   fleet,
@@ -24,6 +25,9 @@ const html = (text: string) => () =>
   new Response(text, { headers: { "content-type": "text/html" } })
 /** The one tool call it asks about, and its question. */
 const asks = async (address: string) => (await stands(ann, address, "blocked")).status.permission
+
+// The gate is what most of this is about: it is on here, as somebody sets it who wants to be asked.
+beforeAll(() => askFirst(ann))
 
 // ---- 1. an address carries out what was read ----------------------------------------------------
 
