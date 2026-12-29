@@ -73,7 +73,7 @@ const journeysAtOnce = atOnce(4 / 3, 14)
 const serverWorkers = atOnce(2, 12)
 // Each starts a machine on Cloudflare's runtime, and some a Chrome; one starts eight more (stores.test.ts):
 // few beside the journeys, which take longer than all of these.
-const cloudWorkers = Math.max(2, Math.min(4, Math.floor(free / 8)))
+const cloudWorkers = Math.max(cpus < 16 ? 2 : 3, Math.min(4, Math.floor(free / 8)))
 const tests = (database: string | undefined): Array<Job> => [
   {
     kind: "test",

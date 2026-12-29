@@ -183,20 +183,18 @@ test("as many runs compute as may, and the rest wait their turn; the person hear
     now--
     return new Response("ok")
   })
-  // A time limit is for the run's own time: what it waits here is none of it.
   await make(
     ann,
     "tide",
     `return yield* Effect.promise(() => fetch("https://sea.example/").then((one) => one.status))`,
-    { settings: { timeout_seconds: 10 } },
   )
   for (let n = 0; n < 5; n++) expect((await run(ann, "tide")).id).toBeString()
   await until(async () => waiting.length === 2)
   expect((await runs(ann, "tide")).filter((one) => one.status === "queued")).toHaveLength(3)
   for (const together of [2, 2, 1]) {
     await until(async () => waiting.length === together)
-    // The last has then waited longer than its limit.
-    await Bun.sleep(5000)
+    // A third that didn't wait would be there by now.
+    await Bun.sleep(1000)
     for (const go of waiting.splice(0)) go()
   }
   await all(ann, "tide", "succeeded", 5)
@@ -206,6 +204,27 @@ test("as many runs compute as may, and the rest wait their turn; the person hear
   expect(meter.limited.filter((one) => one.limit === "runs_at_once")).toEqual([
     { machine: await idOf("account-ann-1"), limit: "runs_at_once", most: 2, until: null },
   ])
+}, 60_000)
+
+test("a run's time limit is for its own time, and what it was held for is none of it", async () => {
+  await make(di, "swell", `yield* sleep("4 seconds"); return 1`, {
+    settings: { timeout_seconds: 600 },
+  })
+  const [held, slow] = [await run(di, "swell"), await run(di, "swell")]
+  await all(di, "swell", "waiting", 2)
+  await cut()
+  const hour = 3_600_000
+  changeWith(
+    "cloud_sessions",
+    `UPDATE job_runs SET started_at=started_at-${hour} WHERE ended_at IS NULL`,
+  )
+  changeWith("cloud_sessions", `UPDATE job_flows SET held_ms=${hour} WHERE run='${held.id}'`)
+  await start()
+  expect((await all(di, "swell", "succeeded", 1))[0].id).toBe(held.id)
+  expect((await all(di, "swell", "cancelled", 1))[0]).toMatchObject({
+    id: slow.id,
+    error: "timed out after 600 seconds",
+  })
 }, 60_000)
 
 test("past the day's runs one that is asked for is refused, and one that is due waits until it may", async () => {
