@@ -5,9 +5,8 @@
 // absolute path answered. The browser types that path where the paste landed,
 // so the agent reads the file from its own machine. Only ever written, never
 // run or served back.
-import { link, mkdir, open, readdir, rm, stat, unlink, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { basename, join } from "node:path"
+import { homedir, link, mkdir, open, readdir, rm, stat, unlink, writeFile } from "./disk.ts"
 import { adoptFolderScript } from "./former-name.ts"
 
 /** The largest file taken here: on this machine, and through herdr-core to another. */
