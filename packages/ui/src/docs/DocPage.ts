@@ -18,6 +18,7 @@ import {
   DocRead,
   docHistory,
   docsChanged,
+  pinDoc,
   docsChanges,
   readDoc,
   renameDoc,
@@ -100,6 +101,8 @@ export const DocPageMessage = UiSchema.TaggedEnum({
   FailedRenameDoc: { reason: Schema.String },
   SucceededArchiveDoc: { doc: DocRead },
   FailedArchiveDoc: { reason: Schema.String },
+  SucceededPinDoc: { doc: DocRead },
+  FailedPinDoc: { reason: Schema.String },
   ClickedCancelDelete: {},
   ClickedConfirmDelete: {},
   SucceededDeleteDoc: {},
@@ -166,6 +169,18 @@ export const RenameOneDoc = Command.make(
       if (!got.ok) return DocPageMessage.FailedRenameDoc({ reason: got.reason })
       docsChanged()
       return DocPageMessage.SucceededRenameDoc({ doc: got.value })
+    }),
+)
+
+export const PinOneDoc = Command.make(
+  "docs/PinOneDoc",
+  { args: { id: Schema.String, pinned: Schema.Boolean } },
+  ({ id, pinned }) =>
+    Effect.promise(async () => {
+      const got = await pinDoc(id, pinned)
+      if (!got.ok) return DocPageMessage.FailedPinDoc({ reason: got.reason })
+      docsChanged()
+      return DocPageMessage.SucceededPinDoc({ doc: got.value })
     }),
 )
 
@@ -316,6 +331,13 @@ export const DocPage = Html.component({
               return $.model.historyOpen
                 ? closed.evolve({ historyOpen: false, viewing: null, pastText: null })
                 : closed.evolve({ historyOpen: true }).run(ReadHistory.make({ id: $.props.id }))
+            case "pin":
+            case "unpin":
+              return $.model.busy
+                ? closed
+                : closed
+                    .evolve({ busy: true, error: null })
+                    .run(PinOneDoc.make({ id: $.props.id, pinned: id === "pin" }))
             case "archive":
             case "unarchive":
               return $.model.busy
@@ -397,9 +419,17 @@ export const DocPage = Html.component({
     SucceededRenameDoc: ($, { doc }) =>
       $.evolve({
         doc: (was) =>
-          was === null || was.updatedAt > doc.updatedAt
+          was === null
             ? was
-            : { ...was, title: doc.title, updatedAt: doc.updatedAt },
+            : {
+                ...was,
+                // Neither is an edit, so the time says nothing of them. A read made
+                // before this page's own change is passed over; one follows it.
+                ...($.model.busy ? {} : { archived: doc.archived, pinnedAt: doc.pinnedAt ?? null }),
+                ...(was.updatedAt > doc.updatedAt
+                  ? {}
+                  : { title: doc.title, updatedAt: doc.updatedAt }),
+              },
       }),
     FailedRenameDoc: ($, { reason }) => $.evolve({ error: reason }),
     SucceededArchiveDoc: ($, { doc }) =>
@@ -412,6 +442,21 @@ export const DocPage = Html.component({
         }),
       ),
     FailedArchiveDoc: ($, { reason }) => $.evolve({ busy: false, error: reason }),
+    SucceededPinDoc: ($, { doc }) => {
+      const pinnedAt = doc.pinnedAt ?? null
+      return $.evolve({
+        busy: false,
+        doc: (was) => (was === null ? doc : { ...was, pinnedAt }),
+      }).emit(
+        DocPageEvents.Noticed({
+          text:
+            pinnedAt === null
+              ? `Unpinned ${doc.title}.`
+              : `Pinned ${doc.title} to the top of the Library.`,
+        }),
+      )
+    },
+    FailedPinDoc: ($, { reason }) => $.evolve({ busy: false, error: reason }),
     ClickedCancelDelete: ($) => $.evolve({ deleting: false }),
     ClickedConfirmDelete: ($) =>
       $.model.busy
@@ -696,6 +741,13 @@ export const DocPage = Html.component({
                     label: model.historyOpen ? "Hide history" : "History",
                     danger: false,
                   },
+                  ...(mayManage && !doc.archived
+                    ? [
+                        typeof doc.pinnedAt === "number"
+                          ? { id: "unpin", label: "Unpin from Library", danger: false }
+                          : { id: "pin", label: "Pin in Library", danger: false },
+                      ]
+                    : []),
                   ...(mayManage
                     ? [
                         doc.archived === true

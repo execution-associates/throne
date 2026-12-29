@@ -154,6 +154,19 @@ export function docActions({
     archive(true),
     archive(false),
     action({
+      name: "pin_doc",
+      description:
+        "Pin a Doc to the top of the Library (pinned: true), after what is pinned there already, or unpin it (false).",
+      method: "POST",
+      path: "docs/:id/pin",
+      input: S.Struct({ id: S.String, pinned: S.Boolean }),
+      run: async ({ id, pinned }) => {
+        reach(id, "manage")
+        await docs.setPinned(id, pinned)
+        return answer(await docs.read(id))
+      },
+    }),
+    action({
       ...route("list_doc_history"),
       input: one,
       run: async ({ id }) => {

@@ -61,10 +61,12 @@ export const linkAccess: Readonly<Record<string, LinkAccess>> = {
   delete_doc: open,
   archive_doc: open,
   unarchive_doc: open,
+  pin_doc: open,
   list_doc_history: open,
   restore_doc: open,
   list_pages: open,
   reopen_page: open,
+  pin_page: open,
   remove_page: open,
   // Agents and terminals.
   get_fleet: open,

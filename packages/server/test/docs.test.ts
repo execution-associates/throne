@@ -152,6 +152,24 @@ test("invalid input and rolled back transactions leave live and saved revisions 
   expect(await rows(db, id)).toEqual([])
 })
 
+test("a pinned Doc keeps its pin through edits, a repeated pin and the archive", async () => {
+  const { docs, id, initial } = await fixture()
+  const { revision, updatedAt } = initial
+  await docs.setPinned(id, true)
+  const { pinnedAt } = await docs.read(id)
+  expect(pinnedAt).toBeNumber()
+  // A pin is not an edit.
+  expect((await docs.list())[0]).toMatchObject({ pinnedAt, updatedAt })
+  await docs.update(id, { text: "Two", revision, by: "owner" })
+  await docs.setPinned(id, true)
+  await docs.setArchived(id, true)
+  await docs.setArchived(id, false)
+  expect((await docs.list())[0]).toMatchObject({ id, pinnedAt })
+  await docs.setPinned(id, false)
+  expect((await docs.list())[0]?.pinnedAt).toBeNull()
+  await expect(docs.setPinned("doc_none", true)).rejects.toThrow("no such doc")
+})
+
 test("archived Docs stay readable, deleted Docs purge their history", async () => {
   const { db, docs, id, initial } = await fixture()
   await docs.setArchived(id, true)

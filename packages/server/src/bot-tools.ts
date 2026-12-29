@@ -53,6 +53,7 @@ export const botAccess: Readonly<Record<string, BotAccess>> = {
   delete_doc: "admin",
   archive_doc: "admin",
   unarchive_doc: "admin",
+  pin_doc: "admin",
   list_doc_history: "admin",
   restore_doc: "admin",
   set_mcp_event_policy: "admin",

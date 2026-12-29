@@ -41,7 +41,10 @@ async function setup(writer = true) {
 
 test("Doc tools match the mod and reject non-Doc creation fields", async () => {
   const { call, tools } = await setup()
-  expect(tools.map((t) => t.name)).toEqual(DOC_TOOLS.map((t) => t.name))
+  // pin_doc arranges the person's Library, so it is throne's own and not the mod's.
+  expect(tools.map((t) => t.name).filter((name) => name !== "pin_doc")).toEqual(
+    DOC_TOOLS.map((t) => t.name),
+  )
   expect((await call("POST", "", { title: "Example", html: "<p>hello</p>" })).status).toBe(400)
   expect((await call("POST", "", { kind: "page", title: "example" })).status).toBe(400)
 })
@@ -63,6 +66,7 @@ test("access levels guard each Doc action including combined writes", async () =
   ).toBe(403)
   expect((await call("GET", path)).body.doc.text).toBe("abc")
   expect((await call("POST", `${path}/archive`)).status).toBe(403)
+  expect((await call("POST", `${path}/pin`, { pinned: true })).status).toBe(403)
   expect((await call("POST", `${path}/restore`, { at: 1 })).status).toBe(403)
   expect((await call("DELETE", path)).status).toBe(403)
 })
