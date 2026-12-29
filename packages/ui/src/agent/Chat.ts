@@ -2225,7 +2225,7 @@ export const ChatView = (
                   .attr("aria-busy", transfer === "pending" ? "true" : "false")
                   .class(
                     cx(
-                      "compose-field min-h-child min-w-0 flex-1 resize-none border-0 bg-transparent py-1 text-14 text-strong placeholder:text-muted focus:outline-none",
+                      "compose-field min-h-control min-w-0 flex-1 resize-none border-0 bg-transparent text-14 text-strong placeholder:text-muted focus:outline-none",
                       chips && "compose-field-chips",
                     ),
                   )
