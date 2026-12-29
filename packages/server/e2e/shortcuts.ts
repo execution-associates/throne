@@ -528,17 +528,18 @@ export async function modals(s: System) {
 
   // A control, by its hook.
   await page.waitForSelector(".creator", { hidden: true })
-  await page.click(".new-agent")
+  await page.click(".jump")
   const byClick = await next(closed.seen, "opened")
   assert.equal(byClick.found.trigger, "click")
-  assert.match(byClick.found.input?.on ?? "", /button\.new-agent/)
+  assert.match(byClick.found.input?.on ?? "", /button\.jump/)
+  assert.match(byClick.found.path, /Palette/)
   assert.equal(byClick.found.page.window, byKey.found.page.window)
   await page.keyboard.press("Escape")
   const again = await next(byClick.seen, "closed")
 
   // A script's press, as Claude's when it drives the page.
-  await page.waitForSelector(".creator", { hidden: true })
-  await page.evaluate(() => document.querySelector<HTMLElement>(".new-agent")!.click())
+  await page.waitForSelector(".modal-popup", { hidden: true })
+  await page.evaluate(() => document.querySelector<HTMLElement>(".jump")!.click())
   const byScript = await next(again.seen, "opened")
   assert.equal(byScript.found.input?.trusted, false)
 

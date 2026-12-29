@@ -36,7 +36,7 @@ export type Traced = Pick<
 >
 
 const factsKept = 2000
-const messagesKept = 4
+const messagesKept = 8
 const stepsKept = 8
 /** Past this an earlier input is not worth naming beside a cause that is not one. */
 const nearMs = 5000
@@ -215,7 +215,7 @@ const follow = () => {
       ...(event instanceof KeyboardEvent
         ? { key: keysOf(event), ...(event.repeat ? { repeat: true } : {}) }
         : {}),
-      ...(event.type === "click" && event instanceof MouseEvent && event.detail === 0
+      ...(event.type === "click" && event.isTrusted && (event as MouseEvent).detail === 0
         ? { byKeyboard: true }
         : {}),
     })
