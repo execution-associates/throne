@@ -636,7 +636,18 @@ export interface __Host {
   }
 }
 
-const pause = (wait: number) => new Promise<void>((done) => setTimeout(done, wait))
+/** The longest a timer can wait, some 25 days: one asked for longer goes off at once. */
+const longest = 2 ** 31 - 1
+const pause = (wait: number) =>
+  new Promise<void>((done) => {
+    const end = Date.now() + wait
+    const on = () => {
+      const left = end - Date.now()
+      if (left > longest) setTimeout(on, longest)
+      else setTimeout(done, left)
+    }
+    on()
+  })
 
 /** Where the script is: after which call, or in which item of a map or step's fn. */
 interface Place {

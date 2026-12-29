@@ -25,6 +25,7 @@ import { EventLog } from "../../server/src/log/log.ts"
 import { serveMcp } from "../../server/src/mcp.ts"
 import { pinActions, Pins } from "../../server/src/pins.ts"
 import { Sealer } from "../../server/src/sealer.ts"
+import { Chores } from "./chores.ts"
 import { opened } from "./db/sqlite.ts"
 import type { Host } from "./jobs/host.ts"
 import { Jobs } from "./jobs/jobs.ts"
@@ -120,6 +121,7 @@ export class Machine extends DurableObject<Env> {
       host: this.env.HOST,
       machine: this.env.MACHINE,
       hold: (work) => this.ctx.waitUntil(work),
+      chores: new Chores(db, log),
     })
     return [
       ...this.jobs.actions,

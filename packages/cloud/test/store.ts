@@ -5,6 +5,7 @@ let storage: DurableObjectStorage
 export const setStorage = (one: DurableObjectStorage) => {
   storage = one
 }
+export const storageHere = () => storage
 export const memoryStore = (): Promise<Db> => fresh(storage)
 export const migrateAll = async () => {}
 export const stateDir = () => "/tmp"

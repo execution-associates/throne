@@ -6,6 +6,7 @@
 // It holds the machine's alarm too: an object inside another (a facet) can set none.
 import { DurableObject } from "cloudflare:workers"
 import { createHash, hkdfSync } from "node:crypto"
+import { runtime } from "./settings.ts"
 import program from "./throne.txt"
 
 export interface Env {
@@ -15,7 +16,11 @@ export interface Env {
   readonly SEALING_KEY: string
 }
 
-const version = createHash("sha256").update(program).digest("hex").slice(0, 16)
+const version = createHash("sha256")
+  .update(JSON.stringify(runtime))
+  .update(program)
+  .digest("hex")
+  .slice(0, 16)
 /** When to look again at a machine that could not say. */
 const againMs = 60_000
 
@@ -24,7 +29,7 @@ export class Guard extends DurableObject<Env> {
     return this.ctx.facets.get("throne", () => {
       const id = this.ctx.id.toString()
       const worker = this.env.LOADER.get(`${id}:${version}`, () => ({
-        ...settings,
+        ...runtime,
         mainModule: "throne.js",
         modules: { "throne.js": program },
         env: {
@@ -32,6 +37,8 @@ export class Guard extends DurableObject<Env> {
           MACHINE: id,
           HOST: this.ctx.exports.Host({ props: { machine: id } }),
         },
+        // What it fetches is what somebody typed or a connected app said: public addresses alone.
+        globalOutbound: this.ctx.exports.Net({}),
       }))
       return { class: worker.getDurableObjectClass("Machine") }
     })
@@ -65,9 +72,4 @@ const sealingKey = (from: string, machine: string): string => {
   return Buffer.from(hkdfSync("sha256", key, machine, "throne cloud machine", 32)).toString(
     "base64",
   )
-}
-
-const settings = {
-  compatibilityDate: "2026-12-17",
-  compatibilityFlags: ["nodejs_compat", "fetch_redirect_error"],
 }

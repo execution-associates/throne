@@ -6,7 +6,7 @@ import { WorkerEntrypoint } from "cloudflare:workers"
 import type { Env } from "./guard.ts"
 import { hookOf, machineOf } from "./address.ts"
 export { Guard } from "./guard.ts"
-export { Host, JobNet } from "./jobs/host.ts"
+export { Host, Net } from "./jobs/host.ts"
 
 const missing = () => new Response("not found", { status: 404 })
 

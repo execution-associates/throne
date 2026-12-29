@@ -36,6 +36,8 @@ export interface JobsDeps {
   /** This machine's name in a webhook's address (address.ts). */
   readonly machine: string
   readonly hold: (work: Promise<unknown>) => void
+  /** What else of the machine's comes round: when it is next due, and doing what is. */
+  readonly chores: { at(): Promise<number | null>; tick(): Promise<void> }
 }
 
 /** While something is under way the machine is looked at this often, should it be cut off. */
@@ -188,7 +190,7 @@ export class Jobs {
     const fires = await db.get<{ at: number | null }>(
       "SELECT min(t.next_fire) AS at FROM job_triggers t JOIN jobs j ON j.id = t.job_id WHERE t.enabled AND j.enabled AND t.kind = 'schedule'",
     )
-    const times = [at, fires?.at, ...(await this.limits())]
+    const times = [at, fires?.at, await this.deps.chores.at(), ...(await this.limits())]
     if ((await this.store.pendingEvents()).length > 0) times.push(now)
     if (busy || this.changes > 0) {
       // The one that is set will do, or each look would write another.
@@ -219,6 +221,9 @@ export class Jobs {
     await this.asks.drain().catch((error: unknown) => console.log(`jobs: asks: ${error}`))
     // The clock looks at time limits now and then; an alarm set for one is that moment.
     await this.runner.expire()
+    await this.deps.chores
+      .tick()
+      .catch((error: unknown) => console.log(`chores: put off: ${String(error)}`))
     await this.clock.tick()
     await this.flows.due()
     await this.look()

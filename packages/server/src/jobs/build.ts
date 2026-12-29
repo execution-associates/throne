@@ -29,7 +29,8 @@ import { builtMark, formerlyWritten, sdkFolder, sdkPackage, starterFile } from "
 
 /** The library, what it is made on, and what starts it here: their source, imported as text. */
 const sources = Object.entries({
-  "index.ts": libraryModule,
+  // What starts it comes first: it notes what the script uses, also as the script loads.
+  "index.ts": `import "./runtime.ts"\n${libraryModule as unknown as string}`,
   "core.ts": coreModule,
   "runtime.ts": runtimeModule,
 } as unknown as Record<string, string>)

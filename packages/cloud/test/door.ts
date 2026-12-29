@@ -1,6 +1,6 @@
 // The site's part of a request, for a test: it says whose it is, which the site does after a sign-in.
 import { hookUrl, machineUrl } from "../src/address.ts"
-export { Door, Guard, Host, JobNet } from "../src/worker.ts"
+export { Door, Guard, Host, Net } from "../src/worker.ts"
 
 interface Env {
   readonly DOOR: { fetch(request: Request): Promise<Response> }
