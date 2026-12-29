@@ -13,7 +13,7 @@ import { cx } from "../ui/cx.ts"
 import { FocusAndSelect } from "../ui/HeaderBar.ts"
 import { type DialogParts, Modal } from "../ui/Modal.ts"
 import { Picker as PickerField } from "../ui/Picker.ts"
-import { harnessName, ModelPicker, readRunner, runnerValue } from "../ui/ModelPicker.ts"
+import { harnessName, ownName, ModelPicker, readRunner, runnerValue } from "../ui/ModelPicker.ts"
 import { areaClass, fieldClass } from "../ui/Field.ts"
 import { fuzzy } from "../shell/Palette.ts"
 import { pastedFile, uploadPaste } from "../terminal/clipboard.ts"
@@ -144,6 +144,12 @@ export const LoadHarnesses = Command.make(
   ({ machine }) =>
     Effect.promise(async () => {
       const read = await client.loadHarnesses(machine)
+      const own = read.ok ? read.value.find((one) => one.id === "claude-sdk") : undefined
+      if (own)
+        return CreatorMessage.LoadedOwn({
+          models: [...own.models],
+          efforts: [...own.effortLevels],
+        })
       const omp = read.ok ? read.value.find((one) => one.id === "omp") : undefined
       return omp
         ? CreatorMessage.LoadedHarnesses({
@@ -405,6 +411,10 @@ const CreatorModel = Schema.Struct({
   ompEffort: Schema.String,
   /** omp's models on the picked machine (its role aliases first) and its thinking levels. */
   ompModels: Schema.Array(Schema.String),
+  /** Set where throne runs agents of its own alone: what they can be. */
+  own: Schema.optionalKey(
+    Schema.Struct({ models: Schema.Array(Schema.String), efforts: Schema.Array(Schema.String) }),
+  ),
   /** What each of that machine's omp roles (@slow) resolves to. */
   ompAliases: Schema.Record(Schema.String, Schema.String),
   ompEfforts: Schema.Array(Schema.String),
@@ -510,6 +520,8 @@ export const CreatorMessage = UiSchema.TaggedEnum({
   PickedRunner: { value: Schema.String },
   PickedOmpEffort: { value: Schema.String },
   PickedOmpPreset: { value: Schema.String },
+  /** Throne runs agents of its own alone (packages/cloud): these are their models. */
+  LoadedOwn: { models: Schema.Array(Schema.String), efforts: Schema.Array(Schema.String) },
   LoadedHarnesses: {
     machine: Schema.String,
     models: Schema.Array(Schema.String),
@@ -994,7 +1006,7 @@ const placed = (model: CreatorModel, again = false): CreatorModel => runOn(place
 
 const effortsOf = (model: CreatorModel): ReadonlyArray<string> =>
   model.harness === "claude-sdk"
-    ? sdkEfforts
+    ? (model.own?.efforts ?? sdkEfforts)
     : model.harness === "claude"
       ? effortLevels
       : model.ompEfforts
@@ -1979,6 +1991,13 @@ export const Creator = Html.component({
       }),
     PickedOmpPreset: ($, { value }) =>
       $.evolve({ ompPreset: value, touched: touch($.model, "ompPreset") }),
+    LoadedOwn: ($, own) =>
+      $.set({
+        ...$.model,
+        own: { models: own.models, efforts: own.efforts },
+        harness: "claude-sdk",
+        defaultHarness: "claude-sdk",
+      }),
     LoadedHarnesses: ($, { machine, models, aliases, efforts, presets }) => {
       const asked = $.model.machine === ($.props.machines[0]?.name ?? "") ? "" : $.model.machine
       return machine !== asked
@@ -2430,19 +2449,28 @@ export const Creator = Html.component({
           source: {
             kind: "any",
             machine: local ? "" : model.machine,
-            claude: claudeSource,
-            omp: {
-              kind: "omp",
-              machine: local ? "" : model.machine,
-              configured: model.ompModels,
-              aliases: model.ompAliases,
-            },
-            sdk: local ? { ...claudeSource, scope: "sdk" } : null,
+            claude: model.own ? null : claudeSource,
+            omp: model.own
+              ? null
+              : {
+                  kind: "omp",
+                  machine: local ? "" : model.machine,
+                  configured: model.ompModels,
+                  aliases: model.ompAliases,
+                },
+            sdk: local
+              ? {
+                  ...claudeSource,
+                  scope: "sdk",
+                  ...(model.own ? { models: model.own.models } : {}),
+                }
+              : null,
           },
         },
         onEmit: { Chose: ({ value }) => CreatorMessage.PickedRunner({ value }) },
       }),
       sdk &&
+        !model.own &&
         h.p
           .class("creator-hint text-12 text-muted")
           .children("Billed to your plan's monthly API credits, on this machine."),
@@ -2723,7 +2751,7 @@ export const Creator = Html.component({
         ]
     const words = (all: ReadonlyArray<string | false>) => all.filter(Boolean).join(", ")
     const summary = `Works in ${words(place)}. Runs on ${words([
-      `${harnessName[model.harness]} (${model.ompModel || "default model"})`,
+      `${model.own ? ownName : harnessName[model.harness]} (${model.ompModel || "default model"})`,
       model.ompEffort !== "" && `${model.ompEffort} effort`,
       model.planMode && !sdk && "planning first",
       model.archiveWhenFinished && archivable(model, machines) && "archiving itself when done",

@@ -300,6 +300,8 @@ export const AppModel = Schema.Struct({
   ompCatalogs: Schema.optionalKey(Schema.Record(Schema.String, OmpCatalog)),
   /** Whether throne's kept UI state has been read once (seeding it from this browser if empty). */
   uiStateRead: Schema.Boolean,
+  /** Which news each of the page's reads has read (domain/news.ts). */
+  readAt: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
   /** The tooltip that shows, by its id: one at a time. */
   tip: Schema.NullOr(Schema.String),
   /** The agent, bot or terminal shown over the page from its sidebar row. */
