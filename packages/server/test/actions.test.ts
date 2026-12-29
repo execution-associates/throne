@@ -22,6 +22,7 @@ import {
   chatTools,
   serveAction,
 } from "../src/actions.ts"
+import { roleLinkNote } from "../src/harness.ts"
 import { Gateway } from "../src/gateway/catalog.ts"
 import { gatewayContext } from "../src/gateway/http.ts"
 import { AgentDefaultsStore } from "../src/agent-defaults.ts"
@@ -593,7 +594,15 @@ test("local omp agents stream on creation and resume; a remote agent never calls
     expect(argv).toContain("--extension")
     expect(statSync(argv[argv.indexOf("--extension") + 1]!).isFile()).toBe(true)
     await tool("create_agent", { ...launch, host: "mini" })
-    expect(runs[1]?.argv).toEqual(["omp", "--yolo", "--", "hi"])
+    // Without the extension it is told in words what a picked role is.
+    expect(runs[1]?.argv).toEqual([
+      "omp",
+      "--yolo",
+      "--append-system-prompt",
+      roleLinkNote,
+      "--",
+      "hi",
+    ])
     expect(runs[1]?.labels).not.toHaveProperty("throne.ompStream")
     const ended = terminal("t5", { live: false, labels: active.labels as Record<string, string> })
     terminals.push(ended)
@@ -961,7 +970,17 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
     expect(Bun.YAML.parse(readFileSync(argv[3]!, "utf8"))).toEqual({
       plan: { enabled: true, defaultOnStartup: true },
     })
-    expect(argv.slice(4)).toEqual(["--model", "@slow", "--thinking", "high", "--", "say hi"])
+    // With no gateway it has no extension either: a picked role is explained in words.
+    const note = ["--append-system-prompt", roleLinkNote]
+    expect(argv.slice(4)).toEqual([
+      "--model",
+      "@slow",
+      "--thinking",
+      "high",
+      ...note,
+      "--",
+      "say hi",
+    ])
     expect(runs[0]).toMatchObject({
       labels: { "throne.harness": "omp", "throne.model": "@slow", "throne.effort": "high" },
       stay: true,
