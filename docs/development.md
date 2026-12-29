@@ -1653,21 +1653,22 @@ overrides the installed plugin check. Start a new agent from the dev page to try
 existing agents still connect to the server that started them. A server
 change that production should run still needs a deploy.
 
-On production's database a `--server` run has no tables or columns a new migration
-adds, and docs are read-only, since production is their one writer. `--own-data`
-is for trying such a change: `--server` on a database of the checkout's own
-(`scripts/dev-data.ts`: `throne_dev` in the build sandbox's throwaway Postgres,
-published on this machine's loopback while the run lasts) and a state folder
-in `.dev/own-data`. It has the checkout's tables, sample docs and pages, and
-`THRONE_OWN_DATA_SINCE` (when it was made), which makes the server the docs' writer and is never
-set on a database another throne writes to. Such a server leaves Claude Code's and omp's
-themes in the home folder alone, and keeps its own themes and models. What was tried is kept
-until the sandbox stops or the migrations change, which makes the database again; a new
-migration needs the run started again. Settings, bots and jobs start empty. herdr-core is still
-production's, so **the agents and terminals in it are real**: closing or deleting one ends it.
-An agent older than the data is not archived there, since only the preview's Done would have it.
-With no tap in its state folder, agents started there do not stream. Publishing a share, and what
-the runner lease's holder does, are left undone.
+On production's database a `--server` run has no tables or columns a new migration adds, and
+docs are read-only, since production is their one writer. `--own-data` is for trying such a
+change: `--server` on a database of the checkout's own (`scripts/dev-data.ts`: `throne_dev`
+in the build sandbox's throwaway Postgres, published on this machine's loopback while the
+run lasts) and a state folder in `.dev/own-data`. It has the checkout's tables, sample docs
+and pages, and `THRONE_OWN_DATA_SINCE` (when it was made), which makes the server the docs'
+writer and is never set on a database another throne writes to. Such a server leaves Claude
+Code's and omp's themes in the home folder alone, and keeps its own themes and models. What
+was tried is kept until the sandbox stops or the migrations change, which makes the database
+again; a new migration needs the run started again. Settings, bots and jobs start empty.
+herdr-core is still production's, so **the agents and terminals in it are real**: closing or
+deleting one ends it. Only an agent started there is archived there, since the others belong
+in production's Done. Connecting a provider in the setup leaves omp's `models.yml` alone,
+and Claude Code agents take their look as they start, whatever Settings says. With no tap in
+its state folder, agents started there do not stream. Publishing a share, and what the
+runner lease's holder does, are left undone.
 
 ## The desktop app
 

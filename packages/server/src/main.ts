@@ -2037,6 +2037,7 @@ if (runsLoops) {
 }
 // Setting this machine up from the app (setup/machine.ts).
 const machineSetup = new MachineSetup({
+  leavesOmp: ownDataSince !== undefined,
   db: store,
   secrets: agentSecrets,
   defaults: new AgentDefaultsStore(store),

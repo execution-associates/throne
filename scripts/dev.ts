@@ -92,6 +92,8 @@ let holds = false
 const cleanup = () => {
   if (!holds) return
   for (const child of children) child.kill()
+  // The foreground `isb up` stops it; before that one has begun, nothing else would.
+  isbQuiet(["-q", "stop", container])
   isbQuiet(["-q", "port", "rm", container, "backend", "vite"])
   if (ownData) isbQuiet(["-q", "port", "rm", env.THRONE_SANDBOX!, dataPort])
 }

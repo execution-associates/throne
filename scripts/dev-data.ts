@@ -36,8 +36,10 @@ const kept = async (): Promise<string | undefined> => {
     const [row] = await sql`SELECT value FROM kv WHERE key = 'dev_made'`
     const [of, at] = String(row?.value ?? "").split(" ")
     return of === steps ? at : undefined
-  } catch {
-    return undefined
+  } catch (error) {
+    // No tables yet: its making was cut short. Anything else is no reason to drop it.
+    if ((error as { errno?: string }).errno === "42P01") return undefined
+    throw error
   } finally {
     await sql.close()
   }
