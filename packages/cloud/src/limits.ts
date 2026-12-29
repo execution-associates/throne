@@ -42,7 +42,23 @@ export interface Most {
   readonly shell_ssh_hosts: number
   /** What it carries in a day, both ways. */
   readonly shell_mb: number
+  /** How long containers run in all, in a month or in what the meter says instead (box/box.ts). */
+  readonly container_minutes: number
+  /** Containers that run at the same time: one for each run of a job that runs programs. */
+  readonly containers_at_once: number
+  /** How long one of them may run. */
+  readonly container_run_minutes: number
+  /** How large they are: one of `sizes`, 1 the smallest. */
+  readonly container_size: number
+  /** What the programs of one run may ask of the web, and carry, both ways. */
+  readonly container_requests: number
+  readonly container_mb: number
 }
+/** The sizes of a container, as Cloudflare is asked for them. */
+export const sizes = [
+  { vcpu: 0.5, memoryMib: 4096, diskMb: 8000 },
+  { vcpu: 1, memoryMib: 6144, diskMb: 12_000 },
+] as const
 export const careful: Most = {
   runs: 2000,
   runs_at_once: 10,
@@ -64,6 +80,12 @@ export const careful: Most = {
   shell_ssh_day: 100,
   shell_ssh_hosts: 10,
   shell_mb: 5000,
+  container_minutes: 60,
+  containers_at_once: 1,
+  container_run_minutes: 30,
+  container_size: 1,
+  container_requests: 5000,
+  container_mb: 2000,
 }
 export type Limit = keyof Most
 
@@ -117,9 +139,36 @@ export interface Refusal extends Pick<Reached, "why" | "until"> {
    */
   readonly soon?: true
 }
-/** A method that the deployment's `METER` may have. Nothing of what the machine holds is in it. */
+/** What the containers of one account may, where that differs by account. */
+export interface OwnTerms {
+  readonly limits: Partial<Record<Limit, number>>
+  /** What was used before this doesn't count, and when what may be used begins anew; null: never. */
+  readonly since: number
+  readonly until: number | null
+}
+/** What a container was used for: told until it was heard, by the same id. */
+export interface Contained {
+  readonly machine: string
+  readonly id: string
+  readonly since: number
+  readonly seconds: number
+  /** One of `sizes`, from 1. */
+  readonly size: number
+}
+/** What a run's container is let have. */
+export interface BoxTerms {
+  readonly id: string
+  readonly until: number
+  readonly size: number
+  readonly requests: number
+  readonly bytes: number
+}
+/** Methods that the deployment's `METER` may have. Nothing of what the machine holds is in it. */
 interface Reports {
   limited?(of: { machine: string; limit: Limit; most: number; until: number | null }): Promise<void>
+  /** What this machine's containers may; null for what `LIMITS` says. */
+  containers?(of: { machine: string }): Promise<OwnTerms | null>
+  contained?(of: Contained): Promise<void>
 }
 
 const many = (n: number) => n.toLocaleString("en-US")
@@ -154,6 +203,19 @@ export const full = (most: Most): Reached => ({
   until: null,
 })
 
+/** How long a container may take to be gone, after it had to be. */
+const boxGraceMs = 120_000
+/** Less than this is no time to run anything in. */
+const leastMs = 60_000
+const dateOf = (at: number) =>
+  `${new Date(at).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" })}, 00:00 UTC`
+const boxesSpent = (may: Most, until: number | null): Reached => ({
+  limit: "container_minutes",
+  most: may.container_minutes,
+  why: `Jobs have run programs here for ${some(may.container_minutes, "minute")}, which is as long as they may. ${until === null ? "What runs no programs goes on." : `They can again from ${dateOf(until)}. What runs no programs goes on.`}`,
+  until,
+})
+
 /** The limits that a machine comes to by itself, and tells its guard of. */
 export const seen = {
   runs_at_once: atOnce,
@@ -177,6 +239,12 @@ const tables = [
   "CREATE TABLE IF NOT EXISTS limits_shell (day INTEGER PRIMARY KEY, lines INTEGER NOT NULL DEFAULT 0, ssh INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, minute INTEGER NOT NULL DEFAULT 0, lines_minute INTEGER NOT NULL DEFAULT 0, ssh_minute INTEGER NOT NULL DEFAULT 0)",
   // The addresses that were reached today, each as a hash: they are counted, and nobody reads them.
   "CREATE TABLE IF NOT EXISTS limits_shell_hosts (host TEXT NOT NULL, ssh INTEGER NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (host, ssh))",
+  // Each container, from before it is started. `ended` is when it was over, or is to be thought so.
+  `CREATE TABLE IF NOT EXISTS limits_boxes (
+  id TEXT PRIMARY KEY, run TEXT NOT NULL, since INTEGER NOT NULL, until INTEGER NOT NULL,
+  size INTEGER NOT NULL, ended INTEGER, told INTEGER NOT NULL DEFAULT 0
+)`,
+  "CREATE INDEX IF NOT EXISTS limits_boxes_ended ON limits_boxes (ended, told)",
   "CREATE TABLE IF NOT EXISTS limits_told (name TEXT PRIMARY KEY, day INTEGER NOT NULL)",
 ]
 /** What a day counts beside: added to a table that may be from before it was. */
@@ -575,6 +643,165 @@ export class Limits {
         limit: "shell_mb",
         most: most.shell_mb,
         why: `The shell has carried ${many(most.shell_mb * nearly)} of the ${many(most.shell_mb)} MB that it may to and from the internet today. After that it has no internet until 00:00 UTC.`,
+        until: null,
+        nearly: true,
+      }),
+    )
+  }
+
+  // ---- containers (box/box.ts) ----------------------------------------------------------------
+
+  /** Those that were never heard of again ended when they had to. */
+  private lost(): void {
+    this.storage.sql.exec(
+      "UPDATE limits_boxes SET ended=until WHERE ended IS NULL AND until<?",
+      this.now() - boxGraceMs,
+    )
+  }
+  /** What containers may now, by the meter where it says so, and what they used of it. */
+  private async containers() {
+    const { most } = this
+    let own: OwnTerms | null = null
+    const meter = this.env.METER as Reports | undefined
+    if (meter)
+      try {
+        own = await inTime(Promise.resolve(meter.containers!({ machine: this.machine })), 10_000)
+      } catch (error) {
+        if (!/does not implement|is not a function/.test(String(error))) throw error
+      }
+    const now = new Date(this.now())
+    const month = (of: number) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + of)
+    const terms = own ?? { limits: {}, since: month(0), until: month(1) }
+    const may: Most = { ...most, ...terms.limits }
+    this.lost()
+    // One that goes on is counted for all that it may still take, or several at once would take it twice.
+    const { ms } = this.storage.sql
+      .exec<{ ms: number }>(
+        "SELECT coalesce(sum(max(0, coalesce(ended,until)-max(since,?))),0) AS ms FROM limits_boxes WHERE coalesce(ended,until)>?",
+        terms.since,
+        terms.since,
+      )
+      .toArray()[0]!
+    const { over, open } = this.storage.sql
+      .exec<{ over: number; open: number }>(
+        "SELECT coalesce(sum(CASE WHEN ended IS NULL THEN 0 ELSE max(0, ended-max(since,?)) END),0) AS over, count(*)-count(ended) AS open FROM limits_boxes WHERE coalesce(ended,until)>?",
+        terms.since,
+        terms.since,
+      )
+      .toArray()[0]!
+    return { may, terms, ms, over, open }
+  }
+  /** Why no run may have a container now, for one that is due; null when it may. Nothing is counted. */
+  async mayBox(): Promise<Refusal | null> {
+    const { may, terms, over } = await this.containers()
+    return over >= may.container_minutes * 60_000 - leastMs
+      ? this.refused(boxesSpent(may, terms.until))
+      : null
+  }
+  /**
+   * A run is to have a container: what it may, or why none now. It is on the books from before it is
+   * there, for as long as it may last, and until somebody says that it ended.
+   */
+  async boxOpens(run: string): Promise<BoxTerms | Refusal> {
+    const { may, terms, ms, over, open } = await this.containers()
+    const had = this.storage.sql
+      .exec<{ id: string; until: number; size: number }>(
+        "SELECT id,until,size FROM limits_boxes WHERE run=? AND ended IS NULL",
+        run,
+      )
+      .toArray()[0]
+    const rest = {
+      requests: may.container_requests,
+      bytes: may.container_mb * 1_000_000,
+    }
+    if (had) return { ...had, ...rest }
+    const all = may.container_minutes * 60_000
+    if (over >= all - leastMs) return this.refused(boxesSpent(may, terms.until))
+    if (open >= may.containers_at_once || ms >= all - leastMs)
+      return {
+        limit: "containers_at_once",
+        why: `${some(may.containers_at_once, "run")} of jobs may run programs at the same time here, and as many do. The next one begins as soon as one of them ends.`,
+        until: null,
+        soon: true,
+      }
+    if (over >= all * nearly) this.nearlyContained(may, over, terms.until)
+    const box = {
+      id: crypto.randomUUID(),
+      until: this.now() + Math.min(may.container_run_minutes * 60_000, all - ms),
+      size: Math.min(Math.max(Math.floor(may.container_size), 1), sizes.length),
+    }
+    this.storage.sql.exec(
+      "INSERT INTO limits_boxes(id,run,since,until,size) VALUES(?,?,?,?,?)",
+      box.id,
+      run,
+      this.now(),
+      box.until,
+      box.size,
+    )
+    return { ...box, ...rest }
+  }
+  /** It is over, or never began. Said twice, the first is true. */
+  boxEnded(id: string): void {
+    this.storage.sql.exec(
+      "UPDATE limits_boxes SET ended=min(until,?) WHERE id=? AND ended IS NULL",
+      this.now(),
+      id,
+    )
+  }
+  /** The runs whose containers are thought to be there. */
+  boxes(): string[] {
+    this.lost()
+    return this.storage.sql
+      .exec<{ run: string }>("SELECT run FROM limits_boxes WHERE ended IS NULL")
+      .toArray()
+      .map(({ run }) => run)
+  }
+  /** Tells the deployment how long each was there. Never rejects. */
+  async tellBoxes(): Promise<void> {
+    this.lost()
+    const { sql } = this.storage
+    const meter = this.env.METER as Reports | undefined
+    for (const { id, since, ended, size } of sql
+      .exec<{ id: string; since: number; ended: number; size: number }>(
+        "SELECT id,since,ended,size FROM limits_boxes WHERE ended IS NOT NULL AND told=0",
+      )
+      .toArray()) {
+      if (meter)
+        try {
+          const seconds = Math.ceil((ended - since) / 1000)
+          const { machine } = this
+          await inTime(
+            Promise.resolve(meter.contained!({ machine, id, since, seconds, size })),
+            10_000,
+          )
+        } catch (error) {
+          if (!/does not implement|is not a function/.test(String(error))) {
+            console.error("the meter did not hear of a container:", String(error))
+            return
+          }
+        }
+      sql.exec("UPDATE limits_boxes SET told=1 WHERE id=?", id)
+    }
+    // What a period counts is no older than a year, whoever says when it began.
+    sql.exec("DELETE FROM limits_boxes WHERE told=1 AND ended<?", this.now() - 400 * dayMs)
+  }
+  /** When to look again at one that nobody has said the end of, or that the meter hasn't heard of. */
+  boxesOwe(): number | undefined {
+    const { open, untold } = this.storage.sql
+      .exec<{ open: number | null; untold: number }>(
+        "SELECT min(CASE WHEN ended IS NULL THEN until END) AS open, count(CASE WHEN ended IS NOT NULL AND told=0 THEN 1 END) AS untold FROM limits_boxes",
+      )
+      .toArray()[0]!
+    if (untold > 0) return this.now() + 60_000
+    return open === null ? undefined : open + boxGraceMs + 1000
+  }
+  private nearlyContained(may: Most, used: number, until: number | null): void {
+    const minutes = (ms: number) => many(Math.floor(ms / 60_000))
+    void this.once("person:container_minutes:nearly", () =>
+      this.tell({
+        limit: "container_minutes",
+        most: may.container_minutes,
+        why: `Jobs have run programs here for ${minutes(used)} of the ${many(may.container_minutes)} minutes that they may. After that they can't${until === null ? "" : ` until ${dateOf(until)}`}.`,
         until: null,
         nearly: true,
       }),

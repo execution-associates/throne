@@ -15,6 +15,7 @@ import { isPublic } from "../public.ts"
 import { foreign } from "../settings.ts"
 import type { Modules } from "./modules.ts"
 import type { PartEnv, PartSdk } from "./part.ts"
+import { type BoxFile, boxOf, type Heard, type Program } from "../box/box.ts"
 
 /** The library, Effect and what starts a script: each module's code, and what it needs of the others. */
 interface Kit {
@@ -136,6 +137,67 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   /** Why agents and jobs may start no agent now; null when they may, and then it is counted. */
   async mayAgent(): Promise<Refusal | null> {
     return this.guard.mayAgent()
+  }
+
+  // ---- the container of a run (box/box.ts) ----------------------------------------------------
+
+  /** Why a run that runs programs may not begin now, where it is worth waiting for. */
+  async mayBox(): Promise<Refusal | null> {
+    return this.env.BOXES ? this.guard.mayBox() : null
+  }
+  private box(run: string) {
+    const { BOXES } = this.env
+    if (!BOXES) throw new Error("this throne has no containers for programs")
+    // The machine names a run; whose it is, is said here.
+    if (!/^[\w.-]{1,200}$/.test(run)) throw new Error("that is no run")
+    return BOXES.getByName(boxOf(this.ctx.props.machine, run))
+  }
+  /** Has one there for this run; `no`: why not, `soon` when it is worth asking again in a moment. */
+  async boxOpen(run: string): Promise<{ no: Refusal | null; isNew: boolean }> {
+    const box = this.box(run)
+    const { guard } = this
+    if (await box.there()) return { no: null, isNew: false }
+    let terms
+    try {
+      terms = await guard.boxOpens(run)
+    } catch {
+      return {
+        no: {
+          limit: "container_minutes",
+          why: "Throne could not ask how long programs may run here, so none was started. Try again in a minute.",
+          until: null,
+        },
+        isNew: false,
+      }
+    }
+    if (!("id" in terms)) return { no: terms, isNew: false }
+    try {
+      return { no: null, isNew: await box.open(this.ctx.props.machine, terms) }
+    } catch (error) {
+      await guard.boxEnded(terms.id)
+      throw error
+    }
+  }
+  boxPut(run: string, path: string, from: ReadableStream<Uint8Array> | string): Promise<void> {
+    return this.box(run).put(path, from)
+  }
+  boxStart(run: string, id: string, program: Program): Promise<void> {
+    return this.box(run).start(id, program)
+  }
+  boxWait(run: string, id: string, out: number, err: number, ms: number): Promise<Heard> {
+    return this.box(run).wait(id, out, err, ms)
+  }
+  boxKill(run: string, id: string): Promise<void> {
+    return this.box(run).kill(id)
+  }
+  boxFiles(run: string, path: string, most: number): Promise<BoxFile[]> {
+    return this.box(run).files(path, most)
+  }
+  boxGet(run: string, file: BoxFile): Promise<ReadableStream<Uint8Array>> {
+    return this.box(run).get(file)
+  }
+  boxEnd(run: string, waits: boolean): Promise<void> {
+    return this.box(run).end(waits)
   }
 
   /**

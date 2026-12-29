@@ -1,5 +1,6 @@
 // What the cloud's agents reach outside, answered by the test itself over HTTP: a model that says what
 // a script has it say, the meter that counts it, and a few web pages.
+import type { Contained, OwnTerms } from "../src/limits.ts"
 import type { Asked, Spent } from "../src/agents/model.ts"
 
 /** One answer of the model's: words, tools it uses, or how it goes wrong. */
@@ -48,6 +49,9 @@ export const meter = {
   again: [] as string[],
   /** The limits it heard of. */
   limited: [] as Array<{ machine: string; limit: string; most: number; until: number | null }>,
+  /** What containers may (limits.ts, `OwnTerms`), and what each was used for. */
+  terms: null as OwnTerms | null,
+  contained: [] as Contained[],
   /** Why nothing more may be spent. */
   no: null as string | null,
   down: false,
@@ -208,6 +212,8 @@ const server = Bun.serve({
           if (all(told) > all(meter.spent[at]!)) meter.spent[at] = told
         }
       } else if (url.pathname.endsWith("limited")) meter.limited.push(body as never)
+      else if (url.pathname.endsWith("contained")) meter.contained.push(body as never)
+      else if (url.pathname.endsWith("containers")) return Response.json(meter.terms)
       else meter.asked.push(body as Asked)
       return Response.json(url.pathname.endsWith("may") ? meter.no : null)
     }

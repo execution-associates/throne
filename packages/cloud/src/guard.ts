@@ -10,15 +10,26 @@ import { sealingKey } from "./address.ts"
 import { Ledger } from "./agents/ledger.ts"
 import { netOf } from "./shell/relay.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
-import { Limits, type LimitsEnv, mostOf, type Refusal, type Seen, seen } from "./limits.ts"
+import {
+  type BoxTerms,
+  Limits,
+  type LimitsEnv,
+  mostOf,
+  type Refusal,
+  type Seen,
+  seen,
+} from "./limits.ts"
 import { endLive, joinLive, type Live, tellLive } from "./agents/pages.ts"
 import { type Offer, ShellLink } from "./shell/link.ts"
+import { type Box, boxOf } from "./box/box.ts"
 import { runtime } from "./settings.ts"
 import program from "./throne.txt"
 
 export interface Env extends ModelEnv, LimitsEnv {
   readonly GUARDS: DurableObjectNamespace<Guard>
   readonly LOADER: WorkerLoader
+  /** The containers that jobs' programs run in (box/box.ts). None: jobs run no programs. */
+  readonly BOXES?: DurableObjectNamespace<Box>
   /** What each machine's own sealing key is made from: 32 bytes or more, in base64. */
   readonly SEALING_KEY: string
   /** The origin of the site that its machines are reached at. */
@@ -100,8 +111,9 @@ export class Guard extends DurableObject<Env> {
       const pages = new URL(this.env.PAGES ?? site).origin
       const shell = this.env.SHELL ?? ""
       const netted = netOf(this.env)
+      const boxes = this.env.BOXES !== undefined
       const worker = this.env.LOADER.get(
-        `${id}:${version}:${site}:${pages}:${shell}:${netted}`,
+        `${id}:${version}:${site}:${pages}:${shell}:${netted}:${boxes}`,
         () => ({
           ...runtime,
           mainModule: "throne.js",
@@ -113,6 +125,7 @@ export class Guard extends DurableObject<Env> {
             PAGES: pages,
             SHELL: shell,
             SHELL_NET: netted,
+            BOXES: boxes,
             HOST: this.ctx.exports.Host({ props: { machine: id } }),
             AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
           },
@@ -192,6 +205,48 @@ export class Guard extends DurableObject<Env> {
     if (!no) this.limits.begins(id, isolate, most)
     return no
   }
+  // Of the containers that jobs' programs run in (box/box.ts).
+  async mayBox(): Promise<Refusal | null> {
+    return this.no() ? null : this.limits.mayBox()
+  }
+  async boxOpens(run: string): Promise<BoxTerms | Refusal> {
+    const off: Refusal = {
+      limit: "container_minutes",
+      why: "this machine is switched off",
+      until: null,
+    }
+    if (this.no()) return off
+    const terms = await this.limits.boxOpens(run)
+    // Switched off while the meter was asked: what was begun for it is over.
+    if (!this.no() || !("id" in terms)) {
+      await this.look()
+      return terms
+    }
+    this.limits.boxEnded(terms.id)
+    return off
+  }
+  async boxEnded(id: string): Promise<void> {
+    this.limits.boxEnded(id)
+    await this.limits.tellBoxes()
+    await this.look()
+  }
+  /** Ends every container of this machine's. Fails where one may still be there. */
+  private async endBoxes(): Promise<void> {
+    const { BOXES } = this.env
+    if (BOXES)
+      await Promise.all(
+        this.limits
+          .boxes()
+          .map((run) => BOXES.getByName(boxOf(this.ctx.id.toString(), run)).end(false)),
+      )
+  }
+  /** The alarm is no later than what the containers are looked at for. */
+  private async look(): Promise<void> {
+    const owes = this.limits.boxesOwe()
+    if (owes === undefined) return
+    const set = await this.ctx.storage.getAlarm()
+    if (set === null || set > owes) await this.ctx.storage.setAlarm(owes)
+  }
   computed(id: string): void {
     this.limits.over(id)
   }
@@ -261,9 +316,20 @@ export class Guard extends DurableObject<Env> {
       await new Promise((done) => setTimeout(done, 20))
     end()
     this.limits.cut()
+    const boxes = await this.endBoxes().then(
+      () => true,
+      (error: unknown) => (console.error("a container was not ended:", String(error)), false),
+    )
     await this.ledger.left(undefined, new Set())
     await this.ledger.tell()
-    return this.ledger.owes() === undefined
+    await this.limits.tellBoxes()
+    return boxes && this.owes() === undefined
+  }
+
+  /** When the meter, or a container, is to be looked at again. */
+  private owes(): number | undefined {
+    const all = [this.ledger.owes(), this.limits.boxesOwe()].filter((at) => at !== undefined)
+    return all.length > 0 ? Math.min(...all) : undefined
   }
 
   /** Stops all that the machine does, or lets it go on; what it keeps stays as it is. */
@@ -298,7 +364,10 @@ export class Guard extends DurableObject<Env> {
     this.ctx.storage.kv.put("gone", true)
     const told = await this.halt(() => this.ctx.facets.delete("throne"))
     await this.ctx.storage.deleteAlarm()
-    if (!told) throw new Error("the meter has not heard yet what the machine used")
+    if (!told)
+      throw new Error(
+        "the meter has not heard yet what the machine used, or a container is there still",
+      )
     await this.ctx.storage.deleteAll()
     this.ctx.storage.kv.put("gone", true)
     this.ledger.open()
@@ -308,7 +377,7 @@ export class Guard extends DurableObject<Env> {
   /** When the machine is to be woken next: its own word alone (jobs/host.ts). */
   async lookAt(at: number | null): Promise<void> {
     if (this.no()) return
-    const soonest = Math.min(at ?? Infinity, this.ledger.owes() ?? Infinity)
+    const soonest = Math.min(at ?? Infinity, this.owes() ?? Infinity)
     if (soonest === Infinity) await this.ctx.storage.deleteAlarm()
     else await this.ctx.storage.setAlarm(soonest)
   }
@@ -316,15 +385,20 @@ export class Guard extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     if (this.gone()) return
     if (this.resting()) {
-      // The meter alone is still to hear.
+      // The meter is still to hear, or a container to end.
       await this.ledger.tell()
-      if (this.ledger.owes() !== undefined) await this.ctx.storage.setAlarm(Date.now() + againMs)
+      await this.endBoxes().catch((error: unknown) =>
+        console.error("a container was not ended:", String(error)),
+      )
+      await this.limits.tellBoxes()
+      if (this.owes() !== undefined) await this.ctx.storage.setAlarm(Date.now() + againMs)
       return
     }
     // Set first: the machine sets its own in the course of it, and this one stands if it cannot.
     await this.ctx.storage.setAlarm(Date.now() + againMs)
     // The meter is told beside it: one that does not answer holds nothing up.
     this.ctx.waitUntil(this.ledger.tell())
+    this.ctx.waitUntil(this.limits.tellBoxes())
     try {
       await this.machine().tick()
     } catch (error) {

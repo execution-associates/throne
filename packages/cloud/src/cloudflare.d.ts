@@ -44,6 +44,7 @@ declare global {
     AgentHost(options: { props: { machine: string } }): unknown
     Net(options: object): unknown
     Measured(options: { props: { machine: string; isolate: string } }): unknown
+    BoxNet(options: { props: { box: string; script: string } }): unknown
   }
   interface WorkerCode {
     compatibilityDate: string
@@ -68,6 +69,32 @@ declare global {
     /** Throws for one that this namespace did not make. */
     idFromString(id: string): cf.DurableObjectId
     get(id: cf.DurableObjectId): T & { fetch(request: Request): Promise<Response> }
+  }
+  /** The container of an object whose class has one, by the `durable_object` scheduling policy. */
+  interface Container {
+    readonly running: boolean
+    /** The deployment's images, by the names that it gave them. */
+    readonly images?: Readonly<Record<string, string>>
+    start(options: {
+      image: string
+      instance: { vcpu: number; memoryMib: number; diskMb: number }
+      enableInternet: boolean
+      entrypoint: string[]
+    }): void
+    monitor(): Promise<void>
+    destroy(): Promise<void>
+    setInactivityTimeout(ms: number): Promise<void>
+    interceptAllOutboundHttp(by: unknown): Promise<void>
+    interceptOutboundHttps(names: string, by: unknown): Promise<void>
+    exec(
+      argv: string[],
+      options: { env: Record<string, string>; stdin?: ReadableStream<Uint8Array> },
+    ): Promise<ExecProcess>
+  }
+  interface ExecProcess {
+    readonly stdout?: ReadableStream<Uint8Array>
+    readonly stderr?: ReadableStream<Uint8Array>
+    readonly exitCode: Promise<number>
   }
   const WebSocketPair: { new (): { 0: WebSocket; 1: WebSocket & { accept(): void } } }
   interface RewrittenElement {

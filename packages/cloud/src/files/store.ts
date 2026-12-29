@@ -195,6 +195,24 @@ export class FileStore {
       if (changes === 0) throw failure("ENOENT", from)
     })
   }
+  /** Gives a file the name of another, whose place it takes when there is one. */
+  replace(from: string, to: string): Promise<void> {
+    return this.db.tx(async () => {
+      await this.clear(to)
+      const had = await this.file(to)
+      if (had) {
+        await this.db.run("DELETE FROM cloud_file_parts WHERE file=?", had.id)
+        await this.db.run("DELETE FROM cloud_files WHERE path=?", to)
+      }
+      const { changes } = await this.db.run(
+        "UPDATE cloud_files SET path=?,modified=? WHERE path=?",
+        to,
+        this.stamp(had),
+        from,
+      )
+      if (changes === 0) throw failure("ENOENT", from)
+    })
+  }
   /** Gives a folder another name, with all that is in it. */
   async move(from: string, to: string): Promise<void> {
     await this.db.tx(async () => {

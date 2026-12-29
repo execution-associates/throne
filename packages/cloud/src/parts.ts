@@ -19,6 +19,7 @@ import type { Telling } from "../../server/src/push/trouble.ts"
 import { Chores } from "./chores.ts"
 import { type CloudBots, cloudBots } from "./bots/bots.ts"
 import { cloudFiles } from "./files/files.ts"
+import type { FileStore } from "./files/store.ts"
 import type { Most } from "./limits.ts"
 import type { Host } from "./jobs/host.ts"
 import type { Here } from "./address.ts"
@@ -60,6 +61,7 @@ export interface Parts {
   readonly begin: () => Promise<void>
   /** Goes on with what was cut off, once all of the machine is there. */
   readonly goOn: () => Promise<void>
+  readonly files: FileStore
   readonly actions: ReadonlyArray<ThroneAction>
   readonly routes: ReadonlyArray<ReturnType<typeof route>>
 }
@@ -242,6 +244,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     )
   return {
     log,
+    files: files.store,
     agents,
     bots,
     secrets,

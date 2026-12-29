@@ -66,6 +66,8 @@ interface Waited {
   readonly signal?: AbortSignal
 }
 export interface Context<I = unknown> {
+  /** Where its programs run, when that is not beside the script: for `Command` alone (index.ts). */
+  readonly __programs?: __Programs
   readonly input: I
   /** This run: its id, its number among its job's runs, and its job's name. */
   readonly self: { readonly id: string; readonly n: number; readonly job: string }
@@ -618,8 +620,33 @@ export interface __Touch {
   readonly kind: "host" | "database" | "program"
   readonly name: string
 }
+/** A program to be run where the script is not. */
+export interface __Asked {
+  /** The same for the same call of the run, however often the script is begun again. */
+  readonly id: string
+  readonly argv: ReadonlyArray<string>
+  readonly cwd?: string
+  readonly env?: Readonly<Record<string, string | undefined>>
+  readonly stdin?: string
+  readonly files?: ReadonlyArray<string>
+  readonly keep?: ReadonlyArray<string>
+  /** Told what it says as it comes, where that is asked for. */
+  readonly said?: (text: string) => void
+}
+export interface __Ended {
+  readonly out: string
+  readonly err: string
+  readonly code: number
+  /** Why it is said to have failed, where that isn't in what it said. */
+  readonly why?: string
+}
+/** Runs a program elsewhere; `signal` ends it. Fails only where throne couldn't. */
+export type __Programs = (asked: __Asked, signal: AbortSignal) => Promise<__Ended>
+
 /** What a part of a run stands on. */
 export interface __Host {
+  /** Where its programs run, when that is not beside the script. */
+  readonly programs?: __Programs
   /** What throne gave it, by its names: THRONE_RUN_ID and the rest, and its secrets. */
   readonly env: Readonly<Record<string, string | undefined>>
   /** Asks throne: one call of the SDK's, with this part's token. */
@@ -707,6 +734,12 @@ export const __place = {
   store: place,
   get start(): Place {
     return place.getStore() ?? start
+  },
+  /** What a program that is run from there is known by: it is no call of throne's, and moves nothing on. */
+  program(from: Place, argv: ReadonlyArray<string>): string {
+    const nth = (from.made.get("program") ?? 0) + 1
+    from.made.set("program", nth)
+    return idOf(from.id, "program", nth, ...argv)
   },
 }
 export type __Place = Place
@@ -1100,6 +1133,7 @@ export async function __begin(
     }
   }
   const context: Context = {
+    ...(host.programs === undefined ? {} : { __programs: host.programs }),
     input,
     self: {
       id: runId,

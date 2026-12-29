@@ -25,7 +25,7 @@ interface Flow {
   readonly woken: number
   readonly tries: number
   /** Why it waits before it computes: for a place among those that do, or at one of the limits. */
-  readonly held_for: "place" | "runs" | "cpu_minutes" | "storage_mb" | null
+  readonly held_for: "place" | "runs" | "cpu_minutes" | "storage_mb" | "container_minutes" | null
   readonly held_since: number | null
 }
 /** Those held at a limit look this often, should a deployment have changed it meanwhile. */
@@ -46,6 +46,8 @@ export interface FlowDeps {
   /** The same of any: whether one could begin, and whether one could go on. */
   readonly mayBegin: () => Promise<Refusal | null>
   readonly mayCompute: () => Promise<Refusal | null>
+  /** The same of one that runs programs: only those wait for it. */
+  readonly mayBox: () => Promise<Refusal | null>
   /** Keeps the machine while this is under way. */
   readonly hold: (work: Promise<unknown>) => void
   /** When to look next may have changed. */
@@ -165,7 +167,7 @@ export class Flows implements RunControl {
     // Behind those that wait already for what it needs too, without asking again for each.
     if (flow.held_for === null) {
       const before = await db.get<{ held_for: Flow["held_for"]; wake_at: number }>(
-        `SELECT held_for, wake_at FROM job_flows WHERE wake_at>? AND held_for IS NOT NULL AND held_for<>'place'${begins ? "" : " AND held_for<>'runs'"} ORDER BY wake_at LIMIT 1`,
+        `SELECT held_for, wake_at FROM job_flows WHERE wake_at>? AND held_for IS NOT NULL AND held_for NOT IN ('place','container_minutes')${begins ? "" : " AND held_for<>'runs'"} ORDER BY wake_at LIMIT 1`,
         Date.now(),
       )
       if (before) {
@@ -227,7 +229,12 @@ export class Flows implements RunControl {
       Date.now(),
     )
     for (const { held_for } of kinds) {
-      const no = held_for === "runs" ? await this.deps.mayBegin() : await this.deps.mayCompute()
+      const no =
+        held_for === "runs"
+          ? await this.deps.mayBegin()
+          : held_for === "container_minutes"
+            ? await this.deps.mayBox()
+            : await this.deps.mayCompute()
       if (no && !no.soon)
         await db.run(
           "UPDATE job_flows SET held_for=?, wake_at=? WHERE held_for=?",

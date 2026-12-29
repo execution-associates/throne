@@ -18,6 +18,8 @@ import {
 import { relay } from "./shell/relay.ts"
 import { heldSocket, stream, streamed } from "./agents/pages.ts"
 export { Guard } from "./guard.ts"
+export { Box } from "./box/box.ts"
+export { BoxNet } from "./box/net.ts"
 export { AgentHost } from "./agents/host.ts"
 export { Host, Measured, Net } from "./jobs/host.ts"
 

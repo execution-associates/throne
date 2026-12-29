@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""What throne asks of a container from outside (src/box/box.ts): to start a program once, whoever asks
+again, to say what it says, to end it with all that it started, and to take in and give out files.
+Whatever runs here is root and can change this as it likes: throne believes nothing that is said here
+but as the word of the run that it is for."""
+import json
+import os
+import selectors
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import threading
+import time
+
+HOME = "/var/lib/throne"
+
+
+def ready():
+    for _ in range(600):
+        if os.path.exists("/run/throne/ready"):
+            return
+        time.sleep(0.05)
+    sys.exit("the container did not get ready")
+
+
+def done(at, code, why=None):
+    with open(f"{at}/over.new", "w") as out:
+        json.dump({"code": code, "why": why}, out)
+    os.rename(f"{at}/over.new", f"{at}/over")
+
+
+def session(leader):
+    """Every process of the session that a program was given."""
+    for name in os.listdir("/proc"):
+        if name.isdigit():
+            try:
+                with open(f"/proc/{name}/stat") as of:
+                    # The name before it is in brackets, and may have anything in it.
+                    if int(of.read().rsplit(")", 1)[1].split()[3]) == leader:
+                        yield int(name)
+            except (OSError, ValueError, IndexError):
+                pass
+
+
+def end(leader):
+    # One may start another while it is looked through.
+    for _ in range(20):
+        found = list(session(leader))
+        if not found:
+            return
+        for one in found:
+            try:
+                os.kill(one, signal.SIGKILL)
+            except OSError:
+                pass
+        time.sleep(0.02)
+
+
+def look_after(at, asked):
+    """The program's own keeper: it goes on when whoever asked is gone."""
+    env = {**asked["env"]}
+    try:
+        program = subprocess.Popen(
+            asked["argv"],
+            cwd=asked["cwd"],
+            env=env,
+            stdin=subprocess.PIPE if asked["stdin"] is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+    except (OSError, ValueError) as error:
+        return done(at, 127, f"{asked['argv'][0]}: {getattr(error, 'strerror', None) or error}")
+    with open(f"{at}/leader", "w") as out:
+        out.write(str(program.pid))
+    if asked["stdin"] is not None:
+
+        def feed():
+            try:
+                program.stdin.write(asked["stdin"].encode())
+                program.stdin.close()
+            except OSError:
+                pass
+
+        threading.Thread(target=feed, daemon=True).start()
+    why = None
+    with selectors.DefaultSelector() as hears, open(f"{at}/out", "ab", 0) as out, open(
+        f"{at}/err", "ab", 0
+    ) as err:
+        left = {"out": asked["most"], "err": asked["most"]}
+        hears.register(program.stdout, selectors.EVENT_READ, ("out", out))
+        hears.register(program.stderr, selectors.EVENT_READ, ("err", err))
+        while hears.get_map():
+            for key, _ in hears.select():
+                name, into = key.data
+                said = os.read(key.fd, 65536)
+                if not said:
+                    hears.unregister(key.fileobj)
+                    continue
+                try:
+                    into.write(said[: left[name]])
+                except OSError as error:
+                    why = why or f"what it says could not be kept: {error.strerror}"
+                left[name] -= len(said)
+                if left[name] < 0 and why is None:
+                    why = f"it said more than {asked['most'] // 1000000} MB: have it write that to a file"
+                    end(program.pid)
+    code = program.wait()
+    done(at, code if code >= 0 else 128 - code, why)
+
+
+def start(name):
+    asked = json.load(sys.stdin)
+    ready()
+    at = f"{HOME}/{name}"
+    os.makedirs(HOME, exist_ok=True)
+    try:
+        os.mkdir(at)
+    except FileExistsError:
+        return print("there")
+    for file in ("out", "err"):
+        open(f"{at}/{file}", "w").close()
+    if os.fork() == 0:
+        os.setsid()
+        nothing = os.open("/dev/null", os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(nothing, fd)
+        try:
+            look_after(at, asked)
+        except BaseException as error:
+            done(at, 1, f"it could not be looked after: {error}")
+        os._exit(0)
+    print("begun")
+
+
+def forget(name):
+    """It ended badly, and is to be started again by the same name."""
+    kill(name)
+    shutil.rmtree(f"{HOME}/{name}", ignore_errors=True)
+
+
+def follow(name, out, err):
+    """What it says from there on, each piece with its kind and its length before it, and how it ended."""
+    at = f"{HOME}/{name}"
+    into = sys.stdout.buffer
+    here = {"out": int(out), "err": int(err)}
+
+    def tell(kind, what=b""):
+        into.write(kind + len(what).to_bytes(4, "big") + what)
+        into.flush()
+
+    quiet = 0.0
+    wait = 0.02
+    while True:
+        # Looked for before the rest is read: what was said by then is all there is.
+        over = os.path.exists(f"{at}/over")
+        more = False
+        for file, kind in (("out", b"o"), ("err", b"e")):
+            with open(f"{at}/{file}", "rb") as of:
+                of.seek(here[file])
+                while said := of.read(65536):
+                    here[file] += len(said)
+                    more = True
+                    tell(kind, said)
+        if over:
+            with open(f"{at}/over", "rb") as of:
+                return tell(b"x", of.read())
+        wait = 0.02 if more else min(wait * 1.5, 0.5)
+        quiet = 0 if more else quiet + wait
+        if quiet > 5:
+            # Nobody may be there to hear it.
+            tell(b".")
+            quiet = 0
+        time.sleep(wait)
+
+
+def put(path):
+    ready()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    new = f"{path}.throne-new"
+    with open(new, "wb") as out:
+        while said := sys.stdin.buffer.read(1 << 20):
+            out.write(said)
+    os.rename(new, path)
+
+
+def files(path, most):
+    """The plain files at a path, or in the folder there. No link is followed out of it."""
+    found = []
+
+    def one(at):
+        kind = os.lstat(at)
+        if stat.S_ISREG(kind.st_mode):
+            found.append({"path": at, "size": kind.st_size})
+
+    if os.path.isdir(path) and not os.path.islink(path):
+        for folder, _, names in os.walk(path):
+            for name in names:
+                one(os.path.join(folder, name))
+                if len(found) > int(most):
+                    break
+    elif os.path.lexists(path):
+        one(path)
+    json.dump(found[: int(most) + 1], sys.stdout)
+
+
+def get(path, size):
+    # As much as was said that it has, though it grow meanwhile.
+    left = int(size)
+    with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as of:
+        while left > 0 and (said := of.read(min(left, 1 << 20))):
+            left -= len(said)
+            sys.stdout.buffer.write(said)
+
+
+def kill(name):
+    try:
+        with open(f"{HOME}/{name}/leader") as of:
+            end(int(of.read()))
+    except (OSError, ValueError):
+        pass
+
+
+if __name__ == "__main__":
+    {"start": start, "follow": follow, "kill": kill, "forget": forget, "put": put, "files": files, "get": get}[
+        sys.argv[1]
+    ](*sys.argv[2:])

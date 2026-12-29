@@ -64,8 +64,35 @@ const configured = (site: string) =>
       : {}),
     rules: [{ type: "Text", globs: ["*.txt"], fallthrough: false }],
     worker_loaders: [{ binding: "LOADER" }],
-    durable_objects: { bindings: [{ name: "GUARDS", class_name: "Guard" }] },
-    migrations: [{ tag: "v1", new_sqlite_classes: ["Guard"] }],
+    // Containers where a test asks for them: `stand` for its own of box.ts, or an image's folder.
+    durable_objects: {
+      bindings: [
+        { name: "GUARDS", class_name: "Guard" },
+        ...(given.CONTAINERS
+          ? [{ name: "BOXES", class_name: given.CONTAINERS === "stand" ? "StandBox" : "Box" }]
+          : []),
+      ],
+    },
+    ...(given.CONTAINERS && given.CONTAINERS !== "stand"
+      ? {
+          containers: [
+            {
+              class_name: "Box",
+              scheduling_policy: "durable_object",
+              images: {
+                box: {
+                  dockerfile: join(given.CONTAINERS, "Dockerfile"),
+                  build_context: given.CONTAINERS,
+                },
+              },
+            },
+          ],
+        }
+      : {}),
+    migrations: [
+      { tag: "v1", new_sqlite_classes: ["Guard"] },
+      { tag: "v2", new_sqlite_classes: ["Box", "StandBox"] },
+    ],
   })
 export async function start(): Promise<void> {
   const port = freePort()

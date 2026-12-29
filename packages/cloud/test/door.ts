@@ -1,11 +1,15 @@
 // The site's part of a request, for a test: it says whose it is, which the site does after a sign-in.
 import { WorkerEntrypoint } from "cloudflare:workers"
 import { connect } from "cloudflare:sockets"
-import { machineUrl, openUrl } from "../src/address.ts"
+import { accountOf, machineUrl, openUrl } from "../src/address.ts"
 import { outside } from "../src/shell/relay.ts"
 import type { Asked, Spent } from "../src/agents/model.ts"
 import { Net as Real } from "../src/jobs/host.ts"
-export { AgentHost, Door, Guard, Host, Measured } from "../src/worker.ts"
+import { reached } from "./reached.ts"
+export { Box } from "../src/worker.ts"
+export { BoxNet, StandBox } from "./box.ts"
+import { Guard as RealGuard } from "../src/worker.ts"
+export { AgentHost, Door, Host, Measured } from "../src/worker.ts"
 
 // The shell's internet: three names, and one server behind each public address, the test's own.
 outside.addresses = async (name) =>
@@ -36,15 +40,7 @@ outside.dial = (address, port) => {
  */
 export class Net extends Real {
   protected override out(url: URL, init: RequestInit): Promise<Response> {
-    const { HOSTS, OUTSIDE } = this.env as unknown as Env
-    const path = url.pathname + url.search
-    if (OUTSIDE && url.hostname.endsWith(".example.org"))
-      return fetch(`${OUTSIDE}/web/${url.hostname}${path}`, init)
-    if (!url.hostname.endsWith(".example"))
-      return Promise.resolve(new Response("a test asks nobody outside", { status: 599 }))
-    const headers = new Headers(init.headers)
-    headers.set("x-test-host", url.host)
-    return fetch(HOSTS + path, { ...init, headers })
+    return reached(url, init, this.env as never)
   }
 }
 
@@ -57,6 +53,7 @@ interface Env {
     everything(account: string): Promise<Response>
     forget(account: string): Promise<void>
   }
+  readonly GUARDS: DurableObjectNamespace<Guard>
   readonly HOSTS: string
   readonly SITE: string
   readonly PAGES?: string
@@ -64,6 +61,12 @@ interface Env {
   readonly OUTSIDE?: string
   /** And for the shell, over TCP. */
   readonly TCP?: string
+}
+/** One whose machine falls over as it stands, as where it is moved or has no memory left. */
+export class Guard extends RealGuard {
+  fall(): void {
+    this.ctx.facets.abort("throne", new Error("the test had it fall"))
+  }
 }
 /** What the site does with a whole machine. */
 const does: Record<string, (door: Env["DOOR"], whose: string) => Promise<Response>> = {
@@ -85,6 +88,10 @@ export default {
     }
     const what = does[request.headers.get("x-test-does") ?? ""]
     if (whose && what) return what(env.DOOR, whose)
+    if (whose && request.headers.get("x-test-does") === "fall") {
+      await env.GUARDS.getByName(accountOf(whose)).fall()
+      return new Response("fell")
+    }
     if (new URL(request.url).pathname === "/")
       return new Response("<!doctype html><title>throne</title>", {
         headers: { "content-type": "text/html" },
@@ -122,6 +129,12 @@ export class TestMeter extends WorkerEntrypoint<Env> {
   }
   async limited(of: object) {
     await this.tell("limited", of)
+  }
+  containers(of: object) {
+    return this.tell("containers", of)
+  }
+  async contained(of: object) {
+    await this.tell("contained", of)
   }
 }
 /** One from before there were limits to report. */
