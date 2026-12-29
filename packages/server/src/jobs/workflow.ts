@@ -106,7 +106,7 @@ export const jobRun: Durable.Workflow<RunInput, typeof Ended.Type, never, JobWor
         const work = yield* JobWork
         const run = yield* Durable.workflowId
         let ended: typeof Ended.Type = { status: "failed" }
-        for (let stage = first; stage.at !== "over"; ) {
+        for (let stage = first; stage.at !== "over";) {
           if (stage.at === "end")
             ended = {
               status: stage.status,

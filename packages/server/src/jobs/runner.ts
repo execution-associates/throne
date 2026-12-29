@@ -1,7 +1,7 @@
 // What a job's run does on throne's machine. A run is its script, run in
 // parts: each part runs its starter file in the revision's folder
 // (build.ts) and ends when the script ends, fails, or stops to wait (exit
-// 75). A part replays the script from the top, and the SDK (sdk/runtime.ts)
+// 75). A part replays the script from the top, and the SDK (sdk/)
 // asks throne, at `/api/job-sdk/<op>` on the local listener with the part's
 // token, for what each step answered before; only steps not yet done run.
 //
@@ -16,12 +16,10 @@ import type { Questions } from "../decisions/model.ts"
 import type { Pipelines } from "./pipeline.ts"
 import type { PushItem } from "../push/model.ts"
 import { createHash, randomBytes } from "node:crypto"
-import { cpSync, rmSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
-import { supervise } from "../commands.ts"
 import type { AgentSecrets } from "../agent-secrets.ts"
-import { bun, type Build, buildRevision, built, refreshSdk } from "./build.ts"
+import { type Build, buildRevision, built, copyBuild, dropBuild, refreshSdk } from "./build.ts"
+import { type ScriptProcess, startScript } from "./process.ts"
 import { retryDelaySeconds, secretsOf, hooksOf, type JobSpec } from "./spec.ts"
 import {
   JobError,
@@ -32,12 +30,10 @@ import {
   type StepStatus,
 } from "./store.ts"
 import type { JobWorkService, PartEnd, RetryPlan, RunInput } from "./next.ts"
-import { bothVariables } from "@throne/protocol"
-import { starterFile } from "./former-name.ts"
 
 /** A script going: its process, and how it ended. */
 export interface Script {
-  readonly proc: Bun.Subprocess<"pipe", "pipe", "pipe">
+  readonly proc: ScriptProcess
   readonly part: Part
   readonly ended: Promise<{ readonly code: number; readonly stderr: string }>
 }
@@ -98,7 +94,7 @@ export interface RunnerDeps {
 
 /** A step's answer is kept whole (a replay hands it back), up to this. */
 const answerCap = 1 << 20
-/** The exit of a script that stopped to wait (sdk/runtime.ts). */
+/** The exit of a script that stopped to wait (sdk/core.ts). */
 const suspendedExit = 75
 const mask = "••••"
 /**
@@ -178,7 +174,6 @@ export class Masked {
 }
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex")
-const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
 /** The run a failed run's retry (settings.retries) is: one id, however often its step replays. */
 const retryIdOf = (run: string) => `run_${sha(`retry:${run}`).slice(0, 20)}`
 
@@ -240,8 +235,8 @@ export class JobRunner implements JobWorkService {
   }
   /** Parts going, by their token's hash. */
   private readonly parts = new Map<string, Part>()
-  /** Each run's part going now, by its process group, for cancel. */
-  private readonly groups = new Map<string, number>()
+  /** Each run's part going now, for cancel. */
+  private readonly going = new Map<string, ScriptProcess>()
   /** The last build of each revision folder, so the next waits its turn. */
   private readonly building = new Map<string, Promise<void>>()
 
@@ -470,7 +465,7 @@ export class JobRunner implements JobWorkService {
       return ended
     }
     // Marked before the kill: a part about to spawn looks again after it
-    // records its group (runPart), so one of the two always sees the other.
+    // is among those going (script), so one of the two always sees the other.
     await this.deps.store.markRun(runId, "cancelled", { error: why })
     await this.control?.cancel(runId)
     this.kill(runId)
@@ -491,11 +486,7 @@ export class JobRunner implements JobWorkService {
   }
 
   private kill(runId: string) {
-    const pid = this.groups.get(runId)
-    if (pid === undefined) return
-    try {
-      process.kill(-pid, "SIGKILL")
-    } catch {}
+    this.going.get(runId)?.kill()
   }
 
   /** An event for a run's waitFor(topic); kept until one takes it. */
@@ -530,13 +521,7 @@ export class JobRunner implements JobWorkService {
     if (!kept?.ok || !built(had, kept.lock)) return undefined
     const dir = join(this.deps.root, jobId, `r${revision}`)
     return this.once(dir, async () => {
-      rmSync(dir, { recursive: true, force: true })
-      // Linked, not copied: a file in a revision's folder is only ever replaced whole.
-      const done = Bun.spawnSync(["cp", "-al", had, dir], { stderr: "ignore" })
-      if (done.exitCode !== 0) {
-        rmSync(dir, { recursive: true, force: true })
-        cpSync(had, dir, { recursive: true, verbatimSymlinks: true })
-      }
+      copyBuild(had, dir)
       const build = { ...kept, at: Date.now() }
       await this.deps.store.setBuild(jobId, revision, build)
       return build
@@ -550,7 +535,7 @@ export class JobRunner implements JobWorkService {
     try {
       return await buildRevision(dir, spec)
     } finally {
-      rmSync(dir, { recursive: true, force: true })
+      dropBuild(dir)
     }
   }
 
@@ -700,7 +685,7 @@ export class JobRunner implements JobWorkService {
    * away. A signal's end (systemd signals the script and throne together)
    * waits a little for throne's own signal, which can come second.
    */
-  private async cutOffByShutdown(proc: Bun.Subprocess): Promise<boolean> {
+  private async cutOffByShutdown(proc: ScriptProcess): Promise<boolean> {
     if (this.stopping()) return true
     const code = proc.exitCode
     if (proc.signalCode === null && (code === null || code <= 128)) return false
@@ -793,38 +778,24 @@ export class JobRunner implements JobWorkService {
     const part: Part = { run: runId, values }
     this.parts.set(sha(token), part)
     await store.markRun(runId, "running")
-    const runner = bun()
-    const line = [...runner.command, starterFile].map(shellQuote).join(" ")
-    const proc = Bun.spawn(["/bin/sh", "-c", supervise, "throne", line], {
-      cwd: dir,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-      detached: true,
-      env: bothVariables({
-        HOME: homedir(),
-        PATH: process.env.PATH ?? "/usr/bin:/bin",
-        LANG: process.env.LANG ?? "C.UTF-8",
-        ...runner.env,
-        THRONE_URL: await this.deps.localUrl(),
-        THRONE_JOB_TOKEN: token,
-        THRONE_RUN_ID: runId,
-        THRONE_RUN_N: String(run.n),
-        THRONE_JOB: job.name,
-        THRONE_JOB_INPUT: JSON.stringify((await store.runInput(runId)) ?? null),
-        THRONE_JOB_SECRETS: names.join(","),
-        ...more,
-        ...env,
-      }),
+    const proc = startScript(dir, {
+      THRONE_URL: await this.deps.localUrl(),
+      THRONE_JOB_TOKEN: token,
+      THRONE_RUN_ID: runId,
+      THRONE_RUN_N: String(run.n),
+      THRONE_JOB: job.name,
+      THRONE_JOB_INPUT: JSON.stringify((await store.runInput(runId)) ?? null),
+      THRONE_JOB_SECRETS: names.join(","),
+      ...more,
+      ...env,
     })
-    this.groups.set(runId, proc.pid)
+    this.going.set(runId, proc)
     // Cancelled while its packages installed or its secrets were read.
     if ((await store.run(runId))?.ended_at !== null) {
       this.parts.delete(sha(token))
       this.kill(runId)
     }
-    proc.stdin.write("start\n")
-    proc.stdin.flush()
+    proc.begin()
     // Kept raw a little past 4000, so a value its start cut is dropped whole.
     const longest = Math.max(0, ...values.map((value) => value.length))
     let stderrTail = ""
@@ -864,11 +835,9 @@ export class JobRunner implements JobWorkService {
       clearInterval(timer)
       flush(true)
       await flushing
-      try {
-        proc.stdin.end()
-      } catch {}
+      proc.release()
       this.parts.delete(sha(token))
-      this.groups.delete(runId)
+      this.going.delete(runId)
       const cut = (stderrCut ? stderrTail.slice(longest) : stderrTail).trim()
       return { code, stderr: redact(cut, values).slice(-4000) }
     })()
@@ -891,7 +860,7 @@ export class JobRunner implements JobWorkService {
 
   /**
    * A bot job's part: its bot fired, and a watch's command waited for. The
-   * steps and their names are `fireBot`'s (sdk/runtime.ts): keep the two alike.
+   * steps and their names are `fireBot`'s (sdk/core.ts): keep the two alike.
    */
   private async firePart(runId: string): Promise<PartEnd> {
     const { store, botJobs } = this.deps

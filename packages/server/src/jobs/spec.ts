@@ -8,6 +8,7 @@ import { Schema } from "effect"
 import { isBuiltin } from "node:module"
 import { envNameRule } from "../fnox.ts"
 import { formerlyWritten, sdkPackage } from "./former-name.ts"
+import { modulesIn, Unreadable } from "./scan.ts"
 import { shapeOf } from "./shape.ts"
 
 const S = Schema
@@ -349,25 +350,22 @@ export const hooksOf = (spec: JobSpec): ReadonlyArray<readonly [string, string]>
     typeof ref === "string" ? [[name, ref] as const] : [],
   )
 
-const scanner = new Bun.Transpiler({ loader: "ts" })
-
 /** The npm packages a script imports: not Bun's and Node's own modules, `fs` as much as `node:fs`. */
 export const importsOf = (code: string): ReadonlyArray<string> =>
   importNames(code).filter((name) => !isBuiltin(name))
 
-/** Ask Bun which modules the script loads. Diagram labels aren't imports. */
+/** Which modules the script loads. Diagram labels aren't imports. */
 export function importNames(code: string): ReadonlyArray<string> {
   const names = new Set<string>()
   let imports
   try {
-    imports = scanner.scanImports(code)
+    imports = modulesIn(code)
   } catch (error) {
     // Invalid drafts still open in the editor; build.ts reports the syntax error.
-    if (error instanceof BuildMessage || error instanceof AggregateError) return []
+    if (error instanceof Unreadable) return []
     throw error
   }
-  for (const { path: spec, kind } of imports) {
-    if (kind !== "import-statement" && kind !== "dynamic-import") continue
+  for (const spec of imports) {
     if (/^(\.|\/|node:|bun(:|$))/.test(spec)) continue
     const parts = spec.split("/")
     const name = spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!

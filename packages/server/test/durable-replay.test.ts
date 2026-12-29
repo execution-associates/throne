@@ -240,7 +240,7 @@ test("a job built by an older throne runs on this one's library", async () => {
   expect((await runner.build(job.id, job.revision)).ok).toBe(true)
   const folder = join(h.dir, "jobs", job.id, `r${job.revision}`)
   const files = [sdkFolder, `node_modules/${sdkPackage}`].flatMap((at) =>
-    ["index.ts", "runtime.ts"].map((name) => join(folder, at, name)),
+    ["index.ts", "core.ts", "runtime.ts"].map((name) => join(folder, at, name)),
   )
   const current = files.map((file) => readFileSync(file, "utf8"))
   for (const file of files) {
