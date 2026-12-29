@@ -10,6 +10,7 @@ import { run as library } from "./library.ts"
 import { run as pins } from "./pins.ts"
 import { run as jobs } from "./jobs.ts"
 import { run as link } from "./link.ts"
+import { run as cloudMachine } from "./cloud.ts"
 import { run as linkBrowser } from "./link-browser.ts"
 import { run as machinesTogether } from "./machines.ts"
 import { run as log } from "./log.ts"
@@ -101,6 +102,11 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     "two machines share one browser: each ask is answered on its own, and one going away stops nothing",
     () => journey("machines", machinesTogether),
     240_000,
+  )
+  test(
+    "a cloud machine opens by itself beside a person's own, is answered there, and locks",
+    () => journey("cloud", cloudMachine),
+    200_000,
   )
   test(
     "an app let in at the shell works over a relay that reads nothing, until the shell takes it away",

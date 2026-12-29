@@ -1,3 +1,4 @@
+import { offers } from "../machines/machines.ts"
 import { Command, Router, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
@@ -608,7 +609,7 @@ export const DocsIndex = Html.component({
         ? [
             ...(doc.archived ? [] : [pinItem(docPinned(doc))]),
             // Shared from its own machine, where its shares are kept.
-            ...(keyOff(doc.id).machine === undefined
+            ...(keyOff(doc.id).machine === undefined && offers("GET shares")
               ? [{ id: "share", label: "Share…", danger: false }]
               : []),
             { id: "rename", label: "Rename…", danger: false, apart: true },
@@ -627,7 +628,9 @@ export const DocsIndex = Html.component({
         ? { id: "open", label: "Open", danger: false }
         : { id: "open", label: "Open", danger: false, href: page.href },
       pinItem(page.pinnedAt !== null),
-      ...(page.address || page.away ? [] : [{ id: "share", label: "Share…", danger: false }]),
+      ...(page.address || page.away || !offers("GET shares")
+        ? []
+        : [{ id: "share", label: "Share…", danger: false }]),
       { id: "remove", label: "Remove from Library", danger: true, apart: true },
     ]
 

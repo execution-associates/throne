@@ -1,4 +1,4 @@
-import { hasTerminals } from "../domain/can.ts"
+import { hasTerminals, offers } from "../machines/machines.ts"
 import { Html } from "effect/ui/html"
 import { ariaKeys, withKeyInBrackets } from "../domain/shortcuts.ts"
 import type { View } from "effect/ui"
@@ -236,7 +236,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   const selectedPage = selected && pageIdOf(selected)
   const opened = selectedPage ? pages[selectedPage] : undefined
   const share = () =>
-    selectedPage && opened
+    selectedPage && opened && offers("GET shares")
       ? ShareDialog(h, {
           key: JSON.stringify([page, selectedPage]),
           onEmit: { Closed: () => undefined },
@@ -313,7 +313,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
             sideShown && share(),
             // Another shell under the agent, as the side area's + starts one.
             o.host !== undefined &&
-              hasTerminals(model.world) &&
+              hasTerminals() &&
               h.button
                 .key("add")
                 .class(
@@ -369,7 +369,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                   asks: asks.length,
                   horizontal,
                   expanded,
-                  canAdd: o.host !== undefined && hasTerminals(model.world),
+                  canAdd: o.host !== undefined && hasTerminals(),
                   drop: model.tabDrop?.page === page ? model.tabDrop : null,
                 }),
               h.div

@@ -593,12 +593,17 @@ export class Agents {
       }),
     )
   }
-  /** What a list of tools has: one that cannot work here is not offered, and its route says why. */
-  offered(actions: ReadonlyArray<ThroneAction>): ReadonlyArray<ThroneAction> {
+  /** The actions that can work here: another's route is there, and says why it doesn't. */
+  able(actions: ReadonlyArray<ThroneAction>): ReadonlyArray<ThroneAction> {
     const refused = new Set(
       this.actions.map((one) => one.name).filter((name) => !there.has(name) && !own.test(name)),
     )
-    return actions.filter(({ name }) => !refused.has(name) && !personal.has(name))
+    if (!this.here.own) refused.add("set_model_key")
+    return actions.filter(({ name }) => !refused.has(name))
+  }
+  /** What a list of tools has. */
+  offered(actions: ReadonlyArray<ThroneAction>): ReadonlyArray<ThroneAction> {
+    return this.able(actions).filter(({ name }) => !personal.has(name))
   }
 
   private asker(address: string) {
@@ -672,10 +677,6 @@ export class Agents {
     this.prompted = up
   }
 
-  /** What throne's page offers here, beside what it can on a machine or in its place (Fleet.can). */
-  private get can(): ReadonlyArray<string> {
-    return ["secrets", "allowed-tools", ...(this.here.own ? ["model-key"] : [])]
-  }
   private news = Date.now()
   /** Whether any page is open: not known as the machine wakes, so it tells once and hears. */
   private watched = true
@@ -683,7 +684,7 @@ export class Agents {
   /** The fleet as the page's stream has it. Whoever asks is a page that opened, and hears what follows. */
   fleet(): string {
     this.watched = true
-    return `data: ${JSON.stringify({ ...this.core.fleet(), news: this.news, can: this.can })}\n\n`
+    return `data: ${JSON.stringify({ ...this.core.fleet(), news: this.news })}\n\n`
   }
   /** Something a page may show has changed. */
   moved(): void {

@@ -33,7 +33,7 @@ import {
   tokenHash,
 } from "@throne/link"
 import { type Control, Mux } from "@throne/link/mux"
-import type { Assistants, Host, Machine, Seen } from "./host.ts"
+import type { Assistants, CloudSite, Host, Machine, Seen } from "./host.ts"
 import {
   dropMachine,
   dropToken,
@@ -476,6 +476,17 @@ const assistants: Assistants = {
     )
     return url
   },
+  allowCloud: async (request) => {
+    const answer = await ask("/api/assistant/allow-cloud", post({ request }))
+    if (answer.ok) return ((await answer.json()) as { url: string }).url
+    if (answer.status === 403 || answer.status === 423) {
+      location.assign(
+        `/api/signin/start?fresh&to=${encodeURIComponent(location.pathname + location.search)}`,
+      )
+      return new Promise<never>(() => undefined)
+    }
+    throw new Error(answer.status === 404 ? "cloud-off" : "unreachable")
+  },
   refuse: async (request) =>
     (await json<{ url: string }>("/api/assistant/refuse", post({ request }))).url,
 }
@@ -538,6 +549,35 @@ const sessions =
       throw error
     }
   }
+
+const cloud: CloudSite = {
+  about: async () => {
+    const answer = await ask("/api/cloud", { signal: AbortSignal.timeout(20_000) })
+    // A site that knows of no cloud machines has none.
+    if (answer.status === 404) return null
+    if (!answer.ok) throw new Error("unreachable")
+    return (
+      ((await answer.json()) as { machine?: Awaited<ReturnType<CloudSite["about"]>> }).machine ??
+      null
+    )
+  },
+  touch: () => json("/api/cloud/touch", post({})),
+  lock: async () => {
+    const answer = await ask("/api/cloud/lock", { ...post({}), keepalive: true })
+    // Whoever is signed out, or has none any more, has it closed as well.
+    if (answer.status >= 500) throw new Error("unreachable")
+  },
+  setTimes: async (times) => {
+    const answer = await ask("/api/cloud/times", post(times))
+    if (answer.status === 403) throw new Error("fresh")
+    if (!answer.ok) throw new Error("unreachable")
+    return (await answer.json()) as typeof times
+  },
+  unlock: () =>
+    location.assign(`/api/signin/start?fresh&to=${encodeURIComponent(location.pathname)}`),
+  fetch: ask,
+  Socket,
+}
 
 export const web: Host = {
   name: "browser",
@@ -605,4 +645,5 @@ export const web: Host = {
   prove: ({ challenge, passkey }) => sign(challenge, [passkey]),
   tickets: { take: takeTicket, keep: keepTicket, drop: dropTickets },
   assistants,
+  cloud,
 }

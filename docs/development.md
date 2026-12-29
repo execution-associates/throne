@@ -30,13 +30,22 @@ granted to each caller.
     run `scripts/schema.ts` after adding one. A migration that changes rows
     needs its own step in `grow`.
   - `test/stores.test.ts` runs the server's own store tests on that database.
+  - `bun run build:cloud` builds it for a deployment to upload as it is, into
+    `.dev/cloud` (`scripts/bundle.ts` says what it needs there). Beside a
+    person's requests `Door` has what a site does with a whole machine: its id,
+    stopping it and letting it go on (`rest`), everything it keeps as a file
+    (`everything`, `export.ts`), and deleting it (`forget`). Both ends of a machine end its agents'
+    turns, its pages' streams and its jobs, and tell the meter what a model was used for first;
+    `forget` fails until the meter has heard, and is asked again. The file withholds by rule what opens
+    anything, in every table; `test/export.test.ts` fails for a table nobody has looked at.
     Its agents (`src/agents`) are throne's own, on no program: `core.ts` answers what throne's actions
     ask of herdr-core, with each agent as a terminal; `turns.ts` carries out their turns, each step kept
     before the next, in the machine's own object (why is written there); `tools.ts` says what they can
     do and what the person is asked first; `pages.ts` has the fleet's stream, held by the guard so that
     the machine sleeps under an open page. `Fleet.news` tells such a page when to read
-    (`ui/src/domain/news.ts`). `Fleet.can` names what it may offer (`ui/src/domain/can.ts`):
-    no terminals here, but the tools agents need not ask about and a key of the person's own. The one way to a model is `model.ts`, in the guard: the Worker's
+    (`ui/src/domain/news.ts`), and `GET /api/offers` what it may offer (`ui/src/machines/machines.ts`,
+    `offers`): no terminals here, but the tools agents need not ask about and a key of the person's own.
+    The one way to a model is `model.ts`, in the guard: the Worker's
     `MODEL_URL`, `MODEL_KEY` and `MODELS` (`ModelSpec`, as JSON) say which there are, `OWN_MODEL_URL`
     where a person's own key goes, and `METER`, a binding with `may` and `spent`, refuses and counts.
     Without `METER` no model is asked but on a person's own key.
@@ -62,7 +71,23 @@ granted to each caller.
     says and 404 to all else: pages' frames are then loaded from there alone,
     and the site's own `frame-src` has to name it. `HOOKS_LIMIT` and
     `FRAMES_LIMIT` are Cloudflare's rate limit bindings, counted by machine and
-    caller; a page's frame may load some hundreds of files at once.
+    caller. The caller is what the site says it is, in the header `throne-caller`
+    (`caller`, `address.ts`), which it sets on every request it hands on and takes
+    from none; a page's frame may load some hundreds of files at once.
+  - What a deployment gives the Worker, besides the bindings of `scripts/bundle.ts` (`Env`, `src/guard.ts`):
+
+    | Name                          |                                                                                       | Example                                                                                                                    |
+    | ----------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+    | `SEALING_KEY`                 | secret, and never changed: what is sealed opens with it alone                         | 32 random bytes in base64 (`openssl rand -base64 32`)                                                                      |
+    | `SITE`                        | the site's origin                                                                     | `https://throne.example`                                                                                                   |
+    | `PAGES`                       | the origin that has pages' frames and nothing else; without it they are on the site's | `https://throne-pages.example.workers.dev`                                                                                 |
+    | `MODEL_URL`                   | the models' provider, without `/v1/messages`; none, no agents                         | `https://api.anthropic.com`                                                                                                |
+    | `MODEL_KEY`                   | secret: the key for it                                                                |                                                                                                                            |
+    | `MODELS`                      | the first is the default; `price` is dollars for a million tokens                     | `[{"id":"a-model","context":200000,"max_tokens":8000,"price":{"input":1,"output":5,"cache_read":0.1,"cache_write":1.25}}]` |
+    | `OWN_MODEL_URL`               | where a person's own key is used; none, they can set none                             | `https://api.anthropic.com`                                                                                                |
+    | `METER`                       | a service binding with `may` and `spent`; none, no model but on a person's own key    |                                                                                                                            |
+    | `HOOKS_LIMIT`, `FRAMES_LIMIT` | rate limit bindings                                                                   | 120 and 1200 in 60 seconds                                                                                                 |
+
   - Its tests ask nobody outside: names under `.example` are answered by the
     test itself (`hosts`, `test/running.ts`).
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window
@@ -1954,6 +1979,9 @@ on` leaves only that one.
     carries that machine's id (`m_…!t7`, `domain/machineId.ts`), and a request that names it
     goes to that machine (`aimed`). One that names two machines goes nowhere. A new route
     parameter or body field that names a thing has to be known there.
+  - A machine can't write such a mark: whatever comes over its way, an answer, a stream or a
+    socket's message, has them undone however they are written (`guarded.ts`, `domain/unmarked.ts`),
+    also for the one in front. Every way goes through it as a machine is put in (`Machines.put`).
   - Another machine comes to the front by ending the app and starting it on that machine
     (`front.ts`), over links that stay open. Each app has a `fetch`, `EventSource` and
     `WebSocket` of its own (`seat.ts`), tied to its machine; what is answered after it is over
@@ -1963,6 +1991,31 @@ on` leaves only that one.
   - A machine asks for the passkey only after a press on it, and a page that is loaded
     anew comes back to each by its own ticket. Touching the page counts for the machine in
     front, and an answer sent to another counts for that one. Lock now locks them all.
+- **A cloud machine** (`machines/cloud.ts`) is one more of them, on a page whose site has it
+  (`Host.cloud`). It has no link and no key: the page asks the site at `/m/cloud/…`, which knows its
+  person by their sign-in. A site answers:
+  - `GET /api/cloud`: `{machine: null}`, or `{machine: {id: "c_…", name, open, times}}`. With one, the
+    page begins with it, also for somebody who has no other machine.
+  - `POST /api/cloud/touch`, `/lock` and `/times` (`{idle, longest}`, 403 when longer ones need the
+    passkey first). The site keeps the times and the lock. The way to open it again is
+    `/api/signin/start?fresh&to=…`.
+  - `/m/cloud/api/…` and `/m/cloud/ws/…`: the machine's own. A no of the site's own has the header
+    `throne-site` with why (`locked`, `signed_out`, `not_found`, `away`, `slow_down`, `too_much_open`,
+    `too_large`), and nothing else may have it.
+
+  - `/api/assistant/ask` says `cloud: true` of an assistant that asks for the cloud machine, and
+    `/api/assistant/allow-cloud` lets it in, by the site's word alone: 403 or 423 when the passkey is
+    wanted first.
+
+  A page that an agent made there is framed only from the address its machine gives in `throne-page-frame`, and only when that
+  is another origin than the site's (`documentApart`, `agent/page-bridge.ts`); the site names that origin in the `frame-src` of
+  the policy it sends, and leaves the header out where it has none.
+
+  What such a machine can do it says itself, at `GET /api/offers`: each method and path of its API. The
+  UI asks `offers("POST terminals")` (`machines/machines.ts`) before it shows a way to something, and
+  a row of Settings names the write that sets it (`settings/rows.ts`), or, for what only such a machine has, is there where
+  it says so (`says`). One of the person's own is not asked, and offers all; a cloud machine that says anything but a short list of them (`machines/offers.ts`) offers nothing.
+
 - **Updates.** The app updates itself as it does everywhere, each update checked
   against the key it was built with. Its Machines page has a box that holds them
   until the person says otherwise.

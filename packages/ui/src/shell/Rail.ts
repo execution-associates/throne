@@ -58,6 +58,7 @@ import { InboxButton } from "./Inbox.ts"
 import { MachineLabel, MachineNotes } from "./Machines.ts"
 import { PeekButton } from "./Peek.ts"
 import { StripMenu } from "./StripMenu.ts"
+import { offers } from "../machines/machines.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
@@ -1024,24 +1025,26 @@ const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         SectionHead(h, model, "pinned", "Pinned", pinned.length),
         PinnedRows(h, model, place),
       ),
-    section(
-      "Agents",
-      SectionHead(
-        h,
-        model,
-        "agents",
+    (running.length > 0 || offers("GET fleet")) &&
+      section(
         "Agents",
-        model.world.fleetLoaded ? running.length : undefined,
-        // Creation stays in the footer; the heading keeps only the order.
-        [AgentOrderToggle(h, model)],
+        SectionHead(
+          h,
+          model,
+          "agents",
+          "Agents",
+          model.world.fleetLoaded ? running.length : undefined,
+          // Creation stays in the footer; the heading keeps only the order.
+          [AgentOrderToggle(h, model)],
+        ),
+        h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
       ),
-      h.div.class("flex flex-col gap-1").children(AgentGroups(h, model, place)),
-    ),
-    section(
-      "Bots",
-      SectionHead(h, model, "bots", "Bots", model.world.botsLoaded ? bots.length : undefined),
-      BotRows(h, model, place),
-    ),
+    (bots.length > 0 || offers("POST bots")) &&
+      section(
+        "Bots",
+        SectionHead(h, model, "bots", "Bots", model.world.botsLoaded ? bots.length : undefined),
+        BotRows(h, model, place),
+      ),
     plain.length > 0 &&
       section(
         "Terminals",
@@ -1363,6 +1366,8 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
   const needs = needsCount(model.world)
   const { world } = together(model)
   const botsNeed = world.bots.filter((bot) => botState(world, bot) === "needs-you").length
+  const hasBots = world.bots.length > 0 || offers("POST bots")
+  const hasAgents = ownAgents(world).length > 0 || offers("GET fleet")
   const agentsNeed = ownAgents(world).filter((t) => attention(t) === "needs-you").length
   const tab = (to: string, label: string, icon: IconName, on: boolean, count: number) =>
     h.a
@@ -1390,23 +1395,26 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
     })
     .children(
       h.div
-        .class("tabbar-tabs relative isolate grid min-w-0 flex-1 grid-cols-6")
+        .class("tabbar-tabs relative isolate grid min-w-0 flex-1 grid-flow-col auto-cols-fr")
+        .style({ "--tabs": String(4 + Number(hasBots) + Number(hasAgents)) })
         .children(
           tab(href(nowRoute), "Now", "now", place.kind === "now", needs),
-          tab(
-            href(botsRoute),
-            "Bots",
-            "bots",
-            place.kind === "bots" || place.kind === "bot",
-            botsNeed,
-          ),
-          tab(
-            href(agentsRoute),
-            "Agents",
-            "terminal",
-            place.kind === "agents" || place.kind === "agent" || place.kind === "parked",
-            agentsNeed,
-          ),
+          hasBots &&
+            tab(
+              href(botsRoute),
+              "Bots",
+              "bots",
+              place.kind === "bots" || place.kind === "bot",
+              botsNeed,
+            ),
+          hasAgents &&
+            tab(
+              href(agentsRoute),
+              "Agents",
+              "terminal",
+              place.kind === "agents" || place.kind === "agent" || place.kind === "parked",
+              agentsNeed,
+            ),
           tab(
             href(docsRoute),
             "Library",

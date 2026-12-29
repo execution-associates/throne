@@ -104,7 +104,9 @@ export async function stream(
       new Request(`${personsPage}/ws/${live}`, { headers: { upgrade: "websocket" } }),
     )
     socket = (got as { webSocket?: WebSocket }).webSocket ?? undefined
-    if (!socket) return new Response("the machine did not answer", { status: 502 })
+    // Its guard's own word: that it is switched off, or deleted.
+    if (!socket)
+      return got.status >= 400 ? got : new Response("the machine did not answer", { status: 502 })
   }
   let stop = () => {}
   const body = new ReadableStream<Uint8Array>({

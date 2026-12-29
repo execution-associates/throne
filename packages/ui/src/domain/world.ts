@@ -139,8 +139,6 @@ export const World = Schema.Struct({
   /** Whether the fleet stream has delivered once: until then nothing is known to be gone. */
   fleetLoaded: Schema.Boolean,
   terminals: Schema.Array(Terminal),
-  /** What the page may offer where throne is on no machine (domain/can.ts). */
-  can: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The fleet's `news`, where throne says when to read and the clock does not (domain/news.ts). */
   news: Schema.optionalKey(Schema.Number),
   bots: Schema.Array(Bot),

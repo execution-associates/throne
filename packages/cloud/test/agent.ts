@@ -1,5 +1,5 @@
 // What the tests of the cloud's agents do in many words: make one, wait for it, answer it.
-import { as, printed } from "./running.ts"
+import { as, hosts, printed } from "./running.ts"
 import type { Step } from "./outside.ts"
 
 export type Who = ReturnType<typeof as>
@@ -44,3 +44,44 @@ export const tool = async (who: Who, name: string, args: object) => {
   if (isError) throw new Error(text)
   return JSON.parse(text)
 }
+
+/** An app that is signed in to at `host`, and what it registers those with who ask. */
+export const signsIn = (host: string, secret: string) =>
+  hosts.set(host, async (request) => {
+    const { pathname } = new URL(request.url)
+    if (pathname.startsWith("/.well-known/oauth-protected"))
+      return Response.json({
+        resource: `https://${host}/mcp`,
+        authorization_servers: [`https://${host}`],
+      })
+    if (pathname === "/.well-known/oauth-authorization-server")
+      return Response.json({
+        issuer: `https://${host}`,
+        authorization_endpoint: `https://${host}/authorize`,
+        token_endpoint: `https://${host}/token`,
+        registration_endpoint: `https://${host}/register`,
+        response_types_supported: ["code"],
+        code_challenge_methods_supported: ["S256"],
+      })
+    if (pathname === "/register")
+      return Response.json(
+        { ...((await request.json()) as object), client_id: "c", client_secret: secret },
+        { status: 201 },
+      )
+    return new Response("no", {
+      status: 401,
+      headers: {
+        "www-authenticate": `Bearer resource_metadata="https://${host}/.well-known/oauth-protected-resource"`,
+      },
+    })
+  })
+/** What connects it (`PUT /api/gateway/servers/<id>`). */
+export const app = (id: string, more: object = {}) => ({
+  name: id,
+  description: "",
+  url: `https://${id}.example/mcp`,
+  enabled: true,
+  auth: "oauth",
+  mode: "shared",
+  ...more,
+})

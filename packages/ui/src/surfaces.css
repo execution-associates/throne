@@ -112,13 +112,13 @@
   outline-offset: -2px;
 }
 
-/* Six equal tracks, matching TabBar's grid. The inset follows the same safe area as the links, including in standalone. */
+/* As many equal tracks as TabBar has tabs (`--tabs`). The inset follows the same safe area as the links, including in standalone. */
 .tabbar-tabs::before {
   content: "" / "";
   position: absolute;
   z-index: -1;
   inset: 0 auto calc(env(safe-area-inset-bottom) * 0.25) 0;
-  width: calc(100% / 6);
+  width: calc(100% / var(--tabs));
   /* The space a pane's tabs have in their bar: 6px above and below, 8 between two. */
   border: 6px solid transparent;
   border-inline-width: 4px;
@@ -127,7 +127,7 @@
   pointer-events: none;
 }
 
-/* The log is none of the six. */
+/* The log is none of them. */
 .tabbar-tabs:not(:has(.tabbar-tab-on))::before {
   opacity: 0;
 }

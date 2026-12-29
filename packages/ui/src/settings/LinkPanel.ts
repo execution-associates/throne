@@ -16,12 +16,14 @@ const Message = UiSchema.TaggedEnum({
 })
 const Run = Command.make("link/Act", { args: { act: Act } }, ({ act }) =>
   Effect.sync(() => {
-    linkControls()?.[act]()
+    linkControls()?.[act]?.()
     return Message.Done()
   }),
 )
 const words: Record<string, string> = {
   passkey: "The machine did not take the passkey, so nothing was changed.",
+  fresh:
+    "Longer times take a passkey that was just used. Choose Lock now, unlock with your passkey, and choose again.",
   "browsers-only": "Longer times are set at the machine's terminal: throne devices times 24h 90d.",
 }
 const SetTimes = Command.make(
@@ -90,6 +92,7 @@ export const LinkPanel = Html.component({
   },
   view: (h, model) => {
     const browser = linkControls()?.name === "browser"
+    const cloud = linkControls()?.cloud === true
     const act = (label: string, does: typeof Act.Type) =>
       Button(h, { kind: "secondary", label }).on("click", Message.Pressed({ act: does }))
     const pick = (
@@ -124,9 +127,11 @@ export const LinkPanel = Html.component({
         h.p
           .class("text-13 text-muted")
           .children(
-            browser
-              ? "It opens this machine with your passkey, and stays open for as long as you say here. The machine counts it, for every browser and app that opens it."
-              : "Its key for this machine never leaves this computer. How long it stays open is the machine's to count, for every browser and app that opens it.",
+            cloud
+              ? "Your sign-in opens your cloud machine here, and it stays open for as long as you say, in every browser of yours. It runs on this site's servers, which can read what is in it while it works."
+              : browser
+                ? "It opens this machine with your passkey, and stays open for as long as you say here. The machine counts it, for every browser and app that opens it."
+                : "Its key for this machine never leaves this computer. How long it stays open is the machine's to count, for every browser and app that opens it.",
           ),
         h.div
           .class("grid grid-cols-2 gap-3 max-md:grid-cols-1")
@@ -143,9 +148,9 @@ export const LinkPanel = Html.component({
         h.div
           .class("flex flex-wrap gap-2")
           .children(
-            browser && act("Connect another browser or phone", "invite"),
+            linkControls()?.invite && act("Connect another browser or phone", "invite"),
             act("Lock now", "lock"),
-            act("Your machines", "leave"),
+            !cloud && act("Your machines", "leave"),
           ),
       )
   },

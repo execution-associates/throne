@@ -25,7 +25,10 @@ interface Allowed {
   readonly key: string
 }
 
-function siteFor() {
+function siteFor(
+  more: (request: Request, url: URL) => Promise<Response | undefined>,
+  frames: () => string,
+) {
   /** How often somebody signed out here, and whether that can be reached. */
   const out = { times: 0, down: false }
   const allowed: Allowed[] = []
@@ -35,6 +38,10 @@ function siteFor() {
   /** What the site says of why nothing opens through it, and that it lets no machine in. */
   const closed: { why?: { title: string; text: string; path?: string; label?: string } } = {}
   const relay = new TestRelay(async (request, url) => {
+    const own = await more(request, url)
+    if (own) return own
+    // This site has no cloud machines, unless a journey brings one.
+    if (url.pathname === "/api/cloud") return Response.json({ machine: null })
     if (url.pathname === "/blank")
       return new Response("<!doctype html><title>x</title>", {
         headers: { "content-type": "text/html" },
@@ -44,7 +51,9 @@ function siteFor() {
       const name = asked === "" || asked === "connect" ? "index.html" : asked
       const file = Bun.file(join(built, name))
       if (!(await file.exists())) return new Response("not found", { status: 404 })
-      return new Response(file, { headers: { "content-security-policy": policy } })
+      return new Response(file, {
+        headers: { "content-security-policy": `${policy}; frame-src ${frames()}` },
+      })
     }
     if (url.pathname === "/api/me")
       return Response.json({ user: { id: "u1", email: "ada@example.test" } })
@@ -138,8 +147,14 @@ export const isOpen = (page: Page) =>
     })
 
 /** A person's browser with the machine open in it: let in at the shell, and by their passkey. */
-export async function openInBrowser(s: System) {
-  const { relay, known, allowed, closed, out, site } = siteFor()
+export async function openInBrowser(
+  s: System,
+  /** What else the site answers. */
+  more: (request: Request, url: URL) => Promise<Response | undefined> = async () => undefined,
+  /** The one other origin that the site lets its page frame. */
+  frames: () => string = () => "'none'",
+) {
+  const { relay, known, allowed, closed, out, site } = siteFor(more, frames)
   const mistakes: string[] = []
   const watch = (page: Page) => {
     page.on("pageerror", (error) => mistakes.push(String(error)))

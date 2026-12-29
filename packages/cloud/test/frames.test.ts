@@ -76,7 +76,8 @@ export default Script.make("bell", { run: Effect.fn(function* () { return 1 }) }
   const made = await ann.ask("POST", "/api/jobs/bell/triggers", { kind: "webhook", config: {} })
   const hook = made.body.webhook.path as string
   expect(hook).toMatch(/\/[0-9a-f]{64}-[0-9a-f]{20}$/)
-  const post = async (url: string) => (await fetch(url, { method: "POST" })).status
+  const post = async (url: string, headers = {}) =>
+    (await fetch(url, { method: "POST", headers })).status
   const other = hook.replace(/trg_./, (was) => `trg_${was.endsWith("x") ? "y" : "x"}`)
   for (const path of [
     other,
@@ -89,6 +90,13 @@ export default Script.make("bell", { run: Effect.fn(function* () { return 1 }) }
   for (let n = 0; n < 30; n++) answers.push(await post(base + hook))
   expect(answers[0]).toBe(401)
   expect(answers.at(-1)).toBe(429)
+  // Who that is, the site alone says: another has a count of their own, whatever else they send.
+  const refusedBy = async (headers: Record<string, string>) =>
+    (await (await fetch(base + hook, { method: "POST", headers })).text()) === "too many requests"
+      ? "the door"
+      : "the machine"
+  expect(await refusedBy({ "cf-connecting-ip": "192.0.2.7" })).toBe("the door")
+  expect(await refusedBy({ "throne-caller": "192.0.2.7" })).toBe("the machine")
   // Nor is a webhook answered where the pages are.
   expect(await post(pages() + hook)).toBe(404)
 })
