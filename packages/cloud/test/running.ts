@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { build, settings } from "../scripts/build.ts"
 import { jobKit } from "../scripts/job-kit.ts"
+import { freePort } from "./port.ts"
 
 // Each test file's own, in the one process that runs them all: the Worker's folder, and what is
 // kept beside it, as wrangler builds again at each change in the first.
@@ -15,12 +16,6 @@ const key = randomBytes(32).toString("base64")
 let running: Bun.Subprocess | undefined
 export let base = ""
 
-const freePort = () => {
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
-  const { port } = server
-  void server.stop(true)
-  return port!
-}
 /** Who is on the internet of a test (door.ts), by host name: each answers as a server of its own. */
 export const hosts = new Map<string, (request: Request) => Response | Promise<Response>>()
 const outside = Bun.serve({

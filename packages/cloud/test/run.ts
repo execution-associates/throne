@@ -4,6 +4,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { build, settings } from "../scripts/build.ts"
+import { freePort } from "./port.ts"
 
 const out = join(import.meta.dir, "../.out")
 const server = join(import.meta.dir, "../../server")
@@ -97,12 +98,6 @@ writeFileSync(
     migrations: [{ tag: "v1", new_sqlite_classes: ["Tests"] }],
   }),
 )
-const freePort = () => {
-  const one = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
-  const { port } = one
-  void one.stop(true)
-  return port!
-}
 const port = freePort()
 for (const kind of ["log", "errors"])
   rmSync(join(out, `${kind}-${files.join("-")}`), { force: true })
