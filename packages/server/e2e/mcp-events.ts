@@ -51,7 +51,9 @@ export async function run(s: System) {
     body: JSON.stringify({ jsonrpc: "2.0", method: "events/stream", id: "push-test", params }),
     signal: AbortSignal.timeout(10000),
   })
-  const frames = (await response.text())
+  const streamed = await response.text()
+  assert.match(response.headers.get("content-type") ?? "", /^text\/event-stream/, streamed)
+  const frames = streamed
     .trim()
     .split("\n\n")
     .map((frame) => JSON.parse(frame.slice(6)))
