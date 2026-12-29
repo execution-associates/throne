@@ -973,9 +973,13 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
     // With no gateway it has no extension either: a picked role is explained in words.
     const note = ["--append-system-prompt", roleLinkNote]
     expect(argv.slice(4)).toEqual([
-      ...["--model", "@slow", "--thinking", "high"],
+      "--model",
+      "@slow",
+      "--thinking",
+      "high",
       ...note,
-      ...["--", "say hi"],
+      "--",
+      "say hi",
     ])
     expect(runs[0]).toMatchObject({
       labels: { "throne.harness": "omp", "throne.model": "@slow", "throne.effort": "high" },
