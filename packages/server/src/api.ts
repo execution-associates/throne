@@ -765,11 +765,14 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
    * Repaints live omp agents pinned to another scheme: their overlays pinned
    * the palette they started on, so a scheme change rewrites them and their
    * terminals' `throne.scheme` label. With `screen`, only the agents that
-   * screen launched; without, every live one (a fixed appearance switch).
+   * screen launched and those no screen did (another agent's, a bot's), which
+   * started on the last scheme reported; without, every live one (a fixed
+   * appearance switch).
    */
   const syncOmpLive = async (scheme: Scheme, screen?: string): Promise<void> => {
     const live = fleet().terminals.filter(
-      (one) => one.live && (screen === undefined || one.labels["throne.screen"] === screen),
+      (one) =>
+        one.live && (screen === undefined || (one.labels["throne.screen"] ?? screen) === screen),
     )
     await Promise.all(
       live.map(async (one) => {

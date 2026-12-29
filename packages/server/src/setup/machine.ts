@@ -738,7 +738,11 @@ export class MachineSetup {
   }
 
   /** The first agent, on what new agents use, in a folder of theirs or an empty one. */
-  async firstAgent(args: { folder: string; prompt: string }): Promise<{ address: string }> {
+  async firstAgent(args: {
+    folder: string
+    prompt: string
+    screen?: string | undefined
+  }): Promise<{ address: string }> {
     const options = await this.options(await this.look(), await this.kept())
     const chosen = this.chosen(options, await this.deps.defaults.read())
     const option = options.find((one) => one.id === chosen)
@@ -764,6 +768,7 @@ export class MachineSetup {
       prompt,
       harness: option.harness,
       ...(option.model === "" ? {} : { model: option.model }),
+      ...(args.screen ? { screen: args.screen } : {}),
     })) as { address?: string | null }
     if (!made.address) throw new ActionError("The agent did not start.", 502)
     await this.finish("done")

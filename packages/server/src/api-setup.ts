@@ -122,7 +122,7 @@ export function setupActions(setup: MachineSetup): ReadonlyArray<ThroneAction> {
         "Start an agent on what new agents use, in a folder on this machine or, without one, in a new empty folder, and end the setup. create_agent does the same with more to choose.",
       method: "POST",
       path: "setup/first-agent",
-      input: S.Struct({ folder: S.String, prompt: S.String }),
+      input: S.Struct({ folder: S.String, prompt: S.String, screen: optional(S.String) }),
       run: (args) => setup.firstAgent(args),
     }),
     action({

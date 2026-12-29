@@ -410,6 +410,19 @@ export async function run(s: System) {
     await says(agent.address, servers(false, true))
     assert.match(await screen(), /skipped its setup: 1/)
     assert.equal(agent.labels["throne.model"], "throne-local/example-preview")
+    // It is this browser's: its colours follow when the device goes light or dark.
+    const scheme = async () => {
+      const { terminals } = await s.api<{
+        terminals: Array<{ address: string; labels: Record<string, string> }>
+      }>("fleet")
+      return terminals.find((one) => one.address === agent.address)?.labels["throne.scheme"]
+    }
+    for (const value of ["light", "dark", "light"]) {
+      await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value }])
+      await s.until(async () => (await scheme()) === value, `the agent in ${value}`)
+    }
+    await page.emulateMediaFeatures([])
+    assert.ok(agent.labels["throne.screen"], "the first agent knows its browser")
     assert.equal(api.asked.at(-1)!.key, key)
 
     // Set up, the app opens on Now; Settings leads back, where each thing is changed or removed.
