@@ -9,14 +9,6 @@ import { ErrorLine, State } from "./parts.ts"
 import { OpenRow, Setting } from "./Setting.ts"
 
 const Counts = Schema.Struct({
-  areas: Schema.Number,
-  projects: Schema.Number,
-  milestones: Schema.Number,
-  tasks: Schema.Number,
-  taskEvents: Schema.Number,
-  updates: Schema.Number,
-  rhythms: Schema.Number,
-  rhythmHits: Schema.Number,
   docs: Schema.Number,
   docVersions: Schema.Number,
 })
@@ -30,19 +22,19 @@ const Exported = Schema.Struct({
 })
 type Exported = typeof Exported.Type
 
-export const MoveToDuetMessage = UiSchema.TaggedEnum({
+export const ExportDocsMessage = UiSchema.TaggedEnum({
   ClickedExport: {},
   SucceededExport: { exported: Exported },
   ClickedSend: {},
   SucceededSend: {},
   Failed: { reason: Schema.String },
 })
-type MoveToDuetMessage = typeof MoveToDuetMessage.Type
-const M = MoveToDuetMessage
+type ExportDocsMessage = typeof ExportDocsMessage.Type
+const M = ExportDocsMessage
 
-export const ExportPlanDocs = Command.make("settings/ExportPlanDocs", {}, () =>
+export const WriteDocsExport = Command.make("settings/WriteDocsExport", {}, () =>
   Effect.promise(async () => {
-    const answer = await request("POST", "/api/export/plan-docs")
+    const answer = await request("POST", "/api/export/docs")
     if (!answer.ok) return M.Failed({ reason: answer.reason })
     try {
       return M.SucceededExport({ exported: Schema.decodeUnknownSync(Exported)(answer.body) })
@@ -52,24 +44,16 @@ export const ExportPlanDocs = Command.make("settings/ExportPlanDocs", {}, () =>
   }),
 )
 
-/** What the counts say, as one line: "412 tasks · 31 projects · …". */
+/** What the counts say, as one line: "12 docs (40 saved versions)". */
 export const countsLine = (counts: Counts): string =>
-  [
-    `${counts.tasks} tasks (${counts.taskEvents} history entries)`,
-    `${counts.areas} areas`,
-    `${counts.projects} projects`,
-    `${counts.milestones} milestones`,
-    `${counts.updates} updates`,
-    `${counts.rhythms} rhythms (${counts.rhythmHits} hits)`,
-    `${counts.docs} docs (${counts.docVersions} saved versions)`,
-  ].join(" · ")
+  `${counts.docs} docs (${counts.docVersions} saved versions)`
 
 /** What Duet's coordinator is told: where the export is, and how to import it. */
 export const duetMessage = (exported: Exported): string =>
   [
-    `Throne's Plan and Library export is ready on throne's machine at ${exported.dir} (manifest.json lists every file with its sha256).`,
+    `Throne's Library export is ready on throne's machine at ${exported.dir} (manifest.json lists every file with its sha256).`,
     `It holds ${countsLine(exported.counts)}.`,
-    "Every task, area, project, rhythm and doc carries its throne id (throneId): import only the ids Duet does not already hold, plus the docs, then reply with how many of each kind Duet holds, so Stephan can confirm before throne removes anything. Nothing in throne has been changed or marked.",
+    "Every doc carries its throne id (throneId): import only the ids Duet does not already hold, then reply with how many docs Duet holds. Nothing in throne has been changed or marked.",
   ].join(" ")
 
 export const SendExportToDuet = Command.make(
@@ -79,7 +63,7 @@ export const SendExportToDuet = Command.make(
     Effect.promise(async () => {
       const answer = await request("POST", "/api/duet/send", {
         message,
-        from: "Stephan, from throne's Settings",
+        from: "throne's Settings",
       })
       return answer.ok ? M.SucceededSend() : M.Failed({ reason: answer.reason })
     }),
@@ -94,15 +78,14 @@ const Model = Schema.Struct({
 })
 
 /**
- * Settings › Server › Export Plan and the Library: writes everything both hold
- * to a folder on this machine (export_plan_docs) and hands Duet's coordinator
- * its path. Only reads: nothing in throne is changed.
+ * Settings › Server › Export docs: writes every doc to a folder on this
+ * machine (export_docs) and hands Duet's coordinator its path. Only reads: nothing in throne is changed.
  */
-export const MoveToDuetPanel = Html.component({
-  name: "MoveToDuetPanel",
+export const ExportDocsPanel = Html.component({
+  name: "ExportDocsPanel",
   props: Schema.Struct({ open: OpenRow }),
   model: Model,
-  message: MoveToDuetMessage,
+  message: ExportDocsMessage,
   events: SettingsSectionEvents,
   restore: false,
 }).make({
@@ -112,7 +95,7 @@ export const MoveToDuetPanel = Html.component({
     ClickedExport: ($) =>
       $.model.exporting
         ? $.model
-        : $.evolve({ exporting: true, error: null }).run(ExportPlanDocs.make()),
+        : $.evolve({ exporting: true, error: null }).run(WriteDocsExport.make()),
     SucceededExport: ($, { exported }) =>
       $.evolve({ exporting: false, exported, sentAt: null }).emit(
         SettingsSectionEvents.Noticed({ text: `Exported to ${exported.dir}` }),
@@ -136,13 +119,13 @@ export const MoveToDuetPanel = Html.component({
         section: "server",
         row: "export",
         open: h.props.open,
-        summary: model.exported === null ? "Plan and the Library" : "Exported",
-        title: "Export Plan and the Library",
-        hook: "move-to-duet",
+        summary: model.exported === null ? "Every doc as Markdown" : "Exported",
+        title: "Export docs",
+        hook: "export-docs",
       },
       Intro(
         h,
-        "Writes everything Plan and the Library hold to a folder on this machine: every task with its throne id and history, areas, projects, milestones, updates, rhythms, and each doc as Markdown with its saved versions. Send to Duet gives Duet's coordinator the folder, to import what it does not already hold. It only reads: nothing in throne is changed.",
+        "Writes every doc to a folder on this machine, as Markdown with its saved versions. Send to Duet gives Duet's coordinator the folder, to import what it does not already hold. It only reads: nothing in throne is changed.",
       ),
       model.error !== null && ErrorLine(h, model.error),
       model.exported !== null &&

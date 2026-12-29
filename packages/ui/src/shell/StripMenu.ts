@@ -41,7 +41,7 @@ export const StripMenu = (
   icon: IconName,
   groups: ReadonlyArray<StripGroup>,
   /** The mark on the icon's corner, while something inside wants a look. */
-  dot?: MarkKind | "plan-at_risk",
+  dot?: MarkKind,
   /** The page on screen is one of its places. */
   here = false,
 ) => {
@@ -112,13 +112,7 @@ export const StripMenu = (
           .children(
             Icon(h, icon),
             dot !== undefined &&
-              h.span
-                .class("strip-pin-mark absolute right-0 top-0 grid")
-                .children(
-                  dot === "plan-at_risk"
-                    ? h.span.class("mark").attr("data-kind", dot)
-                    : Mark(h, dot),
-                ),
+              h.span.class("strip-pin-mark absolute right-0 top-0 grid").children(Mark(h, dot)),
           ),
         menu.positioner(h.div.class("menu-positioner z-30")).children(
           menu

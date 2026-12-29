@@ -1,6 +1,5 @@
 import { Component, Router } from "effect/ui"
 import { LoadJobRuns } from "./jobs/live.ts"
-import { LoadNeedsMe, LoadPlan } from "./plan/commands.ts"
 import { Story } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
@@ -91,8 +90,6 @@ const story = (
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
       .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
       .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
-      .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
-      .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
       .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
       .resolve(LoadSetupNeed, Component.noop)
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
@@ -890,8 +887,6 @@ describe("the app", () => {
         .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
         .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
         .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
-        .resolve(LoadPlan, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
-        .resolve(LoadNeedsMe, AppMessage.FailedPlan({ status: 404, reason: "no Plan" }))
         .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
         .resolve(LoadSetupNeed, Component.noop)
       if (s.pending.some((run) => run.command.name === RenderTexture.name))

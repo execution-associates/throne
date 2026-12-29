@@ -228,7 +228,6 @@ export const withKnown = (model: AppModel): AppModel => {
     draftFiles: forApp(front.id, typedOf.draftFiles),
     chatFiles: forApp(front.id, files, byAgent),
     chatSending: forApp(front.id, sending, byAgent),
-    planState: "absent",
     ...(known
       ? {
           seen: known.seen,
