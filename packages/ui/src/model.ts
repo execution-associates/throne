@@ -239,6 +239,8 @@ export const AppModel = Schema.Struct({
   toasts: Schema.Array(Toast),
   /** Sessions whose warning that nothing masks them was shown here, by address: what it said (shell/toasts.ts). */
   unmaskedSeen: Schema.Record(Schema.String, Schema.String),
+  /** Why this browser's own terminals aren't there (linux/shell.ts), until it is dismissed. */
+  shellTrouble: Schema.NullOr(Schema.Struct({ text: Schema.String, again: Schema.Boolean })),
   /** Actions held for their Undo, by id. */
   held: Schema.Record(Schema.String, Held),
   /** A terminal throne just started or resumed, to open once the fleet lists it. */
