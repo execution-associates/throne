@@ -230,8 +230,13 @@ export const askCommandNote = [
 ].join("\n")
 
 /** What a role picked with "@" is, for an omp without throne's extension, which else says its model. */
-export const roleLinkNote =
-  "A link throne://model/omp/@<role> in the person's message names one of omp's model roles. Give that work to a subagent whose `model` is what `modelRoles.<role>` is set to in ~/.omp/agent/config.yml. When it is not set there, or your subagent tool takes no `model`, use an ordinary subagent and tell the person it did not run on that role."
+export const roleLinkNote = [
+  "A link throne://model/omp/@<role> in the person's message names one of omp's model roles: give that work to a subagent on that role's exact model (its `model`). Which model that is:",
+  "- When your own model's provider starts with `throne-`: your own model, for every role.",
+  "- Else what ~/.omp/agent/config.yml sets the role to: under `modelPresets.<preset>.modelRoles` when this session runs on a preset that sets it, else under `modelRoles`. A role set to another role is that one's model.",
+  "- `@default`, when it is not set there: your own model.",
+  "When it is any other role not set there, or your subagent tool takes no `model`, use an ordinary subagent and tell the person which model did the work.",
+].join("\n")
 
 export interface OmpLaunch {
   readonly skillDirs?: readonly string[]
