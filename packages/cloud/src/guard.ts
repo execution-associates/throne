@@ -31,8 +31,8 @@ export interface Env extends ModelEnv, LimitsEnv {
    */
   readonly SHELL?: string
   /**
-   * What each machine's shell may have of the internet (shell/relay.ts), as JSON: how many
-   * connections at a time, and how many bytes a day, both ways. Without it the shell has no network.
+   * "on" where a machine's shell has the internet (shell/relay.ts), as much of it as LIMITS says
+   * (`shell_…`). Without it the shell has no network.
    */
   readonly SHELL_NET?: string
   /**
@@ -80,7 +80,12 @@ export class Guard extends DurableObject<Env> {
   /** The calls to models under way here, and what ends each. */
   private readonly calls = new Map<string, AbortController>()
 
-  private readonly shell = new ShellLink(this.ctx, this.ctx.storage, netOf(this.env)?.bytes ?? 0)
+  private readonly shell = new ShellLink(
+    this.ctx,
+    this.ctx.storage,
+    this.ctx.id.toString(),
+    this.limits,
+  )
 
   private machine() {
     return this.ctx.facets.get("throne", () => {
@@ -89,7 +94,7 @@ export class Guard extends DurableObject<Env> {
       const site = new URL(this.env.SITE).origin
       const pages = new URL(this.env.PAGES ?? site).origin
       const shell = this.env.SHELL ?? ""
-      const netted = netOf(this.env) !== undefined
+      const netted = netOf(this.env)
       const worker = this.env.LOADER.get(
         `${id}:${version}:${site}:${pages}:${shell}:${netted}`,
         () => ({
@@ -199,8 +204,9 @@ export class Guard extends DurableObject<Env> {
   }
   /** A page says something on the shell's socket alone; on any other nobody listens. */
   async webSocketMessage(socket: WebSocket, said: string | ArrayBuffer): Promise<void> {
+    if (this.no()) return
     const page = this.shell.heard(socket, said, this.ctx.getTags(socket))
-    if (page !== undefined && !this.no()) await this.machine().shellSaid(page, said as string)
+    if (page !== undefined) await this.machine().shellSaid(page, said as string)
   }
   /** A page that left: only of the shell's is there more to do than to be told. */
   async webSocketClose(socket: WebSocket): Promise<void> {

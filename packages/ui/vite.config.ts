@@ -99,6 +99,9 @@ const oneFile = (files: ReadonlyArray<Rolldown.OutputAsset | Rolldown.OutputChun
         /<link rel="stylesheet"[^>]*href="\/assets\/[^>]*>/,
         () => `<style>${String(one.source)}</style>`,
       )
+    } else if (/^assets\/worker-[\w-]+\.js$/.test(one.fileName)) {
+      // The Linux in a browser (src/linux) is the site's own page's: this one offers no shell.
+      continue
     } else throw new Error(`claude.html cannot carry ${one.fileName}`)
   }
   if (/(?:src|href)="\/assets\//.test(html))

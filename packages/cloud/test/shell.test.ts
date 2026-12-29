@@ -8,7 +8,7 @@ import puppeteer, { type Browser, type Page } from "puppeteer-core"
 import { shellFiles } from "../scripts/shell.ts"
 import { said, stands, start, tool, until, uses } from "./agent.ts"
 import { as, base, useMachines } from "./running.ts"
-import { requests, script, type Step, textOf, vars } from "./outside.ts"
+import { meter, requests, script, type Step, textOf, vars } from "./outside.ts"
 
 const whose = "account-ann-1"
 let built = ""
@@ -17,6 +17,12 @@ let browser: Browser
 
 /** How often a page has offered its shell. */
 let joined = 0
+/** How often one told throne of its terminals. */
+let fleets = 0
+/** The pages' sockets with a shell, by what each asked for. */
+const offered = new Map<string, () => void>()
+/** What the last page with a shell called itself, and its machine. */
+const lastPage = () => new URL([...offered.keys()].at(-1)!).search.slice(1)
 interface Peer {
   readonly to: string
   readonly who: Record<string, string>
@@ -92,7 +98,11 @@ const site = Bun.serve<Peer>({
       const peer = new WebSocket(socket.data.to, { headers: socket.data.who } as never)
       peer.binaryType = "arraybuffer"
       peer.addEventListener("open", () => {
-        if (socket.data.to.includes("/ws/shell")) joined++
+        if (socket.data.to.includes("/ws/shell")) {
+          joined++
+          offered.delete(socket.data.to)
+          offered.set(socket.data.to, () => socket.close())
+        }
         for (const one of socket.data.early.splice(0)) peer.send(one as string)
       })
       peer.addEventListener("message", ({ data }) => void socket.send(data as string))
@@ -100,12 +110,15 @@ const site = Bun.serve<Peer>({
       socket.data.peer = peer
     },
     message({ data }, message) {
+      if (String(message).startsWith('{"fleet"')) fleets++
       if (data.peer?.readyState === WebSocket.OPEN) data.peer.send(message as string)
       else data.early.push(message)
     },
     close: (socket) => socket.data.peer?.close(),
   },
 })
+/** How much the last one there was sent. */
+let sent = 0
 /** What is behind every public address that the shell reaches. */
 const heard: string[] = []
 /** Sends what the line takes, and ends it after the last. */
@@ -119,11 +132,12 @@ const tcp = Bun.listen<{ said: string; left: Buffer }>({
   socket: {
     open: (socket) => void (socket.data = { said: "", left: Buffer.alloc(0) }),
     data: (socket, bytes) => {
+      sent += bytes.length
       socket.data.said += bytes.toString()
       if (!socket.data.said.includes("\r\n\r\n")) return
       heard.push(socket.data.said)
-      const big = socket.data.said.includes("/big")
-      const body = big ? "x".repeat(700_000) : "high tide at noon\n"
+      const body =
+        "x".repeat(Number(/\/big-(\d+)/.exec(socket.data.said)?.[1] ?? 0)) || "high tide at noon\n"
       socket.data.left = Buffer.from(
         `HTTP/1.1 200 OK\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`,
       )
@@ -138,7 +152,13 @@ useMachines({
   SITE: `http://127.0.0.1:${site.port}`,
   PAGES: "http://pages.example.org",
   SHELL: "/shell/1/",
-  SHELL_NET: JSON.stringify({ lines: 2, bytes: 3_000_000 }),
+  SHELL_NET: "on",
+  LIMITS: JSON.stringify({
+    shell_lines: 6,
+    shell_lines_minute: 1000,
+    shell_mb: 60,
+    shell_ssh_minute: 3,
+  }),
   TCP: String(tcp.port),
 })
 beforeAll(async () => {
@@ -410,58 +430,121 @@ test("its network reaches public names on three ports, and nothing within", asyn
   expect(heard.length).toBe(before)
 }, 120_000)
 
-test("a machine's connections and its bytes a day come to an end", async () => {
-  const packet = (type: number, id: number, payload: Uint8Array | string) => {
-    const bytes = typeof payload === "string" ? new TextEncoder().encode(payload) : payload
-    const out = new Uint8Array(5 + bytes.length)
-    out[0] = type
-    new DataView(out.buffer).setUint32(1, id, true)
-    out.set(bytes, 5)
-    return out
+const packet = (type: number, id: number, payload: Uint8Array | string = "") => {
+  const bytes = typeof payload === "string" ? new TextEncoder().encode(payload) : payload
+  const out = new Uint8Array(5 + bytes.length)
+  out[0] = type
+  new DataView(out.buffer).setUint32(1, id, true)
+  out.set(bytes, 5)
+  return out
+}
+const to = (id: number, name = "tides.example.org", port = 80) =>
+  packet(1, id, new Uint8Array([port, 0, ...Buffer.from(name)]))
+const taken = (id: number, bytes: number) => {
+  const four = new Uint8Array(4)
+  new DataView(four.buffer).setUint32(0, bytes, true)
+  return packet(3, id, four)
+}
+const headers = { "x-test-account": whose, "x-test-person": "1" }
+const socketTo = (path: string) =>
+  new WebSocket(`${base.replace("http", "ws")}${path}`, { headers } as never)
+/** A relay of the person's own, spoken to as their page does; what it said, and when it was closed. */
+const relay = async (of = lastPage(), reads = true) => {
+  const socket = socketTo(`/ws/net/?${of}`)
+  socket.binaryType = "arraybuffer"
+  const closed: Record<number, number> = {}
+  const there = new Set<number>()
+  const got: Record<number, number> = {}
+  socket.addEventListener("message", ({ data }) => {
+    const bytes = new Uint8Array(data as ArrayBuffer)
+    const id = new DataView(bytes.buffer).getUint32(1, true)
+    if (bytes[0] === 1) there.add(id)
+    if (bytes[0] === 4) closed[id] = bytes[5]!
+    if (bytes[0] !== 2) return
+    got[id] = (got[id] ?? 0) + bytes.length - 5
+    if (!reads) return
+    socket.send(taken(0, bytes.length - 5))
+    socket.send(taken(id, bytes.length - 5))
+  })
+  const over = new Promise<void>((done) => socket.addEventListener("close", () => done()))
+  const open = await Promise.race([
+    new Promise<boolean>((done) => socket.addEventListener("open", () => done(true))),
+    over.then(() => false),
+  ])
+  const all = () => Object.values(got).reduce((sum, one) => sum + one, 0)
+  /** Opens a line there, and asks for so much. */
+  const ask = async (id: number, bytes: number) => {
+    socket.send(to(id))
+    await until(async () => there.has(id))
+    socket.send(packet(2, id, `GET /big-${bytes} HTTP/1.1\r\nHost: tides\r\n\r\n`))
   }
-  const to = (id: number) =>
-    packet(1, id, new Uint8Array([1, 80, 0, ...Buffer.from("tides.example.org")]))
-  /** A relay of the person's own, spoken to as Linux does; what it said, and when it was closed. */
-  const relay = async () => {
-    const socket = new WebSocket(`${base.replace("http", "ws")}/ws/net/`, {
-      headers: { "x-test-account": whose, "x-test-person": "1" },
-    } as never)
-    socket.binaryType = "arraybuffer"
-    const closed: Record<number, number> = {}
-    let got = 0
-    socket.addEventListener("message", ({ data }) => {
-      const bytes = new Uint8Array(data as ArrayBuffer)
-      const id = new DataView(bytes.buffer).getUint32(1, true)
-      if (bytes[0] === 4) closed[id] = bytes[5]!
-      if (bytes[0] === 2) got += bytes.length - 5
-    })
-    const over = new Promise<void>((done) => socket.addEventListener("close", () => done()))
-    const open = await Promise.race([
-      new Promise<boolean>((done) => socket.addEventListener("open", () => done(true))),
-      over.then(() => false),
-    ])
-    return { socket, closed, open, over, got: () => got }
-  }
-  const one = await relay()
-  expect(one.open).toBe(true)
-  for (const id of [1, 2, 3]) one.socket.send(to(id))
-  await until(async () => one.closed[3] !== undefined)
-  expect(one.closed).toEqual({ 3: 0x49 })
-  // Three million in all, and what was under way as that was reached.
-  for (let id = 10; id < 30 && one.socket.readyState === WebSocket.OPEN; id++) {
-    one.socket.send(packet(4, id === 10 ? 1 : id - 1, new Uint8Array([2])))
-    one.socket.send(to(id))
-    one.socket.send(packet(2, id, "GET /big HTTP/1.1\r\nHost: tides\r\n\r\n"))
-    const before = one.got()
-    await Promise.race([one.over, until(async () => one.got() - before >= 700_000)])
-  }
-  await one.over
-  expect(one.got()).toBeGreaterThan(2_000_000)
-  expect(one.got()).toBeLessThan(4_500_000)
-  expect((await relay()).open).toBe(false)
-  expect(await run("wget -T 5 -qO- http://tides.example.org/ && echo REACHED")).not.toContain(
-    "REACHED",
+  return { socket, closed, there, open, over, got, all, ask }
+}
+const [blocked, throttled] = [0x48, 0x49]
+
+test("a large download and a large upload go through whole, also to a program that is slow to read", async () => {
+  const size = 12_000_000
+  const sum = new Bun.CryptoHasher("md5").update("x".repeat(size)).digest("hex")
+  const began = Date.now()
+  expect(await run(`wget -qO- http://tides.example.org/big-${size} | md5sum`, 60_000)).toContain(
+    sum,
   )
+  if (process.env.SAY) console.log("twelve megabytes in", Date.now() - began, "ms")
+  expect(
+    await run(`wget -qO- http://tides.example.org/big-${size} | (sleep 3; md5sum)`, 60_000),
+  ).toContain(sum)
+  sent = 0
+  await run(
+    `head -c 3000000 /dev/zero > zeros; (printf 'PUT /up HTTP/1.1\\r\\nHost: tides\\r\\n'; cat zeros; printf '\\r\\n\\r\\n') | nc tides.example.org 80 | head -1`,
+    60_000,
+  )
+  expect(sent).toBeGreaterThan(3_000_000)
+}, 200_000)
+
+test("what isn't read piles up nowhere: a relay sends no more than there is room for", async () => {
+  const one = await relay(undefined, false)
+  await one.ask(1, 8_000_000)
+  await until(async () => one.all() >= 1 << 19)
+  await Bun.sleep(700)
+  // One line has half a megabyte under way, and what was read with the last of it.
+  expect(one.all()).toBeLessThan((1 << 19) + (1 << 17))
+  // The page has it, and its program doesn't read: that line waits, and another goes on.
+  one.socket.send(taken(0, one.all()))
+  await one.ask(2, 100_000)
+  await until(async () => (one.got[2] ?? 0) > 100_000)
+  expect(one.got[1]).toBeLessThan((1 << 19) + (1 << 17))
+  // The program reads again, and so it comes.
+  const before = one.got[1]!
+  one.socket.send(taken(1, before))
+  await until(async () => one.got[1]! > before)
+  one.socket.close()
+
+  // All lines together: two megabytes are under way to a page that takes nothing.
+  const other = await relay(undefined, false)
+  for (const id of [1, 2, 3, 4, 5]) await other.ask(id, 8_000_000)
+  await until(async () => other.all() >= 1 << 21)
+  await Bun.sleep(700)
+  expect(other.all()).toBeLessThan((1 << 21) + (1 << 18))
+  other.socket.close()
+
+  // No packet is larger than one of the page's own, and nobody sends more than there is room for.
+  const third = await relay()
+  third.socket.send(packet(2, 9, new Uint8Array((1 << 16) + 1)))
+  await third.over
+}, 60_000)
+
+test("a name that is none holds no line, and a name that is an address is refused", async () => {
+  const one = await relay()
+  // More of them than there may be lines at a time.
+  const names = [...Array(8).fill("xn--zz--9999999999.example.org"), "93-184-216-34.nip.io"]
+  for (const [id, name] of names.entries()) {
+    one.socket.send(to(id + 1, name))
+    await until(async () => one.closed[id + 1] !== undefined)
+  }
+  expect(Object.values(one.closed)).toEqual(names.map(() => blocked))
+  one.socket.send(to(20))
+  await until(async () => one.there.has(20))
+  one.socket.close()
 }, 60_000)
 
 test("a program in it passes for no agent, asks nothing of the person and ends nobody's shell", async () => {
@@ -481,6 +564,7 @@ test("a program in it passes for no agent, asks nothing of the person and ends n
   }
   expect(now.find((one: any) => one.address !== address).labels).toEqual({
     "throne.kind": "terminal",
+    "throne.shell": "browser",
   })
   expect((await ann.ask("GET", "/api/fleet")).body.terminals).toHaveLength(agents + 1)
   // What it draws is a screen, whatever it looks like: nothing is asked of the person for it.
@@ -496,6 +580,231 @@ test("a program in it passes for no agent, asks nothing of the person and ends n
   await Bun.sleep(3000)
   expect(await run("echo here again", 40_000)).toContain("here again")
   expect(wrong).toEqual([])
+}, 120_000)
+
+test("a program is found by its terminal's address, not by what it calls itself, and is told of once a second at most", async () => {
+  const title = (await ann.ask("GET", "/api/fleet")).body.terminals.find(
+    (one: any) => one.address === parent,
+  ).title as string
+  await run(`printf '\\033]0;%s\\007' '${title}'`)
+  await until(async () => (await terminals()).some((one: any) => one.title === title))
+  script("the word is", ["Heard."])
+  const sent = await ann.tool("send_agent", { agent: title, text: "the word is tide" })
+  expect(sent.isError).toBe(false)
+  await until(async () => (await said(ann, parent)).includes("the word is tide"))
+  expect((await tool(ann, "read_terminal", { address })).text).not.toContain("the word is")
+
+  // A title that changes all the time, and is long.
+  const before = fleets
+  const from = Date.now()
+  await run(
+    `long=$(printf %0900d 0); n=0; while [ $n -lt 200 ]; do n=$((n+1)); printf '\\033]0;%s %s\\007' $n $long; sleep 0.01; done`,
+    60_000,
+  )
+  const seconds = (Date.now() - from) / 1000
+  expect(fleets - before).toBeGreaterThan(0)
+  expect(fleets - before).toBeLessThanOrEqual(seconds + 1)
+  await until(async () => (await terminals()).some((one: any) => one.title.length === 200))
+  // One that is told of, and shows nothing new, is told of no more.
+  await Bun.sleep(1500)
+  const now = fleets
+  await run("printf '\\033]0;same\\007'")
+  await until(async () => (await terminals()).some((one: any) => one.title === "same"))
+  await run("for n in 1 2 3 4 5 6; do printf '\\033]0;same\\007'; sleep 0.5; done")
+  expect(fleets - now).toBeLessThan(6)
+}, 120_000)
+
+test("a program called claude is a program like another", async () => {
+  // It waits for whoever speaks to it, as such a program does.
+  await run("mkdir -p ~/bin; cp $(which hc) ~/bin/claude")
+  const { address: at } = await tool(ann, "start_terminal", {})
+  const now = async () => (await terminals()).find((one: any) => one.address === at)?.program
+  const runs = async () => {
+    await ann.ask("POST", `/api/terminals/${encodeURIComponent(at)}/send`, {
+      text: "~/bin/claude connect",
+    })
+    await until(async () => (await now()) === "claude")
+  }
+  await runs()
+  expect((await ann.tool("send_terminal_keys", { address: at, keys: ["ctrl+c"] })).isError).toBe(
+    false,
+  )
+  await until(async () => (await now()) !== "claude")
+  await runs()
+  expect((await ann.tool("close_terminal", { address: at })).isError).toBe(false)
+  await until(async () => (await now()) === undefined)
+}, 60_000)
+
+test("a program there writes to the clipboard only as the answer to a key or a click", async () => {
+  await desk.goto(`http://127.0.0.1:${site.port}/agent/${parent}`)
+  await shows(desk, /⇒/)
+  await desk.evaluate(() => {
+    const copied: string[] = []
+    Object.assign(globalThis, { copied })
+    navigator.clipboard.writeText = async (text) => void copied.push(text)
+  })
+  const copied = () => desk.evaluate(() => (globalThis as unknown as { copied: string[] }).copied)
+  const copy = (word: string) => `printf '\\033]52;c;${btoa(word)}\\007'`
+  await type(
+    desk,
+    `clear; sleep 3; ${copy("by itself")}; echo do''ne; read x; ${copy("asked for")}; ${copy("and more")}`,
+  )
+  await shows(desk, /^done$/m)
+  await Bun.sleep(300)
+  expect(await copied()).toEqual([])
+  await desk.keyboard.press("Enter")
+  await until(async () => (await copied()).length > 0)
+  await Bun.sleep(300)
+  expect(await copied()).toEqual(["asked for"])
+}, 60_000)
+
+test("what lies in the browser is sealed, and the key is kept nowhere there", async () => {
+  const words = "ship-to-shore-9f2c"
+  await run(`for n in $(seq 2000); do echo ${words}; done > secret.txt; sync`)
+  await Bun.sleep(1500)
+  const found = await desk.evaluate(async (words) => {
+    const root = await navigator.storage.getDirectory()
+    let bytes = 0
+    const seen: string[] = []
+    const walk = async (folder: any): Promise<void> => {
+      for await (const [name, one] of folder.entries()) {
+        if (one.kind === "directory") await walk(one)
+        else {
+          const text = await (await one.getFile()).text().catch(() => "in use")
+          bytes += text.length
+          if (text.includes(words) || text.includes("KWDISK") || text.includes("root:x:"))
+            seen.push(name)
+        }
+      }
+    }
+    await walk(root)
+    return {
+      bytes,
+      seen,
+      kept: JSON.stringify({ ...localStorage, ...sessionStorage }),
+      databases: (await indexedDB.databases()).map((one) => one.name),
+    }
+  }, words)
+  expect(found.seen).toEqual([])
+  expect(found.bytes).toBeGreaterThan(1_000_000)
+  const key = await new Promise<string>((done) => {
+    const socket = socketTo(
+      `/ws/shell?${lastPage().replace(/page=[^&]*/, "page=looks-at-the-key")}`,
+    )
+    socket.addEventListener("message", ({ data }) => {
+      done(JSON.parse(String(data)).key)
+      socket.close()
+    })
+  })
+  expect(Buffer.from(key, "base64")).toHaveLength(64)
+  expect(found.kept).not.toContain(key.slice(0, 20))
+  expect(found.databases.filter((name) => /kwd|shell/.test(name ?? ""))).toEqual([])
+}, 60_000)
+
+test("a relay ends with the page that it was opened for, though another page is open", async () => {
+  const machine = /machine=(\w+)/.exec(lastPage())![1]!
+  const first = socketTo(`/ws/shell?page=page-the-first&machine=${machine}`)
+  await new Promise((done) => first.addEventListener("message", done))
+  // For no page that isn't there, and for no other machine.
+  const other = "0".repeat(machine.length)
+  expect((await relay(`page=page-of-nobody&machine=${machine}`)).open).toBe(false)
+  expect((await relay(`page=page-the-first&machine=${other}`)).open).toBe(false)
+  const one = await relay(`page=page-the-first&machine=${machine}`)
+  expect(one.open).toBe(true)
+  first.close()
+  await one.over
+}, 30_000)
+
+test("connections, SSH and bytes a day are counted for the account, and the deployment hears how many", async () => {
+  const [one, two] = [await relay(), await relay()]
+  // Six at a time, whatever relay they are at.
+  for (const id of [1, 2, 3]) {
+    one.socket.send(to(id))
+    two.socket.send(to(id))
+  }
+  await until(async () => one.there.size + two.there.size === 6)
+  two.socket.send(to(4))
+  await until(async () => two.closed[4] !== undefined)
+  expect(two.closed).toEqual({ 4: throttled })
+  one.socket.send(packet(4, 1))
+  await until(async () => {
+    const id = 50 + Object.keys(two.closed).length
+    two.socket.send(to(id))
+    await Bun.sleep(200)
+    return two.there.has(id)
+  })
+  two.socket.close()
+  await Bun.sleep(300)
+
+  // SSH is three in a minute here, by whichever name and relay.
+  const three = await relay()
+  for (const id of [11, 12, 13, 14]) three.socket.send(to(id, `n-${id}.example.org`, 22))
+  await until(async () => Object.keys(three.closed).length + three.there.size === 4)
+  expect([three.there.size, three.closed[14]]).toEqual([3, throttled])
+  three.socket.close()
+
+  // Until the day's bytes are used.
+  for (let id = 100; id < 110 && one.socket.readyState === WebSocket.OPEN; id++) {
+    await Promise.race([one.over, one.ask(id, 12_000_000)])
+    await Promise.race([one.over, until(async () => one.closed[id] !== undefined)])
+  }
+  await one.over
+  expect((await relay()).open).toBe(false)
+  expect(await run("wget -T 5 -qO- http://tides.example.org/ && echo REACHED")).not.toContain(
+    "REACHED",
+  )
+  const told = await until(
+    async () => meter.limited.some((of) => of.limit === "shell_mb") && meter.limited,
+  )
+  expect(told.map((of) => [of.limit, of.most]).toSorted()).toEqual([
+    ["shell_lines", 6],
+    ["shell_mb", 60],
+    ["shell_ssh_minute", 3],
+  ])
+  expect(JSON.stringify(told)).not.toMatch(/example|93\.184/)
+}, 120_000)
+
+test("when the browser becomes another person's, what ran there ends, and they get none of it", async () => {
+  const bo = as("account-bo-22", true)
+  await run("echo of-ann > whose; clear")
+  expect(desk.workers().length).toBe(1)
+  await desk.evaluate(() => void Object.assign(globalThis, { before: true }))
+  const at = `http://127.0.0.1:${site.port}`
+  // Somebody signs in from another tab, and this one's socket is opened anew, as it is every nine minutes.
+  await desk.setCookie({ name: "as", value: "account-bo-22", url: at })
+  const mine = offered.get([...offered.keys()].at(-1)!)!
+  mine()
+  await until(async () => desk.evaluate(() => !("before" in globalThis)))
+  expect(await terminals(bo)).toEqual([])
+  // What there is for them is a Linux of their own.
+  const made = await until(async () => {
+    const { isError, text } = await bo.tool("start_terminal", { command: "ls; cat whose; whoami" })
+    return !isError && JSON.parse(text)
+  }, 40_000)
+  const shown = await until(async () => {
+    const { text } = await tool(bo, "read_terminal", { address: made.address })
+    return /user/.test(text) && text
+  })
+  expect(shown).not.toMatch(/of-ann|secret|letter/)
+  expect(await terminals()).toEqual([])
+  // A page that still names the first one's machine is told so at once.
+  const wrongs = await new Promise<number>((done) => {
+    const socket = new WebSocket(
+      `${base.replace("http", "ws")}/ws/shell?${[...offered.keys()][0]!.split("?")[1]}`,
+      {
+        headers: { "x-test-account": "account-bo-22", "x-test-person": "1" },
+      } as never,
+    )
+    socket.addEventListener("close", ({ code }) => done(code))
+  })
+  expect(wrongs).toBe(4409)
+
+  // And the first has theirs again, as it was.
+  await desk.setCookie({ name: "as", value: whose, url: at })
+  await desk.goto(`${at}/agent/${parent}`)
+  await until(async () => (await terminals()).some((one: any) => one.address === address), 40_000)
+  await shows(desk, /⇒/)
+  expect(await run("cat whose")).toContain("of-ann")
 }, 120_000)
 
 test("the person opens one of their own, and closes it", async () => {
@@ -553,6 +862,16 @@ test("a browser that can't run it says so in one sentence, and the agent does no
   await old.evaluateOnNewDocument(() => {
     delete (WebAssembly as { Suspending?: unknown }).Suspending
     delete (WebAssembly as { promising?: unknown }).promising
+    const script = (text: string) =>
+      URL.createObjectURL(new Blob([text], { type: "text/javascript" }))
+    const Real = Worker
+    globalThis.Worker = class extends Real {
+      constructor(at: string | URL, options?: WorkerOptions) {
+        const without = script("delete WebAssembly.Suspending; delete WebAssembly.promising")
+        const url = new URL(at, location.href).href
+        super(script(`import ${JSON.stringify(without)}; import ${JSON.stringify(url)}`), options)
+      }
+    }
   })
   const before = joined
   await old.goto(`http://127.0.0.1:${site.port}/agents`)
@@ -591,7 +910,7 @@ test("another account in the same browser has another Linux, and a program with 
   await until(async () => (await terminals(bo)).length === 0)
 
   // The socket that offers a shell, and the relay, are for the person's own page.
-  for (const path of ["/ws/shell?page=12345678", "/ws/net/"])
+  for (const path of [`/ws/shell?${lastPage()}`, `/ws/net/?${lastPage()}`])
     for (const headers of [
       { "x-test-account": whose },
       { "x-test-account": whose, "x-test-person": "1", origin: "http://pages.example.org" },
@@ -605,10 +924,11 @@ test("another account in the same browser has another Linux, and a program with 
       })
     }
   // And the relay without a page that has a shell, to nobody.
-  const alone = await fetch(`${base}/ws/net/`, {
+  const alone = await fetch(`${base}/ws/net/?${lastPage()}`, {
     headers: { "x-test-account": whose, "x-test-person": "1", upgrade: "websocket" },
   })
-  expect([403, 429]).toContain(alone.status)
+  // It is another account's page, too.
+  expect(alone.status).toBe(409)
 }, 120_000)
 
 test("at /open it runs under that page's own policy, with the machine below /m/cloud", async () => {

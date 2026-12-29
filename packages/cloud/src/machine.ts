@@ -124,13 +124,14 @@ export class Machine extends DurableObject<Env> {
       .concat(this.env.SHELL ? ["GET shell"] : [], this.env.SHELL_NET ? ["GET shell/net"] : [])
     const app = httpHandler([
       route("/api/offers", () => Response.json({ offers })),
-      // Where its files are, and what its disk is called in the browser: each account's is its own.
+      // Where its files are, and whose it is: the page has a disk for each machine, and ends its Linux
+      // when this is another one than it was.
       ...(this.env.SHELL
         ? [
             route("/api/shell", () =>
               Response.json({
                 files: this.env.SHELL,
-                disk: `throne-${this.env.MACHINE.slice(0, 24)}`,
+                machine: this.env.MACHINE,
               }),
             ),
           ]

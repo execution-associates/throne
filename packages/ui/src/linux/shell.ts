@@ -6,7 +6,7 @@
 // One tab of a browser has it at a time, since its disk is one: the next tab takes over when that one
 // closes, with the same files and terminals.
 import type { TerminalControl, TerminalNotice } from "@throne/protocol"
-import { machines, NativeSocket, offers, says } from "../machines/machines.ts"
+import { machines, nativeFetch, NativeSocket, offers, says } from "../machines/machines.ts"
 import type { Hc } from "./hc.ts"
 import type { Linux } from "./boot.ts"
 
@@ -18,9 +18,16 @@ const asked = new Set(
 /** The socket is opened anew this often, as every stream of a page's is (cloud/src/agents/pages.ts). */
 const againMs = 9 * 60_000
 
+/** The machine tells the page that it is another's (cloud/src/shell/link.ts). */
+const anothers = 4409
+/** Throne hears of the terminals so often at most: a title may change with every line. */
+const tellMs = 1000
+const mostTerminals = 50
+
 interface About {
   readonly files: string
-  readonly disk: string
+  /** Whose it is, for as long as this page has it. */
+  readonly machine: string
 }
 /** A socket or a stream of a terminal's, as much of it as its pane uses. */
 export interface TermSocket {
@@ -41,7 +48,15 @@ let mine = false
 let taken = false
 let linux: Promise<Linux> | undefined
 let socket: WebSocket | undefined
+/** What its disk is sealed with. The machine says it as this page is let in, and it is kept nowhere. */
+let key = Promise.withResolvers<Uint8Array>()
+/** Lets the next tab have it. */
+let release: (() => void) | undefined
 const page = crypto.randomUUID()
+/** Its disk's name in this browser. */
+const disk = () => `throne-${about?.machine.slice(0, 24)}`
+/** Both sockets say whose page this is: the browser may have become another person's meanwhile. */
+const who = () => `page=${page}&machine=${about?.machine}`
 /** The way to the machine in front, as this browser reaches it. */
 let base = ""
 const at = (path: string) => {
@@ -55,16 +70,44 @@ const say = (message: object) => {
 
 // ---- Linux ------------------------------------------------------------------------------------
 
-const live = () => `${about?.disk}:live`
-/** Tells throne of the terminals whenever something about them changes. */
+const live = () => `${disk()}:live`
+const cut = (value: unknown, most: number) =>
+  typeof value === "string" ? value.slice(0, most) : value
+/** Of a terminal, what throne shows of it: a program may write a title without end. */
+const looks = (one: Record<string, any>) => ({
+  address: one.address,
+  title: cut(one.title, 200),
+  cwd: cut(one.cwd, 500),
+  state: one.state,
+  cols: one.cols,
+  rows: one.rows,
+  created_ms: one.created_ms,
+  foreground: one.foreground && {
+    name: cut(one.foreground.name, 60),
+    cwd: cut(one.foreground.cwd, 500),
+  },
+})
+/** Tells throne of the terminals when something about them that it shows has changed. */
 async function follow(from: Linux): Promise<void> {
   const hc = await from.hc()
   const core = await hc.hello
   let telling: ReturnType<typeof setTimeout> | undefined
+  let toldAt = -Infinity
+  let told = ""
+  /** Whether throne has to hear it though nothing changed: it is another socket. */
+  let anew = false
   const tell = async () => {
     telling = undefined
-    const listed = await hc.call<{ terminals?: ReadonlyArray<unknown> }>("terminal.list", {})
-    const terminals = listed.terminals ?? []
+    toldAt = performance.now()
+    const listed = await hc.call<{ terminals?: ReadonlyArray<Record<string, any>> }>(
+      "terminal.list",
+      {},
+    )
+    const terminals = (listed.terminals ?? []).slice(0, mostTerminals).map(looks)
+    const now = JSON.stringify(terminals)
+    if (now === told && !anew) return
+    told = now
+    anew = false
     try {
       if (terminals.length > 0) localStorage.setItem(live(), "1")
       else localStorage.removeItem(live())
@@ -73,12 +116,20 @@ async function follow(from: Linux): Promise<void> {
     }
     say({ fleet: { core, terminals } })
   }
-  tellAgain = () => (telling ??= setTimeout(() => void tell().catch(() => undefined), 80))
+  const soon = () =>
+    (telling ??= setTimeout(
+      () => void tell().catch(() => undefined),
+      Math.max(80, toldAt + tellMs - performance.now()),
+    ))
+  tellAgain = () => {
+    anew = true
+    soon()
+  }
   const events = await hc.call<{ channel: number }>("events.subscribe", {})
   hc.open(events.channel, {
     onData: (bytes) => {
       hc.credit(events.channel, bytes.length)
-      tellAgain()
+      soon()
     },
     // A program in it may have ended herdr-core: it is started again, its terminals with it.
     onClose: () => {
@@ -92,12 +143,24 @@ let tellAgain = () => {}
 
 const start = (): Promise<Linux> =>
   (linux ??= (async () => {
-    const { startLinux } = await import("./boot.ts")
+    const of = about
+    if (!of) throw new Error("The shell is not here.")
+    const [{ startLinux }, sealing] = await Promise.all([import("./boot.ts"), key.promise])
     const made = await startLinux({
-      ...about!,
-      relay: offers("GET shell/net") ? at("/ws/net/") : undefined,
+      files: of.files,
+      disk: disk(),
+      key: sealing,
+      relay: offers("GET shell/net") ? at(`/ws/net/?${who()}`) : undefined,
     })
+    // It became another person's while this one started.
+    if (about !== of) {
+      made.end()
+      throw new Error("The shell is not here.")
+    }
+    running = made
     void made.exited.then(() => {
+      if (running !== made) return
+      running = undefined
       linux = undefined
       say({ fleet: { core: "", terminals: [] } })
     })
@@ -107,6 +170,7 @@ const start = (): Promise<Linux> =>
     linux = undefined
     throw error
   }))
+let running: Linux | undefined
 
 /** What throne asks, done there. */
 async function serve(message: { id: string; method: string; params: object }): Promise<void> {
@@ -128,10 +192,45 @@ async function serve(message: { id: string; method: string; params: object }): P
 
 // ---- the way to throne --------------------------------------------------------------------------
 
+/**
+ * This browser is not the person's any more, by the machine's word or the site's: what runs here is
+ * theirs, and ends. Whoever is signed in now has their own page of it.
+ */
+function leave(another: boolean): void {
+  if (!about) return
+  about = undefined
+  const [had, before] = [running, socket]
+  running = undefined
+  linux = undefined
+  socket = undefined
+  had?.end()
+  before?.close()
+  key.promise.catch(() => undefined)
+  key.reject(new Error("The shell is not here."))
+  key = Promise.withResolvers()
+  mine = false
+  begun = false
+  release?.()
+  // All else on this page is of the one before, too.
+  if (another) location.reload()
+}
+/** Asks whose browser this is now. No answer says nothing: it may be offline. */
+async function whose(): Promise<void> {
+  const of = about
+  // By the browser's own way, which hears the site's no as well (machines/cloud.ts).
+  const answer = await nativeFetch(`${base}/api/shell`).catch(() => undefined)
+  if (!answer || !of || about !== of) return
+  if (answer.status === 401 || answer.headers.get("throne-site") === "signed_out") leave(false)
+  else if (answer.ok && ((await answer.json()) as About).machine !== of.machine) leave(true)
+}
+
 function connect(wait = 1000): void {
-  const next = new NativeSocket(at(`/ws/shell?page=${page}`))
+  const of = about
+  if (!of) return
+  const next = new NativeSocket(at(`/ws/shell?${who()}`))
   let again: ReturnType<typeof setTimeout> | undefined
-  next.addEventListener("open", () => {
+  // Let in, as its first word: until then it may be told that it is another's.
+  const joined = () => {
     wait = 1000
     const before = socket
     socket = next
@@ -140,19 +239,29 @@ function connect(wait = 1000): void {
     if (before) setTimeout(() => before.close(), 1000)
     if (linux) tellAgain()
     again = setTimeout(() => connect(), againMs)
-  })
+  }
   next.addEventListener("message", ({ data }) => {
+    if (about !== of) return next.close()
     const message = JSON.parse(String(data)) as
       | { id: string; method: string; params: object }
       | { taken: true }
-    if ("taken" in message) taken = true
+      | { key: string }
+    if ("key" in message) {
+      key.resolve(Uint8Array.from(atob(message.key), (one) => one.charCodeAt(0)))
+      joined()
+    } else if ("taken" in message) taken = true
     else void serve(message)
   })
-  next.addEventListener("close", () => {
+  next.addEventListener("close", ({ code }) => {
     clearTimeout(again)
+    if (about !== of) return
+    if (code === anothers) return leave(true)
     if (socket !== next && socket !== undefined) return
     socket = undefined
-    setTimeout(() => connect(Math.min(wait * 2, 30_000)), wait)
+    void whose()
+    setTimeout(() => {
+      if (about === of) connect(Math.min(wait * 2, 30_000))
+    }, wait)
   })
 }
 
@@ -165,25 +274,27 @@ export function offerShell(): void {
     const answer = await fetch("/api/shell")
     if (!answer.ok) throw new Error("no shell")
     about = (await answer.json()) as About
+    const of = about
     // Held until the page goes: the next tab has it then.
-    await navigator.locks.request(about.disk, () => {
+    await navigator.locks.request(disk(), async () => {
+      if (about !== of) return
       mine = true
       connect()
-      addEventListener("visibilitychange", () => {
-        if (document.hidden) void linux?.then((one) => one.settle()).catch(() => undefined)
-      })
       // It had terminals when a page last had it: they are to be there again.
       let had = false
       try {
         had = localStorage.getItem(live()) !== null
       } catch {}
       if (had) void start().catch(() => undefined)
-      return new Promise<never>(() => undefined)
+      await new Promise<void>((done) => (release = done))
     })
   })().catch(() => {
     begun = false
   })
 }
+addEventListener("visibilitychange", () => {
+  if (document.hidden) void running?.settle()
+})
 
 // ---- a terminal on this page ----------------------------------------------------------------------
 
@@ -194,7 +305,7 @@ const elsewhere = async (): Promise<string | undefined> => {
   // It has just been loaded, and hasn't asked for it yet.
   for (let n = 0; n < 20 && !mine; n++) await new Promise((done) => setTimeout(done, 100))
   if (mine) return undefined
-  const held = (await navigator.locks.query()).held?.some((one) => one.name === about?.disk)
+  const held = (await navigator.locks.query()).held?.some((one) => one.name === disk())
   return held
     ? "The shell is open in another tab of this browser. Close that one to have it here."
     : "The shell is open in another browser. Close Throne there to have it here."
@@ -279,9 +390,13 @@ class LocalTerminal implements TermSocket {
   }
 }
 
+/** Whether a terminal is of the Linux in this browser. */
+export const isLocal = (address: string | undefined): boolean =>
+  address?.startsWith(prefix) === true && says("GET shell")
+
 /** The way to a terminal: this browser's own, or throne's socket. */
 export const termSocket = (query: URLSearchParams): TermSocket =>
-  query.get("t")?.startsWith(prefix) && says("GET shell")
+  isLocal(query.get("t") ?? undefined)
     ? new LocalTerminal(query)
     : new WebSocket(
         `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/term?${query}`,

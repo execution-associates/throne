@@ -9,16 +9,21 @@ export { AgentHost, Door, Guard, Host, Measured } from "../src/worker.ts"
 
 // The shell's internet: three names, and one server behind each public address, the test's own.
 outside.addresses = async (name) =>
-  ({
-    "tides.example.org": ["93.184.216.34"],
-    // The origin of agents' pages, in the shell's tests.
-    "pages.example.org": ["93.184.216.34"],
-    "inside.example.org": ["10.0.0.7"],
-    "both.example.org": ["93.184.216.34", "127.0.0.1"],
-  })[name] ?? []
+  // As many public addresses as a test asks for: each is that server too.
+  name.startsWith("n-")
+    ? [`93.184.217.${name.split(/[-.]/)[1]}`]
+    : ({
+        "tides.example.org": ["93.184.216.34"],
+        // The origin of agents' pages, in the shell's tests.
+        "pages.example.org": ["93.184.216.34"],
+        "inside.example.org": ["10.0.0.7"],
+        "both.example.org": ["93.184.216.34", "127.0.0.1"],
+        // A name that is an address, and nobody's.
+        "93-184-216-34.nip.io": ["93.184.216.34"],
+      }[name] ?? [])
 let behind = 0
 outside.dial = (address, port) => {
-  if (address !== "93.184.216.34") throw new Error(`a test dialled ${address}:${port}`)
+  if (!/^93\.184\.21[67]\./.test(address)) throw new Error(`a test dialled ${address}:${port}`)
   return connect(
     { hostname: "127.0.0.1", port: behind },
     { allowHalfOpen: true, secureTransport: "off" },

@@ -8,8 +8,9 @@
 // of a terminal only what it looks like is taken from there: how it is labelled, whose child it is,
 // is kept here as throne said it, and no program in it is taken for an agent or for a question.
 import type { Db } from "@throne/chat-server/pg"
+import { writing } from "../db/room.ts"
 import { toTerminal } from "../../../server/src/fleet.ts"
-import type { Terminal } from "@throne/protocol"
+import { browserShell, type Terminal } from "@throne/protocol"
 
 /** Its name, before the address of each of its terminals. */
 export const browser = "browser"
@@ -70,6 +71,19 @@ const text = (value: unknown, most: number): string =>
 const number = (value: unknown, most: number): number =>
   typeof value === "number" && value >= 0 && value <= most ? Math.floor(value) : 0
 const own = /^t[0-9a-z]{1,10}$/
+/** Of what a page says of a terminal, as much as is shown. */
+const looks = (one: Raw): Raw => {
+  const front = one.foreground as { name?: unknown; cwd?: unknown } | null | undefined
+  return {
+    address: one.address,
+    title: text(one.title, 200),
+    cwd: text(one.cwd, 500),
+    cols: number(one.cols, 1000),
+    rows: number(one.rows, 1000),
+    created_ms: number(one.created_ms, Number.MAX_SAFE_INTEGER),
+    foreground: front ? { name: text(front.name, 60), cwd: text(front.cwd, 500) } : null,
+  }
+}
 
 export class Shell {
   private seen: Seen | undefined
@@ -93,10 +107,13 @@ export class Shell {
     if (seen && (await pages()).includes(seen.page)) this.seen = seen
   }
   private keep(key: string, value: unknown): Promise<unknown> {
-    return this.deps.db.run(
-      "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-      key,
-      JSON.stringify(value),
+    // It says what there is, and is little: a machine that is full writes it down too.
+    return writing("own", () =>
+      this.deps.db.run(
+        "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        key,
+        JSON.stringify(value),
+      ),
     )
   }
 
@@ -108,21 +125,18 @@ export class Shell {
     return `${core}:${String(address)}:${String(created_ms)}`
   }
   private raw(one: Raw): Raw {
-    const front = one.foreground as { name?: unknown; cwd?: unknown } | null | undefined
     return {
+      ...looks(one),
       address: prefix + String(one.address),
       name: null,
-      title: text(one.title, 200),
-      cwd: text(one.cwd, 500),
       state: "live",
       status: null,
       turn: 0,
-      cols: number(one.cols, 1000),
-      rows: number(one.rows, 1000),
-      created_ms: number(one.created_ms, Number.MAX_SAFE_INTEGER),
-      foreground: front ? { name: text(front.name, 60), cwd: text(front.cwd, 500) } : null,
-      labels: this.labels[this.labelled(this.seen?.core ?? "", one)] ?? {
-        "throne.kind": "terminal",
+      labels: {
+        ...(this.labels[this.labelled(this.seen?.core ?? "", one)] ?? {
+          "throne.kind": "terminal",
+        }),
+        ...browserShell,
       },
     }
   }
@@ -182,17 +196,11 @@ export class Shell {
     const terminals = all
       .filter((one) => own.test(String(one?.address)) && one.state === "live")
       .slice(0, mostTerminals)
-      .map(({ address, title, cwd, state, cols, rows, created_ms, foreground }) => ({
-        address,
-        title,
-        cwd,
-        state,
-        cols,
-        rows,
-        created_ms,
-        foreground,
-      }))
-    this.seen = { page, core: text(message.fleet.core, 64), terminals }
+      .map(looks)
+    const seen: Seen = { page, core: text(message.fleet.core, 64), terminals }
+    // A program that writes its title again and again has nobody told of it.
+    if (JSON.stringify(seen) === JSON.stringify(this.seen)) return
+    this.seen = seen
     await this.keep("cloud:shell", this.seen)
     this.deps.changed()
   }

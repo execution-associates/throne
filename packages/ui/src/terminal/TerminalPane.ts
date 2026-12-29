@@ -4,7 +4,7 @@ import type { TerminalControl, TerminalNotice } from "@throne/protocol"
 import { FitAddon } from "@xterm/addon-fit"
 import { ImageAddon } from "@xterm/addon-image"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { type TermSocket, termSocket } from "../linux/shell.ts"
+import { isLocal, type TermSocket, termSocket } from "../linux/shell.ts"
 import { arrowsToColumn, arrowsToRow } from "./clickArrows.ts"
 import {
   holdClipboard,
@@ -192,9 +192,24 @@ export const AttachTerminal = Mount.makeStream(
             // and a drag over a program that takes the mouse opens a write
             // there for the OSC 52 that follows (`holdClipboard`).
             let held: ((text: string) => void) | null = null
+            // What runs in the browser's own Linux may be anybody's program (linux/shell.ts), and
+            // what it puts in the clipboard is pasted elsewhere: it does so only as the answer to a
+            // key or a click that the person gave it, once for each.
+            let wanted = -Infinity
+            const onAsked = (event: Event) => {
+              if (event.isTrusted) wanted = performance.now()
+            }
+            for (const kind of ["keydown", "mousedown", "mouseup"])
+              node.addEventListener(kind, onAsked, true)
+            const mayCopy = () => {
+              if (!isLocal(current?.address)) return true
+              const may = !watching && performance.now() - wanted < 2000
+              wanted = -Infinity
+              return may
+            }
             const osc = term.parser.registerOscHandler(52, (data) => {
               const text = osc52Text(data)
-              if (text === null) return true
+              if (text === null || !mayCopy()) return true
               const fill = held
               held = null
               if (fill) fill(text)
@@ -555,6 +570,8 @@ export const AttachTerminal = Mount.makeStream(
                 for (const mode of pixelModes) mode.dispose()
                 clearTimeout(copying)
                 node.removeEventListener("mousedown", onMouseDown, true)
+                for (const kind of ["keydown", "mousedown", "mouseup"])
+                  node.removeEventListener(kind, onAsked, true)
                 document.removeEventListener("mouseup", onMouseUp, true)
                 node.removeEventListener("paste", onPaste, true)
                 node.removeEventListener("dragover", onDragOver)
