@@ -4,6 +4,8 @@
 // draws the same map with the way that one item took.
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { hasTerminals } from "../machines/machines.ts"
+import { clockOfNews } from "../domain/news.ts"
 import { Effect, Schema, Stream } from "effect"
 import { ago, elapsed, when } from "../domain/time.ts"
 import { href, jobRoute, runRoute } from "../routes.ts"
@@ -236,10 +238,7 @@ export const PipelineView = Html.component({
   },
   subscriptions: () => [
     Subscription.make("pipeline-view", "2 seconds", (every) =>
-      Stream.tick(every).pipe(
-        Stream.drop(1),
-        Stream.map(() => M.Ticked()),
-      ),
+      clockOfNews(every).pipe(Stream.map(() => M.Ticked())),
     ),
   ],
   view: (h, model) => {
@@ -374,7 +373,12 @@ export const PipelineView = Html.component({
                 )
               : false,
             part.questions && part.questions.length > 0
-              ? fact("Asks", `${part.model ?? "the default model"}: ${part.questions.join(", ")}`)
+              ? fact(
+                  "Asks",
+                  hasTerminals()
+                    ? `${part.model ?? "the default model"}: ${part.questions.join(", ")}`
+                    : `a model of Throne's: ${part.questions.join(", ")}. How sure it says it is, is its own estimate and no measurement.`,
+                )
               : false,
             part.context ? fact("Told by", part.context) : false,
           ),

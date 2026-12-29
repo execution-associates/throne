@@ -22,31 +22,46 @@ export class NoAnswer extends Error {
   }
 }
 
-/** Asks until there is an answer: a model that is busy is asked again (line.ts). */
+/**
+ * Asks until there is an answer. Where one of the models is busy, or can't answer, the next is asked at
+ * once; with none left the first is asked again after a pause, if any of them was only busy (line.ts).
+ */
 export async function askOnce(
   line: Line,
   rank: Rank,
   net: Pick<AgentHost, "ask" | "left">,
-  call: Omit<ModelCall, "id" | "body">,
+  /** The first to answer does, in this order. */
+  models: ReadonlyArray<string>,
+  call: Omit<ModelCall, "id" | "body" | "model">,
   /** Already with every secret hidden. */
   body: string,
   stop?: AbortSignal,
-): Promise<string> {
+): Promise<{ text: string; model: string }> {
   const turned: Turned = { times: 0, since: Date.now() }
   for (;;) {
-    const place = await line.place(rank, body.length, stop)
-    if (!place) throw new Error("it was stopped")
     let after: number | undefined
-    try {
-      const said = await asked(net, call, body, stop, place.light)
-      line.answered()
-      return said
-    } catch (error) {
-      if (!(error instanceof NoAnswer) || !isBusy(error.status)) throw error
-      after = error.after
-    } finally {
-      place.leave()
+    let busy = false
+    let why: unknown
+    for (const model of models) {
+      const place = await line.place(rank, body.length, stop)
+      if (!place) throw new Error("it was stopped")
+      try {
+        const text = await asked(net, { ...call, model }, body, stop, place.light)
+        line.answered()
+        return { text, model }
+      } catch (error) {
+        // What may not be spent is not spent on another either.
+        if (!(error instanceof NoAnswer) || error.status === 402) throw error
+        why = error
+        if (isBusy(error.status)) {
+          busy = true
+          after = error.after
+        }
+      } finally {
+        place.leave()
+      }
     }
+    if (!busy) throw why
     if (!(await line.pause(rank, turned, after, stop))) throw new NoAnswer(busyWords, busyStatus)
   }
 }

@@ -7,6 +7,7 @@ import { placeOfThing } from "../machines/everywhere.ts"
 import { Icon } from "../icons.ts"
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { clockOfNews } from "../domain/news.ts"
 import { Effect, Schema, Stream } from "effect"
 import { clock, when } from "../domain/time.ts"
 import { href, runRoute } from "../routes.ts"
@@ -227,10 +228,7 @@ export const RunsList = Html.component({
   },
   subscriptions: () => [
     Subscription.make("runs-list", "3 seconds", (every) =>
-      Stream.tick(every).pipe(
-        Stream.drop(1),
-        Stream.map(() => RunsListMessage.Ticked()),
-      ),
+      clockOfNews(every).pipe(Stream.map(() => RunsListMessage.Ticked())),
     ),
   ],
   view: (h, model) => {

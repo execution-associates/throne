@@ -10,6 +10,7 @@ import { fieldClass } from "../ui/Field.ts"
 import { Hint } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
+import { Segmented } from "../ui/Segmented.ts"
 
 const Kind = Schema.Literals(["telegram", "slack"])
 const names = { telegram: "Telegram", slack: "Slack" } as const
@@ -206,18 +207,14 @@ export const BotChannels = Html.component({
           title: "Connect a channel",
           description: `Whoever writes to ${bot} there gets no answer until you let them in. Then they have a conversation of their own with it, which sees nothing of yours and goes by what is in its folder for-others.`,
         },
-        h.div
-          .class("flex flex-wrap gap-2")
-          .attr("role", "group")
-          .attr("aria-label", "Kind")
-          .children(
-            Kind.literals.map((kind) =>
-              Button(h, { label: names[kind] })
-                .attr("aria-pressed", kind === model.kind ? "true" : "false")
-                .class(kind === model.kind && "border-accent text-strong")
-                .on("click", M.PickedKind({ kind })),
-            ),
-          ),
+        Segmented(h, {
+          label: "Kind",
+          items: Kind.literals.map((kind) => ({
+            label: names[kind],
+            on: kind === model.kind,
+            message: M.PickedKind({ kind }),
+          })),
+        }),
         secret("token", model.kind === "telegram" ? "Bot token" : "Bot user OAuth token"),
         model.kind === "slack" && secret("signing", "Signing secret"),
         Hint(

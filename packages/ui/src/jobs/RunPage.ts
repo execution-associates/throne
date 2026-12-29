@@ -4,6 +4,7 @@
 // whole, cancel it, or hand a waiting waitFor its event.
 import { Command, Router, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { clockOfNews } from "../domain/news.ts"
 import { Effect, Schema, Stream } from "effect"
 import { when } from "../domain/time.ts"
 import { AppRoute, href, JobPlace, jobRoute, runRoute } from "../routes.ts"
@@ -240,10 +241,7 @@ export const RunPage = Html.component({
   },
   subscriptions: () => [
     Subscription.make("run-page", "2 seconds", (every) =>
-      Stream.tick(every).pipe(
-        Stream.drop(1),
-        Stream.map(() => RunPageMessage.Ticked()),
-      ),
+      clockOfNews(every).pipe(Stream.map(() => RunPageMessage.Ticked())),
     ),
   ],
   view: (h, model) => {

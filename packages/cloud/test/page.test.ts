@@ -416,3 +416,95 @@ test("a bot is made from the page, is talked to there, asks there, and has its s
   expect(wrong).toEqual([])
   await page.close()
 }, 90_000)
+
+test("a pipeline is drawn on its page as on a machine, and its item is seen to go through", async () => {
+  const ann = as("account-ann-1", true)
+  const call = async (name: string, args: object) => {
+    const { isError, text } = await ann.tool(name, args)
+    if (isError) throw new Error(text)
+    return JSON.parse(text)
+  }
+  const files = {
+    "parts.ts": `import { Schema } from "effect"
+import { Script } from "throne"
+export const Row = Schema.Struct({ text: Schema.String })
+export const sort = Script.define("sort", { input: Schema.Unknown, output: Row })
+`,
+  }
+  await call("create_job", {
+    name: "sort",
+    files,
+    code: `import { Effect } from "effect"\nimport { sort } from "./parts.ts"\nexport default sort.handler((item: any) => Effect.succeed(item.data) as never)`,
+  })
+  const { source, secret } = await call("create_push", {
+    name: "letters",
+    from: { webhook: "bearer" },
+    to: null,
+  })
+  await call("create_job", {
+    name: "letterbox",
+    pipeline: true,
+    files,
+    code: `import { Schema } from "effect"
+import { Pipeline } from "throne"
+import { sort } from "./parts.ts"
+export default Pipeline.make("letterbox", [
+  Pipeline.webhook("letters", Schema.Unknown).to(sort).decide("sieve", {
+    rules: [{ item: [{ field: "text", op: "contains", value: "boat" }], outcome: "deliver" }], otherwise: "log" }).on("deliver").to(Pipeline.bot("harbor")),
+])`,
+  })
+  const page = await browser.newPage()
+  const wrong: unknown[] = []
+  page.on("pageerror", (error) => wrong.push(error))
+  const at = `http://127.0.0.1:${site.port}`
+  await page.goto(`${at}/jobs`)
+  await shows(page, "Pipelines")
+  await page.goto(`${at}/jobs/letterbox`)
+  await shows(page, "sieve")
+  await shows(page, "harbor")
+  await fetch(base + new URL(source.url).pathname, {
+    method: "POST",
+    headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+    body: JSON.stringify({ text: "a boat came in" }),
+  })
+  for (const over = Date.now() + 20_000; Date.now() < over; await Bun.sleep(200)) {
+    const { records } = (
+      await ann.ask(
+        "GET",
+        `/api/terminals/${(await ann.ask("GET", "/api/bots")).body.bots[0].terminal}/transcript?tail=1`,
+      )
+    ).body
+    if (JSON.stringify(records).includes("origin=push")) break
+  }
+  // The page shows it go by, and then lies still.
+  await page.waitForFunction(() => !document.body.innerText.includes("nothing has come in yet"), {
+    timeout: 20_000,
+  })
+  for (let quiet = 0, seen = -1; quiet < 8; quiet++) {
+    if (asked.length !== seen) quiet = 0
+    seen = asked.length
+    await Bun.sleep(1000)
+  }
+  if (process.env.SHOTS)
+    for (const [name, width, height] of [
+      ["pipeline", 1300, 850],
+      ["pipeline-phone", 390, 844],
+    ] as const) {
+      await page.setViewport({ width, height })
+      await Bun.sleep(700)
+      await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` })
+    }
+  await page.goto(`${at}/jobs`)
+  await shows(page, "letterbox")
+  // What there is to offer comes with the fleet, a moment after the page.
+  await page.waitForFunction(() => !document.body.innerText.includes("Services"), {
+    timeout: 5000,
+  })
+  if (process.env.SHOTS) {
+    await page.setViewport({ width: 1300, height: 850 })
+    await Bun.sleep(700)
+    await page.screenshot({ path: `${process.env.SHOTS}/jobs.png` })
+  }
+  expect(wrong).toEqual([])
+  await page.close()
+}, 90_000)

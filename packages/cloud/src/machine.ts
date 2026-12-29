@@ -264,6 +264,7 @@ export class Machine extends DurableObject<Env> {
       createAgent: (asked, run) => this.parts.agents.start(asked, run),
       began: (run) => this.parts.agents.began(run),
       agentIdle: (address) => this.parts.agents.idle(address),
+      changed: () => this.parts.agents.moved(),
       chores: this.parts.chores,
     }))
     const actions: ReadonlyArray<ThroneAction> = [

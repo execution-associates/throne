@@ -12,6 +12,7 @@ import {
   type PropResolutionContext,
 } from "@json-render/core"
 import type { JobUi as Ui, JobUiElement, JobUiSpec } from "@throne/protocol"
+import { clockOfNews } from "../domain/news.ts"
 import { Effect, Option, Queue, Schema, Stream } from "effect"
 import { AppRoute, href, runRoute } from "../routes.ts"
 import { Badge, type BadgeTone } from "../ui/Badge.ts"
@@ -857,10 +858,7 @@ export const JobUi = Html.component({
   },
   subscriptions: () => [
     Subscription.make("job-ui", "3 seconds", (every) =>
-      Stream.tick(every).pipe(
-        Stream.drop(1),
-        Stream.map(() => JobUiMessage.Ticked()),
-      ),
+      clockOfNews(every).pipe(Stream.map(() => JobUiMessage.Ticked())),
     ),
   ],
   view: (h, model) => {

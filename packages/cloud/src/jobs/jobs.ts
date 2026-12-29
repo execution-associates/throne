@@ -64,6 +64,8 @@ export interface JobsDeps {
   /** A run begins, for whoever counts what led to it. */
   readonly began: (run: string) => Promise<void>
   readonly agentIdle: (address: string) => boolean
+  /** Something that a page may show has changed. */
+  readonly changed: () => void
   readonly beside: Beside
   /** What else of the machine's comes round: when it is next due, and doing what is. */
   readonly chores: { at(): Promise<number | null>; tick(): Promise<void> }
@@ -386,6 +388,9 @@ export class Jobs {
 
   /** Does `work`, an alarm set before it begins, so that nothing it starts is ever left lying. */
   async changing<A>(work: () => Promise<A>): Promise<A> {
+    return this.during(work).finally(() => this.deps.changed())
+  }
+  private async during<A>(work: () => Promise<A>): Promise<A> {
     this.changes++
     try {
       await this.look()
@@ -404,7 +409,8 @@ export class Jobs {
     }
     const waited = (await this.store.eventTriggers("ask_changed")).length > 0
     // One that nothing waits for may still run out by itself.
-    return waited ? this.changing(does) : does().finally(() => this.look())
+    // The open pages are not told of this look: it is what follows on telling them.
+    return waited ? this.during(does) : does().finally(() => this.look())
   }
 
   /** Has the machine woken when there is next something to do. */

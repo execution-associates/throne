@@ -100,8 +100,7 @@ export function answersIn(text: string, questions: Questions): Record<string, An
 
 /** Every question answered, or an error: never some of them. One answer out of form is asked for again. */
 export async function judge(
-  model: string,
-  ask: (body: object) => Promise<string>,
+  ask: (body: object) => Promise<{ text: string; model: string }>,
   state: unknown,
   questions: Questions,
 ): Promise<Decided> {
@@ -109,10 +108,13 @@ export async function judge(
   if (bad) throw new DecisionError(bad)
   const began = Date.now()
   const body = judging(state, questions)
-  const once = async () => answersIn(await ask(body), questions)
-  const answers = await once().catch((error: unknown) => {
+  const once = async () => {
+    const { text, model } = await ask(body)
+    return { model, answers: answersIn(text, questions) }
+  }
+  const said = await once().catch((error: unknown) => {
     if (error instanceof DecisionError) return once()
     throw error
   })
-  return { model, answers, input_tokens: null, ms: Date.now() - began }
+  return { ...said, input_tokens: null, ms: Date.now() - began }
 }

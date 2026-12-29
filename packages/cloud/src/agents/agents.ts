@@ -775,7 +775,7 @@ export class Agents {
   /** Why a rule can't ask these questions here; undefined when it can. */
   badDecision(decision: Decision): string | undefined {
     if (!asksModel(decision)) return undefined
-    if (this.here.decides === undefined)
+    if (this.here.decides.length === 0)
       return "questions in words are not answered in the cloud yet: use rules on the item's fields, or a job that asks an agent"
     if (decision.model !== null)
       return `there is no decision model ${decision.model}: in the cloud Throne's own model judges, so name none`
@@ -784,20 +784,19 @@ export class Agents {
   /** What a rule asks of an item in words. */
   async judge(state: unknown, questions: Questions): Promise<Decided> {
     const { decides } = this.here
-    if (decides === undefined) throw new DecisionError("questions in words are not answered here")
+    if (decides.length === 0) throw new DecisionError("questions in words are not answered here")
     const no = await this.deps.mayDecide()
     if (no) throw new DecisionError(no.why)
     const [masks, key] = await Promise.all([this.masks(), this.key()])
     return judge(
-      decides,
       (body) =>
         askOnce(
           this.turns.line,
           "aside",
           this.deps.net,
+          decides,
           {
             agent: "decisions",
-            model: decides,
             effort: "low",
             ...(key === undefined ? {} : { key }),
           },

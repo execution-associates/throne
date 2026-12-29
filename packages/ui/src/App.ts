@@ -29,7 +29,7 @@ import {
   themeSchemaPath,
 } from "@throne/protocol"
 import { Effect, type Option, Queue, Schedule, Schema, Stream } from "effect"
-import { readNow } from "./domain/news.ts"
+import { heardNews, readNow } from "./domain/news.ts"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
 import { keepSendKey } from "./domain/sendKey.ts"
@@ -3011,6 +3011,7 @@ export const App = Html.component({
       // The server, read.
       case "ChangedFleet": {
         const fleet = message.fleet
+        heardNews(fleet.news)
         // A child that came while the page was open (one its agent started) is shown at once.
         const arrivals = world.fleetLoaded
           ? fleet.terminals.filter(
@@ -6164,9 +6165,8 @@ export const App = Html.component({
         }
         case "bot": {
           const bot = world.bots.find((one) => one.name === place.name)
-          // What there is of a bot here comes with the fleet (machines.ts, `offers`).
-          if (!bot || !world.fleetLoaded)
-            return world.botsLoaded && !bot
+          if (!bot)
+            return world.botsLoaded
               ? gone("This bot")
               : h.div
                   .class("view ground flex min-h-full flex-col p-6")
@@ -6192,7 +6192,8 @@ export const App = Html.component({
                 })
               : false
           return BotPage(h, {
-            key: bot.name,
+            // What a bot is here is known with the fleet (machines.ts, `offers`): then it is drawn anew.
+            key: offers("GET bots/:name/env") ? bot.name : `${bot.name} cloud`,
             props: {
               bot,
               tab: place.tab,

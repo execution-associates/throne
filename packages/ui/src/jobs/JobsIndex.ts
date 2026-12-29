@@ -1,7 +1,9 @@
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { clockOfNews } from "../domain/news.ts"
 import { Effect, Schema, Stream } from "effect"
 import { when } from "../domain/time.ts"
+import { hasTerminals } from "../machines/machines.ts"
 import { href, jobRoute, jobsRoute, logRoute, type JobsTab } from "../routes.ts"
 import { Bar, Mark } from "../ui.ts"
 import { fieldClass } from "../ui/Field.ts"
@@ -51,11 +53,14 @@ export const JobsTabs = <N>(h: Html.H<N>, tab: JobsTab | "logs") =>
   Segmented(h, {
     label: "Jobs",
     hook: "jobs-tabs",
-    items: (["pipelines", "jobs", "services", "runs", "webhooks", "logs"] as const).map((one) => ({
-      label: tabWords[one],
-      on: tab === one,
-      href: href(one === "logs" ? logRoute : jobsRoute(one)),
-    })),
+    items: (["pipelines", "jobs", "services", "runs", "webhooks", "logs"] as const)
+      // A service is a program that is kept going, which not every throne can.
+      .filter((one) => one !== "services" || hasTerminals())
+      .map((one) => ({
+        label: tabWords[one],
+        on: tab === one,
+        href: href(one === "logs" ? logRoute : jobsRoute(one)),
+      })),
   })
 
 /**
@@ -87,10 +92,7 @@ export const JobsIndex = Html.component({
   },
   subscriptions: () => [
     Subscription.make("jobs-index", "3 seconds", (every) =>
-      Stream.tick(every).pipe(
-        Stream.drop(1),
-        Stream.map(() => JobsIndexMessage.Ticked()),
-      ),
+      clockOfNews(every).pipe(Stream.map(() => JobsIndexMessage.Ticked())),
     ),
   ],
   view: (h, model) => {

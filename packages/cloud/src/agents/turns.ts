@@ -1278,11 +1278,12 @@ ${words.join("\n") || "(nothing)"}`
     const key = await this.deps.key()
     let notes: string
     try {
-      notes = await askOnce(
+      ;({ text: notes } = await askOnce(
         this.line,
         "aside",
         this.deps.net,
-        { agent: address, model: model.id, effort, ...(key === undefined ? {} : { key }) },
+        [model.id],
+        { agent: address, effort, ...(key === undefined ? {} : { key }) },
         maskText(
           JSON.stringify({
             system: [text(noting)],
@@ -1300,7 +1301,7 @@ ${words.join("\n") || "(nothing)"}`
           masks,
         ),
         stop,
-      )
+      ))
     } catch (error) {
       return `This conversation is too long to go on with, and it could not be summed up: ${maskText(words(error), masks).slice(0, 500)} Write to it again to have it tried once more.`
     }

@@ -15,7 +15,10 @@ export interface ModelEnv {
   readonly MODEL_KEY?: string
   /** The models as JSON: a list of `ModelSpec`, the first the default. */
   readonly MODELS?: string
-  /** Which of the models judges what rules ask in words (decisions.ts). None: rules ask nothing in words. */
+  /**
+   * Which of the models judge what rules ask in words (decisions.ts), with commas between: the first,
+   * and the next where one is busy or gone. None: rules ask nothing in words.
+   */
   readonly DECIDES?: string
   /** Where a key of the person's own is used. None: they can set none. */
   readonly OWN_MODEL_URL?: string
@@ -94,7 +97,10 @@ export const modelsOf = (env: ModelEnv) => ({
     ...(efforts ? { efforts } : {}),
   })),
   own: Boolean(env.OWN_MODEL_URL),
-  decides: specs(env).some(({ id }) => id === env.DECIDES) ? env.DECIDES : undefined,
+  decides: (env.DECIDES ?? "")
+    .split(",")
+    .map((one) => one.trim())
+    .filter((one) => specs(env).some(({ id }) => id === one)),
 })
 
 export const usdOf = (tokens: Tokens, price: Tokens | undefined): number | null =>

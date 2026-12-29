@@ -2,6 +2,7 @@
 // became of it, opening in place to all of it.
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { clockOfNews } from "../domain/news.ts"
 import { Effect, Schema, Stream } from "effect"
 import { ago } from "../domain/time.ts"
 import { Problem } from "../jobs/parts.ts"
@@ -223,10 +224,7 @@ export const WebhookLog = Html.component({
   },
   subscriptions: () => [
     Subscription.make("webhook-log", "4 seconds", (every) =>
-      Stream.tick(every).pipe(
-        Stream.drop(1),
-        Stream.map(() => M.Ticked()),
-      ),
+      clockOfNews(every).pipe(Stream.map(() => M.Ticked())),
     ),
   ],
   view: (h, model) => {
