@@ -388,13 +388,16 @@ test("an omp role in the prompt is told as the model it is in this session", asy
   const models = {
     resolve: (role: string) =>
       role === "@slow" ? { provider: "throne-codex", id: "gpt-6.3-astra" } : undefined,
+    current: () => ({ provider: "throne-codex", id: "gpt-6-luna" }),
   }
-  const prompt = "[slow](throne://model/omp/@slow) plans, [gone](throne://model/omp/@gone) checks"
+  const prompt =
+    "[slow](throne://model/omp/@slow) plans, [gone](throne://model/omp/@gone) checks, [default](throne://model/omp/@default) writes"
   const [told] = (await emit("before_agent_start", { prompt }, { ...ctx, models })) as Array<{
     message: { content: string }
   }>
   expect(told!.message.content).toContain(
     "throne://model/omp/@slow is throne-codex/gpt-6.3-astra in this session.",
   )
+  expect(told!.message.content).toContain("@default is throne-codex/gpt-6-luna in this session.")
   expect(told!.message.content).toContain("throne://model/omp/@gone has no model in this session")
 })

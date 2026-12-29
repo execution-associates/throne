@@ -229,6 +229,10 @@ export const askCommandNote = [
   "Before you end a turn that leaves a decision or a go-ahead with the person, file it as an ask. `throne-ask withdraw <ask_id>` takes one back when they answered some other way; `throne-ask --help` has the rest. Never put secrets in an ask.",
 ].join("\n")
 
+/** What a role picked with "@" is, for an omp without throne's extension, which else says its model. */
+export const roleLinkNote =
+  "A link throne://model/omp/@<role> in the person's message names one of omp's model roles. Give that work to a subagent whose `model` is what `modelRoles.<role>` is set to in ~/.omp/agent/config.yml. When it is not set there, or your subagent tool takes no `model`, use an ordinary subagent and tell the person it did not run on that role."
+
 export interface OmpLaunch {
   readonly skillDirs?: readonly string[]
   readonly prompt: string

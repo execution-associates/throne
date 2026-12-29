@@ -323,7 +323,9 @@ export default function throne(pi) {
 
   // A role's model is this session's: its preset and provider may set another than the config does.
   const roleLine = (ctx, role) => {
-    const model = ctx.models?.resolve?.(role)
+    // An omp whose config sets no default runs on one all the same.
+    const model =
+      ctx.models?.resolve?.(role) ?? (role === "@default" ? ctx.models?.current?.() : undefined)
     return model
       ? `throne://model/omp/${role} is ${model.provider}/${model.id} in this session.`
       : `throne://model/omp/${role} has no model in this session: tell the person, and use an ordinary subagent.`

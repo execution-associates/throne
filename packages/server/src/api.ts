@@ -60,6 +60,7 @@ import {
   claudeLook,
   claudeSchemeArgs,
   askCommandNote,
+  roleLinkNote,
   ompArgv,
   splitArgs,
   ompEffortLevel,
@@ -1178,7 +1179,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   const ompBridge = async (machine: string | null, labels: Record<string, string>) => {
     if (machine !== null || !deps.gatewayUrl) {
       delete labels["throne.ompStream"]
-      return {}
+      return { note: roleLinkNote }
     }
     const extension = await prepareOmpExtension()
     labels["throne.ompStream"] = "1"
