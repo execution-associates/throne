@@ -2553,6 +2553,21 @@ test("only admins can choose grants on create. Individual grants follow the agen
   expect(agentGrants()).toEqual([])
 })
 
+test("a dev server with data of its own archives only an agent it started", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "throne-own-data-"))
+  const { tool, terminals, deps } = await grantedWorld({ ownDataSince: 1000 })
+  terminals.push(
+    terminal("t9", { cwd }),
+    terminal("t10", { cwd, labels: { "throne.kind": "agent", "throne.preview": "1000" } }),
+  )
+  const refused = await tool("archive_agent", { agent: "t9" })
+  expect(refused.error).toBe(true)
+  expect(JSON.stringify(refused)).toContain("in throne itself")
+  expect(await deps.parked.list()).toHaveLength(0)
+  const newer = await tool("archive_agent", { agent: "t10" })
+  expect(newer).toMatchObject({ error: false })
+})
+
 test("resume transfers filtered grants to the new address, forget drops archived grants", async () => {
   const { tool, config, cwd, registry, terminals, deps } = await grantedWorld({
     resumePages: async () => {

@@ -169,6 +169,9 @@ import {
 import { listSkills } from "./skills.ts"
 import type { AgentAsks } from "./agent-asks.ts"
 
+/** On an agent a dev server with data of its own started: when that data was made (`ownDataSince`). */
+const previewLabel = "throne.preview"
+
 import {
   bindGrants,
   snapshot,
@@ -217,6 +220,8 @@ export interface ApiDeps {
   readonly claudeHome?: string
   /** ~/.omp/agent on this machine. Given, omp's theme follows throne's too (omp-theme.ts). */
   readonly ompHome?: string
+  /** Given on a dev server with data of its own: when that data was made (ms). Only an agent it started is archived there. */
+  readonly ownDataSince?: number
   /** Where omp's models are held for a while; the machine's setup empties it when they change. */
   readonly ompCatalogs?: OmpCatalogs
   readonly bots: Bots
@@ -2049,6 +2054,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           throw new ActionError("no such machine")
         }
         const labels: Record<string, string> = { "throne.kind": "agent" }
+        if (deps.ownDataSince !== undefined) labels[previewLabel] = String(deps.ownDataSince)
         if (omp) labels["throne.harness"] = "omp"
         const sdkId = sdk ? newSdkId() : ""
         if (sdk) {
@@ -3201,6 +3207,16 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       run: async ({ agent, self, interrupt }) => {
         const found = terminal(agent)
         if (!found?.live) throw new ActionError("no such terminal", 404)
+        // It would end here and be in the Done of this throwaway database alone.
+        if (
+          deps.ownDataSince !== undefined &&
+          found.labels[previewLabel] !== String(deps.ownDataSince)
+        ) {
+          throw new ActionError(
+            "this throne is a preview with data of its own; archive the agent in throne itself",
+            409,
+          )
+        }
         if (attention(found) === "working" && self !== true) {
           if (interrupt !== true) {
             throw new ActionError("it is working; archive it when it stops", 409)
