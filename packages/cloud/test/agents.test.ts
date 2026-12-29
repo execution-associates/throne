@@ -424,6 +424,39 @@ test("each call to a model is asked for and told of once, with its tokens and it
   expect(request.body).toMatchObject({ max_tokens: 8000, output_config: { effort: "high" } })
 }, 60_000)
 
+test("a call that is cut off counts for what was sent and written, whatever the provider began with", async () => {
+  script("late numbers", [{ hang: "Once upon a time there was a reef", late: true }, "never"])
+  const address = await start(ann, "late numbers")
+  const at = `/api/terminals/${address}`
+  await until(async () =>
+    JSON.stringify((await ann.ask("GET", `${at}/stream`)).body).includes("reef"),
+  )
+  const spent = meter.spent.length
+  await ann.ask("POST", `${at}/interrupt`)
+  await until(async () => meter.spent.length > spent)
+  release()
+  const { about, tokens, usd, cut } = meter.spent.at(-1)!
+  expect(cut).toBe(true)
+  expect(about).toBeGreaterThan(1000)
+  expect(tokens.input).toBe(about)
+  expect(tokens.output).toBeGreaterThanOrEqual(8)
+  // By the deployment's own prices: what a provider says of its cost is nothing here.
+  expect(usd).toBeCloseTo((tokens.input * 10 + tokens.output * 50) / 1e6, 9)
+}, 60_000)
+
+test("a provider's page of HTML is no word for the person", async () => {
+  script("robot check", [{ page: "<html><script>steal()</script>Are you a robot?</html>" }])
+  const address = await start(ann, "robot check")
+  const { status } = await stands(ann, address, "error")
+  expect(status.msg).toBe("the model provider did not let Throne in")
+  expect(await said(ann, address)).not.toContain("robot?")
+  await ann.ask("PUT", "/api/agents/model-key", { key: "key-of-anns" })
+  const own = await start(ann, "robot check")
+  const failed = await stands(ann, own, "error")
+  expect(failed.status.msg).toBe("the model provider answered 403")
+  await ann.ask("PUT", "/api/agents/model-key", { key: "" })
+}, 60_000)
+
 test("what the meter refuses is not asked of the model, and the agent says why", async () => {
   meter.no = "Your credit is used up."
   const before = requests.length

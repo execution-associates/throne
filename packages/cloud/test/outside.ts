@@ -8,7 +8,9 @@ export type Step =
   | { readonly use: ReadonlyArray<readonly [name: string, input: object]>; readonly say?: string }
   | { readonly status: number; readonly error?: string; readonly after?: number }
   /** Begins to answer, and no more comes until `release`. */
-  | { readonly hang: string }
+  | { readonly hang: string; readonly late?: true }
+  /** Refused with a page for browsers, as a check for robots does. */
+  | { readonly page: string }
 
 export interface ModelRequest {
   readonly key: string | null
@@ -77,6 +79,8 @@ function answered(asked: ModelRequest, step: Step, signal: AbortSignal): Respons
         headers: step.after === undefined ? {} : { "retry-after": String(step.after) },
       },
     )
+  if (typeof step === "object" && "page" in step)
+    return new Response(step.page, { status: 403, headers: { "content-type": "text/html" } })
   const hangs = typeof step === "object" && "hang" in step
   const words = typeof step === "string" ? step : hangs ? step.hang : (step.say ?? "")
   const uses = typeof step === "object" && "use" in step ? step.use : []
@@ -96,7 +100,11 @@ function answered(asked: ModelRequest, step: Step, signal: AbortSignal): Respons
             role: "assistant",
             model: asked.body.model,
             content: [],
-            usage: { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 1000 },
+            // Some providers say nothing true before their last word.
+            usage:
+              hangs && "late" in step
+                ? { input_tokens: 0, output_tokens: 1, cost: 999 }
+                : { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 1000 },
           },
         })
         let index = 0

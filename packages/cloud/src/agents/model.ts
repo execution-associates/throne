@@ -161,7 +161,7 @@ export async function askModel(
     const words = typeof said?.error?.message === "string" ? said.error.message.slice(0, 500) : ""
     // The key is the deployment's to put right, not the person's: they are told no more.
     if (!own && (answer.status === 401 || answer.status === 403))
-      return refusal("the model provider did not let Throne in", 502)
+      return refusal("the model provider did not let Throne in", 403)
     return refusal(
       words || `the model provider answered ${answer.status}`,
       answer.status >= 400 ? answer.status : 502,

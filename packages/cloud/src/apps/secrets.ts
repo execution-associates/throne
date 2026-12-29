@@ -32,6 +32,19 @@ export const asClient = <A>(run: () => A): A => gatewayContext.run(owner, run)
 /** Runs what an agent asked for: throne knows whose reply, whose child and whose grants by it. */
 export const asAgent = <A>(address: string, run: () => A): A =>
   gatewayContext.run({ ...owner, principal: `agent:${address}` }, run)
+/** The agent that what runs now was asked for by, by its address. */
+export const askingAgent = (): string | undefined =>
+  /^agent:(.+)$/.exec(gatewayContext.getStore()?.principal ?? "")?.[1]
+/** An action that is done at whoever asks: an agent names no other's terminal, nor needs its own. */
+export const atItself = (one: ThroneAction): ThroneAction => ({
+  ...one,
+  run: (args: never) => {
+    const agent = askingAgent()
+    if (agent === undefined) return one.run(args)
+    const { session: _, ...given } = args as Record<string, unknown>
+    return one.run({ ...given, terminal: agent } as never)
+  },
+})
 /** Runs what the person's page asked for, or whatever else the site lets in to it. */
 export const asPage = <A>(run: () => A): A => gatewayContext.run({ ...owner, link: true }, run)
 

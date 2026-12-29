@@ -16,6 +16,7 @@ import {
 } from "../../../server/src/files.ts"
 import { route } from "../../../server/src/http.ts"
 import { PasteUploads, servePasteFile } from "../../../server/src/paste.ts"
+import { atItself } from "../apps/secrets.ts"
 import type { Show } from "../pages/messages.ts"
 import { filesAre } from "./disk.ts"
 import { FileStore, home, limits, NoRoom } from "./store.ts"
@@ -143,21 +144,23 @@ export function cloudFiles(
         files,
         sessionTerminal: async () => undefined,
         terminalAt: (address) => (agentAt(address) ? at(address) : undefined),
-      }).map((one) => ({
-        ...one,
-        description: one.description + note,
-        run: (args: never) =>
-          roomFor(async () => {
-            const given = args as { path: string; from?: string }
-            return one.run(
-              (one.name === "find_path"
-                ? { from: home, ...given }
-                : posix.isAbsolute(given.path)
-                  ? given
-                  : { ...given, path: posix.join(home, given.path) }) as never,
-            )
-          }),
-      })),
+      })
+        .map((one) => (one.name === "open_file" ? atItself(one) : one))
+        .map((one) => ({
+          ...one,
+          description: one.description + note,
+          run: (args: never) =>
+            roomFor(async () => {
+              const given = args as { path: string; from?: string }
+              return one.run(
+                (one.name === "find_path"
+                  ? { from: home, ...given }
+                  : posix.isAbsolute(given.path)
+                    ? given
+                    : { ...given, path: posix.join(home, given.path) }) as never,
+              )
+            }),
+        })),
       action({
         name: "delete_file",
         description:

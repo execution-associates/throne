@@ -22,6 +22,7 @@ import {
   pageRoute,
 } from "../../../server/src/pages.ts"
 import { framesPath } from "../address.ts"
+import { atItself } from "../apps/secrets.ts"
 import { type CloudFilesPart, roomFor } from "../files/files.ts"
 import { home } from "../files/store.ts"
 import { CloudMessages, type Show } from "./messages.ts"
@@ -113,7 +114,7 @@ export function cloudPages(deps: PagesDeps): {
             }),
           note,
         },
-      }),
+      }).map(atItself),
     ],
     routes: [
       route("/api/pages/*", (entry) => answer(entry, false)),
