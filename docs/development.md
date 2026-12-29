@@ -88,6 +88,26 @@ granted to each caller.
     | `METER`                       | a service binding with `may` and `spent`; none, no model but on a person's own key    |                                                                                                                            |
     | `HOOKS_LIMIT`, `FRAMES_LIMIT` | rate limit bindings                                                                   | 120 and 1200 in 60 seconds                                                                                                 |
 
+  - `src/shell` is the machine such a throne has where the deployment says so
+    (`SHELL`): a Linux in the person's own browser (unkernel, one processor in a
+    worker, so the page needn't be isolated from other origins), with herdr-core
+    in it. `ui/src/linux` starts it when a terminal is first asked for, keeps its
+    disk in the browser (one for each account, one tab at a time), and speaks to
+    `hc connect` there. The page offers it to the machine over `/ws/shell`, which
+    the guard holds (`link.ts`); `shell.ts` has its terminals in the fleet as
+    `browser/t1` and asks its herdr-core what throne's own terminal actions ask
+    of any. What the page shows of a terminal goes straight to it. Labels,
+    parents and statuses are never taken from there: any program in it can write
+    them. Its files are `scripts/shell.ts <folder>`: they go to
+    `<folder>/<version>/` on the site, `SHELL` is that path, and the page's
+    `Content-Security-Policy` needs `'wasm-unsafe-eval'` and `blob:` for
+    `worker-src`. A range request has to be answered with a range (the image is
+    read by parts), and the files may be cached for good.
+  - `SHELL_NET`, `{"lines":32,"bytes":1000000000}`, gives that Linux the
+    internet through `relay.ts` at `/ws/net/`: names that are public, ports 22,
+    80 and 443, so many connections at a time and bytes a day for each machine.
+    A Worker opens no line to Cloudflare's own addresses, so a site behind
+    Cloudflare is not reached from the shell.
   - Its tests ask nobody outside: names under `.example` are answered by the
     test itself (`hosts`, `test/running.ts`).
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window

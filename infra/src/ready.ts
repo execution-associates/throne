@@ -143,6 +143,9 @@ export const ready = async (checkout: string): Promise<string> => {
     cloud() ? releasedHerdrCore(checkout) : herdrCore(checkout),
   )
   await optional("the browser journeys and the layout check", () => shell(checkout, LAYOUT))
+  await optional("the tests of the shell in the browser", () =>
+    step(checkout, ["exec", "dev", "--", "bun", "packages/cloud/scripts/shell.ts"]),
+  )
   await optional("the desktop app's cargo checks and tests", () => shell(checkout, DESKTOP))
   if (!cloud()) await shell(checkout, SANDBOX_SCCACHE)
   return postgres?.split("\n").at(-1) ?? ""

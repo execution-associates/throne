@@ -488,6 +488,10 @@ test("the person opens one of their own, and closes it", async () => {
   await tool(ann, "send_terminal_keys", { address: made.address, keys: ["q"] })
   await tool(ann, "close_terminal", { address: made.address })
   await until(async () => !(await terminals()).some((one: any) => one.address === made.address))
+  // One that an agent opened ends with the agent, as on any machine.
+  expect((await terminals()).some((one: any) => one.address === address)).toBe(true)
+  await ann.ask("POST", "/api/terminals/park", { terminal: parent })
+  await until(async () => !(await terminals()).some((one: any) => one.address === address))
 }, 60_000)
 
 test("another account in the same browser has another Linux, and a program with a token has none", async () => {
