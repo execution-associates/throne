@@ -1,0 +1,703 @@
+// The agents of a cloud machine: throne's own actions for them (server/src/api.ts) over a core
+// (core.ts) whose terminals are these agents, their turns (turns.ts), and the asks and dialogs with
+// which they reach the person. Everything the page and /mcp show of them comes through here.
+import type { Db } from "@throne/chat-server/pg"
+import { attention } from "@throne/protocol"
+import { Schema } from "effect"
+import {
+  action,
+  ActionError,
+  actionTools,
+  runAction,
+  type ThroneAction,
+} from "../../../server/src/actions.ts"
+import { type AgentAskDeps, agentAskTools } from "../../../server/src/agent-asks-http.ts"
+import { AgentAsks } from "../../../server/src/agent-asks.ts"
+import type { Seal } from "../../../server/src/agent-secrets.ts"
+import { toolsFor } from "../../../server/src/api-server-settings.ts"
+import { type ApiDeps, throneActions } from "../../../server/src/api.ts"
+import { AskDelivery } from "../../../server/src/ask-delivery.ts"
+import { AskViews } from "../../../server/src/ask-views.ts"
+import { Bots } from "../../../server/src/bots.ts"
+import type { Target } from "../../../server/src/gateway/events/model.ts"
+import type { Harness } from "../../../server/src/harness.ts"
+import type { EventLog } from "../../../server/src/log/log.ts"
+import type { Mask } from "../../../server/src/mask.ts"
+import type { Tool } from "../../../server/src/mcp.ts"
+import { ownerIdentity, pageOwnerAt } from "../../../server/src/page-owner.ts"
+import type { PageOwner } from "../../../server/src/pages.ts"
+import { ParkedAgents, Seen } from "../../../server/src/parked.ts"
+import { PermissionAsks } from "../../../server/src/permission-asks.ts"
+import { pageOf, titleOf } from "../../../server/src/push.ts"
+import { Projects } from "../../../server/src/projects.ts"
+import { ReplyInbox } from "../../../server/src/replies.ts"
+import { readSecret, writeSecret } from "../../../server/src/secrets.ts"
+import { voiceActions } from "../../../server/src/voice.ts"
+import { Core, refuses } from "./core.ts"
+import { asAgent, type SecretsPart } from "../apps/secrets.ts"
+import { appPrefix } from "../apps/tools.ts"
+import { home } from "../files/store.ts"
+import type { AgentHost } from "./host.ts"
+import { runOn } from "./sdk.ts"
+import { type AgentTool, free, toolsOf } from "./tools.ts"
+import { Turns } from "./turns.ts"
+import { mostDeep, speakAs, speaker } from "./who.ts"
+
+/** Of throne's actions for agents, terminals, bots and settings, those that need no machine. */
+const there = new Set(
+  `get_fleet list_agents create_agent list_projects list_repos list_harnesses list_omp_models
+  get_agent_defaults set_agent_defaults get_agent whoami list_hosts list_machines
+  send_agent read_agent wait_agent get_replies reply_message
+  move_agent rename_agent archive_agent delete_agent
+  list_archived resume_archived read_archived_transcript rename_archived forget_archived
+  list_seen mark_seen list_pins pin_agent pin_bot reorder_pins
+  list_terminals read_terminal read_transcript send_terminal read_sdk_stream interrupt_terminal
+  answer_permission press_dialog_key list_mod_panes get_remote_control list_remote_controls
+  list_bots get_appearance update_appearance list_themes report_scheme get_usage
+  get_ui_state update_ui_state list_providers get_models list_profiles list_subagents
+  get_naming report_modal`.split(/\s+/),
+)
+/** Its part of throne that others serve here (parts.ts): it is not this file's to refuse. */
+const others = /gateway|_push|^notify$|_access$|_people|bot_person|secret|^(get|update)_settings$/
+
+/** Below this many days a deleted agent's conversation is kept, as its old link still resumes it. */
+const keptDays = 30
+
+export interface AgentsDeps {
+  readonly db: Db
+  readonly log: EventLog
+  readonly secrets: Pick<SecretsPart, "secrets" | "hidden">
+  readonly sealer: Seal
+  readonly net: Pick<AgentHost, "models" | "ask" | "left" | "page" | "run" | "tell">
+  /** What the connected apps give the agent at an address (apps/tools.ts); "" for any agent. */
+  readonly apps: (address: string) => Promise<ReadonlyArray<Tool>>
+  /** An ask was filed: the person's devices are told. */
+  readonly filed: (ask: string, permission?: boolean) => void
+  /** What a page that is closed, or an agent that is deleted, leaves of its pages goes. */
+  readonly forgetPage: (page: string, id?: string, ownerRef?: string) => Promise<void>
+  /** An agent is free: what waited for it can go. */
+  readonly free: () => void
+  /** Goes on with work that a restart cuts off: an alarm is set before it begins (jobs/jobs.ts). */
+  readonly changing: <A>(work: () => Promise<A>) => Promise<A>
+  readonly hold: (work: Promise<unknown>) => void
+  /** Does what may make, change or answer an ask, which a job may start on. */
+  readonly asking: <A>(work: () => Promise<A>) => Promise<A>
+  /** An agent that stopped working, for the jobs that start on it. */
+  readonly idle: (agent: {
+    address: string
+    repo: string
+    title: string
+    /** How many agents and jobs lead to it (who.ts). */
+    depth: number
+  }) => Promise<void>
+  /** Every action the machine serves, which are its agents' tools. */
+  readonly actions: () => ReadonlyArray<ThroneAction>
+}
+
+/** Its name here is a number for what is kept of it (core.ts): the person knows it by its title. */
+class Archive extends ParkedAgents {
+  override async park(...given: Parameters<ParkedAgents["park"]>) {
+    const made = await super.park(...given)
+    return made && ((await this.rename(made.id, given[0].title || "Agent")) ?? made)
+  }
+}
+
+/** What allows something, or says on whose key: the person does it, on throne's own page. No client, no tool. */
+const personal = new Set(
+  `answer_permission press_dialog_key answer_question answer_questions
+  set_allowed_tools set_model_key`.split(/\s+/),
+)
+const onlyThem = "Only the person allows this, on throne's own page."
+/** An ask that ran out wakes its agent: soon after soon, and it would never sleep. */
+const leastMinutes = 5
+/** The actions that this file adds. */
+const own = /_(allowed_tools|model_key)$/
+const keyName = "cloud:model-key"
+const allowedKey = "cloud_allowed_tools"
+
+/** Parts of throne's own mod: with them an agent would ask as somebody else, or in a dialog's name. */
+const notTheirs = new Set(["session", "dialog", "group", "session_url"])
+/** An ask tool as an agent has it: it asks as itself, of nothing that passes for a permission. */
+const asOwn = (tool: Tool, asking: AgentsDeps["asking"]): Tool => {
+  const { properties } = tool.inputSchema as { properties: Record<string, unknown> }
+  const own = (of: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(of).filter(([name]) => !notTheirs.has(name)))
+  return {
+    ...tool,
+    inputSchema: { ...tool.inputSchema, properties: own(properties) },
+    run: async (given) => {
+      const args = own(given)
+      if (/^\s*permission:/i.test(String(args.dedupe_key ?? "")))
+        throw new Error("a dedupe_key that begins with permission: is throne's own")
+      if (typeof args.expires_in_minutes === "number")
+        args.expires_in_minutes = Math.max(leastMinutes, args.expires_in_minutes)
+      return asking(() => tool.run(args))
+    },
+  }
+}
+
+export class Agents {
+  readonly asks: AgentAskDeps & { readonly asks: AgentAsks }
+  readonly actions: ReadonlyArray<ThroneAction>
+  private readonly turns: Turns
+  private readonly delivery: AskDelivery
+  private readonly prompts: PermissionAsks
+  private readonly parked: ParkedAgents
+
+  static async open(deps: AgentsDeps): Promise<Agents> {
+    const here = await deps.net.models()
+    const { models } = here
+    const core = new Core({
+      db: deps.db,
+      model: models[0]?.id ?? "",
+      changed: () => agents.moved(),
+      idle: ({ address, title }, session) => {
+        deps.hold(
+          agents
+            .depthOf(session)
+            .then((depth) => deps.idle({ address, repo: "scratch", title, depth })),
+        )
+        deps.free()
+      },
+    })
+    await core.load()
+    const agents: Agents = new Agents(deps, core, here)
+    return agents
+  }
+
+  private constructor(
+    private readonly deps: AgentsDeps,
+    private readonly core: Core,
+    private readonly here: Awaited<ReturnType<AgentHost["models"]>>,
+  ) {
+    const { db } = deps
+    const { models } = here
+    this.turns = core.turns = new Turns({
+      db,
+      net: deps.net,
+      models,
+      agentOf: (session) => core.agentOf(session),
+      status: (...args) => core.status(...args),
+      tools: (address) => this.toolsAt(address),
+      allowed: () => this.allowed(),
+      masks: () => this.masks(),
+      key: () => this.key(),
+      under: (work) => deps.hold(deps.changing(work)),
+      changed: () => this.moved(),
+    })
+    runOn(core)
+
+    const terminals = () => core.fleet().terminals
+    const asks = new AgentAsks(db, {
+      terminals,
+      // Every answer is the person's own, and one to a permission's question allows something.
+      refused: async () => (speaker().by === "person" ? undefined : onlyThem),
+      changed: (ask) => {
+        deps.hold(this.prompts.settled(ask).catch(() => undefined))
+        this.delivery.kick()
+        this.moved()
+      },
+    })
+    this.asks = {
+      asks,
+      terminals,
+      session: async (address) => core.sessionAt(address),
+      filed: (id) => deps.filed(id),
+      pushes: () => true,
+      views: new AskViews(),
+    }
+    this.delivery = new AskDelivery({
+      asks,
+      terminals,
+      session: async (address) => {
+        const id = core.sessionAt(address)
+        return id === undefined ? undefined : { id }
+      },
+      // What it says of an answer is the person's doing; of one that ran out it is nobody's.
+      send: (terminal, text) =>
+        speakAs({ by: /^\[throne inbox\] \S+ answered\b/.test(text) ? "answer" : "other" }, () =>
+          core.call("terminal.send", { terminal, text }),
+        ),
+    })
+    this.prompts = new PermissionAsks({
+      asks,
+      terminals,
+      call: core.call,
+      filed: ({ id }) => deps.filed(id, true),
+    })
+    this.parked = new Archive(db)
+    this.actions = this.actionsOver(asks)
+  }
+
+  // ---- throne's actions -----------------------------------------------------------------------
+
+  private actionsOver(asks: AgentAsks): ReadonlyArray<ThroneAction> {
+    const { core, deps } = this
+    const { db } = deps
+    const absent = async (): Promise<never> => {
+      throw new ActionError(refuses, 409)
+    }
+    const replies = new ReplyInbox(db, async () => ({ code: 0, stdout: "" }), Date.now, deps.log)
+    const { models } = this.here
+    const harness: Harness & { readonly id: "claude-sdk" } = {
+      id: "claude-sdk",
+      label: "Throne's own agent",
+      effortLevels: [...new Set(models.flatMap((one) => one.efforts ?? []))],
+      models: models.map((one) => one.id),
+      aliases: {},
+      planMode: false,
+      advisor: false,
+      presets: [],
+    }
+    const api: ApiDeps = {
+      here: { harness, refuses },
+      log: deps.log,
+      forgetPage: deps.forgetPage,
+      fleet: () => core.fleet(),
+      call: core.call,
+      runProgram: core.run,
+      sdkRunner: ["sdk-run"],
+      bots: new Bots(db, { call: core.call, run: core.run, fleet: () => core.fleet() } as never),
+      parked: this.parked,
+      seen: new Seen(db),
+      store: db,
+      asks,
+      replies,
+      provision: absent,
+      projects: async () => [],
+      terminals: { transcripts: core.transcripts },
+      settings: {
+        usage: { read: async () => [], readCodex: async () => undefined } as never,
+        hostTop: { read: () => ({}) },
+        projectList: new Projects(db, async () => []),
+        access: undefined as never,
+      },
+    }
+    const all = [
+      ...throneActions(api),
+      ...voiceActions({
+        fleet: () => core.fleet(),
+        call: core.call,
+        replies,
+        push: async () => 0,
+        chat: absent,
+        actions: () => this.actions,
+        hostname: "cloud",
+      }),
+    ].filter(({ name }) => there.has(name) || !others.test(name))
+    return [
+      ...all.map((one) => (there.has(one.name) ? this.served(one) : { ...one, run: absent })),
+      ...this.own(),
+    ].map((one) =>
+      personal.has(one.name)
+        ? {
+            ...one,
+            run: async (args: never) => {
+              if (speaker().by !== "person") throw new ActionError(onlyThem, 403)
+              return one.run(args)
+            },
+          }
+        : one,
+    )
+  }
+
+  private served(one: ThroneAction): ThroneAction {
+    const run = one.run as (args: Record<string, unknown>) => unknown
+    if (one.name === "create_agent")
+      return {
+        ...one,
+        description:
+          "Start an agent of Throne's own in the cloud with a prompt, complete enough to act on alone. It works by itself with Throne's tools (docs, jobs, the log, asks), public web pages and code it runs; it has files and pages of its own in the cloud, the connected apps' tools, and no repositories or programs. Before it changes or sends anything it asks the person, unless they allowed that tool. Returns its address, which the other tools take. An agent that calls this is the new one's parent (parent names another, null none).",
+        run: async (args: never) => {
+          if (this.here.models.length === 0)
+            throw new ActionError("There is no model here for an agent to run on yet.", 503)
+          return run(args)
+        },
+      }
+    if (one.name === "forget_archived")
+      return {
+        ...one,
+        run: async (args: never) => {
+          const session = await this.parked.sessionOf(Number((args as { id: string }).id))
+          const answer = await run(args)
+          // There is no folder it stays in: forgotten is gone.
+          if (session) await this.turns.forget(session.id)
+          return answer
+        },
+      }
+    if (one.name === "get_usage")
+      // Of a computer there is none.
+      return {
+        ...one,
+        run: async (args: never) => ({ ...((await run(args)) as object), host: undefined }),
+      }
+    return one
+  }
+
+  /** What a machine has other ways for: which tools are always fine, and the person's own key. */
+  private own(): ReadonlyArray<ThroneAction> {
+    const { db, sealer } = this.deps
+    return [
+      action({
+        name: "get_allowed_tools",
+        description:
+          "The tools that every agent here uses without asking the person first, though they change or send something, by name.",
+        method: "GET",
+        path: "agents/allowed-tools",
+        run: async () => ({
+          tools: [...(await this.allowed())],
+          // What there is to choose from, for the page that shows it.
+          asked: [...(await this.toolsAt("")).values()]
+            .filter((one) => !one.reads && !free.has(one.name) && one.name !== "run_code")
+            .map(({ name, description }) => ({
+              name,
+              about: description.split(/(?<=\.)\s/)[0]!.slice(0, 200),
+            })),
+        }),
+      }),
+      action({
+        name: "set_allowed_tools",
+        description:
+          "Set which tools every agent here uses without asking the person first, by name; the list replaces the last one, and [] has them asked about everything again. For throne's own page alone: what an agent reads can then have it use them.",
+        method: "PUT",
+        path: "agents/allowed-tools",
+        input: Schema.Struct({ tools: Schema.Array(Schema.String) }),
+        run: async ({ tools }) => {
+          const known = await this.toolsAt("")
+          const wrong = tools.find((name) => !known.has(name))
+          if (wrong !== undefined) throw new ActionError(`agents have no tool ${wrong}`)
+          await db.run(
+            "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            allowedKey,
+            JSON.stringify([...new Set(tools)]),
+          )
+          return { tools }
+        },
+      }),
+      action({
+        name: "get_model_key",
+        description:
+          "Whether the agents here run on an API key of the person's own, and whether one can be set. Never the key.",
+        method: "GET",
+        path: "agents/model-key",
+        run: async () => ({ set: (await this.key()) !== undefined, can: this.here.own }),
+      }),
+      action({
+        name: "set_model_key",
+        description:
+          'Set the person\'s own model API key, which the agents here then use, or "" to forget it. It is sealed in their database, and never shown again.',
+        method: "PUT",
+        path: "agents/model-key",
+        input: Schema.Struct({ key: Schema.String }),
+        strict: true,
+        run: async ({ key }) => {
+          const plain = key.trim()
+          if (plain !== "" && !this.here.own)
+            throw new ActionError("This throne takes no key of your own.", 409)
+          if (/[^\x21-\x7e]/.test(plain) || plain.length > 500)
+            throw new ActionError("that is not a key")
+          await writeSecret(db, keyName, plain === "" ? "" : sealer.seal(plain))
+          return { set: plain !== "" }
+        },
+      }),
+    ]
+  }
+  private async key(): Promise<string | undefined> {
+    const kept = await readSecret(this.deps.db, keyName)
+    return kept === undefined ? undefined : this.deps.sealer.open(kept)
+  }
+  private async allowed(): Promise<ReadonlySet<string>> {
+    const row = await this.deps.db.get<{ value: string }>(
+      "SELECT value FROM kv WHERE key=?",
+      allowedKey,
+    )
+    return new Set(row ? (JSON.parse(row.value) as string[]) : [])
+  }
+
+  // ---- an agent's tools -----------------------------------------------------------------------
+
+  /**
+   * Runs what a request asks for, as whoever it is of (who.ts). `person`: it is theirs, from
+   * throne's own page. Whoever serves the machine has to know that; where it can tell a token's
+   * request from a page's, it says so here, and everything that is only theirs follows from it.
+   */
+  said<A>(person: boolean, work: () => A): A {
+    return speakAs({ by: person ? "person" : "other" }, work)
+  }
+
+  /** Starts one for a job's run. */
+  async start(
+    { prompt, title }: { prompt: string; title: string },
+    run: string,
+  ): Promise<{ address: string }> {
+    const create = this.actions.find((one) => one.name === "create_agent")!
+    const depth = (await this.runDepth(run)) + 1
+    return speakAs({ depth }, () => runAction(create, { prompt, title })) as Promise<{
+      address: string
+    }>
+  }
+  /** A run begins: what an agent started is one deeper than it. */
+  async began(run: string): Promise<void> {
+    const { depth } = speaker()
+    if (depth > 0)
+      await this.deps.db.run(
+        "INSERT INTO cloud_runs(run,depth) VALUES(?,?) ON CONFLICT(run) DO NOTHING",
+        run,
+        depth,
+      )
+  }
+  /** How many agents and jobs lead to a run: by who started it, and by what it was started on. */
+  private async runDepth(run: string, seen = 0): Promise<number> {
+    const { db } = this.deps
+    const row = await db.get<{
+      depth: number | null
+      input: unknown
+      parent_id: string | null
+      forked_from: string | null
+    }>(
+      "SELECT cloud_runs.depth AS depth, input, parent_id, forked_from FROM job_runs LEFT JOIN cloud_runs ON cloud_runs.run=job_runs.id WHERE job_runs.id=?",
+      run,
+    )
+    if (!row || seen > mostDeep) return seen
+    const input = (typeof row.input === "object" ? row.input : null) as Record<
+      string,
+      unknown
+    > | null
+    const asked =
+      typeof input?.ask_id === "string"
+        ? await db.get<{ depth: number }>(
+            "SELECT cloud_sessions.depth AS depth FROM agent_asks JOIN cloud_sessions ON cloud_sessions.id=agent_asks.session WHERE agent_asks.id=?",
+            input.ask_id,
+          )
+        : undefined
+    const from = [input?.run, row.parent_id, row.forked_from].filter(
+      (one): one is string => typeof one === "string",
+    )
+    const before = await Promise.all(from.map((one) => this.runDepth(one, seen + 1)))
+    return Math.max(row.depth ?? 0, Number(input?.depth) || 0, asked?.depth ?? 0, ...before, 0)
+  }
+  async depthOf(session: string): Promise<number> {
+    return (await this.turns.session(session))?.depth ?? 0
+  }
+  idle(address: string): boolean {
+    const found = this.core.fleet().terminals.find((one) => one.address === address)
+    return !found || attention(found) !== "working"
+  }
+
+  private readonly tools = new Map<string, ReadonlyMap<string, AgentTool>>()
+  private throne: Pick<Parameters<typeof toolsOf>[0], "throne" | "gets"> | undefined
+  /** Its tools: throne's, which stay, and the apps' as they are now. */
+  private async toolsAt(address: string): Promise<ReadonlyMap<string, AgentTool>> {
+    const apps = await this.deps.apps(address).catch((error: unknown) => {
+      console.log(`agents: the apps' tools were not read: ${String(error)}`)
+      return []
+    })
+    let mine = this.tools.get(address)
+    if (!mine) this.tools.set(address, (mine = this.toolsWith(address, [])))
+    return apps.length === 0 ? mine : new Map([...mine, ...this.toolsWith(address, apps)])
+  }
+  /** With `apps`, those alone; else all that throne has of its own. */
+  private toolsWith(address: string, apps: ReadonlyArray<Tool>): ReadonlyMap<string, AgentTool> {
+    if (!this.throne) {
+      // What may be done without the person, and on whose key, is theirs alone to say.
+      const actions = this.offered(this.deps.actions()).filter(({ name }) => !own.test(name))
+      this.throne = {
+        throne: this.deps.secrets.hidden(toolsFor("access", actionTools(actions))),
+        gets: new Set(actions.filter((one) => one.method === "GET").map((one) => one.name)),
+      }
+    }
+    const { hidden } = this.deps.secrets
+    const alone = apps.length > 0
+    const tools = toolsOf(
+      {
+        ...this.throne,
+        ...(alone ? { throne: [] } : {}),
+        asks: (at) =>
+          hidden(agentAskTools(this.asks, () => this.asker(at))).map((tool) =>
+            asOwn(tool, this.deps.asking),
+          ),
+        apps: hidden(apps),
+        net: this.deps.net,
+      },
+      address,
+    )
+    return new Map(
+      [...tools].flatMap(([name, one]) =>
+        alone && !name.startsWith("app_")
+          ? []
+          : [
+              [
+                name,
+                {
+                  ...one,
+                  run: async (input) => {
+                    const session = this.core.sessionAt(address)
+                    const depth = (session ? await this.depthOf(session) : 0) + 1
+                    return speakAs({ depth }, () => asAgent(address, () => one.run(input)))
+                  },
+                } satisfies AgentTool,
+              ] as const,
+            ],
+      ),
+    )
+  }
+  /** What was allowed of an app's tools goes with the app. */
+  async replaced(server: string): Promise<void> {
+    const { db } = this.deps
+    const prefix = appPrefix(server)
+    const left = [...(await this.allowed())].filter((name) => !name.startsWith(prefix))
+    await db.run("UPDATE kv SET value=? WHERE key=?", JSON.stringify(left), allowedKey)
+    for (const { id, allowed } of await db.all<{ id: string; allowed: string }>(
+      "SELECT id, allowed FROM cloud_sessions WHERE allowed<>'[]'",
+    ))
+      await db.run(
+        "UPDATE cloud_sessions SET allowed=? WHERE id=?",
+        JSON.stringify(
+          (JSON.parse(allowed) as string[]).filter((name) => !name.startsWith(prefix)),
+        ),
+        id,
+      )
+  }
+  /** Whose a page is that the agent at an address opens, and from where its paths are. */
+  ownerAt(address: string): PageOwner | undefined {
+    const found = pageOwnerAt(this.core.fleet().terminals, address)
+    return found && { ...found, machine: null, cwd: home }
+  }
+  /** The agent that takes an event, as it is now: another at the same address is not it. */
+  target(principal: string): Target | undefined {
+    const one = this.core
+      .fleet()
+      .terminals.find((at) => principal === `agent:${at.address}` && at.live)
+    return (
+      one && {
+        kind: "agent",
+        address: one.address,
+        createdMs: one.createdMs,
+        program: "throne",
+        owner: ownerIdentity(one),
+      }
+    )
+  }
+  terminals() {
+    return this.core.fleet().terminals
+  }
+  /** Says a line to it as delivery does (heard.ts). */
+  send(terminal: string, text: string, ifState?: string): Promise<unknown> {
+    // What a page, an app or a webhook brings is nobody's word, also where the person's own press
+    // on throne's page is what brought it.
+    return speakAs({ by: "other" }, () =>
+      this.core.call("terminal.send", {
+        terminal,
+        text,
+        ...(ifState === undefined ? {} : { if: ifState }),
+      }),
+    )
+  }
+  /** The actions that can work here: another's route is there, and says why it doesn't. */
+  able(actions: ReadonlyArray<ThroneAction>): ReadonlyArray<ThroneAction> {
+    const refused = new Set(
+      this.actions.map((one) => one.name).filter((name) => !there.has(name) && !own.test(name)),
+    )
+    if (!this.here.own) refused.add("set_model_key")
+    return actions.filter(({ name }) => !refused.has(name))
+  }
+  /** What a list of tools has. */
+  offered(actions: ReadonlyArray<ThroneAction>): ReadonlyArray<ThroneAction> {
+    return this.able(actions).filter(({ name }) => !personal.has(name))
+  }
+
+  private asker(address: string) {
+    const terminal = this.core.fleet().terminals.find((one) => one.address === address)
+    const session = this.core.sessionAt(address)
+    return {
+      address,
+      title: terminal ? titleOf(terminal) : address,
+      ...(session ? { session } : {}),
+      ...(terminal ? { page: pageOf(terminal) } : {}),
+    }
+  }
+
+  /** Every value that no model may see. It throws when one can't be read. */
+  private async masks(): Promise<ReadonlyArray<Mask>> {
+    const { secrets } = this.deps.secrets
+    const names = (await secrets.entries()).map((one) => one.name)
+    const { values, missing } = await secrets.values(names, false, "throne", false)
+    const [unread] = Object.keys(missing)
+    if (unread !== undefined) throw new Error(`the secret ${unread} could not be read`)
+    const key = await this.key()
+    return [
+      ...Object.entries(values).map(([name, value]) => ({ name, value })),
+      ...(await secrets.extraMasks()),
+      ...(key === undefined ? [] : [{ name: "MODEL_KEY", value: key }]),
+    ]
+  }
+
+  // ---- time, and the open pages ---------------------------------------------------------------
+
+  /** As the machine starts. */
+  async begin(): Promise<void> {
+    await this.sweep()
+    await this.turns.begin()
+    await this.prompts.pass()
+    this.delivery.kick()
+  }
+  /** The alarm. */
+  async tick(): Promise<void> {
+    await this.asks.asks.sweep()
+    await this.prompts.pass()
+    await this.delivery.pass()
+    await this.turns.goOn()
+  }
+  /** When the next ask is settled by time alone: it runs out, or its dismissal can't be undone any more. */
+  async at(): Promise<number | null> {
+    const row = await this.deps.db.get<{ at: number | null }>(
+      "SELECT min(at) AS at FROM (SELECT min(deadline_ms) AS at FROM agent_asks WHERE state='open' UNION ALL SELECT min(tell_ms) AS at FROM agent_asks WHERE state='dropped')",
+    )
+    return row?.at ?? null
+  }
+
+  /** Conversations of agents that nothing leads to any more. */
+  private async sweep(): Promise<void> {
+    const { db } = this.deps
+    await db.run(
+      "DELETE FROM parked WHERE deleted_ms IS NOT NULL AND deleted_ms < ?",
+      Date.now() - keptDays * 86_400_000,
+    )
+    const left = await db.all<{ id: string }>(
+      "SELECT id FROM cloud_sessions WHERE id NOT IN (SELECT session FROM cloud_agents) AND id NOT IN (SELECT session FROM parked WHERE session IS NOT NULL)",
+    )
+    for (const { id } of left) await this.turns.forget(id)
+  }
+
+  /** Whether a dialog was up when the asks were last held against the fleet. */
+  private prompted = true
+  private async prompt(): Promise<void> {
+    const up = this.core.fleet().terminals.some((one) => one.status?.state === "blocked")
+    if (up || this.prompted) await this.deps.asking(() => this.prompts.pass())
+    this.prompted = up
+  }
+
+  private news = Date.now()
+  /** Whether any page is open: not known as the machine wakes, so it tells once and hears. */
+  private watched = true
+  private telling: ReturnType<typeof setTimeout> | undefined
+  /** The fleet as the page's stream has it. Whoever asks is a page that opened, and hears what follows. */
+  fleet(): string {
+    this.watched = true
+    return `data: ${JSON.stringify({ ...this.core.fleet(), news: this.news })}\n\n`
+  }
+  /** Something a page may show has changed. */
+  moved(): void {
+    this.news = Math.max(Date.now(), this.news + 1)
+    this.delivery?.fleetChanged(this.core.fleet().terminals)
+    this.telling ??= setTimeout(() => {
+      this.telling = undefined
+      this.deps.hold(
+        (async () => {
+          await this.prompt()
+          if (this.watched) this.watched = (await this.deps.net.tell("fleet", this.fleet())) > 0
+        })().catch((error: unknown) => console.error("the pages were not told:", String(error))),
+      )
+    }, 50)
+  }
+}

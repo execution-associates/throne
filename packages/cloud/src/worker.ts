@@ -1,52 +1,84 @@
 // The door to the cloud machines. Nothing here answers the internet: the site calls it, over a
 // binding of Cloudflare's, at an address that names the account it has verified (`machineUrl`), or
-// the machine a job's webhook is on (`hookUrl`). A person's request handed on as it came names
+// the machine that a webhook or a page's frame is on (`openUrl`). A person's request handed on as it came names
 // neither, and is refused.
 import { WorkerEntrypoint } from "cloudflare:workers"
+import { refuseCrossSite } from "../../server/src/guard.ts"
 import type { Env } from "./guard.ts"
-import { hookOf, isAccount, machineOf } from "./address.ts"
+import {
+  accountOf,
+  askerOf,
+  caller,
+  machineOf,
+  marked,
+  type Open,
+  openOf,
+  pageFiles,
+} from "./address.ts"
+import { heldSocket, stream, streamed } from "./agents/pages.ts"
 export { Guard } from "./guard.ts"
+export { AgentHost } from "./agents/host.ts"
 export { Host, Net } from "./jobs/host.ts"
 
-const own = (account: string): string => {
-  if (!isAccount(account)) throw new Error("not an account's id")
-  return account
-}
 const missing = () => new Response("not found", { status: 404 })
 
 export class Door extends WorkerEntrypoint<Env> {
   override fetch(request: Request): Response | Promise<Response> {
-    const hook = hookOf(request.url)
-    if (hook) return this.hook(request, hook)
+    const open = openOf(request.url)
+    if (open) return this.open(request, open)
     const to = machineOf(request.url)
     if (!to) return missing()
-    return this.env.GUARDS.getByName(to.account).fetch(new Request(to.url, request))
+    // Before anything is answered here or by the guard, as the machine does for the rest (ask.ts).
+    const url = new URL(to.url)
+    const cross =
+      !url.pathname.startsWith(pageFiles) && refuseCrossSite(request, new URL(this.env.SITE).host)
+    if (cross) return cross
+    const guard = this.env.GUARDS.getByName(to.account)
+    // What goes to an open page is looked through by nobody, so it goes to the person's alone.
+    if (askerOf(url) === "person") {
+      const held = heldSocket(request, url)
+      if (held) return held
+      const live = streamed(request, url)
+      if (live) return stream(live, guard)
+    }
+    return guard.fetch(new Request(to.url, request))
+  }
+
+  /** Ends all that the account's open pages hear, at once: for the site, as somebody signs out. */
+  async endStreams(account: string): Promise<void> {
+    await this.env.GUARDS.getByName(accountOf(account)).endStreams()
   }
 
   // What the site does with a whole machine, by the account it has verified. A machine is made by the
   // first thing asked of it, so none of these is asked for an account that has none.
 
-  /** The machine's id, by which a webhook's address names it (address.ts). It wakes nobody. */
+  /** The machine's id, by which the meter and its own addresses name it. It wakes nobody. */
   machine(account: string): string {
-    return this.env.GUARDS.idFromName(own(account)).toString()
+    return this.env.GUARDS.idFromName(accountOf(account)).toString()
   }
   /** Stops all that it does, or lets it go on. */
   rest(account: string, on: boolean): Promise<void> {
-    return this.env.GUARDS.getByName(own(account)).rest(on)
+    return this.env.GUARDS.getByName(accountOf(account)).rest(on)
   }
   /** Everything it keeps, as a file for its person. */
   everything(account: string): Promise<Response> {
-    return this.env.GUARDS.getByName(own(account)).everything()
+    return this.env.GUARDS.getByName(accountOf(account)).everything()
   }
-  /** Deletes everything of it. */
+  /** Deletes everything of it. Asked again until it doesn't fail. */
   forget(account: string): Promise<void> {
-    return this.env.GUARDS.getByName(own(account)).forget()
+    return this.env.GUARDS.getByName(accountOf(account)).forget()
   }
 
-  private hook(request: Request, to: { machine: string; url: string }) {
+  private async open(request: Request, to: Open): Promise<Response> {
     // Said here: no machine is woken to say it.
-    if (request.method !== "POST") return Response.json({ error: "POST only" }, { status: 405 })
-    const { GUARDS } = this.env
+    if (!to.method.includes(request.method))
+      return Response.json({ error: `${to.method.join(" or ")} only` }, { status: 405 })
+    const { GUARDS, SEALING_KEY, FRAMES_LIMIT, HOOKS_LIMIT } = this.env
+    if (!marked(SEALING_KEY, to)) return missing()
+    const limit = to.frame ? FRAMES_LIMIT : HOOKS_LIMIT
+    const from = request.headers.get(caller) ?? ""
+    if (limit && !(await limit.limit({ key: `${to.machine}:${from}` })).success)
+      return new Response("too many requests", { status: 429, headers: { "retry-after": "60" } })
     let id
     try {
       id = GUARDS.idFromString(to.machine)
@@ -56,6 +88,8 @@ export class Door extends WorkerEntrypoint<Env> {
     const asked = new Request(to.url, request)
     // Whoever is signed in to the site is nobody here.
     asked.headers.delete("cookie")
+    // Throne's own limit at a push's hook reads it where Cloudflare puts it for one that is reached itself.
+    asked.headers.set("cf-connecting-ip", from)
     return GUARDS.get(id).fetch(asked)
   }
 }

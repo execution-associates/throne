@@ -36,6 +36,11 @@ export function refuse(
     tokens?.asset(request)
   )
     return undefined
+  return refuseCrossSite(request, host)
+}
+
+/** A refusal of what a page of another site asks for, throne's own being `host`'s. */
+export function refuseCrossSite(request: Request, host: string): Response | undefined {
   const origin = request.headers.get("origin")
   if (origin !== null) {
     let originHost: string

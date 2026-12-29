@@ -201,7 +201,16 @@ export const steady = (): Steady => now ?? plain
 export const setSteady = (next: Steady) => void (now = next)
 
 /** Whether the machine in front can do this: `what` is a method and a path of its API's. */
-export const offers = (what: string): boolean => here?.front()?.offers?.includes(what) ?? true
+export const offers = (what: string): boolean => offered()?.includes(what) ?? true
+/** The same of what a throne on a machine has not, or has in another way: only where it is said. */
+export const says = (what: string): boolean => offered()?.includes(what) ?? false
+/** Whether there is a machine under it, with terminals to look at and to open. */
+export const hasTerminals = (): boolean => offers("POST terminals")
+
+/** What the one Throne of a page said, where it said anything (`commands.ts`, fleetChanges). */
+let said: ReadonlyArray<string> | undefined
+export const setSaid = (can: ReadonlyArray<string> | undefined) => void (said = can)
+const offered = () => (here ? here.front()?.offers : said)
 
 /** This page's machines; none on a page that has one Throne and nothing else. */
 let here: Machines | undefined

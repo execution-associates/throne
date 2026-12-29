@@ -50,17 +50,45 @@ export function toolHeaders(schema: unknown, args: unknown) {
   return headers
 }
 
-export const maxResponseBytes = 32 * 1024 * 1024
+export let maxResponseBytes = 32 * 1024 * 1024
+/** What all the answers that are being read may hold together. */
+let together = Number.POSITIVE_INFINITY
+/** For a throne with little memory (packages/cloud): one answer's most, and all of them together. */
+export function answersAtMost(one: number, all: number): void {
+  maxResponseBytes = one
+  together = all
+}
 export function boundedBody(res: Response, limit = maxResponseBytes) {
   if (!res.body) throw new Error("Missing upstream response")
+  const reader = res.body.getReader()
+  let held = 0
+  const done = () => {
+    together += held
+    held = 0
+  }
   let remaining = limit
-  return res.body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        remaining -= chunk.byteLength
-        if (remaining < 0) throw new Error("Upstream response too large")
-        controller.enqueue(chunk)
-      },
-    }),
-  )
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done: over, value } = await reader.read()
+        if (over) {
+          done()
+          return controller.close()
+        }
+        remaining -= value.byteLength
+        together -= value.byteLength
+        held += value.byteLength
+        if (remaining < 0 || together < 0) throw new Error("Upstream response too large")
+        controller.enqueue(value)
+      } catch (error) {
+        done()
+        void reader.cancel().catch(() => undefined)
+        throw error
+      }
+    },
+    cancel(reason) {
+      done()
+      return reader.cancel(reason)
+    },
+  })
 }

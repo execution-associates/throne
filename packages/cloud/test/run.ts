@@ -24,6 +24,10 @@ import { file, tests } from "bun:test"
 import { setStorage } from "../test/store.ts"
 import { spent } from "../src/db/sqlite.ts"
 import "../src/thread.ts"
+import { schemasOn } from "../src/schema-isolate.ts"
+import { checkSchemas } from "../../server/src/gateway/events/schema-check.ts"
+// There is no loader here to make an isolate apart with (apps/schema.ts).
+schemasOn({ schema: async (text) => { try { return checkSchemas(JSON.parse(text)) } catch { return false } } })
 export class Tests extends DurableObject {
   async fetch() {
     setStorage(this.ctx.storage)
@@ -70,6 +74,10 @@ const text = await build({
           importer.includes("/packages/server/test/") ? { path: local("pg.ts") } : undefined,
         )
         on.onResolve({ filter: /^bun:test$/ }, () => ({ path: local("bun-test.ts") }))
+        // The tests of what writes files read them back with node's own.
+        on.onResolve({ filter: /\/disk\.ts$/ }, ({ path, importer }) => ({
+          path: resolve(dirname(importer), path),
+        }))
         on.onResolve({ filter: /\/store\.ts$/ }, ({ path, importer }) =>
           resolve(dirname(importer), path) === join(server, "src/store.ts")
             ? { path: local("store.ts") }

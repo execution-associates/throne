@@ -5,11 +5,11 @@
 // on that machine, exactly as one here. Like today's throne, it reads and
 // writes as the person throne runs as, behind the same door as the rest of
 // `/api` and `/mcp`; a save never goes through a symlink.
-import { stat } from "node:fs/promises"
 import { createHash } from "node:crypto"
 import { dirname, isAbsolute, normalize, posix } from "node:path"
 import { Schema } from "effect"
 import { action, ActionError, type ThroneAction } from "./actions.ts"
+import { kindHere } from "./disk.ts"
 import { mediaOf, type MediaKind, openBytes } from "./file-media.ts"
 
 export type Call = <T>(method: string, params: Record<string, unknown>) => Promise<T>
@@ -121,22 +121,35 @@ export class Files {
   /** What is at a path, or undefined when its machine can't be asked. */
   async kind(host: string | null, path: string): Promise<"dir" | "file" | "none" | undefined> {
     if (host !== null) return (await this.find(host, path, null).catch(() => undefined))?.kind
-    try {
-      return (await stat(path)).isDirectory() ? "dir" : "file"
-    } catch (error) {
-      const code = (error as { code?: string }).code
-      return code === "ENOENT" || code === "ENOTDIR" ? "none" : undefined
-    }
+    return kindHere(path)
   }
 
   /** A folder's entries, folders first, then by name. */
   async list(host: string | null, path: string): Promise<{ path: string; entries: FileEntry[] }> {
     const dir = absolute(path)
+    const entries = await this.entriesOf(host, dir)
+    if (!entries) throw new ActionError(`no folder ${dir}`, 404)
+    return {
+      path: dir,
+      entries: entries.toSorted((a, b) =>
+        a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1,
+      ),
+    }
+  }
+
+  // What is asked of the machine's own shell. A throne whose files are on no disk answers these
+  // three itself.
+
+  /** A folder's entries in any order, or undefined for no folder. */
+  protected async entriesOf(
+    host: string | null,
+    dir: string,
+  ): Promise<ReadonlyArray<FileEntry> | undefined> {
     const ran = await this.exec(host, ["sh", "-c", listScript, "sh", dir])
-    if (ran.stdout.startsWith("NODIR")) throw new ActionError(`no folder ${dir}`, 404)
+    if (ran.stdout.startsWith("NODIR")) return undefined
     const [listed = "", ignoredText = ""] = ran.stdout.split("IGNORED\n")
     const ignored = new Set(ignoredText.split("\n").filter((one) => one !== ""))
-    const entries = listed
+    return listed
       .split("\n")
       .map((line) => line.split("\t"))
       .filter((parts) => parts.length === 3 && parts[2] !== "")
@@ -146,8 +159,26 @@ export class Files {
         link: link === "1",
         ignored: ignored.has(name!) || ignored.has(`${name}/`),
       }))
-      .toSorted((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))
-    return { path: dir, entries }
+  }
+
+  /** What a path is, `~` being the home folder there. */
+  protected async located(
+    host: string | null,
+    start: string,
+  ): Promise<{ readonly kind: string; readonly path: string }> {
+    const ran = await this.exec(host, ["sh", "-c", findScript, "sh", start])
+    const [kind = "none", path = ""] = ran.stdout.split("\t")
+    return { kind, path }
+  }
+
+  /** Whether a file is a link itself, and where its folder really is. */
+  protected async linksOf(
+    host: string | null,
+    file: string,
+  ): Promise<{ readonly link: boolean; readonly folder: string | undefined }> {
+    const links = await this.exec(host, ["sh", "-c", linkScript, "sh", file])
+    const lines = links.stdout.split("\n").filter((one) => one !== "")
+    return { link: lines.includes("LINK"), folder: lines.at(-1) }
   }
 
   /**
@@ -169,8 +200,7 @@ export class Files {
           : (() => {
               throw new ActionError("a relative path needs a folder to start from")
             })()
-    const ran = await this.exec(host, ["sh", "-c", findScript, "sh", start])
-    const [kind = "none", found = ""] = ran.stdout.split("\t")
+    const { kind, path: found } = await this.located(host, start)
     if (!isAbsolute(found)) throw new ActionError(`no path ${typed}`, 404)
     const full = normalize(found)
     const clean = full.length > 1 && full.endsWith("/") ? full.slice(0, -1) : full
@@ -231,10 +261,8 @@ export class Files {
         409,
       )
     }
-    const links = await this.exec(host, ["sh", "-c", linkScript, "sh", file])
-    const lines = links.stdout.split("\n").filter((one) => one !== "")
-    if (lines.includes("LINK")) throw new ActionError("throne does not save through a link")
-    const real = lines.at(-1)
+    const { link, folder: real } = await this.linksOf(host, file)
+    if (link) throw new ActionError("throne does not save through a link")
     if (real === undefined || posix.normalize(real) !== posix.normalize(dirname(file))) {
       throw new ActionError(
         "the file's folder is reached through a link; throne does not save there",
@@ -249,7 +277,7 @@ export class Files {
   }
 
   /** Asks every page that is open to show a file; how many took the request. */
-  open(request: Omit<OpenRequest, "seq">): number {
+  open(request: Omit<OpenRequest, "seq">): number | Promise<number> {
     this.seq += 1
     const sent = { ...request, seq: this.seq }
     for (const listener of this.listeners) listener(sent)
@@ -365,7 +393,7 @@ export function fileActions(deps: FileActionDeps): ReadonlyArray<ThroneAction> {
         const shown =
           from === undefined
             ? 0
-            : deps.files.open({
+            : await deps.files.open({
                 path: full,
                 host: machine,
                 line: typeof line === "number" && line > 0 ? Math.floor(line) : null,

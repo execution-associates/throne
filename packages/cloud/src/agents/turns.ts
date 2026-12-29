@@ -1,0 +1,1182 @@
+// An agent's turns: what is said to it, the model's answers, the tools it uses, until it is done.
+//
+// Every agent runs in the machine's own object, and not in one of its own:
+// - cost: Cloudflare bills an object for the time it is awake, whatever it does. An agent mostly waits
+//   for its model, and while somebody watches it both objects would be awake for the same turn; each
+//   tool call, and each look of the page's, would be one more request to the second one.
+// - memory: the 128 MB are shared, so what an agent may take of them has a limit here (a result, a
+//   page, a conversation, `mostAtOnce` answers under way). No program runs in this isolate: what a job
+//   or run_code runs has an isolate, and 128 MB, to itself.
+// - isolation: all of an account's agents have the same tools over the same docs. A wall between them
+//   would keep nothing apart, and the wall that counts is between accounts, whose machines share no
+//   isolate (guard.ts).
+//
+// Where a turn is, is in the database before it goes on, so a restart loses none of it:
+// - an answer that was cut off as it came is asked for again, from what was said before it;
+// - a tool call is `begun` before it is made and `done` with its result. One that was begun and not
+//   done is made again only if it reads. Any other may have happened: it is not made twice, and the
+//   agent is told that nobody knows.
+// The conversation says so either way.
+import type { Db } from "@throne/chat-server/pg"
+import { type Mask, maskText } from "../../../server/src/mask.ts"
+import { bytesOf, fit, keptBytes } from "./bytes.ts"
+import type { AgentHost } from "./host.ts"
+import type { ModelView } from "./model.ts"
+import { SseReader } from "./sse.ts"
+import { question, tooLong } from "./question.ts"
+import { type AgentTool, addressesIn, atFirst, findTool, findTools, instructions } from "./tools.ts"
+import { speakAs, speaker } from "./who.ts"
+
+/** Answers under way at one time, of all agents together. */
+const mostAtOnce = 6
+/** Characters on their way to models at one time: past it the next one waits, as the 128 MB are shared. */
+const mostUnderWay = 6_000_000
+/** Answers since the person last said or answered something: past it, something goes round in circles. */
+const mostSteps = 150
+/** Turns since then that others began: asks that ran out, agents, jobs. */
+const mostAlone = 50
+/** How often one answer is begun again after a restart. */
+const mostTries = 5
+/** What is kept of a tool's result, and of all the results of one answer together: a row holds 2 MB. */
+const mostResult = 80_000
+const mostResults = 1_000_000
+/** One answer of a model's, and one message to it. */
+const mostAnswer = 1_000_000
+const mostSaid = 400_000
+/** Tools used in one answer. */
+const mostCalls = 32
+/** Addresses taken from one message or page. */
+const mostGiven = 500
+/** A conversation is cut when it fills this much of what its model reads, and then to so much. */
+const full = 0.8
+const cutTo = 0.5
+/** Whether a line is of tools' results. By its type too: what an agent gives a tool can hold any word. */
+const results = `(instr(record,'"tool_result"')>0 AND json_extract(record,'$.type')='user')`
+/** Characters a token stands for until an answer has said, and at most. */
+const perToken = 3.5
+/** How often a part of an answer is shown to who watches. */
+const showMs = 100
+
+type Block = Record<string, unknown> & { type: string }
+export interface Dialog {
+  readonly title: string
+  readonly body: string
+  readonly question: string
+}
+export interface Status {
+  readonly state: "idle" | "working" | "blocked" | "done" | "error"
+  readonly msg: string
+  readonly dialog?: Dialog
+}
+interface SessionRow {
+  readonly id: string
+  readonly model: string
+  readonly effort: string
+  readonly tools: string
+  readonly allowed: string
+  readonly going: number
+  readonly steps: number
+  readonly tries: number
+  readonly cut_before: number
+  readonly alone: number
+  readonly depth: number
+  /** Characters a token stood for in what was last sent; 0: not known yet. */
+  readonly ratio: number
+}
+interface CallRow {
+  readonly n: number
+  readonly id: string
+  readonly name: string
+  readonly input: string
+  readonly state: "waiting" | "allowed" | "denied" | "begun" | "done"
+  readonly result: string | null
+  readonly bad: number
+}
+
+/** What of an agent is only in memory: gone with a restart, and nothing is lost by it. */
+interface Live {
+  /** The answer under way as the page's stream has it, and the number its first event has. */
+  events: unknown[]
+  from: number
+  /** What was written so far, should it be cut off. */
+  text: string
+  moving: boolean
+  again: boolean
+  /** Another number after each stop: what was under way then writes nothing any more. */
+  epoch: number
+  /** Ends what is under way in this epoch. */
+  stop: AbortController
+  /** A piece of the answer that is not shown yet, and when the last one was. */
+  part: { index: number; type: string; name: string; text: string } | undefined
+  shown: number
+}
+
+export interface TurnsDeps {
+  readonly db: Db
+  readonly net: Pick<AgentHost, "ask" | "left">
+  readonly models: ReadonlyArray<ModelView>
+  /** The agent a conversation is in now; undefined for one that was archived. */
+  readonly agentOf: (session: string) => string | undefined
+  readonly status: (session: string, status: Status, ended?: boolean) => Promise<void>
+  readonly tools: (address: string) => Promise<ReadonlyMap<string, AgentTool>>
+  /** The tools that the person said are always fine. */
+  readonly allowed: () => Promise<ReadonlySet<string>>
+  /** What no model may see; it throws when that is not known, and then nothing is sent. */
+  readonly masks: () => Promise<ReadonlyArray<Mask>>
+  /** The person's own key, when they set one. */
+  readonly key: () => Promise<string | undefined>
+  /** Runs work that must be gone on with if it is cut off, and keeps the machine meanwhile. */
+  readonly under: (work: () => Promise<void>) => void
+  readonly changed: () => void
+}
+
+const note = (text: string) => ({
+  type: "system",
+  subtype: "local_command",
+  content: `<local-command-stdout>${text}</local-command-stdout>`,
+})
+const text = (words: string): Block => ({ type: "text", text: words })
+const words = (error: unknown) => (error instanceof Error ? error.message : String(error))
+class Stopped extends Error {}
+/** What comes of `work`, or `Stopped` as soon as it is stopped: whoever does the work is not waited for. */
+const orStopped = <A>(stop: AbortSignal, work: Promise<A>): Promise<A> => {
+  work.catch(() => undefined)
+  const { promise, reject } = Promise.withResolvers<never>()
+  const quit = () => reject(new Stopped())
+  if (stop.aborted) quit()
+  stop.addEventListener("abort", quit)
+  return Promise.race([work, promise]).finally(() => stop.removeEventListener("abort", quit))
+}
+const stopped = "[Request interrupted by user]"
+const unknown =
+  "Throne restarted while this was being done, so nobody knows whether it happened. It was not done again. Look before you do."
+
+export class Turns {
+  private readonly live = new Map<string, Live>()
+  private asking = 0
+  private underWay = 0
+  private queue: Array<() => void> = []
+
+  constructor(private readonly deps: TurnsDeps) {}
+
+  private of(session: string): Live {
+    let live = this.live.get(session)
+    if (!live)
+      // Counted from the time, so that no number is given twice after a restart.
+      this.live.set(
+        session,
+        (live = {
+          events: [],
+          from: Date.now(),
+          text: "",
+          moving: false,
+          again: false,
+          epoch: 0,
+          stop: new AbortController(),
+          part: undefined,
+          shown: 0,
+        }),
+      )
+    return live
+  }
+
+  // ---- what is asked of it --------------------------------------------------------------------
+
+  async make(id: string, model: string, effort: string): Promise<void> {
+    await this.deps.db.run(
+      "INSERT INTO cloud_sessions(id,model,effort,depth) VALUES(?,?,?,?)",
+      id,
+      model,
+      effort,
+      speaker().depth,
+    )
+  }
+  session(id: string): Promise<SessionRow | undefined> {
+    return this.deps.db.get<SessionRow>("SELECT * FROM cloud_sessions WHERE id=?", id)
+  }
+
+  /** Something is said to it, by who.ts's speaker: it reads it now, or at its next step. */
+  async say(session: string, said: string): Promise<void> {
+    const { db } = this.deps
+    if (keptBytes(said) > mostSaid)
+      throw new Error("that is too long for one message: put it in a doc, and name the doc")
+    const { by } = speaker()
+    const alone = await db.tx(async () => {
+      if (by !== "other")
+        await db.run("UPDATE cloud_sessions SET alone=0, steps=0 WHERE id=?", session)
+      else await db.run("UPDATE cloud_sessions SET alone=alone+1 WHERE id=?", session)
+      const row = await this.session(session)
+      if (!row || row.alone > mostAlone) return row?.alone
+      // The one place an address comes from that no program wrote.
+      if (by === "person") await this.give(session, addressesIn(said))
+      await db.run("INSERT INTO cloud_inputs(session,text) VALUES(?,?)", session, said)
+      await db.run("UPDATE cloud_sessions SET going=1, tries=0 WHERE id=?", session)
+      return undefined
+    })
+    if (alone === undefined) return this.drive(session)
+    const why = `It has gone on for ${mostAlone} turns since you last said something, and was stopped. Say something to have it go on.`
+    if (alone === mostAlone + 1) {
+      this.halt(this.of(session))
+      await this.close(session, () => "The turn ended before this.", [], [note(why)])
+    }
+    await this.deps.status(session, { state: "error", msg: why })
+    this.deps.changed()
+  }
+
+  /** What an address has to be found in to be read without the person's yes. */
+  private async give(session: string, urls: Iterable<string>): Promise<void> {
+    const some = [...urls].filter((one) => one.length <= 2000).slice(0, mostGiven)
+    if (some.length > 0)
+      await this.deps.db.run(
+        "INSERT INTO cloud_given(session,urls) VALUES(?,?)",
+        session,
+        JSON.stringify(some),
+      )
+  }
+  private async given(session: string, address: string): Promise<boolean> {
+    const url = URL.parse(address)?.href
+    // What is no address goes nowhere, and says so.
+    if (url === undefined) return true
+    const found = await this.deps.db.get(
+      "SELECT 1 FROM cloud_given, json_each(cloud_given.urls) WHERE session=? AND json_each.value=? LIMIT 1",
+      session,
+      url,
+    )
+    return found !== undefined
+  }
+
+  /** What is under way writes nothing any more, and is waited for by nobody. */
+  private halt(live: Live): void {
+    live.epoch++
+    live.stop.abort()
+    live.stop = new AbortController()
+  }
+
+  /** Stops what it is doing, as Escape does. */
+  async interrupt(session: string): Promise<void> {
+    const live = this.of(session)
+    this.halt(live)
+    const partial = live.text.trim()
+    live.text = ""
+    await this.close(
+      session,
+      (one) =>
+        one.state === "begun"
+          ? "The person stopped this while it was being done. It may have happened."
+          : "The person stopped before this was done.",
+      partial === ""
+        ? []
+        : [this.answer(`cut-${crypto.randomUUID()}`, "", [text(fit(partial, mostAnswer))])],
+      [this.user([text(stopped)])],
+    )
+    this.push(live, { type: "result", subtype: "error_during_execution" })
+    await this.deps.status(session, { state: "idle", msg: "" })
+    this.deps.changed()
+  }
+
+  /**
+   * The turn is over, whatever its rows hold: what cannot be kept as it is, is kept short. Every
+   * call gets a result, or no model would take the conversation again.
+   */
+  private async close(
+    session: string,
+    result: (call: Pick<CallRow, "state">) => string,
+    before: ReadonlyArray<object>,
+    after: ReadonlyArray<object>,
+  ): Promise<void> {
+    const { db } = this.deps
+    for (const short of [false, true])
+      try {
+        await db.tx(async () => {
+          for (const one of short ? [] : before) await this.add(session, one)
+          const calls = short
+            ? await db.all<CallRow>(
+                "SELECT n, id, 'begun' AS state, 0 AS bad FROM cloud_calls WHERE session=? ORDER BY n",
+                session,
+              )
+            : await this.calls(session)
+          if (calls.length > 0)
+            await this.closeCalls(
+              session,
+              calls.map((one) =>
+                one.state === "done" ? one : { ...one, bad: 1, result: result(one) },
+              ),
+            )
+          for (const one of after) await this.add(session, one)
+          // What was said meanwhile was for the turn that is over.
+          for (const one of await this.takeInputs(session)) await this.add(session, this.user(one))
+          await db.run("UPDATE cloud_sessions SET going=0, tries=0 WHERE id=?", session)
+        })
+        return
+      } catch (error) {
+        console.error("a turn did not end as it should:", String(error))
+      }
+    await db.run("UPDATE cloud_sessions SET going=0, tries=0 WHERE id=?", session)
+    await db.run("DELETE FROM cloud_calls WHERE session=?", session)
+  }
+
+  /** The person's answer to the question it is stopped at. */
+  async decide(session: string, yes: boolean, always = false): Promise<void> {
+    const { db } = this.deps
+    const done = await db.tx(async () => {
+      const next = (await this.calls(session)).find((one) => one.state !== "done")
+      if (next?.state !== "waiting") return false
+      await db.run("UPDATE cloud_sessions SET alone=0, steps=0 WHERE id=?", session)
+      await db.run(
+        "UPDATE cloud_calls SET state=? WHERE session=? AND n=?",
+        yes ? "allowed" : "denied",
+        session,
+        next.n,
+      )
+      if (yes && always) {
+        const row = (await this.session(session))!
+        const allowed = new Set([...(JSON.parse(row.allowed) as string[]), next.name])
+        await db.run(
+          "UPDATE cloud_sessions SET allowed=? WHERE id=?",
+          JSON.stringify([...allowed]),
+          session,
+        )
+      }
+      return true
+    })
+    if (!done) return
+    await this.deps.status(session, { state: "working", msg: "" })
+    this.drive(session)
+  }
+
+  /** The answer under way, from event `after` on. */
+  events(session: string, after: number) {
+    const live = this.of(session)
+    this.show(live)
+    const { events, from } = live
+    return { events: events.slice(Math.max(0, after - from)), next: from + events.length }
+  }
+
+  /** Lines of a conversation by their numbers, the first is 1. */
+  async lines(session: string, offset: number, limit: number) {
+    const { db } = this.deps
+    const last =
+      (await db.get<{ n: number | null }>(
+        "SELECT max(n) AS n FROM cloud_lines WHERE session=?",
+        session,
+      ))!.n ?? 0
+    const first = Math.max(1, offset)
+    const rows = await db.all<{ record: string }>(
+      "SELECT record FROM cloud_lines WHERE session=? AND n>=? ORDER BY n LIMIT ?",
+      session,
+      first,
+      Math.min(limit, 500),
+    )
+    const records = rows.map((row) => `${row.record}\n`)
+    return { text: records.join(""), first, last: first + records.length - 1, lines: last }
+  }
+
+  /** As the machine starts: goes on with what was cut off. */
+  async begin(): Promise<void> {
+    const going = await this.going()
+    // A call to a model from before is nobody's now.
+    if (going.length > 0) await this.deps.net.left()
+    for (const { id, tries } of going) {
+      const calls = await this.calls(id)
+      if (calls.some((one) => one.state === "begun") || (calls.length === 0 && tries > 0))
+        await this.add(id, note("Throne restarted during this turn, and it goes on from here."))
+      this.drive(id)
+    }
+  }
+  private going(): Promise<SessionRow[]> {
+    return this.deps.db.all<SessionRow>("SELECT * FROM cloud_sessions WHERE going=1")
+  }
+  /** Goes on with every turn that is not over and nothing moves. */
+  async goOn(): Promise<void> {
+    for (const { id } of await this.going()) if (!this.of(id).moving) this.drive(id)
+  }
+
+  /** Forgets it whole. */
+  async forget(session: string): Promise<void> {
+    const { db } = this.deps
+    this.halt(this.of(session))
+    this.live.delete(session)
+    await db.tx(async () => {
+      for (const [table, name] of [
+        ["cloud_lines", "session"],
+        ["cloud_inputs", "session"],
+        ["cloud_calls", "session"],
+        ["cloud_given", "session"],
+        ["cloud_sessions", "id"],
+      ])
+        await db.run(`DELETE FROM ${table} WHERE ${name}=?`, session)
+    })
+  }
+
+  // ---- one turn -------------------------------------------------------------------------------
+
+  private drive(session: string): void {
+    const live = this.of(session)
+    if (live.moving) {
+      live.again = true
+      return
+    }
+    live.moving = true
+    const work = async () => {
+      try {
+        do {
+          live.again = false
+          while (await this.step(session, live));
+        } while (live.again)
+      } catch (error) {
+        console.error("an agent's turn stumbled:", String(error))
+        await this.fail(
+          session,
+          live.epoch,
+          "Something went wrong in Throne. Say it again to go on.",
+        )
+      } finally {
+        live.moving = false
+      }
+      // Said between the last step and here.
+      if (live.again) this.drive(session)
+    }
+    // Whoever set it off, what it does from here is its own.
+    speakAs({}, () => this.deps.under(work))
+  }
+
+  /** The next thing there is to do; false when there is none for now. */
+  private async step(session: string, live: Live): Promise<boolean> {
+    const { db } = this.deps
+    const { epoch } = live
+    const row = await this.session(session)
+    const address = this.deps.agentOf(session)
+    if (!row || row.going !== 1 || address === undefined || live.epoch !== epoch) return false
+    const calls = await this.calls(session)
+    // From here to what each of the two waits for first, nothing else runs: it is stopped or it is not.
+    if (live.epoch !== epoch) return false
+    const next = calls.find((one) => one.state !== "done")
+    if (next) return this.call(row, address, live, epoch, next)
+    await db.tx(async () => {
+      if (live.epoch !== epoch) return
+      if (calls.length > 0) await this.closeCalls(session, calls)
+      for (const one of await this.takeInputs(session)) await this.add(session, this.user(one))
+    })
+    if (live.epoch !== epoch) return false
+    if (row.steps >= mostSteps)
+      return this.fail(
+        session,
+        epoch,
+        `It took ${mostSteps} steps since you last said something, and was stopped. Say something to have it go on.`,
+      )
+    if (row.tries >= mostTries)
+      return this.fail(
+        session,
+        epoch,
+        "It was cut off again and again at the same place, and was stopped.",
+      )
+    if (live.epoch !== epoch) return false
+    await this.deps.status(session, { state: "working", msg: "" })
+    this.deps.changed()
+    if (live.epoch !== epoch) return false
+    return this.think(row, address, live, epoch)
+  }
+
+  /** One tool call, as far as it can go now. */
+  private async call(
+    row: SessionRow,
+    address: string,
+    live: Live,
+    epoch: number,
+    call: CallRow,
+  ): Promise<boolean> {
+    const { db } = this.deps
+    const session = row.id
+    const input = JSON.parse(call.input) as Record<string, unknown>
+    const tools = await this.deps.tools(address)
+    const tool = tools.get(call.name)
+    const set = (state: CallRow["state"], result: string | null = null, bad = false) =>
+      db.run(
+        "UPDATE cloud_calls SET state=?, result=?, bad=? WHERE session=? AND n=? AND id=?",
+        state,
+        result,
+        Number(bad),
+        session,
+        call.n,
+        call.id,
+      )
+    if (call.state === "denied") {
+      await set("done", "The person said no. Leave it as it is.", true)
+      return true
+    }
+    if (call.name === findTool.name) {
+      const found = findTools(tools, String(input.words ?? ""))
+      const names = new Set([
+        ...(JSON.parse(row.tools) as string[]),
+        ...found.map((one) => one.name),
+      ])
+      await db.run(
+        "UPDATE cloud_sessions SET tools=? WHERE id=?",
+        JSON.stringify([...names]),
+        session,
+      )
+      await set(
+        "done",
+        found.map(({ name, description }) => `${name}: ${description}`).join("\n\n") ||
+          "Throne has no tool for that here.",
+      )
+      return true
+    }
+    if (!tool) {
+      await set("done", `There is no tool ${call.name} here.`, true)
+      return true
+    }
+    // Nothing here leaves one so: whoever began it is gone.
+    if (call.state === "begun" && !tool.reads) {
+      await set("done", unknown, true)
+      return true
+    }
+    if (call.state === "waiting") {
+      const { signal } = live.stop
+      const yes =
+        !(await tool.asks(input, (url) => this.given(session, url))) ||
+        (JSON.parse(row.allowed) as string[]).includes(call.name) ||
+        (await this.deps.allowed()).has(call.name)
+      // Looked at just before it is shown: a turn that was stopped asks nothing.
+      if (signal.aborted) return false
+      if (!yes) {
+        const dialog = question(call.name, input)
+        if (!dialog) {
+          await set("done", tooLong, true)
+          return true
+        }
+        await this.deps.status(session, {
+          state: "blocked",
+          // The call by its own id: a yes to one is never taken for another of the same tool.
+          msg: `approve ${call.name}(#${call.id.slice(-6)})`,
+          dialog,
+        })
+        this.deps.changed()
+        return false
+      }
+    }
+    await set("begun")
+    if (live.epoch !== epoch) return false
+    let result: string
+    let bad = false
+    try {
+      result = await orStopped(live.stop.signal, tool.run(input))
+    } catch (error) {
+      if (error instanceof Stopped) return false
+      result = words(error)
+      bad = true
+    }
+    // No value of a secret's is kept in a conversation, whatever a tool answered. Hidden before it
+    // is cut, or half of one could stand at the cut.
+    const kept = await this.deps.masks().then(
+      (masks) => fit(maskText(result, masks), mostResult),
+      () => "(It was done. Its result is not shown: Throne could not tell which secrets to hide.)",
+    )
+    await db.tx(async () => {
+      if (live.epoch !== epoch) return
+      if (!bad && tool.gives) await this.give(session, tool.gives(result))
+      await set("done", kept, bad)
+    })
+    this.deps.changed()
+    return live.epoch === epoch
+  }
+
+  /** One answer of the model's. */
+  private async think(
+    row: SessionRow,
+    address: string,
+    live: Live,
+    epoch: number,
+  ): Promise<boolean> {
+    const { db } = this.deps
+    const session = row.id
+    const model = this.deps.models.find((one) => one.id === row.model)
+    if (!model) return this.fail(session, epoch, `The model ${row.model} is not here any more.`)
+    const { signal } = live.stop
+    await db.run("UPDATE cloud_sessions SET tries=tries+1, steps=steps+1 WHERE id=?", session)
+    let shorter = false
+    for (let tries = 0; ; tries++) {
+      const id = crypto.randomUUID()
+      let said: Said
+      let sent = 0
+      const place = await this.place(
+        signal,
+        Math.min(await this.size(session), model.context * perToken),
+      )
+      if (!place) return false
+      try {
+        // Made only now, and let go of as soon as it is sent: it is most of what a turn holds.
+        let body: string | undefined
+        let key: string | undefined
+        try {
+          const now = (await this.session(session))!
+          body = await this.request(now, model, await this.deps.tools(address), shorter)
+          key = await this.deps.key()
+        } catch (error) {
+          if (error instanceof Full) return await this.fail(session, epoch, error.message)
+          console.error("an agent's request was not made:", String(error))
+          return await this.fail(
+            session,
+            epoch,
+            "Throne could not make this ready to send with its secrets hidden, so it did not ask the model. Try again.",
+          )
+        }
+        if (signal.aborted) return false
+        sent = body.length
+        const asked = this.deps.net.ask({
+          id,
+          agent: address,
+          model: model.id,
+          effort: row.effort,
+          ...(key === undefined ? {} : { key }),
+          body,
+        })
+        body = undefined
+        try {
+          const answer = await orStopped(signal, asked)
+          place.light()
+          said = await this.read(live, signal, answer)
+        } catch (error) {
+          // The guard ends what is still under way, and puts down what it came to.
+          const left = this.deps.net.left(id).catch(() => undefined)
+          if (signal.aborted) {
+            void asked.then((late) => late.body?.cancel()).catch(() => undefined)
+            return false
+          }
+          await left
+          said = { error: "the answer broke off", status: 502, why: words(error) }
+        }
+      } finally {
+        place.leave()
+      }
+      if (live.epoch !== epoch) return false
+      if ("error" in said) {
+        if (said.why) console.error("a model's answer broke off:", said.why)
+        if (!shorter && said.status < 500 && tooMany.test(said.error)) {
+          shorter = true
+          continue
+        }
+        const wait = said.after ?? 2 ** tries
+        if (tries < 4 && wait <= 60 && (said.status === 429 || said.status >= 500)) {
+          await orStopped(signal, new Promise((done) => setTimeout(done, wait * 1000))).catch(
+            () => undefined,
+          )
+          if (signal.aborted) return false
+          continue
+        }
+        // It can repeat what it was sent.
+        const why = await this.deps.masks().then(
+          (masks) => fit(maskText(said.error, masks), 1000),
+          () => "The model did not answer.",
+        )
+        return this.fail(session, epoch, why)
+      }
+      return this.keep(session, live, epoch, said, sent)
+    }
+  }
+
+  /** An answer that came whole: it is in the conversation, and its calls are to be made. */
+  private async keep(
+    session: string,
+    live: Live,
+    epoch: number,
+    { id, model, content, stop, usage }: Whole,
+    sent: number,
+  ): Promise<boolean> {
+    const { db } = this.deps
+    const all = stop === "tool_use" ? content.filter((one) => one.type === "tool_use") : []
+    const calls = all.slice(0, mostCalls)
+    const blocks = content.filter((one) => one.type !== "tool_use" || calls.includes(one))
+    let over = false
+    await db.tx(async () => {
+      over = false
+      if (live.epoch !== epoch) return
+      if (blocks.length > 0) await this.add(session, this.answer(id, model, blocks, stop, usage))
+      for (const [n, one] of calls.entries())
+        await db.run(
+          "INSERT INTO cloud_calls(session,n,id,name,input,state) VALUES(?,?,?,?,?,'waiting')",
+          session,
+          n,
+          String(one.id),
+          String(one.name),
+          JSON.stringify(one.input ?? {}),
+        )
+      if (all.length > calls.length)
+        await db.run(
+          "INSERT INTO cloud_inputs(session,text) VALUES(?,?)",
+          session,
+          `[throne] Of the ${all.length} tools in that answer only the first ${mostCalls} are used. Use fewer at once.`,
+        )
+      const read = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+      const tokens = read.reduce((sum, name) => sum + (Number(usage[name]) || 0), 0)
+      if (tokens > 0)
+        await db.run("UPDATE cloud_sessions SET ratio=? WHERE id=?", sent / tokens, session)
+      if (stop === "max_tokens")
+        await this.add(session, note("The answer was as long as this model writes, and ends here."))
+      const more = await db.get("SELECT 1 FROM cloud_inputs WHERE session=?", session)
+      over = calls.length === 0 && more === undefined
+      await db.run("UPDATE cloud_sessions SET tries=0, going=? WHERE id=?", Number(!over), session)
+    })
+    if (live.epoch !== epoch) return false
+    live.text = ""
+    this.push(live, { type: "assistant", message: { id } })
+    if (over) {
+      this.push(live, { type: "result", subtype: "success" })
+      const last = blocks.findLast((one) => one.type === "text")?.text
+      const line = String(last ?? "")
+        .trim()
+        .split("\n")[0]!
+        .slice(0, 200)
+      await this.deps.status(session, { state: "done", msg: line }, true)
+    }
+    this.deps.changed()
+    return !over
+  }
+
+  /** The turn ends here, and says why. */
+  private async fail(session: string, epoch: number, why: string): Promise<false> {
+    const live = this.of(session)
+    if (live.epoch !== epoch) return false
+    live.text = ""
+    await this.close(session, () => "The turn ended before this.", [], [note(why)])
+    this.push(live, { type: "result", subtype: "error_during_execution" })
+    await this.deps.status(session, { state: "error", msg: why }, true)
+    this.deps.changed()
+    return false
+  }
+
+  // ---- the model's answer ---------------------------------------------------------------------
+
+  /** One of the few places there are, for a request of so many characters; none, once it is stopped. */
+  private async place(stop: AbortSignal, size: number) {
+    while (this.asking >= mostAtOnce || (this.underWay > 0 && this.underWay + size > mostUnderWay))
+      try {
+        await orStopped(stop, new Promise<void>((go) => this.queue.push(go)))
+      } catch {
+        return undefined
+      }
+    if (stop.aborted) return undefined
+    this.asking++
+    this.underWay += size
+    let weighs = size
+    const wake = () => {
+      const waiting = this.queue
+      this.queue = []
+      for (const go of waiting) go()
+    }
+    return {
+      /** It is sent: only its answer is still to come. */
+      light: () => {
+        this.underWay -= weighs
+        weighs = 0
+        wake()
+      },
+      leave: () => {
+        this.underWay -= weighs
+        weighs = 0
+        this.asking--
+        wake()
+      },
+    }
+  }
+
+  private push(live: Live, event: unknown): void {
+    this.show(live)
+    live.events.push(event)
+  }
+  /** A word at a time would be thousands of events: they are shown as pieces of a tenth of a second. */
+  private piece(live: Live, index: number, type: string, name: string, more: string): void {
+    const { part } = live
+    if (part?.index === index && part.type === type) part.text += more
+    else {
+      this.show(live)
+      live.part = { index, type, name, text: more }
+    }
+    if (Date.now() - live.shown >= showMs) this.show(live)
+  }
+  private show(live: Live): void {
+    const { part } = live
+    if (!part) return
+    live.part = undefined
+    live.shown = Date.now()
+    const { index, type, name, text } = part
+    const event = { type: "content_block_delta", index, delta: { type, [name]: text } }
+    live.events.push({ type: "stream_event", event, parent_tool_use_id: null })
+  }
+
+  private async read(live: Live, stop: AbortSignal, answer: Response): Promise<Said> {
+    if (!answer.ok || !answer.body) {
+      const { error } = (await answer.json().catch(() => ({}))) as { error?: string }
+      const after = Number(answer.headers.get("retry-after") ?? Number.NaN)
+      return {
+        error: error ?? `the model answered ${answer.status}`,
+        status: answer.status,
+        ...(Number.isFinite(after) && after > 0 ? { after } : {}),
+      }
+    }
+    const reader = answer.body.getReader()
+    const quit = () => void reader.cancel().catch(() => undefined)
+    stop.addEventListener("abort", quit)
+    if (stop.aborted) quit()
+    const events = new SseReader()
+    const blocks: Block[] = []
+    const json: string[] = []
+    const whole = { id: "", model: "", stop: "", usage: {} as Record<string, unknown> }
+    let over = false
+    let size = 0
+    try {
+      for (;;) {
+        const { done, value } = await orStopped(stop, reader.read())
+        if (done) break
+        for (const raw of events.feed(value)) {
+          const one = raw as {
+            type: string
+            index?: number
+            message?: { id: string; model: string; usage?: Record<string, unknown> }
+            content_block?: Block
+            delta?: Record<string, unknown>
+            usage?: Record<string, unknown>
+            error?: { type?: string; message?: string }
+          }
+          const at = one.index ?? 0
+          switch (one.type) {
+            case "message_start":
+              Object.assign(whole, {
+                id: one.message!.id,
+                model: one.message!.model,
+                usage: { ...one.message!.usage },
+              })
+              live.text = ""
+              live.part = undefined
+              // Only the message under way is kept: the ones before it are in the conversation.
+              live.from += live.events.length
+              live.events = []
+              break
+            case "content_block_start":
+              blocks[at] = { ...one.content_block! }
+              json[at] = ""
+              break
+            case "content_block_delta": {
+              const block = blocks[at]
+              if (!block) break
+              const { type, ...delta } = one.delta as Record<string, string>
+              if (type === "input_json_delta")
+                json[at] = `${json[at] ?? ""}${delta.partial_json ?? ""}`
+              else
+                for (const [name, more] of Object.entries(delta))
+                  if (typeof more === "string") block[name] = String(block[name] ?? "") + more
+              if (type === "text_delta") live.text += delta.text
+              for (const [name, more] of Object.entries(delta))
+                if (typeof more === "string") {
+                  size += more.length
+                  this.piece(live, at, type!, name, more)
+                }
+              if (size > mostAnswer) return tooBig
+              continue
+            }
+            case "message_delta":
+              whole.stop = String(one.delta?.stop_reason ?? "")
+              Object.assign(whole.usage, one.usage)
+              break
+            case "message_stop":
+              over = true
+              break
+            case "error":
+              return {
+                error: one.error?.message ?? "the model broke off",
+                status: one.error?.type === "overloaded_error" ? 529 : 500,
+              }
+            default:
+              continue
+          }
+          if (one.type !== "message_delta")
+            this.push(live, { type: "stream_event", event: raw, parent_tool_use_id: null })
+        }
+        if (over) break
+      }
+    } finally {
+      stop.removeEventListener("abort", quit)
+      quit()
+    }
+    if (!over) throw new Error("it ended before it was whole")
+    for (const [at, block] of blocks.entries())
+      if (block?.type === "tool_use" && json[at])
+        try {
+          block.input = JSON.parse(json[at]) as unknown
+        } catch (error) {
+          // One that the answer's length cut through is not made (keep).
+          if (whole.stop === "tool_use") throw error
+        }
+    const content = blocks.filter(Boolean)
+    return bytesOf(JSON.stringify(content)) > mostAnswer ? tooBig : { ...whole, content }
+  }
+
+  // ---- the conversation -----------------------------------------------------------------------
+
+  private calls(session: string): Promise<CallRow[]> {
+    return this.deps.db.all<CallRow>(
+      "SELECT * FROM cloud_calls WHERE session=? ORDER BY n",
+      session,
+    )
+  }
+  /** Its results are said, all in one: the model takes no less. */
+  private async closeCalls(session: string, calls: ReadonlyArray<CallRow>): Promise<void> {
+    const model = (await this.session(session))?.model
+    const context = this.deps.models.find((one) => one.id === model)?.context ?? 0
+    // What one answer brings back leaves room for the rest of the conversation.
+    const all = Math.min(mostResults, Math.max(100_000, (context * perToken) / 4))
+    const each = Math.min(mostResult, Math.floor(all / calls.length))
+    await this.add(
+      session,
+      this.user(
+        calls.map((one) => ({
+          type: "tool_result",
+          tool_use_id: one.id,
+          content: fit(one.result ?? "", each),
+          ...(one.bad ? { is_error: true } : {}),
+        })),
+      ),
+    )
+    await this.deps.db.run("DELETE FROM cloud_calls WHERE session=?", session)
+  }
+  private async takeInputs(session: string): Promise<string[]> {
+    const { db } = this.deps
+    const rows = await db.all<{ id: number; text: string }>(
+      "SELECT id, text FROM cloud_inputs WHERE session=? ORDER BY id",
+      session,
+    )
+    for (const { id } of rows) await db.run("DELETE FROM cloud_inputs WHERE id=?", id)
+    return rows.map((row) => row.text)
+  }
+  private add(session: string, record: object): Promise<unknown> {
+    return this.deps.db.run(
+      "INSERT INTO cloud_lines(session,n,record) VALUES(?,(SELECT coalesce(max(n),0)+1 FROM cloud_lines WHERE session=?),?)",
+      session,
+      session,
+      JSON.stringify({
+        uuid: crypto.randomUUID(),
+        timestamp: new Date().toISOString(),
+        sessionId: session,
+        ...record,
+      }),
+    )
+  }
+  private user(content: string | Block[]) {
+    return { type: "user", message: { role: "user", content } }
+  }
+  private answer(id: string, model: string, content: Block[], stop?: string, usage?: object) {
+    return {
+      type: "assistant",
+      message: {
+        id,
+        role: "assistant",
+        model,
+        content,
+        ...(stop ? { stop_reason: stop } : {}),
+        ...(usage ? { usage } : {}),
+      },
+    }
+  }
+
+  /** About how many characters its conversation is. */
+  private async size(session: string): Promise<number> {
+    const row = await this.deps.db.get<{ n: number | null }>(
+      "SELECT sum(length(record)) AS n FROM cloud_lines WHERE session=?",
+      session,
+    )
+    return row?.n ?? 0
+  }
+
+  /**
+   * What the model is sent, as JSON, with every secret hidden. A conversation that no longer fits
+   * loses the results of its oldest tool calls, from a line that stays the same until it is full
+   * again, as what is cached ends where a request differs from the last one. The results stay in the
+   * database: here they are not even read, and the rest is taken a few lines at a time.
+   */
+  private async request(
+    row: SessionRow,
+    model: ModelView,
+    tools: ReadonlyMap<string, AgentTool>,
+    /** The provider said that it was too long, whatever was counted. */
+    shorter: boolean,
+  ): Promise<string> {
+    const masks = await this.deps.masks()
+    const hidden = (value: unknown) => maskText(JSON.stringify(value), masks)
+    const added = new Set(JSON.parse(row.tools) as string[])
+    const offered = [
+      findTool,
+      ...[...tools.values()].filter(({ name }) => atFirst(name)),
+      // After the others, so that what comes before them stays cached.
+      ...[...added].flatMap((name) => tools.get(name) ?? []),
+    ]
+    const system = [{ ...text(instructions(new Date())), cache_control: { type: "ephemeral" } }]
+    const head = `{"system":${hidden(system)},"tools":${hidden(
+      offered.map(({ name, description, inputSchema }) => ({
+        name,
+        description,
+        input_schema: inputSchema,
+      })),
+    )},"messages":[`
+    const before = await this.cutBefore(row, model, head.length, shorter)
+    const out = new Messages(hidden)
+    for (let from = 0; ;) {
+      const rows = await this.deps.db.all<{ n: number; record: string | null; ids: string | null }>(
+        `SELECT n, CASE WHEN n<? AND ${results} THEN NULL ELSE record END AS record,
+           CASE WHEN n<? AND ${results} THEN (SELECT json_group_array(json_extract(value,'$.tool_use_id')) FROM json_each(record,'$.message.content')) END AS ids
+         FROM cloud_lines WHERE session=? AND n>? ORDER BY n LIMIT 20`,
+        before,
+        before,
+        row.id,
+        from,
+      )
+      for (const { record, ids } of rows)
+        if (record === null)
+          out.add(
+            "user",
+            (JSON.parse(ids!) as string[]).map((id) => ({
+              type: "tool_result",
+              tool_use_id: id,
+              content: "(left out, to keep this conversation short enough to read)",
+            })),
+          )
+        else {
+          const { type, message } = JSON.parse(record) as {
+            type: string
+            message?: { content: string | Block[] }
+          }
+          if ((type === "user" || type === "assistant") && message)
+            out.add(
+              type,
+              typeof message.content === "string" ? [text(message.content)] : message.content,
+            )
+        }
+      if (rows.length < 20) break
+      from = rows.at(-1)!.n
+    }
+    return `${head}${out.end()}]}`
+  }
+
+  /** From which line on the results of its tools are sent. */
+  private async cutBefore(
+    row: SessionRow,
+    model: ModelView,
+    beside: number,
+    shorter: boolean,
+  ): Promise<number> {
+    const { db } = this.deps
+    const lines = await db.all<{ n: number; size: number; results: number }>(
+      `SELECT n, length(record) AS size, ${results} AS results FROM cloud_lines WHERE session=? ORDER BY n`,
+      row.id,
+    )
+    const counted = Math.min(perToken, row.ratio || perToken)
+    // Half of what was thought, once it was too much.
+    const most = model.context * (shorter ? counted / 2 : counted)
+    const shorn = (one: { size: number }) => Math.min(one.size, 400)
+    const size = (before: number) =>
+      lines.reduce(
+        (sum, one) => sum + (one.n < before && one.results ? shorn(one) : one.size),
+        beside,
+      )
+    let before = row.cut_before
+    let now = size(before)
+    if (now <= most * full && !shorter) return before
+    const last = lines.at(-1)?.n ?? 0
+    // The last few are what it is at work on: they go only where nothing else is enough.
+    for (const kept of [4, 1, 0]) {
+      for (const one of lines) {
+        if (one.n > last - kept || now <= most * cutTo) break
+        if (one.n < before) continue
+        if (one.results) now -= one.size - shorn(one)
+        before = one.n + 1
+      }
+      if (now <= most * full) break
+    }
+    if (now > most * full || (shorter && before === row.cut_before))
+      throw new Full(
+        "This conversation is as long as its model can read. Start a new agent, and tell it what it needs from here.",
+      )
+    await db.run("UPDATE cloud_sessions SET cut_before=? WHERE id=?", before, row.id)
+    return before
+  }
+}
+
+/** The messages of a request, put together one at a time: two of one role in a row are one. */
+class Messages {
+  private readonly out: string[] = []
+  private role: "user" | "assistant" | undefined
+  private content: Block[] = []
+  /** Calls that have no result yet. */
+  private open: string[] = []
+
+  constructor(private readonly hidden: (value: unknown) => string) {}
+
+  add(role: "user" | "assistant", content: ReadonlyArray<Block>): void {
+    if (role !== this.role) this.flush()
+    this.role = role
+    // The provider takes no empty text.
+    for (const one of content)
+      if (one.type !== "text" || String(one.text).trim() !== "") this.content.push(one)
+  }
+  private flush(last = false): void {
+    let { content } = this
+    if (this.role === "user" && this.open.length > 0) {
+      const has = new Set(content.map((one) => one.tool_use_id))
+      const none = this.open.filter((id) => !has.has(id))
+      // No model takes a call that has no result.
+      content = [...none.map(lost), ...content]
+      this.open = []
+    }
+    if (content.length > 0) {
+      if (this.role === "assistant") {
+        if (this.open.length > 0) this.write("user", this.open.map(lost))
+        this.open = content.filter((one) => one.type === "tool_use").map((one) => String(one.id))
+      }
+      // What is sent up to here is read from the provider's cache the next time.
+      if (last)
+        content = [
+          ...content.slice(0, -1),
+          { ...content.at(-1)!, cache_control: { type: "ephemeral" } },
+        ]
+      this.write(this.role!, content)
+    }
+    this.content = []
+  }
+  private write(role: string, content: ReadonlyArray<Block>): void {
+    this.out.push(`{"role":"${role}","content":[${content.map(this.hidden).join(",")}]}`)
+  }
+  end(): string {
+    this.flush(true)
+    if (this.open.length > 0) this.write("user", this.open.map(lost))
+    return this.out.join(",")
+  }
+}
+const lost = (id: string): Block => ({
+  type: "tool_result",
+  tool_use_id: id,
+  content: "(what came of it was not kept)",
+  is_error: true,
+})
+
+class Full extends Error {}
+/** How providers say that a request is longer than the model reads. */
+const tooMany = /too long|too many (input )?tokens|context (window|length)|maximum context/i
+
+interface Whole {
+  readonly id: string
+  readonly model: string
+  readonly content: Block[]
+  readonly stop: string
+  readonly usage: Readonly<Record<string, unknown>>
+}
+type Said =
+  | Whole
+  | {
+      readonly error: string
+      readonly status: number
+      readonly after?: number
+      readonly why?: string
+    }
+const tooBig: Said = {
+  error: "The model's answer was too big to keep. Ask it for less at a time.",
+  status: 400,
+}

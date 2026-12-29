@@ -57,9 +57,32 @@ export async function resolveRef(value: string): Promise<string> {
   return value
 }
 
+/** Seals a value before it is kept and opens it after. */
+export interface Sealed {
+  readonly seal: (plain: string) => string
+  readonly open: (sealed: string) => string
+  /** One that a statement looks into, and has to find as it is. */
+  readonly plain: (name: string) => boolean
+}
+let sealing: Sealed | undefined
+/**
+ * Has what is kept from now on sealed: where the database is not on the person's own machine. What
+ * was kept before is still read.
+ */
+export const sealSecrets = (sealed: Sealed): void => {
+  sealing = sealed
+}
+const mark = "kept:"
+/** For a secret part of what is itself kept as it is (`plain`). */
+export const sealPart = (value: string): string => (sealing ? mark + sealing.seal(value) : value)
+export const openPart = (value: string): string =>
+  sealing && value.startsWith(mark) ? sealing.open(value.slice(mark.length)) : value
+
 /** A secret kept in the database, or undefined when none is. */
 export async function readSecret(db: Db, name: string): Promise<string | undefined> {
-  return (await db.get<{ value: string }>("SELECT value FROM secrets WHERE name = ?", name))?.value
+  const value = (await db.get<{ value: string }>("SELECT value FROM secrets WHERE name = ?", name))
+    ?.value
+  return sealing && value?.startsWith(mark) ? sealing.open(value.slice(mark.length)) : value
 }
 
 /** Keeps a secret in the database; "" forgets it. */
@@ -71,6 +94,6 @@ export async function writeSecret(db: Db, name: string, value: string): Promise<
   await db.run(
     "INSERT INTO secrets (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
     name,
-    value,
+    sealing && !sealing.plain(name) ? mark + sealing.seal(value) : value,
   )
 }

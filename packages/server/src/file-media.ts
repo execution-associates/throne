@@ -6,9 +6,11 @@
 // served as itself. Anything else, and any file asked for with `download`, is
 // an attachment. A file on another machine is read there through herdr-core,
 // at most 4 MB a request (a browser asks again for the rest).
-import { open, realpath, readlink } from "node:fs/promises"
 import { isAbsolute, normalize } from "node:path"
+import { bodyHere, type FileBytes, inside, openHere } from "./disk.ts"
 import type { Call } from "./files.ts"
+
+export type { FileBytes } from "./disk.ts"
 
 export type MediaKind = "image" | "video" | "audio" | "pdf"
 
@@ -97,19 +99,6 @@ export const bytesAre = (type: string, head: Uint8Array): boolean => {
   }
 }
 
-/** One window of a file: its whole size, and the bytes from `start` to `end` inclusive. */
-export interface FileBytes {
-  /** The physical site folder when the caller requested containment. */
-  readonly root?: string
-  /** With `root`, the physical file, every link followed. */
-  readonly resolved?: string
-  readonly size: number
-  readonly mtime: number
-  read(start: number, end: number): Promise<Uint8Array>
-}
-
-const inside = (root: string, file: string) => file.startsWith(root === "/" ? root : `${root}/`)
-
 const remoteLimit = 4 * 1024 * 1024
 
 /** A file's bytes: here straight from disk, on another machine through herdr-core. */
@@ -119,46 +108,7 @@ export const openBytes = async (
   path: string,
   folder?: string,
 ): Promise<FileBytes | undefined> => {
-  if (host === null) {
-    const root = folder ? await realpath(folder) : undefined
-    const resolved = root ? await realpath(path) : path
-    if (root && !inside(root, resolved)) return undefined
-    const file = Bun.file(resolved)
-    const stat = await file.stat().catch(() => undefined)
-    if (!stat || !stat.isFile()) return undefined
-    return {
-      ...(root ? { root, resolved } : {}),
-      size: stat.size,
-      mtime: stat.mtimeMs,
-      read: async (start, end) => {
-        if (!root) return new Uint8Array(await file.slice(start, end + 1).arrayBuffer())
-        // Pin the file and check the descriptor before reading, even if a
-        // folder was replaced between the version check and the read.
-        const handle = await open(resolved, "r")
-        try {
-          const pinned = await handle.stat()
-          const actual =
-            process.platform === "linux"
-              ? await readlink(`/proc/self/fd/${handle.fd}`)
-              : await realpath(resolved)
-          if (
-            !pinned.isFile() ||
-            actual !== resolved ||
-            pinned.dev !== stat.dev ||
-            pinned.ino !== stat.ino
-          )
-            throw new Error("site file changed during read")
-          return new Uint8Array(
-            await Bun.file(handle.fd)
-              .slice(start, end + 1)
-              .arrayBuffer(),
-          )
-        } finally {
-          await handle.close()
-        }
-      },
-    }
-  }
+  if (host === null) return openHere(path, folder)
   const exec = (argv: ReadonlyArray<string>) =>
     call<{ code: number | null; stdout: string }>("machine.exec", { argv, timeout: 30, on: host })
   // Resolve both names on the agent's machine in the stat round trip.
@@ -290,7 +240,7 @@ export async function serveFileRaw(request: Request, url: URL, call: Call): Prom
   if (range === null && file.size <= cap) {
     headers["Content-Length"] = String(file.size)
     if (request.method === "HEAD") return new Response(null, { headers })
-    const body = host === null ? Bun.file(path) : await file.read(0, file.size - 1)
+    const body = host === null ? bodyHere(path) : await file.read(0, file.size - 1)
     return new Response(body as BodyInit, { headers })
   }
   const start = range?.start ?? 0
@@ -298,6 +248,6 @@ export async function serveFileRaw(request: Request, url: URL, call: Call): Prom
   headers["Content-Range"] = `bytes ${start}-${end}/${file.size}`
   headers["Content-Length"] = String(end - start + 1)
   if (request.method === "HEAD") return new Response(null, { status: 206, headers })
-  const body = host === null ? Bun.file(path).slice(start, end + 1) : await file.read(start, end)
+  const body = host === null ? bodyHere(path, start, end) : await file.read(start, end)
   return new Response(body as BodyInit, { status: 206, headers })
 }

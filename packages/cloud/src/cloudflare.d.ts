@@ -5,8 +5,13 @@ import type * as cf from "@cloudflare/workers-types"
 declare global {
   type SqlStorageValue = cf.SqlStorageValue
   type DurableObjectStorage = cf.DurableObjectStorage
-  type DurableObjectState = Omit<cf.DurableObjectState, "waitUntil" | "facets" | "exports"> & {
+  type DurableObjectState = Omit<
+    cf.DurableObjectState,
+    "waitUntil" | "facets" | "exports" | "acceptWebSocket" | "getWebSockets"
+  > & {
     waitUntil(work: Promise<unknown>): void
+    acceptWebSocket(socket: WebSocket, tags: string[]): void
+    getWebSockets(tag: string): WebSocket[]
     readonly exports: OwnExports
     readonly facets: {
       get(
@@ -16,6 +21,8 @@ declare global {
         fetch(request: Request): Promise<Response>
         tick(): Promise<void>
         everything(): Promise<Response>
+        fleet(): Promise<string>
+        endStreams(): Promise<void>
       }
       /** Ends it as it stands; the next `get` starts it anew. */
       abort(name: string, reason: Error): void
@@ -26,6 +33,7 @@ declare global {
   /** This Worker's own entrypoints, as another isolate is given them. */
   interface OwnExports {
     Host(options: { props: { machine: string } }): unknown
+    AgentHost(options: { props: { machine: string } }): unknown
     Net(options: object): unknown
   }
   interface WorkerCode {
@@ -51,6 +59,11 @@ declare global {
     get(id: cf.DurableObjectId): T & { fetch(request: Request): Promise<Response> }
   }
   const WebSocketPair: { new (): { 0: WebSocket; 1: WebSocket & { accept(): void } } }
+  interface RewrittenElement {
+    readonly tagName: string
+    getAttribute(name: string): string | null
+    onEndTag(then: () => void): void
+  }
   interface ResponseInit {
     webSocket?: WebSocket
   }

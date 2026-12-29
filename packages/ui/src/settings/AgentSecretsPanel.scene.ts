@@ -32,7 +32,7 @@ const one = { secrets: [runpod] }
 describe("Settings › Connections › Secrets", () => {
   it.effect("adds a secret kept in throne, which the list never shows the value of", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(AgentSecretsPanel, {})
+      const s = yield* HtmlScene.make(AgentSecretsPanel, { machine: true })
       s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
       s.expect(Locator.text("No secrets yet.")).toExist()
       s.type(field("Name"), " RUNPOD_API_KEY ")
@@ -59,7 +59,7 @@ describe("Settings › Connections › Secrets", () => {
 
   it.effect("sends a secret to a host as a header, and says so in the list", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(AgentSecretsPanel, {})
+      const s = yield* HtmlScene.make(AgentSecretsPanel, { machine: true })
       s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
       s.type(field("Name"), "STRIPE_API_KEY")
       s.type(HtmlLocator.label("Value"), "sk_live_0123456789")
@@ -113,7 +113,7 @@ describe("Settings › Connections › Secrets", () => {
 
   it.effect("changes a note without sending a value, so the saved one stays", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(AgentSecretsPanel, {})
+      const s = yield* HtmlScene.make(AgentSecretsPanel, { machine: true })
       s.resolve(LoadAgentSecrets, M.Loaded({ loaded: one }))
       s.click(button("Change RUNPOD_API_KEY"))
       s.type(field("Note"), "RunPod GPU jobs")
@@ -136,7 +136,7 @@ describe("Settings › Connections › Secrets", () => {
 
   it.effect("takes an op:// reference in the same Value field and shows it as written", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(AgentSecretsPanel, {})
+      const s = yield* HtmlScene.make(AgentSecretsPanel, { machine: true })
       s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
       s.type(field("Name"), "FAL_KEY")
       s.type(HtmlLocator.label("Value"), "op://Agents/fal/credential")
@@ -175,7 +175,7 @@ describe("Settings › Connections › Secrets", () => {
 
   it.effect("removes a secret once asked twice, and says why a change was refused", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(AgentSecretsPanel, {})
+      const s = yield* HtmlScene.make(AgentSecretsPanel, { machine: true })
       s.resolve(LoadAgentSecrets, M.Loaded({ loaded: one }))
       s.click(button("Remove RUNPOD_API_KEY"))
       s.click(button("Remove")).expectExact(RemoveAgentSecret)
@@ -187,5 +187,24 @@ describe("Settings › Connections › Secrets", () => {
         "the secrets for agents change only from this machine",
       )
     }),
+  )
+
+  it.effect(
+    "on no machine offers neither 1Password, the tap nor a command, and saves the same",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(AgentSecretsPanel, { machine: false })
+        s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
+        s.expect(field("Send to host")).toBeAbsent()
+        for (const text of ["op://", "throne secret exec", "tap", "this machine"])
+          s.expect(Locator.text(text, { exact: false })).toBeAbsent()
+        s.type(field("Name"), "RUNPOD_API_KEY")
+        s.type(HtmlLocator.label("Value"), "rp-0123456789")
+        s.click(button("Add")).expectExact(SaveAgentSecret)
+        s.resolve(
+          SaveAgentSecret,
+          M.SucceededSave({ loaded: one, name: "RUNPOD_API_KEY" }),
+        ).emitted(SettingsSectionEvents.Noticed({ text: "Saved RUNPOD_API_KEY." }))
+      }),
   )
 })

@@ -4,7 +4,8 @@
 import { shownName } from "./domain/machineId.ts"
 import { lookAgain } from "./machines/follow.ts"
 import { tellOutcome } from "./machines/known.ts"
-import { type Steady, steady, offers } from "./machines/machines.ts"
+import { machines, offers, setSaid, type Steady, steady } from "./machines/machines.ts"
+import { readOffers } from "./machines/offers.ts"
 import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
 import { Effect, Queue, Schema, Stream } from "effect"
@@ -1000,6 +1001,7 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
           return () => {}
         }
         let source: EventSource | undefined
+        let can: Promise<ReadonlyArray<string>> | undefined
         let again: ReturnType<typeof setTimeout> | undefined
         let down: ReturnType<typeof setTimeout> | undefined
         const open = () => {
@@ -1007,11 +1009,22 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
           next.onmessage = (event) => {
             clearTimeout(down)
             down = undefined
+            let fleet: Fleet
             try {
-              Queue.offerUnsafe(changes, decodeFleet(JSON.parse(event.data)))
+              fleet = decodeFleet(JSON.parse(event.data))
             } catch {
               // A frame that does not decode is skipped; the next one is whole.
+              return
             }
+            // A Throne on no machine is asked what it can before anything of it is drawn.
+            if (fleet.news === undefined || machines()) Queue.offerUnsafe(changes, fleet)
+            else
+              void (can ??= readOffers((signal) => fetch("/api/offers", { signal }))).then(
+                (all) => {
+                  setSaid(all)
+                  Queue.offerUnsafe(changes, fleet)
+                },
+              )
           }
           next.onerror = () => {
             down ??= setTimeout(() => Queue.offerUnsafe(changes, null), fleetGrace)

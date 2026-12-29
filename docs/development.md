@@ -33,8 +33,49 @@ granted to each caller.
   - `bun run build:cloud` builds it for a deployment to upload as it is, into
     `.dev/cloud` (`scripts/bundle.ts` says what it needs there). Beside a
     person's requests `Door` has what a site does with a whole machine: its id,
-    stopping it and letting it go on, everything it keeps as a file
-    (`export.ts`), and deleting it.
+    stopping it and letting it go on (`rest`), everything it keeps as a file
+    (`everything`, `export.ts`), and deleting it (`forget`). Both ends of a machine end its agents'
+    turns, its pages' streams and its jobs, and tell the meter what a model was used for first;
+    `forget` fails until the meter has heard, and is asked again. The file withholds by rule what opens
+    anything, in every table; `test/export.test.ts` fails for a table nobody has looked at.
+    Its agents (`src/agents`) are throne's own, on no program: `core.ts` answers what throne's actions
+    ask of herdr-core, with each agent as a terminal; `turns.ts` carries out their turns, each step kept
+    before the next, in the machine's own object (why is written there); `tools.ts` says what they can
+    do and what the person is asked first; `pages.ts` has the fleet's stream, held by the guard so that
+    the machine sleeps under an open page. `Fleet.news` tells such a page when to read
+    (`ui/src/domain/news.ts`), and `GET /api/offers` what it may offer (`ui/src/machines/machines.ts`,
+    `offers`): no terminals here, but the tools agents need not ask about and a key of the person's own.
+    The one way to a model is `model.ts`, in the guard: the Worker's
+    `MODEL_URL`, `MODEL_KEY` and `MODELS` (`ModelSpec`, as JSON) say which there are, `OWN_MODEL_URL`
+    where a person's own key goes, and `METER`, a binding with `may` and `spent`, refuses and counts.
+    Without `METER` no model is asked but on a person's own key.
+    `who.ts` keeps apart what the person typed on their page from what a client, an agent or a job
+    says: only the first gives an agent an address to read, allows something, and starts its count of
+    turns anew. `Agents.said` is where the machine says which it is. `question.ts` shows the person the
+    whole of a call, or refuses it. An open page's stream lasts ten minutes, and
+    `Door.endStreams(account)` ends them all at once, for a sign-out.
+  - `src/parts.ts` puts together what a machine has beside docs, asks and jobs:
+    its files (`files/`, rows of its database, 256 MB in all) and pages
+    (`pages/`), its secrets and connected apps (`apps/`), webhooks in,
+    notifications and alerts (`notices/`). `ask.ts` says who asks and refuses
+    another site's page, which every page an agent wrote is. `chores.ts` is
+    where a part says when it is next due.
+  - The site gives `Door` the address of `machineUrl` for whoever it signed in,
+    with `person: true` only for a person known by their own sign-in's cookie:
+    that alone may change a secret. Of a caller it does not know it hands on
+    what `openUrl` answers: webhooks, connected servers' events and the files
+    of a page's frame, whose addresses name the machine and carry its mark, so
+    that one no machine gave out wakes none. The Worker needs `SITE`, the
+    site's origin, beside `SEALING_KEY`. `PAGES` is a second origin of the
+    site's (best on another registrable domain) that answers what `openUrl`
+    says and 404 to all else: pages' frames are then loaded from there alone,
+    and the site's own `frame-src` has to name it. `HOOKS_LIMIT` and
+    `FRAMES_LIMIT` are Cloudflare's rate limit bindings, counted by machine and
+    caller. The caller is what the site says it is, in the header `throne-caller`
+    (`caller`, `address.ts`), which it sets on every request it hands on and takes
+    from none; a page's frame may load some hundreds of files at once.
+  - Its tests ask nobody outside: names under `.example` are answered by the
+    test itself (`hosts`, `test/running.ts`).
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window
   on a phone, shipped through TestFlight; see [The iPhone app](#the-iphone-app).
 - `packages/server`: a Bun server on the host, where herdr-core's socket is. It
@@ -1315,10 +1356,16 @@ checks the public client ID, name, redirect URI, grants, response type and
 `none` authentication method. `needs_client_metadata` indicates that automatic
 registration requires this setup.
 
-The callback is `GET /gw/oauth/callback` under the configured `redirectBase`
+The callback is `GET /gw/oauth/callback/<server>`, or `/gw/oauth/callback`
+for a client that the person registered and for one that a metadata document
+names (it is one for every server, and lists none of them), under the configured `redirectBase`
 (HTTPS or loopback origin). An empty value selects `https://<publicHostname>`
 (`THRONE_PUBLIC_HOSTNAME` or the first `THRONE_HOSTNAMES` entry), falling back
-to `http://127.0.0.1:<THRONE_PORT>`. A pending sign-in is valid once, for a
+to `http://127.0.0.1:<THRONE_PORT>`. A sign-in that comes back to
+another path than its own, or without the `iss` that its server says it sends,
+is refused, and so is a server whose sign-in page and token endpoint are on
+different registrable domains, unless whoever has the page says both are its
+own (`oneHouse`, `credentials.ts`). A pending sign-in is valid once, for a
 day, and survives a restart. An administrator whose browser cannot reach the
 callback (an agent on the admin `/mcp`) passes the redirect URL to
 `complete_gateway_server`, which makes the same checks. Refreshes run once per credential on use within

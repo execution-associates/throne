@@ -1,11 +1,15 @@
 // What the site does with a whole machine: takes everything out for its person, stops it and lets it
 // go on, and deletes it.
 import { expect, test } from "bun:test"
-import { as, base, start, stop, useMachines } from "./running.ts"
+import { createECDH, randomBytes } from "node:crypto"
+import { app, said, send, signsIn, stands, start as agent, tool, until } from "./agent.ts"
+import { meter, release, requests, script, vars } from "./outside.ts"
+import { as, base, onDisk, start, stop, useMachines } from "./running.ts"
 
-useMachines()
-const ann = as("account-ann-1")
-const bo = as("account-bo-22")
+useMachines({ ...vars, PAGES: "apart" })
+const ann = as("account-ann-1", true)
+const bo = as("account-bo-22", true)
+const cy = as("account-cy-33", true)
 const site = async (whose: string, does: string) => {
   const got = await fetch(base, { headers: { "x-test-account": whose, "x-test-does": does } })
   return { status: got.status, text: await got.text() }
@@ -23,14 +27,58 @@ test("everything of one account comes out as a file, with no secret's value and 
   const made = await ann.ask("POST", "/api/docs", { title: "Reef", text: "Two moorings." })
   expect(made.status).toBe(201)
   await ann.tool("ask_user", { question: "Paint the buoy?" })
-  const job = await ann.tool("create_job", { name: "tide", code: waits })
-  expect(job.isError).toBe(false)
-  // Its key is kept sealed, and shown this once.
-  const hook = await ann.tool("add_trigger", { job: "tide", kind: "webhook", auth: "github" })
-  expect(hook.isError).toBe(false)
-  const key = (JSON.parse(hook.text) as { webhook: { key: string } }).webhook.key
-  expect(key.length).toBeGreaterThan(20)
+  await tool(ann, "create_job", { name: "tide", code: waits })
   await bo.ask("POST", "/api/docs", { title: "Barnacle", text: "Not hers." })
+
+  // One of each kind that opens something, made as the person makes it.
+  const hook = await tool(ann, "add_trigger", { job: "tide", kind: "webhook", auth: "github" })
+  const bearer = await tool(ann, "add_trigger", { job: "tide", kind: "webhook", auth: "bearer" })
+  const push = await tool(ann, "create_push", { name: "Deploys", from: { webhook: "github" } })
+  signsIn("door.example", "registered-77")
+  const auth = randomBytes(16).toString("base64url")
+  for (const [method, path, body] of [
+    ["PUT", "/api/secrets", { name: "TIDES_KEY", value: "tides-key-0001" }],
+    ["PUT", "/api/agents/model-key", { key: "sk-own-key-of-ann-0001" }],
+    [
+      "PUT",
+      "/api/gateway/servers/charts",
+      app("charts", { auth: "bearer", bearer: "bearer-of-charts" }),
+    ],
+    ["PUT", "/api/gateway/servers/door", app("door")],
+    [
+      "PUT",
+      "/api/calendar",
+      { url: "https://calendar.example/ann/", user: "ann", password: "cal-pass-1" },
+    ],
+    [
+      "POST",
+      "/api/alerts/channels",
+      {
+        kind: "webhook",
+        name: "Ops",
+        enabled: true,
+        secrets: { url: "https://alerts.example/in/hidden-path", signing_secret: "signing-1" },
+      },
+    ],
+    [
+      "POST",
+      "/api/push/devices",
+      {
+        endpoint: "https://push.example/send/device-77",
+        keys: { p256dh: createECDH("prime256v1").generateKeys("base64url"), auth },
+        name: "Firefox",
+      },
+    ],
+  ] as const) {
+    const { status, body: answer } = await ann.ask(method, path, body)
+    expect({ path, done: status < 300, answer }).toMatchObject({ path, done: true })
+  }
+  const signIn = (await ann.ask("POST", "/api/gateway/servers/door/connect")).body
+  const state = new URL(signIn.authorizationUrl).searchParams.get("state")!
+  // And where the person themselves put one.
+  await tool(ann, "write_file", { path: "notes.txt", text: "It is tides-key-0001.", base: "" })
+  const told = await agent(ann, "Use tides-key-0001 and sk-own-key-of-ann-0001")
+  await stands(ann, told, "done")
 
   const { status, text } = await site("account-ann-1", "everything")
   expect(status).toBe(200)
@@ -44,14 +92,40 @@ test("everything of one account comes out as a file, with no secret's value and 
     title: "Reef",
     text: expect.stringContaining("Two moorings."),
   })
-  expect(lines.find((one) => one.table === "agent_asks")!.row.question).toBe("Paint the buoy?")
-  const secrets = lines.filter((one) => one.table === "secrets")
-  expect(secrets).toHaveLength(1)
-  expect(secrets.every((one) => one.row.value === "(not in this file)")).toBe(true)
-  expect(text).not.toContain(key)
-  expect(text).not.toContain("sealed:")
-  expect(text).not.toContain("Barnacle")
-})
+  const rows = (table: string) => lines.filter((one) => one.table === table).map((one) => one.row)
+  expect(rows("agent_asks")[0].question).toBe("Paint the buoy?")
+  expect(JSON.stringify(rows("cloud_lines"))).toContain("Hello.")
+  const file = rows("cloud_file_parts").map((one) => Buffer.from(one.bytes.base64, "base64") + "")
+  expect(file).toContain("It is ⟨secret TIDES_KEY⟩.")
+  // What there is of each is named.
+  expect(rows("secrets").length).toBeGreaterThan(6)
+  expect(rows("secrets").every((one) => one.value === "(not in this file)")).toBe(true)
+  expect(rows("alert_channels")[0]).toMatchObject({ name: "Ops", secret: "(not in this file)" })
+  const sealed = ["secrets", "chat_settings", "alert_channels"]
+    .flatMap((table) => onDisk(table).flatMap(Object.values))
+    .filter((one) => typeof one === "string")
+    .flatMap((one) => (one as string).match(/v1:[\w+/=]{38,}/g) ?? [])
+  expect(sealed.length).toBeGreaterThan(8)
+  for (const one of [
+    ...sealed,
+    hook.webhook.key,
+    bearer.webhook.key,
+    push.secret,
+    state,
+    auth,
+    "tides-key-0001",
+    "sk-own-key-of-ann-0001",
+    "bearer-of-charts",
+    "registered-77",
+    "cal-pass-1",
+    "hidden-path",
+    "signing-1",
+    "device-77",
+    "Barnacle",
+  ])
+    expect([one, text.includes(one)]).toEqual([one, false])
+  expect(text).not.toMatch(/\b(kept|sealed|v1):[\w+/]/)
+}, 60_000)
 
 test("one that is switched off answers nobody and does nothing, and goes on where it was", async () => {
   const ran = JSON.parse((await ann.tool("run_job", { job: "tide" })).text).run.id as string
@@ -78,6 +152,7 @@ test("one that is switched off answers nobody and does nothing, and goes on wher
 
 test("a deleted account's machine is empty, and stays shut; the others are as they were", async () => {
   const id = (await site("account-ann-1", "machine")).text
+  const [trigger] = (await ann.ask("GET", "/api/jobs/tide")).body.job.triggers
   expect(id).toMatch(/^[0-9a-f]{64}$/)
   expect((await site("account-ann-1", "forget")).status).toBe(200)
   const over = async () => {
@@ -85,7 +160,7 @@ test("a deleted account's machine is empty, and stays shut; the others are as th
     const { status, text } = await site("account-ann-1", "everything")
     expect([status, text]).toEqual([410, '{"error":"this machine was deleted"}'])
     // Its webhooks name it, and wake nothing.
-    const hook = await fetch(`${base}/hooks/jobs/trg_x/${id}`, { method: "POST", body: "{}" })
+    const hook = await fetch(base + trigger.path, { method: "POST", body: "{}" })
     expect(hook.status).toBe(410)
   }
   await over()
@@ -101,6 +176,92 @@ test("a deleted account's machine is empty, and stays shut; the others are as th
   expect((await site("account-ann-1", "forget")).status).toBe(200)
   await over()
 }, 60_000)
+
+test("what a machine was in the middle of ends with it, and what a model used is told first", async () => {
+  // Everything that holds something open: an agent's answer, a page's streams, a doc's live editing.
+  let hangs = true
+  script("a long answer", () => (hangs ? { hang: "It begins" } : "Done now."))
+  const address = await agent(cy, "a long answer")
+  await until(async () => (await said(cy, address)).includes("a long answer") && requests.at(-1))
+  const asked = requests.at(-1)!
+  const headers = { "x-test-account": "account-cy-33", "x-test-person": "1" }
+  const listens = () =>
+    Promise.all(
+      ["/api/fleet", "/api/files/opened"].map((path) =>
+        fetch(base + path, { headers: { ...headers, accept: "text/event-stream" } }),
+      ),
+    )
+  const ends = async (streams: Response[]) => {
+    for (const one of streams)
+      expect(await Promise.race([one.text(), Bun.sleep(5000).then(() => "it goes on")])).not.toBe(
+        "it goes on",
+      )
+  }
+  const streams = await listens()
+  const { doc } = await tool(cy, "create_doc", { title: "Open", text: "x" })
+  const socket = new WebSocket(`${base.replace("http", "ws")}/ws/docs/${doc.id}`, {
+    headers,
+  } as never)
+  await new Promise((open) => socket.addEventListener("message", open, { once: true }))
+  const closed = new Promise((done) => socket.addEventListener("close", done))
+  await tool(cy, "write_file", { path: "sea/index.html", text: "<h1>Sea</h1>", base: "" })
+  const { page, tab } = await tool(cy, "open_page", { path: "sea" })
+  const at = `/api/pages/${page}/${String(tab).slice(2)}`
+  const shown = async () => (await cy.get(at, { method: "HEAD" })).headers.get("throne-page-frame")!
+  let frame = await shown()
+  const framed = () => fetch(frame, { headers: { "sec-fetch-dest": "iframe" } })
+  expect((await framed()).status).toBe(200)
+  const push = await tool(cy, "create_push", { name: "Gulls", from: { webhook: "bearer" } })
+  const post = () =>
+    fetch(base + new URL(push.source.url ?? push.source.path, base).pathname, {
+      method: "POST",
+      headers: { authorization: `Bearer ${push.secret}` },
+      body: "{}",
+    })
+  expect((await post()).status).toBeWithin(200, 300)
+
+  const spent = meter.spent.length
+  expect((await site("account-cy-33", "rest")).status).toBe(200)
+  // Told by now, once, though the answer never ended.
+  expect(meter.spent.slice(spent)).toMatchObject([{ agent: address, cut: true }])
+  await until(async () => asked.gone)
+  await ends(streams)
+  await closed
+  expect([(await framed()).status, (await post()).status]).toEqual([503, 503])
+  for (const one of await listens()) expect(one.status).toBe(503)
+  release()
+  await Bun.sleep(1000)
+  expect(meter.spent.length).toBe(spent + 1)
+
+  hangs = false
+  // Let go on, the turn that was cut off is taken up again.
+  await site("account-cy-33", "go")
+  await stands(cy, address, "done")
+  expect(await said(cy, address)).toContain("Done now.")
+  frame = await shown()
+  expect((await framed()).status).toBe(200)
+
+  // The same for good; a meter that can't be told has the site ask again, and nothing is left of it.
+  hangs = true
+  const before = requests.length
+  await send(cy, address, "a long answer")
+  await until(async () => requests.length > before && (await said(cy, address)).length > 0)
+  const last = await listens()
+  const told = meter.spent.length
+  meter.down = true
+  expect((await site("account-cy-33", "forget")).status).toBe(500)
+  await ends(last)
+  expect((await cy.ask("GET", "/api/fleet")).status).toBe(410)
+  expect([(await framed()).status, (await post()).status]).toEqual([410, 410])
+  expect(onDisk("cloud_agents").some((one) => one.address === address)).toBe(false)
+  meter.down = false
+  expect((await site("account-cy-33", "forget")).status).toBe(200)
+  expect(meter.spent.length).toBe(told + 1)
+  release()
+  await Bun.sleep(500)
+  expect((await site("account-cy-33", "forget")).status).toBe(200)
+  expect(meter.spent.length).toBe(told + 1)
+}, 90_000)
 
 test("none of it is done for what is no account's id", async () => {
   for (const does of ["machine", "rest", "everything", "forget"])

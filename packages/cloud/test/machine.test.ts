@@ -3,8 +3,8 @@ import { expect, test } from "bun:test"
 import { as, base, start, stop, useMachines } from "./running.ts"
 
 useMachines()
-const ann = as("account-ann-1")
-const bo = as("account-bo-22")
+const ann = as("account-ann-1", true)
+const bo = as("account-bo-22", true)
 
 test("throne's own tools make, change and find a doc, and the page's address reads the same one", async () => {
   const { result } = await ann.rpc("tools/list", {})
@@ -93,10 +93,10 @@ test("two accounts at work at the same moment neither wait for nor see each othe
 
 test("a doc is edited live, by its own account alone", async () => {
   const { body } = await ann.ask("POST", "/api/docs", { title: "Live", text: "Low tide." })
-  const first = (whose: string) =>
+  const first = (whose: string, person = true) =>
     new Promise<string>((resolve) => {
       const socket = new WebSocket(`${base.replace("http", "ws")}/ws/docs/${body.doc.id}`, {
-        headers: { "x-test-account": whose },
+        headers: { "x-test-account": whose, ...(person ? { "x-test-person": "1" } : {}) },
       } as never)
       socket.binaryType = "arraybuffer"
       const done = (what: string) => {
@@ -110,4 +110,6 @@ test("a doc is edited live, by its own account alone", async () => {
     })
   expect(JSON.parse(await first("account-ann-1"))).toMatchObject({ type: "hello", level: "manage" })
   expect(await first("account-bo-22")).toBe("closed 4404")
+  // What a program would read there is looked through by nobody.
+  expect(await first("account-ann-1", false)).toStartWith("closed")
 })

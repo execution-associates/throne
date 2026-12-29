@@ -5,9 +5,11 @@
 // an object that the machine made for that part alone.
 import { WorkerEntrypoint } from "cloudflare:workers"
 import { createHash } from "node:crypto"
-import ipaddr from "ipaddr.js"
+import type { Definition } from "../../../server/src/gateway/codemode-messages.ts"
+import type { CodeCalls } from "../apps/code.ts"
 import type { Env } from "../guard.ts"
 import kitText from "../job-kit.ts"
+import { isPublic } from "../public.ts"
 import { runtime } from "../settings.ts"
 import type { Modules } from "./modules.ts"
 import type { PartEnv, PartSdk } from "./part.ts"
@@ -33,12 +35,15 @@ const version = createHash("sha256")
 
 /** The job's modules with those of the kit they come to: most of Effect is not. */
 function whole(job: Modules): Modules {
-  kit ??= JSON.parse(kitText) as Kit
   const all: Record<string, Modules[string]> = { "main.js": { js: main }, ...job }
   const wanted = ["bare.js", "part.js"]
   for (const one of Object.values(job))
     if ("js" in one)
       for (const [, name] of one.js.matchAll(/"(?:\.\.\/)+kit\/([^"]+)"/g)) wanted.push(name!)
+  return withKit(all, wanted)
+}
+function withKit(all: Record<string, Modules[string]>, wanted: string[]): Modules {
+  kit ??= JSON.parse(kitText) as Kit
   for (const name of wanted) {
     const own = kit[name]
     if (!own) throw new Error(`there is no ${name.replace(/\.js$/, "")} in the cloud`)
@@ -88,15 +93,63 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   part(id: string, code: () => Promise<Modules>, env: PartEnv, sdk: PartSdk): Promise<number> {
     return this.script(id, code).part(env, sdk)
   }
-}
 
-/** Whether anyone on the internet reaches it by this name. */
-export function isPublic(url: URL): boolean {
-  if (url.protocol !== "https:" && url.protocol !== "http:") return false
-  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "")
-  return ipaddr.isValid(host)
-    ? ipaddr.process(host).range() === "unicast"
-    : host.includes(".") && !/\.(localhost|local|internal|home\.arpa)$/i.test(host)
+  /** Whether a connected server's schemas are sound, and what is given fits them (apps/schema.ts). */
+  schema(request: string): Promise<boolean> {
+    // One for all of a machine's checks: nothing of one stays for the next, and each has the limit.
+    const isolate = this.env.LOADER.get(`schema:${this.ctx.props.machine}:${version}`, () => ({
+      ...runtime,
+      mainModule: "main.js",
+      modules: withKit({ "main.js": { js: `export { default } from "./kit/schema.js"\n` } }, [
+        "schema.js",
+      ]),
+      env: {},
+      globalOutbound: null,
+      limits: { cpuMs: 1000, subRequests: 1 },
+    })).getEntrypoint() as { check(request: string): Promise<boolean> }
+    return isolate.check(request)
+  }
+
+  /**
+   * Runs code mode's code once, in an isolate that nothing else ever runs in, with no network at
+   * all; answers what it came to, as JSON.
+   */
+  async code(
+    body: string,
+    tools: ReadonlyArray<Definition>,
+    calls: CodeCalls | null,
+    timeoutMs: number,
+  ): Promise<string> {
+    const { props } = this.ctx
+    const isolate = this.env.LOADER.get(`code:${props.machine}:${crypto.randomUUID()}`, () => ({
+      compatibilityDate: "2026-12-17",
+      compatibilityFlags: [],
+      mainModule: "main.js",
+      modules: withKit(
+        {
+          "main.js": {
+            js: `import { codeWorker } from "./kit/code.js"\nexport default codeWorker(async (codemode, console) => {\n${body}\n})\n`,
+          },
+        },
+        ["code.js"],
+      ),
+      env: {},
+      globalOutbound: null,
+      limits: { cpuMs: 10_000, subRequests: 50 },
+    })).getEntrypoint() as { run(...given: unknown[]): Promise<string> }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      // As this call is answered, Cloudflare ends whatever of it still goes on.
+      return await Promise.race([
+        isolate.run(tools, calls),
+        new Promise<never>((_, no) => {
+          timer = setTimeout(() => no(new Error("Sandbox timeout")), timeoutMs)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
 }
 
 /**
@@ -112,7 +165,7 @@ export class Net extends WorkerEntrypoint<Env> {
         status: 403,
       })
     const { method, headers, body, signal } = request
-    return fetch(url.href, {
+    return this.out(url, {
       method,
       headers,
       body,
@@ -121,5 +174,9 @@ export class Net extends WorkerEntrypoint<Env> {
       cache: "no-store",
       cf: { cacheEverything: false },
     } as RequestInit)
+  }
+  /** Past every check. */
+  protected out(url: URL, init: RequestInit): Promise<Response> {
+    return fetch(url.href, init)
   }
 }

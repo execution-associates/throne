@@ -4,7 +4,7 @@ import { action, ActionError, type ThroneAction } from "../../actions.ts"
 import { BotToolTokens } from "../../bot-tools.ts"
 import { admin, gatewayContext } from "../http.ts"
 import { type Caller, owner, secureURL } from "../registry.ts"
-import { aggregate, type Policy, type Runtime, type Subscription } from "./model.ts"
+import { aggregate, callbackUrl, type Policy, type Runtime, type Subscription } from "./model.ts"
 
 function destination(value: string, origin = false) {
   const url = secureURL(value)
@@ -213,7 +213,7 @@ export async function authorized(rt: Runtime, sub: Subscription): Promise<boolea
     sub.mode === "webhook" &&
     (!p.callbackOrigin ||
       (sub.callback !== null &&
-        sub.callback !== `${p.callbackOrigin}/hooks/mcp-events/${sub.route}`))
+        sub.callback !== callbackUrl(rt, p.callbackOrigin, sub.route ?? "")))
   )
     return false
   if (

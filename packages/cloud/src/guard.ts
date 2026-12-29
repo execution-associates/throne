@@ -5,15 +5,33 @@
 //
 // It holds the machine's alarm too: an object inside another (a facet) can set none.
 import { DurableObject } from "cloudflare:workers"
-import { createHash, hkdfSync } from "node:crypto"
+import { createHash } from "node:crypto"
+import { sealingKey } from "./address.ts"
+import { Ledger } from "./agents/ledger.ts"
+import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
+import { endLive, joinLive, type Live, tellLive } from "./agents/pages.ts"
 import { runtime } from "./settings.ts"
 import program from "./throne.txt"
 
-export interface Env {
+export interface Env extends ModelEnv {
   readonly GUARDS: DurableObjectNamespace<Guard>
   readonly LOADER: WorkerLoader
   /** What each machine's own sealing key is made from: 32 bytes or more, in base64. */
   readonly SEALING_KEY: string
+  /** The origin of the site that its machines are reached at. */
+  readonly SITE: string
+  /** The origin that pages' frames are loaded from, if the site gives them one; it serves nothing else. */
+  readonly PAGES?: string
+  /**
+   * How often one caller may knock at one machine unknown, at a webhook or for a page's files.
+   * Without them only the machine itself says when it is too much.
+   */
+  readonly HOOKS_LIMIT?: Limit
+  readonly FRAMES_LIMIT?: Limit
+}
+/** Cloudflare's rate limiting binding. */
+export interface Limit {
+  limit(of: { key: string }): Promise<{ success: boolean }>
 }
 
 const version = createHash("sha256")
@@ -23,19 +41,33 @@ const version = createHash("sha256")
   .slice(0, 16)
 /** When to look again at a machine that could not say. */
 const againMs = 60_000
+/** How long those who read a model's answer have to say what it used, once it is ended. */
+const haltMs = 2_000
+
+const gone = () => Response.json({ error: "this machine was deleted" }, { status: 410 })
 
 export class Guard extends DurableObject<Env> {
+  private readonly ledger = new Ledger(this.ctx.storage, this.env)
+  /** The calls to models under way here, and what ends each. */
+  private readonly calls = new Map<string, AbortController>()
+
   private machine() {
     return this.ctx.facets.get("throne", () => {
       const id = this.ctx.id.toString()
-      const worker = this.env.LOADER.get(`${id}:${version}`, () => ({
+      // Its settings are part of the name: an isolate that is there is never given others.
+      const site = new URL(this.env.SITE).origin
+      const pages = new URL(this.env.PAGES ?? site).origin
+      const worker = this.env.LOADER.get(`${id}:${version}:${site}:${pages}`, () => ({
         ...runtime,
         mainModule: "throne.js",
         modules: { "throne.js": program },
         env: {
           SEALING_KEY: sealingKey(this.env.SEALING_KEY, id),
           MACHINE: id,
+          SITE: site,
+          PAGES: pages,
           HOST: this.ctx.exports.Host({ props: { machine: id } }),
+          AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
         },
         // What it fetches is what somebody typed or a connected app said: public addresses alone.
         globalOutbound: this.ctx.exports.Net({}),
@@ -44,13 +76,50 @@ export class Guard extends DurableObject<Env> {
     })
   }
 
-  override fetch(request: Request): Response | Promise<Response> {
-    // Said here: a machine that rests is not woken to say it.
-    if (this.gone()) return gone()
-    if (this.resting())
-      return Response.json({ error: "this machine is switched off for now" }, { status: 503 })
-    return this.machine().fetch(request)
+  override async fetch(request: Request): Promise<Response> {
+    // Said here: a machine that is over, or rests, is not woken to say it.
+    const no = this.no()
+    if (no) return no
+    return (
+      (await joinLive(request, this.ctx, () => this.machine().fleet())) ??
+      this.machine().fetch(request)
+    )
   }
+
+  // What the machine's agents ask through their host (agents/host.ts).
+  async ask(call: ModelCall): Promise<Response> {
+    const no = this.no()
+    if (no) return no
+    const stop = new AbortController()
+    this.calls.set(call.id, stop)
+    return askModel(this.env, call, {
+      machine: this.ctx.id.toString(),
+      ledger: this.ledger,
+      net: this.ctx.exports.Net({}) as { fetch(request: Request): Promise<Response> },
+      stop,
+      over: () => this.calls.delete(call.id),
+    })
+  }
+  /** Nobody waits for this call, or for any: each is ended, and counted by whoever has it. */
+  async left(id?: string): Promise<void> {
+    const live = new Set(this.calls.keys())
+    for (const [one, stop] of this.calls) if (id === undefined || one === id) stop.abort()
+    await this.ledger.left(id, live)
+  }
+  /** Ends every stream that a page of this account holds, now: whoever signed out hears no more. */
+  async endStreams(): Promise<void> {
+    endLive(this.ctx)
+    // One that does nothing has no other, and is not begun for it.
+    if (!this.no()) await this.machine().endStreams()
+  }
+  tell(live: Live, frame: string): number {
+    if (this.no()) return 0
+    return tellLive(this.ctx, live, frame)
+  }
+  /** A page that left. Being told so is all there is to do. */
+  webSocketClose(): void {}
+
+  // ---- a whole machine, for the site (worker.ts) ----------------------------------------------
 
   /** Deleted, for good: nothing takes this mark away, and nothing wakes a machine that has it. */
   private gone(): boolean {
@@ -59,14 +128,41 @@ export class Guard extends DurableObject<Env> {
   private resting(): boolean {
     return this.ctx.storage.kv.get<boolean>("resting") === true
   }
+  /** Why nothing is done here now; undefined for a machine that goes. */
+  private no(): Response | undefined {
+    if (this.gone()) return gone()
+    return this.resting()
+      ? Response.json({ error: "this machine is switched off for now" }, { status: 503 })
+      : undefined
+  }
+
+  /**
+   * Ends all that is under way: what its pages hear, its agents' turns, its jobs. What a model was
+   * asked is counted, as far as it got, and the meter told of it. False while the meter has not heard.
+   */
+  private async halt(end: () => void): Promise<boolean> {
+    endLive(this.ctx)
+    for (const stop of this.calls.values()) stop.abort()
+    // Each is counted by whoever reads it, who has the last word on what it used.
+    for (const late = Date.now() + haltMs; this.calls.size > 0 && Date.now() < late;)
+      await new Promise((done) => setTimeout(done, 20))
+    end()
+    await this.ledger.left(undefined, new Set())
+    await this.ledger.tell()
+    return this.ledger.owes() === undefined
+  }
 
   /** Stops all that the machine does, or lets it go on; what it keeps stays as it is. */
   async rest(on: boolean): Promise<void> {
     if (this.gone() || on === this.resting()) return
     if (on) {
+      // First, so that nothing begins meanwhile.
       this.ctx.storage.kv.put("resting", true)
-      await this.ctx.storage.deleteAlarm()
-      this.ctx.facets.abort("throne", new Error("this machine is switched off for now"))
+      const told = await this.halt(() =>
+        this.ctx.facets.abort("throne", new Error("this machine is switched off for now")),
+      )
+      if (told) await this.ctx.storage.deleteAlarm()
+      else await this.ctx.storage.setAlarm(Date.now() + againMs)
     } else {
       this.ctx.storage.kv.delete("resting")
       // It says itself what is due, and when to look again.
@@ -80,42 +176,44 @@ export class Guard extends DurableObject<Env> {
     return this.machine().everything()
   }
 
-  /** Nothing of the machine is left but that it is over, so that nothing under way begins another. */
+  /**
+   * Nothing of the machine is left but that it is over. What it kept goes at once; what a model still
+   * has to be counted for is told first, and until it is this fails, to be asked again.
+   */
   async forget(): Promise<void> {
-    // Before, so that nothing begins it anew meanwhile, and after, since that deletes this too.
     this.ctx.storage.kv.put("gone", true)
-    this.ctx.facets.delete("throne")
+    const told = await this.halt(() => this.ctx.facets.delete("throne"))
     await this.ctx.storage.deleteAlarm()
+    if (!told) throw new Error("the meter has not heard yet what the machine used")
     await this.ctx.storage.deleteAll()
     this.ctx.storage.kv.put("gone", true)
+    this.ledger.open()
   }
 
   /** When the machine is to be woken next: its own word alone (jobs/host.ts). */
   async lookAt(at: number | null): Promise<void> {
-    if (this.gone() || this.resting()) return
-    if (at === null) await this.ctx.storage.deleteAlarm()
-    else await this.ctx.storage.setAlarm(at)
+    if (this.no()) return
+    const soonest = Math.min(at ?? Infinity, this.ledger.owes() ?? Infinity)
+    if (soonest === Infinity) await this.ctx.storage.deleteAlarm()
+    else await this.ctx.storage.setAlarm(soonest)
   }
 
   override async alarm(): Promise<void> {
-    if (this.gone() || this.resting()) return
+    if (this.gone()) return
+    if (this.resting()) {
+      // The meter alone is still to hear.
+      await this.ledger.tell()
+      if (this.ledger.owes() !== undefined) await this.ctx.storage.setAlarm(Date.now() + againMs)
+      return
+    }
     // Set first: the machine sets its own in the course of it, and this one stands if it cannot.
     await this.ctx.storage.setAlarm(Date.now() + againMs)
+    // The meter is told beside it: one that does not answer holds nothing up.
+    this.ctx.waitUntil(this.ledger.tell())
     try {
       await this.machine().tick()
     } catch (error) {
       console.error("the machine did not look:", String(error))
     }
   }
-}
-
-const gone = () => Response.json({ error: "this machine was deleted" }, { status: 410 })
-
-/** Each machine's own, so that the one all are made from stays here. */
-const sealingKey = (from: string, machine: string): string => {
-  const key = Buffer.from(from, "base64")
-  if (key.length < 32) throw new Error("SEALING_KEY is not 32 bytes or more in base64")
-  return Buffer.from(hkdfSync("sha256", key, machine, "throne cloud machine", 32)).toString(
-    "base64",
-  )
 }

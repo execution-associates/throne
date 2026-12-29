@@ -1,7 +1,7 @@
 // Every row of Settings, section by section: the one list the sections, the
 // search in the header and the command palette are drawn from. `words` are the
 // fields inside a row, by their labels, so searching for a field finds its row.
-import { machines, offers } from "../machines/machines.ts"
+import { machines, offers, says } from "../machines/machines.ts"
 import type { SettingsSection } from "../routes.ts"
 
 export interface SettingsRow {
@@ -11,6 +11,8 @@ export interface SettingsRow {
   readonly words: ReadonlyArray<string>
   /** Too big to open in place: it has a page of its own under its section. */
   readonly page?: true
+  /** What only a throne on no machine has, which says so (`says`). */
+  readonly needs?: string
 }
 
 export const settingsSections: ReadonlyArray<{
@@ -79,6 +81,10 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Install",
     "Sign in",
   ]),
+  {
+    ...row("agents", "allowed-tools", "Allowed tools", ["Use without asking"]),
+    needs: "GET agents/allowed-tools",
+  },
   row("agents", "repos", "Repo folders", ["Git repos directories"]),
   row("agents", "naming", "Naming", [
     "Auto-title new agents and terminals",
@@ -97,6 +103,10 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   ]),
 
   row("models", "providers", "Providers", ["Add a provider"]),
+  {
+    ...row("models", "model-key", "Your own key", ["Anthropic API key"]),
+    needs: "PUT agents/model-key",
+  },
   row("models", "claude-api", "Claude API", [
     "API key",
     "Admin API key",
@@ -227,14 +237,16 @@ const sets: Readonly<Record<string, string>> = {
   "server/log": "GET log/settings",
 }
 /** Whether this page has the row: what the machine in front can't do has none. */
-export const hasRow = (section: SettingsSection, id: string): boolean => {
+const has = ({ section, id, needs }: SettingsRow): boolean => {
   if (id === "beside" && machines() === undefined) return false
+  if (needs !== undefined && !says(needs)) return false
   const what = sets[`${section}/${id}`]
   return what === undefined || offers(what)
 }
 /** The rows this page has. */
-export const shown = (): ReadonlyArray<SettingsRow> =>
-  settingsRows.filter((one) => hasRow(one.section, one.id))
+export const shown = (): ReadonlyArray<SettingsRow> => settingsRows.filter(has)
+export const hasRow = (section: SettingsSection, id: string): boolean =>
+  shown().some((one) => one.section === section && one.id === id)
 /** The sections this page has: one without a row isn't there. */
 export const shownSections = () =>
   settingsSections.filter(({ id }) => shown().some((one) => one.section === id))
@@ -247,13 +259,12 @@ export const findSettings = (query: string): ReadonlyArray<FoundSetting> => {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (words.length === 0) return []
   const holds = (value: string) => words.every((word) => value.toLowerCase().includes(word))
-  const rows = shown()
+  const all = shown()
+  const rows = all
     .filter((one) =>
       one.id === "advanced" ? holds(one.title) : holds(`${sectionLabel(one.section)} ${one.title}`),
     )
     .map((one) => ({ row: one, field: null }))
-  const fields = shown().flatMap((one) =>
-    one.words.filter(holds).map((field) => ({ row: one, field })),
-  )
+  const fields = all.flatMap((one) => one.words.filter(holds).map((field) => ({ row: one, field })))
   return [...rows, ...fields]
 }

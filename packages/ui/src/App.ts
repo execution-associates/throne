@@ -29,6 +29,7 @@ import {
   themeSchemaPath,
 } from "@throne/protocol"
 import { Effect, type Option, Queue, Schedule, Schema, Stream } from "effect"
+import { readNow } from "./domain/news.ts"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
 import { keepSendKey } from "./domain/sendKey.ts"
@@ -228,7 +229,7 @@ import {
   SavePinOn,
   UnlockMachine,
 } from "./machines/commands.ts"
-import { machines, offers } from "./machines/machines.ts"
+import { hasTerminals, machines, offers } from "./machines/machines.ts"
 import { cameForward, noteFront, takeFirst, withKnown } from "./machines/known.ts"
 import { besideChanges, outcomes } from "./machines/watch.ts"
 import {
@@ -935,12 +936,13 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       hint: project.path,
       group: "Actions",
     })
-    items.push({
-      id: `term:${project.path}`,
-      label: `New terminal in ${project.name}`,
-      hint: project.path,
-      group: "Actions",
-    })
+    if (hasTerminals())
+      items.push({
+        id: `term:${project.path}`,
+        label: `New terminal in ${project.name}`,
+        hint: project.path,
+        group: "Actions",
+      })
   }
   const seen = seenOf(model)
   items.push({
@@ -1491,11 +1493,15 @@ const shortcutRows = (model: AppModel) => {
       whileModal: true,
       message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }),
     }),
-    ...on("terminal", {
-      whileModal: true,
-      message: AppMessage.OpenedCreator({ kind: "terminal", path: "" }),
-    }),
-    ...on("pane-terminal", { message: AppMessage.PressedNewTerminal() }),
+    ...(hasTerminals()
+      ? [
+          ...on("terminal", {
+            whileModal: true,
+            message: AppMessage.OpenedCreator({ kind: "terminal", path: "" }),
+          }),
+          ...on("pane-terminal", { message: AppMessage.PressedNewTerminal() }),
+        ]
+      : []),
     ...on("turn-tabs", { message: AppMessage.PressedTurnPane() }),
     ...on("mode", { message: AppMessage.CycledMode() }),
     ...on("expand", { message: AppMessage.PressedExpand() }),
@@ -1601,7 +1607,23 @@ export const App = Html.component({
   },
   update: ($, message) => {
     // A menu's choice acts on the model with the menu already gone.
-    const model = message._tag === "ChoseMenu" ? { ...$.model, menu: null } : $.model
+    const chosen = message._tag === "ChoseMenu" ? { ...$.model, menu: null } : $.model
+    // An answer that is being written has no news of its own: it is read as it comes.
+    const writes = [agentOnScreen(chosen), peekTerminal(chosen)].some(
+      (one) => one?.status?.state === "working",
+    )
+    const known = chosen.readAt ?? {}
+    const readAt =
+      writes && /^Ticked(Sdk|Peek)Stream$/.test(message._tag)
+        ? known
+        : readNow(
+            message._tag,
+            chosen.world.news,
+            known,
+            `${AppRoute.print(chosen.route)} ${chosen.peek?.target ?? ""} ${JSON.stringify(chosen.agentView)}`,
+          )
+    if (readAt === undefined) return $.model
+    const model = readAt === known ? chosen : { ...chosen, readAt }
     const world = model.world
     const now = model.now
 
@@ -2654,7 +2676,7 @@ export const App = Html.component({
         const terminal = peekChat(model)
         return terminal === undefined
           ? model
-          : $.run(
+          : $.set(model).run(
               LoadSdkStream.make({
                 address: terminal.address,
                 after: model.sdkLive[terminal.address]?.next ?? 0,
@@ -2988,6 +3010,7 @@ export const App = Html.component({
             core: fleet.core,
             fleetLoaded: true,
             terminals: fleet.terminals,
+            ...(fleet.news === undefined ? {} : { news: fleet.news }),
           },
           // An answer is done once its terminal has moved on from the dialog it answered.
           answered: Object.fromEntries(
@@ -3099,12 +3122,14 @@ export const App = Html.component({
       case "UnlockedMachine":
         return $.run(UnlockMachine.make({ machine: message.machine }))
       case "LostFleet":
-        // A machine without agents has no fleet to be heard of, and nothing is missing.
-        return $.set(
-          withWorld(
+        // What failed meanwhile is read again once it is back. A machine without agents has no fleet
+        // to be heard of, and nothing is missing.
+        return $.set({
+          ...withWorld(
             offers("GET fleet") ? { connected: false } : { connected: true, fleetLoaded: true },
           ),
-        )
+          readAt: {},
+        })
       case "TickedReads": {
         const rev = world.askRev + 1
         const reads = $.set(withWorld({ askRev: rev }))
@@ -3446,12 +3471,12 @@ export const App = Html.component({
           : next
       }
       case "TickedUiState":
-        return $.run(LoadUiState.make())
+        return $.set(model).run(LoadUiState.make())
       // The session on screen: its claude.ai page, while its remote control is on.
       case "TickedSdkStream": {
         const terminal = agentOnScreen(model)
         if (!terminal || !streamsLive(terminal)) return model
-        return $.run(
+        return $.set(model).run(
           LoadSdkStream.make({
             address: terminal.address,
             after: model.sdkLive[terminal.address]?.next ?? 0,
@@ -3519,7 +3544,7 @@ export const App = Html.component({
       case "TickedRemote": {
         const terminal =
           botSessionOnScreen(model) ?? agentOnScreen(model) ?? botTerminalOnScreen(model)
-        return terminal ? $.run(LoadRemote.make({ address: terminal.address })) : $.model
+        return terminal ? $.set(model).run(LoadRemote.make({ address: terminal.address })) : $.model
       }
       case "ClickedResumeExited": {
         const ended = world.terminals.find((one) => one.address === message.address && !one.live)
@@ -3550,7 +3575,7 @@ export const App = Html.component({
           },
         })
       case "TickedRemotes":
-        return $.run(LoadRemotes.make())
+        return $.set(model).run(LoadRemotes.make())
       case "LoadedRemotes": {
         const changed = Object.entries(message.remote).some(
           ([address, url]) => model.remote[address] !== url,
@@ -4312,14 +4337,14 @@ export const App = Html.component({
           const address = parkedAddress(here.id)
           const transcript = world.transcripts[address]
           if (transcript?.state === "absent") return model
-          return $.run(LoadTranscript.make({ address, after: transcript?.cursor ?? "" }))
+          return $.set(model).run(LoadTranscript.make({ address, after: transcript?.cursor ?? "" }))
         }
         // The agent beside the theme editor, whose chat shows there.
         const beside = agentOnScreen(model) === undefined ? themeAgentOf(model) : undefined
         if (beside) {
           const transcript = world.transcripts[beside.address]
           if (transcript?.state === "absent") return model
-          return $.run(
+          return $.set(model).run(
             LoadTranscript.make({ address: beside.address, after: transcript?.cursor ?? "" }),
           )
         }
@@ -4333,7 +4358,7 @@ export const App = Html.component({
           return model
         const transcript = world.transcripts[terminal.address]
         if (transcript?.state === "absent") return model
-        return $.run(
+        return $.set(model).run(
           LoadTranscript.make({ address: terminal.address, after: transcript?.cursor ?? "" }),
         )
       }
@@ -6384,7 +6409,7 @@ export const App = Html.component({
                     backgroundImage: `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")`,
                   }),
         ),
-        Help(h, model.help, model.helpQuery),
+        Help(h, model.help, model.helpQuery, hasTerminals()),
         Inbox(h, model),
         MeetingDetails(h, model),
         model.creator.n > 0 &&

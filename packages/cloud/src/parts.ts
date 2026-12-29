@@ -1,0 +1,209 @@
+// What a cloud machine has beside its docs and jobs (machine.ts), put together: its agents and their
+// asks, its files and pages, its secrets, the apps it is connected to, and what it tells the person.
+import type { Db } from "@throne/chat-server/pg"
+import type { ThroneAction } from "../../server/src/actions.ts"
+import { pruneNative } from "../../server/src/gateway/events/native.ts"
+import { owner } from "../../server/src/gateway/registry.ts"
+import type { route } from "../../server/src/http.ts"
+import { EventLog } from "../../server/src/log/log.ts"
+import type { Sealer } from "../../server/src/sealer.ts"
+import { sealSecrets } from "../../server/src/secrets.ts"
+import { Agents } from "./agents/agents.ts"
+import { Heard } from "./agents/heard.ts"
+import type { AgentHost } from "./agents/host.ts"
+import { type AppsPart, cloudApps } from "./apps/apps.ts"
+import { cloudSecrets, type SecretsPart } from "./apps/secrets.ts"
+import { appTools } from "./apps/tools.ts"
+import { Chores } from "./chores.ts"
+import { cloudFiles } from "./files/files.ts"
+import type { Host } from "./jobs/host.ts"
+import type { Here } from "./address.ts"
+import type { Beside, Jobs } from "./jobs/jobs.ts"
+import { cloudNotices } from "./notices/notices.ts"
+import { cloudPushes } from "./notices/pushes.ts"
+import { cloudPages } from "./pages/pages.ts"
+
+export interface PartsDeps {
+  readonly db: Db
+  readonly sealer: Sealer
+  readonly here: Here
+  readonly site: string
+  /** The origin that pages' frames are loaded from. */
+  readonly pages: string
+  readonly host: Pick<Host, "code" | "schema">
+  readonly net: AgentHost
+  /** Every action the machine serves, which are its agents' tools. */
+  readonly actions: () => ReadonlyArray<ThroneAction>
+  readonly hold: (work: Promise<unknown>) => void
+  readonly jobs: () => Jobs
+}
+export interface Parts {
+  readonly log: EventLog
+  readonly agents: Agents
+  readonly secrets: SecretsPart
+  readonly apps: AppsPart
+  /** What jobs have to do with. */
+  readonly beside: Beside
+  readonly chores: Chores
+  /** Does what may make, change or answer an ask. */
+  readonly answering: <A>(work: () => Promise<A>) => Promise<A>
+  /** Before anything is answered. */
+  readonly begin: () => Promise<void>
+  /** Goes on with what was cut off, once all of the machine is there. */
+  readonly goOn: () => Promise<void>
+  readonly actions: ReadonlyArray<ThroneAction>
+  readonly routes: ReadonlyArray<ReturnType<typeof route>>
+}
+
+export async function parts(deps: PartsDeps): Promise<Parts> {
+  const { db, sealer, here, site, jobs, hold } = deps
+  // A connected app's token, a calendar's password: what throne keeps in the clear on a machine that
+  // is the person's own. A sign-in under way is looked into where it lies, and seals its own secrets.
+  sealSecrets({
+    seal: (plain) => sealer.seal(plain),
+    open: (sealed) => sealer.open(sealed),
+    plain: (name) => name.startsWith("oauth-pending:"),
+  })
+  const secrets = cloudSecrets(db, sealer)
+  const log = new EventLog(db, secrets.known)
+  const show = (frame: string) => deps.net.tell("opened", frame)
+  const came = () => heard.look()
+  const files = cloudFiles(db, show, (address) => agents.ownerAt(address) !== undefined)
+  const pages = cloudPages({
+    db,
+    files,
+    here,
+    site,
+    pages: deps.pages,
+    show,
+    ownerAt: (address) => agents.ownerAt(address),
+    came,
+  })
+  const pushes = cloudPushes({
+    db,
+    sealer,
+    log,
+    site,
+    here,
+    jobs,
+    events: () => apps.events,
+    came,
+  })
+  const apps = cloudApps({
+    db,
+    site,
+    here,
+    host: deps.host,
+    log,
+    hidden: secrets.hiddenAnswer,
+    push: pushes.take,
+    changing: (work) => jobs().changing(work),
+    target: async (principal) => agents.target(principal),
+    came,
+    replaced: (server) => agents.replaced(server),
+  })
+  const notices = cloudNotices({
+    db,
+    sealer,
+    site,
+    asks: () => agents.asks.asks,
+    terminals: () => agents.terminals(),
+    hold,
+  })
+  const answering: Parts["answering"] = async (work) => {
+    const answer = await jobs().asking(work)
+    hold(notices.sweep())
+    return answer
+  }
+  const agents = await Agents.open({
+    db,
+    log,
+    secrets,
+    sealer,
+    net: deps.net,
+    apps: (address) =>
+      appTools(apps.gateway, {
+        ...owner,
+        ...(address === "" ? {} : { principal: `agent:${address}` }),
+      }),
+    filed: (...ask) => hold(jobs().changing(() => notices.asked(...ask))),
+    forgetPage: pages.forget,
+    free: () => heard.look(),
+    changing: (work) => jobs().changing(work),
+    asking: answering,
+    hold,
+    idle: (agent) => jobs().happened("agent_idle", agent),
+    actions: deps.actions,
+  })
+  const heard = new Heard({
+    db,
+    terminals: () => agents.terminals(),
+    send: (address, text, ifState) => agents.send(address, text, ifState),
+    events: apps.events,
+    pages: pages.events,
+    pushes: pushes.delivery,
+    hold: (work) => hold(jobs().changing(() => work)),
+  })
+  /** One that changes when there is next something to do. */
+  const timed = (all: ReadonlyArray<ThroneAction>): ReadonlyArray<ThroneAction> =>
+    all.map((one) =>
+      one.method === "GET"
+        ? one
+        : { ...one, run: (args: never) => jobs().changing(async () => one.run(args)) },
+    )
+  return {
+    log,
+    agents,
+    secrets,
+    apps,
+    beside: {
+      pushTo: pushes.hooks.pushTo,
+      bindHooks: pushes.hooks.bindHooks,
+      hookNames: pushes.hooks.names,
+      alerts: notices.alerts,
+      alerted: notices.settled,
+    },
+    chores: new Chores(
+      db,
+      log,
+      // The events first: what comes in by one may be pushed on at once.
+      [
+        { name: "events", next: apps.next, tick: apps.tick },
+        { name: "pushes", next: pushes.next, tick: pushes.tick },
+        {
+          name: "agents",
+          next: async () => (await agents.at()) ?? undefined,
+          tick: () => agents.tick(),
+        },
+        { name: "heard", next: () => heard.next(), tick: () => heard.pass() },
+        { name: "notices", next: notices.next, tick: notices.tick },
+      ],
+      [pushes.prune, () => pruneNative(db), apps.prune],
+    ),
+    answering,
+    begin: async () => {
+      await secrets.begin()
+      await apps.begin()
+    },
+    goOn: async () => {
+      await agents.begin()
+      heard.look()
+    },
+    actions: [
+      ...agents.actions,
+      ...files.actions,
+      ...pages.actions,
+      ...apps.actions,
+      ...timed(pushes.actions),
+      ...timed(notices.actions),
+    ],
+    routes: [
+      ...secrets.routes,
+      ...files.routes,
+      ...pages.routes,
+      ...apps.routes,
+      ...pushes.routes,
+      ...notices.routes,
+    ],
+  }
+}

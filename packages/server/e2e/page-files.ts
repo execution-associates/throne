@@ -124,7 +124,12 @@ export async function run(s: System, access: string, address: string) {
       (await fetch(access + path, { headers: { origin: "null" }, ...init })).status
     const folder = at!.slice(0, at!.lastIndexOf("/"))
     const [, , owner, id, token] = folder.split("/")
-    assert.equal(await status(`${folder}/buoy.svg`), 200)
+    const as = (dest: string) => ({ headers: { origin: "null", "sec-fetch-dest": dest } })
+    assert.equal(await status(`${folder}/buoy.svg`, as("image")), 200)
+    // Sent to somebody else, a picture that can hold a form is no page on throne's address.
+    for (const dest of ["document", "iframe", "embed", "object"])
+      assert.equal(await status(`${folder}/buoy.svg`, as(dest)), 403)
+    assert.equal(await status(`${folder}/buoy.svg`), 403)
     assert.equal(await status(`${folder}/buoy.svg`, { method: "POST" }), 403)
     assert.equal(await status(`${folder}/missing.svg`), 404)
     assert.equal(await status(`${folder}/.env`), 404)

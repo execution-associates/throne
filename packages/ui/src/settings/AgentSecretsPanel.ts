@@ -168,7 +168,10 @@ const uses = <M>(h: Html.H<M>, secret: AgentSecret) => {
  */
 export const AgentSecretsPanel = Html.component({
   name: "AgentSecretsPanel",
-  props: Schema.Struct({}),
+  props: Schema.Struct({
+    /** Whether throne is on a machine: 1Password, the tap and a command to hand a value to are there. */
+    machine: Schema.Boolean,
+  }),
   model: Schema.Struct({
     loaded: Schema.NullOr(AgentSecrets),
     draft: Draft,
@@ -253,11 +256,13 @@ export const AgentSecretsPanel = Html.component({
     Failed: ($, { reason }) => $.evolve({ error: reason, saving: false }),
   },
   view: (h, model) => {
+    const { machine } = h.props
     const panel = {
       title: "Secrets",
       hook: "agent-secrets",
-      description:
-        "Every key your agents, bots and jobs use, kept sealed. A command gets one with throne secret exec NAME -- command, a job by naming it in its settings, an API by sending it to its host as a header. Every value is masked as ⟨secret NAME⟩ in what a session sends its model; an agent can reveal one (read_secret) or unmask it in its own session. A value is never shown here, and they change only from this machine's own throne, never through Access.",
+      description: !machine
+        ? "Every key your jobs and connected apps use, kept sealed. A job gets one by naming it in its settings. Wherever a value would show, in a chat, a file an agent reads or a tool's answer, it stands as ⟨secret NAME⟩: no agent here is given it. A value is never shown here, and only you change them, signed in on this page."
+        : "Every key your agents, bots and jobs use, kept sealed. A command gets one with throne secret exec NAME -- command, a job by naming it in its settings, an API by sending it to its host as a header. Every value is masked as ⟨secret NAME⟩ in what a session sends its model; an agent can reveal one (read_secret) or unmask it in its own session. A value is never shown here, and they change only from this machine's own throne, never through Access.",
     }
     const error = model.error !== null && ErrorLine(h, model.error)
     if (model.absent) return Panel(h, panel, Empty(h, "Not available on this throne."))
@@ -383,31 +388,40 @@ export const AgentSecretsPanel = Html.component({
           "name",
           "Name",
           { placeholder: "RUNPOD_API_KEY", readonly: editing !== null },
-          "The variable throne secret exec sets: letters, digits and underscores.",
+          machine
+            ? "The variable throne secret exec sets: letters, digits and underscores."
+            : "What a job calls it: letters, digits and underscores.",
         ),
         input(
           "value",
           "Value",
           { type: "password", placeholder: editing === null ? "" : "Leave empty to keep it" },
-          editing === null
-            ? "The key itself, kept in throne and never shown again, or op://vault/item/field to read it from 1Password."
-            : "A new value or op:// reference replaces the saved one; left empty, the saved one stays.",
+          !machine
+            ? editing === null
+              ? "The key itself, kept sealed and never shown again."
+              : "A new value replaces the saved one; left empty, the saved one stays."
+            : editing === null
+              ? "The key itself, kept in throne and never shown again, or op://vault/item/field to read it from 1Password."
+              : "A new value or op:// reference replaces the saved one; left empty, the saved one stays.",
         ),
         input("note", "Note", { placeholder: "What it is for" }, "Optional."),
-        input(
-          "host",
-          "Send to host",
-          { placeholder: "api.example.com" },
-          "Optional: throne's tap sets it as a header on every request your sessions make to this one host, so they call the API without holding the key. Empty: not sent.",
-        ),
-        draft.host.trim() !== "" &&
+        machine &&
+          input(
+            "host",
+            "Send to host",
+            { placeholder: "api.example.com" },
+            "Optional: throne's tap sets it as a header on every request your sessions make to this one host, so they call the API without holding the key. Empty: not sent.",
+          ),
+        machine &&
+          draft.host.trim() !== "" &&
           input(
             "header",
             "Header",
             { placeholder: "Authorization" },
             "The header that carries it.",
           ),
-        draft.host.trim() !== "" &&
+        machine &&
+          draft.host.trim() !== "" &&
           input(
             "template",
             "Header value",

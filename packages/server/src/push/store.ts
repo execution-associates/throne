@@ -109,7 +109,38 @@ export class PushStore {
     private readonly now: () => number = Date.now,
     /** Whether that terminal is the target's own: its status would only wake it again. */
     private readonly own: (target: PushTarget, address: string) => boolean = () => false,
+    /** How much of one source may wait, and come in a day, where it is somebody else's disk (packages/cloud). */
+    private readonly most?: { readonly waiting: number; readonly day: number },
   ) {}
+
+  /** What each source took today, counted once from what is remembered. */
+  private readonly taken = new Map<string, { day: number; n: number }>()
+  /** Refuses what is too much, before anything of it is kept: its sender tries again, or loses it. */
+  private async room(source: string): Promise<void> {
+    const { most } = this
+    if (!most) return
+    const day = Math.floor(this.now() / 86_400_000)
+    let taken = this.taken.get(source)
+    if (taken?.day !== day) {
+      const row = await this.db.get<{ n: number }>(
+        "SELECT count(*) AS n FROM push_seen WHERE source=? AND at>=?",
+        source,
+        day * 86_400_000,
+      )
+      this.taken.set(source, (taken = { day, n: row?.n ?? 0 }))
+    }
+    if (taken.n >= most.day) throw new PushError("this has sent as much as it may in a day", 429)
+    if (
+      await this.db.get(
+        `SELECT 1 FROM push_deliveries WHERE state IN ('waiting','digest','deciding')
+           AND route IN (SELECT id FROM push_routes WHERE source=?) LIMIT 1 OFFSET ?`,
+        source,
+        most.waiting - 1,
+      )
+    )
+      throw new PushError("too much of this waits to be taken", 503)
+    taken.n++
+  }
 
   /**
    * `accept` one at a time, for a caller in no transaction of its own (a
@@ -421,6 +452,7 @@ export class PushStore {
           ? item.id
           : `sha256:${sha(item.id)}`
     return this.db.tx(async () => {
+      await this.room(source.id)
       const { changes } = await this.db.run(
         "INSERT INTO push_seen(source,id,at) VALUES (?,?,?) ON CONFLICT DO NOTHING",
         source.id,

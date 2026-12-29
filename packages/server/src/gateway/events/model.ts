@@ -79,6 +79,18 @@ export interface Policy {
 export interface Runtime {
   db: Db
   log?: EventLog
+  /**
+   * How events can come here, the best first; push, poll and webhook when unset. A throne that is
+   * only woken now and then (packages/cloud) holds no stream open.
+   */
+  takes?: ReadonlyArray<EventDeliveryMode>
+  /**
+   * What a server's subscription may take of a throne that is woken for it (packages/cloud): pages
+   * and ms of one poll, and how soon it is looked at again at the soonest, whatever the server says.
+   */
+  most?: { readonly pages: number; readonly ms: number; readonly soonestMs: number }
+  /** The path a server delivers a webhook's events at, on the callback origin. */
+  hookPath?: (route: string) => string
   /** Takes an event for a push source, in the transaction that acknowledges it. */
   push?: (source: string, item: PushItem) => Promise<unknown>
   gateway: Gateway
@@ -89,6 +101,9 @@ export interface Runtime {
   poke: () => void
   abort: (id: string) => void
 }
+/** Where a server delivers the events of a subscription. */
+export const callbackUrl = (rt: Pick<Runtime, "hookPath">, origin: string, route: string) =>
+  origin + (rt.hookPath?.(route) ?? `/hooks/mcp-events/${route}`)
 export const aggregate = (server: string | null, name: string) =>
   server ? `${server}_${name}` : name
 export const hash = (value: unknown) =>

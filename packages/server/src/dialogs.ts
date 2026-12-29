@@ -153,8 +153,8 @@ const ruleLine = /^\s*─{8,}\s*$/
 const dashLine = /^\s*╌{8,}\s*$/
 /** A dialog's question: "Do you want to proceed?", "Do you want to create notes.txt?". */
 const questionLine = /^\s*(?:Do you want|Would you like)\b.*\?\s*$/
-/** The most of a dialog's body a card is sent: a long diff is cut. */
-const bodyLines = 60
+/** The most of a dialog's body a card is sent. A terminal shows fewer: only a dialog of throne's own comes near. */
+const bodyLines = 400
 
 /**
  * A permission dialog as its screen shows it, read between the rule above it

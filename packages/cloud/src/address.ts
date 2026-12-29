@@ -1,54 +1,168 @@
 // How the site addresses an account's cloud machine through the door (worker.ts).
 //
-// Two ways, by who asks. A person the site signed in is named by their account, on a host that only
-// the site can say. A webhook's caller is signed in nowhere, so its address has to name the machine
-// itself: `/hooks/jobs/<trigger>/<machine>`, the machine by its Durable Object's id. That id
+// By who asks. A person the site signed in is named by their account, on a host that only the site
+// can say; and where the site knows that it is the person at their own page, by the cookie of their
+// sign-in and not a token that a program holds, it says that too, which alone lets a secret be
+// changed (server/src/http.ts, `Admitted.person`).
+//
+// Others are signed in nowhere: a webhook's caller, and a page's frame, which has an origin of its
+// own that no cookie is sent from. Their addresses have to name the machine themselves:
+// `/hooks/jobs/<trigger>/<machine>-<mark>`, and as much for what is pushed in (`/hooks/in/…`) and a
+// connected server's events (`/hooks/mcp-events/…`), `/page-files/<machine>-<mark>/…`, the machine by its Durable Object's
+// id. That id
 // - is made by Cloudflare from the account's and cannot be turned back into it, so whoever holds a
 //   webhook's address learns nothing of whose it is but that two of them are one machine's;
 // - cannot be made up: Cloudflare refuses one that this Worker's namespace did not make, so a
 //   stranger with a guess wakes nobody's machine and makes no new one;
 // - opens nothing. It gets a caller to that one path, where the webhook's own key or signature is
-//   asked for (server/src/jobs/hook.ts), and is no secret.
+//   asked for (jobs/hook.ts, push/hook.ts, gateway/events/inbound.ts of the server), or a page's token (server/src/page-assets.ts), and is no
+//   secret.
+//
+// Beside the machine is a mark, which only that machine can make for that address (`marked`): the
+// door asks no machine about an address that none of them gave out.
+import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto"
+
 const host = "machine.throne.internal"
-const hooks = "hooks.throne.internal"
+const persons = "person.machine.throne.internal"
+const nobodys = "nobody.throne.internal"
 /** An account's id, as the site's sign-in made it. */
 const account = /^[A-Za-z0-9_-]{8,128}$/
-export const isAccount = (id: string): boolean => account.test(id)
-const hook = /^\/hooks\/jobs\/(trg_[A-Za-z0-9]{1,64})\/([0-9a-f]{64})$/
+const machine = "[0-9a-f]{64}"
+const mark = "[0-9a-f]{20}"
+const hook = new RegExp(
+  `^(/hooks/(?:(?:jobs/trg|in/src)_[A-Za-z0-9]{1,64}|mcp-events/[A-Za-z0-9_-]{16,64}))/(${machine})-(${mark})$`,
+)
+const frame = new RegExp(`^/page-files/(${machine})-(${mark})((?:/[^/]+){3})(?:/.*)?$`)
 
-/** Where `account`'s machine answers what was asked at `url`. */
-export function machineUrl(whose: string, url: string | URL): string {
-  if (!isAccount(whose)) throw new Error("not an account's id")
+/** Who a machine is asked by, as the door tells it: the address says so, and nothing in a request can. */
+export type Asker = "person" | "account" | "nobody"
+const askers: Readonly<Record<Asker, string>> = {
+  person: "person.throne.internal",
+  account: "throne.internal",
+  nobody: "nobody.throne.internal",
+}
+/** Where the door itself asks a machine for the person's open page. */
+export const personsPage = `https://${askers.person}`
+export const askerOf = (url: URL): Asker =>
+  url.host === askers.person ? "person" : url.host === askers.account ? "account" : "nobody"
+
+/**
+ * Where `account`'s machine answers what was asked at `url`. `person`: the site knows it by the
+ * cookie of a person's own sign-in. Anything else that may act for the account, a token above all,
+ * is not that.
+ */
+export function machineUrl(whose: string, url: string | URL, by?: { person: boolean }): string {
   const { pathname, search } = new URL(url)
-  return `https://${host}/${whose}${pathname}${search}`
+  return `https://${by?.person === true ? persons : host}/${accountOf(whose)}${pathname}${search}`
+}
+
+/** Refused where it is no account's id. */
+export const accountOf = (whose: string): string => {
+  if (!account.test(whose)) throw new Error("not an account's id")
+  return whose
 }
 
 /** Whose machine an address names, and what is asked of it; undefined for any other address. */
 export function machineOf(address: string): { account: string; url: string } | undefined {
   const url = new URL(address)
-  if (url.host !== host || url.protocol !== "https:") return undefined
+  if ((url.host !== host && url.host !== persons) || url.protocol !== "https:") return undefined
   const [, whose = ""] = url.pathname.split("/", 2)
-  if (!isAccount(whose)) return undefined
+  if (!account.test(whose)) return undefined
   const path = url.pathname.slice(whose.length + 1) || "/"
-  return { account: whose, url: `https://throne.internal${path}${url.search}` }
+  const by = askers[url.host === persons ? "person" : "account"]
+  return { account: whose, url: `https://${by}${path}${url.search}` }
 }
 
-/** The path of a webhook that `machine` keeps, on the site's own address. */
-export const hookPath = (trigger: string, machine: string): string =>
-  `/hooks/jobs/${trigger}/${machine}`
-
-/** Where a webhook's caller is answered, who asked at `url` and is nobody the site knows; undefined for any other path. */
-export function hookUrl(url: string | URL): string | undefined {
-  const { pathname } = new URL(url)
-  return hook.test(pathname) ? `https://${hooks}${pathname}` : undefined
+/** A machine, and the key it seals with, which only it and the door have. */
+export interface Here {
+  readonly machine: string
+  readonly key: string
 }
+/** Each machine's own, so that the one all are made from stays with the Worker. */
+export const sealingKey = (from: string, machine: string): string => {
+  const key = Buffer.from(from, "base64")
+  if (key.length < 32) throw new Error("SEALING_KEY is not 32 bytes or more in base64")
+  return Buffer.from(hkdfSync("sha256", key, machine, "throne cloud machine", 32)).toString(
+    "base64",
+  )
+}
+const markOf = (key: string, path: string) =>
+  createHmac("sha256", key).update(`address\0${path}`).digest("hex").slice(0, 20)
 
-/** The machine a webhook's address names, and all that may be asked of it so. */
-export function hookOf(address: string): { machine: string; url: string } | undefined {
-  const url = new URL(address)
-  if (url.host !== hooks || url.protocol !== "https:") return undefined
-  const [, trigger, machine] = hook.exec(url.pathname) ?? []
-  return trigger && machine
-    ? { machine, url: `https://throne.internal/hooks/jobs/${trigger}` }
+/** One of throne's own paths for callers who are signed in nowhere, as it is on this machine. */
+export const openPath = (path: string, { machine, key }: Here): string =>
+  `${path}/${machine}-${markOf(key, path)}`
+/** Below which every frame's files are. */
+export const pageFiles = "/page-files/"
+/** Where the file of a page is that throne knows as `path`: its page, its id, its token, its name. */
+export function framePath(path: string, { machine, key }: Here): string {
+  const page = path.split("/", 3).join("/")
+  return `${pageFiles}${machine}-${markOf(key, `${pageFiles}${page}`)}/${path}`
+}
+/** The other way round, for the machine that it is on. */
+export const ownFrame = (path: string, machine: string): string | undefined =>
+  frame.exec(path)?.[1] === machine
+    ? pageFiles + path.slice(pageFiles.length + machine.length + 22)
+    : undefined
+
+/**
+ * Where a request came from, as the site says it: the one header of its kind that a machine or the
+ * door is told, set by the site on every request it hands on and by nobody else.
+ */
+export const caller = "throne-caller"
+
+/** The site's origins: its own, and the one that pages' frames are loaded from, if that is another. */
+export interface Origins {
+  readonly site: string
+  readonly pages?: string | undefined
+}
+/**
+ * Where one is answered who asked at `url` and is nobody the site knows; undefined for any other
+ * address: the site's own to answer, or at the pages' origin, which has nothing else, by nobody.
+ */
+export function openUrl(url: string | URL, { site, pages = site }: Origins): string | undefined {
+  const { pathname, search, origin } = new URL(url)
+  const apart = new URL(pages).origin !== new URL(site).origin
+  const there = origin === new URL(pages).origin
+  return (frame.test(pathname) && (there || !apart)) || (hook.test(pathname) && !(there && apart))
+    ? `https://${nobodys}${pathname}${search}`
     : undefined
 }
+
+/** The machine that such an address names, its mark and all that may be asked of it so. */
+export interface Open {
+  readonly machine: string
+  readonly url: string
+  readonly method: ReadonlyArray<string>
+  readonly frame: boolean
+  readonly path: string
+  readonly mark: string
+}
+export function openOf(address: string): Open | undefined {
+  const url = new URL(address)
+  if (url.host !== nobodys || url.protocol !== "https:") return undefined
+  const [, path, hooks, sign] = hook.exec(url.pathname) ?? []
+  if (path && hooks)
+    return {
+      machine: hooks,
+      url: `https://${askers.nobody}${path}`,
+      method: ["POST"],
+      frame: false,
+      path,
+      mark: sign!,
+    }
+  const [, frames, by, page] = frame.exec(url.pathname) ?? []
+  return frames
+    ? {
+        machine: frames,
+        url: `https://${askers.nobody}${url.pathname}${url.search}`,
+        method: ["GET", "HEAD"],
+        frame: true,
+        path: pageFiles + page!.slice(1),
+        mark: by!,
+      }
+    : undefined
+}
+/** Whether the machine that it names gave this address out. `from`: what every machine's key is made from. */
+export const marked = (from: string, { machine, path, mark }: Open): boolean =>
+  timingSafeEqual(Buffer.from(mark), Buffer.from(markOf(sealingKey(from, machine), path)))

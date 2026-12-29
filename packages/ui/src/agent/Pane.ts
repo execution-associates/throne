@@ -1,3 +1,4 @@
+import { hasTerminals } from "../machines/machines.ts"
 import { Html } from "effect/ui/html"
 import { ariaKeys, withKeyInBrackets } from "../domain/shortcuts.ts"
 import type { View } from "effect/ui"
@@ -312,6 +313,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
             sideShown && share(),
             // Another shell under the agent, as the side area's + starts one.
             o.host !== undefined &&
+              hasTerminals() &&
               h.button
                 .key("add")
                 .class(
@@ -367,7 +369,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                   asks: asks.length,
                   horizontal,
                   expanded,
-                  canAdd: o.host !== undefined,
+                  canAdd: o.host !== undefined && hasTerminals(),
                   drop: model.tabDrop?.page === page ? model.tabDrop : null,
                 }),
               h.div

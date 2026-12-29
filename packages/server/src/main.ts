@@ -37,7 +37,6 @@ import { BotTargets, migrateBotJobs } from "./jobs/bot-target.ts"
 import { JobRunner, notStarted } from "./jobs/runner.ts"
 import { Services } from "./jobs/services.ts"
 import { Pipelines } from "./jobs/pipeline.ts"
-import type { JobSettings } from "./jobs/spec.ts"
 import { JobError, JobStore } from "./jobs/store.ts"
 import { serveJobUi } from "./jobs/ui.ts"
 import { AgentAsks } from "./agent-asks.ts"
@@ -142,8 +141,8 @@ import { Away, PushDelivery } from "./push/deliver.ts"
 import { PushTrouble } from "./push/trouble.ts"
 import { pushHookPath, servePushHook } from "./push/hook.ts"
 import { readable } from "./push/match.ts"
-import type { PushItem } from "./push/model.ts"
-import { PushError, PushStore } from "./push/store.ts"
+import { jobHooks } from "./push/jobs.ts"
+import { PushStore } from "./push/store.ts"
 import { mayTake, resume, unwatch, watch, watching } from "./push/watch.ts"
 import { EventLog } from "./log/log.ts"
 import { logSends } from "./log/messages.ts"
@@ -981,57 +980,14 @@ const decideLimiter = new HookLimiter({ perMinute: 120, burst: 60 })
 const pushDoor = new HookLimiter({ perMinute: 600, burst: 100 })
 const pushHook = (request: Request, id: string) =>
   servePushHook(request, id, { store: pushStore, limiter: pushLimiter, door: pushDoor })
-const pushTo = async (ref: string, item: PushItem) => {
-  const source = await pushStore.source(ref)
-  if (!source?.enabled) throw new PushError("the webhook this pushes to is not there any more", 404)
-  if (source.kind !== "webhook") throw new PushError(`${source.name} is an MCP event`, 409)
-  return pushStore.accept(source, item)
-}
-/** The webhooks a job's settings name, each by its id; one it says how to make is made. */
-const bindHooks = async (
-  given: NonNullable<JobSettings["hooks"]>,
-  had: ReadonlyArray<string>,
-  job?: { readonly id: string; readonly name: string },
-): Promise<Record<string, string>> => {
-  const bound: Record<string, string> = {}
-  const itself = (as: string) =>
-    new JobError(`${as}: that webhook starts ${job?.name}, which would start itself`, 409)
-  for (const [as, ref] of Object.entries(given)) {
-    if (typeof ref === "string" && had.includes(ref)) {
-      bound[as] = ref
-      continue
-    }
-    const name = typeof ref === "string" ? ref : ref.name
-    let source = await pushStore.source(name)
-    if (!source && typeof ref !== "string") {
-      const to = (ref as { to?: { job?: string } | null }).to?.job
-      if (job !== undefined && (to === job.id || to === job.name)) throw itself(as)
-      const create = everyAction.find((one) => one.name === "create_push")!
-      await runAction(create, { ...ref, from: { job: true } })
-      source = await pushStore.source(name)
-    }
-    if (!source) throw new JobError(`${as}: there is no webhook named ${name} (list_webhooks)`, 422)
-    if (source.kind !== "webhook") throw new JobError(`${as}: ${name} is an MCP event`, 422)
-    const starts = (await pushStore.routes(source.id)).map((one) => one.target)
-    if (job && starts.some((one) => one?.kind === "job" && one.id === job.id)) throw itself(as)
-    bound[as] = source.id
-  }
-  return bound
-}
-/** The jobs bound to each webhook, as they are now. */
-const boundJobs = async () => {
-  const bound = new Map<string, Array<{ id: string; name: string }>>()
-  for (const { id, name, hooks } of await store.all<{
-    id: string
-    name: string
-    hooks: Record<string, unknown>
-  }>(
-    "SELECT id,name,spec->'settings'->'hooks' AS hooks FROM jobs WHERE spec->'settings'->'hooks' IS NOT NULL ORDER BY name",
-  ))
-    for (const hook of new Set(Object.values(hooks)))
-      if (typeof hook === "string") bound.set(hook, [...(bound.get(hook) ?? []), { id, name }])
-  return bound
-}
+const { pushTo, bindHooks, boundJobs } = jobHooks({
+  store: pushStore,
+  create: (input) =>
+    runAction(
+      everyAction.find((one) => one.name === "create_push")!,
+      { ...input },
+    ),
+})
 // A recovered run can start its script before the local listener is up; its SDK calls wait for it.
 const localListening = Promise.withResolvers<string>()
 const jobAlerts = new JobAlerts(jobStore, alerts)

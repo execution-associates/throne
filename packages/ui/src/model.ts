@@ -1,3 +1,4 @@
+import { hasTerminals } from "./machines/machines.ts"
 import { Schema } from "effect"
 import { TextSettings } from "./domain/text.ts"
 import { SdkLive } from "./domain/sdk.ts"
@@ -300,6 +301,8 @@ export const AppModel = Schema.Struct({
   ompCatalogs: Schema.optionalKey(Schema.Record(Schema.String, OmpCatalog)),
   /** Whether throne's kept UI state has been read once (seeding it from this browser if empty). */
   uiStateRead: Schema.Boolean,
+  /** Which news each of the page's reads has read (domain/news.ts). */
+  readAt: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
   /** The tooltip that shows, by its id: one at a time. */
   tip: Schema.NullOr(Schema.String),
   /** The agent, bot or terminal shown over the page from its sidebar row. */
@@ -489,8 +492,10 @@ export const viewOf = (
       model.world.transcripts[terminal.address]?.state !== "absent"
       ? "chat"
       : "terminal"
-    : // A phone shows an agent only as its Chat: a terminal does not work well there.
-      model.narrow && terminal.labels["throne.kind"] !== "terminal" && agentLike(terminal)
+    : // A phone shows an agent only as its Chat: a terminal does not work well there. Nor does what has none.
+      (model.narrow || !hasTerminals()) &&
+        terminal.labels["throne.kind"] !== "terminal" &&
+        agentLike(terminal)
       ? "chat"
       : (model.agentView[terminal.name ?? terminal.address.replaceAll("/", "~")] ??
         // An API-credits agent opens on its Chat everywhere: its terminal is a plain render.
@@ -503,8 +508,9 @@ export const viewOf = (
           ? "chat"
           : "terminal"))
 
-/** Whether there is no choice of Chat or Terminal here, and so none to keep: a phone, or the panel in Claude. */
-export const chatOnly = (model: { readonly narrow: boolean }): boolean => model.narrow || inClaude()
+/** Whether there is no choice of Chat or Terminal here, and so none to keep: a phone, the panel in Claude, or a throne with no terminals. */
+export const chatOnly = (model: { readonly narrow: boolean }): boolean =>
+  model.narrow || inClaude() || !hasTerminals()
 
 /** Where a bot's Chat or Terminal pick is kept: beside the agents' views, under a key no agent id has. */
 export const botViewKey = (name: string) => `bot:${name}`
@@ -512,6 +518,9 @@ export const botViewKey = (name: string) => `bot:${name}`
 /** The tab a bot opens on: its last pick of Chat or Terminal, and Chat on a phone or before any pick. */
 export const botViewOf = (model: AppModel, name: string): "chat" | "terminal" =>
   !chatOnly(model) && model.agentView[botViewKey(name)] === "terminal" ? "terminal" : "chat"
+
+/** Throne in the cloud, where whatever an agent wrote may come from a page it read, and nobody sits at a machine of theirs. */
+export const inCloud = (model: AppModel): boolean => model.world.news !== undefined
 
 /** The programs whose conversation throne reads as a chat: Claude Code, and omp (its session read as Claude Code's). */
 export const chatPrograms: ReadonlySet<string> = new Set(["claude", "omp"])

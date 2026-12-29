@@ -1,6 +1,7 @@
 import { Icon } from "../icons.ts"
 import type { Html } from "effect/ui/html"
 import { machineOf, ownAgents, isTerminal } from "../domain/fleet.ts"
+import { hasTerminals } from "../machines/machines.ts"
 import { GatewaySection } from "../gateway/GatewaySection.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
@@ -9,6 +10,7 @@ import { KeysButton } from "../shell/Rail.ts"
 import { Bar } from "../ui.ts"
 import { AgentSecretsPanel } from "./AgentSecretsPanel.ts"
 import { AgentsSection } from "./AgentsSection.ts"
+import { AllowedToolsPanel } from "./AllowedToolsPanel.ts"
 import { AlertsSection } from "./AlertsSection.ts"
 import { Appearance, ThemeBench, Themes } from "./Appearance.ts"
 import { CalendarPanel } from "./CalendarPanel.ts"
@@ -16,12 +18,13 @@ import { CloudflarePanel } from "./CloudflarePanel.ts"
 import { LinkedVaultsPanel } from "./LinkedVaultsPanel.ts"
 import { MachinesSection } from "./MachinesSection.ts"
 import { DecisionModelsPanel } from "./DecisionModelsPanel.ts"
+import { ModelKeyPanel } from "./ModelKeyPanel.ts"
 import { ModelsSection } from "./ModelsSection.ts"
 import { LogPanel, LogRow } from "./LogPanel.ts"
 import { MachinesPanel } from "./MachinesPanel.ts"
 import { ExportDocsPanel } from "./ExportDocsPanel.ts"
 import { NotificationsSection } from "./NotificationsSection.ts"
-import { sectionLabel, type SettingsRow, settingsRowOf } from "./rows.ts"
+import { hasRow, sectionLabel, type SettingsRow, settingsRowOf } from "./rows.ts"
 import { LinkPanel } from "./LinkPanel.ts"
 import { linked } from "../linked/marker.ts"
 import { ServerPanel } from "./ServerPanel.ts"
@@ -54,6 +57,12 @@ const runsByMachine = (model: AppModel): Record<string, ReadonlyArray<string>> =
   return runs
 }
 
+const Agents = (h: Html.H<AppMessage>, { world }: AppModel, open: string | null) =>
+  AgentsSection(h, {
+    props: { open, core: world.core, machines: world.machines, providers: world.providers },
+    onEmit,
+  })
+
 const Section = (
   h: Html.H<AppMessage>,
   model: AppModel,
@@ -65,13 +74,13 @@ const Section = (
     case "appearance":
       return Appearance(h, model, open)
     case "agents":
-      return AgentsSection(h, {
-        props: { open, core: world.core, machines: world.machines, providers: world.providers },
-        onEmit,
-      })
+      return hasRow("agents", "allowed-tools")
+        ? SettingList(h, AllowedToolsPanel(h, { props: { open }, onEmit }), Agents(h, model, open))
+        : Agents(h, model, open)
     case "models":
       return SettingList(
         h,
+        hasRow("models", "model-key") && ModelKeyPanel(h, { props: { open }, onEmit }),
         ModelsSection(h, {
           props: {
             open,
@@ -144,7 +153,7 @@ const Page = (h: Html.H<AppMessage>, model: AppModel, row: SettingsRow) => {
         },
       })
     default:
-      return AgentSecretsPanel(h, { props: {}, onEmit })
+      return AgentSecretsPanel(h, { props: { machine: hasTerminals() }, onEmit })
   }
 }
 

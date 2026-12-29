@@ -1,3 +1,4 @@
+import { setSaid } from "../machines/machines.ts"
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
@@ -67,6 +68,27 @@ describe("Settings › the search", () => {
     assert.deepStrictEqual(names("dimming"), ["appearance/background: Dimming"])
     assert.strictEqual(names("naming")[0], "agents/naming")
     assert.deepStrictEqual(names("  "), [])
+  })
+
+  it("finds what throne has to offer first only where it does", () => {
+    const names = (can?: ReadonlyArray<string>) => {
+      setSaid(can)
+      try {
+        return ["allowed tools", "own key"].flatMap((query) =>
+          findSettings(query)
+            .filter(({ field }) => field === null)
+            .map(({ row }) => row.id),
+        )
+      } finally {
+        setSaid(undefined)
+      }
+    }
+    assert.deepStrictEqual(names(), [])
+    assert.deepStrictEqual(names(["GET agents/allowed-tools"]), ["allowed-tools"])
+    assert.deepStrictEqual(names(["GET agents/allowed-tools", "PUT agents/model-key"]), [
+      "allowed-tools",
+      "model-key",
+    ])
   })
 
   it.effect("the arrows and Enter go to a field's row, and mark the field", () =>

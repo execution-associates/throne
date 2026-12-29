@@ -209,7 +209,7 @@ export function gatewayActions(gateway: Gateway) {
       path: path + "/connect",
       input,
       description:
-        "Start OAuth for this administrator and return the authorization URL to open. A browser signed in to throne finishes by itself. Otherwise, take the URL the provider redirects it to (…/gw/oauth/callback?code=…&state=…) and pass it to complete_gateway_server within a day.",
+        "Start OAuth for this administrator and return the authorization URL to open. A browser signed in to throne finishes by itself. Otherwise, take the URL the provider redirects it to (…/gw/oauth/callback…?code=…&state=…) and pass it to complete_gateway_server within a day.",
       run: ({ id }) => {
         const user = admin()
         return gateway.credentials.start(db.get(id), user)
@@ -237,14 +237,12 @@ export function gatewayActions(gateway: Gateway) {
         const given = Object.entries(fields).filter((f): f is [string, string] => !!f[1])
         if (callbackUrl !== undefined && given.length)
           throw new ActionError("Pass callbackUrl or its parts, not both")
-        const query =
-          callbackUrl === undefined
-            ? new URLSearchParams(given)
-            : URL.parse(callbackUrl)?.searchParams
+        const back = callbackUrl === undefined ? undefined : URL.parse(callbackUrl)
+        const query = callbackUrl === undefined ? new URLSearchParams(given) : back?.searchParams
         // An incomplete call is refused before it uses the sign-in up.
         if (!query?.get("state") || !(query.get("code") || query.get("error")))
           throw new ActionError("Pass the provider's whole redirect URL, or its code and state")
-        const result = await gateway.credentials.complete(query, user, id)
+        const result = await gateway.credentials.complete(query, user, id, back?.pathname)
         if (!result.ok) throw new ActionError(result.reason)
         // Read again: the server may have changed while the code was exchanged.
         return { server: await gateway.refresh(db.get(id), user) }
