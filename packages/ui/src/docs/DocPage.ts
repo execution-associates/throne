@@ -419,9 +419,17 @@ export const DocPage = Html.component({
     SucceededRenameDoc: ($, { doc }) =>
       $.evolve({
         doc: (was) =>
-          was === null || was.updatedAt > doc.updatedAt
+          was === null
             ? was
-            : { ...was, title: doc.title, updatedAt: doc.updatedAt },
+            : {
+                ...was,
+                // Neither is an edit, so the time says nothing of them. A read made
+                // before this page's own change is passed over; one follows it.
+                ...($.model.busy ? {} : { archived: doc.archived, pinnedAt: doc.pinnedAt ?? null }),
+                ...(was.updatedAt > doc.updatedAt
+                  ? {}
+                  : { title: doc.title, updatedAt: doc.updatedAt }),
+              },
       }),
     FailedRenameDoc: ($, { reason }) => $.evolve({ error: reason }),
     SucceededArchiveDoc: ($, { doc }) =>

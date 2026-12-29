@@ -262,6 +262,13 @@ describe("DocPage", () => {
       s.expect(Locator.text("throne is away")).toExist()
       s.click(button("More for this doc")).expect(item("Unpin from Library")).toExist()
 
+      // Unpinned on another device: the page's next read of it says so.
+      s.subscription(
+        'title:"d1"',
+        DocPageMessage.SucceededRenameDoc({ doc: { ...read, pinnedAt: null } }),
+      )
+      s.expect(item("Pin in Library")).toExist()
+
       // An archived doc is not in the list a pin puts it at the top of.
       const archived = yield* page("manage", { archived: true })
       archived.expectMount(rich(true)).click(button("More for this doc"))
