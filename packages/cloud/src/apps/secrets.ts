@@ -18,7 +18,7 @@ import type { Db } from "@throne/chat-server/pg"
 import { ActionError, type ThroneAction } from "../../../server/src/actions.ts"
 import { AgentSecrets, type Seal } from "../../../server/src/agent-secrets.ts"
 import { agentSecretActions } from "../../../server/src/api-agent-secrets.ts"
-import { gatewayContext, linkCaller } from "../../../server/src/gateway/http.ts"
+import { gatewayContext } from "../../../server/src/gateway/http.ts"
 import { owner } from "../../../server/src/gateway/registry.ts"
 import { route } from "../../../server/src/http.ts"
 import type { Mask } from "../../../server/src/log/clean.ts"
@@ -30,7 +30,7 @@ import { readKeptSecrets, SecretError } from "../../../server/src/secrets.ts"
 /** Runs what an MCP client asked for: the owner's, and not their page's. */
 export const asClient = <A>(run: () => A): A => gatewayContext.run({ ...owner, access: true }, run)
 /** Runs what the person's page asked for, or whatever else the site lets in to it. */
-export const asPage = <A>(run: () => A): A => gatewayContext.run(linkCaller, run)
+export const asPage = <A>(run: () => A): A => gatewayContext.run({ ...owner, link: true }, run)
 
 export const vaultsNeedMachine =
   "A linked 1Password vault, and a secret read from 1Password, need a machine of your own: throne reads 1Password with the program installed there. In the cloud, give the secret's value itself."

@@ -7,14 +7,15 @@
 //
 // Others are signed in nowhere: a webhook's caller, and a page's frame, which has an origin of its
 // own that no cookie is sent from. Their addresses have to name the machine themselves:
-// `/hooks/jobs/<trigger>/<machine>`, `/page-files/<machine>/…`, the machine by its Durable Object's
+// `/hooks/jobs/<trigger>/<machine>`, and as much for what is pushed in (`/hooks/in/…`) and a
+// connected server's events (`/hooks/mcp-events/…`), `/page-files/<machine>/…`, the machine by its Durable Object's
 // id. That id
 // - is made by Cloudflare from the account's and cannot be turned back into it, so whoever holds a
 //   webhook's address learns nothing of whose it is but that two of them are one machine's;
 // - cannot be made up: Cloudflare refuses one that this Worker's namespace did not make, so a
 //   stranger with a guess wakes nobody's machine and makes no new one;
 // - opens nothing. It gets a caller to that one path, where the webhook's own key or signature is
-//   asked for (server/src/jobs/hook.ts), or a page's token (server/src/page-assets.ts), and is no
+//   asked for (jobs/hook.ts, push/hook.ts, gateway/events/inbound.ts of the server), or a page's token (server/src/page-assets.ts), and is no
 //   secret.
 const host = "machine.throne.internal"
 const persons = "person.machine.throne.internal"
@@ -22,7 +23,9 @@ const nobodys = "nobody.throne.internal"
 /** An account's id, as the site's sign-in made it. */
 const account = /^[A-Za-z0-9_-]{8,128}$/
 const machine = "[0-9a-f]{64}"
-const hook = new RegExp(`^(/hooks/(?:jobs/trg|in/src)_[A-Za-z0-9]{1,64})/(${machine})$`)
+const hook = new RegExp(
+  `^(/hooks/(?:(?:jobs/trg|in/src)_[A-Za-z0-9]{1,64}|mcp-events/[A-Za-z0-9_-]{16,64}))/(${machine})$`,
+)
 const frame = new RegExp(`^/page-files/(${machine})(/.+)$`)
 
 /** Who a machine is asked by, as the door tells it: the address says so, and nothing in a request can. */
@@ -59,7 +62,9 @@ export function machineOf(address: string): { account: string; url: string } | u
 
 /** The path of a job's webhook that `machine` keeps, on the site's own address. */
 export const hookPath = (trigger: string, machine: string): string =>
-  `/hooks/jobs/${trigger}/${machine}`
+  openPath(`/hooks/jobs/${trigger}`, machine)
+/** One of throne's own paths for callers who are signed in nowhere, as it is on `machine`. */
+export const openPath = (path: string, machine: string): string => `${path}/${machine}`
 /** Below which a page's frame loads its files from `machine`, on the site's own address. */
 export const framesPath = (machine: string): string => `/page-files/${machine}/`
 

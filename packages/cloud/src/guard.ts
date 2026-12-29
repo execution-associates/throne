@@ -29,6 +29,8 @@ export class Guard extends DurableObject<Env> {
       const site = new URL(this.env.SITE).origin
       const worker = this.env.LOADER.get(`${id}:${version}:${site}`, () => ({
         ...settings,
+        // Its own fetches too go where anyone's can.
+        globalOutbound: this.ctx.exports.JobNet({}),
         mainModule: "throne.js",
         modules: { "throne.js": program },
         env: {

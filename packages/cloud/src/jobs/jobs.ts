@@ -5,14 +5,17 @@
 import type { Db } from "@throne/chat-server/pg"
 import type { ThroneAction } from "../../../server/src/actions.ts"
 import type { AgentSecrets, Seal } from "../../../server/src/agent-secrets.ts"
+import type { Alerts } from "../../../server/src/alerts.ts"
 import { AskEventLog } from "../../../server/src/ask-event-log.ts"
+import { JobAlerts } from "../../../server/src/jobs/alerts.ts"
 import { jobActions } from "../../../server/src/jobs/api.ts"
 import { JobClock } from "../../../server/src/jobs/clock.ts"
 import { type HookDeps, HookLimiter, serveJobHook } from "../../../server/src/jobs/hook.ts"
 import type { RunInput } from "../../../server/src/jobs/next.ts"
 import { JobRunner } from "../../../server/src/jobs/runner.ts"
-import { JobStore } from "../../../server/src/jobs/store.ts"
+import { JobStore, type RunSummary } from "../../../server/src/jobs/store.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
+import { jobHooks } from "../../../server/src/push/jobs.ts"
 import { readable } from "../../../server/src/push/match.ts"
 import { hookPath } from "../address.ts"
 import { refused, runOn } from "./build.ts"
@@ -21,7 +24,7 @@ import type { Host } from "./host.ts"
 import { answerWith } from "./process.ts"
 
 const note =
-  "This throne is in the cloud, so of what is said below of a machine this is otherwise: a job is a script (no service, no pipeline). It runs in an isolate of its own, with no disk, no programs (Command) and nothing of Bun's; it has effect, throne, its own files and Node's modules that need none of those (crypto, path, buffer, url, zlib). fetch reaches public addresses only. A save checks its syntax, its imports and its contract, not its types: check those before. What stays in memory may be there or not in a later run, so keep nothing there. tellBot, agent, ask and push have nobody to reach here yet, and fail."
+  "This throne is in the cloud, so of what is said below of a machine this is otherwise: a job is a script (no service, no pipeline). It runs in an isolate of its own, with no disk, no programs (Command) and nothing of Bun's; it has effect, throne, its own files and Node's modules that need none of those (crypto, path, buffer, url, zlib). fetch reaches public addresses only. A save checks its syntax, its imports and its contract, not its types: check those before. What stays in memory may be there or not in a later run, so keep nothing there. tellBot, agent and ask have nobody to reach here yet, and fail."
 
 const nobody = (what: string) => async () => {
   throw new Error(`${what} are not in the cloud yet`)
@@ -36,6 +39,17 @@ export interface JobsDeps {
   /** This machine's name in a webhook's address (address.ts). */
   readonly machine: string
   readonly hold: (work: Promise<unknown>) => void
+  readonly beside: Beside
+}
+/** What else of the machine has its times, and what jobs have to do with (parts.ts). */
+export interface Beside extends Pick<ReturnType<typeof jobHooks>, "pushTo" | "bindHooks"> {
+  readonly hookNames: (ids: ReadonlyArray<string>) => Promise<ReadonlyMap<string, string>>
+  readonly alerts: Alerts
+  /** Holds the machine until the alerts under way are sent. */
+  readonly alerted: () => void
+  /** When it next has something to do. */
+  readonly next: () => Promise<ReadonlyArray<number | undefined>>
+  readonly tick: () => Promise<void>
 }
 
 /** While something is under way the machine is looked at this often, should it be cut off. */
@@ -49,12 +63,15 @@ export class Jobs {
   private readonly clock: JobClock
   private readonly asks: AskEventLog
   private readonly hooks: HookDeps
+  private readonly alerts: JobAlerts
 
   constructor(private readonly deps: JobsDeps) {
     const { db, log } = deps
     const say = (line: string) => console.log(line)
     runOn(deps.host)
     const store = (this.store = new JobStore(db, Date.now, deps.sealer))
+    const { beside } = deps
+    this.alerts = new JobAlerts(store, beside.alerts, say)
     const runner = (this.runner = new JobRunner({
       store,
       secrets: deps.secrets,
@@ -64,14 +81,17 @@ export class Jobs {
       createAgent: nobody("agents"),
       agentIdle: () => true,
       decide: nobody("decision models"),
-      push: nobody("webhooks to push to"),
-      ended: (run) =>
-        this.happened("run_ended", {
+      push: beside.pushTo,
+      ended: async (run) => {
+        await this.happened("run_ended", {
           job: run.job,
           job_id: run.job_id,
           status: run.status,
           run: run.id,
-        }),
+        })
+        await this.alert(run)
+      },
+      unretried: (run) => this.alert(run),
       log: say,
     }))
     answerWith((request, op) => runner.serveSdk(request, op))
@@ -123,12 +143,24 @@ export class Jobs {
       runner,
       hooks: this.hooks,
       hookPath: (trigger) => hookPath(trigger, deps.machine),
+      alerts: this.alerts,
+      bind: beside.bindHooks,
+      hookNames: beside.hookNames,
       here: { note, refuses: refused },
     }).map((one) =>
       one.method === "GET"
         ? one
         : { ...one, run: (args: never) => this.changing(async () => one.run(args)) },
     )
+  }
+
+  private async alert(run: RunSummary): Promise<void> {
+    await this.alerts.ended(run)
+    this.deps.beside.alerted()
+  }
+  /** Starts a run of what was pushed to a job. */
+  start(...given: Parameters<JobRunner["startRun"]>): Promise<RunSummary> {
+    return this.runner.startRun(...given)
   }
 
   /** An event that jobs may start on; one that none waits for is not kept, or it would be an alarm for nothing. */
@@ -197,7 +229,13 @@ export class Jobs {
     const fires = await db.get<{ at: number | null }>(
       "SELECT min(t.next_fire) AS at FROM job_triggers t JOIN jobs j ON j.id = t.job_id WHERE t.enabled AND j.enabled AND t.kind = 'schedule'",
     )
-    const times = [at, fires?.at, ...(await this.limits())]
+    const times = [
+      at,
+      fires?.at,
+      ...(await this.limits()),
+      ...(await this.deps.beside.next()),
+      await this.watched(now),
+    ]
     if ((await this.store.pendingEvents()).length > 0) times.push(now)
     if (busy || this.changes > 0) {
       // The one that is set will do, or each look would write another.
@@ -220,6 +258,13 @@ export class Jobs {
     return out
   }
 
+  /** When the rules that watch for a slow run or a late job are to be looked at again. */
+  private async watched(now: number): Promise<number | undefined> {
+    const kinds = (await this.alerts.rules()).map((one) => one.rule.when)
+    if (kinds.includes("longer_than") && (await this.store.live()).length > 0) return now + 60_000
+    return kinds.includes("no_success") ? now + 15 * 60_000 : undefined
+  }
+
   private ticked = 0
   /** The alarm: whatever is due. Never rejects. */
   async tick(): Promise<void> {
@@ -229,7 +274,10 @@ export class Jobs {
     // The clock looks at time limits now and then; an alarm set for one is that moment.
     await this.runner.expire()
     await this.clock.tick()
+    await this.deps.beside.tick()
     await this.flows.due()
+    await this.alerts.tick()
+    this.deps.beside.alerted()
     await this.look()
   }
 

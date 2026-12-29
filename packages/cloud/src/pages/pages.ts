@@ -49,6 +49,8 @@ export interface PagesDeps {
 export function cloudPages(deps: PagesDeps): {
   readonly actions: ReadonlyArray<ThroneAction>
   readonly routes: ReadonlyArray<ReturnType<typeof route>>
+  /** What a page that was closed leaves behind goes. */
+  readonly forget: (page: string, id?: string, ownerRef?: string) => Promise<void>
 } {
   const { db, files } = deps
   const state = new PageState(db)
@@ -75,6 +77,10 @@ export function cloudPages(deps: PagesDeps): {
       entry.caller?.email || "owner",
     )
   return {
+    forget: async (page, id, ownerRef) => {
+      await events.forget(page, id, ownerRef)
+      if (id === undefined) await state.forget(page, undefined, ownerRef)
+    },
     actions: [
       ...libraryActions(db, events.forget.bind(events)),
       ...pageActions({

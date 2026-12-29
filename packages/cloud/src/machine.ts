@@ -7,7 +7,6 @@ import type { Db } from "@throne/chat-server/pg"
 import type { ThroneAction } from "../../server/src/actions.ts"
 import { actionTools } from "../../server/src/actions.ts"
 import { agentAskTools, serveAgentAsks } from "../../server/src/agent-asks-http.ts"
-import { AgentAsks } from "../../server/src/agent-asks.ts"
 import { calendarActions } from "../../server/src/api-calendar.ts"
 import { docActions } from "../../server/src/api-docs.ts"
 import { toolsFor } from "../../server/src/api-server-settings.ts"
@@ -15,10 +14,10 @@ import { readCalendar, writeCalendar } from "../../server/src/calendar.ts"
 import { ownerAccess } from "../../server/src/doc-access.ts"
 import { type DocSocketData, DocSockets } from "../../server/src/docs-socket.ts"
 import { DocStore } from "../../server/src/docs.ts"
+import { gatewayInstructions } from "../../server/src/gateway/actions.ts"
 import { type Admitted, actionRoutes, httpHandler, route } from "../../server/src/http.ts"
 import { serveJobUi } from "../../server/src/jobs/ui.ts"
 import { logActions } from "../../server/src/log/actions.ts"
-import { EventLog } from "../../server/src/log/log.ts"
 import { serveMcp } from "../../server/src/mcp.ts"
 import { pinActions, Pins } from "../../server/src/pins.ts"
 import { Sealer } from "../../server/src/sealer.ts"
@@ -66,9 +65,10 @@ export class Machine extends DurableObject<Env> {
   private async start(): Promise<Throne> {
     const db = await opened(this.ctx.storage)
     const actions = this.actionsOver(db)
-    await this.parts.secrets.begin()
+    await this.parts.begin()
     const asks = {
-      asks: new AgentAsks(db),
+      asks: this.parts.asks,
+      filed: this.parts.filed,
       terminals: () => [],
       pushes: () => false,
     }
@@ -78,12 +78,19 @@ export class Machine extends DurableObject<Env> {
       ...agentAskTools(asks, () => ({ address: "", title: "claude.ai" })).map((tool) =>
         /^(get|list)_/.test(tool.name)
           ? tool
-          : { ...tool, run: (args: Record<string, unknown>) => jobs.asking(() => tool.run(args)) },
+          : {
+              ...tool,
+              run: (args: Record<string, unknown>) => this.parts.answering(() => tool.run(args)),
+            },
       ),
     ])
     const { routes } = actionRoutes("access", actions, (_entry, run) => this.parts.asking(run))
     const app = httpHandler([
-      route("/mcp", ({ request }) => asClient(() => serveMcp(request, tools))),
+      route("/mcp", ({ request }) =>
+        asClient(() =>
+          serveMcp(request, tools, () => gatewayInstructions(this.parts.apps.gateway)),
+        ),
+      ),
       ...routes,
       ...this.parts.routes,
       route("/api/jobs/:name/ui", ({ request }, { name }) =>
@@ -94,7 +101,7 @@ export class Machine extends DurableObject<Env> {
       ),
       route("/api/agent-asks/*", async ({ request, url }) => {
         const answer = async () => (await serveAgentAsks(request, url, asks)) ?? missing()
-        return request.method === "GET" ? answer() : jobs.asking(answer)
+        return request.method === "GET" ? answer() : this.parts.answering(answer)
       }),
       route("/*", missing),
     ])
@@ -102,7 +109,7 @@ export class Machine extends DurableObject<Env> {
     return {
       actions,
       jobs,
-      handle: (entry) => Promise.resolve(app(entry)),
+      handle: (entry) => this.parts.asking(async () => app(entry)),
       sockets: new DocSockets(this.docs!, ownerAccess),
     }
   }
@@ -113,15 +120,23 @@ export class Machine extends DurableObject<Env> {
 
   private actionsOver(db: Db): ReadonlyArray<ThroneAction> {
     const sealer = new Sealer(() => Buffer.from(this.env.SEALING_KEY, "base64"))
-    this.parts = parts({ db, sealer, machine: this.env.MACHINE })
-    const { secrets, known } = this.parts.secrets
-    const log = new EventLog(db, known)
+    this.parts = parts({
+      db,
+      sealer,
+      machine: this.env.MACHINE,
+      site: this.env.SITE,
+      host: this.env.HOST,
+      hold: (work) => this.ctx.waitUntil(work),
+      jobs: () => this.jobs!,
+    })
+    const { log, secrets } = this.parts
     const docs = (this.docs = new DocStore(db, { writer: true }))
     this.jobs = new Jobs({
       db,
       sealer,
-      secrets,
+      secrets: secrets.secrets,
       log,
+      beside: this.parts.beside,
       host: this.env.HOST,
       machine: this.env.MACHINE,
       hold: (work) => this.ctx.waitUntil(work),
@@ -139,7 +154,7 @@ export class Machine extends DurableObject<Env> {
         settings: () => readCalendar(db),
         save: (settings) => writeCalendar(db, settings),
       }),
-      ...this.parts.secrets.actions(() => this.jobs!.using()),
+      ...secrets.actions(() => this.jobs!.using()),
       ...docActions({ docs, access: ownerAccess, caller: () => "owner" }),
       ...this.parts.actions,
     ]
