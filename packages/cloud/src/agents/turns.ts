@@ -22,7 +22,15 @@ import { type Mask, maskText } from "../../../server/src/mask.ts"
 import type { AgentHost } from "./host.ts"
 import type { ModelView } from "./model.ts"
 import { SseReader } from "./sse.ts"
-import { type AgentTool, atFirst, findTool, findTools, instructions, question } from "./tools.ts"
+import {
+  type AgentTool,
+  addressesIn,
+  atFirst,
+  findTool,
+  findTools,
+  instructions,
+  question,
+} from "./tools.ts"
 
 /** Answers under way at one time, of all agents together. */
 const mostAtOnce = 6
@@ -424,7 +432,7 @@ export class Turns {
     }
     if (call.state === "waiting") {
       const yes =
-        !tool.asks(input) ||
+        !(await tool.asks(input, (url) => this.given(session, url))) ||
         (JSON.parse(row.allowed) as string[]).includes(call.name) ||
         (await this.deps.allowed()).has(call.name)
       if (!yes) {
@@ -457,6 +465,34 @@ export class Turns {
     })
     this.deps.changed()
     return live.epoch === epoch
+  }
+
+  /**
+   * Whether an address stands in what the person said or in what a tool found, word for word. What
+   * the agent wrote itself is no such place, nor what its own program printed or a refusal repeats.
+   */
+  private async given(session: string, address: string): Promise<boolean> {
+    const url = URL.parse(address)?.href
+    if (url === undefined) return true
+    const rows = await this.deps.db.all<{ record: string }>(
+      "SELECT record FROM cloud_lines WHERE session=? ORDER BY n",
+      session,
+    )
+    const own = new Set<unknown>()
+    for (const { record } of rows) {
+      const { type, message } = JSON.parse(record) as {
+        type: string
+        message?: { content: string | Block[] }
+      }
+      const blocks =
+        typeof message?.content === "string" ? [text(message.content)] : (message?.content ?? [])
+      for (const one of blocks)
+        if (type === "assistant") {
+          if (one.type === "tool_use" && one.name === "run_code") own.add(one.id)
+        } else if (type === "user" && one.is_error !== true && !own.has(one.tool_use_id))
+          if (addressesIn(String(one.text ?? one.content ?? "")).has(url)) return true
+    }
+    return false
   }
 
   /** One answer of the model's. */
