@@ -16,7 +16,7 @@ import {
 import { Access, publicHostname, type CloudflareSettings } from "./cloudflare.ts"
 import type { ClaudeUpdates } from "./claude-updates.ts"
 import { startDurable, type DurableWork, type ShareStep } from "./durable.ts"
-import type { JobWorkService } from "./jobs/workflow.ts"
+import type { JobWorkService } from "./jobs/next.ts"
 import { Gateway } from "./gateway/catalog.ts"
 import type { StdioOptions } from "./gateway/stdio.ts"
 import type { Role } from "./http.ts"

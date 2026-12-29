@@ -31,7 +31,7 @@ import {
   type StepKind,
   type StepStatus,
 } from "./store.ts"
-import type { JobWorkService, PartEnd, RetryPlan, RunInput } from "./workflow.ts"
+import type { JobWorkService, PartEnd, RetryPlan, RunInput } from "./next.ts"
 import { bothVariables } from "@throne/protocol"
 import { starterFile } from "./former-name.ts"
 
