@@ -47,7 +47,7 @@ const site = Bun.serve<Peer>({
     // nothing to say here, and this answer has them not asked for again.
     if (/^\/api\/(themes\/stream|files\/opened)$/.test(pathname))
       return new Response(null, { status: 204 })
-    if (/^\/api\//.test(pathname)) {
+    if (pathname.startsWith("/api/")) {
       const headers = new Headers({ ...Object.fromEntries(request.headers), ...who })
       headers.delete("host")
       headers.delete("cookie")
@@ -268,6 +268,7 @@ test("a program that takes the whole screen is used by keys, and one that is all
   await shows(desk, /^Dear$/m)
   // The person's keys, with a modifier, in the same one.
   await type(desk, "sleep 100")
+  await until(async () => (await terminals())[0].program === "sleep")
   await desk.keyboard.down("Control")
   await desk.keyboard.press("c")
   await desk.keyboard.up("Control")
