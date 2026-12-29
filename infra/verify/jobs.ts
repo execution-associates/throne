@@ -9,6 +9,7 @@
 // A job's output is shown only when it fails. Exits non-zero when any job did.
 import { availableParallelism, loadavg } from "node:os"
 import { resolve } from "node:path"
+import { guard } from "../../packages/server/e2e/leftovers.ts"
 import { ensurePostgres } from "./postgres.ts"
 
 type Kind = "check" | "test"
@@ -204,6 +205,9 @@ if (testing) {
 // template, and what a killed one left is dropped at the end.
 const run = crypto.randomUUID().slice(0, 8)
 process.env.THRONE_TEST_RUN = run
+// A SIGKILL (the host's end of `isb exec` killed) runs no handler here, and the jobs
+// would go on alone. Postgres is not of the run: it was started above, without the mark.
+guard(`THRONE_TEST_RUN=${run}`)
 const jobs = [...checks(), ...tests(database)].filter(
   (job) =>
     what === "all" ||

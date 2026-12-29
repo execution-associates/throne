@@ -1560,6 +1560,8 @@ many as the machine has CPUs free when the run starts (`infra/verify/jobs.ts`). 
 journey's Chrome asks for reduced motion unless the journey is given `motion`. A test
 waits for what it asserts (`s.until`): a state shown in one place can reach
 another a moment later, and on a busy machine that moment is long.
+A run that is killed takes everything it started with it, in sessions of their own or
+not: a guard outlives it to do so (`packages/server/e2e/leftovers.ts`).
 No model account is needed. The browser sees the same HTTP and WebSocket
 listeners as a normal session. `bun run setup` supplies Chrome and copies
 `hc` into the sandbox; have `hc` on the host's PATH before installing.
