@@ -22,7 +22,7 @@ import { checkResourceAllowed } from "@modelcontextprotocol/sdk/shared/auth-util
 import { getDomain } from "tldts"
 import { boundedBody, modernParams, mirrors } from "./protocol.ts"
 import { ActionError } from "../actions.ts"
-import { resolveRef, writeSecret } from "../secrets.ts"
+import { openPart, resolveRef, sealPart, writeSecret } from "../secrets.ts"
 import { clientKey, keyOf, metadataPath, NeedsAuth, secureURL, type Registry } from "./registry.ts"
 
 interface Registration {
@@ -463,15 +463,22 @@ export class Credentials {
         started,
       }
       const { db } = this.registry
-      await db
-        .run(
-          `DELETE FROM secrets WHERE name LIKE '${pendingPrefix}%' AND (${pendingField("deadline")})::bigint < ?`,
-          Date.now(),
-        )
-        .catch((error) =>
-          console.warn(`gateway: ${s.id}: could not drop expired sign-ins: ${error}`),
-        )
-      await writeSecret(db, pendingPrefix + state, JSON.stringify(pending))
+      await this.prune().catch((error) =>
+        console.warn(`gateway: ${s.id}: could not drop expired sign-ins: ${error}`),
+      )
+      const { client_secret: secret } = clientInformation
+      await writeSecret(
+        db,
+        pendingPrefix + state,
+        JSON.stringify({
+          ...pending,
+          codeVerifier: sealPart(codeVerifier),
+          clientInformation: {
+            ...clientInformation,
+            ...(secret === undefined ? {} : { client_secret: sealPart(secret) }),
+          },
+        }),
+      )
       // An invalidate while the row was being written may have missed it.
       if (signal.aborted || this.cancelled(pending)) {
         await writeSecret(db, pendingPrefix + state, "")
@@ -487,6 +494,13 @@ export class Credentials {
       if (!signal.aborted) this.problems.set(keyOf(s, user), failure.message)
       throw failure
     }
+  }
+  /** Forgets the sign-ins that nobody finished in time. */
+  async prune(): Promise<void> {
+    await this.registry.db.run(
+      `DELETE FROM secrets WHERE name LIKE '${pendingPrefix}%' AND (${pendingField("deadline")})::bigint < ?`,
+      Date.now(),
+    )
   }
   private async store(
     key: string,
@@ -580,6 +594,9 @@ export class Credentials {
         reason: `This sign-in link is unknown, was already used, or was cancelled by a change to the server in Throne. ${again}`,
       }
     const p = JSON.parse(raw) as Pending
+    p.codeVerifier = openPart(p.codeVerifier)
+    if (p.clientInformation.client_secret !== undefined)
+      p.clientInformation.client_secret = openPart(p.clientInformation.client_secret)
     const id = p.id
     const changed = {
       ok: false as const,

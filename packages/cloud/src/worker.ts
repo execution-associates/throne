@@ -5,7 +5,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers"
 import { refuseCrossSite } from "../../server/src/guard.ts"
 import type { Env } from "./guard.ts"
-import { machineOf, marked, type Open, openOf, pageFiles } from "./address.ts"
+import { askerOf, machineOf, marked, type Open, openOf, pageFiles } from "./address.ts"
 import { heldSocket, stream, streamed } from "./agents/pages.ts"
 export { Guard } from "./guard.ts"
 export { AgentHost } from "./agents/host.ts"
@@ -25,10 +25,13 @@ export class Door extends WorkerEntrypoint<Env> {
       !url.pathname.startsWith(pageFiles) && refuseCrossSite(request, new URL(this.env.SITE).host)
     if (cross) return cross
     const guard = this.env.GUARDS.getByName(to.account)
-    const held = heldSocket(request, url)
-    if (held) return held
-    const live = streamed(request, url)
-    if (live) return stream(live, guard)
+    // What goes to an open page is looked through by nobody, so it goes to the person's alone.
+    if (askerOf(url) === "person") {
+      const held = heldSocket(request, url)
+      if (held) return held
+      const live = streamed(request, url)
+      if (live) return stream(live, guard)
+    }
     return guard.fetch(new Request(to.url, request))
   }
 

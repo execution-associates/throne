@@ -1,5 +1,6 @@
 // The cloud machine as it runs on Cloudflare's own runtime (workerd), spoken to as the site would.
 import { afterAll, beforeAll } from "bun:test"
+import { Database } from "bun:sqlite"
 import { randomBytes } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -112,6 +113,22 @@ export async function cut(): Promise<void> {
 }
 /** What the Workers printed since they last started. */
 export const printed = () => readFileSync(join(kept, "log"), "utf8")
+
+/** What the machines' databases hold in `table`, as whoever got at the disk would read it. */
+export function onDisk(table: string): Record<string, unknown>[] {
+  const state = join(kept, "state")
+  return [...new Bun.Glob("**/*.sqlite").scanSync({ cwd: state, absolute: true })].flatMap((at) => {
+    const db = new Database(at, { readonly: true })
+    try {
+      return db.query(`SELECT * FROM ${table}`).all() as Record<string, unknown>[]
+    } catch {
+      // Not a machine's.
+      return []
+    } finally {
+      db.close()
+    }
+  })
+}
 
 /** Runs them for the length of a test file, with what its deployment gives them. Called once, at its top. */
 export function useMachines(vars: Readonly<Record<string, string>> = {}): void {

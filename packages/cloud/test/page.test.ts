@@ -115,14 +115,20 @@ const shows = (page: Page, text: string) =>
     { timeout: 20_000 },
     text,
   )
+/** Presses the button that says `text`, again should it have moved away under the pointer. */
 const press = async (page: Page, text: string) => {
-  const button = await page.waitForFunction(
-    (words) =>
-      [...document.querySelectorAll("button")].find((one) => one.innerText.trim() === words),
-    { timeout: 20_000 },
-    text,
-  )
-  await (button as ElementHandle<HTMLButtonElement>).click()
+  const find = (words: string) =>
+    [...document.querySelectorAll("button")].find((one) => one.innerText.trim() === words)
+  for (const over = Date.now() + 20_000; ;) {
+    const button = await page.waitForFunction(find, { timeout: 20_000 }, text)
+    const done = await (button as ElementHandle<HTMLButtonElement>)
+      .click()
+      .then(() => page.waitForFunction((one) => !one?.isConnected, { timeout: 2000 }, button))
+      .catch((error: unknown) => {
+        if (Date.now() > over) throw error
+      })
+    if (done) return
+  }
 }
 
 test("an agent is made from the page, asks there, and is answered; then the page lies still", async () => {
@@ -159,6 +165,8 @@ test("an agent is made from the page, asks there, and is answered; then the page
   })
   await shows(page, "Elsewhere")
   expect(wrong).toEqual([])
+  // Its streams would keep the next page waiting: a browser opens six connections to one address.
+  await page.close()
 }, 60_000)
 
 test("a page is shown from its own origin, keeps what it saves, and fills a window of its own", async () => {

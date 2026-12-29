@@ -73,6 +73,10 @@ export const sealSecrets = (sealed: Sealed): void => {
   sealing = sealed
 }
 const mark = "kept:"
+/** For a secret part of what is itself kept as it is (`plain`). */
+export const sealPart = (value: string): string => (sealing ? mark + sealing.seal(value) : value)
+export const openPart = (value: string): string =>
+  sealing && value.startsWith(mark) ? sealing.open(value.slice(mark.length)) : value
 
 /** A secret kept in the database, or undefined when none is. */
 export async function readSecret(db: Db, name: string): Promise<string | undefined> {

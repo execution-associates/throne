@@ -21,8 +21,8 @@ import { logActions } from "../../server/src/log/actions.ts"
 import { serveMcp } from "../../server/src/mcp.ts"
 import { Sealer } from "../../server/src/sealer.ts"
 import type { AgentHost } from "./agents/host.ts"
-import { asClient, asPage } from "./apps/secrets.ts"
-import type { Here } from "./address.ts"
+import { asClient, asPage, asProgram } from "./apps/secrets.ts"
+import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
 import { opened } from "./db/sqlite.ts"
 import type { Host } from "./jobs/host.ts"
@@ -89,7 +89,7 @@ export class Machine extends DurableObject<Env> {
             },
       ),
     ])
-    const { routes } = actionRoutes("access", actions, (_entry, run) => this.parts.asking(run))
+    const { routes } = actionRoutes("access", actions, (_entry, run) => run())
     const app = httpHandler([
       route("/mcp", ({ request }) =>
         asClient(() =>
@@ -110,6 +110,20 @@ export class Machine extends DurableObject<Env> {
       }),
       route("/*", missing),
     ])
+    /** By whoever asks: the person at throne's page, a program with their token, or a stranger. */
+    const answered = async (entry: Admitted): Promise<Response> => {
+      const { request, url } = entry
+      const asker = askerOf(url)
+      if (asker === "nobody" || (asker === "person" && entry.person))
+        return asPage(async () => app(entry))
+      if (asker === "person" || url.pathname === "/mcp") return asProgram(async () => app(entry))
+      // Whole, or a part might end in the middle of what is to be hidden.
+      const whole = new Request(request)
+      whole.headers.delete("range")
+      return secrets.forProgram(whole, () =>
+        asProgram(async () => app({ ...entry, request: whole })),
+      )
+    }
     await this.parts.begin()
     await jobs.begin()
     await this.parts.goOn()
@@ -118,7 +132,7 @@ export class Machine extends DurableObject<Env> {
       jobs,
       agents,
       handle: async (entry) => {
-        const answer = await asPage(async () => app(entry))
+        const answer = await answered(entry)
         if (entry.request.method !== "GET" && !silent.test(entry.url.pathname)) agents.moved()
         return answer
       },
@@ -198,6 +212,8 @@ export class Machine extends DurableObject<Env> {
     if (doc !== undefined) {
       if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
         return new Response("expected a websocket", { status: 400 })
+      if (askerOf(url) !== "person")
+        return new Response("a doc is edited live on throne's page alone", { status: 403 })
       return this.socket(throne.sockets, decodeURIComponent(doc))
     }
     return throne.handle(entry)

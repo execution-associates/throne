@@ -2,7 +2,7 @@
 // name, and their sign-ins. Each of these was once a way in.
 import { expect, test } from "bun:test"
 import { slow } from "../src/schema-isolate.ts"
-import { as, hosts, printed, useMachines } from "./running.ts"
+import { as, hosts, onDisk, printed, useMachines } from "./running.ts"
 
 useMachines()
 const ann = as("account-ann-1", true)
@@ -244,3 +244,103 @@ test("answers and catalogues without end, and pages too large, are not taken int
   expect(got.status).toBe(200)
   expect(Buffer.from(await got.arrayBuffer()).equals(Buffer.from(film))).toBe(true)
 }, 60_000)
+
+test("a program with the person's token is not taken for them, and is shown no secret by the way", async () => {
+  const program = as("account-ann-1")
+  const value = "sk-harbour-5521"
+  for (const [name, secret] of [
+    ["HARBOUR", value],
+    ["PIN", "40417723"],
+  ])
+    expect((await ann.ask("PUT", "/api/secrets", { name, value: secret })).status).toBe(200)
+  await did(ann, "write_file", { path: "keys.md", text: `Key: ${value}, pin 40417723`, base: "" })
+  await did(ann, "write_file", { path: "keys.json", text: `{"pin":40417723}`, base: "" })
+  for (const path of [
+    "/api/file/raw?path=/files/keys.md",
+    "/api/file/raw?path=/files/keys.json",
+    "/api/file?path=/files/keys.md",
+  ]) {
+    const got = await (await program.get(path, { headers: { range: "bytes=0-9" } })).text()
+    expect({ path, leaks: /5521|4041/.test(got) }).toEqual({ path, leaks: false })
+  }
+  expect(await (await program.get("/api/file/raw?path=/files/keys.md")).text()).toBe(
+    "Key: ⟨secret HARBOUR⟩, pin ⟨secret PIN⟩",
+  )
+  // The person at their page has it as it is.
+  expect(await (await ann.get("/api/file/raw?path=/files/keys.md")).text()).toContain(value)
+
+  // A number is a text to whoever reads it.
+  const id = String((await did(ann, "open_page", { title: "Pin", html: "<p>" })).tab).slice(2)
+  await did(ann, "page_state", { id, op: "set", key: "pin", value: 40417723 })
+  expect((await ann.tool("page_state", { id, op: "get", key: "pin" })).text).toContain(
+    `"value": ⟨secret PIN⟩`,
+  )
+
+  // Read in so many words, it is written down as whose it was, whatever it says of itself.
+  const read = await program.ask("POST", "/api/secrets/read", {
+    name: "HARBOUR",
+    reveal: true,
+    terminal: "you, on throne's page",
+  })
+  expect(read.body.value).toBe(value)
+  const kept = JSON.stringify(onDisk("secret_reads"))
+  expect(kept).toContain("a program with a token of yours")
+  expect(kept).not.toContain("on throne's page")
+
+  // What is live is for the open page.
+  for (const path of ["/ws/fleet", "/ws/opened", "/ws/docs/x"]) {
+    const got = await program.get(path, { headers: { upgrade: "websocket" } })
+    expect({ path, joined: got.status === 101 }).toEqual({ path, joined: false })
+  }
+})
+
+test("whoever gets at the database has neither a sign-in under way nor the key of its pushes", async () => {
+  hosts.set("door.example", async (request) => {
+    const { pathname } = new URL(request.url)
+    if (pathname.startsWith("/.well-known/oauth-protected"))
+      return Response.json({
+        resource: "https://door.example/mcp",
+        authorization_servers: ["https://door.example"],
+      })
+    if (pathname === "/.well-known/oauth-authorization-server")
+      return Response.json({
+        issuer: "https://door.example",
+        authorization_endpoint: "https://door.example/authorize",
+        token_endpoint: "https://door.example/token",
+        registration_endpoint: "https://door.example/register",
+        response_types_supported: ["code"],
+        code_challenge_methods_supported: ["S256"],
+      })
+    if (pathname === "/register")
+      return Response.json(
+        { ...((await request.json()) as object), client_id: "c", client_secret: "registered-77" },
+        { status: 201 },
+      )
+    return new Response("no", {
+      status: 401,
+      headers: {
+        "www-authenticate": `Bearer resource_metadata="https://door.example/.well-known/oauth-protected-resource"`,
+      },
+    })
+  })
+  await ann.ask("PUT", "/api/gateway/servers/door", {
+    name: "door",
+    description: "",
+    url: "https://door.example/mcp",
+    enabled: true,
+    auth: "oauth",
+    mode: "shared",
+  })
+  const { authorizationUrl } = (await ann.ask("POST", "/api/gateway/servers/door/connect")).body
+  expect(authorizationUrl).toStartWith("https://door.example/authorize")
+  const waiting = onDisk("secrets").filter((one) => String(one.name).startsWith("oauth-pending:"))
+  expect(waiting).toHaveLength(1)
+  const pending = JSON.parse(String(waiting[0]!.value))
+  expect(pending.codeVerifier).toStartWith("kept:")
+  expect(JSON.stringify(waiting)).not.toContain("registered-77")
+
+  expect((await ann.ask("GET", "/api/push")).status).toBe(200)
+  const keys = onDisk("chat_settings").filter((one) => one.key === "vapid_jwk")
+  expect(keys.length).toBeGreaterThan(0)
+  expect(JSON.stringify(keys)).not.toContain("P-256")
+})

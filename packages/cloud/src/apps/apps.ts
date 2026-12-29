@@ -80,6 +80,8 @@ export interface AppsPart {
   /** When a subscription is next to be looked at. */
   readonly next: () => Promise<number | undefined>
   readonly tick: () => Promise<void>
+  /** Forgets the sign-ins that nobody finished in time. */
+  readonly prune: () => Promise<void>
 }
 
 export function cloudApps(deps: AppsDeps): AppsPart {
@@ -209,6 +211,7 @@ export function cloudApps(deps: AppsDeps): AppsPart {
           }),
         )
     },
+    prune: () => gateway.credentials.prune(),
     next: async () => {
       const row = await db.get<{ at: number | null }>(
         "SELECT min(CASE WHEN lease_until>due THEN lease_until ELSE due END) AS at FROM mcp_event_subscriptions WHERE state IN ('active','starting','cleanup')",

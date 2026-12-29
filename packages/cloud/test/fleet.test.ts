@@ -11,7 +11,7 @@ const ann = as("account-ann-1")
 const page = async (whose: string, path = "/api/fleet") => {
   const stop = new AbortController()
   const answer = await fetch(`${base}${path}`, {
-    headers: { "x-test-account": whose, accept: "text/event-stream" },
+    headers: { "x-test-account": whose, "x-test-person": "1", accept: "text/event-stream" },
     signal: stop.signal,
   })
   expect(answer.headers.get("content-type")).toBe("text/event-stream")
@@ -85,7 +85,7 @@ test("a stream that never has news asks nothing of the machine", async () => {
   expect(open.told).toEqual([])
   open.close()
   const socket = new WebSocket(`${base.replace("http", "ws")}/ws/mods?t=t1`, {
-    headers: { "x-test-account": "account-nobody-1" },
+    headers: { "x-test-account": "account-nobody-1", "x-test-person": "1" },
   } as never)
   await until(() => socket.readyState === WebSocket.OPEN)
   await Bun.sleep(200)

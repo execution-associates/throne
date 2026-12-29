@@ -41,6 +41,8 @@ const askers: Readonly<Record<Asker, string>> = {
   account: "throne.internal",
   nobody: "nobody.throne.internal",
 }
+/** Where the door itself asks a machine for the person's open page. */
+export const personsPage = `https://${askers.person}`
 export const askerOf = (url: URL): Asker =>
   url.host === askers.person ? "person" : url.host === askers.account ? "account" : "nobody"
 

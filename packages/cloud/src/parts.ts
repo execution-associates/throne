@@ -12,7 +12,7 @@ import { Agents } from "./agents/agents.ts"
 import { Heard } from "./agents/heard.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { type AppsPart, cloudApps } from "./apps/apps.ts"
-import { asPage, cloudSecrets, type SecretsPart } from "./apps/secrets.ts"
+import { cloudSecrets, type SecretsPart } from "./apps/secrets.ts"
 import { appTools } from "./apps/tools.ts"
 import { Chores } from "./chores.ts"
 import { cloudFiles } from "./files/files.ts"
@@ -45,8 +45,6 @@ export interface Parts {
   /** What jobs have to do with. */
   readonly beside: Beside
   readonly chores: Chores
-  /** Runs an action as the person's page asked for it. */
-  readonly asking: <A>(run: () => Promise<A>) => Promise<A>
   /** Does what may make, change or answer an ask. */
   readonly answering: <A>(work: () => Promise<A>) => Promise<A>
   /** Before anything is answered. */
@@ -60,7 +58,7 @@ export interface Parts {
 export async function parts(deps: PartsDeps): Promise<Parts> {
   const { db, sealer, here, site, jobs, hold } = deps
   // A connected app's token, a calendar's password: what throne keeps in the clear on a machine that
-  // is the person's own. A sign-in under way is looked into where it lies, and lasts a day.
+  // is the person's own. A sign-in under way is looked into where it lies, and seals its own secrets.
   sealSecrets({
     seal: (plain) => sealer.seal(plain),
     open: (sealed) => sealer.open(sealed),
@@ -180,9 +178,8 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
         { name: "heard", next: () => heard.next(), tick: () => heard.pass() },
         { name: "notices", next: notices.next, tick: notices.tick },
       ],
-      [pushes.prune, () => pruneNative(db)],
+      [pushes.prune, () => pruneNative(db), apps.prune],
     ),
-    asking: asPage,
     answering,
     begin: async () => {
       await secrets.begin()

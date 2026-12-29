@@ -33,6 +33,8 @@ export interface Transport {
 export interface PushOptions {
   /** The contact a push service may use, a `mailto:` or `https:` URL (VAPID's `sub`). */
   vapidSubject?: string
+  /** How the private key is kept, where the database is not on the person's own machine. */
+  sealed?: { seal: (plain: string) => string; open: (sealed: string) => string }
   /** Tests stand in for the push service here. */
   pushFetch?: typeof fetch
   /**
@@ -151,6 +153,7 @@ export class WebPush implements Transport {
   ) {}
 
   private keys(): Promise<Vapid> {
+    const { sealed } = this.options
     this.vapid ??= (async () => {
       let stored = await this.store.setting("vapid_jwk")
       if (!stored) {
@@ -160,12 +163,10 @@ export class WebPush implements Transport {
           ["sign"],
         )) as CryptoKeyPair
         // If another process made one first, that one is kept and used.
-        stored = await this.store.settingOnce(
-          "vapid_jwk",
-          JSON.stringify(await crypto.subtle.exportKey("jwk", pair.privateKey)),
-        )
+        const made = JSON.stringify(await crypto.subtle.exportKey("jwk", pair.privateKey))
+        stored = await this.store.settingOnce("vapid_jwk", sealed ? sealed.seal(made) : made)
       }
-      const jwk = JSON.parse(stored) as { x: string; y: string }
+      const jwk = JSON.parse(sealed ? sealed.open(stored) : stored) as { x: string; y: string }
       const privateKey = await crypto.subtle.importKey(
         "jwk",
         jwk,

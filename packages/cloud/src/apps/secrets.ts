@@ -19,16 +19,20 @@ import { ActionError, type ThroneAction } from "../../../server/src/actions.ts"
 import { AgentSecrets, type Seal } from "../../../server/src/agent-secrets.ts"
 import { agentSecretActions } from "../../../server/src/api-agent-secrets.ts"
 import { gatewayContext } from "../../../server/src/gateway/http.ts"
-import { owner } from "../../../server/src/gateway/registry.ts"
+import { type Caller, owner } from "../../../server/src/gateway/registry.ts"
 import { route } from "../../../server/src/http.ts"
+import { readCapped } from "../../../server/src/jobs/hook.ts"
 import type { Mask } from "../../../server/src/log/clean.ts"
-import { maskText } from "../../../server/src/mask.ts"
+import { maskOf, maskText } from "../../../server/src/mask.ts"
 import type { Tool } from "../../../server/src/mcp.ts"
 import { NetworkSecretsSync } from "../../../server/src/network-secrets.ts"
 import { readKeptSecrets, SecretError } from "../../../server/src/secrets.ts"
 
 /** Runs what an MCP client asked for: the owner's, and not their page's. */
 export const asClient = <A>(run: () => A): A => gatewayContext.run(owner, run)
+/** A program that holds a token of the person's, at throne's API: it may do what the site lets it. */
+const program: Caller = { ...owner, link: true }
+export const asProgram = <A>(run: () => A): A => gatewayContext.run(program, run)
 /** Runs what an agent asked for: throne knows whose reply, whose child and whose grants by it. */
 export const asAgent = <A>(address: string, run: () => A): A =>
   gatewayContext.run({ ...owner, principal: `agent:${address}` }, run)
@@ -55,6 +59,9 @@ const noTap =
 const note =
   " This throne is in the cloud: there is no `throne secret` and no tap here. A job is given the secrets its settings name, and a value stands as ⟨secret NAME⟩ in every other tool's answer. Secrets are added, changed and removed by the person on throne's page."
 
+/** The most of a file that is looked through at once. */
+const mostText = 8 << 20
+
 /** What needs 1Password, a vault or a session on a machine. */
 const onMachine = new Set([
   "unmask_secret",
@@ -66,17 +73,24 @@ const onMachine = new Set([
   "import_secrets",
 ])
 
+/** Takes the values out of a text, and out of a number, which JSON may hold one as. */
+interface Cleaner {
+  (text: string): string
+  readonly number: (value: number) => number | string
+}
 /** Every text in it, however deep, with the values out. */
-const deep = (value: unknown, clean: (text: string) => string): unknown =>
+const deep = (value: unknown, clean: Cleaner): unknown =>
   typeof value === "string"
     ? clean(value)
-    : Array.isArray(value)
-      ? value.map((one) => deep(one, clean))
-      : typeof value === "object" && value !== null
-        ? Object.fromEntries(
-            Object.entries(value).map(([name, one]) => [clean(name), deep(one, clean)]),
-          )
-        : value
+    : typeof value === "number"
+      ? clean.number(value)
+      : Array.isArray(value)
+        ? value.map((one) => deep(one, clean))
+        : typeof value === "object" && value !== null
+          ? Object.fromEntries(
+              Object.entries(value).map(([name, one]) => [clean(name), deep(one, clean)]),
+            )
+          : value
 
 export interface SecretsPart {
   readonly secrets: AgentSecrets
@@ -88,6 +102,8 @@ export interface SecretsPart {
   readonly hidden: (tools: ReadonlyArray<Tool>) => ReadonlyArray<Tool>
   /** The same for an answer of an MCP server's own address: JSON, or a stream of it. */
   readonly hiddenAnswer: (answer: Response) => Promise<Response>
+  /** The same for whatever a program with a token asked of throne's API, a file too. */
+  readonly forProgram: (request: Request, answer: () => Promise<Response>) => Promise<Response>
   readonly actions: (
     usedBy: () => Promise<ReadonlyMap<string, ReadonlyArray<string>>>,
   ) => ReadonlyArray<ThroneAction>
@@ -104,11 +120,53 @@ export function cloudSecrets(db: Db, sealer: Seal): SecretsPart {
     status: async () => undefined,
     push: async () => undefined,
   })
-  const cleaner = () => {
+  const cleaner = (): Cleaner => {
     const masks = sync.known()
     if (!masks)
       throw new ActionError("Throne does not know yet which secrets to hide. Try again.", 503)
-    return (text: string) => maskText(text, masks)
+    const text = (from: string) => maskText(from, masks)
+    return Object.assign(text, {
+      number: (value: number) => {
+        // A long one is not written as it was: JavaScript keeps some sixteen digits of it.
+        const same = masks.find((one) => one.value.trim() !== "" && Number(one.value) === value)
+        if (same) return maskOf(same.name)
+        const cleaned = text(String(value))
+        return cleaned === String(value) ? value : cleaned
+      },
+    })
+  }
+  const hiddenAnswer: SecretsPart["hiddenAnswer"] = async (answer) => {
+    const type = answer.headers.get("content-type") ?? ""
+    const headers = new Headers(answer.headers)
+    headers.delete("content-length")
+    const init = { status: answer.status, headers }
+    const json = (text: string) => JSON.stringify(deep(JSON.parse(text), cleaner()))
+    if (type.includes("application/json")) return new Response(json(await answer.text()), init)
+    if (!type.includes("text/event-stream") || !answer.body) return answer
+    // One message to a line, as throne writes them (gateway/dispatch.ts).
+    const from = new TextDecoder()
+    const to = new TextEncoder()
+    let left = ""
+    return new Response(
+      answer.body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            const lines = (left + from.decode(chunk, { stream: true })).split("\n")
+            left = lines.pop() ?? ""
+            for (const line of lines)
+              controller.enqueue(
+                to.encode(
+                  `${line.startsWith("data: ") ? `data: ${json(line.slice(6))}` : cleaner()(line)}\n`,
+                ),
+              )
+          },
+          flush(controller) {
+            if (left !== "") controller.enqueue(to.encode(cleaner()(left)))
+          },
+        }),
+      ),
+      init,
+    )
   }
   const refused = () => Response.json({ error: vaultsNeedMachine }, { status: 409 })
   return {
@@ -136,44 +194,53 @@ export function cloudSecrets(db: Db, sealer: Seal): SecretsPart {
           ...(answer ? { answer: (args) => guarded(() => answer(args)) } : {}),
         }
       }),
-    hiddenAnswer: async (answer) => {
-      const type = answer.headers.get("content-type") ?? ""
-      const headers = new Headers(answer.headers)
-      headers.delete("content-length")
-      const init = { status: answer.status, headers }
-      const json = (text: string) => JSON.stringify(deep(JSON.parse(text), cleaner()))
-      if (type.includes("application/json")) return new Response(json(await answer.text()), init)
-      if (!type.includes("text/event-stream") || !answer.body) return answer
-      // One message to a line, as throne writes them (gateway/dispatch.ts).
-      const from = new TextDecoder()
-      const to = new TextEncoder()
-      let left = ""
-      return new Response(
-        answer.body.pipeThrough(
-          new TransformStream<Uint8Array, Uint8Array>({
-            transform(chunk, controller) {
-              const lines = (left + from.decode(chunk, { stream: true })).split("\n")
-              left = lines.pop() ?? ""
-              for (const line of lines)
-                controller.enqueue(
-                  to.encode(
-                    `${line.startsWith("data: ") ? `data: ${json(line.slice(6))}` : cleaner()(line)}\n`,
-                  ),
-                )
-            },
-            flush(controller) {
-              if (left !== "") controller.enqueue(to.encode(cleaner()(left)))
-            },
-          }),
-        ),
-        init,
+    hiddenAnswer,
+    forProgram: async (request, answer) => {
+      // Asked for in so many words, as it may be over /mcp, and written down as read.
+      if (new URL(request.url).pathname === "/api/secrets/read") {
+        const said = (await request
+          .clone()
+          .json()
+          .catch(() => undefined)) as { reveal?: unknown } | undefined
+        if (said?.reveal === true) return answer()
+      }
+      const got = await answer()
+      const type = got.headers.get("content-type") ?? ""
+      if (!got.body || (/^(?:image|audio|video|font)\//.test(type) && !type.includes("xml")))
+        return got
+      if (/application\/json|text\/event-stream/.test(type)) return hiddenAnswer(got)
+      const bytes = await readCapped(
+        new Request(request.url, { method: "POST", body: got.body }),
+        mostText,
       )
+      if (bytes === "too big")
+        return Response.json(
+          { error: "Too large to look through for secrets: open it on throne's page." },
+          { status: 413 },
+        )
+      const headers = new Headers(got.headers)
+      headers.delete("content-length")
+      let body: BodyInit = bytes as BodyInit
+      try {
+        body = cleaner()(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes))
+      } catch (error) {
+        // What is no text goes as it is.
+        if (error instanceof ActionError) throw error
+      }
+      return new Response(body, { status: got.status, headers })
     },
     actions: (usedBy) =>
       agentSecretActions({
         secrets,
         usedBy,
-        caller: () => (gatewayContext.getStore()?.link ? "you, on throne's page" : "an MCP client"),
+        caller: () => {
+          const caller = gatewayContext.getStore()
+          return caller === program
+            ? "a program with a token of yours"
+            : caller?.link
+              ? "you, on throne's page"
+              : "an MCP client"
+        },
         changed: () => sync.changed(),
       })
         .filter((one) => !onMachine.has(one.name))
@@ -189,6 +256,12 @@ export function cloudSecrets(db: Db, sealer: Seal): SecretsPart {
                   if (send) throw new ActionError(noTap, 409)
                   return one.run(args)
                 },
+              }
+            : {}),
+          // Its reader is written down as who it was, not as it says.
+          ...(one.name === "read_secret"
+            ? {
+                run: ({ terminal: _, ...args }: { terminal?: string }) => one.run(args as never),
               }
             : {}),
           ...(one.name === "list_secret_links"

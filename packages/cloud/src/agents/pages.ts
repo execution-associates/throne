@@ -6,6 +6,8 @@
 //
 // Two streams go that way: the fleet, and what agents show and tell the open pages (pages/messages.ts).
 // The second has nothing to say to a page that opens, so that one wakes nobody.
+import { askerOf, personsPage } from "../address.ts"
+
 export type Live = "fleet" | "opened"
 /** How often an open page hears that its stream is there. */
 const beatMs = 20_000
@@ -22,7 +24,8 @@ export async function joinLive(
   held: Sockets,
   fleet: () => Promise<string>,
 ): Promise<Response | undefined> {
-  const live = sockets[new URL(request.url).pathname]
+  const url = new URL(request.url)
+  const live = askerOf(url) === "person" ? sockets[url.pathname] : undefined
   if (live === undefined) return undefined
   if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
     return new Response("expected a websocket", { status: 400 })
@@ -80,7 +83,7 @@ export async function stream(
   let socket: WebSocket | undefined
   if (live !== "quiet") {
     const got = await guard.fetch(
-      new Request(`https://throne.internal/ws/${live}`, { headers: { upgrade: "websocket" } }),
+      new Request(`${personsPage}/ws/${live}`, { headers: { upgrade: "websocket" } }),
     )
     socket = (got as { webSocket?: WebSocket }).webSocket ?? undefined
     if (!socket) return new Response("the machine did not answer", { status: 502 })

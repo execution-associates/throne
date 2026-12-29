@@ -95,7 +95,7 @@ export function cloudNotices(deps: NoticesDeps) {
       JSON.stringify(value),
     )
   const store = new Store(db, { dataDir: "/tmp/chat" })
-  const notifier = new Notifier(store, { vapidSubject: deps.site })
+  const notifier = new Notifier(store, { vapidSubject: deps.site, sealed: deps.sealer })
   const push = new AdminPush({
     store,
     notifier,
