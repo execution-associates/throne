@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer-core"
+import { start as startAgent } from "./agent.ts"
 import { plays } from "./bot.ts"
 import { as, base, useMachines } from "./running.ts"
 import { script, vars } from "./outside.ts"
@@ -311,7 +312,7 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
   await page.close()
 }, 90_000)
 
-test("a bot is made from the page, is talked to there, asks there, and has its settings", async () => {
+test("a bot that an agent made shows, is talked to on its page, asks there, and has its settings", async () => {
   plays(
     "how is the sea",
     () => ({
@@ -343,19 +344,24 @@ test("a bot is made from the page, is talked to there, asks there, and has its s
     await page.setViewport({ width: 1300, height: 850 })
     await Bun.sleep(300)
   }
-  await page.goto(`${at}/agents`)
-  await page.waitForSelector(".new-menu", { timeout: 20_000 })
-  await page.click(".new-menu")
-  await shows(page, "New bot")
-  await page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-      .find((one) => one.innerText.trim() === "New bot")!
-      .click(),
+  await page.goto(`${at}/bots`)
+  await shows(page, "No bots yet. Ask an agent to make you one")
+  await shot("none")
+  // The page has none to press for: an agent makes it, and it shows by itself.
+  plays(
+    "I want a bot for the harbor",
+    () => ({ use: [["find_tools", { words: "create a bot" }]] }),
+    (asked) => {
+      expect(JSON.stringify(asked.body.messages.at(-1))).toContain("create_bot")
+      return { use: [["create_bot", { name: "harbor" }]] }
+    },
+    () => "It is there.",
   )
-  await shows(page, "Create bot")
-  await shot("new")
-  await page.type(".rename-input", "Harbor")
-  await press(page, "Create bot")
+  const ann = as("account-ann-1", true)
+  await ann.ask("PUT", "/api/agents/allowed-tools", { ask: false })
+  await startAgent(ann, "I want a bot for the harbor")
+  await shows(page, "1 running")
+  await page.goto(`${at}/bot/harbor`)
   await shows(page, "Nothing said yet.")
   const composer = '[contenteditable="true"],textarea'
   // It is drawn again as the session's first news comes.
