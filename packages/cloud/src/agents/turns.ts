@@ -105,16 +105,24 @@ const retold = ({ type, by, message }: Told, most: number): string => {
  * An answer of the person's, by what throne put into its line: only what they chose or wrote is theirs.
  * The question, and what an option is called, are the bot's own words.
  */
-const answered = (line: string): string => {
-  const head = line.slice(0, line.indexOf("] ") + 1)
-  const of = (name: string) => {
-    const [, quoted, bare] = new RegExp(` ${name}=(?:"([^"]*)"|([^ \\]]+))`).exec(head) ?? []
-    return quoted ?? bare
-  }
-  const asked = `to the question ${JSON.stringify(fit(of("question") ?? "", 500))}, in your words`
-  return of("other") === "true"
-    ? `answered ${JSON.stringify(fit(line.slice(head.length + 1), 2000))} ${asked}`
-    : `chose the option ${JSON.stringify(of("choice_label") ?? of("choice") ?? "")} (called so by you) ${asked}`
+export const answered = (line: string): string => {
+  const mark = "[chat ask_answered"
+  const facts = new Map<string, string>()
+  let at = mark.length
+  // One after the other, so that nothing within a value is taken for another.
+  const next = / ([a-z_0-9]+)=(?:"([^"]*)"|([^\s"\]]*))/y
+  if (line.startsWith(mark))
+    for (next.lastIndex = at; ; at = next.lastIndex) {
+      const [, name, quoted, bare] = next.exec(line) ?? []
+      if (name === undefined) break
+      if (!facts.has(name)) facts.set(name, quoted ?? bare ?? "")
+    }
+  if (!facts.has("question"))
+    return `answered a question of yours, with your words for it: ${JSON.stringify(fit(line, 2000))}`
+  const asked = `to the question ${JSON.stringify(fit(facts.get("question")!, 500))}, in your words`
+  return facts.get("other") === "true"
+    ? `answered ${JSON.stringify(fit(line.slice(line.indexOf("]", at) + 1).trim(), 2000))} ${asked}`
+    : `chose the option ${JSON.stringify(facts.get("choice_label") ?? facts.get("choice") ?? "")} (called so by you) ${asked}`
 }
 /** Whether a line is of tools' results. By its type too: what an agent gives a tool can hold any word. */
 const results = `(instr(record,'"tool_result"')>0 AND json_extract(record,'$.type')='user')`
@@ -1028,7 +1036,7 @@ export class Turns {
               else
                 for (const [name, more] of Object.entries(delta))
                   if (typeof more === "string") block[name] = String(block[name] ?? "") + more
-              if (type === "givendelta") live.text += delta.text
+              if (type === "text_delta") live.text += delta.text
               for (const [name, more] of Object.entries(delta))
                 if (typeof more === "string") {
                   size += more.length

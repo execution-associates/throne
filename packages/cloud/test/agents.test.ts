@@ -170,7 +170,7 @@ test("it is interrupted, in an answer and in a question, and goes on when it is 
   const address = await start(ann, "talk on")
   const at = `/api/terminals/${address}`
   await until(async () =>
-    JSON.stringify((await ann.ask("GET", `${at}/stream`)).body).includes("time"),
+    /\btime\b/.test(JSON.stringify((await ann.ask("GET", `${at}/stream`)).body)),
   )
   const spent = meter.spent.length
   expect((await ann.ask("POST", `${at}/interrupt`)).body).toMatchObject({ outcome: "stopped" })

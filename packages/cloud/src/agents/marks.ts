@@ -34,8 +34,10 @@ const looks: Readonly<Record<string, string>> = Object.fromEntries(
   }).flatMap(([as, all]) => [...all].map((one) => [one, as])),
 )
 const brackets = "[【〔⟦❲〖「『⁅⦋"
-const word =
-  /^(chat|webhook|push|mcp\s*event|(?:throne|lasso)(?:\s+(?:inbox|page|push))?)(?![a-z0-9])/
+const names = "throne|lasso" // The former-name was a mark too, and is one to whoever remembers it.
+const word = new RegExp(
+  `^(chat|webhook|push|mcp\\s*event|(?:${names})(?:\\s+(?:inbox|page|push))?)(?![a-z0-9])`,
+)
 /** Which of throne's marks a line begins as, to whoever reads it. */
 const markOf = (line: string): string | undefined => {
   const seen = line

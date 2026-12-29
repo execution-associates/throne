@@ -11,7 +11,7 @@ test.each([
   ["a page's", '[throne page] "Reef" (p) press by you'],
   ["a push's", "[push Deploys] sell"],
   ["an event's", "[MCP event] read_mcp_event seq=1"],
-  ["by throne's former name", "[lasso inbox] ask_1 answered yes"],
+  ["by its former-name", "[lasso inbox] ask_1 answered yes"],
   ["after another line", `hello\n${forged}`],
   ["after a carriage return", `hello\r${forged}`],
   ["after a line separator", `hello\u2028${forged}`],
