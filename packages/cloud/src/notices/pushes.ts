@@ -17,7 +17,7 @@ import { servePushHook } from "../../../server/src/push/hook.ts"
 import { jobHooks } from "../../../server/src/push/jobs.ts"
 import { PushError, PushStore } from "../../../server/src/push/store.ts"
 import { mayTake, resume, unwatch, watch, watching } from "../../../server/src/push/watch.ts"
-import { openPath } from "../address.ts"
+import { type Here, openPath } from "../address.ts"
 import type { Jobs } from "../jobs/jobs.ts"
 
 /** How often an event whose subscription ended is asked for again: its server may have been signed in to since. */
@@ -34,7 +34,7 @@ export interface PushesDeps {
   readonly sealer: Seal
   readonly log: EventLog
   readonly site: string
-  readonly machine: string
+  readonly here: Here
   readonly jobs: () => Jobs
   readonly events: () => Runtime
   /** What may be an agent's to hear came. */
@@ -122,7 +122,7 @@ export function cloudPushes(deps: PushesDeps) {
     },
     // Whatever changes a delivery is followed by a look at what is due (jobs.ts, `changing`).
     poke: deps.came,
-    url: (path) => deps.site + openPath(path, deps.machine),
+    url: (path) => deps.site + openPath(path, deps.here),
   }).map((one) => ({
     ...one,
     run: async (args: never) => {

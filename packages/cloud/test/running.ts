@@ -42,6 +42,8 @@ const configured = (site: string) =>
       SITE: site,
       HOSTS: `http://127.0.0.1:${outside.port}`,
       ...given,
+      // The same server by its other name, which is another origin.
+      ...(given.PAGES === "apart" ? { PAGES: site.replace("127.0.0.1", "localhost") } : {}),
     },
     services: [
       { binding: "DOOR", service: "cloud-test", entrypoint: "Door" },
@@ -49,6 +51,16 @@ const configured = (site: string) =>
         ? [{ binding: "METER", service: "cloud-test", entrypoint: "TestMeter" }]
         : []),
     ],
+    // As a deployment sets them, but smaller.
+    ...(given.LIMITED
+      ? {
+          ratelimits: ["HOOKS_LIMIT", "FRAMES_LIMIT"].map((name, at) => ({
+            name,
+            namespace_id: String(at + 1),
+            simple: { limit: at === 0 ? 20 : 200, period: 60 },
+          })),
+        }
+      : {}),
     rules: [{ type: "Text", globs: ["*.txt"], fallthrough: false }],
     worker_loaders: [{ binding: "LOADER" }],
     durable_objects: { bindings: [{ name: "GUARDS", class_name: "Guard" }] },

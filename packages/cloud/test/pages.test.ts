@@ -77,7 +77,7 @@ test("a file is written, read, listed, found, served and deleted, by its own acc
 
   for (const path of ["/etc/passwd", "../../etc/passwd", "/files/../etc/passwd", "/files"])
     await refused(ann, "write_file", { path, text: "x", base: "" })
-  expect(await refused(ann, "list_files", { path: "/files", host: "titan" })).toContain(
+  expect(await refused(ann, "list_files", { path: "/files", host: "elsewhere" })).toContain(
     "no other machine",
   )
   expect(await did(ann, "delete_file", { path: "notes" })).toMatchObject({ deleted: 1 })
@@ -134,7 +134,7 @@ test("a page given by content or by path is shown in a sandbox of its own, and c
   const first = await open(ann, { title: "Reef map", html: "<h1>Two moorings</h1>" })
   expect(first.page).toBe("claude.ai")
   expect(first.frame).toMatch(
-    /^\/page-files\/[0-9a-f]{64}\/claude\.ai\/[a-f0-9]{12}\/~[a-f0-9]{64}\/index\.html$/,
+    /^\/page-files\/[0-9a-f]{64}-[0-9a-f]{20}\/claude\.ai\/[a-f0-9]{12}\/~[a-f0-9]{64}\/index\.html$/,
   )
   const shown = await ann.get(first.frame, { headers: frameDocument })
   expect(shown.status).toBe(200)

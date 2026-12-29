@@ -81,6 +81,19 @@ export class PageTokens {
       .digest("hex")
   }
 
+  /** What lets a frame on another address than throne's have the document, while its token is live. */
+  documentKey(page: string, id: string, nonce = "") {
+    return createHmac("sha256", this.#secret)
+      .update(JSON.stringify(["document", page, id, nonce]))
+      .digest("hex")
+  }
+
+  opensDocument(page: string, id: string, nonce: string | undefined, given: string | null) {
+    const key = Buffer.from(this.documentKey(page, id, nonce))
+    const said = Buffer.from(given ?? "")
+    return said.length === key.length && timingSafeEqual(said, key)
+  }
+
   revoke(page: string, id: string) {
     this.live.delete(keyOf(page, id))
   }

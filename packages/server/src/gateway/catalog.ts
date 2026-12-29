@@ -101,6 +101,8 @@ async function eventList(client: Upstream, signal: AbortSignal) {
 async function sync(client: Upstream, signal: AbortSignal): Promise<Catalog> {
   const { info } = await client.connect(signal)
   const capabilities = object(info.capabilities)
+  // All of it together is no more than one answer may be, in however many pages it comes.
+  let remaining = maxResponseBytes
   async function list(key: Collection) {
     const items: Fields[] = []
     if (!capabilities[key === "resourceTemplates" ? "resources" : key]) return items
@@ -109,12 +111,21 @@ async function sync(client: Upstream, signal: AbortSignal): Promise<Catalog> {
     do {
       let result: Fields
       try {
-        result = await client.call(lists[key], cursor ? { cursor } : {}, signal)
+        result = await client.call(
+          lists[key],
+          cursor ? { cursor } : {},
+          signal,
+          undefined,
+          undefined,
+          remaining,
+        )
       } catch (e) {
         if (e instanceof RpcError && e.code === -32601) return items
         throw e
       }
       const page = result[key]
+      remaining -= Buffer.byteLength(JSON.stringify(result))
+      if (remaining < 0) throw new Error("Upstream response too large")
       if (!Array.isArray(page)) throw new Error()
       for (const item of page) {
         const row = object(item)

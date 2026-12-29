@@ -5,7 +5,8 @@
 //
 // It holds the machine's alarm too: an object inside another (a facet) can set none.
 import { DurableObject } from "cloudflare:workers"
-import { createHash, hkdfSync } from "node:crypto"
+import { createHash } from "node:crypto"
+import { sealingKey } from "./address.ts"
 import { Ledger } from "./agents/ledger.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
 import { joinLive, type Live, tellLive } from "./agents/pages.ts"
@@ -19,6 +20,18 @@ export interface Env extends ModelEnv {
   readonly SEALING_KEY: string
   /** The origin of the site that its machines are reached at. */
   readonly SITE: string
+  /** The origin that pages' frames are loaded from, if the site gives them one; it serves nothing else. */
+  readonly PAGES?: string
+  /**
+   * How often one caller may knock at one machine unknown, at a webhook or for a page's files.
+   * Without them only the machine itself says when it is too much.
+   */
+  readonly HOOKS_LIMIT?: Limit
+  readonly FRAMES_LIMIT?: Limit
+}
+/** Cloudflare's rate limiting binding. */
+export interface Limit {
+  limit(of: { key: string }): Promise<{ success: boolean }>
 }
 
 const version = createHash("sha256")
@@ -37,7 +50,8 @@ export class Guard extends DurableObject<Env> {
       const id = this.ctx.id.toString()
       // Its settings are part of the name: an isolate that is there is never given others.
       const site = new URL(this.env.SITE).origin
-      const worker = this.env.LOADER.get(`${id}:${version}:${site}`, () => ({
+      const pages = new URL(this.env.PAGES ?? site).origin
+      const worker = this.env.LOADER.get(`${id}:${version}:${site}:${pages}`, () => ({
         ...runtime,
         mainModule: "throne.js",
         modules: { "throne.js": program },
@@ -45,6 +59,7 @@ export class Guard extends DurableObject<Env> {
           SEALING_KEY: sealingKey(this.env.SEALING_KEY, id),
           MACHINE: id,
           SITE: site,
+          PAGES: pages,
           HOST: this.ctx.exports.Host({ props: { machine: id } }),
           AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
         },
@@ -93,13 +108,4 @@ export class Guard extends DurableObject<Env> {
       console.error("the machine did not look:", String(error))
     }
   }
-}
-
-/** Each machine's own, so that the one all are made from stays here. */
-const sealingKey = (from: string, machine: string): string => {
-  const key = Buffer.from(from, "base64")
-  if (key.length < 32) throw new Error("SEALING_KEY is not 32 bytes or more in base64")
-  return Buffer.from(hkdfSync("sha256", key, machine, "throne cloud machine", 32)).toString(
-    "base64",
-  )
 }

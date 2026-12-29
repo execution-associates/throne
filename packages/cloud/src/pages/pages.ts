@@ -8,7 +8,7 @@
 // machine that the address names.
 import type { Db } from "@throne/chat-server/pg"
 import { createHash } from "node:crypto"
-import type { ThroneAction } from "../../../server/src/actions.ts"
+import { ActionError, type ThroneAction } from "../../../server/src/actions.ts"
 import { readUiState } from "../../../server/src/api-settings.ts"
 import { type Admitted, route } from "../../../server/src/http.ts"
 import { libraryActions } from "../../../server/src/library.ts"
@@ -16,12 +16,13 @@ import { pageFilesPath } from "../../../server/src/page-assets.ts"
 import { PageEvents } from "../../../server/src/page-events.ts"
 import { PageState } from "../../../server/src/page-state.ts"
 import {
+  type Frames,
   pageActions,
   pageEventsConfig,
   type PageOwner,
   pageRoute,
 } from "../../../server/src/pages.ts"
-import { framesPath } from "../address.ts"
+import { framePath, type Here } from "../address.ts"
 import { atItself } from "../apps/secrets.ts"
 import { type CloudFilesPart, roomFor } from "../files/files.ts"
 import { home } from "../files/store.ts"
@@ -36,13 +37,16 @@ const client: PageOwner = {
   cwd: home,
 }
 
-const note = ` This throne is in the cloud: give html (the whole document, up to 25 MB) with a title, and it is kept as a file and shown; the same title again replaces it. Or give the path of a file in ${home} (write_file). An agent of this throne has it beside itself, and hears its events by itself. Opened by an MCP client, without terminal, it is in the Library under claude.ai, and what it sends is held: read it with page_events. A page here cannot be shared by a public link yet.`
+const note = ` This throne is in the cloud: give html (the whole document, up to 5 MB) with a title, and it is kept as a file and shown; the same title again replaces it. Or give the path of a file in ${home} (write_file). An agent of this throne has it beside itself, and hears its events by itself. Opened by an MCP client, without terminal, it is in the Library under claude.ai, and what it sends is held: read it with page_events. A page here cannot be shared by a public link yet.`
 
 export interface PagesDeps {
   readonly db: Db
   readonly files: CloudFilesPart
-  /** This machine's name in the address of a page's frame. */
-  readonly machine: string
+  /** The site's origin, and the one that frames are loaded from. */
+  readonly site: string
+  readonly pages: string
+  /** What the address of a page's frame names this machine by. */
+  readonly here: Here
   /** An agent's own pane, by its address; an MCP client has none. */
   readonly ownerAt: (address: string) => PageOwner | undefined
   readonly show: Show
@@ -66,6 +70,11 @@ export function cloudPages(deps: PagesDeps): {
     config: (page, id) => pageEventsConfig(db, page, id),
     title: async (page, id) => (await readUiState(db)).panes?.[page]?.pages?.[id]?.title,
   })
+  const frames: Frames = {
+    at: (path) => (deps.pages === deps.site ? "" : deps.pages) + framePath(path, deps.here),
+    most: 5 << 20,
+    ...(deps.pages === deps.site ? {} : { shell: deps.site }),
+  }
   const answer = (entry: Admitted, anonymous: boolean) =>
     pageRoute(
       entry.request,
@@ -77,7 +86,7 @@ export function cloudPages(deps: PagesDeps): {
         sink: { accept: (event) => events.accept(event, event.page === client.page) },
         state,
         anonymous,
-        framesPath: framesPath(deps.machine),
+        frames,
       },
       entry.caller?.email || "owner",
     )
@@ -102,6 +111,8 @@ export function cloudPages(deps: PagesDeps): {
           // In a folder of its own: a page may load what is beside it.
           keep: (title, html) =>
             roomFor(async () => {
+              if (Buffer.byteLength(html) > 5 << 20)
+                throw new ActionError("a page here is at most 5 MB of HTML", 413)
               const plain = title
                 .toLowerCase()
                 .replace(/[^a-z0-9]+/g, "-")

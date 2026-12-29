@@ -170,3 +170,77 @@ test("nobody in the cloud says where events are sent out to", async () => {
   const set = await ann.ask("PUT", "/api/mcp-events/policy", { allowedUrls: [], grants: [] })
   expect(set.status).toBe(404)
 })
+
+test("answers and catalogues without end, and pages too large, are not taken into memory", async () => {
+  const big = "x".repeat(3 << 20)
+  let pages = 0
+  hosts.set("vast.example", async (request) => {
+    const { id, method, params } = (await request.json()) as any
+    const answer = (result: object) => Response.json({ jsonrpc: "2.0", id, result })
+    if (method === "server/discover")
+      return answer({
+        resultType: "complete",
+        supportedVersions: ["2026-07-28"],
+        capabilities: { tools: {} },
+      })
+    if (method === "tools/list")
+      return answer({
+        resultType: "complete",
+        tools: [{ name: `t${++pages}`, description: big, inputSchema: { type: "object" } }],
+        nextCursor: `c${pages}`,
+      })
+    // Written as fast as it is read, for ever.
+    void params
+    return new Response(
+      new ReadableStream({
+        pull: (controller) => controller.enqueue(new TextEncoder().encode(big)),
+      }),
+      { headers: { "content-type": "application/json" } },
+    )
+  })
+  await connect(ann, "vast")
+  const { body } = await ann.ask("GET", "/api/gateway/servers/vast")
+  expect(JSON.stringify(body).length).toBeLessThan(100_000)
+  expect(pages).toBeLessThan(12)
+
+  const page = await ann.tool("open_page", { title: "Vast", html: big + big })
+  expect(page).toMatchObject({ isError: true })
+  expect(page.text).toContain("at most 5 MB")
+  await did(ann, "write_file", { path: "vast/index.html", text: big, base: "" })
+  const { page: owner, tab } = await did(ann, "open_page", { path: "vast" })
+  const at = `/api/pages/${owner}/${String(tab).slice(2)}`
+  expect((await ann.get(at, { method: "HEAD" })).status).toBe(200)
+  await ann.ask("POST", "/api/paste-file?name=film.mp4")
+  // A film goes piece by piece, and is whole at the other end.
+  const film = new Uint8Array(20 << 20).map((_, n) => (n * 7) % 251)
+  const sent = await ann.ask(
+    "POST",
+    `/api/paste-file/uploads?name=film.mp4&type=&size=${film.length}`,
+  )
+  for (let n = 0; n < film.length; n += sent.body.part)
+    await ann.get(`/api/paste-file/uploads/${sent.body.id}?offset=${n}`, {
+      method: "PUT",
+      body: film.slice(n, n + sent.body.part),
+    })
+  const { path } = (await ann.ask("POST", `/api/paste-file/uploads/${sent.body.id}/finish`)).body
+  await did(ann, "write_file", {
+    path: `${path.slice(0, path.lastIndexOf("/"))}/show.html`,
+    text: "<video>",
+    base: "",
+  })
+  const shown = await did(ann, "open_page", {
+    path: `${path.slice(0, path.lastIndexOf("/"))}/show.html`,
+  })
+  const head = await ann.get(`/api/pages/${shown.page}/${String(shown.tab).slice(2)}`, {
+    method: "HEAD",
+  })
+  const frame = head.headers.get("throne-page-frame")!
+  const got = await ann.get(
+    frame.slice(0, frame.lastIndexOf("/")) + path.slice(path.lastIndexOf("/")),
+    {
+      headers: { "sec-fetch-dest": "video" },
+    },
+  )
+  expect(got.status).toBe(200)
+  expect(Buffer.from(await got.arrayBuffer()).equals(Buffer.from(film))).toBe(true)
+}, 60_000)

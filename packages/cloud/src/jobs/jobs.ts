@@ -17,7 +17,7 @@ import { JobStore, type RunSummary } from "../../../server/src/jobs/store.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
 import { jobHooks } from "../../../server/src/push/jobs.ts"
 import { readable } from "../../../server/src/push/match.ts"
-import { hookPath } from "../address.ts"
+import { type Here, openPath } from "../address.ts"
 import { refused, runOn } from "./build.ts"
 import { Flows } from "./flows.ts"
 import type { Host } from "./host.ts"
@@ -37,7 +37,7 @@ export interface JobsDeps {
   readonly log: EventLog
   readonly host: Pick<Host, "lookAt" | "read" | "part">
   /** This machine's name in a webhook's address (address.ts). */
-  readonly machine: string
+  readonly here: Here
   readonly hold: (work: Promise<unknown>) => void
   /** The agents here (agents/agents.ts), as a script starts and waits for them. */
   readonly createAgent: (asked: { prompt: string; title: string }) => Promise<{ address: string }>
@@ -147,7 +147,7 @@ export class Jobs {
       store,
       runner,
       hooks: this.hooks,
-      hookPath: (trigger) => hookPath(trigger, deps.machine),
+      hookPath: (trigger) => openPath(`/hooks/jobs/${trigger}`, deps.here),
       alerts: this.alerts,
       bind: beside.bindHooks,
       hookNames: beside.hookNames,

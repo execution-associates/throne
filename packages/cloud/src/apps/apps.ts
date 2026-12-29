@@ -17,9 +17,10 @@ import { route } from "../../../server/src/http.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
 import type { PushItem } from "../../../server/src/push/model.ts"
 import { SecretError } from "../../../server/src/secrets.ts"
-import { openPath } from "../address.ts"
+import { type Here, openPath } from "../address.ts"
 import type { Host } from "../jobs/host.ts"
 import { isPublic } from "../public.ts"
+import { answersAtMost } from "../../../server/src/gateway/protocol.ts"
 import { schemasOn } from "../schema-isolate.ts"
 import { codeOn } from "./codemode-sandbox.ts"
 
@@ -53,7 +54,7 @@ export interface AppsDeps {
   readonly db: Db
   /** The site's origin, where a sign-in comes back to. */
   readonly site: string
-  readonly machine: string
+  readonly here: Here
   readonly host: Pick<Host, "code" | "schema">
   readonly log: EventLog
   /** Takes every secret's value out of what goes to a model (secrets.ts). */
@@ -84,11 +85,13 @@ export interface AppsPart {
 export function cloudApps(deps: AppsDeps): AppsPart {
   const { db, site } = deps
   codeOn(deps.host)
+  // All of a machine shares 128 MB, and an answer is there as text and as what was read of it.
+  answersAtMost(8 << 20, 24 << 20)
   schemasOn(deps.host)
   const calls = new HookLimiter({ perMinute: 60, burst: 60 })
   const gateway = new Gateway(db, {
     origins: () => [site],
-    home: deps.machine,
+    home: deps.here.machine,
     resolve: async () => {
       throw new SecretError("a reference is read on a machine of your own")
     },
@@ -102,7 +105,7 @@ export function cloudApps(deps: AppsDeps): AppsPart {
     // A stream held open would keep the machine there all day for the few events that come.
     takes: ["webhook", "poll"],
     most: { pages: 20, ms: 10_000, soonestMs: pollMs },
-    hookPath: (one) => openPath(`/hooks/mcp-events/${one}`, deps.machine),
+    hookPath: (one) => openPath(`/hooks/mcp-events/${one}`, deps.here),
     // The person is known by the site, not by an address of theirs.
     admins: () => [],
     held: () => true,

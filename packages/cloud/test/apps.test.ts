@@ -307,7 +307,9 @@ export default Script.make("ships", { run: Effect.fn(function* (input: any) { re
   })
   expect(source.event.name).toBe("harbour_ship")
   const { url, secret } = await until(async () => grant)
-  expect(url).toMatch(new RegExp(`^${base}/hooks/mcp-events/[A-Za-z0-9_-]{43}/[0-9a-f]{64}$`))
+  expect(url).toMatch(
+    new RegExp(`^${base}/hooks/mcp-events/[A-Za-z0-9_-]{43}/[0-9a-f]{64}-[0-9a-f]{20}$`),
+  )
   const send = (body: string, key = secret, to = url) => {
     const id = `msg_${crypto.randomUUID()}`
     const at = String(Math.floor(Date.now() / 1000))
@@ -350,7 +352,7 @@ export default Script.make("ships", { run: Effect.fn(function* (input: any) { re
   // At another account's machine, which has no such subscription.
   const theirs = (await did(bo, "create_push", { name: "Mine", from: { webhook: "bearer" } }))
     .source.url as string
-  const swapped = url.replace(/[0-9a-f]{64}$/, theirs.slice(-64))
+  const swapped = url.replace(/[0-9a-f]{64}(?=-)/, theirs.slice(-85, -21))
   expect((await send(event({ name: "Vela" }), secret, swapped)).status).toBe(404)
 }, 90_000)
 

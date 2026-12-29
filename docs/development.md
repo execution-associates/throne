@@ -49,8 +49,14 @@ granted to each caller.
     with `person: true` only for a person known by their own sign-in's cookie:
     that alone may change a secret. Of a caller it does not know it hands on
     what `openUrl` answers: webhooks, connected servers' events and the files
-    of a page's frame, whose addresses name the machine. The Worker needs
-    `SITE`, the site's origin, beside `SEALING_KEY`.
+    of a page's frame, whose addresses name the machine and carry its mark, so
+    that one no machine gave out wakes none. The Worker needs `SITE`, the
+    site's origin, beside `SEALING_KEY`. `PAGES` is a second origin of the
+    site's (best on another registrable domain) that answers what `openUrl`
+    says and 404 to all else: pages' frames are then loaded from there alone,
+    and the site's own `frame-src` has to name it. `HOOKS_LIMIT` and
+    `FRAMES_LIMIT` are Cloudflare's rate limit bindings, counted by machine and
+    caller; a page's frame may load some hundreds of files at once.
   - Its tests ask nobody outside: names under `.example` are answered by the
     test itself (`hosts`, `test/running.ts`).
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window

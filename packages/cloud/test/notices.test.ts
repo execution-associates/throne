@@ -185,7 +185,9 @@ export default Script.make("taker", { run: Effect.fn(function* (input: any) { re
     to: { job: "taker" },
     filter: [{ field: "kind", op: "is", value: "deploy" }],
   })
-  expect(source.url).toMatch(new RegExp(`^${base}/hooks/in/src_[A-Za-z0-9]+/[0-9a-f]{64}$`))
+  expect(source.url).toMatch(
+    new RegExp(`^${base}/hooks/in/src_[A-Za-z0-9]+/[0-9a-f]{64}-[0-9a-f]{20}$`),
+  )
   const send = (
     body: string,
     key = secret,
@@ -222,11 +224,11 @@ export default Script.make("taker", { run: Effect.fn(function* (input: any) { re
   expect(entries).toHaveLength(2)
 
   const other = await did(bo, "create_push", { name: "Deploys", from: { webhook: "bearer" } })
-  const theirs = other.source.url.slice(-64)
+  const theirs = other.source.url.slice(-85, -21)
   for (const to of [
-    source.url.replace(/[0-9a-f]{64}$/, theirs),
-    source.url.replace(/\/[0-9a-f]{64}$/, ""),
-    source.url.replace(/[0-9a-f]{64}$/, "ab".repeat(32)),
+    source.url.replace(/[0-9a-f]{64}(?=-)/, theirs),
+    source.url.replace(/\/[0-9a-f]{64}-[0-9a-f]{20}$/, ""),
+    source.url.replace(/[0-9a-f]{64}(?=-)/, "ab".repeat(32)),
   ])
     expect((await send(body, secret, to)).status).toBe(404)
   expect((await bo.ask("DELETE", `/api/pushes/sources/${source.id}`)).status).toBe(404)

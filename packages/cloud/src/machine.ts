@@ -22,6 +22,7 @@ import { serveMcp } from "../../server/src/mcp.ts"
 import { Sealer } from "../../server/src/sealer.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { asClient, asPage } from "./apps/secrets.ts"
+import type { Here } from "./address.ts"
 import { asked } from "./ask.ts"
 import { opened } from "./db/sqlite.ts"
 import type { Host } from "./jobs/host.ts"
@@ -37,6 +38,8 @@ export interface Env {
   readonly MACHINE: string
   /** The site's own origin, where the person's page is. */
   readonly SITE: string
+  /** Where its pages' frames are loaded from; SITE where they have no place of their own. */
+  readonly PAGES: string
   /** What it cannot do itself: its alarm, and the isolates its jobs run in. */
   readonly HOST: Host
   /** The same for its agents: models, public pages, programs, and the pages that are open. */
@@ -129,11 +132,13 @@ export class Machine extends DurableObject<Env> {
 
   private async actionsOver(db: Db): Promise<ReadonlyArray<ThroneAction>> {
     const sealer = new Sealer(() => Buffer.from(this.env.SEALING_KEY, "base64"))
+    const here: Here = { machine: this.env.MACHINE, key: this.env.SEALING_KEY }
     this.parts = await parts({
       db,
       sealer,
-      machine: this.env.MACHINE,
+      here,
       site: this.env.SITE,
+      pages: this.env.PAGES,
       host: this.env.HOST,
       hold: (work) => this.ctx.waitUntil(work),
       jobs: () => this.jobs!,
@@ -149,7 +154,7 @@ export class Machine extends DurableObject<Env> {
       log,
       beside: this.parts.beside,
       host: this.env.HOST,
-      machine: this.env.MACHINE,
+      here,
       hold: (work) => this.ctx.waitUntil(work),
       createAgent: (asked) => this.parts.agents.start(asked),
       agentIdle: (address) => this.parts.agents.idle(address),
@@ -181,7 +186,11 @@ export class Machine extends DurableObject<Env> {
   }
 
   override async fetch(request: Request): Promise<Response> {
-    const entry = asked(request, { machine: this.env.MACHINE, site: this.env.SITE })
+    const entry = asked(request, {
+      machine: this.env.MACHINE,
+      site: this.env.SITE,
+      pages: this.env.PAGES,
+    })
     if (entry instanceof Response) return entry
     const throne = await this.ready()
     const { url } = entry

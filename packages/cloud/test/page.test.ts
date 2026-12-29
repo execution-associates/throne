@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer-core"
-import { base, useMachines } from "./running.ts"
+import { as, base, useMachines } from "./running.ts"
 import { script, vars } from "./outside.ts"
 
 const whose = { "x-test-account": "account-ann-1", "x-test-person": "1" }
@@ -15,6 +15,30 @@ let chrome = ""
 let browser: Browser
 /** What the page asked of throne, in order. */
 const asked: string[] = []
+
+/** An answer handed on as this server sends it, which is not packed as it came. */
+const passed = (got: Response) =>
+  new Response(got.body, {
+    status: got.status,
+    headers: Object.fromEntries(
+      [...got.headers].filter(
+        ([name]) => !/^(transfer-encoding|content-(length|encoding))$/.test(name),
+      ),
+    ),
+  })
+
+/** The origin that has the pages' frames and nothing else, where nobody is signed in. */
+const frames = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  async fetch(request) {
+    const { pathname, search, origin } = new URL(request.url)
+    const headers = new Headers(request.headers)
+    headers.set("x-test-origin", origin)
+    headers.delete("host")
+    return passed(await fetch(`${base}${pathname}${search}`, { headers, redirect: "manual" }))
+  },
+})
 
 /** The site: the page's files, and the rest by the account's own door. */
 const site = Bun.serve<{ to: string; peer?: WebSocket }>({
@@ -35,14 +59,7 @@ const site = Bun.serve<{ to: string; peer?: WebSocket }>({
         // The page left before it was answered.
         () => new Response(null, { status: 502 }),
       )
-      return new Response(got.body, {
-        status: got.status,
-        headers: Object.fromEntries(
-          [...got.headers].filter(
-            ([name]) => !/^(transfer-encoding|content-(length|encoding))$/.test(name),
-          ),
-        ),
-      })
+      return passed(got)
     }
     const file = Bun.file(join(built, pathname))
     const there = pathname !== "/" && (await file.exists())
@@ -59,7 +76,11 @@ const site = Bun.serve<{ to: string; peer?: WebSocket }>({
   },
 })
 
-useMachines({ ...vars, SITE: `http://127.0.0.1:${site.port}` })
+useMachines({
+  ...vars,
+  SITE: `http://127.0.0.1:${site.port}`,
+  PAGES: `http://127.0.0.1:${frames.port}`,
+})
 beforeAll(async () => {
   built = mkdtempSync(join(tmpdir(), "throne-cloud-page-"))
   chrome = mkdtempSync(join(tmpdir(), "throne-cloud-chrome-"))
@@ -84,6 +105,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await browser?.close()
   void site.stop(true)
+  void frames.stop(true)
   for (const one of [built, chrome]) rmSync(one, { recursive: true, force: true })
 })
 
@@ -137,4 +159,58 @@ test("an agent is made from the page, asks there, and is answered; then the page
   })
   await shows(page, "Elsewhere")
   expect(wrong).toEqual([])
+}, 60_000)
+
+test("a page is shown from its own origin, keeps what it saves, and fills a window of its own", async () => {
+  const at = `http://127.0.0.1:${site.port}`
+  const from = `http://127.0.0.1:${frames.port}`
+  const call = async (name: string, args: object) => {
+    const { isError, text } = await as("account-ann-1", true).tool(name, args)
+    if (isError) throw new Error(text)
+    return JSON.parse(text)
+  }
+  await call("write_file", { path: "reef/look.css", text: "h1 { color: rgb(1, 2, 3) }", base: "" })
+  await call("write_file", {
+    path: "reef/index.html",
+    base: "",
+    text: `<!doctype html><link rel="stylesheet" href="look.css"><h1></h1><script>
+const n = Number(localStorage.getItem("seen") ?? 0) + 1
+localStorage.setItem("seen", n)
+document.querySelector("h1").textContent = "Seen " + n
+</script>`,
+  })
+  const { page: owner, tab } = await call("open_page", { path: "reef" })
+  const page = await browser.newPage()
+  const shown = async (text: string) => {
+    for (const over = Date.now() + 20_000; Date.now() < over; await Bun.sleep(100))
+      for (const frame of page.frames()) {
+        const said = await frame
+          .evaluate(() => {
+            const h1 = document.querySelector("h1")
+            return h1 && [h1.textContent, getComputedStyle(h1).color, location.origin, self.origin]
+          })
+          .catch(() => undefined)
+        if (said?.[0] === text) return said
+      }
+    const there = await Promise.all(page.frames().map((one) => one.content().catch(String)))
+    throw new Error(`no page says ${text}: ${there.join("\n").slice(-3000)}`)
+  }
+  // Out of its shell nothing hears what it saves.
+  await page.goto(`${at}/api/pages/${owner}/${String(tab).slice(2)}`)
+  expect(page.url()).toStartWith(at)
+  expect(await shown("Seen 1")).toEqual(["Seen 1", "rgb(1, 2, 3)", from, "null"])
+  // Beside its agent throne's own page keeps it, and hears it from no other frame.
+  script("Show the reef", [{ use: [["open_page", { path: "reef" }]] }, "There it is."])
+  const { address } = await call("create_agent", {
+    prompt: "Show the reef",
+    title: "Reefs",
+    scratch: true,
+  })
+  await page.goto(`${at}/agent/${address}`)
+  await press(page, "Allow once")
+  await shown("Seen 1")
+  await Bun.sleep(1000)
+  await page.reload()
+  expect(await shown("Seen 2")).toEqual(["Seen 2", "rgb(1, 2, 3)", from, "null"])
+  await page.close()
 }, 60_000)

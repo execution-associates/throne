@@ -26,6 +26,8 @@ export class Net extends Real {
 interface Env {
   readonly DOOR: { fetch(request: Request): Promise<Response> }
   readonly HOSTS: string
+  readonly SITE: string
+  readonly PAGES?: string
   /** Where the test itself answers, if it does (outside.ts). */
   readonly OUTSIDE?: string
 }
@@ -39,7 +41,14 @@ export default {
       })
     const whose = request.headers.get("x-test-account") ?? cookie
     // A webhook's caller, or a page's frame, is nobody the site knows. All else goes as it came, which the door refuses.
-    if (!whose) return env.DOOR.fetch(new Request(openUrl(request.url) ?? request.url, request))
+    // Which of its origins it was asked at, where a test has more than one in front of it.
+    const { pathname, search } = new URL(request.url)
+    const at =
+      (request.headers.get("x-test-origin") ?? new URL(request.url).origin) + pathname + search
+    if (!whose)
+      return env.DOOR.fetch(
+        new Request(openUrl(at, { site: env.SITE, pages: env.PAGES }) ?? request.url, request),
+      )
     // As its sign-in's cookie says, and a token does not.
     const person = request.headers.has("x-test-person") || cookie !== undefined
     return env.DOOR.fetch(new Request(machineUrl(whose, request.url, { person }), request))

@@ -17,6 +17,7 @@ import { appTools } from "./apps/tools.ts"
 import { Chores } from "./chores.ts"
 import { cloudFiles } from "./files/files.ts"
 import type { Host } from "./jobs/host.ts"
+import type { Here } from "./address.ts"
 import type { Beside, Jobs } from "./jobs/jobs.ts"
 import { cloudNotices } from "./notices/notices.ts"
 import { cloudPushes } from "./notices/pushes.ts"
@@ -25,8 +26,10 @@ import { cloudPages } from "./pages/pages.ts"
 export interface PartsDeps {
   readonly db: Db
   readonly sealer: Sealer
-  readonly machine: string
+  readonly here: Here
   readonly site: string
+  /** The origin that pages' frames are loaded from. */
+  readonly pages: string
   readonly host: Pick<Host, "code" | "schema">
   readonly net: AgentHost
   /** Every action the machine serves, which are its agents' tools. */
@@ -55,7 +58,7 @@ export interface Parts {
 }
 
 export async function parts(deps: PartsDeps): Promise<Parts> {
-  const { db, sealer, machine, site, jobs, hold } = deps
+  const { db, sealer, here, site, jobs, hold } = deps
   // A connected app's token, a calendar's password: what throne keeps in the clear on a machine that
   // is the person's own. A sign-in under way is looked into where it lies, and lasts a day.
   sealSecrets({
@@ -71,7 +74,9 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
   const pages = cloudPages({
     db,
     files,
-    machine,
+    here,
+    site,
+    pages: deps.pages,
     show,
     ownerAt: (address) => agents.ownerAt(address),
     came,
@@ -81,7 +86,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     sealer,
     log,
     site,
-    machine,
+    here,
     jobs,
     events: () => apps.events,
     came,
@@ -89,7 +94,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
   const apps = cloudApps({
     db,
     site,
-    machine,
+    here,
     host: deps.host,
     log,
     hidden: secrets.hiddenAnswer,

@@ -5,7 +5,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers"
 import { refuseCrossSite } from "../../server/src/guard.ts"
 import type { Env } from "./guard.ts"
-import { machineOf, openOf, pageFiles } from "./address.ts"
+import { machineOf, marked, type Open, openOf, pageFiles } from "./address.ts"
 import { heldSocket, stream, streamed } from "./agents/pages.ts"
 export { Guard } from "./guard.ts"
 export { AgentHost } from "./agents/host.ts"
@@ -32,11 +32,16 @@ export class Door extends WorkerEntrypoint<Env> {
     return guard.fetch(new Request(to.url, request))
   }
 
-  private open(request: Request, to: NonNullable<ReturnType<typeof openOf>>) {
+  private async open(request: Request, to: Open): Promise<Response> {
     // Said here: no machine is woken to say it.
     if (!to.method.includes(request.method))
       return Response.json({ error: `${to.method.join(" or ")} only` }, { status: 405 })
-    const { GUARDS } = this.env
+    const { GUARDS, SEALING_KEY, FRAMES_LIMIT, HOOKS_LIMIT } = this.env
+    if (!marked(SEALING_KEY, to)) return missing()
+    const limit = to.frame ? FRAMES_LIMIT : HOOKS_LIMIT
+    const from = request.headers.get("cf-connecting-ip") ?? ""
+    if (limit && !(await limit.limit({ key: `${to.machine}:${from}` })).success)
+      return new Response("too many requests", { status: 429, headers: { "retry-after": "60" } })
     let id
     try {
       id = GUARDS.idFromString(to.machine)
