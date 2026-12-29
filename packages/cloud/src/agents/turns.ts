@@ -148,6 +148,8 @@ export interface TurnsDeps {
   readonly full: () => string | undefined
   /** How many may be at work at the same time, and that as many are. */
   readonly atOnce: number
+  /** Its person said something to it, on a page of theirs. */
+  readonly wrote: (session: string) => void
   readonly crowded: () => void
   /** Runs work that must be gone on with if it is cut off, and keeps the machine meanwhile. */
   readonly under: (work: () => Promise<void>) => void
@@ -236,6 +238,7 @@ export class Turns {
       if (!row || row.alone > mostAlone) return row?.alone
       // The one place an address comes from that no program wrote.
       if (by === "person") {
+        this.deps.wrote(session)
         await this.give(session, addressesIn(said), true)
         await db.run("UPDATE cloud_sessions SET links=? WHERE id=?", mostLinks, session)
       }

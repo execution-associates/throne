@@ -7,6 +7,7 @@ import { counted } from "../jobs/host.ts"
 import { isPublic } from "../public.ts"
 import { foreign } from "../settings.ts"
 import type { Live } from "./pages.ts"
+import type { Offer } from "../shell/link.ts"
 import { type ModelCall, modelsOf } from "./model.ts"
 import { readPage, type Page } from "./web.ts"
 
@@ -97,7 +98,7 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
   }
 
   /** The pages that could run the shell, the newest first (shell/link.ts), and a word to one of them. */
-  async shells(): Promise<string[]> {
+  async shells(): Promise<Offer[]> {
     return this.guard.shells()
   }
   async tellShell(page: string, text: string): Promise<boolean> {

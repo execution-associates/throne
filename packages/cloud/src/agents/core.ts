@@ -12,7 +12,7 @@ import type { SdkSpec, SdkState } from "../../../server/src/sdk/runner.ts"
 import type { Session } from "../../../server/src/transcript.ts"
 import { Transcripts } from "../../../server/src/transcript.ts"
 import { home } from "../files/store.ts"
-import { browser, inBrowser, type Shell } from "../shell/shell.ts"
+import { inBrowser, type Shell } from "../shell/shell.ts"
 import type { SdkAgents } from "./sdk.ts"
 import { mostDeep, speaker } from "./who.ts"
 import type { Dialog, Status, Turns } from "./turns.ts"
@@ -230,7 +230,7 @@ export class Core implements SdkAgents {
   private async answer(method: string, params: Record<string, unknown>): Promise<unknown> {
     const { shell } = this.deps
     if (method === "machine.list")
-      return { machines: shell?.open ? [{ name: browser, state: "connected" }] : [] }
+      return { machines: (shell?.open ?? []).map((name) => ({ name, state: "connected" })) }
     if (method === "file.read")
       return this.turns.lines(
         /([\w-]+)\.jsonl$/.exec(String(params.path))?.[1] ?? "",

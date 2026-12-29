@@ -271,6 +271,17 @@ const opened = async (path = "/agents"): Promise<Page> => {
 }
 /** How long throne gives a Linux to start (src/shell/shell.ts): seven seconds, or many on a busy machine. */
 const startMs = 90_000
+/** Presses the button that goes by this name, once it is there. */
+const press = (page: Page, label: string) =>
+  until(() =>
+    page.evaluate((label) => {
+      const one = [...document.querySelectorAll("button")].find(
+        (b) => (b.innerText.trim() === label || b.ariaLabel === label) && !b.disabled,
+      )
+      one?.click()
+      return one !== undefined
+    }, label),
+  )
 /** What the terminal on screen shows. */
 const screen = (page: Page) =>
   page.evaluate(() =>
@@ -288,7 +299,7 @@ const shows = (page: Page, what: RegExp, ms = startMs) =>
   })
 const terminals = async (who = ann) =>
   (await who.ask("GET", "/api/fleet")).body.terminals.filter((one: any) =>
-    one.address.startsWith("browser/"),
+    one.address.startsWith("browser-"),
   )
 const type = async (page: Page, line: string) => {
   await page.click(".xterm-screen")
@@ -307,7 +318,7 @@ const does = (word: string, steps: ReadonlyArray<Step | ((terminal: string) => S
     const n = messages.slice(told).filter((one) => one.role === "assistant").length
     const step = steps[n]!
     return typeof step === "function"
-      ? step([...textOf(asked).matchAll(/browser\/t\w+/g)].at(-1)?.[0] ?? "none")
+      ? step([...textOf(asked).matchAll(/browser-[\w-]+\/t\w+/g)].at(-1)?.[0] ?? "none")
       : step
   })
 
@@ -1071,7 +1082,7 @@ test("the person opens one of their own, and closes it", async () => {
     throw new Error(await desk.evaluate(() => document.body.innerText))
   })
   late = 0
-  await until(async () => desk.url().includes("browser~"))
+  await until(async () => desk.url().includes("browser-linux~"))
   await shows(desk, /⇒/)
   await type(desk, "top")
   await shows(desk, /Mem:[^]*PID/)
@@ -1358,4 +1369,122 @@ test("two people in one browser: nothing of the first is shown or done once the 
   await other.close()
   await two.close()
   expect(unnamed).toEqual([])
+}, 240_000)
+
+test("a terminal comes in the browser where it was asked for, and one that sleeps is passed over", async () => {
+  const gus = as("account-gus-77777", true)
+  const at = `http://127.0.0.1:${site.port}`
+  const other = await puppeteer.launch({
+    executablePath: browser.process()!.spawnfile,
+    userDataDir: mkdtempSync(join(tmpdir(), "throne-shell-phone-")),
+    args: ["--no-sandbox"],
+  })
+  try {
+    const opens = async (from: Browser, path: string, phone = false) => {
+      const page = await from.newPage()
+      if (phone) {
+        await page.setUserAgent({
+          userAgent:
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Mobile/15E148 Safari/604.1",
+        })
+        await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+      }
+      await page.setCookie({ name: "as", value: "account-gus-77777", url: at })
+      const before = joined
+      await page.goto(`${at}${path}`)
+      await until(async () => joined > before)
+      await page.goto(`${at}/open/#/agents`)
+      return page
+    }
+    const its = async () =>
+      (await terminals(gus)).map((one: any) => one.address as string).toSorted()
+    const desk = await opens(browser, "/open/")
+    // The phone came last. Yet it is at the desk that a terminal is asked for.
+    const phone = await opens(other, "/open/", true)
+    await press(desk, "New terminal")
+    await press(desk, "Open terminal")
+    await until(async () => desk.url().includes("browser-linux~"), startMs)
+    await shows(desk, /⇒/)
+    expect(await its()).toEqual(["browser-linux/t1"])
+    await type(desk, "echo at the desk > where; clear")
+
+    // And one on the phone comes there, though Linux runs at the desk: it is another, with other files.
+    await phone.goto(`${at}/open/#/agents`)
+    await press(phone, "New terminal")
+    await press(phone, "Open terminal")
+    await until(async () => phone.url().includes("browser-iphone~"), startMs)
+    await shows(phone, /⇒/)
+    expect(await its()).toEqual(["browser-iphone/t1", "browser-linux/t1"])
+    await type(phone, "ls; echo looked")
+    await shows(phone, /^looked$/m)
+    expect(await screen(phone)).not.toContain("where")
+    // Each goes on in its own, and the other says so.
+    await phone.goto(`${at}/open/#/agent/browser-linux~t1`)
+    await until(() =>
+      phone.evaluate(() =>
+        document.body.innerText.includes("This terminal is in another browser of yours (linux)"),
+      ),
+    )
+    if (process.env.SHOTS) await phone.screenshot({ path: `${process.env.SHOTS}/elsewhere.png` })
+
+    // An agent opens one where its person last wrote to it, wherever they were since.
+    const opensOne = (word: string) => does(word, [uses("start_terminal", {}), "It is open."])
+    const writes = async (page: Page, agent: string, text: string) => {
+      await page.goto(`${at}/open/#/agent/${agent}`)
+      await page.waitForSelector("textarea[data-chat-draft]", { visible: true })
+      await page.click("textarea[data-chat-draft]")
+      await page.keyboard.type(text)
+      // Enter is another line on a phone.
+      await press(page, "Send")
+      await until(async () => (await said(gus, agent)).includes(text))
+      await stands(gus, agent, "done")
+    }
+    script("Good morning", ["Good morning."])
+    const agent = await start(gus, "Good morning")
+    await stands(gus, agent, "done")
+    await writes(desk, agent, "Good morning again")
+    await phone.goto(`${at}/open/#/agents`)
+    await phone.click("body")
+    await Bun.sleep(500)
+    opensOne("Open the first")
+    await gus.tool("send_agent", { agent, text: "Open the first" })
+    await until(async () => (await its()).length === 3, startMs)
+    await stands(gus, agent, "done")
+    expect(await its()).toEqual(["browser-iphone/t1", "browser-linux/t1", "browser-linux/t2"])
+    expect(await said(gus, agent)).toMatch(/browser\W+Chrome on Linux/)
+
+    // They wrote from the phone, and put it into a pocket: it comes at the desk, and the agent hears so.
+    await writes(phone, agent, "Good morning from here")
+    void phone
+      .evaluate(() => {
+        for (const until = Date.now() + 15_000; Date.now() < until;);
+      })
+      .catch(() => undefined)
+    opensOne("Open the second")
+    const began = Date.now()
+    await gus.tool("send_agent", { agent, text: "Open the second" })
+    await until(async () => (await its()).includes("browser-linux/t3"), 14_000)
+    expect(Date.now() - began).toBeLessThan(12_000)
+    await stands(gus, agent, "done")
+    expect((await said(gus, agent)).match(/browser\W+Chrome on Linux/g)).toHaveLength(2)
+    // The desk is closed, and what was there with it. The phone wakes, and is as it was.
+    await desk.close()
+    await until(async () => (await its()).join() === "browser-iphone/t1", 30_000)
+    expect((await gus.tool("read_terminal", { address: "browser-linux/t1" })).text).toContain(
+      "That terminal is in Throne in Chrome on Linux, and Throne isn't open there now.",
+    )
+  } catch (error) {
+    if (process.env.SHOTS)
+      for (const [name, from] of [
+        ["a", browser],
+        ["b", other],
+      ] as const)
+        for (const [n, page] of (await from.pages()).entries())
+          await page
+            .screenshot({ path: `${process.env.SHOTS}/two-${name}${n}.png` })
+            .catch(() => undefined)
+    throw error
+  } finally {
+    await other.close()
+  }
 }, 240_000)

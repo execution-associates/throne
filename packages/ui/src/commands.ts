@@ -5,7 +5,7 @@ import { shownName } from "./domain/machineId.ts"
 import { lookAgain } from "./machines/follow.ts"
 import { tellOutcome } from "./machines/known.ts"
 import { machines, offers, setSaid, type Steady, steady } from "./machines/machines.ts"
-import { offerShell } from "./linux/shell.ts"
+import { askedHere, offerShell } from "./linux/shell.ts"
 import { readOffers } from "./machines/offers.ts"
 import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
@@ -789,6 +789,7 @@ export const StartTerminal = Command.make(
   },
   (args) =>
     Effect.promise(async () => {
+      await askedHere()
       const read = await client.startTerminal(args)
       if (read.ok)
         return AppMessage.Started({

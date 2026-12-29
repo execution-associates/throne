@@ -14,8 +14,8 @@ import type { Limits } from "../limits.ts"
 const freshMs = 12 * 60_000
 /** Longer than all that a page says at once: a screen with its history. */
 const mostSaid = 1 << 20
-/** How many relays one machine has at a time: a page that was loaded again leaves one behind. */
-const mostRelays = 3
+/** How many relays one machine has at a time: one for each browser, and a page that was loaded again leaves one behind. */
+const mostRelays = 4
 /**
  * How much a page says at once, and then in a second: what it is asked it answers, and a change of its
  * terminals it tells ever more seldom while they go on (ui/src/linux/pace.ts). Each of these may wake
@@ -29,9 +29,16 @@ interface Held {
   acceptWebSocket(socket: WebSocket, tags: string[]): void
   getWebSockets(tag: string): WebSocket[]
 }
-interface Page {
+/** A page that has a Linux to offer: which browser it is in, for good, and what a person calls that. */
+export interface Offer {
   readonly page: string
+  readonly browser: string
+  readonly label: string
+}
+interface Page extends Offer {
   readonly opened: number
+  /** When its person last pressed or typed something there; 0 when they haven't yet. */
+  readonly here: number
   /** A relay's: how many lines it has open. */
   readonly lines: number
   /** A relay that another took the place of: it is on its way out, and has no lines. */
@@ -70,14 +77,19 @@ export class ShellLink {
     >,
   ) {}
 
-  /** The pages that have a Linux to offer, the one that came last first. */
-  pages(): string[] {
+  /** The pages that have a Linux to offer: the one that its person was at last first, then the newest. */
+  pages(): Offer[] {
     const all = this.held
       .getWebSockets("shell")
       .flatMap((one) => pageOf(one) ?? [])
       .filter((one) => Date.now() - one.opened < freshMs)
-      .toSorted((a, b) => b.opened - a.opened)
-    return [...new Set(all.map((one) => one.page))]
+      .toSorted((a, b) => b.here - a.here || b.opened - a.opened)
+    return [...new Map(all.toReversed().map((one) => [one.page, one] as const)).values()]
+      .toReversed()
+      .map(({ page, browser, label }) => ({ page, browser, label }))
+  }
+  private has(page: string): boolean {
+    return this.pages().some((one) => one.page === page)
   }
 
   /**
@@ -113,8 +125,7 @@ export class ShellLink {
     if (kind === "relay") {
       if (!its) return new Response("that is another machine's", { status: 409 })
       // It is for the Linux of a page, and that page is here.
-      if (!this.pages().includes(page))
-        return new Response("no shell is open there", { status: 403 })
+      if (!this.has(page)) return new Response("no shell is open there", { status: 403 })
       // The page has one at a time. The one before may be of a network that the browser has left, and
       // would hold its lines until somebody noticed.
       for (const one of this.relays()) if (pageOf(one)!.page === page) this.drop(one)
@@ -129,7 +140,18 @@ export class ShellLink {
       return new Response(null, { status: 101, webSocket: client })
     }
     this.held.acceptWebSocket(server, [kind])
-    ;(server as Attached).serializeAttachment({ page, opened: Date.now(), lines: 0 })
+    const browser = url.searchParams.get("browser") ?? ""
+    const label = (url.searchParams.get("label") ?? "").replaceAll(/[^\w ().-]/g, "").slice(0, 60)
+    // A page opens its socket anew now and then, and its person is where they were.
+    const before = this.held.getWebSockets("shell").flatMap((one) => pageOf(one) ?? [])
+    ;(server as Attached).serializeAttachment({
+      page,
+      opened: Date.now(),
+      lines: 0,
+      browser: /^[\w-]{8,64}$/.test(browser) ? browser : page,
+      label: label.trim() || "a browser",
+      here: Math.max(0, ...before.filter((one) => one.page === page).map((one) => one.here)),
+    })
     if (kind === "shell") server.send(JSON.stringify({ key: this.key() }))
     return new Response(null, { status: 101, webSocket: client })
   }
@@ -184,13 +206,22 @@ export class ShellLink {
       close(socket, "over")
       return undefined
     }
+    if (said.startsWith('{"here"')) {
+      // Its person is at it, or was so long ago. Nobody is woken for that.
+      const ago = Number((JSON.parse(said) as { here: unknown }).here)
+      const here = Date.now() - (isCount(ago) ? ago : 0)
+      ;(socket as Attached).serializeAttachment({ ...from, here: Math.max(from.here, here) })
+      socket.send(JSON.stringify({ here: true }))
+      return undefined
+    }
     const fleet = said.startsWith('{"fleet"')
     const again = this.soon(from.page, fleet ? "fleet" : "answer")
     if (again > 0) {
       if (fleet) socket.send(JSON.stringify({ again }))
       return undefined
     }
-    return from.page
+    const { page, browser, label } = from
+    return { page, browser, label } satisfies Offer
   }
   private relayed(socket: WebSocket, from: Page, said: string): void {
     if (from.over) return
@@ -223,7 +254,7 @@ export class ShellLink {
       socket.send(JSON.stringify({ n, ...(why === null ? {} : { why }) } satisfies Told))
     }
     // It ends with its own page: that was let in with the same session, and another's page was not.
-    if (!this.pages().includes(from.page)) this.drop(socket)
+    if (!this.has(from.page)) this.drop(socket)
   }
   /** Whether that page is gone, now that this socket of it is. */
   left(socket: WebSocket): string | undefined {
