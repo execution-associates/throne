@@ -2779,7 +2779,8 @@ export const App = Html.component({
           return showPeek("kept", target).run(PeekMenuAt.make({ target, x, y }))
         if (x === 0 && y === 0) return $.run(PeekMenuAt.make({ target, x, y }))
         const n = model.menus + 1
-        return $.set({ ...model, menu: { target, x, y, n }, menus: n })
+        const keys = message.keys === true
+        return $.set({ ...model, menu: { target, x, y, n, keys }, menus: n })
       }
       case "KeptPeek": {
         const kept = showPeek("kept", message.target)
@@ -6845,6 +6846,7 @@ export const App = Html.component({
             key: `menu-${menu.n}`,
             x: menu.x,
             y: menu.y,
+            keys: menu.keys,
             label: menuFor.label,
             items: menuFor.items,
             grid: menuFor.grid,

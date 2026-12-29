@@ -164,7 +164,8 @@ export const PeekMenuAt = Command.make(
           return
         }
         const box = document.querySelector(".peek .header-menu")?.getBoundingClientRect()
-        const at = x === 0 && y === 0 ? { x: box?.left ?? 16, y: box?.bottom ?? 52 } : { x, y }
+        const at =
+          x === 0 && y === 0 ? { x: box?.left ?? 16, y: box?.bottom ?? 52, keys: true } : { x, y }
         resume(Effect.succeed(AppMessage.OpenedPeekMenu({ target, ...at })))
       }
       look()

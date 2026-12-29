@@ -381,7 +381,7 @@ async function peek(s: System, address: string) {
   // from the keyboard, the menu is still by its button.
   await page.$eval(more, (node) => (node as HTMLElement).click())
   await page.waitForSelector('.peek[aria-modal="true"]')
-  await page.waitForSelector(".menu-item", { visible: true })
+  await page.waitForSelector(".menu-item[data-highlighted]", { visible: true })
   const [menuBox, moreBox] = await Promise.all(
     [".menu", more].map(async (one) => (await page.$(one))!.boundingBox()),
   )
