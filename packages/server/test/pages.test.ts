@@ -258,7 +258,11 @@ test("a pinned page outlasts the Library's limit, a later open and a move to ano
   const pages = async () =>
     ((await list!.run({})) as { pages: Array<{ page: string; id: string; pinnedAt?: number }> })
       .pages
-  const page = (openedAt: number) => ({ url: "https://dev.example.ts.net/", title: "Dev", openedAt })
+  const page = (openedAt: number) => ({
+    url: "https://dev.example.ts.net/",
+    title: "Dev",
+    openedAt,
+  })
   await keepLibraryPage(store, "a1", "old", page(1))
   await pin!.run({ page: "a1", id: "old", pinned: true })
   const { pinnedAt } = (await pages())[0]!

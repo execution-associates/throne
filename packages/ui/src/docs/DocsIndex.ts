@@ -816,7 +816,10 @@ export const DocsIndex = Html.component({
         .children(
           pageAnchor(page)
             .class("doc-card docs-card library-page relative")
-            .attr("aria-label", `${page.title}, ${page.pinnedAt === null ? "" : "Pinned · "}${pageMeta(page)}`)
+            .attr(
+              "aria-label",
+              `${page.title}, ${page.pinnedAt === null ? "" : "Pinned · "}${pageMeta(page)}`,
+            )
             .attr("data-menu", "")
             .on("contextmenu", pageOpened(page), { preventDefault: true })
             .children(
