@@ -294,6 +294,8 @@ const page = (): ModalReport["page"] => ({
 const waitingKey = "throne.modals"
 const waiting: Array<ModalReport> = []
 const keepWaiting = () => {
+  // The linked page may open another machine next, whose log these are not for.
+  if (linked()) return
   try {
     if (waiting.length === 0) sessionStorage.removeItem(waitingKey)
     else sessionStorage.setItem(waitingKey, JSON.stringify(waiting))
@@ -302,6 +304,7 @@ const keepWaiting = () => {
   }
 }
 const takeWaiting = () => {
+  if (linked()) return
   try {
     waiting.push(...(JSON.parse(sessionStorage.getItem(waitingKey) ?? "[]") as Array<ModalReport>))
   } catch {

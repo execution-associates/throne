@@ -2258,7 +2258,8 @@ click, a subscription (`subscription fleet` is the server's live stream), a moun
 the page's load, a `navigation`. One it cannot follow is `unknown`, with the last thing done on the
 page as `before`. It also says which browser and window it was, whether that was
 visible and focused, and whether a script made the press (`trusted: false`), as
-when Claude drives the page. A control is named by its tags and hook classes, a key
+when Claude drives the page. A page reloaded as it
+sends may say one twice: the same `at` and `window` are the same opening. A control is named by its tags and hook classes, a key
 only when a shortcut took it: never a title, a field's text or what was typed.
 
 ### Sending a secret to a host

@@ -543,6 +543,24 @@ export async function modals(s: System) {
   const byScript = await next(again.seen, "opened")
   assert.equal(byScript.found.input?.trusted, false)
 
+  // One that opens while throne is out of reach is told once it is back, a reload later.
+  await page.goto(`${base}/now`)
+  await page.waitForSelector(".app")
+  await Bun.sleep(250)
+  const before = (await reports()).length
+  await page.setOfflineMode(true)
+  await page.keyboard.press("n")
+  await page.waitForSelector(".creator")
+  await Bun.sleep(250)
+  await page.setOfflineMode(false)
+  await page.reload()
+  const late = await next(before, "opened")
+  assert.equal(late.found.input?.key, "n")
+  await page.waitForSelector(".app")
+  await Bun.sleep(250)
+  await page.keyboard.press("n")
+  await page.waitForSelector(".creator")
+
   const log = (await lines()).join("\n")
   assert.doesNotMatch(log, /zebra|"key":"[zebra]"/)
   if (process.env.THRONE_SHOW_LOG) console.log(log)
