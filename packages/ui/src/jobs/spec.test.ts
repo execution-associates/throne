@@ -1,17 +1,15 @@
-import { describe, expect, it, test } from "vitest"
+import { describe, expect, test } from "vitest"
 import type { JobView, RunSummary, StepRow } from "./client.ts"
 import {
   byDay,
-  uiFrom,
-  uiLanguage,
-  uiText,
   cardMatches,
   cardState,
-  cardTab,
+  firstTab,
   changedFiles,
   dependenciesOf,
   fileLanguage,
   filePaths,
+  fileRefs,
   freshName,
   keyOfShape,
   runStats,
@@ -258,26 +256,6 @@ describe("a job's packages and starters", () => {
   })
 })
 
-describe("a job's UI in the Code tab", () => {
-  const spec = {
-    elements: { b: { props: {}, type: "Text" }, a: { type: "Stack", children: ["b"] } },
-    root: "a",
-  }
-  it("prints a spec from its root down and reads it back", () => {
-    const text = uiText({ spec })
-    expect(Object.keys(JSON.parse(text).elements)).toEqual(["a", "b"])
-    expect(text.indexOf('"type"')).toBeLessThan(text.indexOf('"props"'))
-    expect(uiFrom(text)).toEqual({ ui: { spec: JSON.parse(text) } })
-  })
-  it("takes HTML as a document, empty as none, and says what is wrong", () => {
-    expect(uiLanguage("  <!doctype html>")).toBe("html")
-    expect(uiFrom("<p>hi</p>")).toEqual({ ui: { html: "<p>hi</p>" } })
-    expect(uiFrom("  ")).toEqual({ ui: null })
-    expect(uiFrom("{")).toHaveProperty("error")
-    expect(uiFrom('{"root":"x","elements":{}}')).toEqual({ error: "UI: spec.root x is no element" })
-  })
-})
-
 test("the Code tab lists main.ts, the files beside it, then each folder's", () => {
   const files = { "src/push.ts": "", "loop.ts": "", "lib/b.ts": "", "lib/a.ts": "" }
   expect(filePaths(files)).toEqual(["main.ts", "loop.ts", "lib/a.ts", "lib/b.ts", "src/push.ts"])
@@ -292,7 +270,35 @@ test("the Code tab lists main.ts, the files beside it, then each folder's", () =
   })
 })
 
-test("a card opens the job's own UI when it has one", () => {
-  expect(cardTab(job())).toBe("overview")
-  expect(cardTab(job({ spec: { code: "", ui: { html: "<p>" } } }))).toBe("ui")
+test("a job opens on its own UI when it has one", () => {
+  expect(firstTab(job())).toBe("overview")
+  expect(firstTab(job({ spec: { code: "", ui: { html: "<p>" } } }))).toBe("ui")
+})
+
+test("a file's text links the job's other files it names", () => {
+  const paths = new Set(["main.ts", "src/duties.ts", "src/tap.ts", "triage/db.ts", "lib/index.ts"])
+  const named = (text: string, file = "src/duties.ts") =>
+    fileRefs(text, file, paths).map((ref) => [text.slice(ref.from, ref.to), ref.path])
+  expect(named(`import { a } from '../triage/db.ts'`)).toEqual([
+    ["../triage/db.ts", "triage/db.ts"],
+  ])
+  // As an import finds them: no extension, .js for a .ts file, a folder's index.
+  expect(named(`"./tap" "./tap.js" "../lib"`).map(([, path]) => path)).toEqual([
+    "src/tap.ts",
+    "src/tap.ts",
+    "lib/index.ts",
+  ])
+  // In prose: from the job's folder or beside it, without the sentence's full stop.
+  expect(named("// See triage/db.ts, [tap.ts] and main.ts.")).toEqual([
+    ["triage/db.ts", "triage/db.ts"],
+    ["tap.ts", "src/tap.ts"],
+    ["main.ts", "main.ts"],
+  ])
+  // Itself, packages, other paths and what is outside the job are no links.
+  expect(
+    named(`"./duties.ts" 'node:fs' 'effect' "/triage/db.ts" "x/main.ts" "../../main.ts" tap`),
+  ).toEqual([])
+  expect(fileRefs(`"./[id].ts"`, "main.ts", new Set(["[id].ts"])).map((ref) => ref.path)).toEqual([
+    "[id].ts",
+  ])
 })
