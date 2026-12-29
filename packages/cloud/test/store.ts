@@ -8,3 +8,5 @@ export const setStorage = (one: DurableObjectStorage) => {
 export const memoryStore = (): Promise<Db> => fresh(storage)
 export const migrateAll = async () => {}
 export const stateDir = () => "/tmp"
+export const databaseUrl = () => undefined
+export const openStore = memoryStore

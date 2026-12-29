@@ -138,10 +138,12 @@ async function enqueue(rt: Journal, sub: Subscription, events: EventOccurrence[]
   // this page, then restore wire order before allocating queue positions.
   const { changes } = await db.run(
     `WITH page AS (
-       SELECT DISTINCT ON (value->'event'->>'eventId') value->'event'->>'eventId' AS id,
-              value->'event' AS occurrence, value->>'message' AS message, ordinality
-       FROM jsonb_array_elements(?::jsonb) WITH ORDINALITY
-       ORDER BY value->'event'->>'eventId', ordinality
+       SELECT id, occurrence, message, ordinality FROM (
+         SELECT value->'event'->>'eventId' AS id, value->'event' AS occurrence,
+                value->>'message' AS message, ordinality,
+                row_number() OVER (PARTITION BY value->'event'->>'eventId' ORDER BY ordinality) AS nth
+         FROM jsonb_array_elements(?::jsonb) WITH ORDINALITY) one
+       WHERE nth = 1
      ), fresh AS (
        INSERT INTO mcp_event_receipts(subscription,kind,id)
        SELECT ?, 'event', id FROM page ON CONFLICT DO NOTHING RETURNING id
@@ -393,11 +395,11 @@ export async function purge(rt: Journal): Promise<void> {
   // Never purge a pending wake, or a bot's unread body. Receipts live until
   // unsubscribe. Abandoned outbound events belong to advance, not the clock.
   await rt.db.run(
-    `DELETE FROM mcp_event_items i USING mcp_event_subscriptions s
-     WHERE s.id = i.subscription AND (
+    `DELETE FROM mcp_event_items AS i WHERE EXISTS (
+       SELECT 1 FROM mcp_event_subscriptions s WHERE s.id = i.subscription AND (
        (i.delivered < ? AND (s.target->>'kind' <> 'bot' OR i.kind <> 'event' OR i.read_at < ?))
        OR (i.abandoned < ? AND (i.kind <> 'event' OR s.target->>'kind' <> 'webhook'))
-     )`,
+     ))`,
     cutoff,
     cutoff,
     cutoff,

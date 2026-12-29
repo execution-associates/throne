@@ -36,6 +36,52 @@ const rules: ReadonlyArray<readonly [RegExp, string]> = [
   // Nothing else is at work in this object while a transaction is: no row needs a lock.
   [/SELECT pg_advisory_xact_lock\(hashtextextended\(\?,0\)\)/g, "SELECT ?"],
   [/SELECT pg_advisory_xact_lock\(\d+\)/g, "SELECT 1"],
+  [/SELECT pg_advisory_xact_lock\(hashtextextended\('\w+',\s*0\)\)/g, "SELECT 1"],
+  // Who is asking, and how long a search may take, are Postgres's own settings: nothing here reads them.
+  [/SELECT set_config\('[\w.]+',\s*\?,\s*true\)/g, "SELECT ?"],
+  [/ COLLATE "C"/g, ""],
+  [/\bstarts_with\((\w+),\s*('[^']*'|\?)\)/g, "instr($1,$2)=1"],
+  [/\?=ANY\(string_to_array\((\w+),' '\)\)/g, "instr(' '||$1||' ',' '||?||' ')>0"],
+  [
+    /jsonb_path_exists\((\w+), '\$\.rules\[\*\]\.answers\[\*\]'\)/g,
+    "EXISTS (SELECT 1 FROM json_each($1,'$.rules') rule WHERE json_array_length(rule.value,'$.answers')>0)",
+  ],
+  // The newest of a group.
+  [
+    /\(array_agg\(([\w.]+) ORDER BY ([^()]+)\)( FILTER \(WHERE [^()]+\))?\)\[1\]/g,
+    "(json_group_array($1 ORDER BY $2)$3)->>0",
+  ],
+  // The log's words (`words` below), as people type them.
+  [
+    /\bwords @@ websearch_to_tsquery\('english',\?\)/g,
+    "log_entries.id IN (SELECT rowid FROM log_words WHERE log_words MATCH typed(?))",
+  ],
+  [
+    /ts_headline\('english',left\((\w+),(\d+)\),websearch_to_tsquery\('english',\?\),\s*'[^']*'\)/g,
+    "COALESCE((SELECT snippet(log_words,3,'**','**',' ... ',30) FROM log_words WHERE log_words MATCH typed(?) AND log_words.rowid=log_entries.id),substr($1,1,300))",
+  ],
+  [/\bDELETE FROM (\w+) ([a-z])\b(?= WHERE)/g, "DELETE FROM $1 AS $2"],
+  [/\barray_agg\(DISTINCT ([\w.]+)\)/g, "json_group_array(DISTINCT $1)"],
+  [/=\s*ANY\(\?(?:::\w+(?:\[\])?)?\)/g, " IN (SELECT value FROM json_each(listed(?)))"],
+  [/<>\s*ALL\(\?(?:::\w+(?:\[\])?)?\)/g, " NOT IN (SELECT value FROM json_each(listed(?)))"],
+  [/\bbool_or\(/g, "max("],
+  // Postgres takes the two in either order.
+  [/\bOFFSET (\d+|\?) LIMIT (\d+)/g, "LIMIT $2 OFFSET $1"],
+  [/(?<!LIMIT (?:\d+|\?|-1)) OFFSET (\d+|\?)(?=\s*(?:\)|$))/g, " LIMIT -1 OFFSET $1"],
+  [/\bgreatest\(/gi, "max("],
+  [/\bleast\(/gi, "min("],
+  [/jsonb_set\((\w+), '\{(\w+)\}', '(\[\])'\)/g, "json_set($1,'$.$2',json('$3'))"],
+  [/\bpolicy\|\|('\{[^']*\}')/g, "json_patch(policy,$1)"],
+  [
+    /\bgenerate_series\((\d+),\s*(\d+|\?)(?:::int)?\) (\w+)/g,
+    "(WITH RECURSIVE counted($3) AS (SELECT $1 UNION ALL SELECT $3+1 FROM counted WHERE $3<$2) SELECT $3 FROM counted) $3",
+  ],
+  [
+    /jsonb_array_elements\((\?)::jsonb\) WITH ORDINALITY/g,
+    "(SELECT value, key AS ordinality FROM json_each($1)) AS listed_",
+  ],
+  // Without it SQLite reads the ON as a join's.
+  [/(\bSELECT [^()]* FROM \w+) (ON CONFLICT\b)/g, "$1 WHERE true $2"],
   [/\(SELECT FROM /g, "(SELECT 1 FROM "],
   [/\s+FOR UPDATE( OF \w+)?( SKIP LOCKED)?/g, ""],
   [/\bUPDATE (\w+) ([a-z])\b(?= SET)/g, "UPDATE $1 AS $2"],
@@ -73,6 +119,83 @@ export function dialect(sql: string): string {
   return said
 }
 
+/**
+ * What somebody typed to search for, as SQLite's word index asks it: every word, "a phrase",
+ * one or another, and -not. A word goes in quotes, so nothing in it is an operator.
+ */
+export function typed(text: string): string {
+  const quoted = (one: string) => `"${one.replaceAll('"', '""')}"`
+  const wanted: string[] = []
+  const not: string[] = []
+  let or = false
+  for (const [, minus, phrase, word] of text.matchAll(/(-?)(?:"([^"]*)"|([^\s"]+))/g)) {
+    const one = (phrase ?? word ?? "").trim()
+    if (word?.toLowerCase() === "or" && !minus) {
+      or = wanted.length > 0
+      continue
+    }
+    if (!/[\p{L}\p{N}]/u.test(one)) continue
+    if (minus) not.push(quoted(one))
+    else if (or) wanted.push(`${wanted.pop()} OR ${quoted(one)}`)
+    else wanted.push(quoted(one))
+    or = false
+  }
+  // Nothing to look for finds nothing.
+  if (wanted.length === 0) return '""'
+  const all = wanted.map((one) => `(${one})`).join(" AND ")
+  return not.length === 0 ? all : `(${all}) NOT (${not.join(" OR ")})`
+}
+
+/** An array as Postgres writes one, {1,2}, or a list, as JSON. */
+const listed = (list: Param): Param =>
+  typeof list === "string" && list.startsWith("{") ? JSON.stringify(read(list)) : list
+/** What a rule leaves to be said of a value: it is given in place of `name(?)`. */
+const spoken: Readonly<Record<string, (value: Param) => Param>> = {
+  typed: (value) => typed(String(value)),
+  listed,
+}
+
+/**
+ * Postgres writes and reads in one statement (WITH gone AS (DELETE … RETURNING …) …), and every
+ * part sees the rows as they were before it. SQLite does not: each part runs first, in order, and
+ * what it answered stands in its place.
+ */
+const partsOf = new Map<
+  string,
+  { first: ReadonlyArray<{ name: string; sql: string }>; rest: string }
+>()
+function parts(sql: string) {
+  let found = partsOf.get(sql)
+  if (!found) partsOf.set(sql, (found = split(sql)))
+  return found
+}
+function split(sql: string): { first: ReadonlyArray<{ name: string; sql: string }>; rest: string } {
+  const none = { first: [], rest: sql }
+  const start = /^\s*WITH\s+(?!RECURSIVE\b)/i.exec(sql)
+  if (!start || !/\bAS\s*\(\s*(?:INSERT|UPDATE|DELETE)\b/i.test(sql)) return none
+  const first: Array<{ name: string; sql: string }> = []
+  let at = start[0].length
+  for (;;) {
+    const head = /^\s*(\w+)\s+AS\s*\(/i.exec(sql.slice(at))
+    if (!head) return none
+    const from = at + head[0].length
+    let to = from
+    let deep = 1
+    for (let quoted = false; deep > 0; to++) {
+      const one = sql[to]
+      if (one === undefined) return none
+      if (one === "'") quoted = !quoted
+      else if (!quoted && one === "(") deep++
+      else if (!quoted && one === ")") deep--
+    }
+    first.push({ name: head[1]!, sql: sql.slice(from, to - 1) })
+    at = to
+    const more = /^\s*,/.exec(sql.slice(at))
+    if (!more) return { first, rest: sql.slice(at) }
+    at += more[0].length
+  }
+}
+
 const tables = Object.keys(schema.json) as Array<keyof typeof schema.json>
 const jsonOf = new Map<string, ReadonlySet<string>>()
 /** The columns a statement answers as JSON: those that are in the tables it names, and in no other of them as something else. */
@@ -84,6 +207,7 @@ function jsonIn(sql: string): ReadonlySet<string> {
     const json = new Set(
       named.flatMap((table) => schema.json[table] as string[]).filter((name) => !plain.has(name)),
     )
+    for (const [, name] of sql.matchAll(/\barray_agg\([^()]*\) AS (\w+)/g)) json.add(name!)
     // Under another name it is still what it was.
     for (const [, from, to] of sql.matchAll(/\b(\w+) AS "?(\w+)"?/g))
       if (json.has(from!)) json.add(to!)
@@ -127,8 +251,59 @@ export function sqliteDb(storage: DurableObjectStorage): Db {
           : Array.isArray(one)
             ? JSON.stringify(one)
             : one
-  const now = (sql: string, params: Param[]) => {
+  type Row = Record<string, SqlStorageValue>
+  const now = (whole: string, given: Param[]): Row[] => {
+    const native = /^SELECT mcp_emit\(\?,(\?|NULL)\)$/.exec(whole.trim())
+    if (native) {
+      const { head } = one(
+        "UPDATE mcp_native_position SET head=head+1 WHERE id=1 RETURNING head",
+        [],
+      ).rows[0]!
+      one("INSERT INTO mcp_native_events(seq,name,occurred_at,data) VALUES(?,?,?,?)", [
+        head as number,
+        given[0]!,
+        Date.now(),
+        native[1] === "?" ? given[1]! : null,
+      ])
+      return []
+    }
+    const { first, rest } = parts(whole)
+    let left = given
+    const known: string[] = []
+    const values: Param[] = []
+    const ask = (sql: string, raw: boolean) => {
+      const count = sql.split("?").length - 1
+      const mine = left.slice(0, count)
+      left = left.slice(count)
+      return one(
+        known.length === 0 ? sql : `WITH ${known.join(", ")} ${sql}`,
+        [...values, ...mine],
+        raw ? undefined : whole,
+      )
+    }
+    for (const part of first) {
+      const { rows, names } = ask(part.sql, true)
+      // One that answers nothing is not asked for again.
+      if (names.length === 0) continue
+      known.push(
+        `${part.name}(${names.join(",")}) AS (SELECT ${names.map((_, at) => `value->>${at}`).join(",")} FROM json_each(?))`,
+      )
+      values.push(JSON.stringify(rows.map((row) => names.map((name) => row[name]))))
+    }
+    return ask(rest, false).rows
+  }
+  /** One statement of SQLite's; its JSON is read by the tables that `of` names, or left as text. */
+  const one = (sql: string, given: Param[], of?: string): { rows: Row[]; names: string[] } => {
+    let params = given
     let text = dialect(sql)
+    for (const [name, say] of Object.entries(spoken)) {
+      const mark = `${name}(?)`
+      for (let at = text.indexOf(mark); at >= 0; at = text.indexOf(mark)) {
+        const which = text.slice(0, at).split("?").length - 1
+        params = params.with(which, say(params[which]))
+        text = `${text.slice(0, at)}?${text.slice(at + mark.length)}`
+      }
+    }
     // A sequence is a counter of this object's.
     text = text.replaceAll(/nextval\('(\w+)'\)/g, (_, name: string) =>
       String(
@@ -141,7 +316,7 @@ export function sqliteDb(storage: DurableObjectStorage): Db {
       ),
     )
     const cursor = storage.sql.exec(text, ...(params.map(bound) as never[]))
-    const json = jsonIn(sql)
+    const json: ReadonlySet<string> = of === undefined ? new Set() : jsonIn(of)
     const rows = cursor.toArray().map((row) => {
       for (const [name, one] of Object.entries(row))
         if (one instanceof ArrayBuffer) (row as Record<string, unknown>)[name] = Buffer.from(one)
@@ -152,7 +327,7 @@ export function sqliteDb(storage: DurableObjectStorage): Db {
     spent.statements++
     spent.read += cursor.rowsRead
     spent.written += cursor.rowsWritten
-    return rows
+    return { rows, names: cursor.columnNames }
   }
   const said = (sql: string, params: Param[]) => {
     try {
@@ -183,7 +358,7 @@ export function sqliteDb(storage: DurableObjectStorage): Db {
       storage.sql.exec(
         check
           ? `CREATE TRIGGER ${check[2]} BEFORE INSERT ON ${check[1]} WHEN NOT (NEW.${check[3]}${check[4]}) BEGIN SELECT RAISE(ABORT, '${check[2]}'); END`
-          : sql,
+          : dialect(sql),
       )
     },
     tx: (fn) => {
@@ -227,6 +402,33 @@ const triggers = ["agent_asks", "chat_asks"].flatMap((table) =>
   ),
 )
 
+/** An event of throne's own for each change of a run's status (schema.ts, mcp_job_status). */
+const native = ["INSERT", "UPDATE OF status"].map(
+  (what, at) =>
+    `CREATE TRIGGER mcp_job_status_${at} AFTER ${what} ON job_runs${at === 0 ? "" : " WHEN NEW.status IS NOT OLD.status"} BEGIN UPDATE mcp_native_position SET head=head+1 WHERE id=1; INSERT INTO mcp_native_events(seq,name,occurred_at,data) SELECT head,'lasso.job.run_status',CAST(unixepoch('subsec')*1000 AS INTEGER),json_object('jobId',NEW.job_id,'runId',NEW.id,'status',NEW.status) FROM mcp_native_position WHERE id=1; END`,
+)
+
+/** The log's words, kept beside it: what Postgres does with a column of its own. */
+const words = [
+  `CREATE VIRTUAL TABLE log_words USING fts5(title,from_who,to_who,body,content='log_entries',content_rowid='id',tokenize='porter unicode61')`,
+  ...(
+    [
+      ["insert", "INSERT", ["NEW"]],
+      ["delete", "DELETE", ["OLD"]],
+      ["update", "UPDATE OF title,from_who,to_who,body", ["OLD", "NEW"]],
+    ] as const
+  ).map(
+    ([name, what, sides]) =>
+      `CREATE TRIGGER log_words_${name} AFTER ${what} ON log_entries BEGIN ${sides
+        .map((side) =>
+          side === "OLD"
+            ? "INSERT INTO log_words(log_words,rowid,title,from_who,to_who,body) VALUES('delete',OLD.id,OLD.title,OLD.from_who,OLD.to_who,OLD.body);"
+            : "INSERT INTO log_words(rowid,title,from_who,to_who,body) VALUES(NEW.id,NEW.title,NEW.from_who,NEW.to_who,NEW.body);",
+        )
+        .join(" ")} END`,
+  ),
+]
+
 /** The database that is there, with what throne has added since, or an empty one. */
 export async function opened(storage: DurableObjectStorage): Promise<Db> {
   const there = storage.sql.exec("SELECT 1 FROM sqlite_master WHERE name='sequences'").toArray()
@@ -269,16 +471,16 @@ export function grow(storage: DurableObjectStorage): void {
         .map((one) => one.name),
     )
     const made = new Set<string>()
-    for (const statement of [...schema.statements, ...triggers]) {
+    for (const statement of [...schema.statements, ...triggers, ...native, ...words]) {
       const [, kind, name] =
-        /^CREATE (?:UNIQUE )?(TABLE|INDEX|TRIGGER) "?(\w+)"?/.exec(statement) ?? []
+        /^CREATE (?:UNIQUE |VIRTUAL )?(TABLE|INDEX|TRIGGER) "?(\w+)"?/.exec(statement) ?? []
       if (!kind || !name) throw new Error(`not understood: ${statement.slice(0, 80)}`)
       if (!has.has(name)) {
         storage.sql.exec(statement)
         if (kind === "TABLE") made.add(name)
         continue
       }
-      if (kind !== "TABLE") continue
+      if (kind !== "TABLE" || statement.startsWith("CREATE VIRTUAL")) continue
       const columns = new Set(
         storage.sql
           // The generated ones too, which table_info leaves out.
@@ -303,7 +505,8 @@ export async function fresh(storage: DurableObjectStorage): Promise<Db> {
   storage.transactionSync(() => {
     storage.sql.exec("CREATE TABLE sequences(name TEXT PRIMARY KEY, n INTEGER NOT NULL)")
     storage.sql.exec("PRAGMA defer_foreign_keys=ON")
-    for (const statement of [...schema.statements, ...triggers]) storage.sql.exec(statement)
+    for (const statement of [...schema.statements, ...triggers, ...native, ...words])
+      storage.sql.exec(statement)
     // What throne's migrations put in: the counters that start at one row, the Personal area.
     seed(storage)
   })

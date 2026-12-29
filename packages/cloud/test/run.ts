@@ -8,6 +8,13 @@ import { dirname, join, resolve } from "node:path"
 const out = join(import.meta.dir, "../.out")
 const server = join(import.meta.dir, "../../server")
 const files = process.argv.slice(2)
+/** What a test is about that a Durable Object has not, so it is not run there. */
+const notHere: Record<string, string> = {
+  "a read made while a change commits is not kept past it":
+    "one connection: a read waits for the change to end",
+  "a kept value is sealed in the database; one kept in the clear is sealed when read":
+    "writes a value from before sealing with SQL of Postgres's; no cloud machine is that old",
+}
 mkdirSync(out, { recursive: true })
 writeFileSync(
   join(out, `tests-${files.join("-")}.ts`),
@@ -21,15 +28,24 @@ export class Tests extends DurableObject {
     setStorage(this.ctx.storage)
     ${files.map((name) => `file(); await import(${JSON.stringify(join(server, "test", `${name}.test.ts`))})`).join("\n    ")}
     const results = []
-    for (const one of tests) {
+    const mine = tests.filter((one) => !(one.name in ${JSON.stringify(notHere)}))
+    const begun = new Set()
+    for (const [at, one] of mine.entries()) {
       const began = Date.now()
       let error
       const late = new Promise((_, no) => setTimeout(() => no(new Error("took over 3 seconds")), 3000))
       try {
+        for (const suite of one.suites) if (!begun.has(suite)) {
+          begun.add(suite)
+          for (const work of suite.first) await work()
+        }
         for (const suite of one.suites) for (const work of suite.before) await work()
         await Promise.race([one.work(), late])
       } catch (thrown) { error = String(thrown?.stack ?? thrown).slice(0, 1200) }
-      try { for (const suite of [...one.suites].reverse()) for (const work of suite.after) await work() }
+      try { for (const suite of [...one.suites].reverse()) {
+        for (const work of suite.after) await work()
+        if (!mine.slice(at + 1).some((later) => later.suites.includes(suite))) for (const work of suite.last) await work()
+      } }
       catch (thrown) { error ??= "after: " + String(thrown?.stack ?? thrown).slice(0, 800) }
       console.log((error ? "bad " : "ok ") + (Date.now() - began) + "ms " + one.name + " " + String(error ?? "").slice(0, 300)); results.push({ name: one.name, ms: Date.now() - began, error })
     }
@@ -55,6 +71,9 @@ const built = await Bun.build({
             ? { path: Bun.resolveSync(path, server) }
             : undefined,
         )
+        build.onResolve({ filter: /^@throne\/chat-server\/pg$/ }, ({ importer }) =>
+          importer.includes("/packages/server/test/") ? { path: local("pg.ts") } : undefined,
+        )
         build.onResolve({ filter: /^bun:test$/ }, () => ({ path: local("bun-test.ts") }))
         build.onResolve({ filter: /\/store\.ts$/ }, ({ path, importer }) =>
           resolve(dirname(importer), path) === join(server, "src/store.ts")
@@ -78,7 +97,8 @@ rmSync(dir, { recursive: true, force: true })
 mkdirSync(dir, { recursive: true })
 writeFileSync(
   join(dir, "tests.js"), // The few of Bun's globals that are named as modules load; one that is used is said.
-  `globalThis.BuildMessage ??= class BuildMessage extends Error {}; globalThis.Bun ??= new Proxy({ sleep: (ms) => new Promise((done) => setTimeout(done, ms)), env: {} }, { get: (has, name) => has[name] ?? class { constructor() { return new Proxy({}, { get: () => { throw new BuildMessage("Bun." + String(name) + " is not here") } }) } } });\n` +
+  (await Bun.file(local("serve.js")).text()) +
+    `globalThis.BuildMessage ??= class BuildMessage extends Error {}; globalThis.Bun ??= new Proxy({ sleep: (ms) => new Promise((done) => setTimeout(done, ms)), env: {}, serve: serveHere }, { get: (has, name) => has[name] ?? class { constructor() { return new Proxy({}, { get: () => { throw new BuildMessage("Bun." + String(name) + " is not here") } }) } } });\n` +
     (await built.outputs[0]!.text()),
 )
 writeFileSync(
@@ -88,7 +108,7 @@ writeFileSync(
     main: "tests.js",
     no_bundle: true,
     compatibility_date: "2026-12-17",
-    compatibility_flags: ["nodejs_compat"],
+    compatibility_flags: ["nodejs_compat", "fetch_redirect_error"],
     durable_objects: { bindings: [{ name: "TESTS", class_name: "Tests" }] },
     migrations: [{ tag: "v1", new_sqlite_classes: ["Tests"] }],
   }),
