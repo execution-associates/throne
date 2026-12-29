@@ -209,8 +209,13 @@ export class Shell {
     const seen: Seen = { page, core: text(message.fleet.core, 64), terminals }
     // A program that writes its title again and again has nobody told of it.
     if (JSON.stringify(seen) === JSON.stringify(this.seen)) return
+    const which = (one: Seen | undefined) =>
+      JSON.stringify([one?.page, one?.core, one?.terminals.map((of) => this.labelled("", of))])
+    const written = which(seen) === which(this.seen)
     this.seen = seen
-    await this.keep("cloud:shell", this.seen)
+    // Which terminals there are is written down. How they look now is told, and nothing is written for
+    // it: a machine that begins anew has them as they were, until the page says more.
+    if (!written) await this.keep("cloud:shell", this.seen)
     this.deps.changed()
   }
 

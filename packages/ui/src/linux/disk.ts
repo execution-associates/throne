@@ -109,6 +109,39 @@ export function sealed(folder: DiskFolder, key: Uint8Array): DiskFolder {
   }
 }
 
+const slot = 4096
+/** Whether these are one of the two headers that unkernel writes in turn, by its mark and checksum. */
+function isHeader(bytes: Uint8Array): boolean {
+  if (new TextDecoder("latin1").decode(bytes.subarray(0, 8)) !== "KWOPFSH1") return false
+  const head = new DataView(bytes.buffer, bytes.byteOffset)
+  const length = head.getUint32(8, true)
+  if (length > bytes.length - 16) return false
+  let sum = -1
+  for (const one of bytes.subarray(16, 16 + length)) {
+    sum ^= one
+    for (let bit = 0; bit < 8; bit++) sum = (sum >>> 1) ^ (0xedb88320 & -(sum & 1))
+  }
+  return ~sum >>> 0 === head.getUint32(12, true)
+}
+/**
+ * Whether what is in the folder is no disk that this key opens. unkernel takes such a one for one that
+ * was never made, and makes a new one of it, with nothing left of what was there: so it is asked first.
+ */
+export async function isUnreadable(folder: DiskFolder): Promise<boolean> {
+  const names = await folder.list()
+  if (!names.includes("meta")) return names.some((one) => /^e\d+$/.test(one))
+  const file = await folder.open("meta", false)
+  try {
+    const both = new Uint8Array(slot * 2)
+    const got = file.read(both, { at: 0 })
+    // Cut off as it was begun, before anything was written.
+    if (got === 0) return names.some((one) => /^e\d+$/.test(one))
+    return ![both.subarray(0, slot), both.subarray(slot)].some(isHeader)
+  } finally {
+    file.close()
+  }
+}
+
 const inUse = (error: unknown) => (error as Error)?.name === "NoModificationAllowedError"
 /** A folder of this browser's own for the site, by name; made when it isn't there. */
 export async function folderOf(name: string): Promise<DiskFolder> {

@@ -8,6 +8,8 @@ import { ModelProfile, Project, Provider } from "@throne/protocol"
 import { request } from "../api.ts"
 import * as client from "../client.ts"
 import { Switch } from "../ui.ts"
+import { unreadable } from "../linux/says.ts"
+import { beginAnew } from "../linux/shell.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
 import { cx } from "../ui/cx.ts"
@@ -198,6 +200,14 @@ export const StopHolding = Command.make(
   { args: { hold: Schema.Number }, mode: "switch" },
   ({ hold }) =>
     Effect.sleep(longestHold).pipe(Effect.map(() => CreatorMessage.HeldLongEnough({ hold }))),
+)
+
+/** The browser's shell begins with an empty disk, and the terminal is asked for again. */
+export const BeginAnew = Command.make("creator/BeginAnew", {}, () =>
+  Effect.sync(() => {
+    beginAnew()
+    return CreatorMessage.Submitted()
+  }),
 )
 
 /** Create again, once what held it has come. */
@@ -541,6 +551,8 @@ export const CreatorMessage = UiSchema.TaggedEnum({
    * lets its handler cancel the press's default (moving focus off the prompt).
    */
   PressedCreate: {},
+  /** Gives up a disk of the browser's shell that can't be read. */
+  BeganAnew: {},
   LoadedDefaults: { defaults: client.AgentDefaults },
   DefaultsFailed: {},
   ToggledPlanMode: {},
@@ -2121,6 +2133,7 @@ export const Creator = Html.component({
     UpdatedCommand: ($, { value }) => $.evolve({ command: value }),
     UpdatedName: ($, { value }) => $.evolve({ name: value }),
     PressedCreate: ($) => $.model,
+    BeganAnew: ($) => $.evolve({}).run(BeginAnew.make()),
     Submitted: ($) => {
       // A file still uploading has no path in the prompt yet: the agent would start without it.
       if (
@@ -3239,6 +3252,12 @@ export const Creator = Html.component({
                     .class("creator-refused basis-full text-12 text-bad")
                     .attr("role", "alert")
                     .children(`Could not start it: ${h.props.refused}`),
+                h.props.refused?.includes(unreadable) &&
+                  h.button
+                    .class("creator-anew", buttonClass("danger"))
+                    .attr("type", "button")
+                    .on("click", CreatorMessage.BeganAnew())
+                    .children("Delete it and begin with an empty disk"),
                 h.div.class("ml-auto flex flex-wrap items-center justify-end gap-3").children(
                   // ⌘Enter still creates; the switch says whether throne goes to it.
                   Switch(h, {

@@ -2,7 +2,7 @@
 // (disk.ts) and its internet (net.ts), from the files that the site has of it
 // (packages/cloud/scripts/shell.ts). The page says what to begin with, and gives a port for each
 // connection to the herdr-core in it (boot.ts). It ends as the page ends the worker.
-import { type DiskFolder, folderOf, sealed } from "./disk.ts"
+import { type DiskFolder, folderOf, isUnreadable, sealed } from "./disk.ts"
 import { backend } from "./net.ts"
 
 export interface Begin {
@@ -11,6 +11,8 @@ export interface Begin {
   /** The disk's name in this browser, and what it is sealed with. */
   readonly disk: string
   readonly key: Uint8Array
+  /** The person has given up what is on a disk that can't be read. */
+  readonly anew: boolean
   /** Where its internet is had; none without. */
   readonly relay: string | undefined
 }
@@ -22,6 +24,7 @@ export type Asked =
 export type Heard =
   | { readonly begun: true }
   | { readonly cannot: true }
+  | { readonly unreadable: true }
   | { readonly failed: string }
   | { readonly settled: number }
   | { readonly over: string }
@@ -75,8 +78,13 @@ const image = (bytes: Uint8Array) => ({
     throw new Error("it is read alone")
   },
 })
+class Unreadable extends Error {}
 /** What is written to it stays in the browser, sealed; in memory alone where a browser keeps nothing. */
-async function disk(unkernel: Unkernel, module: WebAssembly.Module, { disk: name, key }: Begin) {
+async function disk(
+  unkernel: Unkernel,
+  module: WebAssembly.Module,
+  { disk: name, key, anew }: Begin,
+) {
   const template = unkernel.bundledBoot(module).datadisk
   let folder: DiskFolder
   try {
@@ -85,7 +93,12 @@ async function disk(unkernel: Unkernel, module: WebAssembly.Module, { disk: name
     log(`nothing is kept: ${String(error)}`)
     return unkernel.openDataDisk({ template, name, log, mode: "snapshot", snapshotLimit: -1 })
   }
-  return unkernel.openDataDisk({ template, name, log, backend: "opfs", dir: sealed(folder, key) })
+  const dir = sealed(folder, key)
+  if (await isUnreadable(dir)) {
+    if (!anew) throw new Unreadable()
+    for (const one of await folder.list()) await folder.remove(one)
+  }
+  return unkernel.openDataDisk({ template, name, log, backend: "opfs", dir })
 }
 
 let kernel: Kernel | undefined
@@ -156,7 +169,11 @@ async function connect(port: MessagePort): Promise<void> {
 self.addEventListener("message", ({ data }: MessageEvent<Asked>) => {
   if ("begin" in data)
     void begin(data.begin).catch((error: unknown) =>
-      say({ failed: error instanceof Error ? error.message : String(error) }),
+      say(
+        error instanceof Unreadable
+          ? { unreadable: true }
+          : { failed: error instanceof Error ? error.message : String(error) },
+      ),
     )
   else if ("connect" in data) void connect(data.connect)
   else

@@ -117,7 +117,7 @@ granted to each caller.
     as `browser/t1` and asks its herdr-core what throne's own terminal actions
     ask of any. What the page shows of a terminal goes straight to it. Any
     program may run there, so of a terminal only its looks are taken from it, cut
-    short and once a second at most: labels and parents are throne's own, there
+    short, and told ever more seldom while they go on changing (`pace.ts`): labels and parents are throne's own, there
     is no status, it is no agent whatever its program is called, and it is found
     by its address alone (`inBrowser`, `protocol/src/inbox.ts`). What a screen
     shows is never the person's word.
@@ -126,7 +126,8 @@ granted to each caller.
     The key is the guard's, made at random and deleted with the machine. The
     guard says it on `/ws/shell` alone, which only the signed-in person's page
     opens, and the page keeps it nowhere: after a sign-out nobody reads the disk,
-    and it is there again when its person comes back.
+    and it is there again when its person comes back. A disk that can't be read
+    is left as it is: New terminal says so, and offers to delete it.
   - A page names its machine on both sockets. One whose browser has become
     another person's is closed with 4409, ends its Linux and loads anew.
   - `SHELL_NET` gives that Linux the internet through `relay.ts` at `/ws/net/`
@@ -136,10 +137,13 @@ granted to each caller.
     and asks `cloudflare-dns.com` for the addresses. A Worker opens no line to
     Cloudflare's own addresses, so what is behind Cloudflare is not reached from
     the shell (npm's registry is). A relay ends with the page it was opened for,
-    asks the guard before each line and each address, and holds two megabytes for
-    a page at most. The `shell_…` limits are counted for the machine, whatever
+    or as that opens another, and asks the guard before each line and each
+    address, by a way that nobody has from outside (`relayDoor`). It has three
+    megabytes on the way to a page at most, by a word in the stream that the page
+    says back once it has read so far; a page that says what it can't know is
+    left, and each frame costs something whatever is in it. The `shell_…` limits are counted for the machine, whatever
     pages and relays it has, and are told as the others are, without what was
-    reached.
+    reached. Of the megabytes its person hears at 80 %, too.
   - What the site does for the shell:
     - `bun packages/cloud/scripts/shell.ts <folder>` writes the files to
       `<folder>/1/` (27 MB; a browser loads some 12 of them, packed, once
@@ -159,7 +163,7 @@ granted to each caller.
       `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self' blob:` and
       `connect-src 'self' blob:`; `assets/worker-*.js`, where Linux runs, has its
       own from the headers that it is sent with, if any, and needs the same.
-    - `/m/cloud/ws/shell` and `/m/cloud/ws/net/` go to `Door` as every socket of
+    - `/m/cloud/<id>/ws/shell` and `/m/cloud/<id>/ws/net/` go to `Door` as every socket of
       the machine's does, their query with them, with `person: true`, and close
       codes from 4000 on come back as they are. A page with a shell has these two
       beside its others, for a moment three.
@@ -2078,15 +2082,20 @@ on` leaves only that one.
     anew comes back to each by its own ticket. Touching the page counts for the machine in
     front, and an answer sent to another counts for that one. Lock now locks them all.
 - **A cloud machine** (`machines/cloud.ts`) is one more of them, on a page whose site has it
-  (`Host.cloud`). It has no link and no key: the page asks the site at `/m/cloud/…`, which knows its
+  (`Host.cloud`). It has no link and no key: the page asks the site at `/m/cloud/<id>/…`, which knows its
   person by their sign-in. A site answers:
   - `GET /api/cloud`: `{machine: null}`, or `{machine: {id: "c_…", name, open, times}}`. With one, the
     page begins with it, also for somebody who has no other machine.
   - `POST /api/cloud/touch`, `/lock` and `/times` (`{idle, longest}`, 403 when longer ones need the
     passkey first). The site keeps the times and the lock. The way to open it again is
     `/api/signin/start?fresh&to=…`.
-  - `/m/cloud/api/…` and `/m/cloud/ws/…`: the machine's own. A no of the site's own has the header
-    `throne-site` with why (`locked`, `signed_out`, `not_found`, `away`, `slow_down`, `too_much_open`,
+  - `/m/cloud/<id>/api/…` and `/m/cloud/<id>/ws/…`: the machine's own, `<id>` being what `/api/cloud`
+    said. The site compares it with the machine of whoever is signed in now, before anything else is
+    done, and refuses any other, or none, with 409 and `throne-site: another_machine`: a cookie is the
+    browser's, and the page may be of the person before. `touch`, `lock` and `times` say it as
+    `?machine=<id>`, with the same refusal. The page then empties itself and is loaded anew.
+    A no of the site's own has the header
+    `throne-site` with why (`locked`, `signed_out`, `another_machine`, `not_found`, `away`, `slow_down`, `too_much_open`,
     `too_large`), and nothing else may have it.
 
   - `/api/assistant/ask` says `cloud: true` of an assistant that asks for the cloud machine, and

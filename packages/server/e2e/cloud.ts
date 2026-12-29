@@ -27,7 +27,17 @@ export async function run(s: System) {
   /** Where the cloud machine's pages are, which is no part of the site. */
   let frames = "'none'"
   const more = async (request: Request, url: URL) => {
-    const { pathname, search } = url
+    const { search } = url
+    // Each names the machine that it means, and gets to no other.
+    const its = "/m/cloud/c_ada0000001"
+    if (url.pathname.startsWith("/m/cloud/") && !url.pathname.startsWith(`${its}/`))
+      return no("another_machine", 409)
+    if (
+      /^\/api\/cloud\/(touch|lock|times)$/.test(url.pathname) &&
+      url.searchParams.get("machine") !== "c_ada0000001"
+    )
+      return no("another_machine", 409)
+    const pathname = url.pathname.replace(its, "/m/cloud")
     if (pathname.startsWith("/m/cloud/")) {
       if (cloud.away) return no("away", 503)
       if (!cloud.open) return no("locked", 423)

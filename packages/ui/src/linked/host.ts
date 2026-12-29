@@ -82,11 +82,12 @@ export interface CloudSite {
       })
     | null
   >
-  readonly touch: () => Promise<unknown>
+  /** These three name the machine that the page was opened for: the site does nothing to another. */
+  readonly touch: (id: string) => Promise<unknown>
   /** Closes it to this browser, whatever tab asks. */
-  readonly lock: () => Promise<unknown>
+  readonly lock: (id: string) => Promise<unknown>
   /** The times that stand then. */
-  readonly setTimes: (times: Times) => Promise<Times>
+  readonly setTimes: (id: string, times: Times) => Promise<Times>
   /** To the sign-in for the passkey, and back here. */
   readonly unlock: () => void
   /** The browser's own, from before the page's go to a machine. */
@@ -103,6 +104,8 @@ export interface Host {
   readonly signOut: () => Promise<unknown>
   /** Told when another tab of this browser has signed out. */
   readonly onSignedOut?: (then: () => void) => void
+  /** Told when another tab of this browser has found somebody else signed in. */
+  readonly onAnother?: (then: () => void) => void
   readonly seen: () => Promise<ReadonlyArray<Seen>>
   /** Goes to a page of the site's: `path` is one there, and never another site's. */
   readonly visit: (path: string) => unknown
