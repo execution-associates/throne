@@ -27,7 +27,7 @@ import {
 } from "@throne/protocol"
 import { Health } from "./healthz.ts"
 import { ActionError, actionTools, chatTools, runAction, type ThroneAction } from "./actions.ts"
-import { inboxEntry, inboxTools } from "./inbox-tools.ts"
+import { inboxTools } from "./inbox-tools.ts"
 import { JobAlerts } from "./jobs/alerts.ts"
 import { jobActions } from "./jobs/api.ts"
 import { JobClock } from "./jobs/clock.ts"
@@ -82,7 +82,6 @@ import { foldNetworkSecrets, NetworkSecretsSync } from "./network-secrets.ts"
 import { Alerts, Sealer } from "./alerts.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
-import type { DurableWork } from "./durable.ts"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
 import { agentSecretActions } from "./api-agent-secrets.ts"
@@ -90,13 +89,7 @@ import { SecretLinks } from "./secret-links.ts"
 import { OnePassword } from "./secret-providers/onepassword.ts"
 import { AgentSecrets, serveSecretValues } from "./agent-secrets.ts"
 import { serverSettingActions, toolsFor } from "./api-server-settings.ts"
-import {
-  planScheduleSettings,
-  pageQuietMs,
-  serverSettings,
-  setSettings,
-  settingsView,
-} from "./server-settings.ts"
+import { pageQuietMs, serverSettings, setSettings, settingsView } from "./server-settings.ts"
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { modelTimeoutMs, Namer } from "./naming.ts"
 import { namingBy } from "./naming-source.ts"
@@ -208,11 +201,8 @@ import { Transcripts } from "./transcript.ts"
 import { fileActions, Files } from "./files.ts"
 import { DocStore } from "./docs.ts"
 import { ownerAccess } from "./doc-access.ts"
-import { sendBriefs } from "./plan-schedule.ts"
-import { PlanStore } from "./plan.ts"
-import { planActions } from "./api-plan.ts"
 import { docActions } from "./api-docs.ts"
-import { exportActions } from "./plan-export.ts"
+import { exportActions } from "./docs-export.ts"
 import { DocSockets, type DocSocketData } from "./docs-socket.ts"
 import { PageState } from "./page-state.ts"
 import { PageMessages, openFileStream } from "./page-messages.ts"
@@ -301,24 +291,17 @@ function themeStream(request: Request): Response {
   })
 }
 
-// Plan and linked asks publish after commit. A slow check covers other processes.
-let planRevision = 0
-let planListeners = 0
 function fleetStream(request: Request): Response {
   const encoder = new TextEncoder()
   let stop = () => {}
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      if (++planListeners === 1) refreshPlan()
       const unwatch = fleet.watch((value) => {
-        controller.enqueue(
-          encoder.encode(`data: ${JSON.stringify({ ...value, planRevision })}\n\n`),
-        )
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`))
       })
       const beat = setInterval(() => controller.enqueue(encoder.encode(": beat\n\n")), 8000)
       stop = () => {
         stop = () => {}
-        planListeners--
         unwatch()
         clearInterval(beat)
       }
@@ -680,7 +663,6 @@ const reachBot = async (name: string): Promise<BotPlace | null | undefined> => {
 }
 const chat: Chat = new Chat({
   db: store,
-  taskAskChanged: refreshPlan,
   // An MCP event's wake and a push are kept where they came in, not again as they go on.
   passed: async (entry) =>
     entry.source === "channel:mcp-events" || entry.source === "channel:push"
@@ -704,7 +686,6 @@ const chat: Chat = new Chat({
   // Chat's loops hold their own lock; a process that never runs loops starts no timer.
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
 })
-const planStore = new PlanStore(store, Date.now, publishPlan)
 const adminPush: AdminPush = new AdminPush(chat)
 // Agents' asks (agent-asks.ts): throne's own, in the Inbox beside the bots'.
 // A change reaches the UI on chat's stream as an `ask` event, as a bot's does.
@@ -723,7 +704,6 @@ const agentAsks = new AgentAsks(store, {
       : undefined,
   terminals: () => askTerminals,
   changed: (ask) => {
-    if (ask.task) store.afterCommit(refreshPlan)
     void permissionAsks?.settled(ask).catch(() => undefined)
     askDelivery?.kick()
     void chat
@@ -1208,7 +1188,6 @@ const durableService = Context.get(
     runtime,
     durableLive({
       enabled: runsLoops,
-      brief: (at, updates) => sendBriefs(planStore, chat, at, updates),
       share: async (job, text) => {
         await sharingReady.promise
         await shares.step(job, text)
@@ -1218,7 +1197,6 @@ const durableService = Context.get(
       runner: jobRunner,
       onStarted: (work) => {
         jobRunner.control = work.runs
-        syncBriefSchedules(work)
       },
       log: (line) => console.log(line),
     }),
@@ -1257,11 +1235,6 @@ if (runsLoops) {
     }
   })
 }
-function syncBriefSchedules(work: DurableWork) {
-  void planScheduleSettings(store)
-    .then((s) => work.scheduleBriefs(s.weekday, s.friday, s.timeZone))
-    .catch((error: unknown) => console.log(`plan brief schedule: ${error}`))
-}
 await buildLayer(
   runtime,
   shutdownLive(async () => {
@@ -1279,7 +1252,6 @@ setInterval(() => {
   if (!runner.held()) return
   const work = durableService.current()
   if (work) {
-    syncBriefSchedules(work)
     // The schedule follows the setting, which any throne on the database may change.
     void claudeUpdates
       .settings()
@@ -1916,20 +1888,6 @@ const placeOf = (address: string) => {
     : undefined
 }
 const actionContext = new AsyncLocalStorage<{ local: boolean; caller: string }>()
-function publishPlan(revision: number) {
-  if (revision <= planRevision) return
-  planRevision = revision
-  if (planListeners) fleet.refresh()
-}
-function refreshPlan() {
-  if (planListeners)
-    void planStore
-      .revision()
-      .then(publishPlan)
-      .catch(() => {})
-}
-publishPlan(await planStore.revision().catch(() => 0))
-setInterval(refreshPlan, 30_000).unref()
 const eventRuntime: EventRuntime = {
   db: store,
   gateway,
@@ -2143,15 +2101,6 @@ const everyAction: ReadonlyArray<ThroneAction> = [
   }),
   ...policyActions(eventRuntime),
   ...managedActions(eventRuntime),
-  ...planActions(
-    planStore,
-    (address) => {
-      const labels = fleet.snapshot().terminals.find((t) => t.address === address)?.labels
-      return labels?.["throne.repo"] ?? labels?.["throne.project"]
-    },
-    gateway,
-    async () => (await inboxNow()).map(inboxEntry),
-  ),
   ...throneActions(deps),
   ...setupActions(machineSetup),
   ...jobActions({
@@ -2224,7 +2173,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
     // A dev server (THRONE_RUNNER=0) leaves handing them over to the throne that runs the loops.
     changed: () => (runsLoops ? networkSecrets.changed() : Promise.resolve()),
   }),
-  // Plan and the Library, written out whole for Duet to import (plan-export.ts).
+  // Every doc, written out whole (docs-export.ts).
   ...exportActions({ db: store, root: join(stateDir(), "exports") }),
   ...fileActions({
     files,

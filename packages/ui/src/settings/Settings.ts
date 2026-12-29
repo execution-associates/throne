@@ -19,7 +19,7 @@ import { DecisionModelsPanel } from "./DecisionModelsPanel.ts"
 import { ModelsSection } from "./ModelsSection.ts"
 import { LogPanel, LogRow } from "./LogPanel.ts"
 import { MachinesPanel } from "./MachinesPanel.ts"
-import { MoveToDuetPanel } from "./MoveToDuetPanel.ts"
+import { ExportDocsPanel } from "./ExportDocsPanel.ts"
 import { NotificationsSection } from "./NotificationsSection.ts"
 import { sectionLabel, type SettingsRow, settingsRowOf } from "./rows.ts"
 import { LinkPanel } from "./LinkPanel.ts"
@@ -89,10 +89,7 @@ const Section = (
         NotificationsSection(h, { props: { open, now: model.now }, onEmit }),
         AlertsSection(h, { props: { open }, onEmit }),
         ServerPanel(h, {
-          props: {
-            open,
-            parts: linked() ? ["typing", "notifications"] : ["plan", "typing", "notifications"],
-          },
+          props: { open, parts: ["typing", "notifications"] },
           onEmit,
         }),
       )
@@ -118,7 +115,7 @@ const Section = (
           onEmit,
         }),
         LogRow(h, { props: {} }),
-        MoveToDuetPanel(h, { props: { open }, onEmit }),
+        ExportDocsPanel(h, { props: { open }, onEmit }),
       )
   }
 }

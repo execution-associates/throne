@@ -72,7 +72,7 @@ describe("throne's page inside Claude", () => {
       { kind: "job", name: "intake-people", path: "/jobs/intake-people" },
       { kind: "bot", name: "clem", path: "/bot/clem" },
       { kind: "job", name: "clem-digest", path: "/jobs/clem-digest" },
-      { kind: "task", name: "Fix the intake feed job", path: "/plan/task/1" },
+      { kind: "doc", name: "Fix the intake feed job", path: "/library/d1" },
       { kind: "archived", name: "Voice notes", path: "/parked/1" },
       { kind: "agent", name: "Voice notes", path: "/agent/t9" },
       { kind: "link", name: "Code", path: "/jobs/intake-feed/code", here: true },

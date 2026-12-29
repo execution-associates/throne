@@ -313,7 +313,6 @@ export function httpListenersLive(options: HttpListenersOptions): Layer.Layer<Ht
 
 export interface DurableOptions {
   readonly enabled: boolean
-  readonly brief: (at: number, updates: boolean) => Promise<void>
   readonly share?: ShareStep
   readonly url: string
   readonly updates: ClaudeUpdates
@@ -339,7 +338,6 @@ export function durableLive(options: DurableOptions): Layer.Layer<Durable> {
       let work: DurableWork | undefined
       const starting: Promise<DurableWork | undefined> = options.enabled
         ? startDurable({
-            brief: options.brief,
             ...(options.share ? { share: options.share } : {}),
             url: options.url,
             updates: options.updates,

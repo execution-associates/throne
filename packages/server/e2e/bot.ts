@@ -160,8 +160,7 @@ export async function run(s: System) {
   })
 
   // Over MCP the Inbox is one list too: an agent's ask (ask_user) and the
-  // bot's, side by side in inbox and in needs_me, each answered or dismissed
-  // by the same tools whoever asked.
+  // bot's, side by side in inbox, each answered or dismissed by the same tools whoever asked.
   type Entry = { from: string; ask_id?: string; question?: string; state?: string }
   const fromAgent = (
     await s.tool<{ ask_id: string }>("ask_user", {
@@ -180,8 +179,6 @@ export async function run(s: System) {
   const agentEntry = ["agent", "Which mooring should the agent take?"]
   const both = [["bot", "Which sail should we raise?"], agentEntry]
   expect(ours((await s.tool<{ items: Entry[] }>("inbox", {})).items)).toEqual(both)
-  const needs = await s.tool<{ inbox: { items: Entry[] } }>("needs_me", {})
-  expect(ours(needs.inbox.items)).toEqual(both)
   expect(
     (await s.tool<{ ask: Entry }>("inbox_answer", { ask_id: fromBot, choice: "beta" })).ask,
   ).toMatchObject({ from: "bot", state: "answered" })

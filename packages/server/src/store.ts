@@ -36,7 +36,7 @@ export const databaseUrl = (): string | undefined =>
 
 /** Applies throne's and chat's migrations. */
 export async function migrateAll(db: Db): Promise<void> {
-  // Plan attaches a trigger to chat_asks once both ask tables exist.
+  // One of throne's own steps attaches a trigger to chat_asks, so that table comes first.
   await migrateChat(db)
   await migrateThrone(db)
 }

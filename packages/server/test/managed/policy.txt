@@ -275,7 +275,7 @@
 /api/draft/:terminal PUT refused: unknown
 /api/duet/send POST refused: setup
 /api/duet/session GET open
-/api/export/plan-docs POST refused: secret
+/api/export/docs POST refused: secret
 /api/fallbacks GET open
 /api/fallbacks PUT refused: setup
 /api/file GET open
@@ -487,31 +487,6 @@
 /api/pipelines/:pipeline/hold POST open
 /api/pipelines/:pipeline/release POST open
 /api/pipelines/:pipeline/watch POST open
-/api/plan GET open
-/api/plan/areas POST open
-/api/plan/areas/:id PATCH open
-/api/plan/bots/:name/today GET open
-/api/plan/brief GET open
-/api/plan/import-reminders POST refused: setup
-/api/plan/milestones POST open
-/api/plan/milestones/:id PATCH open
-/api/plan/needs-me GET open
-/api/plan/projects POST open
-/api/plan/projects/:id PATCH open
-/api/plan/projects/:id/updates GET open
-/api/plan/projects/:id/updates POST open
-/api/plan/review GET open
-/api/plan/review POST open
-/api/plan/rhythms GET open
-/api/plan/rhythms POST open
-/api/plan/rhythms/:id PATCH open
-/api/plan/rhythms/:rhythm/hits POST open
-/api/plan/slipping GET open
-/api/plan/tasks GET open
-/api/plan/tasks PATCH open
-/api/plan/tasks POST open
-/api/plan/tasks/:id GET open
-/api/plan/tasks/:id PATCH open
 /api/profiles GET open
 /api/profiles/:name DELETE refused: secret
 /api/profiles/:name PUT refused: secret

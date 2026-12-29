@@ -15,8 +15,6 @@ export const paletteGroups = [
   "Bots",
   "Terminals",
   "Done",
-  "Plan",
-  "Tasks",
   "Settings",
   "Actions",
 ] as const
@@ -133,31 +131,6 @@ export const matches = (
     .map((one) => one.item)
 }
 
-/**
- * What a query shows, and, with something typed and the palette able to
- * file a task, "New task: <typed>" as the last row.
- */
-export const shownOf = (
-  items: ReadonlyArray<PaletteItem>,
-  query: string,
-  onlyDone: boolean,
-  newTask: boolean,
-): ReadonlyArray<PaletteItem> => {
-  const shown = matches(items, query, onlyDone)
-  const typed = query.trim()
-  return newTask && !onlyDone && typed !== ""
-    ? [
-        ...shown,
-        {
-          id: `newtask:${typed}`,
-          label: `New task: ${typed}`,
-          hint: "Files it in Plan, where the line says",
-          group: "Actions",
-        },
-      ]
-    : shown
-}
-
 /** A label with the letters the query matched in bold. */
 const Highlighted = <M>(h: Html.H<M>, text: string, query: string) => {
   const at = matchedAt(query, text)
@@ -195,8 +168,6 @@ export const Palette = Html.component({
     items: Schema.Array(PaletteItem),
     /** The fleet has not answered yet: "Nothing is running" would not be true yet. */
     loading: Schema.optionalKey(Schema.Boolean),
-    /** Throne has Plan: what is typed can be filed as a new task, the last row. */
-    newTask: Schema.optionalKey(Schema.Boolean),
   }),
   model: Schema.Struct({ query: Schema.String, index: Schema.Number, done: Schema.Boolean }),
   message: PaletteMessage,
@@ -208,7 +179,7 @@ export const Palette = Html.component({
   update: {
     UpdatedQuery: ($, { value }) => $.evolve({ query: value, index: 0 }),
     PressedKey: ($, { key }) => {
-      const shown = shownOf($.props.items, $.model.query, $.model.done, $.props.newTask === true)
+      const shown = matches($.props.items, $.model.query, $.model.done)
       const count = shown.length
       switch (key) {
         case "ArrowDown":
@@ -230,7 +201,7 @@ export const Palette = Html.component({
     Cancelled: ($) => $.emit(PaletteEvents.Dismissed()),
   },
   view: (h, model) => {
-    const shown = shownOf(h.props.items, model.query, model.done, h.props.newTask === true)
+    const shown = matches(h.props.items, model.query, model.done)
     let group = ""
     // The ui-kit's Dialog closes it on Escape, a press outside the panel, the
     // esc button and Android's back; the field takes focus as it opens.
@@ -260,11 +231,7 @@ export const Palette = Html.component({
               .attr("spellcheck", "false")
               .attr(
                 "placeholder",
-                model.done
-                  ? "Search what is done…"
-                  : h.props.newTask === true
-                    ? "Agents, bots, Plan, tasks, settings…"
-                    : "Agents, terminals, bots, settings…",
+                model.done ? "Search what is done…" : "Agents, terminals, bots, settings…",
               )
               .value(model.query)
               .on("input", ({ value }) => PaletteMessage.UpdatedQuery({ value }))

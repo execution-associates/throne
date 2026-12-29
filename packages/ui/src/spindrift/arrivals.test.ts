@@ -59,13 +59,6 @@ describe("arrivedIn", () => {
     const seen = during(() => document.querySelector("tbody")!.append(row))
     expect(arrivedIn(seen, true)).toEqual([])
   })
-  test("a task, by what is in its row", () => {
-    const rows = list()
-    const seen = during(() =>
-      rows.append(el(`<li id="task"><div><div class="plan-pickable"></div></div></li>`)),
-    )
-    expect(ids(arrivedIn(seen, true))).toEqual(["task"])
-  })
   test("a list that comes with its rows is not a list that gained them", () => {
     const seen = during(() => {
       const rows = list()

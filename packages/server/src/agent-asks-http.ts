@@ -144,7 +144,7 @@ export async function withSession(asker: Asker, deps: AgentAskDeps): Promise<Ask
 export function formAsk(text: string): Record<string, unknown> {
   const form = new URLSearchParams(text)
   const out: Record<string, unknown> = {}
-  for (const name of ["question", "why", "dedupe_key", "task"]) {
+  for (const name of ["question", "why", "dedupe_key"]) {
     const value = form.get(name)
     if (value !== null) out[name] = value
   }
@@ -231,7 +231,6 @@ export function newAskOf(raw: Record<string, unknown>): NewAsk {
     allow_other: bool(raw.allow_other, "allow_other"),
     blocking: bool(raw.blocking, "blocking"),
     quiet: bool(raw.quiet, "quiet"),
-    task: optionalString(raw.task, "task"),
     dedupe_key: optionalString(raw.dedupe_key, "dedupe_key"),
     expires_in_minutes: (minutes as number | undefined) ?? undefined,
     group: groupOf(raw.group),
@@ -583,7 +582,6 @@ export const askUserSchema = {
       description:
         "True when you cannot go on without the answer: the card says so and sorts first.",
     },
-    task: { type: "string", description: "Plan task id waiting on this answer." },
     dedupe_key: {
       type: "string",
       description: "While an ask of yours with this key is open, asking again returns that ask.",

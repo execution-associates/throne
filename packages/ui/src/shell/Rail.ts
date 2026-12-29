@@ -45,8 +45,6 @@ import {
   href,
   nowRoute,
   docsRoute,
-  planRoute,
-  inPlan,
   inJobs,
   jobsRoute,
   runRoute,
@@ -67,14 +65,12 @@ import { SideWater } from "../spindrift/Tide.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { List, type Movable, Row, rowFoldClass } from "../ui/Row.ts"
-import { areaOfRepo, planCount } from "../plan/lens.ts"
-import type { Mark as HealthMark } from "@throne/protocol"
 
 /** Where a list of rows sits: the rail's 8px inset, or a page's padding. */
 export type Inset = "rail" | "page"
 
 /** The time at the right of an agent's row: how long it has worked or waited, or when it stopped. */
-export const timeOf = (model: AppModel, terminal: Terminal): string => {
+const timeOf = (model: AppModel, terminal: Terminal): string => {
   const since = terminal.statusMs ?? terminal.createdMs
   const kind = attention(terminal)
   return kind === "working" || kind === "needs-you"
@@ -333,8 +329,6 @@ const GroupHead = (
   action?: View.Input<AppMessage, never>,
   /** The menu target a right click opens, if the group has one. */
   menu?: string,
-  /** An area's health, shown when it is not on track. */
-  health?: HealthMark,
 ) => {
   const head = h.div
     .class(
@@ -359,12 +353,6 @@ const GroupHead = (
             .attr("aria-hidden", "true")
             .children(Icon(h, "chevron")),
           h.span.class("min-w-0 flex-1").children(GroupName(h, name)),
-          health !== undefined &&
-            h.span
-              .class("mark flex-none")
-              .attr("data-kind", `plan-${health}`)
-              .attr("title", health.replace("_", " "))
-              .children(h.span.class("visually-hidden").children(health.replace("_", " "))),
         ),
       action ?? false,
     )
@@ -378,51 +366,6 @@ const GroupHead = (
 /** A group's menu target: the group's name and its terminals, for "Close all". */
 export const groupMenuTarget = (name: string, ids: ReadonlyArray<string>): string =>
   `group:${JSON.stringify({ name, ids })}`
-
-/**
- * The grouped agents, a group to an area where Plan puts its repo in one:
- * several repos of an area merge under its name (per machine). The rest keep
- * their project's group.
- */
-const byArea = (
-  groups: ReadonlyArray<{
-    readonly name: string
-    readonly machine: string | null
-    readonly terminals: ReadonlyArray<Terminal>
-  }>,
-  model: AppModel,
-): ReadonlyArray<{
-  readonly name: string
-  readonly machine: string | null
-  readonly terminals: ReadonlyArray<Terminal>
-  /** The first repo's name, which a "New" agent starts in. */
-  readonly repo: string
-  readonly health?: HealthMark
-}> => {
-  const plain = groups.map((group) => ({
-    ...group,
-    repo: group.name.split(" · ")[0] ?? group.name,
-  }))
-  if (model.plan === null || model.agentOrder === "priority") return plain
-  const areas = areaOfRepo(model.plan)
-  const merged = new Map<string, (typeof plain)[number] & { health?: HealthMark }>()
-  for (const group of plain) {
-    const area = areas.get(group.repo)
-    const name = area
-      ? group.machine === null
-        ? area.name
-        : `${area.name} · ${group.machine}`
-      : group.name
-    const had = merged.get(name)
-    merged.set(
-      name,
-      had
-        ? { ...had, terminals: [...had.terminals, ...group.terminals] }
-        : { ...group, name, ...(area ? { health: area.health.mark } : {}) },
-    )
-  }
-  return [...merged.values()]
-}
 
 /** The agents, grouped by project; groups and rows that need him come first. */
 export const AgentGroups = (
@@ -483,14 +426,14 @@ export const AgentGroups = (
     ]
   // This machine's groups first, named by its hostname; what asks first within each machine.
   const groups = byMachine(
-    needsFirst(byArea(byProject(listed, model.world.core), model), (group) =>
-      group.terminals.some(asks),
-    ),
+    needsFirst(byProject(listed, model.world.core), (group) => group.terminals.some(asks)),
   )
   return [
     ...top,
     ...groups.map((group) => {
-      const project = model.world.projects.find((one) => one.name === group.repo)
+      // The repo's own name, which a "New" agent starts in.
+      const repo = group.name.split(" · ")[0]
+      const project = model.world.projects.find((one) => one.name === repo)
       const foldKey = `group:${which}:${group.name}`
       const open = model.folded[foldKey] !== true
       return h.section
@@ -525,7 +468,6 @@ export const AgentGroups = (
                   group.terminals.map((terminal) => idOf(terminal)),
                 )
               : undefined,
-            group.health !== undefined && group.health !== "on_track" ? group.health : undefined,
           ),
           open &&
             List(
@@ -924,11 +866,9 @@ export const jobsMark = (model: AppModel): { readonly count: number; readonly fa
 }
 
 /**
- * The places under the wordmark: Now, the Library, Plan and Jobs, one row.
- * Plan counts only the areas at risk or off track; on a good day it is bare.
+ * The places under the wordmark: Now, the Library and Jobs, one row.
  */
 const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
-  const risky = planCount(model.plan)
   const jobs = jobsMark(together(model))
   const link = (
     hook: string,
@@ -937,9 +877,7 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     here: boolean,
     title: string,
     count = 0,
-    keys?: string,
     tone = "text-accent",
-    counted = "at risk or off track",
   ) =>
     h.a
       .class(
@@ -949,8 +887,7 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       )
       .attr("href", to)
       .attr("title", title)
-      .attr("aria-label", count > 0 ? `${label}, ${count} ${counted}` : label)
-      .attr("aria-keyshortcuts", keys)
+      .attr("aria-label", count > 0 ? `${label}, ${count} failed or waiting` : label)
       .attr("aria-current", here ? "page" : undefined)
       .children(
         h.span.class("truncate-1").children(label),
@@ -969,15 +906,6 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         place.kind === "docs" || place.kind === "doc" || place.kind === "page",
         "Library · g l",
       ),
-      model.planState !== "absent" &&
-        link(
-          "rail-plan",
-          "Plan",
-          href(planRoute()),
-          inPlan(place),
-          risky > 0 ? `Plan · ${risky} at risk or off track · g p` : "Plan · g p",
-          risky,
-        ),
       link(
         "rail-jobs",
         "Jobs",
@@ -985,9 +913,7 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         inJobs(place),
         jobs.count > 0 ? `Jobs · ${jobs.count} failed or waiting` : "Jobs",
         jobs.count,
-        undefined,
         jobs.failed ? "text-bad" : "text-warn",
-        "failed or waiting",
       ),
     )
 }
@@ -1043,7 +969,7 @@ const JumpButton = (h: Html.H<AppMessage>, model: AppModel, strip = false) =>
   })
 
 /** On Settings, the gear returns to the page it was opened from. */
-export const SettingsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
+const SettingsLink = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const here = place.kind === "settings"
   const label = here ? "Close Settings" : "Settings"
   return h.a
@@ -1346,12 +1272,10 @@ const StripWork = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
 }
 
 /**
- * The folded rail's places behind one icon: the Library, Plan and Jobs, and
- * the runs going or waiting. Its mark is for a failed or waiting run, else an
- * area of the plan at risk.
+ * The folded rail's places behind one icon: the Library and Jobs, and the
+ * runs going or waiting. Its mark is for a failed or waiting run.
  */
 const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
-  const risky = planCount(model.plan)
   const jobs = jobsMark(together(model))
   const library = place.kind === "docs" || place.kind === "doc" || place.kind === "page"
   const places = [
@@ -1363,18 +1287,6 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       icon: "library" as const,
       here: library,
     },
-    ...(model.planState === "absent"
-      ? []
-      : [
-          {
-            id: "plan",
-            href: href(planRoute()),
-            label: "Plan",
-            icon: "plan" as const,
-            here: inPlan(place),
-            ...(risky > 0 ? { count: { n: risky, tone: "text-accent" } } : {}),
-          },
-        ]),
     {
       id: "jobs",
       href: href(jobsRoute()),
@@ -1397,17 +1309,11 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     h,
     model,
     "places",
-    [
-      "Places",
-      jobs.count > 0 && `${jobs.count} failed or waiting`,
-      risky > 0 && `${risky} at risk or off track`,
-    ]
-      .filter(Boolean)
-      .join(", "),
+    jobs.count > 0 ? `Places, ${jobs.count} failed or waiting` : "Places",
     "more",
     [{ items: places }, { heading: "Running", items: running, scroll: "Nothing running" }],
-    jobs.failed ? "error" : jobs.count > 0 ? "needs-you" : risky > 0 ? "plan-at_risk" : undefined,
-    library || inPlan(place) || inJobs(place),
+    jobs.failed ? "error" : jobs.count > 0 ? "needs-you" : undefined,
+    library || inJobs(place),
   )
 }
 
@@ -1450,9 +1356,8 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
 }
 
 /**
- * Below 860px: Now, Bots, Agents, the Library, Plan and Jobs along the bottom,
- * 56px, on every page, so any page can reach the others. Settings is the gear
- * in Now's app bar.
+ * Below 860px: Now, Bots, Agents, the Library, Jobs and Settings along the
+ * bottom, 56px, on every page, so any page can reach the others.
  */
 export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
@@ -1509,10 +1414,8 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
             place.kind === "doc" || place.kind === "docs" || place.kind === "page",
             0,
           ),
-          model.planState === "absent"
-            ? tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0)
-            : tab(href(planRoute()), "Plan", "plan", inPlan(place), planCount(model.plan)),
           tab(href(jobsRoute()), "Jobs", "jobs", inJobs(place), jobsMark(together(model)).count),
+          tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0),
         ),
     )
 }

@@ -12,7 +12,7 @@ import { differs, picture } from "./picture.ts"
 import { elementOf, glow, inView, outline, scroller, stage, withText } from "./outline.ts"
 
 const paths =
-  "/now, /agents, /agent/ID (a machine's: /agent/laptop~t7), /agent/ID/changes, /bots, /bot/NAME, /bot/NAME/(chat|jobs|setup), /plan, /plan/(areas|blocked|tasks|review), /plan/project/ID, /plan/task/ID, /jobs, /jobs/NAME, /jobs/NAME/(ui|code|runs|triggers|settings), /jobs/webhooks, /scripts, /services, /runs, /library, /library/ID (a doc), /library/page/OWNER/ID (a page an agent opened), /log, /settings, /settings/(appearance|agents|models|notifications|connections|server)"
+  "/now, /agents, /agent/ID (a machine's: /agent/laptop~t7), /agent/ID/changes, /bots, /bot/NAME, /bot/NAME/(chat|jobs|setup), /jobs, /jobs/NAME, /jobs/NAME/(ui|code|runs|triggers|settings), /jobs/webhooks, /scripts, /services, /runs, /library, /library/ID (a doc), /library/page/OWNER/ID (a page an agent opened), /log, /settings, /settings/(appearance|agents|models|notifications|connections|server)"
 
 const reads = { readOnlyHint: true, openWorldHint: false } as const
 const tool = (
@@ -34,7 +34,7 @@ export const viewTools = [
     {
       to: {
         type: "string",
-        description: `A name as the person said it, matched against the links on the page and throne's agents, bots, jobs, projects, tasks, docs and Library pages, or a view of the agent on screen (Agent, Files, an open tab); or a ref such as e12; or a path: ${paths}`,
+        description: `A name as the person said it, matched against the links on the page and throne's agents, bots, jobs, docs and Library pages, or a view of the agent on screen (Agent, Files, an open tab); or a ref such as e12; or a path: ${paths}`,
       },
     },
     ["to"],
@@ -77,11 +77,6 @@ const pages: ReadonlyArray<Named> = (
     ["Home", "/now"],
     ["Agents", "/agents"],
     ["Bots", "/bots"],
-    ["Plan", "/plan"],
-    ["Plan areas", "/plan/areas"],
-    ["Plan blocked", "/plan/blocked"],
-    ["Plan tasks", "/plan/tasks"],
-    ["Weekly review", "/plan/review"],
     ["Jobs", "/jobs"],
     ["Pipelines", "/jobs"],
     ["Scripts", "/scripts"],

@@ -15,7 +15,6 @@
 @import "./spindrift/spindrift.css";
 @import "./docs/DocPage.css";
 @import "./docs/DocsIndex.css";
-@import "./plan/plan.css";
 
 @theme inline {
   /* Only the scale: no default palette, sizes, radii or spacing multiplier. */
@@ -381,11 +380,6 @@
 /* A plan's text in a wide pane: wider than prose, still a line the eye can follow. */
 @utility max-w-plan {
   max-width: 90ch;
-}
-
-/* Now's Only you list: eight rows and its padding, then it scrolls under its head. */
-@utility max-h-only-you {
-  max-height: calc(8 * var(--row-h, 30px) + 8px);
 }
 
 /* A sign-in's terminal in the machine's setup: a short screen, with room for one long address. */
@@ -912,7 +906,7 @@ select.caret {
   .clip-rows {
     overflow: clip;
   }
-  .clip-rows :is(.log-open, .arrival-open, .plan-slip-row, .webhook-row):focus-visible {
+  .clip-rows :is(.log-open, .arrival-open, .webhook-row):focus-visible {
     outline-offset: -2px;
   }
 

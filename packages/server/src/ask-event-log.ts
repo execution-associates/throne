@@ -60,7 +60,6 @@ export interface AskEventLine {
   readonly alert?: boolean
   readonly state: "open" | "answered" | "dismissed" | "expired" | "withdrawn"
   readonly revision: number
-  readonly task?: string
   readonly deadline?: string
   readonly answer?: { choice: string; label: string; url?: string } | { other: string }
   readonly settled_by?: SettledBy
@@ -160,7 +159,6 @@ export function eventLineOf(row: EventRow): AskEventLine {
     ...(agent && num(a.alert) === 1 ? { alert: true } : {}),
     state: state === "dropped" ? "dismissed" : (state as AskEventLine["state"]),
     revision,
-    ...(str(a.task_id) ? { task: str(a.task_id) as string } : {}),
     ...(deadline ? { deadline } : {}),
     ...(answer ? { answer } : {}),
     ...(settled ? { settled_by: settled } : {}),

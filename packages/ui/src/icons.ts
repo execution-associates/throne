@@ -168,12 +168,6 @@ const icons = {
   image: [screen, ring(7.2, 7.8, 1.4), line("m4.4 15.4 5.7-5a1.7 1.7 0 0 1 2.2 0l4.7 4.1")],
   docs: written,
   library: [line("M4 4.4v11.2M7.4 4.4v11.2M10.8 4.4v11.2M13.6 5l2.9 10.4")],
-  plan: [line("M3.6 5.6h7.6M6.6 10h8M4.8 14.4h5.6"), ring(14.6, 5.6, 1.3), ring(14, 14.4, 1.3)],
-  board: [box(2.8, 3.4, 14.4, 13.2, 3), line("M6.8 7v5.6M10 7v3M13.2 7v6.4")],
-  // A rhythm's day: still to do, and kept.
-  open: [ring(10, 10, 5)],
-  kept: [dot(10, 10, 5.4)],
-  star: [line("m10 3.3 1.9 4.1 4.5.6-3.3 3.1.8 4.4-3.9-2.2-3.9 2.2.8-4.4L3.6 8l4.5-.6L10 3.3Z")],
   list: [
     line("M7.6 5.6h8.8M7.6 10h8.8M7.6 14.4h8.8"),
     dot(4.2, 5.6, 0.9),
@@ -272,19 +266,15 @@ export type IconName = keyof typeof icons
 /** An icon's shapes, for what is not drawn with Html: the pipeline's map. */
 export const shapesOf = (name: IconName): ReadonlyArray<Drawn> => icons[name]
 
-/** `small`: beside 11 to 13px words, or in a control of that size. `solid`: filled, a star that is given. */
-export const Icon = <M>(
-  h: Html.H<M>,
-  name: IconName,
-  how: { readonly small?: boolean; readonly solid?: boolean } = {},
-) =>
+/** `small`: beside 11 to 13px words, or in a control of that size. */
+export const Icon = <M>(h: Html.H<M>, name: IconName, how: { readonly small?: boolean } = {}) =>
   h.svg
     .class("glyph", how.small === true && "glyph-small", `glyph-${name}`)
     .attrs({
       viewBox: "0 0 20 20",
       width: "18",
       height: "18",
-      fill: how.solid === true ? "currentColor" : "none",
+      fill: "none",
       stroke: "currentColor",
       "stroke-width": "1.4",
       "stroke-linecap": "round",

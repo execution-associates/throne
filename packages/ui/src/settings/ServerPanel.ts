@@ -29,7 +29,6 @@ const Part = Schema.Literals([
   "access",
   "cloudflare",
   "typing",
-  "plan",
   "notifications",
   "agents",
   "naming",
@@ -136,15 +135,6 @@ const parts: Readonly<Record<Part, PartOf>> = {
     at: { section: "notifications", row: "typing" },
     names: ["THRONE_ASK_PUSH", "THRONE_PAGE_PUSH", "THRONE_PAGE_QUIET_SECONDS"],
   },
-  plan: {
-    at: { section: "notifications", row: "plan" },
-    names: [
-      "THRONE_PLAN_BRIEFS",
-      "THRONE_PLAN_BRIEF_TIME",
-      "THRONE_PLAN_UPDATE_TIME",
-      "THRONE_PLAN_TIME_ZONE",
-    ],
-  },
   notifications: {
     at: { section: "notifications", row: "advanced" },
     names: [
@@ -190,10 +180,6 @@ const summaryOf = (loaded: ServerSettings, part: Part): string => {
       return value("THRONE_LOG_LEVEL") || "info"
     case "typing":
       return `Answers ${on("THRONE_ASK_PUSH")}, page events ${on("THRONE_PAGE_PUSH")}`
-    case "plan":
-      return isOn(value("THRONE_PLAN_BRIEFS"))
-        ? `Weekdays ${value("THRONE_PLAN_BRIEF_TIME") || "08:00"}, Fridays ${value("THRONE_PLAN_UPDATE_TIME") || "15:00"}`
-        : "Off"
     default:
       return loaded.settings
         .filter((one) => parts[part].names.includes(one.name))

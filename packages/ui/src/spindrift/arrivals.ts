@@ -6,8 +6,8 @@
 
 const WAITING = ".loading, .skeleton"
 const ROWS = [
-  ".row, .card, .cards, .cards-slide, .list-panel, .chat-card, .job-card, .log-entry, .now-me",
-  "tbody > tr, .docs-grid > li, .docs-list > li, li:has(.plan-pickable), li:has(> .plan-slip-row)",
+  ".row, .card, .cards, .cards-slide, .list-panel, .chat-card, .job-card, .log-entry",
+  "tbody > tr, .docs-grid > li, .docs-list > li",
 ].join(", ")
 /**
  * What draws itself: a terminal, and a doc's text. Its editor answers any change to its elements
