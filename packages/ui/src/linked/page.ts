@@ -65,6 +65,8 @@ export const start = async (host: Host) => {
   // Where an assistant's sign-in sends the browser, to be let into a machine from here.
   const request = host.assistants && new URL(location.href).searchParams.get("request")
   if (request) return void (await letAssistantIn(host, request))
+  // Until a machine is open, there is only the list to leave (machines/links.ts has the rest).
+  host.onSignedOut?.(() => location.assign("/"))
   const machine = await choose(host, sessionStorage.getItem(openKey))
   sessionStorage.setItem(openKey, machine.id)
   const leave = () => {
@@ -83,6 +85,12 @@ export const start = async (host: Host) => {
   const links = await openLinks(host, all, {
     first: machine,
     leave,
+    signedOut: () => {
+      sessionStorage.removeItem(openKey)
+      // The site's front page, where somebody signs in again; the app asks for its site itself.
+      if (host.name === "browser") location.assign("/")
+      else leave()
+    },
     // The first word from the machine in front starts the app.
     opened: () => {
       if (front) return

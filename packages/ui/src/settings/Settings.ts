@@ -88,7 +88,13 @@ const Section = (
         h,
         NotificationsSection(h, { props: { open, now: model.now }, onEmit }),
         AlertsSection(h, { props: { open }, onEmit }),
-        ServerPanel(h, { props: { open, parts: ["plan", "typing", "notifications"] }, onEmit }),
+        ServerPanel(h, {
+          props: {
+            open,
+            parts: linked() ? ["typing", "notifications"] : ["plan", "typing", "notifications"],
+          },
+          onEmit,
+        }),
       )
     case "connections":
       return SettingList(

@@ -1,6 +1,6 @@
 // The app's Plan requests, as commands: the snapshot, what Now draws, and a
 // change to one task. Each answers with an AppMessage.
-import { machines } from "../machines/machines.ts"
+import { linked } from "../linked/marker.ts"
 import { Command } from "effect/ui"
 import { Effect, Schema } from "effect"
 import { AppMessage } from "../messages.ts"
@@ -18,9 +18,8 @@ import {
 
 export const LoadPlan = Command.make("plan/LoadPlan", {}, () =>
   Effect.promise(async () => {
-    // Tasks are of one machine: a page that shows several has none.
-    if (machines()?.others().length)
-      return AppMessage.FailedPlan({ status: 404, reason: "No tasks here" })
+    // Tasks are leaving throne, and the page over the link has none.
+    if (linked()) return AppMessage.FailedPlan({ status: 404, reason: "No tasks here" })
     const got = await getPlan()
     return got.ok
       ? AppMessage.LoadedPlan({ plan: got.value })
@@ -30,8 +29,7 @@ export const LoadPlan = Command.make("plan/LoadPlan", {}, () =>
 
 export const LoadNeedsMe = Command.make("plan/LoadNeedsMe", {}, () =>
   Effect.promise(async () => {
-    if (machines()?.others().length)
-      return AppMessage.FailedPlan({ status: 404, reason: "No tasks here" })
+    if (linked()) return AppMessage.FailedPlan({ status: 404, reason: "No tasks here" })
     const got = await getNeedsMe()
     return got.ok
       ? AppMessage.LoadedNeedsMe({ needsMe: got.value })
