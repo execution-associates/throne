@@ -91,8 +91,12 @@ export default Script.make("bell", { run: Effect.fn(function* () { return 1 }) }
   expect(answers[0]).toBe(401)
   expect(answers.at(-1)).toBe(429)
   // Who that is, the site alone says: another has a count of their own, whatever else they send.
-  expect(await post(base + hook, { "cf-connecting-ip": "192.0.2.7" })).toBe(429)
-  expect(await post(base + hook, { "throne-caller": "192.0.2.7" })).toBe(401)
+  const refusedBy = async (headers: Record<string, string>) =>
+    (await (await fetch(base + hook, { method: "POST", headers })).text()) === "too many requests"
+      ? "the door"
+      : "the machine"
+  expect(await refusedBy({ "cf-connecting-ip": "192.0.2.7" })).toBe("the door")
+  expect(await refusedBy({ "throne-caller": "192.0.2.7" })).toBe("the machine")
   // Nor is a webhook answered where the pages are.
   expect(await post(pages() + hook)).toBe(404)
 })

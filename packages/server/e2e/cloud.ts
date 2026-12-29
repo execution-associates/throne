@@ -11,7 +11,6 @@ const times = { idle: 12 * 3_600_000, longest: 30 * 86_400_000 }
 export async function run(s: System) {
   await installCli(s.home, "agent")
   await installThrone(s.home)
-  await begin()
   /** How the site has it. */
   const cloud = { on: false, open: true, away: false, locks: 0, touches: 0, times }
   /** What the cloud machine says of its asks instead, once it means harm. */
@@ -25,19 +24,25 @@ export async function run(s: System) {
     | undefined
   const no = (code: string, status: number) =>
     Response.json({ code }, { status, headers: { "throne-site": code } })
-  const { relay, page, site, mistakes, go } = await openInBrowser(s, async (request, url) => {
+  /** Where the cloud machine's pages are, which is no part of the site. */
+  let frames = "'none'"
+  const more = async (request: Request, url: URL) => {
     const { pathname, search } = url
     if (pathname.startsWith("/m/cloud/")) {
       if (cloud.away) return no("away", 503)
       if (!cloud.open) return no("locked", 423)
       const to = `${base}${pathname.slice("/m/cloud".length)}${search}`
-      const headers = new Headers({ "x-test-account": whose })
+      const headers = new Headers({
+        "x-test-account": whose,
+        "x-test-person": "1",
+        "sec-fetch-site": "same-origin",
+      })
       const type = request.headers.get("content-type")
       if (type) headers.set("content-type", type)
       const got = await fetch(to, {
         method: request.method,
         headers,
-        ...(request.method === "GET" ? {} : { body: await request.arrayBuffer() }),
+        ...(["GET", "HEAD"].includes(request.method) ? {} : { body: await request.arrayBuffer() }),
       })
       if (pathname === "/m/cloud/api/agent-asks" && forged) {
         const said = (await got.json()) as { asks: { agent?: object }[] }
@@ -50,10 +55,15 @@ export async function run(s: System) {
         })
       }
       // As the site gives it on: read, so no longer packed as it came.
-      return new Response(got.body, {
-        status: got.status,
-        headers: { "content-type": got.headers.get("content-type") ?? "" },
-      })
+      const said = new Headers()
+      for (const name of [
+        "content-type",
+        "throne-page-version",
+        "throne-page-frame",
+        "throne-page-bridge",
+      ])
+        if (got.headers.has(name)) said.set(name, got.headers.get(name)!)
+      return new Response(got.body, { status: got.status, headers: said })
     }
     if (!cloud.on) return undefined
     if (pathname === "/api/cloud")
@@ -71,7 +81,10 @@ export async function run(s: System) {
       return Response.json(cloud.times)
     }
     return undefined
-  })
+  }
+  const { relay, page, site, mistakes, go } = await openInBrowser(s, more, () => frames)
+  await begin({ SITE: site, PAGES: "apart" })
+  frames = base.replace("127.0.0.1", "localhost")
   const ada = as(whose)
   const text = () => page.evaluate(() => document.body.innerText)
   try {
@@ -149,6 +162,42 @@ export async function run(s: System) {
     forged = undefined
     await page.reload()
     await isOpen(page)
+
+    // A page made there runs where nothing of the site is, keeps what it saves, and is heard.
+    const html = `<!doctype html><button>Set sail</button><p></p><script>
+const n = Number(localStorage.getItem("seen") ?? 0) + 1
+localStorage.setItem("seen", n)
+const reach = (of) => { try { return typeof of().document.cookie } catch { return "nothing" } }
+document.querySelector("p").textContent = "Seen " + n + ", reaches " + reach(() => parent) + ", from " + self.origin
+document.querySelector("button").onclick = () => throne.emit("sail", { ship: "Vela" })
+</script>`
+    const { page: pane, tab } = JSON.parse(
+      (
+        await ada.tool("open_page", {
+          title: "Harbour",
+          html,
+          events: { forward: ["sail"] },
+        })
+      ).text,
+    ) as { page: string; tab: string }
+    const id = tab.slice(2)
+    const inFrame = (want: string) =>
+      s.until(async () => {
+        const frame = page.frames().find((one) => one.url().startsWith(`${frames}/page-files/`))
+        const said = await frame?.evaluate(() => document.body.innerText).catch(() => "")
+        return said?.includes(want) ? frame : undefined
+      }, `the page to say ${want}`)
+    await go(`#/library/page/${encodeURIComponent(pane)}/${id}`)
+    const shown = await inFrame("Seen 1, reaches nothing, from null")
+    await shown.click("button")
+    await s.until(
+      async () => (await ada.tool("page_events", { page: pane, id })).text.includes("Vela"),
+      "what was pressed on the page",
+    )
+    await Bun.sleep(500)
+    await page.reload()
+    await isOpen(page)
+    await inFrame("Seen 2, reaches nothing, from null")
 
     // A terminal is offered where there are terminals, and what the cloud can't do has no setting.
     await page.click(".rail .new-menu")

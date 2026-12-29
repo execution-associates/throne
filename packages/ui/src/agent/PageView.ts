@@ -32,7 +32,7 @@ import { carried, linked, inCloud } from "../linked/marker.ts"
 import { whole } from "../embed/whole.ts"
 import type { PanePage } from "../domain/pane.ts"
 import { Icon } from "../icons.ts"
-import { listenToPage, ownerViewer, pageDocument, pageUrl } from "./page-bridge.ts"
+import { documentApart, listenToPage, ownerViewer, pageDocument, pageUrl } from "./page-bridge.ts"
 export { pageUrl } from "./page-bridge.ts"
 import { AppMessage } from "../messages.ts"
 
@@ -121,13 +121,8 @@ const PageFrame = Mount.makeStream(
         let shown: string | null = null
         const check = () => {
           if (!url || missing.closest(".pane-page.hidden")) return
-          if (inCloud()) {
-            // Whoever runs the machine is where the person is signed in: a page needs a place apart.
-            missing.hidden = false
-            missing.textContent = "A page on a cloud machine can't be shown here yet."
-            return
-          }
           const mount = attach
+          const cloud = inCloud()
           void fetch(url, { method: "HEAD", cache: "no-store" })
             .then((answer) => {
               if (mount !== attach || !missing.isConnected) return
@@ -140,11 +135,20 @@ const PageFrame = Mount.makeStream(
                 return
               }
               const version = pageVersion(answer.headers)
+              const apart = cloud ? documentApart(answer.headers) : undefined
+              if (cloud && apart === undefined) {
+                frame.hidden = true
+                missing.hidden = false
+                missing.textContent = "A page on a cloud machine can't be shown here."
+                shown = null
+                return
+              }
+              if (cloud && !frame.isConnected) node.prepend(frame)
               if (!still) {
                 frame.hidden = false
                 missing.hidden = true
               }
-              const src = pageSrc(pageDocument(url, answer.headers), version)
+              const src = pageSrc(apart ?? pageDocument(url, answer.headers), version)
               const secret = answer.headers.get("throne-page-bridge")
               if (!secret) {
                 frame.hidden = true
@@ -156,7 +160,7 @@ const PageFrame = Mount.makeStream(
               if (src === shown && activeSecret === secret) return
               activeSecret = secret
               shown = src
-              if (carried())
+              if (carried() && !cloud)
                 void place(src, url, () => mount(secret)).catch(() => {
                   if (shown === src) shown = null
                 })

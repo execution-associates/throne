@@ -25,7 +25,10 @@ interface Allowed {
   readonly key: string
 }
 
-function siteFor(more: (request: Request, url: URL) => Promise<Response | undefined>) {
+function siteFor(
+  more: (request: Request, url: URL) => Promise<Response | undefined>,
+  frames: () => string,
+) {
   /** How often somebody signed out here, and whether that can be reached. */
   const out = { times: 0, down: false }
   const allowed: Allowed[] = []
@@ -48,7 +51,9 @@ function siteFor(more: (request: Request, url: URL) => Promise<Response | undefi
       const name = asked === "" || asked === "connect" ? "index.html" : asked
       const file = Bun.file(join(built, name))
       if (!(await file.exists())) return new Response("not found", { status: 404 })
-      return new Response(file, { headers: { "content-security-policy": policy } })
+      return new Response(file, {
+        headers: { "content-security-policy": `${policy}; frame-src ${frames()}` },
+      })
     }
     if (url.pathname === "/api/me")
       return Response.json({ user: { id: "u1", email: "ada@example.test" } })
@@ -146,8 +151,10 @@ export async function openInBrowser(
   s: System,
   /** What else the site answers. */
   more: (request: Request, url: URL) => Promise<Response | undefined> = async () => undefined,
+  /** The one other origin that the site lets its page frame. */
+  frames: () => string = () => "'none'",
 ) {
-  const { relay, known, allowed, closed, out, site } = siteFor(more)
+  const { relay, known, allowed, closed, out, site } = siteFor(more, frames)
   const mistakes: string[] = []
   const watch = (page: Page) => {
     page.on("pageerror", (error) => mistakes.push(String(error)))
