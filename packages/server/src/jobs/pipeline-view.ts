@@ -241,7 +241,7 @@ export function pipelineActions(
     action({
       name: "hold_pipeline",
       description:
-        "Hold a pipeline, or one of its lines: what collects goes on, and every item waits where it is until release_pipeline. Nothing is lost, and held items do not run out of time.",
+        "Hold a pipeline, or one of its lines: what collects goes on, and every item waits where it is until release_pipeline, or until the pipeline is turned off and on again. Nothing is lost, and held items do not run out of time.",
       method: "POST",
       path: "pipelines/:pipeline/hold",
       input: S.Struct({ pipeline: Ref, line: Line }),

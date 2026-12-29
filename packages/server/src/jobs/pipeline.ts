@@ -591,7 +591,7 @@ export class Pipelines {
     this.poke()
   }
 
-  /** Holds the lines another decision model has come behind, until the person releases them. */
+  /** Holds the lines another decision model has come behind, until they are released or it is turned off and on. */
   async holdDecided(models: ReadonlyArray<string | null>): Promise<number> {
     let n = 0
     for (const row of await this.rows())
@@ -631,7 +631,8 @@ export class Pipelines {
 
   /**
    * After a pipeline is turned on or off. Off, it holds all and the services
-   * only it uses stop; on, those start again, and no other that was off.
+   * only it uses stop; on, those start again, and no other that was off. On
+   * also ends any hold: the person's one switch is enough to get it going.
    */
   async turned(jobId: string, on: boolean): Promise<void> {
     await this.db.tx(async () => {
@@ -640,7 +641,10 @@ export class Pipelines {
       if (on) {
         for (const id of row.stopped)
           if (await this.deps.jobs.get(id)) await this.deps.jobs.update(id, { enabled: true })
-        await this.db.run("UPDATE pipelines SET stopped='[]' WHERE job_id=?", jobId)
+        await this.db.run(
+          "UPDATE pipelines SET stopped='[]',held_at=NULL,held_lines='[]' WHERE job_id=?",
+          jobId,
+        )
       } else {
         const stopped: string[] = []
         for (const node of row.graph.nodes) {
@@ -1288,7 +1292,7 @@ export class Pipelines {
         if (n > 0)
           alerts.set(`pipeline-held:${row.job_id}`, {
             question: `The pipeline ${row.name} is held, with ${n} ${n === 1 ? "item" : "items"} waiting`,
-            why: "Nothing is lost while it is held. Ask an agent to release it (release_pipeline).",
+            why: "Nothing is lost while it is held. Turn it off and on again to let all of it go on.",
           })
       }
       for (const edge of row.graph.edges)

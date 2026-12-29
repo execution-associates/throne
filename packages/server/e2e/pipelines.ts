@@ -501,7 +501,22 @@ export async function controls(s: System) {
     assert.deepEqual((await shown()).pipeline, before.pipeline)
     await s.page.reload()
     await says("On hold: 3 items waiting")
-    await s.tool("release_pipeline", { pipeline: "harbor" })
+    // Its switch is enough: off and on again, nothing is held.
+    const flip = async (to: boolean) => {
+      await s.page.click(
+        `[role="switch"][aria-label="${to ? "Stopped: what comes in waits" : "On: what comes in goes through"}"]`,
+      )
+      await s.until(
+        async () =>
+          (await s.tool<{ job: { enabled: boolean } }>("get_job", { job: "harbor" })).job
+            .enabled === to,
+        `the switch turned ${to ? "on" : "off"}`,
+      )
+    }
+    await flip(false)
+    await says("On hold", false)
+    await flip(true)
+    await s.until(async () => (await shown()).pipeline.held_at === null, "no hold once on")
     await says("On hold", false)
     await s.until(
       async () => ["curlew", "dunlin", "egret"].every((one) => times(`${one} urgent`) >= 1),
@@ -554,6 +569,7 @@ export async function controls(s: System) {
     })
     const on = async (name: string) =>
       (await s.tool<{ job: { enabled: boolean } }>("get_job", { job: name })).job.enabled
+    await s.tool("hold_pipeline", { pipeline: "harbor", line: toKeep.id })
     await s.tool("update_job", { job: "harbor", enabled: false })
     assert.deepEqual([await on("collect"), await on("spare")], [false, false])
     // Off, its switch says so, and nothing else does.
@@ -572,6 +588,8 @@ export async function controls(s: System) {
     const missed = await clock()
     await s.tool("update_job", { job: "harbor", enabled: true })
     assert.deepEqual([await on("collect"), await on("spare")], [true, false])
+    // The line that was held goes on with the rest.
+    assert.equal((await line("merge:merge", "script:keep")).held, false)
     // What it missed is not made up for: its next time is from now.
     await Bun.sleep(2500)
     assert.equal((await clock()).last, missed.last)
