@@ -1,6 +1,6 @@
 // What a throne:// link in the person's message is, for the session that reads it.
-// Throne's chat writes one for each agent, bot, machine or Claude model the person
-// picks with "@" (packages/ui/src/domain/mentions.ts). A model of another provider
+// Throne's chat writes one for each agent, bot, machine, Claude model or omp role the
+// person picks with "@" (packages/ui/src/domain/mentions.ts). A model of another provider
 // needs no word here: it is Claude Code's own agent mention, or omp's `^` one.
 // The omp extension is given the same note (packages/server/src/omp-live.ts).
 
@@ -10,6 +10,7 @@ export const MENTION_NOTE = [
   "- throne://agent/<address>: a running agent. Hand it its part with `send_agent` (`agent`: the address).",
   "- throne://bot/<name>: a bot. Hand it its part with `send_bot` (`name`).",
   "- throne://model/claude/<alias>: a Claude model. Give that work to a subagent with that `model`.",
+  "- throne://model/omp/@<role>/<provider>/<model>: one of omp's model roles, and the model it is set to. Give that work to a subagent with that `model` (`<provider>/<model>`, without the role). With no model after the role, omp picks it: for @smol use the `sonic` agent, for any other leave `model` out.",
   "These are throne's MCP tools; search for them if they are deferred. With none, POST JSON to throne itself: $THRONE_URL/api/agents (`prompt`, `host`, and `project` or `scratch`), /api/agents/send (`agent`, `message`), /api/bots/<name>/say (`text`).",
 ].join("\n")
 

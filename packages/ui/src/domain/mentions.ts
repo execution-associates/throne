@@ -5,6 +5,8 @@
 // - A model, to Claude Code: its own agent mention, `@agent-throne:<type>`, of
 //   the subagent type the throne mod registers for it.
 // - A model, to omp: its own model mention, `^<provider>/<model>`.
+// - An omp role ("@slow"): a link with the model the role is now, since omp gives
+//   a subagent's work to an exact model only (`throne://model/omp/@slow/<model>`).
 // - The rest: a Markdown link, `[name](throne://machine/minime)`, which the mod
 //   and the omp extension explain to the session (mod/hooks/mentions.ts).
 //
@@ -82,6 +84,21 @@ export const ompModel = (selector: string, name: string): Mention => ({
   detail: name === "" ? selector : `${name} · ${selector}`,
   token: `^${selector}`,
 })
+
+/** An omp role, `@slow`, and the model it is set to: "" for one of omp's own it is not. */
+export const ompRole = (role: string, model: string): Mention => {
+  const label = role.replace(/^@/, "")
+  return {
+    kind: "model",
+    label,
+    detail: model === "" ? "omp's own pick" : model,
+    token: link("model", label, `omp/@${label}${model === "" ? "" : `/${model}`}`),
+  }
+}
+
+/** The role an omp role's token names, as omp's --model takes it, or undefined for any other mention. */
+const roleOf = (token: string): string | undefined =>
+  /\(throne:\/\/model\/omp\/(@[^/)]+)[^)]*\)$/.exec(token)?.[1]
 
 /** A model's own id: its selector without the provider. */
 const modelId = (selector: string): string => selector.slice(selector.indexOf("/") + 1)
@@ -253,13 +270,15 @@ const bare = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]
 
 /** What runs a model: Claude Code, from throne's providers, or omp, from its own. */
 export type ModelHarness = "claude" | "omp"
-export const harnessOf = (token: string): ModelHarness => (token.startsWith("^") ? "omp" : "claude")
+export const harnessOf = (token: string): ModelHarness =>
+  token.startsWith("^") || roleOf(token) !== undefined ? "omp" : "claude"
 
 /** The Model field's value for a mentioned model; undefined until its list has said which it is. */
 export const modelValue = ({ token, detail }: Mention): string | undefined =>
   token.startsWith("^")
     ? token.slice(1)
-    : (/\(throne:\/\/model\/claude\/([^)]+)\)$/.exec(token)?.[1] ??
+    : (roleOf(token) ??
+      /\(throne:\/\/model\/claude\/([^)]+)\)$/.exec(token)?.[1] ??
       (detail === "" ? undefined : detail))
 
 /** The models a draft names, in order. */
@@ -277,10 +296,11 @@ export const leadingModel = (draft: string, mentions: DraftMentions): Mention | 
   return undefined
 }
 
-/** The list's groups: each kind's, and each harness's models apart. */
+/** The list's groups: each kind's, each harness's models apart, and omp's roles apart from its models. */
 export const mentionGroups = [
   "repo",
   "model:claude",
+  "model:omp-role",
   "model:omp",
   "agent",
   "bot",
@@ -288,7 +308,11 @@ export const mentionGroups = [
 ] as const
 export type MentionGroup = (typeof mentionGroups)[number]
 export const groupOf = ({ kind, token }: Pick<Mention, "kind" | "token">): MentionGroup =>
-  kind === "model" ? `model:${harnessOf(token)}` : kind
+  kind !== "model"
+    ? kind
+    : roleOf(token) === undefined
+      ? `model:${harnessOf(token)}`
+      : "model:omp-role"
 
 /** How well a mention fits what was typed: lower is better, undefined not at all. */
 const fit = (mention: Mention, query: string): number | undefined => {

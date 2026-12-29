@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { usedFirst } from "./mentionModels.ts"
+import { ompRoles, usedFirst } from "./mentionModels.ts"
 import {
   besideName,
   claudeModel,
   draftSegments,
   groupOf,
+  harnessOf,
   insertMention,
   leadingModel,
   matchMentions,
@@ -215,6 +216,24 @@ describe("models and their harness", () => {
   it("lists each harness's models apart", () => {
     const both = [ompModel("codex/gpt-6.2-astra", ""), astra]
     expect(matchMentions(both, "astra").map(groupOf)).toEqual(["model:claude", "model:omp"])
+  })
+
+  it("offers omp's roles, which lead as --model takes them and are sent with their model", () => {
+    const roles = ompRoles({ "@slow": "codex/gpt-6.3-astra", "@advisor": "a/b,c/d" })
+    expect(roles.map((one) => one.label)).toEqual(["default", "slow", "smol", "advisor"])
+    expect(roles.map(modelValue)).toEqual(["@default", "@slow", "@smol", "@advisor"])
+    const [, slow, smol, advisor] = roles
+    expect(matchMentions([astra, ...roles], "slow")).toEqual([slow])
+    expect(groupOf(slow!)).toBe("model:omp-role")
+    expect(harnessOf(slow!.token)).toBe("omp")
+    expect(slow!.token).toBe("[slow](throne://model/omp/@slow/codex/gpt-6.3-astra)")
+    expect([smol!.token, advisor!.token]).toEqual([
+      "[smol](throne://model/omp/@smol)",
+      "[advisor](throne://model/omp/@advisor)",
+    ])
+    const again = toDraft(toSent("Have @slow plan", { slow: slow! }), true, [])
+    expect(again.draft).toBe("Have @slow plan")
+    expect(modelValue(again.mentions["slow"]!)).toBe("@slow")
   })
 
   it("puts the models omp's config names before the rest of its catalog", () => {

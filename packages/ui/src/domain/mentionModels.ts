@@ -1,5 +1,5 @@
 import { loadHarnesses, loadOmpModels, loadSubagents } from "../client.ts"
-import { claudeModel, type Mention, ompModel, subagentModel } from "./mentions.ts"
+import { claudeModel, type Mention, ompModel, ompRole, subagentModel } from "./mentions.ts"
 import { modelAliases } from "./session.ts"
 
 /** The models "@" offers: throne's pool for Claude Code, the machine's own omp list for omp (`modelSource`). */
@@ -13,10 +13,19 @@ export const loadMentionModels = async (source: string): Promise<ReadonlyArray<M
     loadOmpModels(machine, false),
     loadHarnesses(machine),
   ])
-  if (!read.ok) return []
-  const used = harnesses.ok ? (harnesses.value.find((one) => one.id === "omp")?.models ?? []) : []
-  return usedFirst(read.value.models, used).map((one) => ompModel(one.selector, one.name))
+  const omp = harnesses.ok ? harnesses.value.find((one) => one.id === "omp") : undefined
+  // None: there is no omp there to have roles either.
+  if (!read.ok || read.value.models.length === 0) return []
+  const models = usedFirst(read.value.models, omp?.models ?? [])
+  return [...ompRoles(omp?.aliases ?? {}), ...models.map((one) => ompModel(one.selector, one.name))]
 }
+
+/** omp's roles: the three it finds a model for by itself, then the others its config sets. */
+export const ompRoles = (aliases: Readonly<Record<string, string>>): ReadonlyArray<Mention> =>
+  [...new Set(["@default", "@slow", "@smol", ...Object.keys(aliases)])].map((role) =>
+    // A role set to another role, or to several models, names no one model to hand work to.
+    ompRole(role, /^[^@\s,()]+\/[^\s,()]+$/.test(aliases[role] ?? "") ? aliases[role]! : ""),
+  )
 
 /**
  * omp's catalog is all its providers offer, hundreds of models: the ones its config

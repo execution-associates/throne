@@ -1203,6 +1203,16 @@ async function repositories(s: System) {
   // omp's models as its providers list them now, not only those it ships with.
   await page.keyboard.type("@newest")
   await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(newest-1214)')
+  // Its roles too, the ones no config sets included; one the prompt opens with is what runs it.
+  await page.keyboard.down("Control")
+  await page.keyboard.press("a")
+  await page.keyboard.up("Control")
+  await page.keyboard.type("@smol")
+  await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(smol)')
+  await page.keyboard.press("Enter")
+  await page.waitForSelector(
+    "xpath///*[contains(@class,'creator-summary') and contains(.,'@smol')]",
+  )
   await page.keyboard.down("Control")
   await page.keyboard.press("a")
   await page.keyboard.up("Control")
