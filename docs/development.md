@@ -1939,6 +1939,10 @@ on` leaves only that one.
     `throne-site` with why (`locked`, `signed_out`, `not_found`, `away`, `slow_down`, `too_much_open`,
     `too_large`), and nothing else may have it.
 
+  - `/api/assistant/ask` says `cloud: true` of an assistant that asks for the cloud machine, and
+    `/api/assistant/allow-cloud` lets it in, by the site's word alone: 403 or 423 when the passkey is
+    wanted first.
+
   What such a machine can do it says itself, at `GET /api/offers`: each method and path of its API. The
   UI asks `offers("POST terminals")` (`machines/machines.ts`) before it shows a way to something, and
   a row of Settings names what it sets (`settings/rows.ts`). A machine that says nothing offers all.

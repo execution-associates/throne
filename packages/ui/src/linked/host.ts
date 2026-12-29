@@ -54,6 +54,8 @@ export interface Asking {
   readonly name: string
   /** Where the browser goes back to: a host, "this computer", or a scheme such as "cursor:". */
   readonly host: string
+  /** Into the person's cloud machine, which the site lets it into, and none of their own. */
+  readonly cloud?: boolean
 }
 export interface Assistants {
   readonly ask: (request: string) => Promise<Asking>
@@ -64,6 +66,8 @@ export interface Assistants {
     name: string,
     level: AssistantLevel,
   ) => Promise<string>
+  /** Into the cloud machine. No answer when the person goes to show their passkey first, and comes back. */
+  readonly allowCloud: (request: string) => Promise<string>
   readonly refuse: (request: string) => Promise<string>
 }
 

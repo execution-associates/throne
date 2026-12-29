@@ -476,6 +476,17 @@ const assistants: Assistants = {
     )
     return url
   },
+  allowCloud: async (request) => {
+    const answer = await ask("/api/assistant/allow-cloud", post({ request }))
+    if (answer.ok) return ((await answer.json()) as { url: string }).url
+    if (answer.status === 403 || answer.status === 423) {
+      location.assign(
+        `/api/signin/start?fresh&to=${encodeURIComponent(location.pathname + location.search)}`,
+      )
+      return new Promise<never>(() => undefined)
+    }
+    throw new Error(answer.status === 404 ? "cloud-off" : "unreachable")
+  },
   refuse: async (request) =>
     (await json<{ url: string }>("/api/assistant/refuse", post({ request }))).url,
 }
