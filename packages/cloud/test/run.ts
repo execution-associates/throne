@@ -80,8 +80,18 @@ const built = await Bun.build({
             ? { path: local("store.ts") }
             : undefined,
         )
+        // The MCP SDK's is a default only: it is given with `new`, as Ajv is.
+        build.onResolve({ filter: /^ajv(\/dist\/2020\.js)?$/ }, () => ({
+          path: local("../src/ajv.ts"),
+        }))
+        build.onResolve({ filter: /^ajv-formats$/ }, () => ({
+          path: local("../src/ajv-formats.ts"),
+        }))
+        build.onResolve({ filter: /\/schema-isolate\.ts$/ }, () => ({
+          path: local("../src/schema-isolate.ts"),
+        }))
         // Loaded and never used: Postgres's client, and Bun's SQLite.
-        build.onResolve({ filter: /^(pg|bun:sqlite|ajv.*)$/ }, () => ({
+        build.onResolve({ filter: /^(pg|bun:sqlite)$/ }, () => ({
           path: local("../src/nothing.ts"),
         }))
         build.onResolve({ filter: /^[a-z_/0-9]+$/ }, ({ path }) =>

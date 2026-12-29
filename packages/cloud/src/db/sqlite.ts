@@ -61,6 +61,7 @@ const rules: ReadonlyArray<readonly [RegExp, string]> = [
     "COALESCE((SELECT snippet(log_words,3,'**','**',' ... ',30) FROM log_words WHERE log_words MATCH typed(?) AND log_words.rowid=log_entries.id),substr($1,1,300))",
   ],
   [/\bDELETE FROM (\w+) ([a-z])\b(?= WHERE)/g, "DELETE FROM $1 AS $2"],
+  [/\bjsonb_agg\(/g, "json_group_array("],
   [/\barray_agg\(DISTINCT ([\w.]+)\)/g, "json_group_array(DISTINCT $1)"],
   [/=\s*ANY\(\?(?:::\w+(?:\[\])?)?\)/g, " IN (SELECT value FROM json_each(listed(?)))"],
   [/<>\s*ALL\(\?(?:::\w+(?:\[\])?)?\)/g, " NOT IN (SELECT value FROM json_each(listed(?)))"],
@@ -208,6 +209,8 @@ function jsonIn(sql: string): ReadonlySet<string> {
       named.flatMap((table) => schema.json[table] as string[]).filter((name) => !plain.has(name)),
     )
     for (const [, name] of sql.matchAll(/\barray_agg\([^()]*\) AS (\w+)/g)) json.add(name!)
+    for (const [, name] of sql.matchAll(/\(SELECT jsonb_agg\((?:[^()]|\([^()]*\))*\)\s*AS "?(\w+)"?/g))
+      json.add(name!)
     // Under another name it is still what it was.
     for (const [, from, to] of sql.matchAll(/\b(\w+) AS "?(\w+)"?/g))
       if (json.has(from!)) json.add(to!)
@@ -345,8 +348,9 @@ export function sqliteDb(storage: DurableObjectStorage): Db {
     all: async <T>(sql: string, ...params: Param[]) => (await query(sql, params)) as T[],
     run: async (sql, ...params) => {
       // A row back for each one changed: the only count that is this statement's alone.
+      // Of the last part, where there are several: the count Postgres gives too.
       const counted =
-        /^\s*(INSERT|UPDATE|DELETE|WITH)\b/i.test(sql) && !/\bRETURNING\b/i.test(sql)
+        /^\s*(INSERT|UPDATE|DELETE|WITH)\b/i.test(sql) && !/\bRETURNING\b/i.test(parts(sql).rest)
           ? `${sql} RETURNING 1 AS n`
           : sql
       const work = () => ({ changes: said(counted, params).length })

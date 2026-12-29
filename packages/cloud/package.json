@@ -6,6 +6,7 @@
     "check": "tsc -p ."
   },
   "dependencies": {
+    "@cfworker/json-schema": "4.1.1",
     "@throne/chat-server": "workspace:*",
     "@throne/docs": "workspace:*",
     "@throne/protocol": "workspace:*",
