@@ -7,9 +7,11 @@ export type AgentTab = typeof AgentTab.Type
 
 export const BotTab = Schema.Literals(["chat", "jobs", "terminal", "setup"])
 
-/** A job's tabs past its Overview. */
-export const JobTab = Schema.Literals(["ui", "code", "runs", "triggers", "settings"])
-export type JobTab = typeof JobTab.Type | "overview"
+/** A job's tabs, as a URL names them. */
+export const JobTab = Schema.Literals(["ui", "overview", "code", "runs", "triggers", "settings"])
+/** Where a job is open: at a tab, or at none ("home"), which is its first: its UI, else Overview. */
+export const JobPlace = Schema.Literals(["home", ...JobTab.literals])
+export type JobPlace = typeof JobPlace.Type
 
 /** What a new job starts from. */
 export const JobStarter = Schema.Literals(["blank", "command", "bot", "agent"])
@@ -135,11 +137,9 @@ export const jobsRoute = (tab: JobsTab = "pipelines"): AppRoute =>
   })[tab]()
 /** One webhook, with its log. */
 export const webhookRoute = (id: string): AppRoute => AppRoute.Webhook({ params: { id } })
-/** A job's page, at one of its tabs (Overview by default). */
-export const jobRoute = (name: string, tab: JobTab = "overview"): AppRoute =>
-  tab === "overview"
-    ? AppRoute.Job({ params: { name } })
-    : AppRoute.JobAt({ params: { name, tab } })
+/** A job's page, at one of its tabs (its first by default). */
+export const jobRoute = (name: string, tab: JobPlace = "home"): AppRoute =>
+  tab === "home" ? AppRoute.Job({ params: { name } }) : AppRoute.JobAt({ params: { name, tab } })
 /** A new job's page, from a starter. */
 export const jobNewRoute = (starter: JobStarter = "blank"): AppRoute =>
   starter === "blank" ? AppRoute.JobNew() : AppRoute.JobNewFrom({ params: { starter } })
@@ -234,7 +234,7 @@ export type Place =
   | { readonly kind: "jobs"; readonly tab: Exclude<JobsTab, "webhooks"> }
   /** `at`: the webhook open, or none. */
   | { readonly kind: "webhooks"; readonly at: string | null }
-  | { readonly kind: "job"; readonly name: string; readonly tab: JobTab }
+  | { readonly kind: "job"; readonly name: string; readonly tab: JobPlace }
   | { readonly kind: "jobNew"; readonly starter: JobStarter }
   | { readonly kind: "run"; readonly id: string }
   | { readonly kind: "log" }
@@ -279,7 +279,7 @@ export const placeOf = (route: AppRoute): Place => {
     case "JobNewFrom":
       return { kind: "jobNew", starter: route.params.starter }
     case "Job":
-      return { kind: "job", name: route.params.name, tab: "overview" }
+      return { kind: "job", name: route.params.name, tab: "home" }
     case "JobEdit":
       return { kind: "job", name: route.params.name, tab: "code" }
     case "JobAt":
