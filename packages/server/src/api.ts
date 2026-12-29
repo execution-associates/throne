@@ -216,6 +216,8 @@ export interface ApiDeps {
   readonly claudeHome?: string
   /** ~/.omp/agent on this machine. Given, omp's theme follows throne's too (omp-theme.ts). */
   readonly ompHome?: string
+  /** Given on a dev server with data of its own: when that data was made (ms). An older agent is not archived there. */
+  readonly ownDataSince?: number
   /** Where omp's models are held for a while; the machine's setup empties it when they change. */
   readonly ompCatalogs?: OmpCatalogs
   readonly bots: Bots
@@ -3199,6 +3201,13 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       run: async ({ agent, self, interrupt }) => {
         const found = terminal(agent)
         if (!found?.live) throw new ActionError("no such terminal", 404)
+        // It would end here and be in the Done of this throwaway database alone.
+        if (deps.ownDataSince !== undefined && found.createdMs < deps.ownDataSince) {
+          throw new ActionError(
+            "this throne is a preview with data of its own; archive the agent in throne itself",
+            409,
+          )
+        }
         if (attention(found) === "working" && self !== true) {
           if (interrupt !== true) {
             throw new ActionError("it is working; archive it when it stops", 409)

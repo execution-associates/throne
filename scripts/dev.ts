@@ -32,8 +32,8 @@
 //
 // One run per worktree: a lock held for the run's whole life refuses a
 // second, and the kernel drops it even when the run is killed outright. A run
-// killed that way leaves its devices on the stopped sandbox; the next run
-// removes them before it starts.
+// killed that way leaves its devices and may leave its sandbox running; the
+// next run stops it and removes them before it starts.
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import type { Subprocess } from "bun"
@@ -87,7 +87,10 @@ const children: Array<Subprocess> = []
 let ownData = false
 /** The device that publishes the build sandbox's Postgres on this machine's loopback. */
 const dataPort = "dev-data"
+/** This run holds the worktree's lock: what is published is its own to take away. */
+let holds = false
 const cleanup = () => {
+  if (!holds) return
   for (const child of children) child.kill()
   isbQuiet(["-q", "port", "rm", container, "backend", "vite"])
   if (ownData) isbQuiet(["-q", "port", "rm", env.THRONE_SANDBOX!, dataPort])
@@ -126,14 +129,18 @@ const child = (
 
 /** Makes ready the checkout's own database and state folder: what the server is told of them. */
 const prepareData = async (): Promise<Record<string, string>> => {
+  const sandbox = env.THRONE_SANDBOX!
+  // A killed run's: on a port another took since, it keeps the sandbox from starting.
+  isbQuiet(["-q", "port", "rm", sandbox, dataPort])
   await mustIsb(["-q", "up", "-d"])
   const made = await isbOutput(["exec", "dev", "--", "bun", "infra/verify/postgres.ts"])
   const inside = made.match(/^postgresql:\S+$/m)?.[0]
   if (!inside) return fail(`dev: the sandbox's Postgres did not start:\n${made}`)
   const url = new URL(inside)
-  const port = freePort(5453, 5553) ?? fail("dev: no free loopback port in 5453-5553")
-  const sandbox = env.THRONE_SANDBOX!
-  isbQuiet(["-q", "port", "rm", sandbox, dataPort])
+  // From a place of the checkout's own, so that what a killed run leaves is
+  // rarely in another checkout's way.
+  const from = 5453 + (Bun.hash.crc32(sandbox) % 400)
+  const port = freePort(from, from + 100) ?? fail("dev: no free loopback port for the database")
   const spec = `127.0.0.1:${port}:${url.port}`
   if (isbQuiet(["-q", "port", "add", sandbox, spec, "--name", dataPort]).exitCode !== 0)
     fail("dev: could not publish the sandbox's Postgres")
@@ -149,10 +156,16 @@ const prepareData = async (): Promise<Record<string, string>> => {
     stderr: "inherit",
   })
   if (ready.exitCode !== 0) fail("dev: could not make the preview's database")
+  const [address, since] = ready.stdout.toString().trim().split(" ")
+  if (!address?.startsWith("postgresql://") || !since)
+    return fail("dev: could not make the preview's database")
   return {
-    THRONE_DATABASE_URL: ready.stdout.toString().trim(),
+    THRONE_DATABASE_URL: address,
     THRONE_STATE_DIR: state,
-    THRONE_DOCS_WRITER: "1",
+    THRONE_OWN_DATA_SINCE: since,
+    // What throne otherwise keeps in ~/.config/throne, shared with production.
+    THRONE_THEMES_DIR: join(folder, "themes"),
+    THRONE_MODELS_FILE: join(folder, "models.json"),
   }
 }
 
@@ -189,6 +202,7 @@ main(async () => {
   Bun.spawnSync(["mkdir", "-p", "-m", "700", lockDir])
   if (!tryLock(join(lockDir, `${container}.lock`)))
     fail(`dev: a dev server is already running for this worktree (${container})`)
+  holds = true
 
   if (withServer) {
     if (!Bun.which("bun")) fail("dev: --server needs bun on this machine")
@@ -197,9 +211,9 @@ main(async () => {
     // password is in ~/.pgpass, not the URL).
     const serverEnv: Record<string, string> = { ...env }
     // Only ever for a database no other throne writes to.
-    delete serverEnv.THRONE_DOCS_WRITER
+    delete serverEnv.THRONE_OWN_DATA_SINCE
     if (ownData) Object.assign(serverEnv, await prepareData())
-    if (!serverEnv.THRONE_DATABASE_URL && existsSync("/etc/throne.env")) {
+    if (!ownData && !serverEnv.THRONE_DATABASE_URL && existsSync("/etc/throne.env")) {
       try {
         const line = readFileSync("/etc/throne.env", "utf8")
           .split("\n")
@@ -237,7 +251,9 @@ main(async () => {
     env.THRONE_DEV_BACKEND = String(port)
   }
 
-  // What a run killed outright left behind; nothing else holds the lock.
+  // What a run killed outright left behind, its Vite included, which would refuse
+  // this one; nothing else holds the lock.
+  isbQuiet(["-q", "stop", container])
   isbQuiet(["-q", "port", "rm", container, "backend", "vite"])
   const up = Bun.spawnSync(["isb", ...files, "up", "-d"], {
     cwd: root,

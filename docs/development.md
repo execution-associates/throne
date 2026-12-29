@@ -1659,12 +1659,15 @@ is for trying such a change: `--server` on a database of the checkout's own
 (`scripts/dev-data.ts`: `throne_dev` in the build sandbox's throwaway Postgres,
 published on this machine's loopback while the run lasts) and a state folder
 in `.dev/own-data`. It has the checkout's tables, sample docs and pages, and
-`THRONE_DOCS_WRITER=1`, which makes the server the docs' writer and is never set
-on a database another throne writes to. What was tried is kept until the sandbox
-stops. Settings, bots, jobs and the Library start empty but for the samples. herdr-core is still
-production's, so **the agents and terminals in it are real**. A new migration needs the run
-started again. With no tap in its state folder, agents started there do not stream.
-Publishing a share and what the runner lease's holder does are still refused or left undone.
+`THRONE_OWN_DATA_SINCE` (when it was made), which makes the server the docs' writer and is never
+set on a database another throne writes to. Such a server leaves Claude Code's and omp's
+themes in the home folder alone, and keeps its own themes and models. What was tried is kept
+until the sandbox stops or the migrations change, which makes the database again; a new
+migration needs the run started again. Settings, bots and jobs start empty. herdr-core is still
+production's, so **the agents and terminals in it are real**: closing or deleting one ends it.
+An agent older than the data is not archived there, since only the preview's Done would have it.
+With no tap in its state folder, agents started there do not stream. Publishing a share, and what
+the runner lease's holder does, are left undone.
 
 ## The desktop app
 
@@ -2320,23 +2323,23 @@ What it covers and what it does not:
 
 ### In the environment
 
-| variable               |                                                                                                                                                                                                                 |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `THRONE_PORT`          | the local listener's port (default 8290). It trusts loopback.                                                                                                                                                   |
-| `THRONE_LISTEN_ACCESS` | the Access listener's address, which wins over `THRONE_ACCESS_PORT`: every request there must carry a verified Cloudflare Access assertion, except GET/HEAD for `/healthz` and `/gw/oauth/client-metadata.json` |
-| `THRONE_LISTEN_BOTS`   | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                               |
-| `THRONE_STATE_DIR`     | throne's own state (default `~/.throne/state`)                                                                                                                                                                  |
-| `THRONE_DATABASE_URL`  | the Postgres server throne keeps its database on, such as `postgresql://throne@127.0.0.1:5432/throne`, its password in `~/.pgpass` (required)                                                                   |
-| `THRONE_SDK_DIR`       | where agents on the API credits keep their spec, events, socket and spend (default `~/.throne/sdk`)                                                                                                             |
-| `THRONE_CHECKOUTS_DIR` | where agents' worktrees go (default `~/.throne/checkouts`)                                                                                                                                                      |
-| `THRONE_PROJECT_ROOTS` | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                       |
-| `THRONE_MODELS_FILE`   | the mod's subagent types (default `~/.config/throne/models.json`)                                                                                                                                               |
-| `THRONE_THEMES_DIR`    | the person's own themes (default `$XDG_CONFIG_HOME/throne/themes`, i.e. `~/.config/throne/themes`)                                                                                                              |
-| `THRONE_TAP`           | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                               |
-| `THRONE_TAP_PORT`      | `throne tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                          |
-| `THRONE_RUNNER`        | `0` for a throne beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                  |
-| `THRONE_DOCS_WRITER`   | `1` makes a throne with `THRONE_RUNNER=0` the docs' writer. Only `bun run dev --own-data` sets it: never on a database another throne writes to                                                                 |
-| `THRONE_UI_DIR`        | serve the UI from a folder; a release binary carries it inside                                                                                                                                                  |
+| variable                |                                                                                                                                                                                                                 |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `THRONE_PORT`           | the local listener's port (default 8290). It trusts loopback.                                                                                                                                                   |
+| `THRONE_LISTEN_ACCESS`  | the Access listener's address, which wins over `THRONE_ACCESS_PORT`: every request there must carry a verified Cloudflare Access assertion, except GET/HEAD for `/healthz` and `/gw/oauth/client-metadata.json` |
+| `THRONE_LISTEN_BOTS`    | a loopback listener serving only what bots reach with their own token; a bot on another machine reaches it through its ssh Host's `RemoteForward`                                                               |
+| `THRONE_STATE_DIR`      | throne's own state (default `~/.throne/state`)                                                                                                                                                                  |
+| `THRONE_DATABASE_URL`   | the Postgres server throne keeps its database on, such as `postgresql://throne@127.0.0.1:5432/throne`, its password in `~/.pgpass` (required)                                                                   |
+| `THRONE_SDK_DIR`        | where agents on the API credits keep their spec, events, socket and spend (default `~/.throne/sdk`)                                                                                                             |
+| `THRONE_CHECKOUTS_DIR`  | where agents' worktrees go (default `~/.throne/checkouts`)                                                                                                                                                      |
+| `THRONE_PROJECT_ROOTS`  | folders searched for repositories, colon-separated (default `~/projects`)                                                                                                                                       |
+| `THRONE_MODELS_FILE`    | the mod's subagent types (default `~/.config/throne/models.json`)                                                                                                                                               |
+| `THRONE_THEMES_DIR`     | the person's own themes (default `$XDG_CONFIG_HOME/throne/themes`, i.e. `~/.config/throne/themes`)                                                                                                              |
+| `THRONE_TAP`            | `0`: Claude Code agents and bots start without the tap, even while it runs (their Chats then show each reply once it is whole, and network secrets are not added)                                               |
+| `THRONE_TAP_PORT`       | `throne tap`'s proxy port (default 8380), in the tap's own environment                                                                                                                                          |
+| `THRONE_RUNNER`         | `0` for a throne beside production (a dev server): it never takes the runner lease, and reads settings without bringing any in                                                                                  |
+| `THRONE_OWN_DATA_SINCE` | when the data of a dev server with its own was made (ms): it writes docs and leaves the home folder's themes alone. Only `bun run dev --own-data` sets it                                                       |
+| `THRONE_UI_DIR`         | serve the UI from a folder; a release binary carries it inside                                                                                                                                                  |
 
 ### Bot alerts
 

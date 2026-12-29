@@ -570,10 +570,10 @@ if (runsLoops) {
   syncLinks()
   setInterval(syncLinks, 5 * 60_000)
 }
-// A dev server on a database of its own (`bun run dev --own-data`) is its only writer.
-const docs = new DocStore(store, {
-  writer: runsLoops || process.env.THRONE_DOCS_WRITER === "1",
-})
+// A dev server on data of its own (`bun run dev --own-data`, scripts/dev.ts): its docs' only
+// writer, and it leaves alone what production keeps for the same home and agents.
+const ownDataSince = Number(process.env.THRONE_OWN_DATA_SINCE) || undefined
+const docs = new DocStore(store, { writer: runsLoops || ownDataSince !== undefined })
 const docSockets = new DocSockets(docs, ownerAccess)
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
@@ -1758,10 +1758,14 @@ const deps: ApiDeps = {
   fleet: () => fleetForCaller(fleet.snapshot()),
   call,
   runProgram,
-  // Claude Code's own folder here: its theme follows throne's (claude-theme.ts).
-  claudeHome: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
-  // omp's agent folder here: its theme follows throne's too (omp-theme.ts).
-  ompHome: process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"),
+  ...(ownDataSince === undefined
+    ? {
+        // Claude Code's own folder here: its theme follows throne's (claude-theme.ts).
+        claudeHome: process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"),
+        // omp's agent folder here: its theme follows throne's too (omp-theme.ts).
+        ompHome: process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"),
+      }
+    : { ownDataSince }),
   agentMod: sessionMod,
   bots,
   parked: parkedAgents,
