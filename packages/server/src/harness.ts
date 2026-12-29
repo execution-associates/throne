@@ -236,6 +236,8 @@ export interface OmpLaunch {
   readonly note?: string | undefined
   /** The per-launch extension on throne's own machine. */
   readonly extension?: string | undefined
+  /** A folder with throne's own MCP server in it (own-server.ts). */
+  readonly server?: string | undefined
   readonly preset?: string | undefined
   readonly model?: string | undefined
   readonly effort?: string | undefined
@@ -298,6 +300,7 @@ export const ompArgv = (launch: OmpLaunch): ReadonlyArray<string> => {
   if (launch.overlay) argv.push("--config", launch.overlay)
   if (launch.preset) argv.push("--preset", launch.preset)
   if (launch.extension) argv.push("--extension", launch.extension)
+  if (launch.server) argv.push("--extension", launch.server)
   const model = launch.model?.trim()
   if (model) argv.push("--model", model)
   const effort = launch.effort?.trim()

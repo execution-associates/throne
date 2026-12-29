@@ -164,6 +164,7 @@ import { throneVersion } from "./version.ts"
 import { AppBridge, appTools, appView, type Connection, paced, type Peer } from "./app-bridge.ts"
 import { AppTickets } from "./app-tickets.ts"
 import { mcpAdmitted, serveMcp, type Tool } from "./mcp.ts"
+import { agentInstructions, forAgent, surfaceOf } from "./own-server.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { DevServers } from "./dev-servers.ts"
 import { botPrefixes, Chat } from "./chat.ts"
@@ -2704,6 +2705,20 @@ function routesFor(role: Role) {
         !mcpAdmitted(caller, frontDoor.admins(), request.headers.get("authorization"))
       ) {
         return new Response("forbidden", { status: 403 })
+      }
+      // One of throne's agents (own-server.ts): its own list, and its gateway's servers beside it.
+      const surface = local ? surfaceOf(request) : undefined
+      if (surface) {
+        const terminal = headerOf(request.headers, "x-throne-terminal")?.trim() ?? ""
+        return withCaller(entry, () =>
+          serveMcp(
+            request,
+            async () => forAgent(await mcpTools(role, request)(), surface, terminal),
+            undefined,
+            undefined,
+            agentInstructions,
+          ),
+        )
       }
       return withCaller(entry, () =>
         serveMcp(
