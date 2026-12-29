@@ -970,7 +970,13 @@ test("an omp agent runs omp, labelled, with its plan-mode overlay", async () => 
     expect(Bun.YAML.parse(readFileSync(argv[3]!, "utf8"))).toEqual({
       plan: { enabled: true, defaultOnStartup: true },
     })
-    expect(argv.slice(4)).toEqual(["--model", "@slow", "--thinking", "high", "--", "say hi"])
+    // With no gateway it has no extension either: a picked role is explained in words.
+    const note = ["--append-system-prompt", roleLinkNote]
+    expect(argv.slice(4)).toEqual([
+      ...["--model", "@slow", "--thinking", "high"],
+      ...note,
+      ...["--", "say hi"],
+    ])
     expect(runs[0]).toMatchObject({
       labels: { "throne.harness": "omp", "throne.model": "@slow", "throne.effort": "high" },
       stay: true,
