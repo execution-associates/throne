@@ -80,15 +80,27 @@ test("a deleted account's machine is empty, and stays shut; the others are as th
   const id = (await site("account-ann-1", "machine")).text
   expect(id).toMatch(/^[0-9a-f]{64}$/)
   expect((await site("account-ann-1", "forget")).status).toBe(200)
-  expect((await ann.ask("GET", "/api/docs")).status).toBe(503)
-  const { text } = await site("account-ann-1", "everything")
-  expect(text).not.toContain("moorings")
-  expect(text).not.toContain("tide")
-  expect(text).not.toContain("Paint the buoy?")
+  const over = async () => {
+    expect((await ann.ask("GET", "/api/docs")).status).toBe(410)
+    const { status, text } = await site("account-ann-1", "everything")
+    expect([status, text]).toEqual([410, '{"error":"this machine was deleted"}'])
+    // Its webhooks name it, and wake nothing.
+    const hook = await fetch(`${base}/hooks/jobs/trg_x/${id}`, { method: "POST", body: "{}" })
+    expect(hook.status).toBe(410)
+  }
+  await over()
+  // Nothing brings it back: not being let go on, nor both, nor a restart, nor what it had due.
+  for (const does of ["go", "rest", "go"]) await site("account-ann-1", does)
+  await over()
+  await stop()
+  await start()
+  await Bun.sleep(1500)
+  await over()
   expect((await bo.tool("list_docs")).text).toContain("Barnacle")
   // Twice is once.
   expect((await site("account-ann-1", "forget")).status).toBe(200)
-})
+  await over()
+}, 60_000)
 
 test("none of it is done for what is no account's id", async () => {
   for (const does of ["machine", "rest", "everything", "forget"])

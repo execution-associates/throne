@@ -46,18 +46,23 @@ export class Guard extends DurableObject<Env> {
 
   override fetch(request: Request): Response | Promise<Response> {
     // Said here: a machine that rests is not woken to say it.
+    if (this.gone()) return gone()
     if (this.resting())
       return Response.json({ error: "this machine is switched off for now" }, { status: 503 })
     return this.machine().fetch(request)
   }
 
+  /** Deleted, for good: nothing takes this mark away, and nothing wakes a machine that has it. */
+  private gone(): boolean {
+    return this.ctx.storage.kv.get<boolean>("gone") === true
+  }
   private resting(): boolean {
     return this.ctx.storage.kv.get<boolean>("resting") === true
   }
 
   /** Stops all that the machine does, or lets it go on; what it keeps stays as it is. */
   async rest(on: boolean): Promise<void> {
-    if (on === this.resting()) return
+    if (this.gone() || on === this.resting()) return
     if (on) {
       this.ctx.storage.kv.put("resting", true)
       await this.ctx.storage.deleteAlarm()
@@ -70,28 +75,30 @@ export class Guard extends DurableObject<Env> {
   }
 
   /** All that the machine keeps, as a file for its person (export.ts); also of one that rests. */
-  everything(): Promise<Response> {
+  async everything(): Promise<Response> {
+    if (this.gone()) return gone()
     return this.machine().everything()
   }
 
   /** Nothing of the machine is left but that it is over, so that nothing under way begins another. */
   async forget(): Promise<void> {
-    this.ctx.storage.kv.put("resting", true)
+    // Before, so that nothing begins it anew meanwhile, and after, since that deletes this too.
+    this.ctx.storage.kv.put("gone", true)
     this.ctx.facets.delete("throne")
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
-    this.ctx.storage.kv.put("resting", true)
+    this.ctx.storage.kv.put("gone", true)
   }
 
   /** When the machine is to be woken next: its own word alone (jobs/host.ts). */
   async lookAt(at: number | null): Promise<void> {
-    if (this.resting()) return
+    if (this.gone() || this.resting()) return
     if (at === null) await this.ctx.storage.deleteAlarm()
     else await this.ctx.storage.setAlarm(at)
   }
 
   override async alarm(): Promise<void> {
-    if (this.resting()) return
+    if (this.gone() || this.resting()) return
     // Set first: the machine sets its own in the course of it, and this one stands if it cannot.
     await this.ctx.storage.setAlarm(Date.now() + againMs)
     try {
@@ -101,6 +108,8 @@ export class Guard extends DurableObject<Env> {
     }
   }
 }
+
+const gone = () => Response.json({ error: "this machine was deleted" }, { status: 410 })
 
 /** Each machine's own, so that the one all are made from stays here. */
 const sealingKey = (from: string, machine: string): string => {
