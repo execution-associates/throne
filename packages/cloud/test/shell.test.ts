@@ -342,8 +342,8 @@ test("Run that in a shell so I can see it: a terminal opens beside the agent, an
   const asked = requests.length
   does("Run that in a shell so I can see it", [
     uses("start_terminal", {}),
+    // Its answer is the screen as the command has ended: nothing else is asked.
     (at) => uses("send_terminal", { address: at, text: "echo $((40+2)) > n; cat n; uname -m" }),
-    (at) => uses("read_terminal", { address: at }),
     "It is an arm64 machine.",
   ])
   // As the person says it, on the page that they have open.
@@ -416,6 +416,25 @@ test("on a phone a terminal behind the conversation has room for lines, and its 
   await desk.setViewport({ width: 1300, height: 850 })
   await desk.goto(`http://127.0.0.1:${site.port}/agent/${parent}`)
   await shows(desk, /⇒/)
+}, 240_000)
+
+test("what a command comes to is one answer, also of a slow one, and programs are there to install", async () => {
+  does("count slowly", [
+    () =>
+      uses("send_terminal", { address, text: "clear; for i in 1 2 3; do echo n$i; sleep 1; done" }),
+    () => uses("send_terminal", { address, text: "clear; sleep 30", seconds: 1 }),
+    () => uses("send_terminal_keys", { address, keys: ["ctrl+c"] }),
+    () => uses("read_terminal", { address, seconds: 5 }),
+    "Counted.",
+  ])
+  const agent = await start(ann, "count slowly")
+  await stands(ann, agent, "done", 60_000)
+  const answers = [...(await said(ann, agent)).matchAll(/ended\W+(true|false)/g)].map(
+    (one) => one[1],
+  )
+  expect(answers).toEqual(["true", "false", "true"])
+  expect(await said(ann, agent)).toMatch(/n1\\+nn2\\+nn3/)
+  expect(await run("cat /etc/apk/repositories")).toMatch(/(v[\d.]+)\/main\n[^]*\1\/community$/)
 }, 240_000)
 
 test("a program that takes the whole screen is used by keys", async () => {
@@ -580,10 +599,20 @@ const relay = async (of?: string, reads = true) => {
     if (!reads) return
     socket.send(taken(id, bytes.length - 5))
   })
-  const over = new Promise<void>((done) => socket.addEventListener("close", () => done()))
+  const closes = new Promise<void>((done) => socket.addEventListener("close", () => done()))
+  /** It is ended; waited for no longer than that takes. */
+  const over = {
+    then: (done: () => void, fail: (error: Error) => void) =>
+      void Promise.race([
+        closes,
+        Bun.sleep(30_000).then(() => {
+          throw new Error("the relay went on")
+        }),
+      ]).then(done, fail),
+  }
   const open = await Promise.race([
     new Promise<boolean>((done) => socket.addEventListener("open", () => done(true))),
-    over.then(() => false),
+    closes.then(() => false),
   ])
   const all = () => Object.values(got).reduce((sum, one) => sum + one, 0)
   /** Opens a line there, and asks for so much. */

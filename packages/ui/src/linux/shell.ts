@@ -11,11 +11,12 @@ import { machines, nativeFetch, NativeSocket, offers, says } from "../machines/m
 import type { Hc } from "./hc.ts"
 import type { Linux } from "./boot.ts"
 import { Pace } from "./pace.ts"
+import { typed } from "./typed.ts"
 
 const prefix = "browser/"
 /** What throne may ask of it, and nothing else that herdr-core could do. */
 const asked = new Set(
-  "run get read send keys interrupt wait kill".split(" ").map((one) => `terminal.${one}`),
+  "run get read send typed keys interrupt wait kill".split(" ").map((one) => `terminal.${one}`),
 )
 /** The socket is opened anew this often, as every stream of a page's is (cloud/src/agents/pages.ts). */
 const againMs = 9 * 60_000
@@ -230,7 +231,13 @@ async function serve(message: { id: string; method: string; params: object }): P
   try {
     if (!asked.has(method)) throw new Error("the shell has no such thing")
     const hc = await (await start()).hc()
-    say({ id, result: await hc.call(method, params) })
+    say({
+      id,
+      result:
+        method === "terminal.typed"
+          ? await typed((what, of) => hc.call(what, of), params as Parameters<typeof typed>[1])
+          : await hc.call(method, params),
+    })
   } catch (error) {
     say({
       id,

@@ -108,6 +108,11 @@ async function disk(
   return unkernel.openDataDisk({ template, name, log, backend: "opfs", dir })
 }
 
+/** Alpine's other half, where most programs are, is there from the start. */
+const programs = `
+more=$(sed -n 's#/main/*$#/community#p' /etc/apk/repositories)
+grep -q '/community' /etc/apk/repositories || echo "$more" >> /etc/apk/repositories`
+
 let kernel: Kernel | undefined
 async function begin(options: Begin): Promise<void> {
   const at = (name: string) => new URL(name, options.files)
@@ -145,6 +150,7 @@ async function begin(options: Begin): Promise<void> {
   // disk every second, and not after the half a minute that Linux would take.
   const had = await root(
     `setsid sh -c 'while sleep 1; do sync; done' </dev/null >/dev/null 2>&1 &${settings}
+${programs}
 cat /usr/local/share/throne-shell 2>/dev/null || true`,
   )
   const version = new URL(options.files).pathname.replaceAll("'", "")
