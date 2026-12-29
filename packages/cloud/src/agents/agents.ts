@@ -203,6 +203,7 @@ export class Agents {
       status: (...args) => core.status(...args),
       tools: (address) => this.toolsAt(address),
       asksFirst: () => this.asksFirst(),
+      openAt: (session) => core.openAt(session),
       allowed: () => this.allowed(),
       masks: () => this.masks(),
       key: () => this.key(),
@@ -395,9 +396,11 @@ export class Agents {
         }),
         run: async (to) => {
           const { ask } = to
-          const tools = to.tools ?? [...(await this.allowed())]
+          const before = await this.allowed()
+          const tools = to.tools ?? [...before]
           const known = await this.toolsAt("")
-          const wrong = tools.find((name) => !known.has(name))
+          // One that is kept may be an app's that is not there just now.
+          const wrong = tools.find((name) => !known.has(name) && !before.has(name))
           if (wrong !== undefined) throw new ActionError(`agents have no tool ${wrong}`)
           const each = tools.find((name) => everyTime.has(name))
           if (each !== undefined)
