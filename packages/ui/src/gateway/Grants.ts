@@ -352,7 +352,7 @@ export const GrantEditor = Html.component({
                       shown.map(([name, text]) =>
                         h.label
                           .key(name)
-                          .class("flex cursor-pointer items-start gap-2 py-1 wrap-anywhere")
+                          .class("flex cursor-pointer items-start gap-2 py-1 wrap-anywhere has-disabled:cursor-default")
                           .children(
                             checkbox(
                               name,

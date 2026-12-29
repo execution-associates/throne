@@ -432,6 +432,12 @@ export async function run(s: System) {
     await page.goto(`${base}/settings/agents/setup`)
     await click('a[href="/setup"]')
     await has(".setup-done")
+    await has(".setup-manage")
+    assert.equal(
+      await page.$eval(".setup-manage", (one) => getComputedStyle(one).cursor),
+      "pointer",
+      "what can be pressed shows the hand",
+    )
     await click(".setup-manage")
     await button('[data-provider="local"]', "Change")
     api.rekey(secondKey)

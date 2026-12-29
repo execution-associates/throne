@@ -916,7 +916,7 @@ export const ThemeEditor = (h: H, model: AppModel, theme: ThemeDef) => {
               return h.li.key(`${index}-${step.at}`).children(
                 h.button
                   .class(
-                    "history-step inline-flex h-control items-center gap-1 rounded-chip border px-2 text-12 whitespace-nowrap cursor-pointer",
+                    "history-step inline-flex h-control items-center gap-1 rounded-chip border px-2 text-12 whitespace-nowrap cursor-pointer disabled:cursor-default",
                     current
                       ? "border-accent text-strong"
                       : "border-faint text-muted hover:border-outline hover:text-strong",

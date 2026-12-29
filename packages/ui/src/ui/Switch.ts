@@ -12,7 +12,7 @@ export const Switch = <M>(
     readonly disabled?: boolean
   },
 ) =>
-  h.label.class("switch relative flex items-start gap-3 cursor-pointer").children(
+  h.label.class("switch relative flex items-start gap-3 cursor-pointer has-disabled:cursor-default").children(
     h.input
       .attr("type", "checkbox")
       .attr("role", "switch")

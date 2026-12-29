@@ -1759,6 +1759,29 @@ test("an omp agent no screen launched follows whichever screen reports", async (
   })
 })
 
+test("a fork of an omp agent no screen launched starts in the scheme on screen, not its parent's label", async () => {
+  const ompHome = mkdtempSync(join(tmpdir(), "throne-omp-agent-"))
+  const claudeHome = mkdtempSync(join(tmpdir(), "throne-claude-home-"))
+  const path = "/home/u/.omp/agent/sessions/--srv-x--/2026-12-15_abc.jsonl"
+  const { tool, runs, terminals } = await world({
+    claudeHome,
+    ompHome,
+    terminals: {
+      transcripts: { session: async () => ({ id: "s", path, machine: null, kind: "omp" }) },
+    } as unknown as ApiDeps["terminals"],
+  })
+  terminals.push(
+    terminal("t9", {
+      program: "omp",
+      cwd: "/srv/x",
+      labels: { "throne.kind": "agent", "throne.harness": "omp", "throne.scheme": "light" },
+    }),
+  )
+  await tool("report_scheme", { scheme: "dark" })
+  expect((await tool("create_agent", { fork: true, parent: "t9" })).error).toBe(false)
+  expect(runs.at(-1)!.labels).toMatchObject({ "throne.scheme": "dark" })
+})
+
 test("the new-agent defaults are one record, set field by field and per project", async () => {
   const { tool, http, deps } = await world()
   await new AgentDefaultsStore(deps.store).set({ ownServer: null })
