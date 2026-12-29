@@ -8,6 +8,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import type { Seal } from "../agent-secrets.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
 import type { Build } from "./build.ts"
+import { answerSecondsMost, checkFile, type WebhookConfig } from "./hook-check.ts"
 import {
   checkSpec,
   type EventConfig,
@@ -33,7 +34,8 @@ export interface Trigger {
   readonly id: string
   readonly job_id: string
   readonly kind: TriggerKind
-  readonly config: ScheduleConfig | EventConfig | Record<string, never>
+  /** A webhook's says what else there is to it than a key (hook-check.ts). */
+  readonly config: ScheduleConfig | EventConfig | WebhookConfig
   /** A webhook's: how its callers are checked. Every other trigger's is bearer, and means nothing. */
   readonly auth: HookAuth
   readonly enabled: boolean
@@ -565,7 +567,7 @@ export class JobStore {
   async addTrigger(
     ref: string,
     kind: TriggerKind,
-    config: ScheduleConfig | EventConfig | Record<string, never>,
+    config: ScheduleConfig | EventConfig | WebhookConfig,
     auth: HookAuth = "bearer",
   ): Promise<{ trigger: Trigger; key?: string }> {
     const job = await this.must(ref)
@@ -581,8 +583,10 @@ export class JobStore {
     if (kind === "schedule") this.seldom(config as ScheduleConfig)
     if (kind === "schedule" && next === null) throw new JobError("that time has gone by")
     const webhook = kind === "webhook"
-    const key = webhook ? newHookKey(auth) : undefined
-    const sealed = webhook && auth !== "bearer" ? this.sealHook(key!) : undefined
+    const how = webhook ? this.webhookOf(job, config as WebhookConfig) : undefined
+    // With its job's own check it has no key: one that knows nothing of checks lets nobody in by it.
+    const key = webhook && how?.check !== true ? newHookKey(auth) : undefined
+    const sealed = key !== undefined && auth !== "bearer" ? this.sealHook(key) : undefined
     await this.db.tx(async () => {
       await this.db.run(
         `INSERT INTO job_triggers (id, job_id, kind, config, enabled, next_fire, key_hash, auth, created_at)
@@ -590,15 +594,46 @@ export class JobStore {
         id,
         job.id,
         kind,
-        JSON.stringify(webhook ? {} : config),
+        JSON.stringify(how ?? config),
         next,
-        webhook && auth === "bearer" ? hash(key!) : null,
-        webhook ? auth : "bearer",
+        key !== undefined && auth === "bearer" ? hash(key) : null,
+        key !== undefined ? auth : "bearer",
         at,
       )
       if (sealed !== undefined) await writeSecret(this.db, hookSecretName(id), sealed)
     })
     return { trigger: (await this.trigger(id))!, ...(key === undefined ? {} : { key }) }
+  }
+
+  /** A webhook's config, held to what its job has. */
+  private webhookOf(job: Job, given: WebhookConfig): WebhookConfig {
+    const { check, secrets, answer_seconds } = given
+    if ((check === true || answer_seconds !== undefined) && job.spec.bot)
+      throw new JobError("a bot's prompt has no script to check who calls, or to answer them", 422)
+    if (check === true && job.spec.files?.[checkFile] === undefined)
+      throw new JobError(
+        `${job.name} has no ${checkFile}: write its check there first (files: {"${checkFile}": ...})`,
+        422,
+      )
+    if (secrets !== undefined && check !== true)
+      throw new JobError("secrets here are for the check: give check: true with them")
+    const strange = (secrets ?? []).filter((one) => !job.spec.settings?.secrets?.includes(one))
+    if (strange.length > 0)
+      throw new JobError(`${strange.join(", ")}: the job's settings name no such secret`, 422)
+    if (
+      answer_seconds !== undefined &&
+      !(
+        Number.isInteger(answer_seconds) &&
+        answer_seconds >= 1 &&
+        answer_seconds <= answerSecondsMost
+      )
+    )
+      throw new JobError(`answer_seconds is 1 to ${answerSecondsMost}`)
+    return {
+      ...(check === true ? { check } : {}),
+      ...(secrets === undefined || secrets.length === 0 ? {} : { secrets }),
+      ...(answer_seconds === undefined ? {} : { answer_seconds }),
+    }
   }
 
   async trigger(id: string): Promise<Trigger | undefined> {
@@ -615,23 +650,50 @@ export class JobStore {
    */
   async updateTrigger(
     id: string,
-    patch: { enabled?: boolean; config?: ScheduleConfig | EventConfig; auth?: HookAuth },
+    patch: {
+      enabled?: boolean
+      config?: ScheduleConfig | EventConfig | WebhookConfig
+      auth?: HookAuth
+    },
   ): Promise<{ trigger: Trigger; key?: string }> {
     const trigger = await this.trigger(id)
     if (!trigger) throw new JobError(`no trigger ${id}`, 404)
     if (patch.auth !== undefined && trigger.kind !== "webhook") {
       throw new JobError("only a webhook has an auth kind")
     }
-    const config = patch.config ?? trigger.config
+    const webhook = trigger.kind === "webhook"
+    const was = trigger.config as WebhookConfig & { legacy_path?: string }
+    const config =
+      webhook && patch.config !== undefined
+        ? {
+            ...this.webhookOf(await this.must(trigger.job_id), patch.config as WebhookConfig),
+            ...(was.legacy_path === undefined ? {} : { legacy_path: was.legacy_path }),
+          }
+        : (patch.config ?? trigger.config)
+    const checks = webhook && (config as WebhookConfig).check === true
+    if (checks && was.legacy_path !== undefined)
+      throw new JobError("a bot job's old address keeps the bearer key its callers send")
+    if (checks && patch.auth !== undefined)
+      throw new JobError("a webhook has its job's own check or a kind of key, not both")
     const enabled = patch.enabled ?? trigger.enabled
     const next =
       trigger.kind === "schedule" && enabled ? nextOf(config as ScheduleConfig, this.now()) : null
     if (trigger.kind === "schedule" && patch.config !== undefined)
       this.seldom(config as ScheduleConfig)
     const key =
-      patch.auth !== undefined && patch.auth !== trigger.auth
-        ? await this.rekey(trigger, patch.auth)
+      !checks &&
+      ((patch.auth !== undefined && patch.auth !== trigger.auth) || (webhook && was.check === true))
+        ? await this.rekey(trigger, patch.auth ?? "bearer")
         : undefined
+    // The key it had opens nothing any more.
+    if (checks && was.check !== true)
+      await this.db.tx(async () => {
+        await this.db.run(
+          "UPDATE job_triggers SET key_hash = NULL, auth = 'bearer' WHERE id = ?",
+          id,
+        )
+        await writeSecret(this.db, hookSecretName(id), "")
+      })
     await this.db.run(
       "UPDATE job_triggers SET config = ?::jsonb, enabled = ?, next_fire = ? WHERE id = ?",
       JSON.stringify(config),
@@ -654,6 +716,8 @@ export class JobStore {
   async rotateWebhook(id: string): Promise<{ key: string; auth: HookAuth }> {
     const trigger = await this.trigger(id)
     if (!trigger || trigger.kind !== "webhook") throw new JobError(`no webhook ${id}`, 404)
+    if ((trigger.config as WebhookConfig).check === true)
+      throw new JobError("this webhook has no key: its job's own check says who may call", 409)
     return { key: await this.rekey(trigger, trigger.auth), auth: trigger.auth }
   }
 

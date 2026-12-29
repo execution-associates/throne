@@ -10,7 +10,12 @@ import { AskEventLog } from "../../../server/src/ask-event-log.ts"
 import { JobAlerts } from "../../../server/src/jobs/alerts.ts"
 import { jobActions } from "../../../server/src/jobs/api.ts"
 import { JobClock } from "../../../server/src/jobs/clock.ts"
-import { type HookDeps, HookLimiter, serveJobHook } from "../../../server/src/jobs/hook.ts"
+import {
+  HookChecks,
+  type HookDeps,
+  HookLimiter,
+  serveJobHook,
+} from "../../../server/src/jobs/hook.ts"
 import type { RunInput } from "../../../server/src/jobs/next.ts"
 import { JobRunner } from "../../../server/src/jobs/runner.ts"
 import { JobError, JobStore, type RunSummary } from "../../../server/src/jobs/store.ts"
@@ -26,7 +31,7 @@ import { writing } from "../db/room.ts"
 import { speaker } from "../agents/who.ts"
 import { agentJobs, type Most, type Refusal } from "../limits.ts"
 import { type Here, openPath } from "../address.ts"
-import { refused, runOn, judgedBy } from "./build.ts"
+import { hosted, readyIn, refused, runOn, judgedBy } from "./build.ts"
 import type { Decided, Questions } from "../../../server/src/decisions/model.ts"
 import type { Decision } from "../../../server/src/decisions/rules.ts"
 import { Flows } from "./flows.ts"
@@ -40,19 +45,22 @@ const nobody = (what: string) => async () => {
   throw new Error(`${what} are not in the cloud yet`)
 }
 
+/** The longest a webhook's caller waits for its job's check, an isolate that has to be loaded included. */
+const checkWaitMs = 5000
 export interface JobsDeps {
   readonly db: Db
   readonly sealer: Seal
   readonly secrets: Pick<AgentSecrets, "values">
   readonly log: EventLog
-  readonly host: Pick<Host, "lookAt" | "read" | "part" | "may" | "mayRun" | "atLimit">
+  readonly host: Pick<Host, "lookAt" | "read" | "part" | "check" | "may" | "mayRun" | "atLimit">
   /** What this machine may (limits.ts). */
   readonly most: Most
   /** Why nothing more can be kept now. */
   readonly full: () => string | undefined
   /** The same for one that is about to do what it must then write down, beside so many that do. */
   readonly fullFor: (steps: () => Promise<number>) => Promise<string | undefined>
-  /** This machine's name in a webhook's address (address.ts). */
+  /** The site's origin, and this machine's name in a webhook's address (address.ts). */
+  readonly site: string
   readonly here: Here
   readonly hold: (work: Promise<unknown>) => void
   readonly bots: () => CloudBots
@@ -262,8 +270,24 @@ export class Jobs {
         ready: (ms) => runner.ready(ms),
         // Only a caller who proved itself comes this far, and only then is there an alarm to set.
         startRun: (job, how) => this.changing(() => runner.startRun(job, how)),
+        checkCode: (job) => runner.checkCode(job),
+        outcome: (run, ms) => runner.outcome(run, ms),
       },
       limiter: new HookLimiter(),
+      checks: new HookChecks({
+        run: ({ code, ...call }) => {
+          const one = readyIn(code)
+          if (!one) throw new Error("the job is not ready")
+          // Cloudflare ends one that computes too long. Its caller is not kept for it.
+          return Promise.race([
+            hosted().check(one.id, async () => one.modules, call),
+            new Promise<never>((_, no) =>
+              setTimeout(() => no(new Error("the check took too long")), checkWaitMs),
+            ),
+          ])
+        },
+        secrets: (names, by) => deps.secrets.values(names, false, by),
+      }),
       started: async ({ trigger, run_id, input, delivery }) =>
         log.later({
           kind: "push",
@@ -281,6 +305,7 @@ export class Jobs {
       pipelines: this.pipelines,
       hooks: this.hooks,
       hookPath: (trigger) => openPath(`/hooks/jobs/${trigger}`, deps.here),
+      url: (path) => deps.site + path,
       alerts: this.alerts,
       bind: beside.bindHooks,
       hookNames: beside.hookNames,

@@ -13,6 +13,7 @@ import { isHookOf } from "../address.ts"
 import { type Most, mostOf, type Refusal, type Seen } from "../limits.ts"
 import { isPublic } from "../public.ts"
 import { foreign } from "../settings.ts"
+import { type CheckCall, checkMs } from "../../../server/src/jobs/hook-check.ts"
 import type { Modules } from "./modules.ts"
 import type { PartEnv, PartSdk } from "./part.ts"
 
@@ -31,8 +32,13 @@ export default scriptWorker(definition)
 const partMs = 60_000
 const codeMs = 10_000
 const schemaMs = 1000
+/** What a check of who calls is loaded with: its own files, and nothing of the job's script. */
+const checkMain = `import { checkWorker } from "./kit/check.js"
+import check from "./job/webhook.ts"
+export default checkWorker(check)
+`
 const version = createHash("sha256")
-  .update(JSON.stringify([foreign, partMs, main, "no webhook of its own"]))
+  .update(JSON.stringify([foreign, partMs, main, checkMain, checkMs, "no webhook of its own"]))
   .update(kitText)
   .digest("hex")
   .slice(0, 12)
@@ -44,6 +50,27 @@ function whole(job: Modules): Modules {
   for (const one of Object.values(job))
     if ("js" in one)
       for (const [, name] of one.js.matchAll(/"(?:\.\.\/)+kit\/([^"]+)"/g)) wanted.push(name!)
+  return withKit(all, wanted)
+}
+/** A check's modules: what webhook.ts comes to, of the job's files and of the kit, and no more. */
+function ofCheck(job: Modules): Modules {
+  const all: Record<string, Modules[string]> = { "main.js": { js: checkMain } }
+  const wanted = ["check.js"]
+  const files = ["job/webhook.ts"]
+  for (const name of files) {
+    const one = job[name]
+    if (!one || all[name]) continue
+    all[name] = one
+    if (!("js" in one)) continue
+    for (const [, kit] of one.js.matchAll(/"(?:\.\.\/)+kit\/([^"]+)"/g)) {
+      if (kit !== "throne/webhook.js")
+        throw new Error(
+          "webhook.ts is loaded for whoever calls: it imports throne/webhook and files of its own",
+        )
+      wanted.push(kit)
+    }
+    for (const [, own] of one.js.matchAll(/"(?:\.\.\/)+(job\/[^"]+)"/g)) files.push(own!)
+  }
   return withKit(all, wanted)
 }
 function withKit(all: Record<string, Modules[string]>, wanted: string[]): Modules {
@@ -182,6 +209,27 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   /** Runs one part of a run: 0 done, 1 failed, 75 stopped to wait. */
   part(id: string, code: () => Promise<Modules>, env: PartEnv, sdk: PartSdk): Promise<number> {
     return this.script(id, code, false, (script) => script.part(env, sdk))
+  }
+
+  /**
+   * Asks a job's own check who calls, for a stranger's request: with no network at all, and little time.
+   * Its isolate stays for the next, as a service may have to be answered in a few seconds.
+   */
+  check(id: string, code: () => Promise<Modules>, call: Omit<CheckCall, "code">): Promise<string> {
+    const { machine } = this.ctx.props
+    const isolate = `check:${machine}:${id}:${version}`
+    const checks = this.env.LOADER.get(isolate, async () => ({
+      ...foreign,
+      mainModule: "main.js",
+      modules: ofCheck(await code()),
+      env: {},
+      globalOutbound: null,
+      limits: { cpuMs: checkMs, subRequests: 1 },
+      tails: [this.ctx.exports.Measured({ props: { machine, isolate } })],
+    })).getEntrypoint() as unknown as { check(call: Omit<CheckCall, "code">): Promise<string> }
+    return counted(this.env.GUARDS, machine, { isolate, most: checkMs, asks: true }, () =>
+      checks.check(call),
+    )
   }
 
   /** Whether a connected server's schemas are sound, and what is given fits them (apps/schema.ts). */

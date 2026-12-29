@@ -19,10 +19,12 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import coreModule from "./sdk/core.ts" with { type: "text" }
 import runtimeModule from "./sdk/runtime.ts" with { type: "text" }
+import webhookModule from "./sdk/webhook.ts" with { type: "text" }
 import effectPackage from "effect/package.json" with { type: "json" }
 import rootPackage from "../../../../package.json" with { type: "json" }
 import libraryModule from "./sdk/index.ts" with { type: "text" }
 import { filesOf, importNames, type JobSpec } from "./spec.ts"
+import { checkCodeCap, checkFile } from "./hook-check.ts"
 import { badGraph } from "./graph.ts"
 import type { Contract, Graph } from "./sdk/core.ts"
 import { builtMark, formerlyWritten, sdkFolder, sdkPackage, starterFile } from "./former-name.ts"
@@ -33,6 +35,7 @@ const sources = Object.entries({
   "index.ts": `import "./runtime.ts"\n${libraryModule as unknown as string}`,
   "core.ts": coreModule,
   "runtime.ts": runtimeModule,
+  "webhook.ts": webhookModule,
 } as unknown as Record<string, string>)
 /** What a job is built with: one Effect for every job, and what checks its types as it is saved. */
 const tools = {
@@ -198,6 +201,47 @@ async function unresolved(dir: string, timeoutMs: number): Promise<string | unde
   return code === 0 ? undefined : err.trim().slice(-4000) || `bun build exited ${code}`
 }
 
+const checkBundle = ".webhook.js"
+/** Its check of who calls, as one text that runs where nothing is (checks.ts); undefined where it has none. */
+export const checkOf = (dir: string): string | undefined => {
+  const file = join(dir, checkBundle)
+  return existsSync(file) ? readFileSync(file, "utf8") : undefined
+}
+/** Makes that text; answers why it can't be one. */
+async function bundleCheck(dir: string, timeoutMs: number): Promise<string | undefined> {
+  const runner = bun()
+  const entry = ".webhook.ts"
+  writeFileSync(
+    join(dir, entry),
+    `import check from "./${checkFile}"\nimport { __judge } from "${sdkPackage}/webhook"\nObject.assign(globalThis, { __throneCheck: (request: never, secrets: never) => __judge(check, request, secrets) })\n`,
+  )
+  const proc = Bun.spawn(
+    [
+      ...runner.command,
+      "build",
+      `./${entry}`,
+      "--target=browser",
+      "--format=iife",
+      "--minify-syntax",
+      `--outfile=${checkBundle}`,
+    ],
+    {
+      cwd: dir,
+      stdout: "ignore",
+      stderr: "pipe",
+      timeout: timeoutMs,
+      env: { HOME: homedir(), PATH: process.env.PATH ?? "/usr/bin:/bin", ...runner.env },
+    },
+  )
+  const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
+  const text = checkOf(dir)
+  if (code !== 0 || text === undefined)
+    return `${checkFile}: ${err.trim().slice(-4000) || `bun build exited ${code}`}`
+  return Buffer.byteLength(text) > checkCodeCap
+    ? `${checkFile} comes to over ${checkCodeCap / 1024} KB with the files it imports: it is loaded for whoever calls, so keep it small`
+    : undefined
+}
+
 /**
  * Makes `dir` the revision's folder. With `lock` (the revision was built
  * before) its packages are installed from it and nothing else.
@@ -244,7 +288,7 @@ async function buildAlone(
       name: sdkPackage,
       private: true,
       type: "module",
-      exports: { ".": "./index.ts", "./runtime": "./runtime.ts" },
+      exports: { ".": "./index.ts", "./runtime": "./runtime.ts", "./webhook": "./webhook.ts" },
     }),
   )
   // One file for all three: throne only reads what main.ts says as it is saved, and runs it after.
@@ -336,6 +380,10 @@ async function buildAlone(
       const meta = JSON.parse(readFileSync(join(dir, "node_modules", name, "package.json"), "utf8"))
       resolved[name] = String(meta.version)
     } catch {}
+  }
+  if (checkFile in filesOf(spec)) {
+    const why = await bundleCheck(dir, timeoutMs)
+    if (why !== undefined) return { ok: false, at, error: why }
   }
   const wired = await readOf(dir, spec.pipeline === true)
   if ("error" in wired) return { ok: false, at, error: wired.error }

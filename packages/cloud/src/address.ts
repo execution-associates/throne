@@ -150,7 +150,7 @@ export function openOf(address: string): Open | undefined {
   if (path && hooks)
     return {
       machine: hooks,
-      url: `https://${askers.nobody}${path}`,
+      url: `https://${askers.nobody}${path}${url.search}`,
       method: ["POST"],
       frame: false,
       path,

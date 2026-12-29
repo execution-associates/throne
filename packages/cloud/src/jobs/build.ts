@@ -6,6 +6,7 @@ import { basename, dirname } from "node:path"
 import { createHash } from "node:crypto"
 import type { Build } from "../../../server/src/jobs/build.ts"
 import { formerlyWritten } from "../../../server/src/jobs/former-name.ts"
+import { checkFile } from "../../../server/src/jobs/hook-check.ts"
 import { filesOf, type JobSpec } from "../../../server/src/jobs/spec.ts"
 import { badGraph, type Graph } from "../../../server/src/jobs/graph.ts"
 import type { Decision } from "../../../server/src/decisions/rules.ts"
@@ -15,7 +16,7 @@ import { type Modules, modulesOf } from "./modules.ts"
 export type { Build }
 
 /** What the scripts run on: the machine says it as it starts. */
-let host: Pick<Host, "read" | "part"> | undefined
+let host: Pick<Host, "read" | "part" | "check"> | undefined
 export const runOn = (one: typeof host): void => {
   host = one
 }
@@ -99,6 +100,10 @@ export async function buildRevision(dir: string, spec: JobSpec): Promise<Build> 
     return no(`its ${spec.pipeline ? "wiring" : "contract"}: ${plainly(error)}`)
   }
 }
+
+/** Where its check of who calls is, for whoever runs it (host.ts); undefined where it has none. */
+export const checkOf = (dir: string): string | undefined =>
+  ready.get(dir)?.modules[`job/${checkFile}`] === undefined ? undefined : dir
 
 export const built = (dir: string): boolean => ready.has(dir)
 export const copyBuild = (from: string, to: string): void => void keep(to, ready.get(from)!)

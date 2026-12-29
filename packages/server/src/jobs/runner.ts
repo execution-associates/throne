@@ -18,7 +18,16 @@ import type { PushItem } from "../push/model.ts"
 import { createHash, randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { AgentSecrets } from "../agent-secrets.ts"
-import { type Build, buildRevision, built, copyBuild, dropBuild, refreshSdk } from "./build.ts"
+import {
+  type Build,
+  buildRevision,
+  built,
+  checkOf,
+  copyBuild,
+  dropBuild,
+  refreshSdk,
+} from "./build.ts"
+import { checkFile } from "./hook-check.ts"
 import { type ScriptProcess, startScript } from "./process.ts"
 import { retryDelaySeconds, secretsOf, hooksOf, type JobSpec } from "./spec.ts"
 import {
@@ -540,6 +549,32 @@ export class JobRunner implements JobWorkService {
       await this.deps.store.setBuild(jobId, revision, build)
       return build
     })
+  }
+
+  /** The code of a job's own check of who calls its webhook, as its revision has it. */
+  async checkCode(job: Job): Promise<string | undefined> {
+    if (job.spec.files?.[checkFile] === undefined) return undefined
+    const dir = join(this.deps.root, job.id, `r${job.revision}`)
+    const kept = await this.deps.store.buildOf(job.id, job.revision)
+    // One that an earlier throne built has it not yet.
+    if (!built(dir, kept?.lock) || checkOf(dir) === undefined)
+      await this.build(job.id, job.revision)
+    return checkOf(dir)
+  }
+
+  /** How a run ended, if it does within `ms`. */
+  async outcome(
+    run: string,
+    ms: number,
+  ): Promise<{ readonly status: RunSummary["status"]; readonly output: unknown } | undefined> {
+    for (const until = Date.now() + ms; ;) {
+      const row = await this.deps.store.run(run)
+      if (row && row.ended_at !== null)
+        return { status: row.status, output: await this.deps.store.runOutput(run) }
+      const left = until - Date.now()
+      if (left <= 0) return undefined
+      await new Promise((done) => setTimeout(done, Math.min(50, left)))
+    }
   }
 
   /** Builds a spec to see whether it would, keeping nothing. */

@@ -8,6 +8,7 @@ import { Schema } from "effect"
 import { isBuiltin } from "node:module"
 import { envNameRule } from "../fnox.ts"
 import { formerlyWritten, sdkPackage } from "./former-name.ts"
+import { checkFile } from "./hook-check.ts"
 import { modulesIn, Unreadable } from "./scan.ts"
 import { shapeOf } from "./shape.ts"
 
@@ -298,6 +299,7 @@ export function checkSpec(spec: JobSpec): JobSpec {
       throw new SpecError(`${name}: ${JSON.stringify(version)} is no version`)
     }
   }
+  checkOfCaller(filesOf(spec))
   const packages = [
     ...Object.keys(spec.dependencies ?? {}),
     ...Object.entries(filesOf(spec)).flatMap(([path, text]) =>
@@ -349,6 +351,32 @@ export const hooksOf = (spec: JobSpec): ReadonlyArray<readonly [string, string]>
   Object.entries(spec.settings?.hooks ?? {}).flatMap(([name, ref]) =>
     typeof ref === "string" ? [[name, ref] as const] : [],
   )
+
+/** A check of who calls runs for strangers: of throne it has the one module that is made for it, and of others none. */
+function checkOfCaller(files: Readonly<Record<string, string>>): void {
+  const come = [checkFile]
+  for (const file of come) {
+    let named: ReadonlyArray<string> = []
+    try {
+      named = /\.[cm]?[jt]s$/.test(file) ? modulesIn(files[file] ?? "") : []
+    } catch (error) {
+      // What is wrong with it is said as it is built.
+      if (!(error instanceof Unreadable)) throw error
+    }
+    for (const name of named) {
+      if (name === `${sdkPackage}/webhook`) continue
+      if (!name.startsWith("."))
+        throw new SpecError(
+          `${file} imports ${name}: ${checkFile} runs for whoever calls, so it and its files import only ${sdkPackage}/webhook`,
+        )
+      const at = new URL(name, `file:///${file}`).pathname.slice(1)
+      const own = [at, `${at}.ts`, `${at}.js`, `${at}/index.ts`].find((one) => one in files)
+      if (own === mainFile)
+        throw new SpecError(`${file} imports ${mainFile}: put what both need in a file of its own`)
+      if (own !== undefined && !come.includes(own)) come.push(own)
+    }
+  }
+}
 
 /** The npm packages a script imports: not Bun's and Node's own modules, `fs` as much as `node:fs`. */
 export const importsOf = (code: string): ReadonlyArray<string> =>

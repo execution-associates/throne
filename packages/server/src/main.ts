@@ -31,7 +31,14 @@ import { inboxTools } from "./inbox-tools.ts"
 import { JobAlerts } from "./jobs/alerts.ts"
 import { jobActions } from "./jobs/api.ts"
 import { JobClock } from "./jobs/clock.ts"
-import { HookLimiter, type HookDeps, serveBotJobHook, serveJobHook } from "./jobs/hook.ts"
+import { runCheck } from "./jobs/checks.ts"
+import {
+  HookChecks,
+  HookLimiter,
+  type HookDeps,
+  serveBotJobHook,
+  serveJobHook,
+} from "./jobs/hook.ts"
 import { botJobActions } from "./jobs/bot-api.ts"
 import { BotTargets, migrateBotJobs } from "./jobs/bot-target.ts"
 import { JobRunner, notStarted } from "./jobs/runner.ts"
@@ -977,6 +984,11 @@ const pushStore = new PushStore(
 )
 const pushLimiter = new HookLimiter()
 const decideLimiter = new HookLimiter({ perMinute: 120, burst: 60 })
+/** Where a path of throne's is reached from outside this machine. */
+const outside = (path: string): string =>
+  process.env.THRONE_PUBLIC_HOSTNAME
+    ? `https://${process.env.THRONE_PUBLIC_HOSTNAME}${path}`
+    : `http://127.0.0.1:${server.port}${path}`
 const pushDoor = new HookLimiter({ perMinute: 600, burst: 100 })
 const pushHook = (request: Request, id: string) =>
   servePushHook(request, id, { store: pushStore, limiter: pushLimiter, door: pushDoor })
@@ -1093,6 +1105,10 @@ const hookDeps: HookDeps = {
   store: jobStore,
   runner: jobRunner,
   limiter: new HookLimiter(),
+  checks: new HookChecks({
+    run: runCheck,
+    secrets: (names, by) => agentSecrets.values(names, false, by),
+  }),
   started: async ({ trigger, run_id, input, delivery }) =>
     eventLog.later({
       kind: "push",
@@ -2046,10 +2062,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
         ),
     },
     poke: () => void pushDelivery.tick().catch(() => undefined),
-    url: (path) =>
-      process.env.THRONE_PUBLIC_HOSTNAME
-        ? `https://${process.env.THRONE_PUBLIC_HOSTNAME}${path}`
-        : `http://127.0.0.1:${server.port}${path}`,
+    url: outside,
   }),
   ...policyActions(eventRuntime),
   ...managedActions(eventRuntime),
@@ -2057,6 +2070,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
   ...setupActions(machineSetup),
   ...jobActions({
     store: jobStore,
+    url: outside,
     runner: jobRunner,
     services,
     pipelines,
