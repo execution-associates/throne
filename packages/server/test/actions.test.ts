@@ -1695,11 +1695,13 @@ test("omp keeps both terminal palettes independent of the last screen to report"
     expect(shellPalette(light)).toEqual(pinned(theme.dark))
     expect(calls).toContain('terminal.label {"terminal":"t9","labels":{"throne.scheme":"dark"}}')
   })
+  // No screen launched it: it comes back in the scheme on screen, not the one it had.
+  lightLabels["throne.scheme"] = "light"
   const ended = terminal("t5", { live: false, labels: light.labels as Record<string, string> })
   terminals.push(ended)
   expect((await tool("resume_agent", { agent: "t5" })).error).toBe(false)
-  expect(palette(runs.at(-1)!.argv as string[])).toEqual(pinned(theme.light))
-  expect(shellPalette(runs.at(-1)!)).toEqual(pinned(theme.light))
+  expect(palette(runs.at(-1)!.argv as string[])).toEqual(pinned(theme.dark))
+  expect(shellPalette(runs.at(-1)!)).toEqual(pinned(theme.dark))
   const parked = await deps.parked.park(ended, {
     path: join(ompHome, "sessions", "first.jsonl"),
     machine: null,
@@ -1707,8 +1709,8 @@ test("omp keeps both terminal palettes independent of the last screen to report"
     id: "first",
   })
   expect((await tool("resume_archived", { id: String(parked!.id) })).error).toBe(false)
-  expect(palette(runs.at(-1)!.argv as string[])).toEqual(pinned(theme.light))
-  expect(shellPalette(runs.at(-1)!)).toEqual(pinned(theme.light))
+  expect(palette(runs.at(-1)!.argv as string[])).toEqual(pinned(theme.dark))
+  expect(shellPalette(runs.at(-1)!)).toEqual(pinned(theme.dark))
 })
 
 test("a screen's reported scheme repaints only the omp agents it launched", async () => {
@@ -1757,6 +1759,29 @@ test("an omp agent no screen launched follows whichever screen reports", async (
     expect(palette()).toEqual({ theme: { dark: "throne-dark", light: "throne-dark" } })
     expect(calls).toContain('terminal.label {"terminal":"t9","labels":{"throne.scheme":"dark"}}')
   })
+})
+
+test("a fork of an omp agent no screen launched starts in the scheme on screen, not its parent's", async () => {
+  const claudeHome = mkdtempSync(join(tmpdir(), "throne-claude-home-"))
+  const ompHome = mkdtempSync(join(tmpdir(), "throne-omp-agent-"))
+  const path = "/home/u/.omp/agent/sessions/--srv-x--/2026-12-15_abc.jsonl"
+  const { tool, runs, terminals } = await world({
+    claudeHome,
+    ompHome,
+    terminals: {
+      transcripts: { session: async () => ({ id: "s", path, machine: null, kind: "omp" }) },
+    } as unknown as ApiDeps["terminals"],
+  })
+  terminals.push(
+    terminal("t9", {
+      program: "omp",
+      cwd: "/srv/x",
+      labels: { "throne.kind": "agent", "throne.harness": "omp", "throne.scheme": "light" },
+    }),
+  )
+  await tool("report_scheme", { scheme: "dark" })
+  expect((await tool("create_agent", { fork: true, parent: "t9" })).error).toBe(false)
+  expect(runs.at(-1)!.labels).toMatchObject({ "throne.scheme": "dark" })
 })
 
 test("the new-agent defaults are one record, set field by field and per project", async () => {
