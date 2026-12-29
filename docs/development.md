@@ -695,7 +695,8 @@ and limits links to external HTTPS destinations. It shares `rich-core.ts` and
 
 ### HTTP and agent actions
 
-The owner's `/mcp`, the mod and the omp extension expose the same actions.
+The owner's `/mcp`, the mod and the omp extension expose the same actions,
+except `pin_doc`, which only `/mcp` has.
 `/mcp` and `/bot-mcp` also accept legacy clients using `initialize` (2024-11-05
 through 2025-11-25), without storing a session. Each POST needs its own
 credentials. For `2026-07-28`, include protocol metadata and mirrored headers.
@@ -712,12 +713,14 @@ Doc and `at` is a snapshot number. `revision` identifies a body revision.
 | `read_doc`                     | GET `/:id`                            | `at?`                                         |
 | `update_doc`                   | PATCH `/:id`                          | `title?`, `text?`, `revision?`, `terminal?`   |
 | `archive_doc`, `unarchive_doc` | POST `/:id/archive`, `/:id/unarchive` |                                               |
+| `pin_doc`                      | POST `/:id/pin`                       | `pinned`                                      |
 | `delete_doc`                   | DELETE `/:id`                         |                                               |
 | `list_doc_history`             | GET `/:id/history`                    |                                               |
 | `restore_doc`                  | POST `/:id/restore`                   | `at`                                          |
 
 Single-Doc responses are `{doc}` with `id`, `kind`, `title`, `createdBy`,
 `agent` (creating terminal or null), `createdAt`, `updatedAt`, `archived`,
+`pinnedAt` (when it was pinned to the top of the Library, or null),
 `owner`, `level`, `url`, canonical Markdown `text` and `revision`. The list
 returns `{docs}` with `shared` and `excerpt` in place of `text` and `revision`. Every query
 word must occur in the title or body. `archived=true` selects only archived

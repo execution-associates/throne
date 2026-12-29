@@ -29,6 +29,8 @@ export interface DocMeta {
   createdAt: string
   updatedAt: string
   archived: boolean
+  /** When it was pinned to the top of the Library (ms), or null. */
+  pinnedAt: number | null
 }
 interface Body {
   text: string
@@ -65,10 +67,17 @@ export interface DocChange {
   fragment: Y.XmlFragment
 }
 type Listener = (id: string, event: DocChange) => void
-type MetaRow = Omit<DocMeta, "archived"> & { archived: number }
+type MetaRow = Omit<DocMeta, "archived" | "pinnedAt"> & {
+  archived: number
+  pinnedAt: string | number | null
+}
 const metaOf = <T extends MetaRow>(row: T) =>
-  ({ ...row, archived: row.archived === 1 }) as Omit<T, "archived"> & { archived: boolean }
-const columns = `id,kind,title,created_by AS "createdBy",agent,created_at AS "createdAt",updated_at AS "updatedAt",archived`
+  ({
+    ...row,
+    archived: row.archived === 1,
+    pinnedAt: row.pinnedAt === null ? null : Number(row.pinnedAt),
+  }) as Omit<T, "archived" | "pinnedAt"> & Pick<DocMeta, "archived" | "pinnedAt">
+const columns = `id,kind,title,created_by AS "createdBy",agent,created_at AS "createdAt",updated_at AS "updatedAt",archived,pinned_at AS "pinnedAt"`
 function cleanTitle(title: string) {
   const value = title.replace(/\s+/g, " ").trim()
   if (!value) throw new DocError("a doc needs a title")
@@ -448,6 +457,7 @@ export class DocStore {
           createdAt: at,
           updatedAt: at,
           archived: false,
+          pinnedAt: null,
           text,
           revision: 1,
         }
@@ -495,6 +505,21 @@ export class DocStore {
       const live = this.live.get(id)
       if (live) live.meta = { ...live.meta, archived }
       return live?.meta ?? metaOf(meta)
+    })
+  }
+  /** Pins it to the top of the Library, or unpins it; one already pinned keeps its place. */
+  async setPinned(id: string, pinned: boolean) {
+    this.requireWriter()
+    return this.serial(id, async () => {
+      const row = await this.db.get<MetaRow>(
+        `UPDATE docs SET pinned_at=${pinned ? "COALESCE(pinned_at,?)" : "NULL"} WHERE id=? AND deleted=0 RETURNING ${columns}`,
+        ...(pinned ? [Date.now()] : []),
+        id,
+      )
+      if (!row) throw new DocError("no such doc", 404)
+      const { pinnedAt } = metaOf(row)
+      const live = this.live.get(id)
+      if (live) live.meta = { ...live.meta, pinnedAt }
     })
   }
   async remove(id: string, by = "owner") {
