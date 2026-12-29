@@ -4,8 +4,9 @@
 // still get at them, which is why the machine asks for the passkey as well.
 //
 // Safari can use such a key and can't keep it (seen in 27.2: what it stores comes back as nothing), so
-// there it is kept locked in another, which Safari does keep. A script of this page could ask for it
-// back in the clear; the passkey is asked for all the same.
+// there it is kept locked in another, which Safari does keep. A script of this page could copy that one
+// and, with a ticket kept here, come back from elsewhere without the passkey until the machine's times
+// run out (docs/development.md, Keys).
 import { type HeldKey, heldKey } from "@throne/link"
 
 export interface KeptMachine {

@@ -33,8 +33,8 @@ export const newKeyPair = (): KeyPair => {
 }
 
 /**
- * A key pair whose secret nobody can read, the page that uses it included: a browser's own
- * (WebCrypto, not extractable). It is only ever asked for one thing, and answers later.
+ * A key pair whose secret this handle doesn't give: a browser's own (WebCrypto, not extractable;
+ * how it is stored is packages/ui/src/linked/keep.ts's). It is only ever asked for one thing, and answers later.
  */
 export interface HeldKey {
   readonly public: Bytes
