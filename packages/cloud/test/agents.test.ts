@@ -135,6 +135,24 @@ test("it stops for nobody unless they want that: it writes, opens a page and rea
   expect(await docs(cat)).not.toContain("Asked")
 })
 
+test("a question that is open stays the person's, though they want no others from then on", async () => {
+  const dan = as("account-dan-4", true)
+  await askFirst(dan)
+  script("open question", [uses("create_doc", { title: "Pending", text: "x" }), "Done."])
+  const address = await start(dan, "open question")
+  await stands(dan, address, "blocked")
+  await askFirst(dan, false)
+  await send(dan, address, "Don't do that yet.")
+  await cut()
+  await startAgain()
+  await Bun.sleep(1500)
+  await stands(dan, address, "blocked")
+  expect(await docs(dan)).not.toContain("Pending")
+  expect((await answer(dan, address, true)).status).toBe(200)
+  await stands(dan, address, "done")
+  expect(await docs(dan)).toContain("Pending")
+}, 60_000)
+
 test("what the person allowed is not asked about again, by whichever agent, until they take it back", async () => {
   expect((await allow(ann, ["no_such_tool"])).status).toBe(400)
   await allow(ann, ["create_doc"])

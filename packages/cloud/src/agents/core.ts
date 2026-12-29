@@ -194,6 +194,11 @@ export class Core implements SdkAgents {
     this.moved()
     if (ended) this.deps.idle(this.terminal(agent), session)
   }
+  /** What a conversation is stopped at a question about; kept, so a restart knows it too. */
+  openAt(session: string): string | undefined {
+    const agent = [...this.agents.values()].find((one) => one.session === session)
+    return agent?.status.dialog ? (agent.status.msg ?? undefined) : undefined
+  }
   private moved(): void {
     for (const one of this.waiting) one()
     this.deps.changed()
