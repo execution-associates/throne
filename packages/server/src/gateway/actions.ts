@@ -242,6 +242,10 @@ export function gatewayActions(gateway: Gateway) {
         // An incomplete call is refused before it uses the sign-in up.
         if (!query?.get("state") || !(query.get("code") || query.get("error")))
           throw new ActionError("Pass the provider's whole redirect URL, or its code and state")
+        if (await gateway.credentials.unnamed(query))
+          throw new ActionError(
+            "This provider's answer names it too: pass the whole redirect URL, or its iss beside the code and state. The sign-in still waits.",
+          )
         const result = await gateway.credentials.complete(query, user, id, back?.pathname)
         if (!result.ok) throw new ActionError(result.reason)
         // Read again: the server may have changed while the code was exchanged.

@@ -792,6 +792,22 @@ test("throne's own alert takes no answer, lists below every ask, and is only thr
   expect((await asks.drop(alert.id)).state).toBe("dropped")
 })
 
+test("what a dialog asks about is kept whole, and a cut anywhere says so", async () => {
+  const { asks } = await setup()
+  const long = `${"x".repeat(20_000)} the question`
+  const dialog = await asks.create(
+    { address: "t1", title: "a" },
+    { question: "Bash", why: long, source: "hook" },
+  )
+  expect(dialog.ask.why).toBe(long)
+  const told = await asks.create(
+    { address: "t1", title: "a" },
+    { question: "And this?", why: long },
+  )
+  expect(told.ask.why!.length).toBeLessThanOrEqual(8000)
+  expect(told.ask.why).toEndWith("there is more than is shown)")
+})
+
 test("an answer that whoever gives it may not is refused where it is given, by itself or in a group", async () => {
   const asks = new AgentAsks(await freshDb(), {
     refused: async (ask, choice) =>

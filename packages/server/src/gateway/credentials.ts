@@ -267,13 +267,15 @@ export class Credentials {
     return client
   }
   /**
-   * Where a sign-in returns to: a path of the server's own, so that what one server's sign-in page
-   * sends back is never taken for another's. A client that the person registered, or that is one
+   * Where a sign-in returns to: with `ownCallbacks` a path of the server's own, so that what one
+   * server's sign-in page sends back is never taken for another's. A client that the person registered, or that is one
    * document for every server, has the one path that is written there.
    */
   private returnsTo(s: GatewayServer, metadata: Registration["metadata"]): string {
     const { callbackUrl, cimd } = this.registry.settings()
-    return s.clientId || (cimd && metadata.client_id_metadata_document_supported === true)
+    return !this.registry.options.ownCallbacks ||
+      s.clientId ||
+      (cimd && metadata.client_id_metadata_document_supported === true)
       ? callbackUrl
       : `${callbackUrl}/${encodeURIComponent(s.id)}`
   }
@@ -552,6 +554,19 @@ export class Credentials {
   }
   async callback(query: URLSearchParams, email?: string): Promise<boolean> {
     return (await this.complete(query, email)).ok
+  }
+  /** Whether the sign-in under way says that its answer names its server (`iss`), which this one doesn't. */
+  async unnamed(query: URLSearchParams): Promise<boolean> {
+    if (query.has("iss") || query.has("error")) return false
+    const row = await this.registry.db.get<{ value: string }>(
+      "SELECT value FROM secrets WHERE name = ?",
+      pendingPrefix + (query.get("state") ?? ""),
+    )
+    if (!row) return false
+    const { metadata } = JSON.parse(row.value) as {
+      metadata?: { authorization_response_iss_parameter_supported?: unknown }
+    }
+    return metadata?.authorization_response_iss_parameter_supported === true
   }
   /**
    * Finishes a sign-in from its callback, saying why when it cannot. With `server`, another

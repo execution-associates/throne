@@ -45,7 +45,8 @@ test("pages are at their own origin and nowhere else, and nothing else is there"
         dest,
         name,
         status: await status(`${folder}/${name}`, { "sec-fetch-dest": dest }),
-      }).toEqual({ dest, name, status: 403 })
+        // A PDF is no page of its own either, but may be shown within one.
+      }).toEqual({ dest, name, status: name === "note.pdf" && dest !== "document" ? 200 : 403 })
   for (const headers of [{}, { "sec-fetch-dest": "empty", "sec-fetch-mode": "navigate" }] as Record<
     string,
     string
