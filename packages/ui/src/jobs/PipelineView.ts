@@ -162,13 +162,18 @@ const Send = Command.make("pipeline/Send", { args: { name: Schema.String } }, ({
 )
 const reachWords: Record<string, string> = { host: "", database: "database ", program: "runs " }
 /**
- * What pressing each of the pipeline's buttons does, by its label. Holding and
- * watch only are begun by tool, so the page only ends them.
+ * What pressing each of the pipeline's buttons does, by its label. The page
+ * only ends a hold or watch only: a tool begins them, or throne holds a line
+ * itself when its decision model changes.
  */
 const does = {
   Release: "Every waiting item goes on, once each, oldest first.",
   "Send for real": "Sends from now on. What passed during watch only is not sent.",
 }
+const releasable = ({ pipeline, lines }: typeof PipelineShown.Type) =>
+  pipeline.on === true && (pipeline.held_at !== null || lines.some((one) => one.held))
+const sendable = ({ pipeline }: typeof PipelineShown.Type) =>
+  pipeline.on === true && pipeline.watch === true
 /** A database by its file's name: its folder says little and takes the room. */
 const reached = (kind: string, name: string) =>
   `${reachWords[kind] ?? ""}${kind === "database" ? name.split("/").at(-1) : name}`
@@ -215,7 +220,13 @@ export const PipelineView = Html.component({
       $.props.revision !== null && $.model.shown?.pipeline.live === false
         ? $
         : $.run(Load.make({ name: $.props.name, revision: $.props.revision })),
-    Loaded: ($, { shown }) => $.evolve({ shown, error: null, busy: false }),
+    Loaded: ($, { shown }) => {
+      // A button that goes does not say so: its tooltip would be open when it comes back.
+      const gone =
+        ($.model.tip === "pipeline-hold" && !releasable(shown)) ||
+        ($.model.tip === "pipeline-watch" && !sendable(shown))
+      return $.evolve({ shown, error: null, busy: false, tip: gone ? null : $.model.tip })
+    },
     LoadedOther: ($, { shown }) => $.evolve({ other: shown }),
     LoadedRevisions: ($, { revisions }) => $.evolve({ revisions }),
     Failed: ($, { reason }) => $.evolve({ error: reason, busy: false }),
@@ -227,8 +238,7 @@ export const PipelineView = Html.component({
         : $.run(LoadOther.make({ name: $.props.name, revision: Number(revision) })),
     ClickedRelease: ($, { line }) =>
       $.evolve({ busy: true, tip: null }).run(Release.make({ name: $.props.name, line })),
-    ClickedSend: ($) =>
-      $.evolve({ busy: true, tip: null }).run(Send.make({ name: $.props.name })),
+    ClickedSend: ($) => $.evolve({ busy: true, tip: null }).run(Send.make({ name: $.props.name })),
     OpenedTip: ($, { id }) => $.evolve({ tip: id }),
     ClosedTip: ($, { id }) => ($.model.tip === id ? $.evolve({ tip: null }) : $),
   },
@@ -476,11 +486,8 @@ export const PipelineView = Html.component({
               pipeline.watch === true && Tag(h, "Watch only: nothing is sent"),
             ),
           actions: [
-            pipeline.on === true &&
-              pipeline.watch === true &&
-              explained("pipeline-watch", "Send for real", M.ClickedSend()),
-            pipeline.on === true &&
-              (held || some > 0) &&
+            sendable(shown) && explained("pipeline-watch", "Send for real", M.ClickedSend()),
+            releasable(shown) &&
               explained(
                 "pipeline-hold",
                 "Release",

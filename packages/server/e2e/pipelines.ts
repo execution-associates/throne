@@ -437,7 +437,7 @@ export async function controls(s: System) {
     const { claude, kept, add, heard, times, shown, line } = one
     const captures = join(import.meta.dir, "../../../.dev/e2e")
     await s.tool("create_job", { name: "harbor", files: wiring(), pipeline: true })
-    // Held from its page, through a crash: collecting goes on, nothing leaves, and all of it goes once after.
+    // Held, through a crash: collecting goes on, nothing leaves, and all of it goes once after.
     await s.page.goto(`${s.base}/jobs/harbor`)
     await s.page.waitForSelector(".pipeline-panel")
     // The page offers no hold and no watch only: a tool begins them, and the page ends them.
@@ -490,6 +490,25 @@ export async function controls(s: System) {
     await s.page.click(".pipeline-watch")
     await gone("pipeline-watch")
     assert.equal((await shown()).pipeline.watch, false)
+    // One line held: only it has a Release beside it, in what is said of the part it goes to.
+    const toKeep = await line("merge:merge", "script:keep")
+    await s.page.click('[data-part="script:keep"]')
+    await s.page.waitForSelector(".pipeline-part")
+    await gone("pipeline-hold-line")
+    await s.tool("hold_pipeline", { pipeline: "harbor", line: toKeep.id })
+    await says("pipeline-hold", "Release", /once each, oldest first/, "pointer")
+    await s.page.waitForSelector(".pipeline-hold-line")
+    // Released by tool under the pointer, its tooltip does not come back with it.
+    await s.tool("release_pipeline", { pipeline: "harbor", line: toKeep.id })
+    await gone("pipeline-hold")
+    await s.page.mouse.move(0, 0)
+    await s.tool("hold_pipeline", { pipeline: "harbor", line: toKeep.id })
+    await s.page.waitForSelector(".pipeline-hold")
+    assert.equal(await s.page.$(".tip-popup[data-open]"), null)
+    await s.page.click(".pipeline-hold-line")
+    await gone("pipeline-hold-line")
+    await gone("pipeline-hold")
+    assert.equal((await line("merge:merge", "script:keep")).held, false)
     await s.tool("hold_pipeline", { pipeline: "harbor" })
     await says("pipeline-hold", "Release", /once each, oldest first/, "pointer")
     await s.page.waitForFunction(() => document.body.textContent!.includes("Held, 0 waiting"))
