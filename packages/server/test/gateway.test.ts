@@ -1754,11 +1754,12 @@ for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-
   test(`two hours of background sync: ${scenario}`, async () => {
     const { gateway, registry, save, fake } = await world()
     let now = Date.now(),
-      reads = 0
+      reads = 0,
+      down = false
     registry.options.now = () => now
     registry.options.resolve = async () => {
       reads++
-      if (scenario === "op-failure" && reads > 1) throw new Error("unavailable")
+      if (down) throw new Error("unavailable")
       return scenario === "revoked-key" ? "bad" : "private-typed"
     }
     const oauth = scenario.startsWith("oauth")
@@ -1781,7 +1782,13 @@ for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-
       fake.state.transient = scenario === "oauth-temporary"
       fake.state.retryAfter = "180"
     }
-    if (scenario === "op-failure") expect((await gateway.refresh(s, owner.user)).toolCount).toBe(2)
+    if (scenario === "op-failure") {
+      expect((await gateway.refresh(s, owner.user)).toolCount).toBe(2)
+      // Only now: a sync that saving it began may have read the key before this one did.
+      await until(() => !gateway["queued"].size && !gateway["scheduled"] && !gateway["active"])
+      down = true
+      reads = 1
+    }
     const before = fake.state.requests
     const first = await gateway.refresh(s, owner.user)
     const tick = async () => {
