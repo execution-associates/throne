@@ -16,11 +16,11 @@ export const until = async <A>(
 }
 export const fleet = async (who: Who) =>
   (await who.ask("GET", "/api/fleet")).body.terminals as any[]
-export const stands = (who: Who, address: string, state: string) =>
+export const stands = (who: Who, address: string, state: string, ms?: number) =>
   until(async () => {
     const found = (await fleet(who)).find((one) => one.address === address)
     return found?.status.state === state && found
-  })
+  }, ms)
 export const start = async (who: Who, prompt: string, more: object = {}): Promise<string> => {
   const { status, body } = await who.ask("POST", "/api/agents", { prompt, scratch: true, ...more })
   if (status !== 200) throw new Error(JSON.stringify(body))

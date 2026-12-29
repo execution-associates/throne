@@ -478,7 +478,8 @@ test("six agents with conversations as long as their model reads are at work at 
   const readers = await Promise.all(
     Array.from({ length: 6 }, () => start(ann, "read the book at https://book.example.org/")),
   )
-  for (const one of readers) await stands(ann, one, "done")
+  // They read a million characters each, beside whatever else the machine is doing.
+  for (const one of readers) await stands(ann, one, "done", 100_000)
   clearInterval(watch)
   const sent = requests.filter((one) => textOf(one).includes("read the book"))
   const longest = Math.max(...sent.map((one) => textOf(one).length))
@@ -490,7 +491,7 @@ test("six agents with conversations as long as their model reads are at work at 
   // Of every isolate together, the guards' and the machines'.
   expect(most - before).toBeLessThan(300)
   expect(printed()).not.toContain("exceeded its memory limit")
-}, 60_000)
+}, 120_000)
 
 // ---- 11. who signed out -------------------------------------------------------------------------
 
