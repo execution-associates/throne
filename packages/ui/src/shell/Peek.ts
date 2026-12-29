@@ -11,7 +11,7 @@ import { Effect, Queue, Stream } from "effect"
 import { type Peek, peekOpen } from "../domain/peek.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
-import { buttonClass } from "../ui/Button.ts"
+import { buttonClass, HeaderMenuButton } from "../ui/Button.ts"
 import { Modal } from "../ui/Modal.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { Tide } from "../spindrift/Tide.ts"
@@ -180,6 +180,10 @@ export const PeekView = (
                   message: views.pick(view),
                 })),
               }),
+            // Its row's menu: what a right click on the row has.
+            HeaderMenuButton(h, `More for ${shown.title}`, (x, y) =>
+              AppMessage.OpenedPeekMenu({ target: peek.target, x, y }),
+            ),
             dialog
               .close(h.button.class("peek-close", buttonClass("icon")))
               .attr("aria-label", "Close")

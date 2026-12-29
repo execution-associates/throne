@@ -2538,7 +2538,8 @@ it open to type in, and one on the button goes to the page, as on the rest of th
 row. A tap or the keyboard on the button opens the peek kept. A finished turn (the
 row's check) counts as seen once the peek has shown it for 3 seconds, or at once
 when kept; its row keeps its place in the priority order until the pointer has left. A terminal in it is taken over at the peek's size, as on its
-page, and has no keys until it is kept. The row's menu is its right click, or a long press on touch.
+page, and has no keys until it is kept. The row's menu is its right click, or a long press on touch,
+and the ☰ in its peek; archiving or deleting what a peek shows closes the peek.
 
 The footer's tips say more of what its rings show. A quota's has the bar, with a
 notch at how far through the window it is. CPU, RAM and disk each list what uses

@@ -2008,10 +2008,16 @@ export const App = Html.component({
         held[String(made)] = action
         ids.push(made)
       }
-      const next = notice({ ...base, held, made, confirm: null, menu: null }, text, { undo: ids })
       const leaving = actions.map((action) => {
         const terminal = base.world.terminals.find((one) => one.address === action.terminal)
         return terminal ? idOf(terminal) : ""
+      })
+      // A peek at one of them goes with it.
+      const peek = leaving.some((id) => base.peek?.target === `agent:${id}`)
+        ? leavePeek(base.peek)
+        : base.peek
+      const next = notice({ ...base, held, made, confirm: null, menu: null, peek }, text, {
+        undo: ids,
       })
       const run = ids.reduce(
         (step, id) => step.run(Hold.make({ id, ms: holdMs })),
@@ -2760,6 +2766,13 @@ export const App = Html.component({
         return model.peek?.target === message.target && model.peek.stage === "shown"
           ? showPeek("kept", message.target)
           : model
+      case "OpenedPeekMenu": {
+        const { target, x, y } = message
+        if (model.peek?.target !== target || !peekOpen(model.peek)) return model
+        const n = model.menus + 1
+        const kept = model.peek.stage === "kept" ? $.set(model) : showPeek("kept", target)
+        return kept.evolve({ menu: { target, x, y, n }, menus: n })
+      }
       case "KeptPeek": {
         const kept = showPeek("kept", message.target)
         return kept.run(FocusLanding.make({ key: peekLanding(message.target), pane: null }))
@@ -2988,7 +3001,8 @@ export const App = Html.component({
         if (kind === "agent") {
           switch (message.id) {
             case "open":
-              return $.set(model).run(go(agentRoute(id)))
+              // From its peek, over that page or another: the peek is done with.
+              return $.set({ ...model, peek: leavePeek(model.peek) }).run(go(agentRoute(id)))
             case "park":
               return park([id], raw === "agentf")
             case "rename": {
@@ -3083,7 +3097,9 @@ export const App = Html.component({
               )
         }
         if (message.id.startsWith("nav:")) {
-          return $.set(model).run(go(botRoute(id, message.id.slice(4) as BotTab)))
+          return $.set({ ...model, peek: leavePeek(model.peek) }).run(
+            go(botRoute(id, message.id.slice(4) as BotTab)),
+          )
         }
         // A link item: its anchor opened the page; the menu only closes.
         if (message.id === "remote") return $.set(model)

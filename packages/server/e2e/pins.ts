@@ -243,6 +243,19 @@ async function peek(s: System, address: string) {
   await page.waitForSelector(".peek textarea.compose-field")
   assert.equal(await page.$(".peek .xterm-screen"), null)
   assert.equal(page.url(), at)
+  // Its ☰ has its row's menu, over it: Escape closes the menu alone, and the rename alone.
+  const more = '.peek [aria-label="More for Reef survey"]'
+  const noMenu = () => page.waitForFunction(() => document.querySelector('[role="menu"]') === null)
+  await page.click(more)
+  await page.waitForSelector('[role="menu"][aria-label="Reef survey"]')
+  await page.keyboard.press("Escape")
+  await noMenu()
+  assert.ok(await page.$('.peek[aria-modal="true"]'), "the peek stays")
+  await chooseMenu(page, more, "Rename…")
+  await page.waitForFunction(() => document.activeElement?.matches("input") === true)
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => document.activeElement?.matches("input") !== true)
+  assert.ok(await page.$('.peek[aria-modal="true"]'), "the peek stays")
   await page.keyboard.press("Escape")
   await gone()
 
@@ -333,6 +346,21 @@ async function peek(s: System, address: string) {
   await there()
   await Bun.sleep(600)
   assert.equal(await page.$(".peek"), null)
+
+  // Archived from a peek only looked at, over its own page: both go, and Undo brings it back.
+  await page.mouse.move(100, 700)
+  row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
+  await rest()
+  await page.waitForSelector(".peek:not([aria-modal])")
+  await chooseMenu(page, more, "Archive")
+  await gone()
+  await page.waitForFunction(() => location.pathname === "/now")
+  await page.waitForFunction(
+    () => document.querySelector('[aria-label="Pinned"] a[title="Reef survey"]') === null,
+  )
+  await page.waitForSelector(".notice-undo")
+  await page.click(".notice-undo")
+  await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
 }
 
 /**

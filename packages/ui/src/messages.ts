@@ -58,6 +58,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   LeftPeek: { target: Schema.String, onto: Schema.NullOr(Schema.String) },
   /** Something in it was clicked or took the focus: it is kept. */
   UsedPeek: { target: Schema.String },
+  /** Its ☰ was pressed: it stays, with its row's menu open over it. */
+  OpenedPeekMenu: { target: Schema.String, x: Schema.Number, y: Schema.Number },
   /** The button was tapped, or pressed from the keyboard: the peek stays until it is closed. */
   KeptPeek: { target: Schema.String },
   /** The button was clicked with a mouse: its page opens, as from the rest of its row. */
