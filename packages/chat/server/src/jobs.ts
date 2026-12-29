@@ -522,6 +522,7 @@ export class Jobs {
 
   /** Drops every job event queued for a bot whose channel has been away the window. */
   async dropStale(): Promise<number> {
+    if (this.store.keepsJobs) return 0
     const waiting = await this.db.all<{ id: string; name: string; channel_seen_at: number | null }>(
       "SELECT id, name, channel_seen_at FROM chat_bots WHERE id IN (SELECT bot_id FROM chat_bot_events WHERE kind = 'job' AND state = 'queued')",
     )

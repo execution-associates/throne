@@ -15,6 +15,7 @@ import { type AppsPart, cloudApps } from "./apps/apps.ts"
 import type { Shell } from "./shell/shell.ts"
 import { cloudSecrets, type SecretsPart } from "./apps/secrets.ts"
 import { appTools } from "./apps/tools.ts"
+import type { Telling } from "../../server/src/push/trouble.ts"
 import { Chores } from "./chores.ts"
 import { type CloudBots, cloudBots } from "./bots/bots.ts"
 import { cloudFiles } from "./files/files.ts"
@@ -90,6 +91,21 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     ownerAt: (address) => agents.ownerAt(address),
     came,
   })
+  /** Throne's own alerts, in the person's Inbox. */
+  const tell: Telling = {
+    raise: async (ask) => {
+      const made = await agents.asks.asks.create(throneItself, { ...ask, alert: true })
+      if (made.created) agents.asks.filed?.(made.ask.id)
+    },
+    open: (prefix) =>
+      db.all<{ id: string; key: string }>(
+        "SELECT id, dedupe_key AS key FROM agent_asks WHERE terminal='' AND state='open' AND substr(dedupe_key,1,?)=?",
+        prefix.length,
+        prefix,
+      ),
+    withdraw: (id) =>
+      agents.asks.asks.withdraw(throneItself, id, "it goes on").catch(() => undefined),
+  }
   const pushes = cloudPushes({
     db,
     sealer,
@@ -99,6 +115,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     jobs,
     events: () => apps.events,
     bots: () => bots,
+    tell,
     decide: (state, questions) => agents.judge(state, questions),
     badDecision: (decision) => agents.badDecision(decision),
     unjudged: ({ id, name }, why) =>
@@ -187,6 +204,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     full: deps.full,
     most: deps.most,
     mayAgent: () => deps.host.mayAgent(),
+    mayTurn: () => deps.host.mayTurn(),
     mayDecide: () => deps.host.mayDecide(),
     crowded: () => hold(deps.host.atLimit("agents_at_once").catch(() => undefined)),
     apps: (address) =>
@@ -232,20 +250,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
       judge: (state, questions) => agents.judge(state, questions),
       badDecision: (decision) => agents.badDecision(decision),
       pushes: pushes.store,
-      tell: {
-        raise: async (ask) => {
-          const made = await agents.asks.asks.create(throneItself, { ...ask, alert: true })
-          if (made.created) agents.asks.filed?.(made.ask.id)
-        },
-        open: (prefix) =>
-          db.all<{ id: string; key: string }>(
-            "SELECT id, dedupe_key AS key FROM agent_asks WHERE terminal='' AND state='open' AND substr(dedupe_key,1,?)=?",
-            prefix.length,
-            prefix,
-          ),
-        withdraw: (id) =>
-          agents.asks.asks.withdraw(throneItself, id, "it goes on").catch(() => undefined),
-      },
+      tell,
       pushTo: pushes.hooks.pushTo,
       bindHooks: pushes.hooks.bindHooks,
       hookNames: pushes.hooks.names,
@@ -278,6 +283,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     },
     goOn: async () => {
       await agents.begin()
+      await bots.finishAll()
       heard.look()
     },
     actions: [

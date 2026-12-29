@@ -93,6 +93,7 @@ export interface AgentsDeps {
   /** What agents may (limits.ts). */
   readonly most: Most
   /** Counts one that an agent or a job starts, or answers why it may not. */
+  readonly mayTurn: () => Promise<Refusal | null>
   readonly mayDecide: () => Promise<Refusal | null>
   readonly mayAgent: () => Promise<Refusal | null>
   readonly crowded: () => void
@@ -209,6 +210,8 @@ export class Agents {
       ...(deps.shell ? { shell: deps.shell } : {}),
       model: models[0]?.id ?? "",
       mayAgent: deps.mayAgent,
+      toBot: (bot, text) => deps.bots().hear(bot, text),
+      mayTurn: deps.mayTurn,
       changed: () => agents.moved(),
       idle: ({ address, title }, session) => {
         deps.hold(
@@ -297,8 +300,9 @@ export class Agents {
       },
       // What it says of an answer is the person's doing; of one that ran out it is nobody's.
       send: (terminal, text) =>
-        speakAs({ by: /^\[throne inbox\] \S+ answered\b/.test(text) ? "answer" : "other" }, () =>
-          core.call("terminal.send", { terminal, text }),
+        speakAs(
+          { by: /^\[throne inbox\] \S+ answered\b/.test(text) ? "answer" : "other", own: true },
+          () => core.call("terminal.send", { terminal, text }),
         ),
     })
     this.prompts = new PermissionAsks({
@@ -749,7 +753,7 @@ export class Agents {
   send(terminal: string, text: string, ifState?: string): Promise<unknown> {
     // What a page, an app or a webhook brings is nobody's word, also where the person's own press
     // on throne's page is what brought it.
-    return speakAs({ by: "other" }, () =>
+    return speakAs({ by: "other", own: true }, () =>
       this.core.call("terminal.send", {
         terminal,
         text,

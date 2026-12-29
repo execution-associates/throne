@@ -65,6 +65,10 @@ export interface StoreOptions {
   blobs?: Blobs
   /** Whether a bot is there to be handed something, where that is known otherwise than by its last claim. */
   here?: (bot: string) => boolean
+  /** Puts into messages as they are read whose word they are, where that is not only the conversation's person. */
+  signs?: (messages: Message[]) => Promise<Message[]>
+  /** Keeps what a job brought for a bot that is away, however long it is. Default: it is dropped after a while. */
+  keepsJobs?: boolean
   /** What one person's attachments may add up to (500 MiB, 2000 files). */
   quotaBytes?: number
   quotaFiles?: number
@@ -321,6 +325,8 @@ export class Store {
   private readonly now: () => number
   private readonly passed: StoreOptions["passed"]
   private readonly here: StoreOptions["here"]
+  private readonly signs: StoreOptions["signs"]
+  readonly keepsJobs: boolean
   private readonly leaseMs: number
   private readonly askUndoMs: number
   private readonly permissionTtlMs: number
@@ -339,6 +345,8 @@ export class Store {
   ) {
     this.passed = options.passed
     this.here = options.here
+    this.signs = options.signs
+    this.keepsJobs = options.keepsJobs === true
     this.now = options.now ?? Date.now
     this.leaseMs = options.leaseMs ?? 60_000
     this.askUndoMs = options.askUndoMs ?? 60_000
@@ -984,6 +992,12 @@ export class Store {
 
   // ---- messages ----------------------------------------------------------
 
+  /** Messages as they are read: with their files, and whose word each is. */
+  private async whole(rows: MessageRow[]): Promise<Message[]> {
+    const messages = await this.files.onMessages(rows.map(toMessage))
+    return this.signs ? await this.signs(messages) : messages
+  }
+
   private async page(
     threadId: string,
     q: { limit?: number; before?: string; after?: string },
@@ -996,7 +1010,7 @@ export class Store {
         cursorOf(q.after),
         limit,
       )
-      return { messages: await this.files.onMessages(rows.map(toMessage)), older_cursor: null }
+      return { messages: await this.whole(rows), older_cursor: null }
     }
     const before = q.before !== undefined ? cursorOf(q.before) : Number.MAX_SAFE_INTEGER
     const rows = await this.db.all<MessageRow>(
@@ -1008,7 +1022,7 @@ export class Store {
     const more = rows.length > limit
     const pageRows = rows.slice(0, limit).toReversed()
     return {
-      messages: await this.files.onMessages(pageRows.map(toMessage)),
+      messages: await this.whole(pageRows),
       older_cursor: more && pageRows[0] ? String(pageRows[0].seq) : null,
     }
   }
@@ -1091,7 +1105,7 @@ export class Store {
       `SELECT ${MESSAGE_COLS} FROM chat_messages WHERE id = ?`,
       id,
     )
-    return (await this.files.onMessages([toMessage(row as MessageRow)]))[0] as Message
+    return (await this.whole([row as MessageRow]))[0] as Message
   }
 
   // ---- the person stream -------------------------------------------------

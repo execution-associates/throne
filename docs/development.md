@@ -66,7 +66,17 @@ granted to each caller.
     in the transcript, the notes keep apart what its person said from what came in, and the person's own
     words follow them word for word, taken from the transcript and not from the model. A deleted bot's webhooks, events and grants go with it, and its folder gets another name. It is its person's
     alone: throne's actions for a bot's people are not there, and what a program with the account's token
-    writes to it is not what the person typed (`who.ts`).
+    writes to it is not what the person typed (`who.ts`). Only what the person types on its page is said to
+    a bot as it is. All else goes by its chat, whichever way it came (`hear`): `send_agent` and a message to
+    its terminal too, so it is noted whose it is, counted, and refused when it is too deep. The note
+    (`cloud_notes`) stays as long as the message, and one without a note is nobody's, never the person's. A
+    deletion is put down in `cloud_gone` before its first step, and what is left of one is done before the
+    name is used again. What waits for a stopped bot stays, and the person is told of a push that waits
+    half an hour or fails (`push/trouble.ts`).
+  - `agents/marks.ts`: a mark such as `[chat …]` or `[throne inbox]` at the head of a line is throne's alone.
+    Every word that becomes a line of a conversation passes there (`say`, `turns.ts`), and what only looks
+    like a mark loses its bracket, in whatever letters or behind whatever kind of line end.
+    `test/doors.test.ts` lists what each action does with words: a new action fails there until it is decided.
     It connects itself to a service without an app by throne's own tools: a push source to hear by, and a
     job's script with `fetch` and a secret to send by (`test/integration.test.ts`).
   - `jobs/pipelines.ts`: throne's pipelines over the same tables, moved by the machine's alarm. No services,

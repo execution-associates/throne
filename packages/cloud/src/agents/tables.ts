@@ -50,7 +50,7 @@ export const agentTables = [
   "bot" TEXT PRIMARY KEY,
   "session" TEXT NOT NULL
 )`,
-  // Who sent something to a bot that isn't the person, by the name it was sent under (who.ts).
+  // Who sent something to a bot, by the name it was sent under (who.ts): as long as what they sent is there.
   `CREATE TABLE cloud_notes (
   "sent_as" TEXT PRIMARY KEY,
   "voice" TEXT NOT NULL,
@@ -58,10 +58,12 @@ export const agentTables = [
   "depth" INTEGER NOT NULL,
   "at" INTEGER NOT NULL
 )`,
-  // The bots that were deleted, and when: what names one and is older doesn't mean one of today.
+  // The bots that were deleted, and when: what names one and is older doesn't mean one of today. Until it
+  // is `done` something of it is left, which goes before anything else is made of that name.
   `CREATE TABLE cloud_gone (
   "bot" TEXT PRIMARY KEY,
-  "at" INTEGER NOT NULL
+  "at" INTEGER NOT NULL,
+  "done" INTEGER NOT NULL DEFAULT 0
 )`,
   // The web addresses that the person typed to it, and that the pages it read gave it (turns.ts).
   `CREATE TABLE cloud_given (

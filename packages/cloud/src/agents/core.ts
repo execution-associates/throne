@@ -102,6 +102,10 @@ export interface CoreDeps {
   /** Counts an agent that an agent or a job starts, or answers why it may not (limits.ts). */
   readonly mayAgent: () => Promise<{ readonly why: string } | null>
   readonly db: Db
+  /** Says something to a bot by its one door, as whoever speaks now (bots/bots.ts). */
+  readonly toBot: (bot: string, text: string) => Promise<void>
+  /** Counts what reaches a bot otherwise: its pages' events (limits.ts, `bot_turns`). */
+  readonly mayTurn: () => Promise<{ readonly why: string } | null>
   /** The shell in the person's browser, where the deployment has one. */
   readonly shell?: Shell
   /** The model a new agent has when none is named. */
@@ -497,6 +501,17 @@ export class Core implements SdkAgents {
   }
   async say(id: string, text: string, voice?: Voice): Promise<void> {
     const agent = this.bySdk(id)
+    const bot = agent.labels["throne.bot"]
+    if (bot !== undefined && voice === undefined) {
+      const { by, own } = speaker()
+      // Only what the person types on its page is said to a bot as it is.
+      if (own === undefined && by !== "person") return this.deps.toBot(bot, text)
+      if (own && by === "other") {
+        const no = await this.deps.mayTurn()
+        if (no) throw new CoreError(no.why, "blocked", 409)
+        voice = "service"
+      } else if (own) voice = "answer"
+    }
     // Said while it asks something: it reads it once that is answered.
     if (!agent.status.dialog) await this.status(agent.session, { state: "working", msg: "" })
     await this.turns.say(agent.session, text, voice)

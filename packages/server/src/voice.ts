@@ -457,6 +457,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<ThroneAction> {
         const page = await chat<{
           messages: Array<{
             role: string
+            by?: string
             text: string
             created_at: string
             done?: boolean
@@ -471,7 +472,7 @@ export function voiceActions(deps: VoiceDeps): ReadonlyArray<ThroneAction> {
         return {
           bot,
           messages: page.messages.map((one) => ({
-            from: one.role === "bot" ? bot : one.role,
+            from: one.role === "bot" ? bot : (one.by ?? one.role),
             text: one.text,
             at: one.created_at,
             ...(one.done === false ? { writing: true } : {}),

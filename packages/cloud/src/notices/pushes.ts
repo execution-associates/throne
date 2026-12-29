@@ -18,6 +18,7 @@ import { Away, PushDelivery } from "../../../server/src/push/deliver.ts"
 import { servePushHook } from "../../../server/src/push/hook.ts"
 import { jobHooks } from "../../../server/src/push/jobs.ts"
 import { PushError, PushStore } from "../../../server/src/push/store.ts"
+import { patienceMs, PushTrouble, type Telling } from "../../../server/src/push/trouble.ts"
 import { mayTake, resume, unwatch, watch, watching } from "../../../server/src/push/watch.ts"
 import { type Here, openPath } from "../address.ts"
 import { type CloudBots, Crowded } from "../bots/bots.ts"
@@ -25,6 +26,8 @@ import type { Jobs } from "../jobs/jobs.ts"
 
 /** How often an event whose subscription ended is asked for again: its server may have been signed in to since. */
 const stillMs = 10 * 60_000
+/** How often what waits or failed is looked at at most, while the machine is awake. */
+const checkMs = 10 * 60_000
 
 const onlyJobs =
   "Duet and Claude projects are not reached from the cloud: here a push goes to an agent, a bot, a job, or only to the log. From a machine of your own it goes to any of them."
@@ -48,6 +51,8 @@ export interface PushesDeps {
   readonly unjudged: (route: { id: string; name: string }, why: string) => void
   /** What may be an agent's to hear came. */
   readonly came: () => void
+  /** Throne's own alerts, in the person's Inbox. */
+  readonly tell: Telling
   readonly hold: (work: Promise<unknown>) => void
 }
 
@@ -110,6 +115,40 @@ export function cloudPushes(deps: PushesDeps) {
     },
     () => true,
   )
+  // What waits too long, for a bot that is stopped or full, or failed for good, is told as on a machine.
+  const trouble = new PushTrouble(store, {
+    ...deps.tell,
+    // One that the person closed is not told again each time that the machine wakes.
+    raise: async (ask) => {
+      const told =
+        ask.dedupe_key.startsWith("push-waiting:") &&
+        (await db.get(
+          "SELECT 1 AS n FROM agent_asks WHERE terminal='' AND dedupe_key=? AND state NOT IN ('open','withdrawn') AND created_ms>?",
+          ask.dedupe_key,
+          Date.now() - 86_400_000,
+        ))
+      if (!told) await deps.tell.raise(ask)
+    },
+  })
+  let checked = 0
+  const check = async () => {
+    checked = Date.now()
+    await trouble.check()
+  }
+  /** When something is late or has failed that was not looked at since: what lasts wakes nothing again and again. */
+  const untold = async (): Promise<number | undefined> => {
+    const row = await db.get<{ late: number | null; failed: number | null }>(
+      `SELECT min(CASE WHEN d.state='waiting' AND d.waiting_since+?>=? THEN d.waiting_since END) AS late,
+              min(CASE WHEN d.state='failed' AND d.settled>? THEN d.settled END) AS failed
+         FROM push_deliveries d JOIN push_routes r ON r.id=d.route
+         WHERE d.state IN ('waiting','failed') AND r.enabled=1 AND r.mode='live' AND r.paused_at IS NULL AND r.target->>'kind' IN ('job','bot')`,
+      patienceMs,
+      checked,
+      Math.max(checked, Date.now() - checkMs),
+    )
+    if (typeof row?.failed === "number") return row.failed
+    return typeof row?.late === "number" ? row.late + patienceMs + 1 : undefined
+  }
   const actions: ReadonlyArray<ThroneAction> = pushActions({
     store,
     acting: (caller) => log.acting(caller),
@@ -232,18 +271,28 @@ export function cloudPushes(deps: PushesDeps) {
         `SELECT min(d.lease_until) AS at FROM push_deliveries d JOIN push_routes r ON r.id=d.route
            WHERE d.state='deciding' AND r.enabled=1 AND r.paused_at IS NULL AND (r.held_to IS NULL OR d.id>r.held_to)`,
       )
-      const times = [row?.at, deciding?.at, await digestAt(), still && Date.now() + stillMs].filter(
-        (one) => typeof one === "number",
-      )
+      const tellAt = await untold()
+      const times = [
+        row?.at,
+        tellAt,
+        deciding?.at,
+        await digestAt(),
+        still && Date.now() + stillMs,
+      ].filter((one) => typeof one === "number")
       return times.length > 0 ? Math.min(...times) : undefined
     },
     tick: async (): Promise<void> => {
       // What takes long, a judgement or a send, holds up nothing else: it is looked at again once it is over.
       await delivery.start()
+      if (Date.now() - checked > checkMs) await check()
+      else if (((await untold()) ?? Infinity) <= Date.now()) await check()
       deps.hold(delivery.settled().then(() => deps.jobs().during(async () => {})))
       deps.came()
       await resume(deps.events(), await store.sources())
     },
-    prune: () => store.prune(),
+    prune: async () => {
+      await store.prune()
+      await check()
+    },
   }
 }

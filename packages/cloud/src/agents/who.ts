@@ -11,6 +11,8 @@ export interface Speaker {
   readonly by: "person" | "answer" | "other"
   /** How many agents and jobs, each started by the one before, lead here from the person. */
   readonly depth: number
+  /** What is said is a line of throne's own, around what somebody else said (marks.ts). */
+  readonly own?: true
 }
 const nobody: Speaker = { by: "other", depth: 0 }
 const speaking = new AsyncLocalStorage<Speaker>()
@@ -23,7 +25,16 @@ export const speakAs = <A>(who: Partial<Speaker>, work: () => A): A =>
 export const mostDeep = 4
 
 /** Whose word something is that reaches a bot. */
-export type Voice = "person" | "answer" | "program" | "agent" | "job" | "service" | "throne"
+export type Voice =
+  | "person"
+  | "answer"
+  | "program"
+  | "agent"
+  | "job"
+  | "service"
+  | "throne"
+  /** Nothing says whose it is: it is not the person's. */
+  | "unknown"
 export interface Said {
   readonly voice: Voice
   /** Which agent or job. */
@@ -54,6 +65,7 @@ export const voices: Readonly<
   job: { by: "other", owner: false, counted: true, told: "A JOB" },
   service: { by: "other", owner: false, counted: true, told: "CAME IN FROM OUTSIDE" },
   throne: { by: "other", owner: false, counted: false, told: "THRONE" },
+  unknown: { by: "other", owner: false, counted: true, told: "SOMEBODY" },
 }
 /** Those whose words are the person's own, kept as that however old they are. */
 export const persons: ReadonlySet<string> = new Set(["person", "answer"])
@@ -64,6 +76,8 @@ export interface Row {
   readonly device_id: string | null
   /** What a message, or an external event, was sent under. */
   readonly sent_as: string | null
+  /** Of a job of a bot's: how many agents and jobs led to its being made. */
+  readonly made?: number | null
 }
 /**
  * `page`: the device that throne's own page is in the chat. `noted`: who sent something under a name
@@ -78,12 +92,12 @@ export function whoSaid(
   switch (row.kind) {
     case "message":
       if (row.device_id !== null && row.device_id === page) return { voice: "person", depth: 0 }
-      return note ?? { voice: "program", depth: 0 }
+      return note ?? { voice: "unknown", depth: 0 }
     // Only the person can answer: anybody else is refused where they try.
     case "ask_answered":
       return { voice: "answer", depth: 0 }
     case "job":
-      return { voice: "job", depth: 1 }
+      return { voice: "job", depth: (row.made ?? 0) + 1 }
     case "external":
       return { voice: "service", depth: 0 }
     default:

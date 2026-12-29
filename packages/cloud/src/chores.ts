@@ -62,7 +62,7 @@ export class Chores {
 
   private async tidying(): Promise<number | null> {
     const row = await this.db.get<{ last: string | null; any: number }>(
-      "SELECT (SELECT value FROM about WHERE name='tidied') AS last, (EXISTS(SELECT 1 FROM log_entries) OR EXISTS(SELECT 1 FROM secrets WHERE name LIKE 'oauth-pending:%')) AS any",
+      "SELECT (SELECT value FROM about WHERE name='tidied') AS last, (EXISTS(SELECT 1 FROM log_entries) OR EXISTS(SELECT 1 FROM cloud_notes) OR EXISTS(SELECT 1 FROM secrets WHERE name LIKE 'oauth-pending:%')) AS any",
     )
     return row?.any ? Number(row.last ?? 0) + day : null
   }
