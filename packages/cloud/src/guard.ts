@@ -41,6 +41,10 @@ const version = createHash("sha256")
   .slice(0, 16)
 /** When to look again at a machine that could not say. */
 const againMs = 60_000
+/** How long those who read a model's answer have to say what it used, once it is ended. */
+const haltMs = 2_000
+
+const gone = () => Response.json({ error: "this machine was deleted" }, { status: 410 })
 
 export class Guard extends DurableObject<Env> {
   private readonly ledger = new Ledger(this.ctx.storage, this.env)
@@ -73,6 +77,9 @@ export class Guard extends DurableObject<Env> {
   }
 
   override async fetch(request: Request): Promise<Response> {
+    // Said here: a machine that is over, or rests, is not woken to say it.
+    const no = this.no()
+    if (no) return no
     return (
       (await joinLive(request, this.ctx, () => this.machine().fleet())) ??
       this.machine().fetch(request)
@@ -80,13 +87,17 @@ export class Guard extends DurableObject<Env> {
   }
 
   // What the machine's agents ask through their host (agents/host.ts).
-  ask(call: ModelCall): Promise<Response> {
+  async ask(call: ModelCall): Promise<Response> {
+    const no = this.no()
+    if (no) return no
     const stop = new AbortController()
     this.calls.set(call.id, stop)
     return askModel(this.env, call, {
       machine: this.ctx.id.toString(),
       ledger: this.ledger,
-      net: this.ctx.exports.Net({}) as { fetch(request: Request): Promise<Response> },
+      net: this.ctx.exports.Net({ props: { deployed: true } }) as {
+        fetch(request: Request): Promise<Response>
+      },
       stop,
       over: () => this.calls.delete(call.id),
     })
@@ -100,22 +111,103 @@ export class Guard extends DurableObject<Env> {
   /** Ends every stream that a page of this account holds, now: whoever signed out hears no more. */
   async endStreams(): Promise<void> {
     endLive(this.ctx)
-    await this.machine().endStreams()
+    // One that does nothing has no other, and is not begun for it.
+    if (!this.no()) await this.machine().endStreams()
   }
   tell(live: Live, frame: string): number {
+    if (this.no()) return 0
     return tellLive(this.ctx, live, frame)
   }
   /** A page that left. Being told so is all there is to do. */
   webSocketClose(): void {}
 
+  // ---- a whole machine, for the site (worker.ts) ----------------------------------------------
+
+  /** Deleted, for good: nothing takes this mark away, and nothing wakes a machine that has it. */
+  private gone(): boolean {
+    return this.ctx.storage.kv.get<boolean>("gone") === true
+  }
+  private resting(): boolean {
+    return this.ctx.storage.kv.get<boolean>("resting") === true
+  }
+  /** Why nothing is done here now; undefined for a machine that goes. */
+  private no(): Response | undefined {
+    if (this.gone()) return gone()
+    return this.resting()
+      ? Response.json({ error: "this machine is switched off for now" }, { status: 503 })
+      : undefined
+  }
+
+  /**
+   * Ends all that is under way: what its pages hear, its agents' turns, its jobs. What a model was
+   * asked is counted, as far as it got, and the meter told of it. False while the meter has not heard.
+   */
+  private async halt(end: () => void): Promise<boolean> {
+    endLive(this.ctx)
+    for (const stop of this.calls.values()) stop.abort()
+    // Each is counted by whoever reads it, who has the last word on what it used.
+    for (const late = Date.now() + haltMs; this.calls.size > 0 && Date.now() < late;)
+      await new Promise((done) => setTimeout(done, 20))
+    end()
+    await this.ledger.left(undefined, new Set())
+    await this.ledger.tell()
+    return this.ledger.owes() === undefined
+  }
+
+  /** Stops all that the machine does, or lets it go on; what it keeps stays as it is. */
+  async rest(on: boolean): Promise<void> {
+    if (this.gone() || on === this.resting()) return
+    if (on) {
+      // First, so that nothing begins meanwhile.
+      this.ctx.storage.kv.put("resting", true)
+      const told = await this.halt(() =>
+        this.ctx.facets.abort("throne", new Error("this machine is switched off for now")),
+      )
+      if (told) await this.ctx.storage.deleteAlarm()
+      else await this.ctx.storage.setAlarm(Date.now() + againMs)
+    } else {
+      this.ctx.storage.kv.delete("resting")
+      // It says itself what is due, and when to look again.
+      await this.ctx.storage.setAlarm(Date.now())
+    }
+  }
+
+  /** All that the machine keeps, as a file for its person (export.ts); also of one that rests. */
+  async everything(): Promise<Response> {
+    if (this.gone()) return gone()
+    return this.machine().everything()
+  }
+
+  /**
+   * Nothing of the machine is left but that it is over. What it kept goes at once; what a model still
+   * has to be counted for is told first, and until it is this fails, to be asked again.
+   */
+  async forget(): Promise<void> {
+    this.ctx.storage.kv.put("gone", true)
+    const told = await this.halt(() => this.ctx.facets.delete("throne"))
+    await this.ctx.storage.deleteAlarm()
+    if (!told) throw new Error("the meter has not heard yet what the machine used")
+    await this.ctx.storage.deleteAll()
+    this.ctx.storage.kv.put("gone", true)
+    this.ledger.open()
+  }
+
   /** When the machine is to be woken next: its own word alone (jobs/host.ts). */
   async lookAt(at: number | null): Promise<void> {
+    if (this.no()) return
     const soonest = Math.min(at ?? Infinity, this.ledger.owes() ?? Infinity)
     if (soonest === Infinity) await this.ctx.storage.deleteAlarm()
     else await this.ctx.storage.setAlarm(soonest)
   }
 
   override async alarm(): Promise<void> {
+    if (this.gone()) return
+    if (this.resting()) {
+      // The meter alone is still to hear.
+      await this.ledger.tell()
+      if (this.ledger.owes() !== undefined) await this.ctx.storage.setAlarm(Date.now() + againMs)
+      return
+    }
     // Set first: the machine sets its own in the course of it, and this one stands if it cannot.
     await this.ctx.storage.setAlarm(Date.now() + againMs)
     // The meter is told beside it: one that does not answer holds nothing up.

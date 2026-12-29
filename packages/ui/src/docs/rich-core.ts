@@ -1,3 +1,4 @@
+import { namesMachine } from "../domain/unmarked.ts"
 import { richExtensions } from "@throne/docs"
 import Collaboration from "@tiptap/extension-collaboration"
 import CollaborationCaret from "@tiptap/extension-collaboration-caret"
@@ -233,6 +234,8 @@ const ExternalLinks = (guest: boolean) =>
                   view.dom.ownerDocument,
                   mark.type.spec.toDOM!(mark, inline),
                 )
+                // Nothing that was written opens a thing of another machine's.
+                if (namesMachine(String(mark.attrs.href ?? ""))) dom.removeAttribute("href")
                 dom.setAttribute("target", "_blank")
                 dom.setAttribute("rel", "noopener noreferrer")
                 return { dom }

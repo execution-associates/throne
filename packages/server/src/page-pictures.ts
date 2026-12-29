@@ -5,8 +5,9 @@
 //
 // The browser never reaches throne. Each request the page makes is caught and
 // answered here from the page's own files, a few public libraries' addresses go
-// on to the internet, and everything else fails: no event, message, form, socket or
-// address of the page's leads anywhere, so taking its picture does nothing.
+// on to the internet, and everything else fails: no event, message, form, WebSocket or
+// address of the page's leads anywhere, so taking its picture changes nothing. WebRTC is
+// not caught by any of it: what is in the page's files its script can still send out.
 import { createHash } from "node:crypto"
 import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"

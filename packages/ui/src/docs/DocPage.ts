@@ -1,3 +1,4 @@
+import { offers } from "../machines/machines.ts"
 import { Command, Mount, Router, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
@@ -928,6 +929,7 @@ export const DocPage = Html.component({
               ]
             : [
                 mayManage &&
+                  offers("GET shares") &&
                   Button(h, { label: "Share" })
                     .attr("id", docShareTrigger(id))
                     .attr("aria-haspopup", "dialog")

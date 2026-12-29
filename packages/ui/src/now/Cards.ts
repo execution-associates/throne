@@ -226,6 +226,12 @@ const Chip = (
             .children(options.key)
         : false,
       options.label,
+      // Whoever wrote the label did not have to say where it leads.
+      options.link
+        ? h.span
+            .class("chip-to font-mono text-11 wrap-anywhere opacity-75")
+            .children(options.link.to)
+        : false,
     )
 
 /**

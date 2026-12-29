@@ -5,7 +5,16 @@
 import { WorkerEntrypoint } from "cloudflare:workers"
 import { refuseCrossSite } from "../../server/src/guard.ts"
 import type { Env } from "./guard.ts"
-import { askerOf, machineOf, machineUrl, marked, type Open, openOf, pageFiles } from "./address.ts"
+import {
+  accountOf,
+  askerOf,
+  caller,
+  machineOf,
+  marked,
+  type Open,
+  openOf,
+  pageFiles,
+} from "./address.ts"
 import { heldSocket, stream, streamed } from "./agents/pages.ts"
 export { Guard } from "./guard.ts"
 export { AgentHost } from "./agents/host.ts"
@@ -37,9 +46,27 @@ export class Door extends WorkerEntrypoint<Env> {
 
   /** Ends all that the account's open pages hear, at once: for the site, as somebody signs out. */
   async endStreams(account: string): Promise<void> {
-    // Refused where it is no account's id.
-    machineUrl(account, "https://throne.internal/")
-    await this.env.GUARDS.getByName(account).endStreams()
+    await this.env.GUARDS.getByName(accountOf(account)).endStreams()
+  }
+
+  // What the site does with a whole machine, by the account it has verified. A machine is made by the
+  // first thing asked of it, so none of these is asked for an account that has none.
+
+  /** The machine's id, by which the meter and its own addresses name it. It wakes nobody. */
+  machine(account: string): string {
+    return this.env.GUARDS.idFromName(accountOf(account)).toString()
+  }
+  /** Stops all that it does, or lets it go on. */
+  rest(account: string, on: boolean): Promise<void> {
+    return this.env.GUARDS.getByName(accountOf(account)).rest(on)
+  }
+  /** Everything it keeps, as a file for its person. */
+  everything(account: string): Promise<Response> {
+    return this.env.GUARDS.getByName(accountOf(account)).everything()
+  }
+  /** Deletes everything of it. Asked again until it doesn't fail. */
+  forget(account: string): Promise<void> {
+    return this.env.GUARDS.getByName(accountOf(account)).forget()
   }
 
   private async open(request: Request, to: Open): Promise<Response> {
@@ -49,7 +76,7 @@ export class Door extends WorkerEntrypoint<Env> {
     const { GUARDS, SEALING_KEY, FRAMES_LIMIT, HOOKS_LIMIT } = this.env
     if (!marked(SEALING_KEY, to)) return missing()
     const limit = to.frame ? FRAMES_LIMIT : HOOKS_LIMIT
-    const from = request.headers.get("cf-connecting-ip") ?? ""
+    const from = request.headers.get(caller) ?? ""
     if (limit && !(await limit.limit({ key: `${to.machine}:${from}` })).success)
       return new Response("too many requests", { status: 429, headers: { "retry-after": "60" } })
     let id
@@ -61,6 +88,8 @@ export class Door extends WorkerEntrypoint<Env> {
     const asked = new Request(to.url, request)
     // Whoever is signed in to the site is nobody here.
     asked.headers.delete("cookie")
+    // Throne's own limit at a push's hook reads it where Cloudflare puts it for one that is reached itself.
+    asked.headers.set("cf-connecting-ip", from)
     return GUARDS.get(id).fetch(asked)
   }
 }

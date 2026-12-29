@@ -9,7 +9,7 @@ import { actionTools } from "../../server/src/actions.ts"
 import { agentAskTools, serveAgentAsks } from "../../server/src/agent-asks-http.ts"
 import { calendarActions } from "../../server/src/api-calendar.ts"
 import { docActions } from "../../server/src/api-docs.ts"
-import { toolsFor } from "../../server/src/api-server-settings.ts"
+import { refusedOffLocal, toolsFor } from "../../server/src/api-server-settings.ts"
 import { readCalendar, writeCalendar } from "../../server/src/calendar.ts"
 import { ownerAccess } from "../../server/src/doc-access.ts"
 import { type DocSocketData, DocSockets } from "../../server/src/docs-socket.ts"
@@ -25,6 +25,7 @@ import { asClient, asPage, asProgram } from "./apps/secrets.ts"
 import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
 import { opened } from "./db/sqlite.ts"
+import { asFile, everythingOf } from "./export.ts"
 import type { Host } from "./jobs/host.ts"
 import type { Agents } from "./agents/agents.ts"
 import { Jobs } from "./jobs/jobs.ts"
@@ -90,7 +91,16 @@ export class Machine extends DurableObject<Env> {
       ),
     ])
     const { routes } = actionRoutes("access", actions, (_entry, run) => run())
+    // What there is here, by the action's method and path: the page offers no more than that.
+    const offers = agents
+      .able(actions)
+      // Not what it refuses its person too: the log's settings are its own shell's.
+      .filter(
+        (one) => !refusedOffLocal("access", one.name, true) && !one.path.startsWith("log/settings"),
+      )
+      .map((one) => `${one.method} ${one.path}`)
     const app = httpHandler([
+      route("/api/offers", () => Response.json({ offers })),
       route("/mcp", ({ request }) =>
         asClient(() =>
           serveMcp(request, tools, () => gatewayInstructions(this.parts.apps.gateway)),
@@ -208,6 +218,17 @@ export class Machine extends DurableObject<Env> {
   /** The fleet, for a page that opens (agents/pages.ts). */
   async fleet(): Promise<string> {
     return (await this.ready()).agents.fleet()
+  }
+
+  /**
+   * All that is kept here, for its person to take away. Nothing begins for it: a machine that rests
+   * is only read.
+   */
+  async everything(): Promise<Response> {
+    const db = await opened(this.ctx.storage)
+    const sealer = new Sealer(() => Buffer.from(this.env.SEALING_KEY, "base64"))
+    const docs = this.docs ?? new DocStore(db, { writer: false })
+    return asFile(everythingOf(this.ctx.storage, docs, (sealed) => sealer.open(sealed)))
   }
 
   override async fetch(request: Request): Promise<Response> {

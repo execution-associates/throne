@@ -57,6 +57,8 @@ export const openLinks = async (
     readonly signedOut: () => void
     /** Told each time the one in front opens. */
     readonly opened: (id: string) => void
+    /** Locks what the page has beside these. */
+    readonly lockToo?: () => void
   },
 ) => {
   const { prove } = host
@@ -91,6 +93,7 @@ export const openLinks = async (
   }
   const lockAll = () => {
     for (const { link } of links.values()) link.lock()
+    on.lockToo?.()
   }
   const signOut = async (): Promise<void> => {
     // Each machine hears it from here, so before the site lets this browser go.
@@ -207,6 +210,8 @@ export const openLinks = async (
     if (!links.has(machine.id)) await add(machine)
 
   return {
+    lock: lockAll,
+    signOut: () => void signOut(),
     /** One that has just let this browser in, or that was chosen: it opens beside the rest. */
     add: async (machine: Chosen) => {
       if (!links.has(machine.id)) await add(machine)

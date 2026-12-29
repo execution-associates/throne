@@ -3,6 +3,7 @@
 // come together here and nowhere else: no server is told what another machine holds.
 import { offMachine } from "../domain/machineId.ts"
 import type { Arrived } from "../embed/bridge.ts"
+import { guarded } from "./guarded.ts"
 
 export interface Way {
   readonly request: (request: Request) => Promise<Response>
@@ -30,6 +31,11 @@ export interface Machine {
   readonly kind: "cloud" | "own"
   readonly way: Way
   readonly reach: Reach
+  /**
+   * What it can do, by its own word: each of its API's methods and paths, "POST agents". None: all
+   * that this page knows of.
+   */
+  readonly offers?: ReadonlyArray<string>
   /** Opens a locked one; from a press, since a passkey is asked for. */
   readonly unlock?: () => void
   /** The person did something on it, though another is in front. */
@@ -124,7 +130,8 @@ export class Machines {
   }
 
   put(machine: Machine) {
-    this.all.set(machine.id, machine)
+    // What it says can name nothing of another machine's.
+    this.all.set(machine.id, { ...machine, way: guarded(machine.way) })
     // A place of its own from the first time on, so that which is first never depends on which is open.
     if (!this.kept.order.includes(machine.id))
       return this.keep({ ...this.kept, order: [...this.kept.order, machine.id] })
@@ -192,6 +199,18 @@ const plain: Steady = {
 }
 export const steady = (): Steady => now ?? plain
 export const setSteady = (next: Steady) => void (now = next)
+
+/** Whether the machine in front can do this: `what` is a method and a path of its API's. */
+export const offers = (what: string): boolean => offered()?.includes(what) ?? true
+/** The same of what a throne on a machine has not, or has in another way: only where it is said. */
+export const says = (what: string): boolean => offered()?.includes(what) ?? false
+/** Whether there is a machine under it, with terminals to look at and to open. */
+export const hasTerminals = (): boolean => offers("POST terminals")
+
+/** What the one Throne of a page said, where it said anything (`commands.ts`, fleetChanges). */
+let said: ReadonlyArray<string> | undefined
+export const setSaid = (can: ReadonlyArray<string> | undefined) => void (said = can)
+const offered = () => (here ? here.front()?.offers : said)
 
 /** This page's machines; none on a page that has one Throne and nothing else. */
 let here: Machines | undefined

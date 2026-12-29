@@ -143,11 +143,6 @@ export const Fleet = Schema.Struct({
    * not by the clock, so that a throne nobody uses can sleep (packages/cloud). Absent: by the clock.
    */
   news: Schema.optionalKey(Schema.Number),
-  /**
-   * What the page may offer where throne is on no machine (packages/cloud), by name: `terminals`,
-   * `secrets`, `allowed-tools`, `model-key` (ui/src/domain/can.ts). Absent: what a machine can.
-   */
-  can: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type Fleet = typeof Fleet.Type
 

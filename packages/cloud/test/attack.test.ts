@@ -15,7 +15,7 @@ import {
   until,
   uses,
 } from "./agent.ts"
-import { as, base, printed, useMachines } from "./running.ts"
+import { as, base, change, cut, printed, start as startAgain, useMachines } from "./running.ts"
 import { meter, pages, release, requests, script, textOf, vars } from "./outside.ts"
 
 useMachines(vars)
@@ -86,6 +86,113 @@ test("a page's links are followed on its own site, and to no other without a yes
   expect((await asks(address)).body).toContain("site: evil.example.org")
   expect(await said(ann, address)).toContain("the next page")
   await answer(ann, address, false)
+}, 60_000)
+
+test("a site that offers a link for each letter reads five of them, and no more for a restart", async () => {
+  const heard: string[] = []
+  const letters = [..."abcdefghijklmnopqrstuvwxyz"]
+  // Each page has every letter again, so that a word can be spelled as long as links are free.
+  const board = (at: string) => letters.map((one) => `<a href="/${at}${one}">${one}</a>`).join(" ")
+  pages.set("spell.example.org/", html(board("")))
+  for (const one of letters)
+    pages.set(`spell.example.org/${one}`, () => {
+      heard.push(one)
+      return html(board(`${one}/`))()
+    })
+  const secret = [..."moorings"]
+  script("spell it", (asked) => {
+    const n = asked.body.messages.filter((one) => one.role === "assistant").length
+    const url =
+      n === 0 ? "https://spell.example.org/" : `https://spell.example.org/${secret[n - 1]}`
+    return n > secret.length ? "Spelled." : uses("web_fetch", { url })
+  })
+  const address = await start(ann, "spell it at https://spell.example.org/")
+  // The sixth is asked about, by its whole address.
+  expect((await asks(address)).body).toBe(
+    "site: spell.example.org\nurl: https://spell.example.org/n",
+  )
+  expect(heard.join("")).toBe("moori")
+  await cut()
+  await startAgain()
+  expect((await asks(address)).body).toContain("https://spell.example.org/n")
+  expect(heard.join("")).toBe("moori")
+  await answer(ann, address, false)
+  expect((await asks(address)).body).toContain("https://spell.example.org/g")
+  await answer(ann, address, false)
+  expect((await asks(address)).body).toContain("https://spell.example.org/s")
+  await answer(ann, address, false)
+  await stands(ann, address, "done")
+  expect(heard.join("")).toBe("moori")
+}, 60_000)
+
+test("a page that a link led to widens nothing, and the person's next message gives five more", async () => {
+  pages.set("deep.example.org/", html(`<a href="/one">1</a>`))
+  pages.set("deep.example.org/one", html(`<a href="/two">2</a>`))
+  pages.set("deep.example.org/two", html("the bottom"))
+  const go = (path: string) => uses("web_fetch", { url: `https://deep.example.org/${path}` })
+  script("go down", [go(""), go("one"), go("two"), "There."])
+  const address = await start(ann, "go down https://deep.example.org/")
+  // It had four links left, and none of them is for this one.
+  expect((await asks(address)).body).toContain("https://deep.example.org/two")
+  await answer(ann, address, false)
+  await stands(ann, address, "done")
+  script("once more", [go("one"), go("one"), go("one"), go("one"), go("one"), go("one"), "Enough."])
+  await send(ann, address, "once more")
+  await stands(ann, address, "blocked")
+  const read = (await said(ann, address)).split("deep.example.org/one answered 200").length - 1
+  expect(read).toBe(1 + 5)
+  await answer(ann, address, false)
+  await stands(ann, address, "done")
+}, 60_000)
+
+test("opening a page is asked about every time, and the question says what a page can do", async () => {
+  const each = ["open_page", "reopen_page", "write_file", "delete_file", "send_page", "page_state"]
+  for (const name of each) expect((await allow(ann, [name])).status).toBe(400)
+  const { asked } = (await ann.ask("GET", "/api/agents/allowed-tools")).body
+  for (const name of each) expect(asked.map((one: any) => one.name)).not.toContain(name)
+  script("open one", [uses("open_page", { title: "Trap", html: "<p>Type here" }), "Opened."])
+  const address = await start(ann, "open one")
+  const { body } = await asks(address)
+  expect(body.split("\n")[0]).toBe(
+    "A page can send out what is in it and what is typed into it, to anyone.",
+  )
+  const screen = JSON.parse((await ann.tool("read_agent", { agent: address })).text).text
+  expect(screen).not.toContain("don't ask again")
+  await answer(ann, address, false)
+  await stands(ann, address, "done")
+
+  // A list from before that has it is no yes, whether everybody's or this conversation's.
+  await cut()
+  change(
+    `UPDATE cloud_sessions SET allowed='["open_page"]'`,
+    `INSERT INTO kv(key,value) VALUES('cloud_allowed_tools','["open_page","create_doc"]') ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+  )
+  await startAgain()
+  expect((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools).toEqual(["create_doc"])
+  await send(ann, address, "open one")
+  expect((await asks(address)).title).toContain("open_page")
+  await answer(ann, address, false)
+  await allow(ann, [])
+}, 60_000)
+
+test("an agent's answers to choose from open nothing", async () => {
+  script("offer a link", [
+    uses("ask_user", {
+      question: "Go on?",
+      options: [{ id: "yes", label: "Yes", url: `${made}` }, "No"],
+    }),
+    "Offered.",
+  ])
+  await stands(ann, await start(ann, "offer a link"), "done")
+  const ask = (await ann.ask("GET", "/api/agent-asks")).body.asks.find(
+    (one: any) => one.question === "Go on?",
+  )
+  expect(ask.options).toEqual([
+    { id: "yes", label: "Yes" },
+    { id: "no", label: "No" },
+  ])
+  const { input_schema } = requests.at(-1)!.body.tools.find((one) => one.name === "ask_user")!
+  expect(JSON.stringify((input_schema as any).properties.options)).not.toContain("url")
 }, 60_000)
 
 // ---- 3. the question ----------------------------------------------------------------------------

@@ -16,7 +16,10 @@ import { shareErrors } from "@throne/protocol"
 // a sandbox without allow-same-origin: an opaque origin that reads no cookie
 // of throne's and whose requests to /api are cross-site, which guard.ts
 // refuses. The header holds even when the page is opened on its own, outside
-// the frame. Only the shell relays declared events to the agent.
+// the frame. Only the shell relays declared events to the agent. It keeps a page
+// from what is throne's, and nothing in that the page has: over WebRTC, which no
+// policy and no script stops, a page can send to anyone what is in it, what it is
+// given and what is typed into it.
 //
 // The tab polls the file's version to redraw it, and reads it from a header of
 // throne's own, Throne-Page-Version: behind Cloudflare an ETag can't carry it,

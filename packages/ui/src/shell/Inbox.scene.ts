@@ -370,10 +370,10 @@ describe("the Inbox", () => {
           .toHaveAttribute("class", /\bmax-w-full\b/)
           .expect(button(/Merge with lending/))
           .toHaveAttribute("class", /^(?!.*\bwhitespace-nowrap\b)/)
-          .expect(HtmlLocator.role("link", { name: "#91" }))
+          .expect(HtmlLocator.role("link", { name: "#91 (github.com)" }))
           .toHaveAttribute("href", "https://github.com/example/site/pull/91")
           .expect(HtmlLocator.role("article", { name: /from sweep/ }))
-          .toHaveText(/^(?!.*\[#91\]).*Opened #91 for the website\./s)
+          .toHaveText(/^(?!.*\[#91\]).*Opened #91 \(github\.com\) for the website\./s)
       }),
   )
 })

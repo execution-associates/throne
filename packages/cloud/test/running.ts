@@ -130,28 +130,42 @@ export function onDisk(table: string): Record<string, unknown>[] {
   })
 }
 
-/** Runs them for the length of a test file, with what its deployment gives them. Called once, at its top. */
+/** Writes to every machine's database, as it may stand from before; only while none is running. */
+export function change(...statements: string[]): void {
+  const state = join(kept, "state")
+  for (const at of new Bun.Glob("**/*.sqlite").scanSync({ cwd: state, absolute: true })) {
+    const db = new Database(at)
+    if (db.query("SELECT 1 FROM sqlite_master WHERE name='cloud_sessions'").get())
+      for (const one of statements) db.run(one)
+    db.close()
+  }
+}
+
+/** Builds them and starts them, with what their deployment gives them; `over` ends them and takes away what they kept. */
+export async function begin(vars: Readonly<Record<string, string>> = {}): Promise<void> {
+  given = vars
+  dir = mkdtempSync(join(tmpdir(), "throne-cloud-"))
+  kept = mkdtempSync(join(tmpdir(), "throne-cloud-state-"))
+  const [door, throne, kit] = await Promise.all([
+    build({ entry: join(import.meta.dir, "door.ts"), mode: "test" }),
+    build({ entry: join(import.meta.dir, "../src/machine.ts"), mode: "test" }),
+    jobKit(),
+  ])
+  writeFileSync(join(dir, "worker.js"), door)
+  writeFileSync(join(dir, "throne.txt"), throne)
+  writeFileSync(join(dir, "job-kit.txt"), kit)
+  await start()
+}
+export async function over(): Promise<void> {
+  await stop()
+  if (process.env.KEEP)
+    console.log(printed().slice(-6000), readFileSync(join(kept, "errors"), "utf8").slice(-3000))
+  for (const one of [dir, kept]) rmSync(one, { recursive: true, force: true })
+}
+/** Runs them for the length of a test file. Called once, at its top. */
 export function useMachines(vars: Readonly<Record<string, string>> = {}): void {
-  beforeAll(async () => {
-    given = vars
-    dir = mkdtempSync(join(tmpdir(), "throne-cloud-"))
-    kept = mkdtempSync(join(tmpdir(), "throne-cloud-state-"))
-    const [door, throne, kit] = await Promise.all([
-      build({ entry: join(import.meta.dir, "door.ts"), mode: "test" }),
-      build({ entry: join(import.meta.dir, "../src/machine.ts"), mode: "test" }),
-      jobKit(),
-    ])
-    writeFileSync(join(dir, "worker.js"), door)
-    writeFileSync(join(dir, "throne.txt"), throne)
-    writeFileSync(join(dir, "job-kit.txt"), kit)
-    await start()
-  }, 60_000)
-  afterAll(async () => {
-    await stop()
-    if (process.env.KEEP)
-      console.log(printed().slice(-6000), readFileSync(join(kept, "errors"), "utf8").slice(-3000))
-    for (const one of [dir, kept]) rmSync(one, { recursive: true, force: true })
-  })
+  beforeAll(() => begin(vars), 60_000)
+  afterAll(over)
 }
 
 /** An account, as the site speaks for it; `person`, at their own page, by a browser. */

@@ -1,7 +1,7 @@
 import { Icon } from "../icons.ts"
 import type { Html } from "effect/ui/html"
 import { machineOf, ownAgents, isTerminal } from "../domain/fleet.ts"
-import { hasTerminals, offers } from "../domain/can.ts"
+import { hasTerminals } from "../machines/machines.ts"
 import { GatewaySection } from "../gateway/GatewaySection.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
@@ -24,7 +24,7 @@ import { LogPanel, LogRow } from "./LogPanel.ts"
 import { MachinesPanel } from "./MachinesPanel.ts"
 import { ExportDocsPanel } from "./ExportDocsPanel.ts"
 import { NotificationsSection } from "./NotificationsSection.ts"
-import { sectionLabel, type SettingsRow, settingsRowOf } from "./rows.ts"
+import { hasRow, sectionLabel, type SettingsRow, settingsRowOf } from "./rows.ts"
 import { LinkPanel } from "./LinkPanel.ts"
 import { linked } from "../linked/marker.ts"
 import { ServerPanel } from "./ServerPanel.ts"
@@ -74,13 +74,13 @@ const Section = (
     case "appearance":
       return Appearance(h, model, open)
     case "agents":
-      return offers(world, "allowed-tools")
+      return hasRow("agents", "allowed-tools")
         ? SettingList(h, AllowedToolsPanel(h, { props: { open }, onEmit }), Agents(h, model, open))
         : Agents(h, model, open)
     case "models":
       return SettingList(
         h,
-        offers(world, "model-key") && ModelKeyPanel(h, { props: { open }, onEmit }),
+        hasRow("models", "model-key") && ModelKeyPanel(h, { props: { open }, onEmit }),
         ModelsSection(h, {
           props: {
             open,
@@ -153,7 +153,7 @@ const Page = (h: Html.H<AppMessage>, model: AppModel, row: SettingsRow) => {
         },
       })
     default:
-      return AgentSecretsPanel(h, { props: { machine: hasTerminals(world) }, onEmit })
+      return AgentSecretsPanel(h, { props: { machine: hasTerminals() }, onEmit })
   }
 }
 
@@ -190,7 +190,7 @@ export const SettingsView = (
       meta: model.world.core === "" ? [] : [model.world.core],
       controls: [
         SettingsFind(h, {
-          props: model.world.can === undefined ? {} : { can: model.world.can },
+          props: {},
           onEmit: {
             Went: ({ section, row }) =>
               AppMessage.ClickedGo({ route: settingsRoute(section, row) }),

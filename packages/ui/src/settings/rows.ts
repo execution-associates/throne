@@ -1,8 +1,7 @@
 // Every row of Settings, section by section: the one list the sections, the
 // search in the header and the command palette are drawn from. `words` are the
 // fields inside a row, by their labels, so searching for a field finds its row.
-import { offers, type Offering } from "../domain/can.ts"
-import { machines } from "../machines/machines.ts"
+import { machines, offers, says } from "../machines/machines.ts"
 import type { SettingsSection } from "../routes.ts"
 
 export interface SettingsRow {
@@ -12,7 +11,7 @@ export interface SettingsRow {
   readonly words: ReadonlyArray<string>
   /** Too big to open in place: it has a page of its own under its section. */
   readonly page?: true
-  /** What throne has to say that it offers for the row to be there (domain/can.ts). */
+  /** What only a throne on no machine has, which says so (`says`). */
   readonly needs?: string
 }
 
@@ -84,7 +83,7 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   ]),
   {
     ...row("agents", "allowed-tools", "Allowed tools", ["Use without asking"]),
-    needs: "allowed-tools",
+    needs: "GET agents/allowed-tools",
   },
   row("agents", "repos", "Repo folders", ["Git repos directories"]),
   row("agents", "naming", "Naming", [
@@ -104,7 +103,10 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   ]),
 
   row("models", "providers", "Providers", ["Add a provider"]),
-  { ...row("models", "model-key", "Your own key", ["Anthropic API key"]), needs: "model-key" },
+  {
+    ...row("models", "model-key", "Your own key", ["Anthropic API key"]),
+    needs: "PUT agents/model-key",
+  },
   row("models", "claude-api", "Claude API", [
     "API key",
     "Admin API key",
@@ -199,26 +201,66 @@ export interface FoundSetting {
   readonly field: string | null
 }
 
-/** The rows this page has: "Your machines" only where another can be added, and what throne offers. */
-export const shown = (offering: Offering = {}): ReadonlyArray<SettingsRow> =>
-  settingsRows.filter(
-    (one) =>
-      (one.id !== "beside" || machines() !== undefined) &&
-      (one.needs === undefined || offers(offering, one.needs)),
-  )
+/** What a row sets, by the API that sets it, where a machine may lack it; the others are the page's. */
+const sets: Readonly<Record<string, string>> = {
+  "appearance/terminal-text": "POST terminals",
+  "appearance/claude-theme": "PUT profiles/:name",
+  "appearance/codex-usage": "PUT providers",
+  "agents/new": "POST agents/defaults",
+  "agents/setup": "GET setup",
+  "agents/repos": "PUT projects/roots",
+  "agents/naming": "PUT naming",
+  "agents/profiles": "PUT profiles/:name",
+  "agents/subagents": "PUT subagents/:name",
+  "agents/updates": "PATCH claude-updates",
+  "agents/advanced": "GET server-settings",
+  "models/providers": "PUT providers",
+  "models/claude-api": "PUT claude-api",
+  "models/decisions": "PUT decision-models",
+  "models/fallbacks": "PUT fallbacks",
+  "notifications/devices": "POST push/devices",
+  "notifications/bots": "POST bots",
+  "notifications/channels": "POST alerts/channels",
+  "notifications/typing": "GET server-settings",
+  "notifications/advanced": "GET server-settings",
+  "connections/gateway": "PUT gateway/servers/:id",
+  "connections/secrets": "PUT secrets",
+  "connections/vaults": "POST secrets/links",
+  "connections/calendar": "PUT calendar",
+  "connections/cloudflare": "GET server-settings",
+  "connections/shares": "POST unshare",
+  "server/machines": "POST machines",
+  "server/remote": "GET server-settings",
+  "server/admins": "GET server-settings",
+  "server/process": "GET server-settings",
+  "server/logging": "GET server-settings",
+  "server/advanced": "GET server-settings",
+  "server/log": "PUT log/settings",
+}
+/** Whether this page has the row: what the machine in front can't do has none. */
+const has = ({ section, id, needs }: SettingsRow): boolean => {
+  if (id === "beside" && machines() === undefined) return false
+  if (needs !== undefined && !says(needs)) return false
+  const what = sets[`${section}/${id}`]
+  return what === undefined || offers(what)
+}
+/** The rows this page has. */
+export const shown = (): ReadonlyArray<SettingsRow> => settingsRows.filter(has)
+export const hasRow = (section: SettingsSection, id: string): boolean =>
+  shown().some((one) => one.section === section && one.id === id)
+/** The sections this page has: one without a row isn't there. */
+export const shownSections = () =>
+  settingsSections.filter(({ id }) => shown().some((one) => one.section === id))
 
 /**
  * What a search finds: rows whose section and title hold every word, then the
  * fields that do. A row called Advanced is found by its fields alone.
  */
-export const findSettings = (
-  query: string,
-  offering: Offering = {},
-): ReadonlyArray<FoundSetting> => {
+export const findSettings = (query: string): ReadonlyArray<FoundSetting> => {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (words.length === 0) return []
   const holds = (value: string) => words.every((word) => value.toLowerCase().includes(word))
-  const all = shown(offering)
+  const all = shown()
   const rows = all
     .filter((one) =>
       one.id === "advanced" ? holds(one.title) : holds(`${sectionLabel(one.section)} ${one.title}`),
