@@ -3,7 +3,7 @@ import { readSecret, writeSecret } from "../../secrets.ts"
 import { RpcError } from "../protocol.ts"
 import { NeedsAuth } from "../registry.ts"
 import type { DeliveryStatus, SubscribeEventsResult, WebhookBody } from "./beta/schema.ts"
-import { hash, nonce, secretKey, type Runtime, type Subscription } from "./model.ts"
+import { callbackUrl, hash, nonce, secretKey, type Runtime, type Subscription } from "./model.ts"
 import { authorized, policy, sourceGeneration } from "./policy.ts"
 import { validateArguments, validateOccurrence, wire } from "./protocol.ts"
 import { verify } from "./signature.ts"
@@ -43,7 +43,7 @@ async function prepare(rt: Runtime, sub: Subscription) {
     const { callbackOrigin } = await policy(rt)
     if (!callbackOrigin) throw new RpcError(-32024, "Forbidden")
     const route = nonce()
-    const url = `${callbackOrigin}/hooks/mcp-events/${route}`
+    const url = callbackUrl(rt, callbackOrigin, route)
     const secret = `whsec_${randomBytes(32).toString("base64")}`
     await writeSecret(db, key, secret)
     await db.run(

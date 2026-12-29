@@ -34,6 +34,11 @@ export class Supervisor {
     this.timer = setInterval(tick, 1000).unref()
     tick()
   }
+  /** Looks once, and answers when all it began has ended: for a throne that is woken when one is due. */
+  async once() {
+    await this.tick()
+    await Promise.allSettled([...this.running.values()].map((v) => v.done))
+  }
   abort(id: string) {
     this.running.get(id)?.controller.abort()
   }
