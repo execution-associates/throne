@@ -3,6 +3,7 @@
 // come together here and nowhere else: no server is told what another machine holds.
 import { offMachine } from "../domain/machineId.ts"
 import type { Arrived } from "../embed/bridge.ts"
+import { guarded } from "./guarded.ts"
 
 export interface Way {
   readonly request: (request: Request) => Promise<Response>
@@ -129,7 +130,8 @@ export class Machines {
   }
 
   put(machine: Machine) {
-    this.all.set(machine.id, machine)
+    // What it says can name nothing of another machine's.
+    this.all.set(machine.id, { ...machine, way: guarded(machine.way) })
     // A place of its own from the first time on, so that which is first never depends on which is open.
     if (!this.kept.order.includes(machine.id))
       return this.keep({ ...this.kept, order: [...this.kept.order, machine.id] })

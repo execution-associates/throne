@@ -6,6 +6,7 @@ import { cover } from "../linked/gate.ts"
 import type { CloudSite, Host } from "../linked/host.ts"
 import { setLinkControls } from "../linked/marker.ts"
 import type { Machine, Machines, Reach, Way } from "./machines.ts"
+import { readOffers } from "./offers.ts"
 
 /** Where the site answers for it. */
 const prefix = "/m/cloud"
@@ -77,16 +78,13 @@ export const openCloud = (
   }
   /** What the machine can do, once it is open: the page offers nothing else. */
   const learn = async () => {
-    if (self.offers) return
-    try {
-      const answer = await ask("/api/offers", {}, true)
-      if (!answer.ok) return
-      const { offers } = (await answer.json()) as { offers: ReadonlyArray<string> }
-      self = { ...self, offers }
-      all.put({ ...self, reach: reach() ?? self.reach })
-    } catch {
-      // Then all is offered, and what it can't do says so when it is tried.
+    // One that said nothing is asked again when it comes back.
+    if (self.offers && self.offers.length > 0) return
+    self = {
+      ...self,
+      offers: await readOffers((signal) => ask("/api/offers", { signal }, true)),
     }
+    all.put({ ...self, reach: reach() ?? self.reach })
   }
   /** Asks the site how it stands. */
   const look = async () => {

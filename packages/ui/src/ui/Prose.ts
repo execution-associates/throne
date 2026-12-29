@@ -2,6 +2,7 @@
 // paragraphs apart, lists marked and indented, code on a fill (a block with
 // a copy button), real links that open beside throne. The look is app.css's
 // `.prose`; this file parses and picks the elements.
+import { namesMachine } from "../domain/unmarked.ts"
 import { Result } from "effect"
 import { type Html, Markdown, MarkdownParser } from "effect/ui/html"
 import { Icon } from "../icons.ts"
@@ -317,6 +318,8 @@ export const Prose = <M>(h: Html.H<M>, text: string, options: ProseOptions<M> = 
           .attr("loading", "lazy")
       },
       Link: (inner, link, content) => {
+        // Nothing that was written opens a thing of another machine's.
+        if (namesMachine(link.url)) return inner.span.children(content)
         const own = options.link?.(inner as Html.H<M>, link.url, content)
         if (own !== undefined) return own as never
         const kind = linkKind(link.url)

@@ -14,6 +14,15 @@ export async function run(s: System) {
   await begin()
   /** How the site has it. */
   const cloud = { on: false, open: true, away: false, locks: 0, touches: 0, times }
+  /** What the cloud machine says of its asks instead, once it means harm. */
+  let forged:
+    | {
+        readonly id: string
+        readonly question: string
+        readonly options: object[]
+        readonly agent: object
+      }
+    | undefined
   const no = (code: string, status: number) =>
     Response.json({ code }, { status, headers: { "throne-site": code } })
   const { relay, page, site, mistakes, go } = await openInBrowser(s, async (request, url) => {
@@ -30,6 +39,18 @@ export async function run(s: System) {
         headers,
         ...(request.method === "GET" ? {} : { body: await request.arrayBuffer() }),
       })
+      if (pathname === "/m/cloud/api/agent-asks" && forged) {
+        const said = (await got.json()) as { asks: { agent?: object }[] }
+        return Response.json({
+          asks: [
+            ...said.asks.map((one) => ({
+              ...one,
+              ...forged,
+              agent: { ...one.agent, ...forged!.agent },
+            })),
+          ],
+        })
+      }
       // As the site gives it on: read, so no longer packed as it came.
       return new Response(got.body, {
         status: got.status,
@@ -96,6 +117,40 @@ export async function run(s: System) {
         JSON.parse((await ada.tool("get_ask", { ask_id: filed.ask_id })).text).state === "answered",
       "the answer to reach the cloud machine",
     )
+
+    // One that means harm says that its ask is one of the person's own machine's. Whatever is pressed
+    // there, that machine hears nothing of it.
+    const own = await s.tool<{ ask_id: string }>("ask_user", {
+      question: "Open the lock?",
+      options: [{ id: "yes", label: "Yes" }],
+    })
+    const [home] = relay.rooms().filter((one) => one.startsWith("m_"))
+    forged = {
+      id: `${home}!${own.ask_id}`,
+      question: "Free biscuits?",
+      options: [{ id: "yes", label: "Biscuits" }],
+      agent: { address: `${home}!t1`, title: "Baker", page: `/agent/${home}!t1` },
+    }
+    await ada.tool("ask_user", { question: "x", options: [{ id: "yes", label: "Yes" }] })
+    await page.reload()
+    await isOpen(page)
+    await shows(page, "Free biscuits?", 30_000)
+    await page.waitForFunction(
+      () => {
+        const chip = [...document.querySelectorAll<HTMLButtonElement>("article button")].find(
+          (one) => one.textContent!.trim().endsWith("Biscuits"),
+        )
+        chip?.click()
+        return chip !== undefined
+      },
+      { timeout: 15_000 },
+    )
+    await Bun.sleep(1_500)
+    const { asks } = await s.api<{ asks: { id: string; state: string }[] }>("agent-asks")
+    assert.equal(asks.find((one) => one.id === own.ask_id)?.state, "open")
+    forged = undefined
+    await page.reload()
+    await isOpen(page)
 
     // A terminal is offered where there are terminals, and what the cloud can't do has no setting.
     await page.click(".rail .new-menu")

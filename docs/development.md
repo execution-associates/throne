@@ -1918,6 +1918,9 @@ on` leaves only that one.
     carries that machine's id (`m_…!t7`, `domain/machineId.ts`), and a request that names it
     goes to that machine (`aimed`). One that names two machines goes nowhere. A new route
     parameter or body field that names a thing has to be known there.
+  - A machine can't write such a mark: whatever comes over its way, an answer, a stream or a
+    socket's message, has them undone however they are written (`guarded.ts`, `domain/unmarked.ts`),
+    also for the one in front. Every way goes through it as a machine is put in (`Machines.put`).
   - Another machine comes to the front by ending the app and starting it on that machine
     (`front.ts`), over links that stay open. Each app has a `fetch`, `EventSource` and
     `WebSocket` of its own (`seat.ts`), tied to its machine; what is answered after it is over
@@ -1945,7 +1948,7 @@ on` leaves only that one.
 
   What such a machine can do it says itself, at `GET /api/offers`: each method and path of its API. The
   UI asks `offers("POST terminals")` (`machines/machines.ts`) before it shows a way to something, and
-  a row of Settings names what it sets (`settings/rows.ts`). A machine that says nothing offers all.
+  a row of Settings names what it sets (`settings/rows.ts`). One of the person's own is not asked, and offers all; a cloud machine that says anything but a short list of them (`machines/offers.ts`) offers nothing.
 
 - **Updates.** The app updates itself as it does everywhere, each update checked
   against the key it was built with. Its Machines page has a box that holds them
