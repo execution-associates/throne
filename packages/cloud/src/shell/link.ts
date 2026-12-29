@@ -89,7 +89,7 @@ export class ShellLink {
       const bytes = Math.max(0, Number(said) || 0)
       const at = Math.floor(Date.now() / day)
       this.storage.kv.put("relayed", { day: at, bytes: this.used() + bytes })
-      if (this.used() >= this.mostBytes || this.pages().length === 0) close(socket, "over")
+      if (this.used() >= this.mostBytes || this.pages().length === 0) this.end("relay")
       return undefined
     }
     const from = kinds.includes("shell") ? pageOf(socket) : undefined

@@ -64,9 +64,10 @@ export async function startLinux(options: {
       throw new Error(`Linux could not be made ready: ${ran.stderr.slice(0, 300)}`)
     return ran.stdout.trim()
   }
-  // A page goes without a word, so what is written goes to the disk within a second or two.
+  // A page goes without a word, and what was written by then is to be there again: it goes to the
+  // disk every second, and not after the half a minute that Linux would take.
   const had = await root(
-    `echo 100 > /proc/sys/vm/dirty_writeback_centisecs; echo 100 > /proc/sys/vm/dirty_expire_centisecs
+    `setsid sh -c 'while sleep 1; do sync; done' </dev/null >/dev/null 2>&1 &
 cat /usr/local/share/throne-shell 2>/dev/null || true`,
   )
   if (had !== at.pathname) {

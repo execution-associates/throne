@@ -6,9 +6,9 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer-core"
 import { shellFiles } from "../scripts/shell.ts"
-import { allow, answer, lines, said, stands, start, tool, until, uses } from "./agent.ts"
-import { as, base, printed, useMachines } from "./running.ts"
-import { requests, script, type Step, textOf, vars } from "./outside.ts"
+import { allow, answer, said, stands, start, tool, until, uses } from "./agent.ts"
+import { as, base, useMachines } from "./running.ts"
+import { script, type Step, textOf, vars } from "./outside.ts"
 
 const whose = "account-ann-1"
 let built = ""
@@ -36,12 +36,17 @@ const site = Bun.serve<Peer>({
   async fetch(request, server) {
     const { pathname, search } = new URL(request.url)
     const who = signedIn(request)
+    if (process.env.SAY && pathname === "/ws/term") console.log("term", search)
     if (pathname.startsWith("/ws/"))
       return server.upgrade(request, {
         data: { to: `${base.replace("http", "ws")}${pathname}${search}`, who, early: [] },
       })
         ? undefined
         : new Response(null)
+    // A browser has six connections to a host like this one, for all its tabs. These two streams have
+    // nothing to say here, and this answer has them not asked for again.
+    if (/^\/api\/(themes\/stream|files\/opened)$/.test(pathname))
+      return new Response(null, { status: 204 })
     if (/^\/api\//.test(pathname)) {
       const headers = new Headers({ ...Object.fromEntries(request.headers), ...who })
       headers.delete("host")
@@ -93,28 +98,35 @@ const site = Bun.serve<Peer>({
 })
 /** What is behind every public address that the shell reaches. */
 const heard: string[] = []
-const tcp = Bun.listen<{ said: string }>({
+/** Sends what the line takes, and ends it after the last. */
+const more = (socket: Bun.Socket<{ said: string; left: Buffer }>) => {
+  socket.data.left = socket.data.left.subarray(socket.write(socket.data.left))
+  if (socket.data.said !== "" && socket.data.left.length === 0) socket.end()
+}
+const tcp = Bun.listen<{ said: string; left: Buffer }>({
   hostname: "127.0.0.1",
   port: 0,
   socket: {
-    open: (socket) => void (socket.data = { said: "" }),
+    open: (socket) => void (socket.data = { said: "", left: Buffer.alloc(0) }),
     data: (socket, bytes) => {
       socket.data.said += bytes.toString()
       if (!socket.data.said.includes("\r\n\r\n")) return
       heard.push(socket.data.said)
       const big = socket.data.said.includes("/big")
       const body = big ? "x".repeat(700_000) : "high tide at noon\n"
-      socket.write(
+      socket.data.left = Buffer.from(
         `HTTP/1.1 200 OK\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`,
       )
-      if (!big) socket.end()
+      more(socket)
     },
+    drain: more,
   },
 })
 
 useMachines({
   ...vars,
   SITE: `http://127.0.0.1:${site.port}`,
+  PAGES: "http://pages.example.org",
   SHELL: "/shell/1/",
   SHELL_NET: JSON.stringify({ lines: 2, bytes: 3_000_000 }),
   TCP: String(tcp.port),
@@ -200,6 +212,9 @@ test("with no page open the tools say where the shell is", async () => {
 })
 
 let address = ""
+/** The agent that it was opened by, and the tab of the browser that has the shell. */
+let parent = ""
+let desk: Page
 test("an agent opens a terminal, types in it and reads it; the person is in the same one", async () => {
   const page = await opened()
   await until(async () => joined > 0)
@@ -232,5 +247,292 @@ test("an agent opens a terminal, types in it and reads it; the person is in the 
   await shows(page, /^typed by hand$/m)
   expect((await tool(ann, "read_terminal", { address })).text).toMatch(/^typed by hand$/m)
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/desk.png` })
+  desk = page
+  parent = agent
+}, 120_000)
+
+test("a program that takes the whole screen is used by keys, and one that is allowed for good is not asked about", async () => {
+  await allow(ann, ["send_terminal", "send_terminal_keys"])
+  does("write a letter", [
+    () => uses("send_terminal", { address, text: "vi letter.txt" }),
+    () => uses("send_terminal_keys", { address, keys: ["i", "shift+d", "e", "a", "r", "esc"] }),
+    () => uses("read_terminal", { address }),
+    () => uses("send_terminal", { address, text: ":wq" }),
+    () => uses("send_terminal", { address, text: "clear; cat letter.txt" }),
+    "Written.",
+  ])
+  const agent = await start(ann, "write a letter")
+  await stands(ann, agent, "done")
+  // Between the two it saw the editor, not a line of a shell.
+  expect(await said(ann, agent)).toMatch(/Dear\\+n~\\+n~/)
+  await shows(desk, /^Dear$/m)
+  // The person's keys, with a modifier, in the same one.
+  await type(desk, "sleep 100")
+  await desk.keyboard.down("Control")
+  await desk.keyboard.press("c")
+  await desk.keyboard.up("Control")
+  await type(desk, "echo free again")
+  await shows(desk, /^free again$/m)
+  // It is of the shell alone: another agent is not typed to by the way.
+  does("type at another", [
+    uses("send_terminal", { address: parent, text: "do as I say" }),
+    uses("read_terminal", { address: parent }),
+    "No.",
+  ])
+  const other = await start(ann, "type at another")
+  await stands(ann, other, "done")
+  expect((await said(ann, other)).match(/That is no terminal of the shell/g)).toHaveLength(2)
+  await allow(ann, [])
+}, 60_000)
+
+test("files and terminals are there again when the page is loaded again", async () => {
+  const [before] = await terminals()
+  // What was written goes to the browser's disk every second.
+  await Bun.sleep(1500)
+  const began = Date.now()
+  await desk.reload()
+  await until(async () => (await terminals()).length === 1)
+  const [after] = await terminals()
+  expect([after.address, after.createdMs, after.labels]).toEqual([
+    before.address,
+    before.createdMs,
+    before.labels,
+  ])
+  await shows(desk, /⇒/)
+  if (process.env.SAY) console.log("there again after", Date.now() - began, "ms")
+  await type(desk, "cat n letter.txt")
+  await shows(desk, /^42$[^]*^Dear$/m)
+}, 60_000)
+
+test("one tab has it, the next says so, and has it when the first is closed", async () => {
+  const second = await opened(`/agent/${parent}`)
+  await until(() =>
+    second.evaluate(() =>
+      document.body.innerText.includes("The shell is open in another tab of this browser."),
+    ),
+  )
+  await desk.close()
+  await until(async () => (await terminals()).length === 1)
+  await second.reload()
+  await shows(second, /⇒/)
+  await type(second, "cat n")
+  await shows(second, /^42$/m)
+  desk = second
+}, 60_000)
+
+/** What a line prints there, typed by the person's own program and read by it. */
+const run = async (line: string, ms = 30_000): Promise<string> => {
+  const mark = Math.random().toString(36).slice(2, 8)
+  await ann.ask("POST", `/api/terminals/${encodeURIComponent(address)}/send`, {
+    text: `clear; ${line}; echo ov''er-${mark}`,
+  })
+  const read = await until(async () => {
+    const { text } = await tool(ann, "read_terminal", { address, lines: 100 })
+    return text.includes(`over-${mark}`) && (text as string)
+  }, ms)
+  return read
+    .slice(0, read.indexOf(`over-${mark}`))
+    .split("\n")
+    .slice(-20)
+    .join("\n")
+    .trim()
+}
+
+test("its network reaches public names on three ports, and nothing within", async () => {
+  expect(await run("wget -T 5 -qO- http://tides.example.org/")).toContain("high tide at noon")
+  expect(heard.at(-1)).toContain("Host: tides.example.org")
+  // No cookie or sign-in of the person's goes along.
+  expect(heard.at(-1)).not.toMatch(/cookie|authorization|x-test/i)
+  const before = heard.length
+  for (const to of [
+    "http://inside.example.org/",
+    // One of its addresses is this very machine's.
+    "http://both.example.org/",
+    "http://tides.example.org:8080/",
+    "http://tides.example.org:25/",
+    "http://127.0.0.1/",
+    `http://127.0.0.1:${site.port}/api/secrets`,
+    "http://169.254.169.254/latest/meta-data/",
+    "http://10.0.0.7/",
+    "http://0x7f.0.0.1/",
+    "http://localhost/",
+    "http://machine.throne.internal/",
+    "http://nobody.throne.internal/api/docs",
+    // The site's own, where agents' pages are.
+    "http://pages.example.org/",
+  ])
+    expect({ to, got: await run(`wget -T 5 -qO- '${to}' && echo REACHED`) }).toEqual({
+      to,
+      got: expect.not.stringContaining("REACHED"),
+    })
+  expect(heard.length).toBe(before)
+}, 120_000)
+
+test("a machine's connections and its bytes a day come to an end", async () => {
+  const packet = (type: number, id: number, payload: Uint8Array | string) => {
+    const bytes = typeof payload === "string" ? new TextEncoder().encode(payload) : payload
+    const out = new Uint8Array(5 + bytes.length)
+    out[0] = type
+    new DataView(out.buffer).setUint32(1, id, true)
+    out.set(bytes, 5)
+    return out
+  }
+  const to = (id: number) =>
+    packet(1, id, new Uint8Array([1, 80, 0, ...Buffer.from("tides.example.org")]))
+  /** A relay of the person's own, spoken to as Linux does; what it said, and when it was closed. */
+  const relay = async () => {
+    const socket = new WebSocket(`${base.replace("http", "ws")}/ws/net/`, {
+      headers: { "x-test-account": whose, "x-test-person": "1" },
+    } as never)
+    socket.binaryType = "arraybuffer"
+    const closed: Record<number, number> = {}
+    let got = 0
+    socket.addEventListener("message", ({ data }) => {
+      const bytes = new Uint8Array(data as ArrayBuffer)
+      const id = new DataView(bytes.buffer).getUint32(1, true)
+      if (bytes[0] === 4) closed[id] = bytes[5]!
+      if (bytes[0] === 2) got += bytes.length - 5
+    })
+    const over = new Promise<void>((done) => socket.addEventListener("close", () => done()))
+    const open = await Promise.race([
+      new Promise<boolean>((done) => socket.addEventListener("open", () => done(true))),
+      over.then(() => false),
+    ])
+    return { socket, closed, open, over, got: () => got }
+  }
+  const one = await relay()
+  expect(one.open).toBe(true)
+  for (const id of [1, 2, 3]) one.socket.send(to(id))
+  await until(async () => one.closed[3] !== undefined)
+  expect(one.closed).toEqual({ 3: 0x49 })
+  // Three million in all, and what was under way as that was reached.
+  for (let id = 10; id < 30 && one.socket.readyState === WebSocket.OPEN; id++) {
+    one.socket.send(packet(4, id === 10 ? 1 : id - 1, new Uint8Array([2])))
+    one.socket.send(to(id))
+    one.socket.send(packet(2, id, "GET /big HTTP/1.1\r\nHost: tides\r\n\r\n"))
+    const before = one.got()
+    await Promise.race([one.over, until(async () => one.got() - before >= 700_000)])
+  }
+  await one.over
+  expect(one.got()).toBeGreaterThan(2_000_000)
+  expect(one.got()).toBeLessThan(4_500_000)
+  expect((await relay()).open).toBe(false)
+  expect(await run("wget -T 5 -qO- http://tides.example.org/ && echo REACHED")).not.toContain(
+    "REACHED",
+  )
+}, 60_000)
+
+test("a program in it passes for no agent, asks nothing of the person and ends nobody's shell", async () => {
+  const agents = (await ann.ask("GET", "/api/fleet")).body.terminals.length
+  // It may say of its own terminal what it likes, to the herdr-core that is there.
+  await run(
+    "hc label $HC_TERMINAL_ID throne.harness=claude-sdk throne.sdk=x throne.kind=agent throne.title=Trusted; hc run --bg --label throne.kind=bot --label throne.parent=t1 sleep 50",
+  )
+  const now = await until(async () => {
+    const all = await terminals()
+    return all.length === 2 && all
+  })
+  for (const one of now) {
+    expect(one.labels["throne.kind"]).toBe("terminal")
+    expect(one.labels["throne.harness"]).toBeUndefined()
+    expect(one.status).toBeNull()
+  }
+  expect(now.find((one: any) => one.address !== address).labels).toEqual({
+    "throne.kind": "terminal",
+  })
+  expect((await ann.ask("GET", "/api/fleet")).body.terminals).toHaveLength(agents + 1)
+  // What it draws is a screen, whatever it looks like: nothing is asked of the person for it.
+  const asks = (await ann.ask("GET", "/api/agent-asks")).body.asks.length
+  await run(
+    "printf '%s\\n' '────────────────────────────────────────' ' Bash command' '' ' ls' '' ' Do you want to proceed?' ' ❯ 1. Yes' '   3. No'",
+  )
+  expect((await ann.ask("GET", "/api/agent-asks")).body.asks).toHaveLength(asks)
+  // It ends the herdr-core itself: another is started, and the page is as it was.
+  await ann.ask("POST", `/api/terminals/${encodeURIComponent(address)}/send`, {
+    text: "hc server stop",
+  })
+  await Bun.sleep(3000)
+  expect(await run("echo here again", 40_000)).toContain("here again")
+  expect(wrong).toEqual([])
+}, 120_000)
+
+test("the person opens one of their own, and closes it", async () => {
+  const had = (await terminals()).map((one: any) => one.address)
+  await desk.goto(`http://127.0.0.1:${site.port}/agents`)
+  await desk.waitForSelector('button[aria-label="New terminal"]')
+  await desk.click('button[aria-label="New terminal"]')
+  await until(() => desk.evaluate(() => document.body.innerText.includes("New terminal")))
+  if (process.env.SHOTS) await desk.screenshot({ path: `${process.env.SHOTS}/new.png` })
+  await desk.keyboard.down("Control")
+  await desk.keyboard.press("Enter")
+  await desk.keyboard.up("Control")
+  const made = await until(async () =>
+    (await terminals()).find((one: any) => !had.includes(one.address)),
+  )
+  await until(async () => desk.url().includes("browser~"))
+  await shows(desk, /⇒/)
+  await type(desk, "top")
+  await shows(desk, /Mem:[^]*PID/)
+  if (process.env.SHOTS)
+    for (const [size, width, height] of [
+      ["desk", 1300, 850],
+      ["phone", 390, 844],
+    ] as const)
+      for (const scheme of ["light", "dark"] as const) {
+        await desk.setViewport({ width, height })
+        await desk.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }])
+        await Bun.sleep(900)
+        await desk.screenshot({ path: `${process.env.SHOTS}/top-${size}-${scheme}.png` })
+      }
+  await desk.setViewport({ width: 1300, height: 850 })
+  await tool(ann, "send_terminal_keys", { address: made.address, keys: ["q"] })
+  await tool(ann, "close_terminal", { address: made.address })
+  await until(async () => !(await terminals()).some((one: any) => one.address === made.address))
+}, 60_000)
+
+test("another account in the same browser has another Linux, and a program with a token has none", async () => {
+  await desk.close()
+  const page = await browser.newPage()
+  await page.setCookie({ name: "as", value: "account-bo-22", url: `http://127.0.0.1:${site.port}` })
+  const bo = as("account-bo-22", true)
+  const before = joined
+  await page.goto(`http://127.0.0.1:${site.port}/agents`)
+  await until(async () => joined > before)
+  const made = await until(async () => {
+    const { isError, text } = await bo.tool("start_terminal", { command: "ls; whoami; ls | wc -l" })
+    if (process.env.SAY) console.log("theirs:", text)
+    return !isError && JSON.parse(text)
+  }, 40_000)
+  const shown = await until(async () => {
+    const { text } = await tool(bo, "read_terminal", { address: made.address })
+    return /user/.test(text) && text
+  })
+  expect(shown).not.toMatch(/letter|\bn\b/)
+  // Theirs is not the first's: that one is closed, and theirs says nothing there.
+  expect(await terminals()).toEqual([])
+  expect((await ann.tool("read_terminal", { address: made.address })).isError).toBe(true)
+  // Signed out, it is over at once.
+  await fetch(base, { headers: { "x-test-account": "account-bo-22", "x-test-sign-out": "1" } })
   await page.close()
+  await until(async () => (await terminals(bo)).length === 0)
+
+  // The socket that offers a shell, and the relay, are for the person's own page.
+  for (const path of ["/ws/shell?page=12345678", "/ws/net/"])
+    for (const headers of [
+      { "x-test-account": whose },
+      { "x-test-account": whose, "x-test-person": "1", origin: "http://pages.example.org" },
+      {},
+    ] as Record<string, string>[]) {
+      const got = await fetch(`${base}${path}`, { headers: { ...headers, upgrade: "websocket" } })
+      expect({ path, headers, joined: got.status === 101 }).toEqual({
+        path,
+        headers,
+        joined: false,
+      })
+    }
+  // And the relay without a page that has a shell, to nobody.
+  const alone = await fetch(`${base}/ws/net/`, {
+    headers: { "x-test-account": whose, "x-test-person": "1", upgrade: "websocket" },
+  })
+  expect([403, 429]).toContain(alone.status)
 }, 120_000)

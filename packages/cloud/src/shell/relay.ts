@@ -117,13 +117,14 @@ function serve(counted: WebSocket, limits: NetLimits, own: ReadonlyArray<string>
   let carried = 0
   let over = false
   const tell = () => {
-    if (carried === 0 || over) return
+    if (carried === 0) return
+    const bytes = String(carried)
+    carried = 0
     try {
-      counted.send(String(carried))
+      counted.send(bytes)
     } catch {
       stop()
     }
-    carried = 0
   }
   const count = (bytes: number) => {
     carried += bytes
@@ -132,8 +133,8 @@ function serve(counted: WebSocket, limits: NetLimits, own: ReadonlyArray<string>
   const telling = setInterval(tell, tellMs)
   const stop = () => {
     if (over) return
-    tell()
     over = true
+    tell()
     clearInterval(telling)
     for (const line of open.values()) line.close()
     open.clear()

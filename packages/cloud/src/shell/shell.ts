@@ -257,8 +257,13 @@ export class Shell {
     const got = (await this.ask(
       "terminal.run",
       {
-        // What stays is the person's own login shell; without a command it is that alone.
-        ...(stay === true ? { argv, stay } : {}),
+        // A command's shell stays when it has ended, as throne has it on a machine (launch.ts); without
+        // one it is a login shell alone.
+        ...(stay === true
+          ? {
+              argv: ["sh", "-lc", 'eval "$1"; exec "${SHELL:-sh}" -l', "sh", (argv as string[])[2]],
+            }
+          : {}),
         ...(cwd === undefined ? {} : { cwd }),
         ...(env === undefined ? {} : { env }),
         // It is there again when the page is loaded again, and gone when its shell is left.

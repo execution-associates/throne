@@ -11,6 +11,8 @@ export { AgentHost, Door, Guard, Host } from "../src/worker.ts"
 outside.addresses = async (name) =>
   ({
     "tides.example.org": ["93.184.216.34"],
+    // The origin of agents' pages, in the shell's tests.
+    "pages.example.org": ["93.184.216.34"],
     "inside.example.org": ["10.0.0.7"],
     "both.example.org": ["93.184.216.34", "127.0.0.1"],
   })[name] ?? []
