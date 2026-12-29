@@ -37,8 +37,13 @@ const rules: ReadonlyArray<readonly [RegExp, string]> = [
   [/SELECT pg_advisory_xact_lock\(hashtextextended\(\?,0\)\)/g, "SELECT ?"],
   [/SELECT pg_advisory_xact_lock\(\d+\)/g, "SELECT 1"],
   [/SELECT pg_advisory_xact_lock\(hashtextextended\('\w+',\s*0\)\)/g, "SELECT 1"],
-  // Who is asking, and how long a search may take, are Postgres's own settings: nothing here reads them.
-  [/SELECT set_config\('[\w.]+',\s*\?,\s*true\)/g, "SELECT ?"],
+  // How long a statement may take: here Cloudflare says.
+  [/SELECT set_config\('statement_timeout',\s*\?,\s*true\)/g, "SELECT ?"],
+  // On whose behalf an ask is closed, until the transaction ends (`askEvents` reads it).
+  [
+    /SELECT set_config\('lasso\.ask_by', \?, true\)( AS v)?/g,
+    "INSERT INTO said(name,value) VALUES('ask_by',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value RETURNING value",
+  ],
   [/ COLLATE "C"/g, ""],
   [/\bstarts_with\((\w+),\s*('[^']*'|\?)\)/g, "instr($1,$2)=1"],
   [/\?=ANY\(string_to_array\((\w+),' '\)\)/g, "instr(' '||$1||' ',' '||?||' ')>0"],
@@ -61,6 +66,7 @@ const rules: ReadonlyArray<readonly [RegExp, string]> = [
     "COALESCE((SELECT snippet(log_words,3,'**','**',' ... ',30) FROM log_words WHERE log_words MATCH typed(?) AND log_words.rowid=log_entries.id),substr($1,1,300))",
   ],
   [/\bDELETE FROM (\w+) ([a-z])\b(?= WHERE)/g, "DELETE FROM $1 AS $2"],
+  [/ OVERRIDING SYSTEM VALUE\b/g, ""],
   [/\bjsonb_agg\(/g, "json_group_array("],
   [/\barray_agg\(DISTINCT ([\w.]+)\)/g, "json_group_array(DISTINCT $1)"],
   [/=\s*ANY\(\?(?:::\w+(?:\[\])?)?\)/g, " IN (SELECT value FROM json_each(listed(?)))"],
@@ -102,6 +108,10 @@ const rules: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bleft\((\w+(?:\.\w+)?),\s*(\d+)\)/g, "substr($1,1,$2)"],
   [/\bstrpos\(/g, "instr("],
   [/\bchr\(/g, "char("],
+  // A column read as another type is that type: a number is never equal to its text here.
+  [/(?<![\w.?')])([a-z_][\w.]*)::text\b/g, "CAST($1 AS TEXT)"],
+  [/(?<![\w.?')])([a-z_][\w.]*)::(?:bigint|integer|int)\b/g, "CAST($1 AS INTEGER)"],
+  [/([\w.]+->>'port') = \?/g, "CAST($1 AS TEXT) = ?"],
   [/::[a-z]+(\[\])?/g, ""],
   [/\bILIKE\b/g, "LIKE"],
 ]
@@ -209,13 +219,46 @@ function jsonIn(sql: string): ReadonlySet<string> {
       named.flatMap((table) => schema.json[table] as string[]).filter((name) => !plain.has(name)),
     )
     for (const [, name] of sql.matchAll(/\barray_agg\([^()]*\) AS (\w+)/g)) json.add(name!)
-    for (const [, name] of sql.matchAll(/\(SELECT jsonb_agg\((?:[^()]|\([^()]*\))*\)\s*AS "?(\w+)"?/g))
-      json.add(name!)
+    // A list that a query of its own makes: (SELECT jsonb_agg(…) …) AS name.
+    for (const { index } of sql.matchAll(/\(SELECT (?:jsonb_agg|array_agg)\(/g)) {
+      let deep = 0
+      let at = index
+      do {
+        if (sql[at] === "(") deep++
+        else if (sql[at] === ")") deep--
+      } while (++at < sql.length && deep > 0)
+      const name = /^\s*AS "?(\w+)"?/.exec(sql.slice(at))?.[1]
+      if (name) json.add(name)
+    }
     // Under another name it is still what it was.
     for (const [, from, to] of sql.matchAll(/\b(\w+) AS "?(\w+)"?/g))
       if (json.has(from!)) json.add(to!)
     found = json
     jsonOf.set(sql, found)
+  }
+  return found
+}
+
+const trueOf = new Map<string, ReadonlySet<string>>()
+/** The columns a statement answers as true or false, by the same rule. */
+function trueIn(sql: string): ReadonlySet<string> {
+  let found = trueOf.get(sql)
+  if (!found) {
+    const named = tables.filter((table) => new RegExp(`\\b${table}\\b`).test(sql))
+    const plain = new Set(
+      named.flatMap((table) => [
+        ...(schema.others[table] as string[]),
+        ...(schema.json[table] as string[]),
+      ]),
+    )
+    // One worked out under a column's name is what the statement makes of it.
+    for (const [, name] of sql.matchAll(/\)\s*(?:::\w+\s*)?AS "?(\w+)"?/g)) plain.add(name!)
+    found = new Set(
+      named
+        .flatMap((table) => schema.booleans[table] as string[])
+        .filter((name) => !plain.has(name)),
+    )
+    trueOf.set(sql, found)
   }
   return found
 }
@@ -320,11 +363,14 @@ export function sqliteDb(storage: DurableObjectStorage): Db {
     )
     const cursor = storage.sql.exec(text, ...(params.map(bound) as never[]))
     const json: ReadonlySet<string> = of === undefined ? new Set() : jsonIn(of)
+    const truth: ReadonlySet<string> = of === undefined ? new Set() : trueIn(of)
     const rows = cursor.toArray().map((row) => {
       for (const [name, one] of Object.entries(row))
         if (one instanceof ArrayBuffer) (row as Record<string, unknown>)[name] = Buffer.from(one)
         else if (typeof one === "string" && json.has(name))
           (row as Record<string, unknown>)[name] = read(one)
+        else if ((one === 0 || one === 1) && truth.has(name))
+          (row as Record<string, unknown>)[name] = one === 1
       return row
     })
     spent.statements++
@@ -370,7 +416,13 @@ export function sqliteDb(storage: DurableObjectStorage): Db {
       return alone(async () => {
         const open: Open = { live: true, committed: [] }
         try {
-          return await storage.transaction(() => current.run(open, fn))
+          return await storage.transaction(() =>
+            current.run(open, async () => {
+              const answer = await fn()
+              storage.sql.exec("DELETE FROM said")
+              return answer
+            }),
+          )
         } finally {
           open.live = false
         }
@@ -412,6 +464,69 @@ const native = ["INSERT", "UPDATE OF status"].map(
     `CREATE TRIGGER mcp_job_status_${at} AFTER ${what} ON job_runs${at === 0 ? "" : " WHEN NEW.status IS NOT OLD.status"} BEGIN UPDATE mcp_native_position SET head=head+1 WHERE id=1; INSERT INTO mcp_native_events(seq,name,occurred_at,data) SELECT head,'lasso.job.run_status',CAST(unixepoch('subsec')*1000 AS INTEGER),json_object('jobId',NEW.job_id,'runId',NEW.id,'status',NEW.status) FROM mcp_native_position WHERE id=1; END`,
 )
 
+/** A row of a table as JSON, as Postgres's to_jsonb has it, less `without`. */
+const rowJson = (table: keyof typeof schema.json, without: ReadonlyArray<string>): string => {
+  const json = new Set<string>(schema.json[table])
+  const booleans = new Set<string>(schema.booleans[table])
+  // Put together piece by piece: a Durable Object's json_object takes sixteen names at most.
+  const pieces = [...json, ...booleans, ...(schema.others[table] as string[])]
+    .filter((name) => !without.includes(name))
+    .map((name) => {
+      const value = `NEW."${name}"`
+      const said = json.has(name)
+        ? `COALESCE(json(${value}),'null')`
+        : booleans.has(name)
+          ? `CASE ${value} WHEN 1 THEN 'true' WHEN 0 THEN 'false' ELSE 'null' END`
+          : `json_quote(${value})`
+      return `'"${name}":'||${said}`
+    })
+  // In groups: a hundred steps deep is as far as it reads.
+  const groups: string[] = []
+  for (let at = 0; at < pieces.length; at += 8)
+    groups.push(`(${pieces.slice(at, at + 8).join("||','||")})`)
+  return groups.join("||','||")
+}
+/** Every change of an ask's state or text (schema.ts, ask_event). */
+const askEvents = (["agent_asks", "chat_asks"] as const).flatMap((table) => {
+  const columns = new Set<string>([
+    ...schema.json[table],
+    ...schema.booleans[table],
+    ...schema.others[table],
+  ])
+  const text = [
+    "question",
+    "why",
+    "options",
+    "allow_other",
+    "answer",
+    "category",
+    "deadline_at",
+    "deadline_ms",
+    "task_id",
+  ].filter((name) => columns.has(name))
+  const bot =
+    table === "chat_asks"
+      ? `||',"bot_name":'||json_quote((SELECT name FROM chat_bots WHERE id=NEW.bot_id))`
+      : ""
+  const put = (kind: string) =>
+    `BEGIN INSERT INTO ask_events(source,kind,settled_by,ask) VALUES('${table === "agent_asks" ? "agent" : "bot"}',${kind},NULLIF((SELECT value FROM said WHERE name='ask_by'),''),'{'||${rowJson(table, ["permission", "permission_request_id"])}${bot}||'}'); END`
+  return [
+    `CREATE TRIGGER ${table}_event_0 AFTER INSERT ON ${table} ${put("'raised'")}`,
+    `CREATE TRIGGER ${table}_event_1 AFTER UPDATE ON ${table} WHEN ${["state", ...text].map((name) => `NEW.${name} IS NOT OLD.${name}`).join(" OR ")} ${put("CASE WHEN NEW.state IS OLD.state THEN 'revised' WHEN NEW.state='open' THEN 'reopened' WHEN NEW.state='dropped' THEN 'dismissed' ELSE NEW.state END")}`,
+  ]
+})
+
+/** A connected app that was changed, made again or signed out of is not the one somebody agreed to. */
+const generation =
+  "INSERT INTO sequences(name,n) VALUES('mcp_source_generation',1) ON CONFLICT(name) DO UPDATE SET n=n+1; UPDATE gateway_servers SET event_generation=(SELECT n FROM sequences WHERE name='mcp_source_generation') WHERE"
+const sources = [
+  `CREATE TRIGGER change_event_source AFTER UPDATE OF config ON gateway_servers WHEN NEW.config IS NOT OLD.config BEGIN ${generation} id=NEW.id; END`,
+  `CREATE TRIGGER disconnect_event_source AFTER DELETE ON secrets WHEN OLD.name LIKE 'gateway:%:credential:%' BEGIN ${generation} id=substr(OLD.name,9,instr(substr(OLD.name,9),':')-1); END`,
+]
+
+/** What is said for the length of one transaction. */
+const said = ["CREATE TABLE said (name TEXT PRIMARY KEY, value TEXT NOT NULL)"]
+
 /** The log's words, kept beside it: what Postgres does with a column of its own. */
 const words = [
   `CREATE VIRTUAL TABLE log_words USING fts5(title,from_who,to_who,body,content='log_entries',content_rowid='id',tokenize='porter unicode61')`,
@@ -431,6 +546,16 @@ const words = [
         )
         .join(" ")} END`,
   ),
+]
+
+const everything = [
+  ...schema.statements,
+  ...said,
+  ...triggers,
+  ...native,
+  ...askEvents,
+  ...sources,
+  ...words,
 ]
 
 /** The database that is there, with what throne has added since, or an empty one. */
@@ -475,7 +600,7 @@ export function grow(storage: DurableObjectStorage): void {
         .map((one) => one.name),
     )
     const made = new Set<string>()
-    for (const statement of [...schema.statements, ...triggers, ...native, ...words]) {
+    for (const statement of everything) {
       const [, kind, name] =
         /^CREATE (?:UNIQUE |VIRTUAL )?(TABLE|INDEX|TRIGGER) "?(\w+)"?/.exec(statement) ?? []
       if (!kind || !name) throw new Error(`not understood: ${statement.slice(0, 80)}`)
@@ -507,10 +632,8 @@ export function grow(storage: DurableObjectStorage): void {
 export async function fresh(storage: DurableObjectStorage): Promise<Db> {
   await storage.deleteAll()
   storage.transactionSync(() => {
-    storage.sql.exec("CREATE TABLE sequences(name TEXT PRIMARY KEY, n INTEGER NOT NULL)")
     storage.sql.exec("PRAGMA defer_foreign_keys=ON")
-    for (const statement of [...schema.statements, ...triggers, ...native, ...words])
-      storage.sql.exec(statement)
+    for (const statement of everything) storage.sql.exec(statement)
     // What throne's migrations put in: the counters that start at one row, the Personal area.
     seed(storage)
   })
