@@ -41,10 +41,10 @@ Resolve conflicts here. Read `.claude/skills/wrap/SKILL.md` again now that main 
 
 ## 2. Review with fresh eyes
 
-CLAUDE.md asks for this review as soon as the work is finished, before any wrap. Once its findings are settled, record the commit it covers:
+CLAUDE.md asks for this review as soon as the work is finished, before any wrap. Note the commit it reads as it starts (`git rev-parse HEAD`), and once its findings are settled record that one, never a later one, so that its fixes count as changes since:
 
 ```bash
-git rev-parse HEAD >"$(git rev-parse --absolute-git-dir)/throne-reviewed"
+echo "<the commit it read>" >"$(git rev-parse --absolute-git-dir)/throne-reviewed"
 ```
 
 With that file, review only what this branch changed since that commit, and go straight on to verify when it is nothing but what main brought in cleanly, the version and the notes. Without it, review the whole diff. A conflict resolved by hand is always reviewed, and so is a fix in the risky paths below. When a review is still running, wait for it rather than start another.
