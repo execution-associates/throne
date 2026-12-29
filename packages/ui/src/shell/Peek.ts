@@ -87,7 +87,9 @@ export const leftPeek = (target: string, shown: boolean) =>
           const moved = (event: PointerEvent) => {
             const at = event.target instanceof Element ? event.target : null
             const button = at?.closest("[data-peek]")?.getAttribute("data-peek") ?? null
-            if (button === target || (shown && at?.closest(".peek"))) {
+            // The row of the page on screen has no button: its click took it from under the pointer.
+            const row = at?.closest("[data-peeked]")?.getAttribute("data-peeked")
+            if (button === target || row === target || (shown && at?.closest(".peek"))) {
               clearTimeout(going)
               going = undefined
               return
@@ -113,6 +115,35 @@ export const leftPeek = (target: string, shown: boolean) =>
       )
     }),
   )
+
+/** What Escape closes before the peek it is over or in: a menu, a picker, a dialog, or the @ list of the box being typed in. */
+const above = (): boolean =>
+  document.querySelector(".menu, .picker-popup, .modal-popup:not(.peek)") !== null ||
+  document.activeElement?.matches('[aria-activedescendant^="mentions-"]') === true
+
+/**
+ * Escape, wherever the keys are: taken before the chat or terminal that has them, in the
+ * peek or on the page under it, so it closes the peek and never interrupts an agent.
+ */
+export const escapedPeek = Stream.callback<ReturnType<typeof AppMessage.ClosedPeek>>(
+  Effect.fnUntraced(function* (closed) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const take = (event: KeyboardEvent) => {
+          if (event.key !== "Escape" || event.isComposing) return
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+          if (above()) return
+          event.preventDefault()
+          event.stopPropagation()
+          Queue.offerUnsafe(closed, AppMessage.ClosedPeek())
+        }
+        window.addEventListener("keydown", take, { capture: true })
+        return () => window.removeEventListener("keydown", take, { capture: true })
+      }),
+      (stop) => Effect.sync(stop),
+    )
+  }),
+)
 
 export interface PeekViewOptions {
   readonly title: string
