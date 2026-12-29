@@ -377,11 +377,11 @@ test("what a bot subscribed to and was granted goes with it, and nothing of anot
 
 test("once a day what came in long ago is taken out of a bot's folder, and nothing else is", async () => {
   const gil = as("account-gil-77", true)
-  await make(gil, "harbor", "You keep the tides.")
+  await make(gil, "lightship", "You keep the tides.")
   const { source, secret } = await tool(gil, "create_push", {
     name: "old-ships",
     from: { webhook: "bearer" },
-    to: { bot: "harbor" },
+    to: { bot: "lightship" },
   })
   const push = (text: string) =>
     fetch(base + new URL(source.url).pathname, {
@@ -390,7 +390,8 @@ test("once a day what came in long ago is taken out of a bot's folder, and nothi
       body: JSON.stringify({ text }),
     })
   await push("a ship")
-  const folder = "/files/bots/harbor/.throne-chat/inbox/"
+  // Every machine's disk is looked at, so its name is no other bot's.
+  const folder = "/files/bots/lightship/.throne-chat/inbox/"
   const files = () =>
     onDisk("cloud_files").filter((one) => String(one.path).startsWith(folder)).length
   // What is pushed goes after a burst's ten seconds.
@@ -398,7 +399,7 @@ test("once a day what came in long ago is taken out of a bot's folder, and nothi
   await cut()
   // All of it is old by now, and it is another day.
   change(
-    "UPDATE cloud_files SET modified=1000 WHERE path LIKE '/files/bots/harbor/%'",
+    "UPDATE cloud_files SET modified=1000 WHERE path LIKE '/files/bots/lightship/%'",
     "INSERT INTO about(name,value) VALUES('tidied','0') ON CONFLICT(name) DO UPDATE SET value='0'",
   )
   await start()
@@ -410,7 +411,7 @@ test("once a day what came in long ago is taken out of a bot's folder, and nothi
       ),
     40_000,
   )
-  const { text } = await gil.tool("read_file", { path: "/files/bots/harbor/CLAUDE.md" })
+  const { text } = await gil.tool("read_file", { path: "/files/bots/lightship/CLAUDE.md" })
   expect(text).toContain("You keep the tides.")
   await until(async () => files() > 0, 40_000)
 }, 150_000)
