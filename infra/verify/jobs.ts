@@ -22,6 +22,7 @@ interface Job {
 }
 
 const checks = (): Array<Job> => [
+  { kind: "check", name: "tsc-cloud", command: "cd packages/cloud && bun run check" },
   { kind: "check", name: "tsc-docs", command: "cd packages/docs && bun run check" },
   { kind: "check", name: "tsc-link", command: "cd packages/link && bun run check" },
   { kind: "check", name: "tsc-protocol", command: "cd packages/protocol && bun run check" },
@@ -71,6 +72,7 @@ const atOnce = (each: number, most: number) =>
 const journeysAtOnce = atOnce(4 / 3, 14)
 const serverWorkers = atOnce(2, 12)
 const tests = (database: string | undefined): Array<Job> => [
+  { kind: "test", name: "test-cloud", command: "bun test --timeout 60000 packages/cloud/test" },
   { kind: "test", name: "test-share", command: "cd packages/share && bun run test" },
   ...(database === undefined
     ? []

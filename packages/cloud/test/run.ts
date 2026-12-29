@@ -2,8 +2,8 @@
 // modules they test are throne's, untouched; only the database under them is another.
 //   bun packages/cloud/test/run.ts pipeline docs docs-merge
 import { mkdirSync, rmSync, writeFileSync } from "node:fs"
-import { builtinModules } from "node:module"
 import { dirname, join, resolve } from "node:path"
+import { build, settings } from "../scripts/build.ts"
 
 const out = join(import.meta.dir, "../.out")
 const server = join(import.meta.dir, "../../server")
@@ -56,69 +56,38 @@ export default { fetch: (request, env) => env.TESTS.getByName("one").fetch(reque
 `,
 )
 const local = (path: string) => join(import.meta.dir, path)
-const built = await Bun.build({
-  entrypoints: [join(out, `tests-${files.join("-")}.ts`)],
-  target: "node",
-  format: "esm",
-  external: ["cloudflare:*", "node:*"],
-  define: { "process.env.NODE_ENV": '"test"' },
+const text = await build({
+  entry: join(out, `tests-${files.join("-")}.ts`),
+  mode: "test",
+  head: await Bun.file(local("serve.js")).text(),
   plugins: [
     {
-      name: "a durable object's",
-      setup(build) {
-        build.onResolve({ filter: /^(@throne\/docs|yjs)$/ }, ({ path, importer }) =>
-          importer.endsWith("cloud/src/thread.ts")
-            ? { path: Bun.resolveSync(path, server) }
-            : undefined,
-        )
-        build.onResolve({ filter: /^@throne\/chat-server\/pg$/ }, ({ importer }) =>
+      name: "a test's",
+      setup(on) {
+        on.onResolve({ filter: /^@throne\/chat-server\/pg$/ }, ({ importer }) =>
           importer.includes("/packages/server/test/") ? { path: local("pg.ts") } : undefined,
         )
-        build.onResolve({ filter: /^bun:test$/ }, () => ({ path: local("bun-test.ts") }))
-        build.onResolve({ filter: /\/store\.ts$/ }, ({ path, importer }) =>
+        on.onResolve({ filter: /^bun:test$/ }, () => ({ path: local("bun-test.ts") }))
+        on.onResolve({ filter: /\/store\.ts$/ }, ({ path, importer }) =>
           resolve(dirname(importer), path) === join(server, "src/store.ts")
             ? { path: local("store.ts") }
             : undefined,
-        )
-        // The MCP SDK's is a default only: it is given with `new`, as Ajv is.
-        build.onResolve({ filter: /^ajv(\/dist\/2020\.js)?$/ }, () => ({
-          path: local("../src/ajv.ts"),
-        }))
-        build.onResolve({ filter: /^ajv-formats$/ }, () => ({
-          path: local("../src/ajv-formats.ts"),
-        }))
-        build.onResolve({ filter: /\/schema-isolate\.ts$/ }, () => ({
-          path: local("../src/schema-isolate.ts"),
-        }))
-        // Loaded and never used: Postgres's client, and Bun's SQLite.
-        build.onResolve({ filter: /^(pg|bun:sqlite)$/ }, () => ({
-          path: local("../src/nothing.ts"),
-        }))
-        build.onResolve({ filter: /^[a-z_/0-9]+$/ }, ({ path }) =>
-          builtinModules.includes(path) ? { path: `node:${path}`, external: true } : undefined,
         )
       },
     },
   ],
 })
-if (!built.success) throw new AggregateError(built.logs)
 const dir = join(out, `db-${files.join("-")}`)
 rmSync(dir, { recursive: true, force: true })
 mkdirSync(dir, { recursive: true })
-writeFileSync(
-  join(dir, "tests.js"), // The few of Bun's globals that are named as modules load; one that is used is said.
-  (await Bun.file(local("serve.js")).text()) +
-    `globalThis.BuildMessage ??= class BuildMessage extends Error {}; globalThis.Bun ??= new Proxy({ sleep: (ms) => new Promise((done) => setTimeout(done, ms)), env: {}, serve: serveHere }, { get: (has, name) => has[name] ?? class { constructor() { return new Proxy({}, { get: () => { throw new BuildMessage("Bun." + String(name) + " is not here") } }) } } });\n` +
-    (await built.outputs[0]!.text()),
-)
+writeFileSync(join(dir, "tests.js"), text)
 writeFileSync(
   join(dir, "wrangler.jsonc"),
   JSON.stringify({
     name: "db-tests",
     main: "tests.js",
     no_bundle: true,
-    compatibility_date: "2026-12-17",
-    compatibility_flags: ["nodejs_compat", "fetch_redirect_error"],
+    ...settings,
     durable_objects: { bindings: [{ name: "TESTS", class_name: "Tests" }] },
     migrations: [{ tag: "v1", new_sqlite_classes: ["Tests"] }],
   }),
