@@ -1,6 +1,7 @@
 // Code mode's code in its isolate (host.ts, `code`): what an agent wrote, once, with the tools'
 // names to call and nothing else. It has no network, no env and no storage, and a call goes to the
 // machine that asked, which looks at who asked and at what they may use.
+import "../jobs/alone.ts"
 import { WorkerEntrypoint } from "cloudflare:workers"
 import { lookupIn } from "../../../server/src/gateway/codemode-catalog.ts"
 import type { Definition } from "../../../server/src/gateway/codemode-messages.ts"

@@ -3,13 +3,14 @@
 // jobs' Host is (jobs/host.ts).
 import { WorkerEntrypoint } from "cloudflare:workers"
 import type { Env } from "../guard.ts"
+import { counted } from "../jobs/host.ts"
 import { isPublic } from "../public.ts"
 import { runtime } from "../settings.ts"
 import type { Live } from "./pages.ts"
 import { type ModelCall, modelsOf } from "./model.ts"
 import { readPage, type Page } from "./web.ts"
 
-const runner = `import { WorkerEntrypoint } from "cloudflare:workers"
+const runner = `import { exports, WorkerEntrypoint } from "cloudflare:workers"
 import { format } from "node:util"
 import program from "./program.js"
 const said = []
@@ -20,6 +21,8 @@ for (const name of ["log", "info", "debug", "warn", "error"])
     if ((size += line.length) <= 200000) said.push(line)
   }
 Object.defineProperty(globalThis, "caches", { value: undefined })
+// It can't call itself (jobs/alone.ts).
+Object.defineProperty(exports, "default", { value: undefined })
 export default class extends WorkerEntrypoint {
   async run() {
     let answer, error
@@ -33,6 +36,8 @@ export default class extends WorkerEntrypoint {
   }
 }
 `
+/** How long it may compute. */
+const runMs = 30_000
 export interface Ran {
   readonly said: string
   readonly answer?: string
@@ -70,9 +75,10 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
   }
 
   /** Runs the body of an async function, with nothing to reach but, where `net`, what anyone does. */
-  run(code: string, net: boolean): Promise<Ran> {
+  async run(code: string, net: boolean): Promise<Ran> {
     // A new isolate for each: nothing of one run is there in another.
-    const id = `code:${this.ctx.props.machine}:${crypto.randomUUID()}`
+    const { machine } = this.ctx.props
+    const id = `code:${machine}:${crypto.randomUUID()}`
     const worker = this.env.LOADER.get(id, () => ({
       ...runtime,
       mainModule: "main.js",
@@ -82,9 +88,12 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
       },
       env: {},
       globalOutbound: net ? this.net : null,
-      limits: { cpuMs: 30_000, subRequests: 50 },
+      limits: { cpuMs: runMs, subRequests: 50 },
+      tails: [this.ctx.exports.Measured({ props: { machine, isolate: id } })],
     }))
-    return (worker.getEntrypoint() as { run(): Promise<Ran> }).run()
+    return counted(this.env.GUARDS, machine, { isolate: id, most: runMs, asks: true }, () =>
+      (worker.getEntrypoint() as { run(): Promise<Ran> }).run(),
+    )
   }
 
   /** Sends the open pages an event of a stream of theirs; answers how many there are. */

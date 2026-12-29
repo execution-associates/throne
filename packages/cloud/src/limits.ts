@@ -1,0 +1,297 @@
+// How much one machine may compute and ask for in a day, and keep in all: counted by its guard, where
+// nothing that the machine or a script does reaches, by the day in UTC. A deployment sets it, for all
+// or for one machine. At a limit what is due waits, and what somebody asks for is refused with when
+// it goes on; the person is told once a day in the Inbox, and so is the deployment.
+import { inTime } from "./agents/time.ts"
+
+export interface Most {
+  /** Runs of jobs begun in a day. */
+  readonly runs: number
+  /** Runs that compute at the same time. One that sleeps or waits is none of them. */
+  readonly runs_at_once: number
+  /** Computing in a day, of jobs' scripts, `run_code` and code mode together. */
+  readonly cpu_minutes: number
+  /** What one part of a run may ask of the network and of throne. */
+  readonly requests: number
+  /** The shortest time between two firings of a schedule. */
+  readonly schedule_seconds: number
+  /** All that the machine's database holds. */
+  readonly storage_mb: number
+}
+export const careful: Most = {
+  runs: 2000,
+  runs_at_once: 10,
+  cpu_minutes: 30,
+  requests: 1000,
+  schedule_seconds: 60,
+  storage_mb: 1024,
+}
+export type Limit = keyof Most
+
+/** What a deployment gives: some of `Most` for all, and in `machines` by a machine's id, as JSON. */
+export interface LimitsEnv {
+  readonly LIMITS?: string
+}
+const read = new Map<string, Record<string, unknown>>()
+const object = (of: unknown): Record<string, unknown> =>
+  typeof of === "object" && of !== null && !Array.isArray(of) ? (of as Record<string, unknown>) : {}
+/** What a machine may. A setting that is not understood sets nothing: the careful one stands. */
+export function mostOf(env: LimitsEnv, machine: string): Most {
+  const text = env.LIMITS ?? "{}"
+  let all = read.get(text)
+  if (!all) {
+    try {
+      all = object(JSON.parse(text))
+    } catch {
+      all = {}
+      console.error("LIMITS is not JSON: the limits are the careful ones")
+    }
+    read.set(text, all)
+  }
+  const own = object(object(all.machines)[machine])
+  const most: Record<string, number> = {}
+  for (const [name, otherwise] of Object.entries(careful))
+    most[name] =
+      [own[name], all[name]].find(
+        (one): one is number => typeof one === "number" && Number.isFinite(one) && one >= 0,
+      ) ?? otherwise
+  return most as unknown as Most
+}
+
+/** What the person and the deployment hear of a limit. */
+export interface Reached {
+  readonly limit: Limit
+  readonly most: number
+  /** What it means, for the person. */
+  readonly why: string
+  /** When it goes on, where the day says so. */
+  readonly until: number | null
+}
+/** Why something is not done now. */
+export type Refusal = Pick<Reached, "why" | "until">
+/** A method that the deployment's `METER` may have. Nothing of what the machine holds is in it. */
+interface Reports {
+  limited?(of: { machine: string; limit: Limit; most: number; until: number | null }): Promise<void>
+}
+
+const many = (n: number) => n.toLocaleString("en-US")
+const some = (n: number, what: string) => `${many(n)} ${what}${n === 1 ? "" : "s"}`
+const dayMs = 86_400_000
+const dayOf = (at: number) => Math.floor(at / dayMs)
+
+export const atOnce = (most: Most): Reached => ({
+  limit: "runs_at_once",
+  most: most.runs_at_once,
+  why: `${some(most.runs_at_once, "run")} of jobs may go at the same time here, and as many do. The next one begins as soon as one of them ends or waits.`,
+  until: null,
+})
+export const full = (most: Most): Reached => ({
+  limit: "storage_mb",
+  most: most.storage_mb,
+  why: `This throne is full: it keeps ${many(most.storage_mb)} MB in all. Nothing is lost, and it goes on once there is room: delete files, docs, jobs or log entries that you no longer need.`,
+  until: null,
+})
+
+const tables = [
+  "CREATE TABLE IF NOT EXISTS limits_days (day INTEGER PRIMARY KEY, runs INTEGER NOT NULL DEFAULT 0, cpu_ms INTEGER NOT NULL DEFAULT 0)",
+  // Each run begun, so that one that is asked for again is not counted twice.
+  "CREATE TABLE IF NOT EXISTS limits_runs (run TEXT PRIMARY KEY, day INTEGER NOT NULL)",
+  // What computes, or did and was not measured yet. `counted` is what the day holds of it.
+  `CREATE TABLE IF NOT EXISTS limits_uses (
+  id TEXT PRIMARY KEY, isolate TEXT NOT NULL, day INTEGER NOT NULL, since INTEGER NOT NULL,
+  most INTEGER NOT NULL, counted INTEGER NOT NULL, over INTEGER NOT NULL DEFAULT 0, measured INTEGER NOT NULL DEFAULT 0
+)`,
+  "CREATE INDEX IF NOT EXISTS limits_uses_isolate ON limits_uses (isolate, measured)",
+  "CREATE TABLE IF NOT EXISTS limits_told (name TEXT PRIMARY KEY, day INTEGER NOT NULL)",
+]
+type Use = { id: string; day: number; since: number; most: number; counted: number; over: number }
+
+export class Limits {
+  constructor(
+    private readonly storage: DurableObjectStorage,
+    private readonly env: LimitsEnv & { readonly METER?: unknown },
+    private readonly machine: string,
+    /** Tells the person. */
+    private readonly tell: (reached: Reached) => Promise<void>,
+    private readonly now: () => number = Date.now,
+  ) {
+    this.open()
+  }
+  /** Makes the tables: again after all of the storage went, as a use may end later. */
+  open(): void {
+    for (const one of tables) this.storage.sql.exec(one)
+  }
+
+  private get most(): Most {
+    return mostOf(this.env, this.machine)
+  }
+  private today(): { day: number; runs: number; cpu_ms: number } {
+    const day = dayOf(this.now())
+    const { sql } = this.storage
+    const [row] = sql
+      .exec<{ runs: number; cpu_ms: number }>(
+        "SELECT runs,cpu_ms FROM limits_days WHERE day=?",
+        day,
+      )
+      .toArray()
+    if (row) return { day, ...row }
+    // A new day: of those before nothing is asked any more.
+    sql.exec("DELETE FROM limits_days WHERE day<?", day)
+    for (const table of ["limits_runs", "limits_uses"])
+      sql.exec(`DELETE FROM ${table} WHERE day<?`, day - 1)
+    sql.exec("INSERT INTO limits_days(day) VALUES(?)", day)
+    return { day, runs: 0, cpu_ms: 0 }
+  }
+
+  /** Why nothing may begin to compute now. */
+  private spent(kinds: ReadonlyArray<"runs" | "cpu_minutes">): Reached | undefined {
+    const { runs, cpu_ms } = this.today()
+    const { most } = this
+    const until = (dayOf(this.now()) + 1) * dayMs
+    const on = "It goes on at 00:00 UTC."
+    if (kinds.includes("runs") && runs >= most.runs)
+      return {
+        limit: "runs",
+        most: most.runs,
+        why: `This throne has begun ${some(most.runs, "run")} of jobs today, which is as many as it may. ${on}`,
+        until,
+      }
+    if (kinds.includes("cpu_minutes") && cpu_ms >= most.cpu_minutes * 60_000)
+      return {
+        limit: "cpu_minutes",
+        most: most.cpu_minutes,
+        why: `This throne has used its ${some(most.cpu_minutes, "minute")} of computing for today, which jobs, run_code and code mode share. ${on}`,
+        until,
+      }
+    return undefined
+  }
+
+  /** Why a run may not begin (`begins`), or go on, now; null when it may, and one that begins is counted. */
+  run(run: string, begins: boolean): Refusal | null {
+    const { storage } = this
+    const known =
+      storage.sql.exec("SELECT 1 FROM limits_runs WHERE run=?", run).toArray().length > 0
+    const no = this.spent(begins && !known ? ["runs", "cpu_minutes"] : ["cpu_minutes"])
+    if (no) return this.refused(no)
+    if (begins && !known) {
+      const { day } = this.today()
+      storage.sql.exec("INSERT INTO limits_runs(run,day) VALUES(?,?)", run, day)
+      storage.sql.exec("UPDATE limits_days SET runs=runs+1 WHERE day=?", day)
+    }
+    return null
+  }
+  /** Why no run could begin now, or null. Nothing is counted. */
+  may(kind: "run" | "compute"): Refusal | null {
+    const no = this.spent(kind === "run" ? ["runs", "cpu_minutes"] : ["cpu_minutes"])
+    return no ? this.refused(no) : null
+  }
+
+  /**
+   * Something begins to compute, `most` ms at the most: all of that counts until it is over, so that
+   * what is cut off and never heard of again is counted too.
+   */
+  begins(id: string, isolate: string, most: number): void {
+    const { day } = this.today()
+    this.storage.sql.exec(
+      "INSERT INTO limits_uses(id,isolate,day,since,most,counted) VALUES(?,?,?,?,?,?)",
+      id,
+      isolate,
+      day,
+      this.now(),
+      most,
+      most,
+    )
+    this.add(day, most)
+  }
+  /** It is over. Until Cloudflare says what it took, that is as long as it lasted. */
+  over(id: string): void {
+    const { sql } = this.storage
+    const [use] = sql
+      .exec<Use & { measured: number }>("SELECT * FROM limits_uses WHERE id=?", id)
+      .toArray()
+    if (!use) return
+    if (use.measured === 1) {
+      sql.exec("DELETE FROM limits_uses WHERE id=?", id)
+      return
+    }
+    this.count(use, Math.min(use.most, Math.max(this.now() - use.since, 1)))
+    sql.exec("UPDATE limits_uses SET over=1 WHERE id=?", id)
+  }
+  /**
+   * What one use of an isolate took, as Cloudflare measured it. It does not say which one: of the same
+   * isolate's any will do, as each is replaced once, what is left over is added, and the sum is the same.
+   */
+  measured(isolate: string, cpuMs: number): void {
+    // Nothing takes nothing: it was not measured.
+    if (!(cpuMs > 0)) return
+    const { sql } = this.storage
+    const [use] = sql
+      .exec<Use>(
+        "SELECT * FROM limits_uses WHERE isolate=? AND measured=0 ORDER BY over DESC, since LIMIT 1",
+        isolate,
+      )
+      .toArray()
+    if (!use) {
+      // One that a script called of itself, beside what it was begun for.
+      this.add(this.today().day, Math.ceil(cpuMs))
+      return
+    }
+    this.count(use, Math.ceil(cpuMs))
+    if (use.over === 1) sql.exec("DELETE FROM limits_uses WHERE id=?", use.id)
+    else sql.exec("UPDATE limits_uses SET measured=1 WHERE id=?", use.id)
+  }
+  private count(use: Use, ms: number): void {
+    this.storage.sql.exec("UPDATE limits_uses SET counted=? WHERE id=?", ms, use.id)
+    this.add(use.day, ms - use.counted)
+  }
+  private add(day: number, ms: number): void {
+    this.storage.sql.exec("UPDATE limits_days SET cpu_ms=cpu_ms+? WHERE day=?", ms, day)
+  }
+
+  private refused(no: Reached): Refusal {
+    void this.reached(no)
+    return { why: no.why, until: no.until }
+  }
+  /** A limit is reached: said once a day to the person, and to the deployment. Never rejects. */
+  async reached(of: Reached): Promise<void> {
+    await Promise.all([
+      this.once(`person:${of.limit}`, () => this.tell(of)),
+      this.once(`deployment:${of.limit}`, () => this.report(of)),
+    ])
+  }
+  private async once(name: string, work: () => Promise<void>): Promise<void> {
+    const { sql } = this.storage
+    const day = dayOf(this.now())
+    if (
+      sql.exec("SELECT 1 FROM limits_told WHERE name=? AND day=?", name, day).toArray().length > 0
+    )
+      return
+    // Marked first: what is refused meanwhile says it no second time.
+    sql.exec(
+      "INSERT INTO limits_told(name,day) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET day=excluded.day",
+      name,
+      day,
+    )
+    try {
+      await work()
+    } catch (error) {
+      // The next one that is refused says it.
+      sql.exec("DELETE FROM limits_told WHERE name=?", name)
+      console.error("a limit was not told:", String(error))
+    }
+  }
+  private async report({ limit, most, until }: Reached): Promise<void> {
+    const { machine } = this
+    const meter = this.env.METER as Reports | undefined
+    if (meter) {
+      try {
+        // A binding has every name, and says only once it is called that there is none.
+        await inTime(Promise.resolve(meter.limited!({ machine, limit, most, until })), 10_000)
+        return
+      } catch (error) {
+        if (!/does not implement|is not a function/.test(String(error))) throw error
+      }
+    }
+    console.warn(JSON.stringify({ throne: "limit reached", machine, limit, most, until }))
+  }
+}

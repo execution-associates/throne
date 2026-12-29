@@ -18,7 +18,7 @@ import {
 import { heldSocket, stream, streamed } from "./agents/pages.ts"
 export { Guard } from "./guard.ts"
 export { AgentHost } from "./agents/host.ts"
-export { Host, Net } from "./jobs/host.ts"
+export { Host, Measured, Net } from "./jobs/host.ts"
 
 const missing = () => new Response("not found", { status: 404 })
 

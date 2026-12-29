@@ -3,7 +3,7 @@ import { WorkerEntrypoint } from "cloudflare:workers"
 import { machineUrl, openUrl } from "../src/address.ts"
 import type { Asked, Spent } from "../src/agents/model.ts"
 import { Net as Real } from "../src/jobs/host.ts"
-export { AgentHost, Door, Guard, Host } from "../src/worker.ts"
+export { AgentHost, Door, Guard, Host, Measured } from "../src/worker.ts"
 
 /**
  * The internet, for a test, where nobody else is: names under .example are the test's own servers
@@ -92,4 +92,14 @@ export class TestMeter extends WorkerEntrypoint<Env> {
   async spent(spent: Spent) {
     await this.tell("spent", spent)
   }
+  async limited(of: object) {
+    await this.tell("limited", of)
+  }
+}
+/** One from before there were limits to report. */
+export class PlainMeter extends WorkerEntrypoint<Env> {
+  may() {
+    return null
+  }
+  spent() {}
 }

@@ -9,11 +9,12 @@ import { createHash } from "node:crypto"
 import { sealingKey } from "./address.ts"
 import { Ledger } from "./agents/ledger.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
+import { atOnce, full, Limits, type LimitsEnv, mostOf, type Refusal } from "./limits.ts"
 import { endLive, joinLive, type Live, tellLive } from "./agents/pages.ts"
 import { runtime } from "./settings.ts"
 import program from "./throne.txt"
 
-export interface Env extends ModelEnv {
+export interface Env extends ModelEnv, LimitsEnv {
   readonly GUARDS: DurableObjectNamespace<Guard>
   readonly LOADER: WorkerLoader
   /** What each machine's own sealing key is made from: 32 bytes or more, in base64. */
@@ -48,6 +49,14 @@ const gone = () => Response.json({ error: "this machine was deleted" }, { status
 
 export class Guard extends DurableObject<Env> {
   private readonly ledger = new Ledger(this.ctx.storage, this.env)
+  private readonly limits = new Limits(
+    this.ctx.storage,
+    this.env,
+    this.ctx.id.toString(),
+    async (reached) => {
+      if (!this.no()) await this.machine().limited(JSON.stringify(reached))
+    },
+  )
   /** The calls to models under way here, and what ends each. */
   private readonly calls = new Map<string, AbortController>()
 
@@ -107,6 +116,33 @@ export class Guard extends DurableObject<Env> {
     const live = new Set(this.calls.keys())
     for (const [one, stop] of this.calls) if (id === undefined || one === id) stop.abort()
     await this.ledger.left(id, live)
+  }
+
+  // What the machine and its host ask of its limits (limits.ts).
+  /** Why a run may not begin (`begins`), or go on, now; null when it may. */
+  mayRun(run: string, begins: boolean): Refusal | null {
+    return this.limits.run(run, begins)
+  }
+  may(kind: "run" | "compute"): Refusal | null {
+    return this.limits.may(kind)
+  }
+  /** The machine is at one of the limits that it sees itself. */
+  async atLimit(limit: "runs_at_once" | "storage_mb"): Promise<void> {
+    const most = mostOf(this.env, this.ctx.id.toString())
+    await this.limits.reached((limit === "storage_mb" ? full : atOnce)(most))
+  }
+  /** Something computes in an isolate of the machine's: answers why it may not, where it is asked. */
+  computes(id: string, isolate: string, most: number, ask: boolean): Refusal | null {
+    if (this.no()) return { why: "this machine is switched off", until: null }
+    const no = ask ? this.limits.may("compute") : null
+    if (!no) this.limits.begins(id, isolate, most)
+    return no
+  }
+  computed(id: string): void {
+    this.limits.over(id)
+  }
+  measured(isolate: string, cpuMs: number): void {
+    this.limits.measured(isolate, cpuMs)
   }
   /** Ends every stream that a page of this account holds, now: whoever signed out hears no more. */
   async endStreams(): Promise<void> {
@@ -190,6 +226,7 @@ export class Guard extends DurableObject<Env> {
     await this.ctx.storage.deleteAll()
     this.ctx.storage.kv.put("gone", true)
     this.ledger.open()
+    this.limits.open()
   }
 
   /** When the machine is to be woken next: its own word alone (jobs/host.ts). */

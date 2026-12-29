@@ -44,6 +44,8 @@ export const pages = new Map<string, (request: Request) => Response | Promise<Re
 export const meter = {
   asked: [] as Asked[],
   spent: [] as Spent[],
+  /** The limits it heard of. */
+  limited: [] as Array<{ machine: string; limit: string; most: number; until: number | null }>,
   /** Why nothing more may be spent. */
   no: null as string | null,
   down: false,
@@ -182,6 +184,7 @@ const server = Bun.serve({
       if (meter.down) return new Response("down", { status: 503 })
       const body = await request.json()
       if (url.pathname.endsWith("spent")) meter.spent.push(body as Spent)
+      else if (url.pathname.endsWith("limited")) meter.limited.push(body as never)
       else meter.asked.push(body as Asked)
       return Response.json(url.pathname.endsWith("may") ? meter.no : null)
     }

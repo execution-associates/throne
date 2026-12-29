@@ -7,8 +7,9 @@ import { WorkerEntrypoint } from "cloudflare:workers"
 import { createHash } from "node:crypto"
 import type { Definition } from "../../../server/src/gateway/codemode-messages.ts"
 import type { CodeCalls } from "../apps/code.ts"
-import type { Env } from "../guard.ts"
+import type { Env, Guard } from "../guard.ts"
 import kitText from "../job-kit.ts"
+import { type Most, mostOf, type Refusal } from "../limits.ts"
 import { isPublic } from "../public.ts"
 import { runtime } from "../settings.ts"
 import type { Modules } from "./modules.ts"
@@ -25,10 +26,11 @@ import definition from "./job/main.ts"
 import { scriptWorker } from "./kit/part.js"
 export default scriptWorker(definition)
 `
-/** For one part of a run. */
-const limits = { cpuMs: 60_000, subRequests: 10_000 }
+/** How long one part of a run may compute, and code mode's code. */
+const partMs = 60_000
+const codeMs = 10_000
 const version = createHash("sha256")
-  .update(JSON.stringify([runtime, limits, main]))
+  .update(JSON.stringify([runtime, partMs, main]))
   .update(kitText)
   .digest("hex")
   .slice(0, 12)
@@ -59,39 +61,107 @@ interface Script {
   part(env: PartEnv, sdk: PartSdk): Promise<number>
 }
 
+/** What the guard counts by (limits.ts). */
+type Guarded = DurableObjectNamespace<Guard>
+/**
+ * Does `work` in an isolate, which is counted by the guard: at most `most` ms, and less once it is
+ * known. Where it `asks`, it is refused when the day's computing is spent.
+ */
+export async function counted<A>(
+  guards: Guarded,
+  machine: string,
+  { isolate, most, asks }: { isolate: string; most: number; asks: boolean },
+  work: () => Promise<A>,
+): Promise<A> {
+  const guard = guards.get(guards.idFromString(machine))
+  const id = crypto.randomUUID()
+  const no = await guard.computes(id, isolate, most, asks)
+  if (no) throw new Error(no.why)
+  try {
+    return await work()
+  } finally {
+    await guard.computed(id)
+  }
+}
+
+/** Hears from Cloudflare what each use of an isolate took. */
+export class Measured extends WorkerEntrypoint<
+  Env,
+  { readonly machine: string; readonly isolate: string }
+> {
+  async tail(events: ReadonlyArray<{ readonly cpuTime?: number }>): Promise<void> {
+    const { machine, isolate } = this.ctx.props
+    const { GUARDS } = this.env
+    const guard = GUARDS.get(GUARDS.idFromString(machine))
+    for (const { cpuTime } of events) await guard.measured(isolate, cpuTime ?? 0)
+  }
+}
+
 /** Reached by a machine alone: the guard names it in `props`, where no request can. */
 export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
+  private get guard() {
+    const { GUARDS } = this.env
+    return GUARDS.get(GUARDS.idFromString(this.ctx.props.machine))
+  }
   /** Has the machine woken at `at`, or not at all. */
   lookAt(at: number | null): Promise<void> {
-    const { GUARDS } = this.env
-    return GUARDS.get(GUARDS.idFromString(this.ctx.props.machine)).lookAt(at)
+    return this.guard.lookAt(at)
+  }
+
+  /** What this machine may (limits.ts). */
+  most(): Most {
+    return mostOf(this.env, this.ctx.props.machine)
+  }
+  /** Why a run may not begin (`begins`), or go on, now; null when it may. */
+  async mayRun(run: string, begins: boolean): Promise<Refusal | null> {
+    return this.guard.mayRun(run, begins)
+  }
+  /** Why no run could begin, or nothing compute, now. */
+  async may(kind: "run" | "compute"): Promise<Refusal | null> {
+    return this.guard.may(kind)
+  }
+  atLimit(limit: "runs_at_once" | "storage_mb"): Promise<void> {
+    return this.guard.atLimit(limit)
   }
 
   /**
    * The isolate of one revision's code. Its id is the same for each part and each run of it:
    * Cloudflare counts every new one, and one that is there needs no loading.
    */
-  private script(id: string, code: () => Promise<Modules>): Script {
+  private script<A>(
+    id: string,
+    code: () => Promise<Modules>,
+    use: (script: Script) => Promise<A>,
+  ): Promise<A> {
     const { exports, props } = this.ctx
-    return this.env.LOADER.get(`job:${props.machine}:${id}:${version}`, async () => ({
+    const { machine } = props
+    // What it is loaded with is part of its name.
+    const subRequests = this.most().requests
+    const isolate = `job:${machine}:${id}:${version}:${subRequests}`
+    const script = this.env.LOADER.get(isolate, async () => ({
       ...runtime,
       mainModule: "main.js",
       modules: whole(await code()),
       env: {},
       globalOutbound: exports.Net({}),
       // Said, so that a script that never stops computing is ended whatever the default is.
-      limits,
+      limits: { cpuMs: partMs, subRequests },
+      tails: [exports.Measured({ props: { machine, isolate } })],
     })).getEntrypoint() as Script
+    // Never refused here: a run was let go on before, and a job was let be saved.
+    return counted(this.env.GUARDS, machine, { isolate, most: partMs, asks: false }, () =>
+      use(script),
+    )
   }
 
   /** What a script says of itself: its contract, as JSON. It is only loaded. */
   read(id: string, code: () => Promise<Modules>): Promise<string> {
-    return this.script(id, code).read()
+    return this.script(id, code, (script) => script.read())
   }
 
   /** Runs one part of a run: 0 done, 1 failed, 75 stopped to wait. */
   part(id: string, code: () => Promise<Modules>, env: PartEnv, sdk: PartSdk): Promise<number> {
-    return this.script(id, code).part(env, sdk)
+    return this.script(id, code, (script) => script.part(env, sdk))
   }
 
   /** Whether a connected server's schemas are sound, and what is given fits them (apps/schema.ts). */
@@ -120,8 +190,9 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
     calls: CodeCalls | null,
     timeoutMs: number,
   ): Promise<string> {
-    const { props } = this.ctx
-    const isolate = this.env.LOADER.get(`code:${props.machine}:${crypto.randomUUID()}`, () => ({
+    const { machine } = this.ctx.props
+    const name = `code:${machine}:${crypto.randomUUID()}`
+    const isolate = this.env.LOADER.get(name, () => ({
       compatibilityDate: "2026-12-17",
       compatibilityFlags: [],
       mainModule: "main.js",
@@ -135,17 +206,24 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
       ),
       env: {},
       globalOutbound: null,
-      limits: { cpuMs: 10_000, subRequests: 50 },
+      limits: { cpuMs: codeMs, subRequests: 50 },
+      tails: [this.ctx.exports.Measured({ props: { machine, isolate: name } })],
     })).getEntrypoint() as { run(...given: unknown[]): Promise<string> }
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       // As this call is answered, Cloudflare ends whatever of it still goes on.
-      return await Promise.race([
-        isolate.run(tools, calls),
-        new Promise<never>((_, no) => {
-          timer = setTimeout(() => no(new Error("Sandbox timeout")), timeoutMs)
-        }),
-      ])
+      return await counted(
+        this.env.GUARDS,
+        machine,
+        { isolate: name, most: codeMs, asks: true },
+        () =>
+          Promise.race([
+            isolate.run(tools, calls),
+            new Promise<never>((_, no) => {
+              timer = setTimeout(() => no(new Error("Sandbox timeout")), timeoutMs)
+            }),
+          ]),
+      )
     } finally {
       clearTimeout(timer)
     }

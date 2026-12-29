@@ -89,6 +89,10 @@ export interface RunnerDeps {
    * dies then is not failed: it is left for DBOS to run again on the next start.
    */
   readonly stopping?: () => boolean
+  /** Throws where a run can't be started now: a throne in the cloud has limits. */
+  readonly mayStart?: (how: { trigger_kind: string; trigger_id?: string }) => Promise<void>
+  /** How long, in ms, a run was kept from going on: none of its timeout. */
+  readonly held?: (run: string) => Promise<number>
   /** A failed run whose retry was dropped but by a person: its failure, now told. */
   readonly unretried?: (run: RunSummary) => Promise<void>
   readonly log?: (line: string) => void
@@ -315,6 +319,7 @@ export class JobRunner implements JobWorkService {
       }
       if (already) return already
     }
+    await this.deps.mayStart?.(how)
     const id = how.id ?? `run_${randomBytes(10).toString("hex")}`
     const input =
       how.input === undefined || how.input === null ? (settings.input ?? null) : how.input
@@ -431,7 +436,11 @@ export class JobRunner implements JobWorkService {
           limits.set(key, spec.settings?.timeout_seconds)
         }
         const limit = limits.get(key)
-        if (limit !== undefined && now - run.started_at > limit * 1000) {
+        if (
+          limit !== undefined &&
+          now - run.started_at > limit * 1000 &&
+          now - run.started_at - ((await this.deps.held?.(run.id)) ?? 0) > limit * 1000
+        ) {
           await this.cancel(run.id, `timed out after ${limit} seconds`)
         }
       }

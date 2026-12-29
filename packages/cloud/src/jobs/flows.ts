@@ -12,6 +12,7 @@ import {
   type Stage,
   waitSeconds,
 } from "../../../server/src/jobs/next.ts"
+import type { Refusal } from "../limits.ts"
 import type { RunControl } from "../../../server/src/jobs/runner.ts"
 
 interface Flow {
@@ -21,13 +22,25 @@ interface Flow {
   readonly wake_at: number | null
   readonly woken: number
   readonly tries: number
+  /** Why it waits before it computes: for a `place`, or for `more` of what the day allows. */
+  readonly held_for: "place" | "more" | null
+  readonly held_since: number | null
 }
+/** A run that is held looks this often whether it may go on, should nobody say so before. */
+const placeMs = 20_000
+const moreMs = 3_600_000
 /** How often one stage is begun with nothing to show for it: past it the run fails, or it would wake the machine for ever. */
 const mostTries = 10
 
 export interface FlowDeps {
   readonly db: Db
   readonly work: JobWorkService
+  /** How many may compute at the same time. */
+  readonly atOnce: number
+  /** As many do. */
+  readonly noPlace: () => void
+  /** Why a run may not begin, or go on, now (limits.ts). */
+  readonly may: (run: string, begins: boolean) => Promise<Refusal | null>
   /** Keeps the machine while this is under way. */
   readonly hold: (work: Promise<unknown>) => void
   /** When to look next may have changed. */
@@ -38,6 +51,8 @@ export interface FlowDeps {
 export class Flows implements RunControl {
   /** Runs being moved on now. */
   private readonly moving = new Set<string>()
+  /** Runs that compute now. As the machine goes, so do they. */
+  private readonly computing = new Set<string>()
   constructor(private readonly deps: FlowDeps) {}
 
   // ---- what the runner asks (RunControl) ----------------------------------------------------
@@ -78,6 +93,70 @@ export class Flows implements RunControl {
     return { at: row?.at ?? null, busy: (row?.busy ?? 0) > 0 }
   }
 
+  // ---- limits -------------------------------------------------------------------------------
+
+  /** Whether a trigger has a run that waits to begin. */
+  async waits(trigger: string): Promise<boolean> {
+    return !!(await this.deps.db.get(
+      "SELECT 1 AS n FROM job_flows f JOIN job_runs r ON r.id=f.run WHERE r.trigger_id=? AND r.status='queued' AND f.held_since IS NOT NULL LIMIT 1",
+      trigger,
+    ))
+  }
+  /** How long a run was held, which is not its own time. */
+  async held(run: string): Promise<number> {
+    const row = await this.deps.db.get<{ ms: number; since: number | null }>(
+      "SELECT held_ms AS ms, held_since AS since FROM job_flows WHERE run=?",
+      run,
+    )
+    return row ? row.ms + (row.since === null ? 0 : Date.now() - row.since) : 0
+  }
+  /** Has each that is held look again now: a deployment may have let the machine do more. */
+  async again(): Promise<void> {
+    await this.deps.db.run("UPDATE job_flows SET wake_at=? WHERE held_for IS NOT NULL", Date.now())
+  }
+  /** Lets a run begin, or its next part, or has it wait where it is: nothing of it is lost. */
+  private async let(flow: Flow, begins: boolean): Promise<boolean> {
+    const { db, atOnce, noPlace } = this.deps
+    const wait = async (why: Flow["held_for"], at: number) => {
+      await db.run(
+        "UPDATE job_flows SET held_for=?, held_since=coalesce(held_since,?), wake_at=? WHERE run=?",
+        why,
+        Date.now(),
+        at,
+        flow.run,
+      )
+      return false
+    }
+    const taken = () => {
+      if (this.computing.size < atOnce) return false
+      noPlace()
+      return true
+    }
+    // Asked first: one that has no place yet is not counted as begun.
+    if (taken()) return wait("place", Date.now() + placeMs)
+    const no = await this.deps.may(flow.run, begins)
+    if (no) return wait("more", Math.min(no.until ?? Infinity, Date.now() + moreMs))
+    if (taken()) return wait("place", Date.now() + placeMs)
+    // Nothing comes between the look and this.
+    if (!begins) this.computing.add(flow.run)
+    if (flow.held_since !== null)
+      await db.run(
+        "UPDATE job_flows SET held_for=NULL, held_ms=held_ms+?, held_since=NULL, wake_at=NULL WHERE run=?",
+        Date.now() - flow.held_since,
+        flow.run,
+      )
+    return true
+  }
+  /** A run computes no more: those that waited longest for a place go on. */
+  private async free(run: string): Promise<void> {
+    if (!this.computing.delete(run)) return
+    const next = await this.deps.db.all<{ run: string }>(
+      "SELECT run FROM job_flows WHERE held_for='place' ORDER BY held_since LIMIT ?",
+      Math.max(this.deps.atOnce - this.computing.size, 0),
+    )
+    for (const one of next) this.move(one.run)
+  }
+
   // ---- one run ------------------------------------------------------------------------------
 
   private get(run: string): Promise<Flow | undefined> {
@@ -115,10 +194,20 @@ export class Flows implements RunControl {
       const woken = stage.at === "wait" && flow.woken === 1
       if (!woken && (flow.wake_at ?? 0) > Date.now()) return false
     } else {
+      if (
+        (stage.at === "begin" || stage.at === "part") &&
+        !(await this.let(flow, stage.at === "begin"))
+      )
+        return false
       if (flow.tries >= mostTries) return this.giveUp(run, stage)
       await db.run("UPDATE job_flows SET tries=tries+1 WHERE run=?", run)
     }
-    const answer = waits ? undefined : await this.carryOut(flow, stage)
+    let answer: unknown
+    try {
+      if (!waits) answer = await this.carryOut(flow, stage)
+    } finally {
+      await this.free(run)
+    }
     const after = next(stage, answer as never)
     if (after.at === "over") {
       await db.run("DELETE FROM job_flows WHERE run=?", run)

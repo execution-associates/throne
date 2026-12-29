@@ -551,7 +551,10 @@ const flows = [
   "stage" TEXT NOT NULL,
   "wake_at" INTEGER,
   "woken" INTEGER NOT NULL DEFAULT 0,
-  "tries" INTEGER NOT NULL DEFAULT 0
+  "tries" INTEGER NOT NULL DEFAULT 0,
+  "held_for" TEXT,
+  "held_since" INTEGER,
+  "held_ms" INTEGER NOT NULL DEFAULT 0
 )`,
 ]
 

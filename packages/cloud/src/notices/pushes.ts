@@ -73,6 +73,9 @@ export function cloudPushes(deps: PushesDeps) {
           .catch((error: unknown) => {
             const waits =
               error instanceof JobError && (error.status === 409 || error.status === 503)
+            // A limit of the day's (limits.ts): what came waits for it.
+            if (error instanceof JobError && error.status === 429)
+              throw new Away(error.message, 600_000)
             throw waits ? new Away(error.message, 10_000) : error
           }),
     },

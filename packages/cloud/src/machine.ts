@@ -5,7 +5,7 @@
 import { DurableObject } from "cloudflare:workers"
 import type { Db } from "@throne/chat-server/pg"
 import type { ThroneAction } from "../../server/src/actions.ts"
-import { actionTools } from "../../server/src/actions.ts"
+import { ActionError, actionTools } from "../../server/src/actions.ts"
 import { agentAskTools, serveAgentAsks } from "../../server/src/agent-asks-http.ts"
 import { calendarActions } from "../../server/src/api-calendar.ts"
 import { docActions } from "../../server/src/api-docs.ts"
@@ -27,6 +27,7 @@ import { asked } from "./ask.ts"
 import { opened } from "./db/sqlite.ts"
 import { asFile, everythingOf } from "./export.ts"
 import type { Host } from "./jobs/host.ts"
+import { full, type Most, type Reached } from "./limits.ts"
 import type { Agents } from "./agents/agents.ts"
 import { Jobs } from "./jobs/jobs.ts"
 import { type Parts, parts } from "./parts.ts"
@@ -52,6 +53,14 @@ const missing = () => Response.json({ error: "not found" }, { status: 404 })
 /** What a page says of itself: no other page has anything to read for it. */
 const silent = /^\/api\/(debug\/|appearance\/scheme$|agent-asks\/viewed$)/
 
+/** Actions that add to what is kept. What takes away, answers or sets something goes on when it is full. */
+const adds =
+  /^(create|add|save|write|open|reopen|send|queue|restore|start|fork|resume|run|retry|call)_|^update_(doc|job)$|^page_state$/
+/** Those that load a job's script to read what it says of itself. */
+const loads = /^(create_job|update_job|save_jobs|restore_job_revision)$/
+/** What else brings something in: uploads, and what is sent to a webhook. */
+const brings = /^(\/api\/paste-file|\/hooks\/)/
+
 /** Throne as it stands once its database is open. */
 interface Throne {
   readonly actions: ReadonlyArray<ThroneAction>
@@ -75,9 +84,18 @@ export class Machine extends DurableObject<Env> {
 
   private async start(): Promise<Throne> {
     const db = await opened(this.ctx.storage)
+    this.most = await this.env.HOST.most()
     const actions = await this.actionsOver(db)
     const { secrets, agents } = this.parts
     const { asks } = agents
+    this.tell = async ({ limit, why }) => {
+      const { ask, created } = await asks.asks.create(
+        { address: "", title: "Throne" },
+        { question: why, alert: true, dedupe_key: `limit:${limit}` },
+      )
+      if (created) asks.filed?.(ask.id)
+      agents.moved()
+    }
     const jobs = this.jobs!
     const tools = secrets.hidden([
       ...toolsFor("access", actionTools(agents.offered(actions))),
@@ -142,6 +160,9 @@ export class Machine extends DurableObject<Env> {
       jobs,
       agents,
       handle: async (entry) => {
+        const { method } = entry.request
+        const no = method !== "GET" && brings.test(entry.url.pathname) && this.full()
+        if (no) return Response.json({ error: no }, { status: 507 })
         // Whose word it is decides what it allows: a token's request, a page's and /mcp's are not theirs.
         const answer = await agents.said(
           entry.person === true && entry.url.pathname.startsWith("/api/"),
@@ -152,6 +173,42 @@ export class Machine extends DurableObject<Env> {
       },
       sockets: new DocSockets(this.docs!, ownerAccess),
     }
+  }
+
+  // ---- limits (limits.ts) ---------------------------------------------------------------------
+
+  private tell: ((reached: Reached) => Promise<void>) | undefined
+  /** A limit was reached: the guard says so, once a day for each. */
+  async limited(reached: string): Promise<void> {
+    await this.ready()
+    await this.tell!(JSON.parse(reached) as Reached)
+  }
+  private most!: Most
+  private wasFull = false
+  /** Why nothing more is kept here now; undefined where there is room. */
+  private full(): string | undefined {
+    const now = this.ctx.storage.sql.databaseSize >= this.most.storage_mb * (1 << 20)
+    if (now && !this.wasFull)
+      this.ctx.waitUntil(this.env.HOST.atLimit("storage_mb").catch(() => undefined))
+    this.wasFull = now
+    return now ? full(this.most).why : undefined
+  }
+  /** What adds to what is kept, or computes, is refused at the limit of it, whoever asks. */
+  private within(actions: ReadonlyArray<ThroneAction>): ReadonlyArray<ThroneAction> {
+    return actions.map((one) =>
+      one.method === "GET" || !(adds.test(one.name) || loads.test(one.name))
+        ? one
+        : {
+            ...one,
+            run: async (args: never) => {
+              const no = adds.test(one.name) ? this.full() : undefined
+              if (no) throw new ActionError(no, 507)
+              const spent = loads.test(one.name) ? await this.env.HOST.may("compute") : null
+              if (spent) throw new ActionError(spent.why, 429)
+              return one.run(args)
+            },
+          },
+    )
   }
 
   private docs: DocStore | undefined
@@ -182,6 +239,8 @@ export class Machine extends DurableObject<Env> {
       log,
       beside: this.parts.beside,
       host: this.env.HOST,
+      most: this.most,
+      full: () => this.full(),
       here,
       hold: (work) => this.ctx.waitUntil(work),
       createAgent: (asked, run) => this.parts.agents.start(asked, run),
@@ -189,7 +248,7 @@ export class Machine extends DurableObject<Env> {
       agentIdle: (address) => this.parts.agents.idle(address),
       chores: this.parts.chores,
     }))
-    const actions: ReadonlyArray<ThroneAction> = [
+    const actions: ReadonlyArray<ThroneAction> = this.within([
       ...jobs.actions,
       ...logActions(log),
       ...calendarActions({
@@ -199,7 +258,7 @@ export class Machine extends DurableObject<Env> {
       ...secrets.actions(() => this.jobs!.using()),
       ...docActions({ docs, access: ownerAccess, caller: () => "owner" }),
       ...this.parts.actions,
-    ]
+    ])
     return actions
   }
 

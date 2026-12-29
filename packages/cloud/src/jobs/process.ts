@@ -6,7 +6,7 @@ import { hosted, readyIn } from "./build.ts"
 import type { PartSdk } from "./part.ts"
 
 /** Answers a script's calls as the local listener does on a machine: the runner's `serveSdk`. */
-type Serve = (request: Request, op: string) => Promise<Response>
+type Serve = (request: Request, op: string, size: number) => Promise<Response>
 let serve: Serve | undefined
 export const answerWith = (one: Serve): void => {
   serve = one
@@ -31,6 +31,7 @@ class Sdk extends RpcTarget implements PartSdk {
         body: String(body),
       }),
       String(op),
+      String(body).length,
     )
     return { status: answer.status, text: await answer.text() }
   }

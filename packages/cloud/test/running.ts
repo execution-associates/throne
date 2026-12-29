@@ -9,7 +9,7 @@ import { build, settings } from "../scripts/build.ts"
 import { jobKit } from "../scripts/job-kit.ts"
 import { freePort } from "./port.ts"
 
-// Each test file's own, in the one process that runs them all: the Worker's folder, and what is
+// Each test file's own, whether it shares its process or not: the Worker's folder, and what is
 // kept beside it, as wrangler builds again at each change in the first.
 let dir = ""
 let kept = ""
@@ -49,7 +49,7 @@ const configured = (site: string) =>
     services: [
       { binding: "DOOR", service: "cloud-test", entrypoint: "Door" },
       ...(given.OUTSIDE
-        ? [{ binding: "METER", service: "cloud-test", entrypoint: "TestMeter" }]
+        ? [{ binding: "METER", service: "cloud-test", entrypoint: given.METER_OF ?? "TestMeter" }]
         : []),
     ],
     // As a deployment sets them, but smaller.
@@ -114,6 +114,9 @@ export async function cut(): Promise<void> {
 /** What the Workers printed since they last started. */
 export const printed = () => readFileSync(join(kept, "log"), "utf8")
 
+/** What went wrong there, by their own word. */
+export const complained = () => readFileSync(join(kept, "errors"), "utf8")
+
 /** What the machines' databases hold in `table`, as whoever got at the disk would read it. */
 export function onDisk(table: string): Record<string, unknown>[] {
   const state = join(kept, "state")
@@ -132,13 +135,22 @@ export function onDisk(table: string): Record<string, unknown>[] {
 
 /** Writes to every machine's database, as it may stand from before; only while none is running. */
 export function change(...statements: string[]): void {
+  changeWith("cloud_sessions", ...statements)
+}
+/** The same for each database that has a table of this name: a guard's own has others. */
+export function changeWith(table: string, ...statements: string[]): void {
   const state = join(kept, "state")
   for (const at of new Bun.Glob("**/*.sqlite").scanSync({ cwd: state, absolute: true })) {
     const db = new Database(at)
-    if (db.query("SELECT 1 FROM sqlite_master WHERE name='cloud_sessions'").get())
+    if (db.query("SELECT 1 FROM sqlite_master WHERE name=?").get(table))
       for (const one of statements) db.run(one)
     db.close()
   }
+}
+
+/** What their deployment gives them from their next start on. */
+export const deploy = (more: Readonly<Record<string, string>>): void => {
+  given = { ...given, ...more }
 }
 
 /** Builds them and starts them, with what their deployment gives them; `over` ends them and takes away what they kept. */

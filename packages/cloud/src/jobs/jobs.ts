@@ -13,10 +13,11 @@ import { JobClock } from "../../../server/src/jobs/clock.ts"
 import { type HookDeps, HookLimiter, serveJobHook } from "../../../server/src/jobs/hook.ts"
 import type { RunInput } from "../../../server/src/jobs/next.ts"
 import { JobRunner } from "../../../server/src/jobs/runner.ts"
-import { JobStore, type RunSummary } from "../../../server/src/jobs/store.ts"
+import { JobError, JobStore, type RunSummary } from "../../../server/src/jobs/store.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
 import { jobHooks } from "../../../server/src/push/jobs.ts"
 import { readable } from "../../../server/src/push/match.ts"
+import type { Most } from "../limits.ts"
 import { type Here, openPath } from "../address.ts"
 import { refused, runOn } from "./build.ts"
 import { Flows } from "./flows.ts"
@@ -35,7 +36,11 @@ export interface JobsDeps {
   readonly sealer: Seal
   readonly secrets: Pick<AgentSecrets, "values">
   readonly log: EventLog
-  readonly host: Pick<Host, "lookAt" | "read" | "part">
+  readonly host: Pick<Host, "lookAt" | "read" | "part" | "may" | "mayRun" | "atLimit">
+  /** What this machine may (limits.ts). */
+  readonly most: Most
+  /** Why nothing more can be kept now. */
+  readonly full: () => string | undefined
   /** This machine's name in a webhook's address (address.ts). */
   readonly here: Here
   readonly hold: (work: Promise<unknown>) => void
@@ -59,6 +64,13 @@ export interface Beside extends Pick<ReturnType<typeof jobHooks>, "pushTo" | "bi
   readonly alerted: () => void
 }
 
+/** How often a run that waits for room looks whether there is some. */
+const fullMs = 600_000
+/** What a run may still say of itself to a machine that is full. */
+const smallBytes = 4096
+/** Who starts a run and is there to hear that it can't be, or keeps what it is for and asks again. */
+const told = new Set(["manual", "webhook", "push"])
+
 /** While something is under way the machine is looked at this often, should it be cut off. */
 const underWayMs = 20_000
 
@@ -76,7 +88,9 @@ export class Jobs {
     const { db, log } = deps
     const say = (line: string) => console.log(line)
     runOn(deps.host)
-    const store = (this.store = new JobStore(db, Date.now, deps.sealer))
+    const store = (this.store = new JobStore(db, Date.now, deps.sealer, {
+      leastSeconds: deps.most.schedule_seconds,
+    }))
     const { beside } = deps
     this.alerts = new JobAlerts(store, beside.alerts, say)
     const runner = (this.runner = new JobRunner({
@@ -102,12 +116,28 @@ export class Jobs {
         await this.alert(run)
       },
       unretried: (run) => this.alert(run),
+      mayStart: (how) => this.mayStart(how),
+      held: (run) => this.flows.held(run),
       log: say,
     }))
-    answerWith((request, op) => runner.serveSdk(request, op))
+    answerWith((request, op, size) => {
+      // A run that keeps a little ends as it would; one that fills the machine is told why it can't.
+      const no = size > smallBytes ? deps.full() : undefined
+      return no === undefined
+        ? runner.serveSdk(request, op)
+        : Promise.resolve(Response.json({ error: no }, { status: 507 }))
+    })
     this.flows = new Flows({
       db,
       work: runner,
+      atOnce: deps.most.runs_at_once,
+      noPlace: () => deps.hold(deps.host.atLimit("runs_at_once").catch(() => undefined)),
+      may: async (run, begins) => {
+        const why = deps.full()
+        return why === undefined
+          ? deps.host.mayRun(run, begins)
+          : { why, until: Date.now() + fullMs }
+      },
       hold: deps.hold,
       changed: () => this.look(),
       log: say,
@@ -175,6 +205,21 @@ export class Jobs {
   private async alert(run: RunSummary): Promise<void> {
     await this.alerts.ended(run)
     this.deps.beside.alerted()
+  }
+  /**
+   * At one of the day's limits, a run that somebody asks for is refused, and one that is due waits
+   * (flows.ts): a schedule's next firings are then the run that waits, or a day of them would come at once.
+   */
+  private async mayStart(how: { trigger_kind: string; trigger_id?: string }): Promise<void> {
+    if (
+      how.trigger_kind === "schedule" &&
+      how.trigger_id &&
+      (await this.flows.waits(how.trigger_id))
+    )
+      throw new JobError("the run of its last firing still waits to begin", 429)
+    if (!told.has(how.trigger_kind)) return
+    const why = this.deps.full() ?? (await this.deps.host.may("run"))?.why
+    if (why !== undefined) throw new JobError(why, 429)
   }
   /** Starts a run of what was pushed to a job. */
   start(...given: Parameters<JobRunner["startRun"]>): Promise<RunSummary> {
@@ -272,7 +317,9 @@ export class Jobs {
       const { settings } = await this.store.specAt(run.job_id, run.revision)
       // Past it, as the runner counts it.
       if (settings?.timeout_seconds !== undefined)
-        out.push(run.started_at + settings.timeout_seconds * 1000 + 1)
+        out.push(
+          run.started_at + settings.timeout_seconds * 1000 + (await this.flows.held(run.id)) + 1,
+        )
     }
     return out
   }
@@ -318,6 +365,7 @@ export class Jobs {
         input: one.input ?? null,
       } satisfies RunInput)
     await this.asks.drain()
+    await this.flows.again()
     await this.flows.due()
     await this.look()
   }

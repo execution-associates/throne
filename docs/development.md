@@ -49,6 +49,15 @@ granted to each caller.
     `MODEL_URL`, `MODEL_KEY` and `MODELS` (`ModelSpec`, as JSON) say which there are, `OWN_MODEL_URL`
     where a person's own key goes, and `METER`, a binding with `may` and `spent`, refuses and counts.
     Without `METER` no model is asked but on a person's own key.
+  - `limits.ts` is what one machine may in a day (UTC) and in all, counted by the guard: runs begun and
+    computing by the day, runs that compute at once, requests of one part of a run, the shortest time
+    between a schedule's firings, and storage. At a limit a run that is due waits in `job_flows`, a
+    schedule has one that waits and no more, and what somebody asks for is refused with when it goes on.
+    The person hears of each limit once a day in the Inbox, and the deployment by `METER`'s method
+    `limited({machine, limit, most, until})`, or by a line in the log where it has none. Computing
+    counts as Cloudflare measures it (`Measured`, a tail of each isolate); until it has said, it is as
+    long as the part lasted, and all that a part may when nothing was heard of it again. Cloudflare
+    holds `requests` itself, and only once deployed: the runtime on your own machine lets all through.
     `who.ts` keeps apart what the person typed on their page from what a client, an agent or a job
     says: only the first gives an agent an address to read, allows something, and starts its count of
     turns anew. `Agents.said` is where the machine says which it is. `question.ts` shows the person the
@@ -76,17 +85,18 @@ granted to each caller.
     from none; a page's frame may load some hundreds of files at once.
   - What a deployment gives the Worker, besides the bindings of `scripts/bundle.ts` (`Env`, `src/guard.ts`):
 
-    | Name                          |                                                                                       | Example                                                                                                                    |
-    | ----------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-    | `SEALING_KEY`                 | secret, and never changed: what is sealed opens with it alone                         | 32 random bytes in base64 (`openssl rand -base64 32`)                                                                      |
-    | `SITE`                        | the site's origin                                                                     | `https://throne.example`                                                                                                   |
-    | `PAGES`                       | the origin that has pages' frames and nothing else; without it they are on the site's | `https://throne-pages.example.workers.dev`                                                                                 |
-    | `MODEL_URL`                   | the models' provider, without `/v1/messages`; none, no agents                         | `https://api.anthropic.com`                                                                                                |
-    | `MODEL_KEY`                   | secret: the key for it                                                                |                                                                                                                            |
-    | `MODELS`                      | the first is the default; `price` is dollars for a million tokens                     | `[{"id":"a-model","context":200000,"max_tokens":8000,"price":{"input":1,"output":5,"cache_read":0.1,"cache_write":1.25}}]` |
-    | `OWN_MODEL_URL`               | where a person's own key is used; none, they can set none                             | `https://api.anthropic.com`                                                                                                |
-    | `METER`                       | a service binding with `may` and `spent`; none, no model but on a person's own key    |                                                                                                                            |
-    | `HOOKS_LIMIT`, `FRAMES_LIMIT` | rate limit bindings                                                                   | 120 and 1200 in 60 seconds                                                                                                 |
+    | Name                          |                                                                                                                                                | Example                                                                                                                                      |
+    | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+    | `SEALING_KEY`                 | secret, and never changed: what is sealed opens with it alone                                                                                  | 32 random bytes in base64 (`openssl rand -base64 32`)                                                                                        |
+    | `SITE`                        | the site's origin                                                                                                                              | `https://throne.example`                                                                                                                     |
+    | `PAGES`                       | the origin that has pages' frames and nothing else; without it they are on the site's                                                          | `https://throne-pages.example.workers.dev`                                                                                                   |
+    | `MODEL_URL`                   | the models' provider, without `/v1/messages`; none, no agents                                                                                  | `https://api.anthropic.com`                                                                                                                  |
+    | `MODEL_KEY`                   | secret: the key for it                                                                                                                         |                                                                                                                                              |
+    | `MODELS`                      | the first is the default; `price` is dollars for a million tokens                                                                              | `[{"id":"a-model","context":200000,"max_tokens":8000,"price":{"input":1,"output":5,"cache_read":0.1,"cache_write":1.25}}]`                   |
+    | `OWN_MODEL_URL`               | where a person's own key is used; none, they can set none                                                                                      | `https://api.anthropic.com`                                                                                                                  |
+    | `METER`                       | a service binding with `may` and `spent`; none, no model but on a person's own key                                                             |                                                                                                                                              |
+    | `LIMITS`                      | how much a machine may compute, ask for and keep, as JSON; `machines` sets it for one by its id (`Door.machine`). What is left out is as shown | `{"runs":2000,"runs_at_once":10,"cpu_minutes":30,"requests":1000,"schedule_seconds":60,"storage_mb":1024,"machines":{"<id>":{"runs":5000}}}` |
+    | `HOOKS_LIMIT`, `FRAMES_LIMIT` | rate limit bindings                                                                                                                            | 120 and 1200 in 60 seconds                                                                                                                   |
 
   - Its tests ask nobody outside: names under `.example` are answered by the
     test itself (`hosts`, `test/running.ts`).
