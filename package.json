@@ -1,6 +1,6 @@
 {
   "name": "throne",
-  "version": "13.13.3",
+  "version": "13.14.0",
   "private": true,
   "workspaces": [
     "packages/docs",
@@ -20,7 +20,7 @@
     "build:linked": "cd packages/ui && bunx vite build -c vite.linked.ts --logLevel error",
     "scenes": "cd packages/ui && bunx vite build --logLevel error && bun scripts/scenes.ts",
     "look": "cd packages/ui && bun scripts/look.ts",
-    "build:open": "cd packages/ui && THRONE_LINKED=open bunx vite build -c vite.linked.ts --logLevel error",
+    "build:open": "cd packages/ui && THRONE_LINKED=open bunx vite build --bypass-lock -c vite.linked.ts --logLevel error",
     "build:cloud": "bun packages/cloud/scripts/bundle.ts",
     "build:share": "scripts/isb.ts exec dev -- bash -c 'cd packages/share && bun run build'",
     "check": "bun infra/verify/verify.ts check",

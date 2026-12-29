@@ -12,10 +12,12 @@ import { Agents } from "./agents/agents.ts"
 import { Heard } from "./agents/heard.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { type AppsPart, cloudApps } from "./apps/apps.ts"
+import type { Shell } from "./shell/shell.ts"
 import { cloudSecrets, type SecretsPart } from "./apps/secrets.ts"
 import { appTools } from "./apps/tools.ts"
 import { Chores } from "./chores.ts"
 import { cloudFiles } from "./files/files.ts"
+import type { Most } from "./limits.ts"
 import type { Host } from "./jobs/host.ts"
 import type { Here } from "./address.ts"
 import type { Beside, Jobs } from "./jobs/jobs.ts"
@@ -30,12 +32,16 @@ export interface PartsDeps {
   readonly site: string
   /** The origin that pages' frames are loaded from. */
   readonly pages: string
-  readonly host: Pick<Host, "code" | "schema">
+  readonly host: Pick<Host, "code" | "schema" | "mayAgent" | "atLimit">
+  readonly most: Most
   readonly net: AgentHost
+  readonly shell?: Shell
   /** Every action the machine serves, which are its agents' tools. */
   readonly actions: () => ReadonlyArray<ThroneAction>
   readonly hold: (work: Promise<unknown>) => void
   readonly jobs: () => Jobs
+  /** Why nothing more can be kept now. */
+  readonly full: () => string | undefined
 }
 export interface Parts {
   readonly log: EventLog
@@ -121,6 +127,11 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     secrets,
     sealer,
     net: deps.net,
+    ...(deps.shell ? { shell: deps.shell } : {}),
+    full: deps.full,
+    most: deps.most,
+    mayAgent: () => deps.host.mayAgent(),
+    crowded: () => hold(deps.host.atLimit("agents_at_once").catch(() => undefined)),
     apps: (address) =>
       appTools(apps.gateway, {
         ...owner,

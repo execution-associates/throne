@@ -12,15 +12,15 @@ interface Ask {
   readonly state: string
   readonly answer?: { readonly label?: string }
 }
-const asksOf = async (s: System) => (await s.api<{ asks: Ask[] }>("agent-asks")).asks
-const settled = async (s: System) =>
+export const asksOf = async (s: System) => (await s.api<{ asks: Ask[] }>("agent-asks")).asks
+export const settled = async (s: System) =>
   (await s.api<{ asks: Ask[] }>("agent-asks?state=closed&days=7&limit=100")).asks
 
-const start = async (s: System, prompt: string) =>
+export const start = async (s: System, prompt: string) =>
   (await s.api<{ address: string }>("agents", { scratch: true, prompt })).address
 
 /** Types a line to an agent, as its person does at its terminal. */
-const tell = (s: System, { terminal, text }: { terminal: string; text: string }) =>
+export const tell = (s: System, { terminal, text }: { terminal: string; text: string }) =>
   s.api(`terminals/${encodeURIComponent(terminal)}/send`, { text })
 
 /** The rows of the machine that isn't the main one: they say its name. */
@@ -47,7 +47,7 @@ const says = async (page: Page, s: System, text: string) =>
  * A permission is a card of the agent's, or an ask that stands for it, each with words of its own.
  * Chooses an answer on the Inbox's card that asks `question`.
  */
-const answer = async (page: Page, question: string, ...labels: string[]) => {
+export const answer = async (page: Page, question: string, ...labels: string[]) => {
   await page.click(".rail .inbox-button")
   await page.waitForFunction(
     (want) => document.querySelector<HTMLElement>("[role=dialog]")?.innerText.includes(want),

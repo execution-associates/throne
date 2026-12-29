@@ -8,12 +8,15 @@ import { DurableObject } from "cloudflare:workers"
 import { createHash } from "node:crypto"
 import { sealingKey } from "./address.ts"
 import { Ledger } from "./agents/ledger.ts"
+import { netOf } from "./shell/relay.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
+import { Limits, type LimitsEnv, mostOf, type Refusal, type Seen, seen } from "./limits.ts"
 import { endLive, joinLive, type Live, tellLive } from "./agents/pages.ts"
+import { ShellLink } from "./shell/link.ts"
 import { runtime } from "./settings.ts"
 import program from "./throne.txt"
 
-export interface Env extends ModelEnv {
+export interface Env extends ModelEnv, LimitsEnv {
   readonly GUARDS: DurableObjectNamespace<Guard>
   readonly LOADER: WorkerLoader
   /** What each machine's own sealing key is made from: 32 bytes or more, in base64. */
@@ -22,6 +25,16 @@ export interface Env extends ModelEnv {
   readonly SITE: string
   /** The origin that pages' frames are loaded from, if the site gives them one; it serves nothing else. */
   readonly PAGES?: string
+  /**
+   * Where the site has the files of the shell that runs in a person's browser (scripts/shell.ts), as a
+   * path of its own. Without it there is no shell.
+   */
+  readonly SHELL?: string
+  /**
+   * "on" where a machine's shell has the internet (shell/relay.ts), as much of it as LIMITS says
+   * (`shell_…`). Without it the shell has no network.
+   */
+  readonly SHELL_NET?: string
   /**
    * How often one caller may knock at one machine unknown, at a webhook or for a page's files.
    * Without them only the machine itself says when it is too much.
@@ -48,8 +61,31 @@ const gone = () => Response.json({ error: "this machine was deleted" }, { status
 
 export class Guard extends DurableObject<Env> {
   private readonly ledger = new Ledger(this.ctx.storage, this.env)
+  private readonly limits = new Limits(
+    this.ctx.storage,
+    this.env,
+    this.ctx.id.toString(),
+    async (reached) => {
+      if (!this.no()) await this.machine().limited(JSON.stringify(reached))
+    },
+    () => {
+      if (!this.no())
+        this.ctx.waitUntil(
+          this.machine()
+            .returned()
+            .catch(() => undefined),
+        )
+    },
+  )
   /** The calls to models under way here, and what ends each. */
   private readonly calls = new Map<string, AbortController>()
+
+  private readonly shell = new ShellLink(
+    this.ctx,
+    this.ctx.storage,
+    this.ctx.id.toString(),
+    this.limits,
+  )
 
   private machine() {
     return this.ctx.facets.get("throne", () => {
@@ -57,21 +93,28 @@ export class Guard extends DurableObject<Env> {
       // Its settings are part of the name: an isolate that is there is never given others.
       const site = new URL(this.env.SITE).origin
       const pages = new URL(this.env.PAGES ?? site).origin
-      const worker = this.env.LOADER.get(`${id}:${version}:${site}:${pages}`, () => ({
-        ...runtime,
-        mainModule: "throne.js",
-        modules: { "throne.js": program },
-        env: {
-          SEALING_KEY: sealingKey(this.env.SEALING_KEY, id),
-          MACHINE: id,
-          SITE: site,
-          PAGES: pages,
-          HOST: this.ctx.exports.Host({ props: { machine: id } }),
-          AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
-        },
-        // What it fetches is what somebody typed or a connected app said: public addresses alone.
-        globalOutbound: this.ctx.exports.Net({}),
-      }))
+      const shell = this.env.SHELL ?? ""
+      const netted = netOf(this.env)
+      const worker = this.env.LOADER.get(
+        `${id}:${version}:${site}:${pages}:${shell}:${netted}`,
+        () => ({
+          ...runtime,
+          mainModule: "throne.js",
+          modules: { "throne.js": program },
+          env: {
+            SEALING_KEY: sealingKey(this.env.SEALING_KEY, id),
+            MACHINE: id,
+            SITE: site,
+            PAGES: pages,
+            SHELL: shell,
+            SHELL_NET: netted,
+            HOST: this.ctx.exports.Host({ props: { machine: id } }),
+            AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
+          },
+          // What it fetches is what somebody typed or a connected app said: public addresses alone.
+          globalOutbound: this.ctx.exports.Net({}),
+        }),
+      )
       return { class: worker.getDurableObjectClass("Machine") }
     })
   }
@@ -80,6 +123,10 @@ export class Guard extends DurableObject<Env> {
     // Said here: a machine that is over, or rests, is not woken to say it.
     const no = this.no()
     if (no) return no
+    if (this.env.SHELL) {
+      const joined = this.shell.join(request)
+      if (joined) return joined
+    }
     return (
       (await joinLive(request, this.ctx, () => this.machine().fleet())) ??
       this.machine().fetch(request)
@@ -108,9 +155,40 @@ export class Guard extends DurableObject<Env> {
     for (const [one, stop] of this.calls) if (id === undefined || one === id) stop.abort()
     await this.ledger.left(id, live)
   }
+
+  // What the machine and its host ask of its limits (limits.ts).
+  /** Why a run may not begin (`begins`), or go on, now; null when it may. */
+  mayRun(run: string, begins: boolean): Refusal | null {
+    return this.limits.run(run, begins)
+  }
+  may(kind: "run" | "compute"): Refusal | null {
+    return this.limits.may(kind)
+  }
+  /** The machine is at one of the limits that it sees itself. */
+  async atLimit(limit: Seen): Promise<void> {
+    await this.limits.reached(seen[limit](mostOf(this.env, this.ctx.id.toString())))
+  }
+  /** Why agents and jobs may start no agent now; null when they may, and then it is counted. */
+  mayAgent(): Refusal | null {
+    return this.limits.agent()
+  }
+  /** Something computes in an isolate of the machine's: answers why it may not, where it is asked. */
+  computes(id: string, isolate: string, most: number, ask: boolean): Refusal | null {
+    if (this.no()) return { limit: "cpu_minutes", why: "this machine is switched off", until: null }
+    const no = ask ? this.limits.may("compute") : null
+    if (!no) this.limits.begins(id, isolate, most)
+    return no
+  }
+  computed(id: string): void {
+    this.limits.over(id)
+  }
+  measured(isolate: string, cpuMs: number): void {
+    this.limits.measured(isolate, cpuMs)
+  }
   /** Ends every stream that a page of this account holds, now: whoever signed out hears no more. */
   async endStreams(): Promise<void> {
     endLive(this.ctx)
+    this.shell.end("shell", "relay")
     // One that does nothing has no other, and is not begun for it.
     if (!this.no()) await this.machine().endStreams()
   }
@@ -118,8 +196,27 @@ export class Guard extends DurableObject<Env> {
     if (this.no()) return 0
     return tellLive(this.ctx, live, frame)
   }
-  /** A page that left. Being told so is all there is to do. */
-  webSocketClose(): void {}
+  shells(): string[] {
+    return this.no() ? [] : this.shell.pages()
+  }
+  tellShell(page: string, text: string): boolean {
+    return !this.no() && this.shell.say(page, text)
+  }
+  /** A page says something on the shell's socket alone; on any other nobody listens. */
+  async webSocketMessage(socket: WebSocket, said: string | ArrayBuffer): Promise<void> {
+    if (this.no()) return
+    const page = this.shell.heard(socket, said, this.ctx.getTags(socket))
+    if (page !== undefined) await this.machine().shellSaid(page, said as string)
+  }
+  /** A page that left: only of the shell's is there more to do than to be told. */
+  async webSocketClose(socket: WebSocket): Promise<void> {
+    if (!this.ctx.getTags(socket).includes("shell")) return
+    const page = this.shell.left(socket)
+    if (page !== undefined && !this.no()) await this.machine().shellLeft(page)
+  }
+  webSocketError(socket: WebSocket): Promise<void> {
+    return this.webSocketClose(socket)
+  }
 
   // ---- a whole machine, for the site (worker.ts) ----------------------------------------------
 
@@ -144,11 +241,13 @@ export class Guard extends DurableObject<Env> {
    */
   private async halt(end: () => void): Promise<boolean> {
     endLive(this.ctx)
+    this.shell.end("shell", "relay")
     for (const stop of this.calls.values()) stop.abort()
     // Each is counted by whoever reads it, who has the last word on what it used.
     for (const late = Date.now() + haltMs; this.calls.size > 0 && Date.now() < late;)
       await new Promise((done) => setTimeout(done, 20))
     end()
+    this.limits.cut()
     await this.ledger.left(undefined, new Set())
     await this.ledger.tell()
     return this.ledger.owes() === undefined
@@ -190,6 +289,7 @@ export class Guard extends DurableObject<Env> {
     await this.ctx.storage.deleteAll()
     this.ctx.storage.kv.put("gone", true)
     this.ledger.open()
+    this.limits.open()
   }
 
   /** When the machine is to be woken next: its own word alone (jobs/host.ts). */

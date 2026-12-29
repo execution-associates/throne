@@ -8,6 +8,7 @@ import type { EventLog } from "../../server/src/log/log.ts"
 const day = 86_400_000
 /** How long one part's work is waited for. It goes on meanwhile, and is not begun again beside itself. */
 const mostMs = 20_000
+const failedMs = 60_000
 
 export interface Chore {
   readonly name: string
@@ -30,7 +31,11 @@ export class Chores {
     const times = [
       await this.tidying(),
       ...(await Promise.all(
-        this.parts.map(async (one) => (this.busy.has(one.name) ? again : one.next())),
+        this.parts.map(async (one) => {
+          if (this.busy.has(one.name)) return again
+          const next = await one.next()
+          return next === undefined ? undefined : Math.max(next, this.later.get(one.name) ?? 0)
+        }),
       )),
     ]
     const known = times.filter((one) => typeof one === "number")
@@ -38,13 +43,17 @@ export class Chores {
   }
 
   private readonly busy = new Set<string>()
+  /** One that failed is left alone for a while: what it has due is due still, and would wake the machine each second. */
+  private readonly later = new Map<string, number>()
   private async part({ name, tick }: Chore): Promise<void> {
-    if (this.busy.has(name)) return
+    if (this.busy.has(name) || (this.later.get(name) ?? 0) > Date.now()) return
+    this.later.delete(name)
     this.busy.add(name)
     const work = tick()
-      .catch((error: unknown) =>
-        console.log(`${name}: put off: ${error instanceof Error ? error.message : error}`),
-      )
+      .catch((error: unknown) => {
+        this.later.set(name, Date.now() + failedMs)
+        console.log(`${name}: put off: ${error instanceof Error ? error.message : error}`)
+      })
       .finally(() => this.busy.delete(name))
     let timer: ReturnType<typeof setTimeout> | undefined
     await Promise.race([work, new Promise((done) => (timer = setTimeout(done, mostMs)))])

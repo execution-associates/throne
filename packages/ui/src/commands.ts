@@ -5,6 +5,7 @@ import { shownName } from "./domain/machineId.ts"
 import { lookAgain } from "./machines/follow.ts"
 import { tellOutcome } from "./machines/known.ts"
 import { machines, offers, setSaid, type Steady, steady } from "./machines/machines.ts"
+import { offerShell } from "./linux/shell.ts"
 import { readOffers } from "./machines/offers.ts"
 import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
@@ -1017,12 +1018,15 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
               return
             }
             // A Throne on no machine is asked what it can before anything of it is drawn.
-            if (fleet.news === undefined || machines()) Queue.offerUnsafe(changes, fleet)
-            else
+            if (fleet.news === undefined || machines()) {
+              Queue.offerUnsafe(changes, fleet)
+              offerShell()
+            } else
               void (can ??= readOffers((signal) => fetch("/api/offers", { signal }))).then(
                 (all) => {
                   setSaid(all)
                   Queue.offerUnsafe(changes, fleet)
+                  offerShell()
                 },
               )
           }

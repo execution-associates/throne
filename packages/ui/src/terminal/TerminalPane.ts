@@ -4,6 +4,7 @@ import type { TerminalControl, TerminalNotice } from "@throne/protocol"
 import { FitAddon } from "@xterm/addon-fit"
 import { ImageAddon } from "@xterm/addon-image"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { isLocal, type TermSocket, termSocket } from "../linux/shell.ts"
 import { arrowsToColumn, arrowsToRow } from "./clickArrows.ts"
 import {
   holdClipboard,
@@ -93,6 +94,8 @@ const firstRetryMs = 500
 const lastRetryMs = 5000
 /** How long a stream must stay open before it counts as joined. */
 const settledMs = 1000
+/** Fewer columns than that are no terminal's that somebody looks at. */
+const leastCols = 10
 /** The most of a watched terminal's height a miniature shows, in pixels. */
 const peekHeight = 200
 
@@ -191,9 +194,24 @@ export const AttachTerminal = Mount.makeStream(
             // and a drag over a program that takes the mouse opens a write
             // there for the OSC 52 that follows (`holdClipboard`).
             let held: ((text: string) => void) | null = null
+            // What runs in the browser's own Linux may be anybody's program (linux/shell.ts), and
+            // what it puts in the clipboard is pasted elsewhere: it does so only as the answer to a
+            // key or a click that the person gave it, once for each.
+            let wanted = -Infinity
+            const onAsked = (event: Event) => {
+              if (event.isTrusted) wanted = performance.now()
+            }
+            for (const kind of ["keydown", "mousedown", "mouseup"])
+              node.addEventListener(kind, onAsked, true)
+            const mayCopy = () => {
+              if (!isLocal(current?.address)) return true
+              const may = !watching && performance.now() - wanted < 2000
+              wanted = -Infinity
+              return may
+            }
             const osc = term.parser.registerOscHandler(52, (data) => {
               const text = osc52Text(data)
-              if (text === null) return true
+              if (text === null || !mayCopy()) return true
               const fill = held
               held = null
               if (fill) fill(text)
@@ -318,7 +336,7 @@ export const AttachTerminal = Mount.makeStream(
               program?: string | null | undefined
             }
             let current: Args | undefined
-            let socket: WebSocket | undefined
+            let socket: TermSocket | undefined
             let watching = true
             let tries = 0
             let retry: ReturnType<typeof setTimeout> | undefined
@@ -335,7 +353,10 @@ export const AttachTerminal = Mount.makeStream(
               if (!watching) {
                 if (screen) screen.style.transform = ""
                 node.style.height = ""
-                fit.fit()
+                // One that isn't shown, as behind the conversation on a phone, has no room to fit to:
+                // it stays as it was last, or as xterm begins (80 by 24), and is fitted as it shows.
+                const room = fit.proposeDimensions()
+                if (room && room.cols >= leastCols && room.rows >= 2) fit.fit()
                 return
               }
               if (!screen) return
@@ -368,14 +389,13 @@ export const AttachTerminal = Mount.makeStream(
               const previous = socket
               socket = undefined
               previous?.close()
-              const scheme = location.protocol === "https:" ? "wss" : "ws"
               const query = new URLSearchParams({
                 t: args.address,
                 cols: String(term.cols),
                 rows: String(term.rows),
               })
               if (watching) query.set("observe", "1")
-              const next = new WebSocket(`${scheme}://${location.host}/ws/term?${query}`)
+              const next = termSocket(query)
               next.binaryType = "arraybuffer"
               let reason: string | undefined
               let joined = false
@@ -555,6 +575,8 @@ export const AttachTerminal = Mount.makeStream(
                 for (const mode of pixelModes) mode.dispose()
                 clearTimeout(copying)
                 node.removeEventListener("mousedown", onMouseDown, true)
+                for (const kind of ["keydown", "mousedown", "mouseup"])
+                  node.removeEventListener(kind, onAsked, true)
                 document.removeEventListener("mouseup", onMouseUp, true)
                 node.removeEventListener("paste", onPaste, true)
                 node.removeEventListener("dragover", onDragOver)
@@ -682,6 +704,7 @@ export const TerminalPane = Html.component({
               "xterm-note absolute right-4 bottom-3 rounded-control border border-line bg-surface-deep px-2 py-1 text-12 text-muted",
             )
             .attr("role", "status")
-            .children(`Ended: ${model.reason}`),
+            // A whole sentence says why it isn't here.
+            .children(model.reason.endsWith(".") ? model.reason : `Ended: ${model.reason}`),
       ),
 })

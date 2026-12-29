@@ -22,11 +22,14 @@ import { serveMcp } from "../../server/src/mcp.ts"
 import { Sealer } from "../../server/src/sealer.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { asClient, asPage, asProgram } from "./apps/secrets.ts"
+import { Shell } from "./shell/shell.ts"
 import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
+import { beyond, type Room, writing } from "./db/room.ts"
 import { opened } from "./db/sqlite.ts"
 import { asFile, everythingOf } from "./export.ts"
 import type { Host } from "./jobs/host.ts"
+import { full, type Most, type Reached } from "./limits.ts"
 import type { Agents } from "./agents/agents.ts"
 import { Jobs } from "./jobs/jobs.ts"
 import { type Parts, parts } from "./parts.ts"
@@ -39,6 +42,10 @@ export interface Env {
   readonly MACHINE: string
   /** The site's own origin, where the person's page is. */
   readonly SITE: string
+  /** Where the site has the shell's files; "" where it has none. */
+  readonly SHELL: string
+  /** Whether it reaches the internet. */
+  readonly SHELL_NET: boolean
   /** Where its pages' frames are loaded from; SITE where they have no place of their own. */
   readonly PAGES: string
   /** What it cannot do itself: its alarm, and the isolates its jobs run in. */
@@ -51,6 +58,12 @@ const missing = () => Response.json({ error: "not found" }, { status: 404 })
 
 /** What a page says of itself: no other page has anything to read for it. */
 const silent = /^\/api\/(debug\/|appearance\/scheme$|agent-asks\/viewed$)/
+
+/** Refused before anything of it is read, where there is no room for it: uploads, and what is sent to a webhook. */
+const brings = /^(\/api\/paste-file|\/hooks\/)/
+
+/** How near its limit a machine saves each edit of a doc before it takes it, in megabytes. */
+const tightMb = 32
 
 /** Throne as it stands once its database is open. */
 interface Throne {
@@ -74,10 +87,19 @@ export class Machine extends DurableObject<Env> {
   }
 
   private async start(): Promise<Throne> {
-    const db = await opened(this.ctx.storage)
+    this.most = await this.env.HOST.most()
+    const db = await opened(this.ctx.storage, this.room)
     const actions = await this.actionsOver(db)
     const { secrets, agents } = this.parts
     const { asks } = agents
+    this.tell = async ({ limit, why }) => {
+      const { ask, created } = await asks.asks.create(
+        { address: "", title: "Throne" },
+        { question: why, alert: true, dedupe_key: `limit:${limit}` },
+      )
+      if (created) asks.filed?.(ask.id)
+      agents.moved()
+    }
     const jobs = this.jobs!
     const tools = secrets.hidden([
       ...toolsFor("access", actionTools(agents.offered(actions))),
@@ -99,8 +121,21 @@ export class Machine extends DurableObject<Env> {
         (one) => !refusedOffLocal("access", one.name, true) && !one.path.startsWith("log/settings"),
       )
       .map((one) => `${one.method} ${one.path}`)
+      .concat(this.env.SHELL ? ["GET shell"] : [], this.env.SHELL_NET ? ["GET shell/net"] : [])
     const app = httpHandler([
       route("/api/offers", () => Response.json({ offers })),
+      // Where its files are, and whose it is: the page has a disk for each machine, and ends its Linux
+      // when this is another one than it was.
+      ...(this.env.SHELL
+        ? [
+            route("/api/shell", () =>
+              Response.json({
+                files: this.env.SHELL,
+                machine: this.env.MACHINE,
+              }),
+            ),
+          ]
+        : []),
       route("/mcp", ({ request }) =>
         asClient(() =>
           serveMcp(request, tools, () => gatewayInstructions(this.parts.apps.gateway)),
@@ -142,6 +177,9 @@ export class Machine extends DurableObject<Env> {
       jobs,
       agents,
       handle: async (entry) => {
+        const { method } = entry.request
+        const no = method !== "GET" && brings.test(entry.url.pathname) && this.full()
+        if (no) return Response.json({ error: no }, { status: 507 })
         // Whose word it is decides what it allows: a token's request, a page's and /mcp's are not theirs.
         const answer = await agents.said(
           entry.person === true && entry.url.pathname.startsWith("/api/"),
@@ -152,6 +190,77 @@ export class Machine extends DurableObject<Env> {
       },
       sockets: new DocSockets(this.docs!, ownerAccess),
     }
+  }
+
+  private shell: Shell | undefined
+  private async shellOver(db: Db): Promise<Shell> {
+    const { AGENTS } = this.env
+    const shell = (this.shell = new Shell({
+      db,
+      pages: () => AGENTS.shells(),
+      say: (page, text) => AGENTS.tellShell(page, text),
+      changed: () => this.parts.agents.moved(),
+    }))
+    await shell.load()
+    return shell
+  }
+  /** What the page with the shell says, and that it is gone (guard.ts). */
+  async shellSaid(page: string, said: string): Promise<void> {
+    await this.ready()
+    await this.shell?.heard(page, said)
+  }
+  async shellLeft(page: string): Promise<void> {
+    await this.ready()
+    await this.shell?.left(page)
+  }
+
+  // ---- limits (limits.ts) ---------------------------------------------------------------------
+
+  private tell: ((reached: Reached) => Promise<void>) | undefined
+  /** A limit was reached: the guard says so, once a day for each. */
+  async limited(reached: string): Promise<void> {
+    await this.ready()
+    await this.tell!(JSON.parse(reached) as Reached)
+  }
+  private most!: Most
+  private wasFull = false
+  /** Why nothing more is kept here now; undefined where there is room. */
+  private full(): string | undefined {
+    const now = this.ctx.storage.sql.databaseSize >= this.room.most
+    if (now && !this.wasFull) this.tellFull()
+    this.wasFull = now
+    return now ? full(this.most).why : undefined
+  }
+  /** Why a step can't begin now: each that is under way may leave as much as a megabyte. */
+  private async fullFor(steps: () => Promise<number>): Promise<string | undefined> {
+    const no = this.full()
+    if (no !== undefined) return no
+    const most = this.room.most + 2 * beyond(this.room.most)
+    const left = (most - this.ctx.storage.sql.databaseSize) / (1 << 20)
+    // So many at once are seldom, and seldom is it so near.
+    if (left > 1000 || (await steps()) + 1 <= left) return undefined
+    return this.room.full()
+  }
+  /** Whether what is typed in a moment may be more than there is room for. */
+  private tight(): boolean {
+    return this.ctx.storage.sql.databaseSize > this.room.most - tightMb * (1 << 20)
+  }
+  /** What the database holds each of its writes to. */
+  private get room(): Room {
+    return {
+      most: this.most.storage_mb * (1 << 20),
+      full: () => {
+        this.tellFull()
+        return full(this.most).why
+      },
+    }
+  }
+  private tellFull(): void {
+    this.ctx.waitUntil(this.env.HOST.atLimit("storage_mb").catch(() => undefined))
+  }
+  /** Computing that was set aside came back (guard.ts). */
+  async returned(): Promise<void> {
+    await (await this.ready()).jobs.returned()
   }
 
   private docs: DocStore | undefined
@@ -171,10 +280,13 @@ export class Machine extends DurableObject<Env> {
       hold: (work) => this.ctx.waitUntil(work),
       jobs: () => this.jobs!,
       net: this.env.AGENTS,
+      ...(this.env.SHELL ? { shell: await this.shellOver(db) } : {}),
+      most: this.most,
+      full: () => this.full(),
       actions: () => actions,
     })
     const { log, secrets } = this.parts
-    const docs = (this.docs = new DocStore(db, { writer: true }))
+    const docs = (this.docs = new DocStore(db, { writer: true, tight: () => this.tight() }))
     const jobs = (this.jobs = new Jobs({
       db,
       sealer,
@@ -182,6 +294,9 @@ export class Machine extends DurableObject<Env> {
       log,
       beside: this.parts.beside,
       host: this.env.HOST,
+      most: this.most,
+      full: () => this.full(),
+      fullFor: (steps) => this.fullFor(steps),
       here,
       hold: (work) => this.ctx.waitUntil(work),
       createAgent: (asked, run) => this.parts.agents.start(asked, run),
@@ -265,9 +380,12 @@ export class Machine extends DurableObject<Env> {
     this.open.add(server)
     void sockets.open(peer)
     server.addEventListener("message", ({ data: said }) => {
-      void sockets.message(
-        peer,
-        typeof said === "string" ? said : Buffer.from(said as unknown as ArrayBuffer),
+      // The person's own typing goes on a little beyond the limit, and a refusal is told to them.
+      void writing("person", () =>
+        sockets.message(
+          peer,
+          typeof said === "string" ? said : Buffer.from(said as unknown as ArrayBuffer),
+        ),
       )
     })
     server.addEventListener("close", () => {

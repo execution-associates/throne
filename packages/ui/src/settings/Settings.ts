@@ -1,7 +1,7 @@
 import { Icon } from "../icons.ts"
 import type { Html } from "effect/ui/html"
 import { machineOf, ownAgents, isTerminal } from "../domain/fleet.ts"
-import { hasTerminals } from "../machines/machines.ts"
+import { agentsInTerminals } from "../machines/machines.ts"
 import { GatewaySection } from "../gateway/GatewaySection.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
@@ -153,7 +153,7 @@ const Page = (h: Html.H<AppMessage>, model: AppModel, row: SettingsRow) => {
         },
       })
     default:
-      return AgentSecretsPanel(h, { props: { machine: hasTerminals() }, onEmit })
+      return AgentSecretsPanel(h, { props: { machine: agentsInTerminals() }, onEmit })
   }
 }
 

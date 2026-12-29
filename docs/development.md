@@ -49,6 +49,23 @@ granted to each caller.
     `MODEL_URL`, `MODEL_KEY` and `MODELS` (`ModelSpec`, as JSON) say which there are, `OWN_MODEL_URL`
     where a person's own key goes, and `METER`, a binding with `may` and `spent`, refuses and counts.
     Without `METER` no model is asked but on a person's own key.
+  - `limits.ts` is what one machine may in a day (UTC) and in all, counted by the guard: runs begun and
+    computing by the day, runs that compute at once, requests of one part of a run and how long
+    it may go on, the shortest time between a schedule's firings, agents at work at once, agents that agents and
+    jobs start in a day, jobs of theirs that start by themselves, and storage. At a limit a run that is due waits in `job_flows`, a
+    schedule has one that waits and no more, and what somebody asks for is refused with when it goes on.
+    The person hears of each limit once a day in the Inbox, and the deployment by `METER`'s method
+    `limited({machine, limit, most, until})`, or by a line in the log where it has none. Computing
+    counts as Cloudflare measures it (`Measured`, a tail of each isolate); until it has said, it is as
+    long as the part lasted, and all that a part may when nothing was heard of it again. What is set
+    aside for a part under way is no limit reached: who needs it waits for it to come back. Storage is
+    held where every write passes (`db/room.ts`), by the size of the database after it, with a little
+    beyond the limit for what a person needs to get out and for what a run or a turn did already. Cloudflare
+    holds `requests` itself, and only once deployed: the runtime on your own machine lets all through.
+    How deep agents and jobs have started each other is kept with the agent, the run and the job
+    (`runDepth`, `agents.ts`). A script or `run_code` is refused its own machine's webhooks (`Net`,
+    `jobs/host.ts`), which would start at the beginning again; by way of a server elsewhere it can still
+    reach them, and then the day's limits are what ends it.
     `who.ts` keeps apart what the person typed on their page from what a client, an agent or a job
     says: only the first gives an agent an address to read, allows something, and starts its count of
     turns anew. `Agents.said` is where the machine says which it is. `question.ts` shows the person the
@@ -76,18 +93,83 @@ granted to each caller.
     from none; a page's frame may load some hundreds of files at once.
   - What a deployment gives the Worker, besides the bindings of `scripts/bundle.ts` (`Env`, `src/guard.ts`):
 
-    | Name                          |                                                                                       | Example                                                                                                                    |
-    | ----------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-    | `SEALING_KEY`                 | secret, and never changed: what is sealed opens with it alone                         | 32 random bytes in base64 (`openssl rand -base64 32`)                                                                      |
-    | `SITE`                        | the site's origin                                                                     | `https://throne.example`                                                                                                   |
-    | `PAGES`                       | the origin that has pages' frames and nothing else; without it they are on the site's | `https://throne-pages.example.workers.dev`                                                                                 |
-    | `MODEL_URL`                   | the models' provider, without `/v1/messages`; none, no agents                         | `https://api.anthropic.com`                                                                                                |
-    | `MODEL_KEY`                   | secret: the key for it                                                                |                                                                                                                            |
-    | `MODELS`                      | the first is the default; `price` is dollars for a million tokens                     | `[{"id":"a-model","context":200000,"max_tokens":8000,"price":{"input":1,"output":5,"cache_read":0.1,"cache_write":1.25}}]` |
-    | `OWN_MODEL_URL`               | where a person's own key is used; none, they can set none                             | `https://api.anthropic.com`                                                                                                |
-    | `METER`                       | a service binding with `may` and `spent`; none, no model but on a person's own key    |                                                                                                                            |
-    | `HOOKS_LIMIT`, `FRAMES_LIMIT` | rate limit bindings                                                                   | 120 and 1200 in 60 seconds                                                                                                 |
+    | Name                          |                                                                                                                                                | Example                                                                                                                                                                                                                                                                                                                                                                           |
+    | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+    | `SEALING_KEY`                 | secret, and never changed: what is sealed opens with it alone                                                                                  | 32 random bytes in base64 (`openssl rand -base64 32`)                                                                                                                                                                                                                                                                                                                             |
+    | `SITE`                        | the site's origin                                                                                                                              | `https://throne.example`                                                                                                                                                                                                                                                                                                                                                          |
+    | `PAGES`                       | the origin that has pages' frames and nothing else; without it they are on the site's                                                          | `https://throne-pages.example.workers.dev`                                                                                                                                                                                                                                                                                                                                        |
+    | `MODEL_URL`                   | the models' provider, without `/v1/messages`; none, no agents                                                                                  | `https://api.anthropic.com`                                                                                                                                                                                                                                                                                                                                                       |
+    | `MODEL_KEY`                   | secret: the key for it                                                                                                                         |                                                                                                                                                                                                                                                                                                                                                                                   |
+    | `MODELS`                      | the first is the default; `price` is dollars for a million tokens                                                                              | `[{"id":"a-model","context":200000,"max_tokens":8000,"price":{"input":1,"output":5,"cache_read":0.1,"cache_write":1.25}}]`                                                                                                                                                                                                                                                        |
+    | `OWN_MODEL_URL`               | where a person's own key is used; none, they can set none                                                                                      | `https://api.anthropic.com`                                                                                                                                                                                                                                                                                                                                                       |
+    | `METER`                       | a service binding with `may` and `spent`; none, no model but on a person's own key                                                             |                                                                                                                                                                                                                                                                                                                                                                                   |
+    | `LIMITS`                      | how much a machine may compute, ask for and keep, as JSON; `machines` sets it for one by its id (`Door.machine`). What is left out is as shown | `{"runs":2000,"runs_at_once":10,"cpu_minutes":30,"requests":1000,"schedule_seconds":60,"part_minutes":15,"agents_at_once":10,"agents":200,"agent_jobs":20,"storage_mb":1024,"shell_lines":32,"shell_lines_minute":200,"shell_lines_day":5000,"shell_hosts":500,"shell_ssh_minute":10,"shell_ssh_day":100,"shell_ssh_hosts":10,"shell_mb":1000,"machines":{"<id>":{"runs":5000}}}` |
+    | `HOOKS_LIMIT`, `FRAMES_LIMIT` | rate limit bindings                                                                                                                            | 120 and 1200 in 60 seconds                                                                                                                                                                                                                                                                                                                                                        |
+    | `SHELL`                       | the path on the site of the shell's files; without it there is no shell                                                                        | `/shell/1/`                                                                                                                                                                                                                                                                                                                                                                       |
+    | `SHELL_NET`                   | `on` gives a machine's shell the internet, as much of it as `LIMITS` says; without it the shell has no network                                 | `on`                                                                                                                                                                                                                                                                                                                                                                              |
 
+  - `src/shell` is the machine such a throne has where the deployment says so
+    (`SHELL`): a Linux in the person's own browser (unkernel, one processor in a
+    worker, so the page needn't be isolated from other origins), with herdr-core
+    in it. `ui/src/linux` starts it when a terminal is first asked for and speaks
+    to `hc connect` there. The page offers it to the machine over `/ws/shell`,
+    which the guard holds (`link.ts`); `shell.ts` has its terminals in the fleet
+    as `browser/t1` and asks its herdr-core what throne's own terminal actions
+    ask of any. What the page shows of a terminal goes straight to it. Any
+    program may run there, so of a terminal only its looks are taken from it, cut
+    short and once a second at most: labels and parents are throne's own, there
+    is no status, it is no agent whatever its program is called, and it is found
+    by its address alone (`inBrowser`, `protocol/src/inbox.ts`). What a screen
+    shows is never the person's word.
+  - Its disk is in the browser (OPFS), one for each machine and one tab at a
+    time, and sealed (`ui/src/linux/disk.ts`, AES-256-XTS, some 65 MB a second).
+    The key is the guard's, made at random and deleted with the machine. The
+    guard says it on `/ws/shell` alone, which only the signed-in person's page
+    opens, and the page keeps it nowhere: after a sign-out nobody reads the disk,
+    and it is there again when its person comes back.
+  - A page names its machine on both sockets. One whose browser has become
+    another person's is closed with 4409, ends its Linux and loads anew.
+  - `SHELL_NET` gives that Linux the internet through `relay.ts` at `/ws/net/`
+    (`ui/src/linux/net.ts` is the other end): names that are public, by an
+    address that was looked up and is public too, on ports 22, 80 and 443. It
+    needs no binding: the Worker opens the lines itself (`cloudflare:sockets`),
+    and asks `cloudflare-dns.com` for the addresses. A Worker opens no line to
+    Cloudflare's own addresses, so what is behind Cloudflare is not reached from
+    the shell (npm's registry is). A relay ends with the page it was opened for,
+    asks the guard before each line and each address, and holds two megabytes for
+    a page at most. The `shell_…` limits are counted for the machine, whatever
+    pages and relays it has, and are told as the others are, without what was
+    reached.
+  - What the site does for the shell:
+    - `bun packages/cloud/scripts/shell.ts <folder>` writes the files to
+      `<folder>/1/` (27 MB; a browser loads some 12 of them, packed, once
+      somebody opens a terminal). The site serves them at the path in `SHELL`,
+      on its own origin, to anybody, the folder `licences` with them, which has
+      to be reachable: Linux is under the GPL. Another set of files has another
+      number, and `SHELL` is changed after they are there.
+    - `web.mjs` and `_chunks/*.mjs` as `text/javascript`, `unkernel.wasm` as
+      `application/wasm`, `alpine.erofs` and `hc` as `application/octet-stream`,
+      each `Cache-Control: public, max-age=31536000, immutable`, and 404 for a
+      file that isn't there, never the page. Parts of a file (`Range`) need not
+      be answered: Cloudflare's static assets don't, and the page takes the
+      image whole. No `Cross-Origin-Opener-Policy` or `-Embedder-Policy`: they
+      would cost sign-in windows and pages' frames, and the shell needs neither.
+    - The page at `/open` has the policy it needs (`open.html`). One that the
+      site sends beside it holds as well, so that has to allow at least
+      `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self' blob:` and
+      `connect-src 'self' blob:`; `assets/worker-*.js`, where Linux runs, has its
+      own from the headers that it is sent with, if any, and needs the same.
+    - `/m/cloud/ws/shell` and `/m/cloud/ws/net/` go to `Door` as every socket of
+      the machine's does, their query with them, with `person: true`, and close
+      codes from 4000 on come back as they are. A page with a shell has these two
+      beside its others, for a moment three.
+    - `Door.endStreams(account)` as somebody signs out or the machine is locked:
+      it ends the shell's lines too. A page whose session ended in another way
+      has them for twelve minutes at most.
+  - Without `SHELL`, `GET /api/offers` has none of `POST terminals`,
+    `POST terminals/:address/keys`, `POST terminals/:address/close` and
+    `GET shell`, `GET /api/shell` is 404, and the page and the agents know of no
+    shell. `GET shell/net` is there with `SHELL_NET`.
   - Its tests ask nobody outside: names under `.example` are answered by the
     test itself (`hosts`, `test/running.ts`).
 - `mobile`: the iPhone app (Capacitor, Swift in `ios/App/App`), the same window
@@ -884,7 +966,7 @@ Throne keeps the keys agents, bots, jobs and scripts need, one kind of secret (`
 - `read_login` (`login`: an id or words of the title or url, `reveal`, `otp`, `terminal`) answers a linked login's username and urls; with `reveal` its password, from then on masked by the tap in every throne and after restarts (the login is kept as revealed in kv `secret_links`, never its value; `extraMasks`), the tap handed it before the answer; with `otp` its current one-time code, which throne computes from the item's `otpauth://` seed (`totp.ts`, RFC 6238), so a code costs no call. `search_secrets` lists the logins that match too (`logins`, `loginsTotal`). `throne secret otp LOGIN` and `throne secret login LOGIN [--password]` print them.
 - `search_secrets` (`query`, `limit` 20, at most 100) finds secrets whose name, note, reference or send host hold every word (case ignored, `_` and `-` as spaces), a name equal to the query first, then one starting with it, then names holding every word; Settings › Connections › Secrets has the same search above its list, which shows the first 100.
 - Who may read one: everything that reaches throne is trusted (its own agents and bots on any machine, the person's shell, claude.ai), so there is no gate by caller. `throne secret get NAME` and `throne secret exec [NAME | VAR=NAME]... -- cmd` read through `POST /api/secrets/values` on the local listener, saying who reads (`x-throne-reader`: the session's terminal, its bot, else your shell). `read_secret` is the tool any session may call, a bot's too.
-- What guards a value is where it ends up. `read_secret` answers `⟨secret NAME⟩` unless asked `reveal: true`. And throne masks (`mask-book.ts`): every value of 8 characters or more is replaced with `⟨secret NAME⟩` (as typed, as JSON writes it in a string, and as JSON inside that does) in every request on its way to a model, tool results included, so the model never reads a key a command printed or a file held. The tap does it for Claude Code on its own login. The model gateway (`llm/gateway.ts`) does it for every model it serves: Claude Code on another provider or on Codex, subagents' models, and omp on a provider connected in the setup, which reaches it at `/llm/openai/<provider>/chat/completions` in omp's own format and streams back untouched. Decision models, and what naming sends, go through the same. It is the value itself that is found: one an agent has altered (reversed, split, encoded) goes through as it is. A session can see one with `unmask_secret` (or `read_secret` with reveal and its terminal) until throne restarts: Claude Code's by its session id, omp's by its terminal (`x-throne-terminal`).
+- What guards a value is where it ends up. `read_secret` answers `⟨secret NAME⟩` unless asked `reveal: true`. And throne masks (`mask-book.ts`): every value of 8 characters or more is replaced with `⟨secret NAME⟩` (as typed, as JSON writes it in a string, and as JSON inside that does) in every request on its way to a model, tool results included, so the model never reads a key a command printed or a file held. The tap does it for Claude Code on its own login. The model gateway (`llm/gateway.ts`) does it for every model it serves: Claude Code on another provider or on Codex, subagents' models, and omp on a provider connected in the setup, which reaches it at `/llm/openai/<provider>/chat/completions` in omp's own format and streams back untouched. Decision models, and what naming sends, go through the same. It is the value itself that is found: one an agent has altered (reversed, split, encoded) goes through as it is. A session can see one with `unmask_secret` (or `read_secret` with reveal and its terminal) until throne restarts: Claude Code's by its session id, omp's by its terminal (`x-throne-terminal`). It hides a value as it is written: a job's script that is given a secret can print it another way (in base64, or backwards), and an agent that reads the run's log then has it. So it is on a machine of your own and in the cloud: a secret is as safe as the scripts it is given to.
 - Neither sends a request while it does not know the secrets. Throne tells the tap (`tap.sock`) and `throne llm` (`llm.sock`) at each change and within 5 s of their start (`network-secrets.ts`). While throne is down, as in a deploy, they keep what they were last told, and one that starts then reads `<state>/masks.sealed`, which throne seals with the key it seals the database's secrets with. With neither, a request waits 10 s after the start and is then refused with a 503 that says to start throne, which Claude Code tries again by itself.
 - Every session that nothing masks says so in a toast on its page, once per page load, with why (`unmaskedLabel`, `throne.unmasked`): the tap was down as it started, omp on a login or provider of its own, a profile's endpoint that is not throne's, another machine, the Agent SDK, or an environment of its own that goes around the tap. Bots too. `THRONE_TAP=0` is the person's own choice and is not said. Also not masked: a value re-encoded (base64, URL encoding) or cut by line breaks.
 - Each value served is a row in `secret_reads` (name, reader, when; 90 days), so `list_secrets` and Settings say how often each was served and to whom last; the tap's own reads are not counted. `list_secrets` also names the jobs that read each.

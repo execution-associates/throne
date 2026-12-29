@@ -217,13 +217,36 @@ export function nextOf(config: ScheduleConfig, after: number): number | null {
   return after + config.every_seconds * 1000
 }
 
+/** The shortest time between two firings of a schedule, in seconds. */
+export function shortestOf(config: ScheduleConfig): number {
+  if ("every_seconds" in config) return config.every_seconds
+  if ("once_at" in config) return Infinity
+  const { minutes, hours } = parseCron(config.cron)
+  const next = hours.some((hour) => hours.includes((hour + 1) % 24))
+  const gaps = minutes.map((minute, at) =>
+    at + 1 < minutes.length ? minutes[at + 1]! - minute : next ? 60 - minute + minutes[0]! : 60,
+  )
+  return Math.min(...gaps) * 60
+}
+
 export class JobStore {
   constructor(
     readonly db: Db,
     private readonly now: () => number = Date.now,
     /** Seals an HMAC webhook's secret, which must be read back to check a signature. */
     private readonly sealer?: Seal,
+    /** The shortest time between two firings of a schedule, where there is one. */
+    private readonly limits: { readonly leastSeconds?: number } = {},
   ) {}
+
+  /** Refuses a schedule that fires more often than it may. */
+  private seldom(config: ScheduleConfig): void {
+    const least = this.limits.leastSeconds
+    if (least !== undefined && shortestOf(config) < least)
+      throw new JobError(
+        `a schedule fires once in ${least} seconds here at the most: this one would fire ${shortestOf(config)} seconds after it did`,
+      )
+  }
 
   /**
    * One write to job_runs at a time. A run's row is written by every step of
@@ -555,6 +578,7 @@ export class JobStore {
     const id = `trg_${randomUUID().replace(/-/g, "").slice(0, 16)}`
     const at = this.now()
     const next = kind === "schedule" ? nextOf(config as ScheduleConfig, at) : null
+    if (kind === "schedule") this.seldom(config as ScheduleConfig)
     if (kind === "schedule" && next === null) throw new JobError("that time has gone by")
     const webhook = kind === "webhook"
     const key = webhook ? newHookKey(auth) : undefined
@@ -602,6 +626,8 @@ export class JobStore {
     const enabled = patch.enabled ?? trigger.enabled
     const next =
       trigger.kind === "schedule" && enabled ? nextOf(config as ScheduleConfig, this.now()) : null
+    if (trigger.kind === "schedule" && patch.config !== undefined)
+      this.seldom(config as ScheduleConfig)
     const key =
       patch.auth !== undefined && patch.auth !== trigger.auth
         ? await this.rekey(trigger, patch.auth)
@@ -768,6 +794,10 @@ export class JobStore {
     let next: number | null
     try {
       next = nextOf(config, Math.max(due, this.now()))
+      // One that was made when it might fire more often fires as often as it may now.
+      const least = due + (this.limits.leastSeconds ?? 0) * 1000
+      if (next !== null && next < least && !("once_at" in config))
+        next = "cron" in config ? nextOf(config, least - 1) : least
     } catch {
       next = null
     }

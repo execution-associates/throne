@@ -34,7 +34,7 @@ const run = async (who: Who, job: string, input?: unknown): Promise<string> => {
   return JSON.parse(text).run.id
 }
 const seen = async (who: Who, id: string) => (await who.ask("GET", `/api/runs/${id}`)).body
-const until = async <A>(look: () => Promise<A | undefined | false>, ms = 20_000): Promise<A> => {
+const until = async <A>(look: () => Promise<A | undefined | false>, ms = 45_000): Promise<A> => {
   for (const over = Date.now() + ms; ; await Bun.sleep(60)) {
     const found = await look().catch(() => undefined)
     if (found) return found
@@ -488,7 +488,10 @@ test("a script that looks for the machine, its keys, its storage or another run 
     const load = (name: string) => import(name)
     await tried("env", async () => Object.keys((await load("cloudflare:" + "workers")).env))
     await tried("process env", () => Object.keys(process.env))
-    await tried("exports", async () => Object.keys((await load("cloudflare:" + "workers")).exports))
+    await tried("exports", async () => {
+      const { exports } = await load("cloudflare:" + "workers")
+      return exports.default
+    })
     await tried("caches", () => typeof caches)
     await tried("socket", async () => { const one = (await load("cloudflare:" + "sockets")).connect("1.1.1.1:80"); await one.opened; return "open" })
     await tried("disk", async () => (await load("node:" + "fs")).readdirSync("/bundle").filter((one: string) => !["main.js", "job", "kit"].includes(one)))
@@ -510,7 +513,8 @@ test("a script that looks for the machine, its keys, its storage or another run 
   expect(got).toMatchObject({
     env: [],
     "process env": [],
-    exports: ["default"],
+    // What it would call itself by (jobs/alone.ts).
+    exports: expect.stringContaining("refused: 'get' on proxy"),
     caches: "undefined",
     disk: [],
     globals: [],

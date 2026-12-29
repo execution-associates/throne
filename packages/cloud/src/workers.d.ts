@@ -7,6 +7,8 @@ declare module "cloudflare:workers" {
     fetch?(request: Request): Response | Promise<Response>
     alarm?(): void | Promise<void>
   }
+  /** This Worker's own entrypoints. */
+  export const exports: object
   export abstract class RpcTarget {}
   export abstract class WorkerEntrypoint<Env = unknown, Props = unknown> {
     protected readonly ctx: {

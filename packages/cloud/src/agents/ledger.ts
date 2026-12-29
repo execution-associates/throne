@@ -1,5 +1,7 @@
 // What an account's agents asked of models, kept by its guard: each call is one row from before it is
-// made until the meter has heard what it used, so it is told of once, whatever is cut off between.
+// made until the meter has said that it heard what it used, so none is ever missed, whatever is cut
+// off between. One that the meter heard, and whose answer did not come back (this went meanwhile, or
+// the answer was late), is told again by the same id: a meter counts an id once, at its largest.
 import { inTime } from "./time.ts"
 import { type Asked, type Meter, type ModelEnv, priceOf, type Tokens, usdOf } from "./model.ts"
 
@@ -132,7 +134,8 @@ export class Ledger {
           await this.again()
           return
         }
-        this.storage.sql.exec("DELETE FROM model_calls WHERE id=?", row.id)
+        // Unless more was said of it while the meter heard this: then that is told too.
+        this.storage.sql.exec("DELETE FROM model_calls WHERE id=? AND tokens=?", row.id, row.tokens)
       }
     })
     return this.next

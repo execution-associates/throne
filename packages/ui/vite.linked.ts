@@ -8,10 +8,8 @@ import { xtermGlyphRuns } from "./vite.config.ts"
 
 const open = process.env.THRONE_LINKED === "open"
 const page = open ? "open.html" : "linked.html"
-const outDir = resolve(
-  import.meta.dirname,
-  open ? "../../.dev/open" : "../../desktop/connect/linked",
-)
+/** Where it goes unless `--outDir` says otherwise. */
+let outDir = resolve(import.meta.dirname, open ? "../../.dev/open" : "../../desktop/connect/linked")
 
 export default defineConfig({
   root: import.meta.dirname,
@@ -21,6 +19,7 @@ export default defineConfig({
     xtermGlyphRuns(),
     {
       name: "throne:linked-page",
+      configResolved: ({ root, build }) => void (outDir = resolve(root, build.outDir)),
       closeBundle: (error?: Error) => {
         if (!error) renameSync(resolve(outDir, page), resolve(outDir, "index.html"))
       },

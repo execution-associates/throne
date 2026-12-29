@@ -113,3 +113,18 @@ test("a doc is edited live, by its own account alone", async () => {
   // What a program would read there is looked through by nobody.
   expect(await first("account-ann-1", false)).toStartWith("closed")
 })
+
+test("a deployment without a shell says so, and nobody hears of one", async () => {
+  const { offers } = (await ann.ask("GET", "/api/offers")).body
+  expect(offers).toContain("GET fleet")
+  expect(
+    offers.filter((one: string) => /shell|^POST terminals(\/:address\/(keys|close))?$/.test(one)),
+  ).toEqual([])
+  expect((await ann.ask("GET", "/api/shell")).status).toBe(404)
+  for (const path of ["/ws/shell?page=12345678", "/ws/net/"]) {
+    const got = await ann.get(path, { headers: { upgrade: "websocket" } })
+    expect({ path, status: got.status }).toEqual({ path, status: 404 })
+  }
+  const names = (await ann.rpc("tools/list", {})).result.tools.map((one: any) => one.name)
+  expect(names).not.toContain("start_terminal")
+})

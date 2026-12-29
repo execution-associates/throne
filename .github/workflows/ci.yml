@@ -47,6 +47,7 @@ jobs:
           tar xzf "$RUNNER_TEMP/core.tar.gz" -C "$HOME/.local/bin" herdr-core
           ln -s herdr-core "$HOME/.local/bin/hc"
           bunx @puppeteer/browsers install chrome-headless-shell@stable --path "$HOME/browsers"
+          bun packages/cloud/scripts/shell.ts
       - name: Verify
         env:
           THRONE_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres

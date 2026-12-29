@@ -1,9 +1,34 @@
 // The site's part of a request, for a test: it says whose it is, which the site does after a sign-in.
 import { WorkerEntrypoint } from "cloudflare:workers"
+import { connect } from "cloudflare:sockets"
 import { machineUrl, openUrl } from "../src/address.ts"
+import { outside } from "../src/shell/relay.ts"
 import type { Asked, Spent } from "../src/agents/model.ts"
 import { Net as Real } from "../src/jobs/host.ts"
-export { AgentHost, Door, Guard, Host } from "../src/worker.ts"
+export { AgentHost, Door, Guard, Host, Measured } from "../src/worker.ts"
+
+// The shell's internet: three names, and one server behind each public address, the test's own.
+outside.addresses = async (name) =>
+  // As many public addresses as a test asks for: each is that server too.
+  name.startsWith("n-")
+    ? [`93.184.217.${name.split(/[-.]/)[1]}`]
+    : ({
+        "tides.example.org": ["93.184.216.34"],
+        // The origin of agents' pages, in the shell's tests.
+        "pages.example.org": ["93.184.216.34"],
+        "inside.example.org": ["10.0.0.7"],
+        "both.example.org": ["93.184.216.34", "127.0.0.1"],
+        // A name that is an address, and nobody's.
+        "93-184-216-34.nip.io": ["93.184.216.34"],
+      }[name] ?? [])
+let behind = 0
+outside.dial = (address, port) => {
+  if (!/^93\.184\.21[67]\./.test(address)) throw new Error(`a test dialled ${address}:${port}`)
+  return connect(
+    { hostname: "127.0.0.1", port: behind },
+    { allowHalfOpen: true, secureTransport: "off" },
+  ) as never
+}
 
 /**
  * The internet, for a test, where nobody else is: names under .example are the test's own servers
@@ -37,6 +62,8 @@ interface Env {
   readonly PAGES?: string
   /** Where the test itself answers, if it does (outside.ts). */
   readonly OUTSIDE?: string
+  /** And for the shell, over TCP. */
+  readonly TCP?: string
 }
 /** What the site does with a whole machine. */
 const does: Record<string, (door: Env["DOOR"], whose: string) => Promise<Response>> = {
@@ -48,6 +75,7 @@ const does: Record<string, (door: Env["DOOR"], whose: string) => Promise<Respons
 }
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    behind = Number(env.TCP)
     // A browser says it by the cookie of its sign-in, as the site's own does.
     const cookie = /(?:^|; )account=([^;]+)/.exec(request.headers.get("cookie") ?? "")?.[1]
     const whose = request.headers.get("x-test-account") ?? cookie
@@ -92,4 +120,14 @@ export class TestMeter extends WorkerEntrypoint<Env> {
   async spent(spent: Spent) {
     await this.tell("spent", spent)
   }
+  async limited(of: object) {
+    await this.tell("limited", of)
+  }
+}
+/** One from before there were limits to report. */
+export class PlainMeter extends WorkerEntrypoint<Env> {
+  may() {
+    return null
+  }
+  spent() {}
 }

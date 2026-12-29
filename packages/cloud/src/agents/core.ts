@@ -1,7 +1,9 @@
 // The cloud's small herdr-core. Throne's actions ask their machine two things: which terminals there
 // are, and to do something with one. Here each agent is a terminal, live until it is archived, whose
 // labels are those of throne's own SDK agents (server/src/sdk), and its conversation is a file of the
-// name that they give it. All else that herdr-core does needs a machine, and is refused in one sentence.
+// name that they give it. The terminals of the shell in the person's browser are another machine's
+// beside them (shell/shell.ts). All else that herdr-core does needs a machine, and is refused in one
+// sentence.
 import type { Db } from "@throne/chat-server/pg"
 import { type Fleet, maskedLabel, type Terminal, unmaskedLabel } from "@throne/protocol"
 import { permissionDialog } from "../../../server/src/dialogs.ts"
@@ -10,6 +12,7 @@ import type { SdkSpec, SdkState } from "../../../server/src/sdk/runner.ts"
 import type { Session } from "../../../server/src/transcript.ts"
 import { Transcripts } from "../../../server/src/transcript.ts"
 import { home } from "../files/store.ts"
+import { browser, inBrowser, type Shell } from "../shell/shell.ts"
 import type { SdkAgents } from "./sdk.ts"
 import { mostDeep, speaker } from "./who.ts"
 import type { Dialog, Status, Turns } from "./turns.ts"
@@ -90,7 +93,11 @@ class CloudTranscripts extends Transcripts {
 }
 
 export interface CoreDeps {
+  /** Counts an agent that an agent or a job starts, or answers why it may not (limits.ts). */
+  readonly mayAgent: () => Promise<{ readonly why: string } | null>
   readonly db: Db
+  /** The shell in the person's browser, where the deployment has one. */
+  readonly shell?: Shell
   /** The model a new agent has when none is named. */
   readonly model: string
   readonly changed: () => void
@@ -129,7 +136,10 @@ export class Core implements SdkAgents {
     return {
       core: "cloud",
       connected: true,
-      terminals: [...this.agents.values()].map((one) => this.terminal(one)),
+      terminals: [
+        ...[...this.agents.values()].map((one) => this.terminal(one)),
+        ...(this.deps.shell?.terminals() ?? []),
+      ],
     }
   }
   /** By throne's own rule, from what herdr-core would say of it. */
@@ -218,7 +228,9 @@ export class Core implements SdkAgents {
     (await this.answer(method, params)) as T
 
   private async answer(method: string, params: Record<string, unknown>): Promise<unknown> {
-    if (method === "machine.list") return { machines: [] }
+    const { shell } = this.deps
+    if (method === "machine.list")
+      return { machines: shell?.open ? [{ name: browser, state: "connected" }] : [] }
     if (method === "file.read")
       return this.turns.lines(
         /([\w-]+)\.jsonl$/.exec(String(params.path))?.[1] ?? "",
@@ -226,6 +238,7 @@ export class Core implements SdkAgents {
         Number(params.limit ?? 200),
       )
     if (!method.startsWith("terminal.")) throw new CoreError(refuses, "unsupported", 409)
+    if (shell && inBrowser(String(params.terminal))) return shell.call(method, params)
     const agent = this.agents.get(String(params.terminal))
     if (!agent) throw gone()
     switch (method) {
@@ -267,6 +280,7 @@ export class Core implements SdkAgents {
         this.agents.delete(agent.address)
         await this.deps.db.run("DELETE FROM cloud_agents WHERE address=?", agent.address)
         this.moved()
+        await this.deps.shell?.ended(agent.address)
         return {}
       default:
         throw new CoreError(refuses, "unsupported", 409)
@@ -330,10 +344,12 @@ export class Core implements SdkAgents {
 
   // ---- a program in a new terminal --------------------------------------------------------------
 
-  /** Throne starts two kinds here: an SDK agent's runner, and one that goes on with a conversation. */
+  /** Throne starts a shell in the browser, and two kinds of its own here: an SDK agent's runner, and one that goes on with a conversation. */
   readonly run = async (params: Record<string, unknown>): Promise<{ address: string }> => {
     const argv = params.argv as string[]
     const labels = { ...(params.labels as Record<string, string>) }
+    if (labels["throne.kind"] === "terminal" && this.deps.shell)
+      return this.deps.shell.run(params, labels)
     const resumed = argv.indexOf("--resume")
     const fresh = argv[0] === "sdk-run"
     if (labels["throne.harness"] !== "claude-sdk" || (!fresh && resumed < 0))
@@ -344,6 +360,11 @@ export class Core implements SdkAgents {
         "unsupported",
         409,
       )
+    // The person's own are no number: what starts itself is counted.
+    if (fresh && speaker().depth > 0) {
+      const no = await this.deps.mayAgent()
+      if (no) throw new CoreError(no.why, "unsupported", 429)
+    }
     // What it sends its model is masked here (turns.ts), as at throne's own gateway.
     delete labels[unmaskedLabel]
     labels[maskedLabel] = "1"
