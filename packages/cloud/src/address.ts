@@ -43,6 +43,11 @@ const askers: Readonly<Record<Asker, string>> = {
 }
 /** Where the door itself asks a machine for the person's open page. */
 export const personsPage = `https://${askers.person}`
+/**
+ * Where the door asks the guard for what counts and ends a relay (shell/relay.ts). What is told there
+ * is believed, so nobody but the door gets to it: no address that comes in turns into this one.
+ */
+export const relayDoor = "https://relay.throne.internal"
 export const askerOf = (url: URL): Asker =>
   url.host === askers.person ? "person" : url.host === askers.account ? "account" : "nobody"
 

@@ -1,6 +1,7 @@
 import { createCipheriv, randomBytes } from "node:crypto"
+import { crc32 } from "node:zlib"
 import { expect, test } from "vitest"
-import { type DiskFile, sealed, xts } from "./disk.ts"
+import { type DiskFile, isUnreadable, sealed, xts } from "./disk.ts"
 
 const sector = 512
 const key = new Uint8Array(randomBytes(64))
@@ -73,4 +74,30 @@ test("what is written is read again with the key alone, and what never was is em
   other.read(all, { at: 0 })
   expect(Buffer.from(all).includes("OPENSSH")).toBe(false)
   expect(() => file.read(new Uint8Array(100), { at: 3 })).toThrow("part of a sector")
+})
+
+test("a header that another key wrote, or that was lost, is no empty disk", async () => {
+  const header = () => {
+    const said = new TextEncoder().encode(JSON.stringify({ v: 1, identity: "x" }))
+    const out = new Uint8Array(4096)
+    out.set(new TextEncoder().encode("KWOPFSH1"))
+    new DataView(out.buffer).setUint32(8, said.length, true)
+    new DataView(out.buffer).setUint32(12, crc32(said), true)
+    out.set(said, 16)
+    return out
+  }
+  const under = folder()
+  expect(await isUnreadable(sealed(under, key))).toBe(false)
+  const meta = await sealed(under, key).open("meta", true)
+  expect(await isUnreadable(sealed(under, key))).toBe(false)
+  // unkernel writes the second first, and either is enough.
+  meta.write(header(), { at: 4096 })
+  expect(await isUnreadable(sealed(under, key))).toBe(false)
+  expect(await isUnreadable(sealed(under, new Uint8Array(randomBytes(64))))).toBe(true)
+  meta.write(header().fill(9, 20, 30), { at: 4096 })
+  expect(await isUnreadable(sealed(under, key))).toBe(true)
+  // What was on it, and nothing that says so.
+  const lost = folder()
+  await lost.open("e0")
+  expect(await isUnreadable(sealed(lost, key))).toBe(true)
 })

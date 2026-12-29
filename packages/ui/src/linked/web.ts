@@ -550,6 +550,12 @@ const sessions =
     }
   }
 
+/** The same, of this machine alone: the site does nothing to another (machines/cloud.ts, `names`). */
+const named = (id: string, init: RequestInit): RequestInit => {
+  const headers = new Headers(init.headers)
+  headers.set("throne-machine", id)
+  return { ...init, headers }
+}
 const cloud: CloudSite = {
   about: async () => {
     const answer = await ask("/api/cloud", { signal: AbortSignal.timeout(20_000) })
@@ -561,14 +567,14 @@ const cloud: CloudSite = {
       null
     )
   },
-  touch: () => json("/api/cloud/touch", post({})),
-  lock: async () => {
-    const answer = await ask("/api/cloud/lock", { ...post({}), keepalive: true })
-    // Whoever is signed out, or has none any more, has it closed as well.
+  touch: (id) => json("/api/cloud/touch", named(id, post({}))),
+  lock: async (id) => {
+    const answer = await ask("/api/cloud/lock", { ...named(id, post({})), keepalive: true })
+    // Whoever is signed out, or has none any more or another, has it closed as well.
     if (answer.status >= 500) throw new Error("unreachable")
   },
-  setTimes: async (times) => {
-    const answer = await ask("/api/cloud/times", post(times))
+  setTimes: async (id, times) => {
+    const answer = await ask("/api/cloud/times", named(id, post(times)))
     if (answer.status === 403) throw new Error("fresh")
     if (!answer.ok) throw new Error("unreachable")
     return (await answer.json()) as typeof times
@@ -629,6 +635,12 @@ export const web: Host = {
   onSignedOut: (then) => {
     if (otherTabs) otherTabs.onmessage = then
   },
+  // Each page that opens writes down who it found (`user`), and the browser tells the others.
+  onAnother: (then) =>
+    window.addEventListener("storage", ({ key, oldValue, newValue }) => {
+      if (key === lastUser && oldValue !== null && newValue !== null && oldValue !== newValue)
+        then()
+    }),
   seen,
   visit: (path) => {
     const url = onSite(path, location.origin)

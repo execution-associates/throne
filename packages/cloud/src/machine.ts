@@ -92,10 +92,14 @@ export class Machine extends DurableObject<Env> {
     const actions = await this.actionsOver(db)
     const { secrets, agents } = this.parts
     const { asks } = agents
-    this.tell = async ({ limit, why }) => {
+    this.tell = async ({ limit, why, nearly }) => {
       const { ask, created } = await asks.asks.create(
         { address: "", title: "Throne" },
-        { question: why, alert: true, dedupe_key: `limit:${limit}` },
+        {
+          question: why,
+          alert: true,
+          dedupe_key: `limit:${limit}${nearly ? ":nearly" : ""}`,
+        },
       )
       if (created) asks.filed?.(ask.id)
       agents.moved()

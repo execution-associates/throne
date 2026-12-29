@@ -28,6 +28,11 @@ export async function run(s: System) {
   let frames = "'none'"
   const more = async (request: Request, url: URL) => {
     const { pathname, search } = url
+    // Each names the machine that it means, and gets to no other.
+    if (/^\/(m\/cloud\/|api\/cloud\/(touch|lock|times)$)/.test(pathname)) {
+      const names = request.headers.get("throne-machine") ?? url.searchParams.get("throne-machine")
+      if (names !== "c_ada0000001") return no("another_machine", 409)
+    }
     if (pathname.startsWith("/m/cloud/")) {
       if (cloud.away) return no("away", 503)
       if (!cloud.open) return no("locked", 423)

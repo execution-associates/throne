@@ -1,6 +1,7 @@
 // The desktop app's own page for machines behind a site (linked.html): the same App as throne's
 // page (main.ts), bundled in the app, over the link instead of a connection of its own. Neither
 // the site nor a machine serves any of its code.
+import { startAnew } from "../machines/anew.ts"
 import "@xterm/xterm/css/xterm.css"
 import "../app.css"
 import "../fonts.css"
@@ -68,6 +69,9 @@ export const start = async (host: Host) => {
   if (request) return void (await letAssistantIn(host, request))
   // Until a machine is open, there is only the list to leave (machines/links.ts has the rest).
   host.onSignedOut?.(() => location.assign("/"))
+  host.onAnother?.(startAnew)
+  // For the browser's other tabs, which hear of it.
+  if (host.signIn.at === "here") void host.signIn.who().catch(() => undefined)
   // Somebody who has a cloud machine needs no other: it is the one this page begins with, unless
   // this tab had another open.
   const last = sessionStorage.getItem(openKey)

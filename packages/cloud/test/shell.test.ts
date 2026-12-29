@@ -1,6 +1,6 @@
 // The shell in the person's browser, in a real Chrome over a cloud machine: an agent and its person
 // are at the same terminals, by throne's own tools and its own terminal face.
-import { afterAll, beforeAll, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -38,6 +38,10 @@ const signedIn = (request: Request) => ({
 let late = 0
 /** Whether the site has the machine locked: it lets nobody in, and says why. */
 let locked = false
+/** What a page at /open asked without a name for the machine. */
+const unnamed: string[] = []
+/** What the site calls an account's machine. */
+const idOf = (account: string) => `c_${account.replaceAll("-", "")}`
 /** The site: its page, the shell's files, and the rest by the account's own door. */
 const site = Bun.serve<Peer>({
   hostname: "127.0.0.1",
@@ -47,16 +51,28 @@ const site = Bun.serve<Peer>({
     const url = new URL(request.url)
     const { search } = url
     const who = signedIn(request)
-    // The page at /open has the machine below /m/cloud, and asks the site itself whose it is.
+    // The page at /open has the machine below /m/cloud, and asks the site itself whose it is. It names
+    // the machine that it means each time, and gets to no other.
+    const theirs = idOf(who["x-test-account"])
+    if (/^\/(m\/cloud|api\/cloud)\/./.test(url.pathname)) {
+      const names = request.headers.get("throne-machine") ?? url.searchParams.get("throne-machine")
+      if (names === null) unnamed.push(url.pathname)
+      if (names !== null && names !== theirs)
+        return url.pathname.startsWith("/m/")
+          ? Response.json({}, { status: 409, headers: { "throne-site": "another_machine" } })
+          : new Response(null, { status: 404 })
+    }
     const pathname = url.pathname.replace(/^\/m\/cloud(?=\/)/, "")
     if (pathname === "/api/me")
-      return Response.json({ user: { id: who["x-test-account"], email: "ann@example.org" } })
+      return Response.json({
+        user: { id: who["x-test-account"], email: `${who["x-test-account"]}@example.org` },
+      })
     if (locked && url.pathname.startsWith("/m/cloud/"))
       return Response.json({}, { status: 423, headers: { "throne-site": "locked" } })
     if (pathname === "/api/cloud")
       return Response.json({
         machine: {
-          id: "c_ann0000001",
+          id: theirs,
           name: "Cloud",
           open: !locked,
           times: { idle: 1e9, longest: 1e10 },
@@ -97,6 +113,14 @@ const site = Bun.serve<Peer>({
     const file = Bun.file(join(built, pathname === "/open/" ? "open/index.html" : pathname))
     if (pathname === "/" || !(await file.exists()))
       return new Response(Bun.file(join(built, "index.html")))
+    // Linux runs in this one, and has the page's policy and npm's registry.
+    if (/\/assets\/worker-/.test(pathname))
+      return new Response(file, {
+        headers: {
+          "content-security-policy":
+            "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://registry.npmjs.org",
+        },
+      })
     // The whole, also to whoever asks for a part of it, as Cloudflare's static assets answer.
     return new Response(file)
   },
@@ -124,6 +148,9 @@ const site = Bun.serve<Peer>({
     close: (socket) => socket.data.peer?.close(),
   },
 })
+/** Stands for npm's registry: Chrome is told that it is here. */
+const asked: Array<{ path: string; headers: Headers }> = []
+let registry: Bun.Server<undefined>
 /** How much the last one there was sent. */
 let sent = 0
 /** What is behind every public address that the shell reaches. */
@@ -201,16 +228,34 @@ beforeAll(async () => {
     { cwd: join(homedir(), "browsers"), absolute: true },
   )
   if (!executablePath) throw new Error("Missing sandbox Chrome; run bun run setup")
+  await Bun.$`openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=registry.npmjs.org -keyout ${join(built, "key.pem")} -out ${join(built, "cert.pem")}`.quiet()
+  registry = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: { key: Bun.file(join(built, "key.pem")), cert: Bun.file(join(built, "cert.pem")) },
+    fetch(request) {
+      asked.push({ path: new URL(request.url).pathname, headers: new Headers(request.headers) })
+      return Response.json(
+        { dist: { tarball: "https://registry.npmjs.org/tide/-/tide-1.0.0.tgz" } },
+        { headers: { "access-control-allow-origin": "*" } },
+      )
+    },
+  })
   browser = await puppeteer.launch({
     executablePath,
     userDataDir: profile,
-    args: ["--no-sandbox"],
+    args: [
+      "--no-sandbox",
+      "--ignore-certificate-errors",
+      `--host-resolver-rules=MAP registry.npmjs.org:443 127.0.0.1:${registry.port}`,
+    ],
     defaultViewport: { width: 1300, height: 850 },
   })
 }, 240_000)
 afterAll(async () => {
   await browser?.close()
   void site.stop(true)
+  void registry?.stop(true)
   tcp.stop(true)
   for (const one of [built, profile]) rmSync(one, { recursive: true, force: true })
 })
@@ -297,8 +342,8 @@ test("Run that in a shell so I can see it: a terminal opens beside the agent, an
   const asked = requests.length
   does("Run that in a shell so I can see it", [
     uses("start_terminal", {}),
+    // Its answer is the screen as the command has ended: nothing else is asked.
     (at) => uses("send_terminal", { address: at, text: "echo $((40+2)) > n; cat n; uname -m" }),
-    (at) => uses("read_terminal", { address: at }),
     "It is an arm64 machine.",
   ])
   // As the person says it, on the page that they have open.
@@ -371,6 +416,25 @@ test("on a phone a terminal behind the conversation has room for lines, and its 
   await desk.setViewport({ width: 1300, height: 850 })
   await desk.goto(`http://127.0.0.1:${site.port}/agent/${parent}`)
   await shows(desk, /⇒/)
+}, 240_000)
+
+test("what a command comes to is one answer, also of a slow one, and programs are there to install", async () => {
+  does("count slowly", [
+    () =>
+      uses("send_terminal", { address, text: "clear; for i in 1 2 3; do echo n$i; sleep 1; done" }),
+    () => uses("send_terminal", { address, text: "clear; sleep 30", seconds: 1 }),
+    () => uses("send_terminal_keys", { address, keys: ["ctrl+c"] }),
+    () => uses("read_terminal", { address, seconds: 5 }),
+    "Counted.",
+  ])
+  const agent = await start(ann, "count slowly")
+  await stands(ann, agent, "done", 60_000)
+  const answers = [...(await said(ann, agent)).matchAll(/ended\W+(true|false)/g)].map(
+    (one) => one[1],
+  )
+  expect(answers).toEqual(["true", "false", "true"])
+  expect(await said(ann, agent)).toMatch(/n1\\+nn2\\+nn3/)
+  expect(await run("cat /etc/apk/repositories")).toMatch(/(v[\d.]+)\/main\n[^]*\1\/community$/)
 }, 240_000)
 
 test("a program that takes the whole screen is used by keys", async () => {
@@ -507,9 +571,24 @@ const taken = (id: number, bytes: number) => {
 const headers = { "x-test-account": whose, "x-test-person": "1" }
 const socketTo = (path: string) =>
   new WebSocket(`${base.replace("http", "ws")}${path}`, { headers } as never)
+let pagesMade = 0
+/** Another page of the person's with a shell, for a relay of its own: what it calls itself. */
+const aPage = async (): Promise<string> => {
+  const machine = /machine=(\w+)/.exec(lastPage())![1]!
+  const search = `page=a-page-of-its-own-${++pagesMade}&machine=${machine}`
+  const socket = socketTo(`/ws/shell?${search}`)
+  await new Promise((done) => socket.addEventListener("message", done))
+  others.push(socket)
+  return search
+}
+// None of them has a Linux, and throne would ask one for a terminal while the real page is loaded anew.
+const others: WebSocket[] = []
+afterEach(() => {
+  for (const one of others.splice(0)) one.close()
+})
 /** A relay of the person's own, spoken to as their page does; what it said, and when it was closed. */
-const relay = async (of = lastPage(), reads = true) => {
-  const socket = socketTo(`/ws/net/?${of}`)
+const relay = async (of?: string, reads = true) => {
+  const socket = socketTo(`/ws/net/?${of ?? (await aPage())}`)
   socket.binaryType = "arraybuffer"
   const closed: Record<number, number> = {}
   const there = new Set<number>()
@@ -519,16 +598,25 @@ const relay = async (of = lastPage(), reads = true) => {
     const id = new DataView(bytes.buffer).getUint32(1, true)
     if (bytes[0] === 1) there.add(id)
     if (bytes[0] === 4) closed[id] = bytes[5]!
+    // Said back by whoever reads.
+    if (bytes[0] === 5 && reads) socket.send(bytes)
     if (bytes[0] !== 2) return
     got[id] = (got[id] ?? 0) + bytes.length - 5
     if (!reads) return
-    socket.send(taken(0, bytes.length - 5))
     socket.send(taken(id, bytes.length - 5))
   })
-  const over = new Promise<void>((done) => socket.addEventListener("close", () => done()))
+  const closes = new Promise<void>((done) => socket.addEventListener("close", () => done()))
+  /** It is ended; waited for no longer than that takes. */
+  const ended = () => {
+    const late = Bun.sleep(30_000).then(() => {
+      throw new Error("the relay went on")
+    })
+    late.catch(() => undefined)
+    return Promise.race([closes, late])
+  }
   const open = await Promise.race([
     new Promise<boolean>((done) => socket.addEventListener("open", () => done(true))),
-    over.then(() => false),
+    closes.then(() => false),
   ])
   const all = () => Object.values(got).reduce((sum, one) => sum + one, 0)
   /** Opens a line there, and asks for so much. */
@@ -537,9 +625,39 @@ const relay = async (of = lastPage(), reads = true) => {
     await until(async () => there.has(id))
     socket.send(packet(2, id, `GET /big-${bytes} HTTP/1.1\r\nHost: tides\r\n\r\n`))
   }
-  return { socket, closed, there, open, over, got, all, ask }
+  return {
+    socket,
+    closed,
+    there,
+    open,
+    get over() {
+      return ended()
+    },
+    got,
+    all,
+    ask,
+  }
 }
 const [blocked, throttled] = [0x48, 0x49]
+
+test("npm's registry is read by the browser itself, as nobody, and by its plain address alone", async () => {
+  expect(await run("cat ~/.npmrc ~/.yarnrc.yml")).toContain("registry=http://registry.npmjs.org/")
+  const before = heard.length
+  expect(
+    await run("wget -qO- --header 'Authorization: Bearer x' http://registry.npmjs.org/tide"),
+  ).toContain("http://registry.npmjs.org/tide/-/tide-1.0.0.tgz")
+  expect(asked).toHaveLength(1)
+  expect(asked[0]!.path).toBe("/tide")
+  for (const name of ["authorization", "cookie", "referer"])
+    expect(asked[0]!.headers.get(name)).toBeNull()
+  // It is written to by nobody, and what is asked by HTTPS goes the way of all else.
+  for (const line of [
+    "wget -qO- --post-data x http://registry.npmjs.org/tide",
+    "wget -T 5 -qO- --no-check-certificate https://registry.npmjs.org/tide",
+  ])
+    expect(await run(`${line} && echo REACHED`)).not.toContain("REACHED")
+  expect([asked.length, heard.length]).toEqual([1, before])
+}, 240_000)
 
 test("a large download and a large upload go through whole, also to a program that is slow to read", async () => {
   const size = 12_000_000
@@ -567,8 +685,7 @@ test("what isn't read piles up nowhere: a relay sends no more than there is room
   await Bun.sleep(700)
   // One line has half a megabyte under way, and what was read with the last of it.
   expect(one.all()).toBeLessThan((1 << 19) + (1 << 17))
-  // The page has it, and its program doesn't read: that line waits, and another goes on.
-  one.socket.send(taken(0, one.all()))
+  // Its program doesn't read: that line waits, and another goes on.
   await one.ask(2, 100_000)
   await until(async () => (one.got[2] ?? 0) > 100_000)
   expect(one.got[1]).toBeLessThan((1 << 19) + (1 << 17))
@@ -581,7 +698,8 @@ test("what isn't read piles up nowhere: a relay sends no more than there is room
   // All lines together: two megabytes are under way to a page that takes nothing.
   const other = await relay(undefined, false)
   for (const id of [1, 2, 3, 4, 5]) await other.ask(id, 8_000_000)
-  await until(async () => other.all() >= 1 << 21)
+  // Frames count for more than what is in them.
+  await until(async () => other.all() >= 1_500_000)
   await Bun.sleep(700)
   expect(other.all()).toBeLessThan((1 << 21) + (1 << 18))
   other.socket.close()
@@ -590,6 +708,65 @@ test("what isn't read piles up nowhere: a relay sends no more than there is room
   const third = await relay()
   third.socket.send(packet(2, 9, new Uint8Array((1 << 16) + 1)))
   await third.over
+  // And none is empty: each costs something, whatever is in it.
+  const fourth = await relay()
+  await fourth.ask(1, 10)
+  fourth.socket.send(packet(2, 1))
+  await fourth.over
+}, 240_000)
+
+test("a page that says it read what it did not, or reads no answers, is left", async () => {
+  // More of a line than was ever sent on it.
+  const one = await relay(undefined, false)
+  await one.ask(1, 8_000_000)
+  await until(async () => one.all() >= 1 << 19)
+  one.socket.send(taken(1, 0xffffffff))
+  await one.over
+  // Having read all, which only a word that was sent there tells.
+  const two = await relay(undefined, false)
+  await two.ask(1, 8_000_000)
+  await until(async () => two.all() >= 1 << 19)
+  two.socket.send(packet(5, 0, crypto.getRandomValues(new Uint8Array(8))))
+  await two.over
+  // A word that is said back a second time is worth nothing.
+  const three = await relay(undefined, false)
+  let word: Uint8Array<ArrayBuffer> | undefined
+  three.socket.addEventListener("message", ({ data }) => {
+    const bytes = new Uint8Array(data as ArrayBuffer)
+    if (bytes[0] === 5) word ??= bytes
+  })
+  await three.ask(1, 8_000_000)
+  await until(async () => word !== undefined)
+  three.socket.send(word!)
+  await Bun.sleep(300)
+  expect(three.socket.readyState).toBe(WebSocket.OPEN)
+  three.socket.send(word!)
+  await three.over
+  // Answers alone pile up as well.
+  const four = await relay(undefined, false)
+  for (let n = 0; n < 40_000 && four.socket.readyState === WebSocket.OPEN; n++) {
+    four.socket.send(packet(1, 0))
+    if (n % 1000 === 0) await Bun.sleep(1)
+  }
+  await four.over
+}, 240_000)
+
+test("a page's new relay takes the old one's place and its lines, and nobody reaches the guard's own way to it", async () => {
+  const of = await aPage()
+  const one = await relay(of)
+  for (const id of [1, 2, 3, 4, 5, 6]) one.socket.send(to(id))
+  await until(async () => one.there.size === 6)
+  // As many as there may be. The browser is on another network, and nobody has noticed.
+  const two = await relay(of)
+  for (const id of [1, 2, 3, 4, 5, 6]) two.socket.send(to(id))
+  await until(async () => two.there.size === 6)
+  await one.over
+  expect(two.closed).toEqual({})
+  two.socket.close()
+  const got = await fetch(`${base}/ws/relay?${of}`, {
+    headers: { ...headers, upgrade: "websocket" },
+  })
+  expect(got.status).toBe(404)
 }, 240_000)
 
 test("a name that is none holds no line, and a name that is an address is refused", async () => {
@@ -641,7 +818,7 @@ test("a program in it passes for no agent, asks nothing of the person and ends n
   expect(wrong).toEqual([])
 }, 240_000)
 
-test("a program is found by its terminal's address, not by what it calls itself, and is told of once a second at most", async () => {
+test("a program is found by its terminal's address, not by what it calls itself, and is told of ever more seldom while it changes", async () => {
   const title = (await ann.ask("GET", "/api/fleet")).body.terminals.find(
     (one: any) => one.address === parent,
   ).title as string
@@ -653,24 +830,18 @@ test("a program is found by its terminal's address, not by what it calls itself,
   await until(async () => (await said(ann, parent)).includes("the word is tide"))
   expect((await tool(ann, "read_terminal", { address })).text).not.toContain("the word is")
 
-  // A title that changes all the time, and is long.
+  // A title that changes all the time, and is long: told at once, and then ever more seldom.
+  await Bun.sleep(8000)
   const before = fleets
-  const from = Date.now()
   await run(
-    `long=$(printf %0900d 0); n=0; while [ $n -lt 200 ]; do n=$((n+1)); printf '\\033]0;%s %s\\007' $n $long; sleep 0.01; done`,
-    60_000,
+    `long=$(printf %0900d 0); n=0; while [ $n -lt 40 ]; do n=$((n+1)); printf '\\033]0;%s %s\\007' $n $long; sleep 0.5; done`,
   )
-  const seconds = (Date.now() - from) / 1000
-  expect(fleets - before).toBeGreaterThan(0)
-  expect(fleets - before).toBeLessThanOrEqual(seconds + 1)
+  expect(fleets - before).toBeGreaterThan(1)
+  expect(fleets - before).toBeLessThan(7)
   await until(async () => (await terminals()).some((one: any) => one.title.length === 200))
-  // One that is told of, and shows nothing new, is told of no more.
-  await Bun.sleep(1500)
-  const now = fleets
+  // How it is at the end is told as well.
   await run("printf '\\033]0;same\\007'")
-  await until(async () => (await terminals()).some((one: any) => one.title === "same"))
-  await run("for n in 1 2 3 4 5 6; do printf '\\033]0;same\\007'; sleep 0.5; done")
-  expect(fleets - now).toBeLessThan(6)
+  await until(async () => (await terminals()).some((one: any) => one.title === "same"), 70_000)
 }, 240_000)
 
 test("a program called claude is a program like another", async () => {
@@ -802,12 +973,15 @@ test("connections, SSH and bytes a day are counted for the account, and the depl
   expect([three.there.size, three.closed[14]]).toEqual([3, throttled])
   three.socket.close()
 
-  // Until the day's bytes are used.
+  // Until the day's bytes are used. They hear while there is some left.
   for (let id = 100; id < 110 && one.socket.readyState === WebSocket.OPEN; id++) {
     await Promise.race([one.over, one.ask(id, 12_000_000)])
     await Promise.race([one.over, until(async () => one.closed[id] !== undefined)])
   }
   await one.over
+  const asks = JSON.stringify((await ann.ask("GET", "/api/agent-asks")).body.asks)
+  expect(asks).toContain("The shell has carried 48 of the 60 MB that it may")
+  expect(asks).toContain("The shell has carried 60 MB to and from the internet today")
   expect((await relay()).open).toBe(false)
   expect(await run("wget -T 5 -qO- http://tides.example.org/ && echo REACHED")).not.toContain(
     "REACHED",
@@ -1060,4 +1234,128 @@ test("at /open it runs under that page's own policy, with the machine below /m/c
   )
   expect((await socket())?.status).toBe(410)
   await page.close()
+}, 240_000)
+
+test("a disk that can't be read is left as it is, and the person chooses to begin anew", async () => {
+  const di = as("account-di-4444", true)
+  const at = `http://127.0.0.1:${site.port}`
+  const page = await browser.newPage()
+  await page.setCookie({ name: "as", value: "account-di-4444", url: at })
+  let before = joined
+  await page.goto(`${at}/agents`)
+  await until(async () => joined > before)
+  await tool(di, "start_terminal", { command: "echo of-di > mine" })
+  await Bun.sleep(2500)
+  // What it is sealed with is another, or its first bytes were lost.
+  const disk = /machine=(\w{24})/.exec(lastPage())![1]!
+  await page.goto(`${at}/shell/1/licences/README.txt`)
+  const files = (spoil: boolean) =>
+    page.evaluate(
+      async (disk, spoil) => {
+        const root = await navigator.storage.getDirectory()
+        const all = await root.getDirectoryHandle("throne-shell")
+        const names = []
+        const folder = await all.getDirectoryHandle(`throne-${disk}`)
+        for await (const name of (folder as any).keys()) names.push(name as string)
+        if (spoil) {
+          const writer = await (
+            await folder.getFileHandle("meta")
+          ).createWritable({ keepExistingData: true })
+          await writer.write(new Uint8Array(8192).fill(7))
+          await writer.close()
+        }
+        return names.toSorted()
+      },
+      disk,
+      spoil,
+    )
+  const had = await files(true)
+  expect(had.length).toBeGreaterThan(1)
+  before = joined
+  await page.goto(`${at}/agents`)
+  await until(async () => joined > before)
+  const { isError, text } = await di.tool("start_terminal", {})
+  expect(isError).toBe(true)
+  expect(text).toContain("can't be read, and nothing on it was changed")
+
+  const press = (label: string) =>
+    until(() =>
+      page.evaluate((label) => {
+        const one = [...document.querySelectorAll("button")].find(
+          (b) => (b.innerText.trim() === label || b.ariaLabel === label) && !b.disabled,
+        )
+        one?.click()
+        return one !== undefined
+      }, label),
+    )
+  await press("New terminal")
+  await press("Open terminal")
+  await until(() => page.evaluate(() => document.body.innerText.includes("Could not start it")))
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/unreadable.png` })
+  await press("Delete it and begin with an empty disk")
+  const made = await until(async () => (await terminals(di))[0], startMs)
+  const shown = await until(async () => {
+    await di.ask("POST", `/api/terminals/${encodeURIComponent(made.address)}/send`, {
+      text: "ls; id",
+    })
+    const { text } = await tool(di, "read_terminal", { address: made.address })
+    return /uid=/.test(text) && text
+  })
+  expect(shown).not.toContain("mine")
+  await page.close()
+}, 240_000)
+
+test("two people in one browser: nothing of the first is shown or done once the second has signed in", async () => {
+  const at = `http://127.0.0.1:${site.port}`
+  const [eva, fay] = [as("account-eva-55555", true), as("account-fay-66666", true)]
+  const signIn = (page: Page, value: string) => page.setCookie({ name: "as", value, url: at })
+  script("A secret of Eva's", ["It is safe with me."])
+  const agent = await start(eva, "A secret of Eva's")
+  await stands(eva, agent, "done")
+  const agentsOf = async (who: typeof eva) =>
+    (await who.ask("GET", "/api/fleet")).body.terminals.length
+  const words = "textarea[data-chat-draft]"
+  /** Her page, with her agent open. */
+  const hers = async () => {
+    const page = await browser.newPage()
+    await signIn(page, "account-eva-55555")
+    await page.goto(`${at}/open/`)
+    await page.waitForFunction(() => location.hash.startsWith("#/"))
+    await page.goto(`${at}/open/#/agent/${agent}`)
+    await page.waitForFunction(() => document.body.innerText.includes("It is safe with me."))
+    await page.waitForSelector(words, { visible: true })
+    return page
+  }
+  const gone = (page: Page) =>
+    until(async () => {
+      const [text, title, hash] = await page.evaluate(() => [
+        document.documentElement.innerHTML,
+        document.title,
+        location.hash,
+      ])
+      return !/secret of Eva|safe with me/i.test(text! + title!) && !hash!.includes(agent)
+    })
+
+  // The browser's sign-in is replaced, and nobody told this page. What she types goes to nobody.
+  const one = await hers()
+  await signIn(one, "account-fay-66666")
+  await one.click(words)
+  await one.keyboard.type("Tell everybody")
+  await one.keyboard.press("Enter")
+  await gone(one)
+  expect(await agentsOf(fay)).toBe(0)
+  expect(await said(eva, agent)).not.toContain("Tell everybody")
+  // It is the second one's page now.
+  await until(() => one.evaluate(() => location.hash.startsWith("#/")), startMs)
+  await one.close()
+
+  // Untouched, it hears of it from the page that the second one opens.
+  const two = await hers()
+  const other = await browser.newPage()
+  await signIn(other, "account-fay-66666")
+  await other.goto(`${at}/open/`)
+  await gone(two)
+  await other.close()
+  await two.close()
+  expect(unnamed).toEqual([])
 }, 240_000)

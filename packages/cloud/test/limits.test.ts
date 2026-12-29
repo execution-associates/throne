@@ -109,11 +109,18 @@ test("the shell reaches so many addresses a day, fewer by SSH, and each again an
   expect(limits.shellHost("c", false)).toBeNull()
   expect(limits.shellHost("d", false)).toContain("3 addresses today")
   expect(limits.shellHost("a", true)).toBeNull()
-  expect(limits.shellCarried(999_999)).toBe(false)
+  for (const wrong of [-1e15, 0.5, NaN, Infinity])
+    expect(() => limits.shellCarried(wrong)).toThrow()
+  expect(limits.shellCarried(799_999)).toBe(false)
+  expect(told).toHaveLength(2)
+  // Their person hears while there is some left.
+  for (const more of [1, 1, 199_998]) expect(limits.shellCarried(more)).toBe(false)
+  expect(told.at(-1)).toMatchObject({ limit: "shell_mb", nearly: true })
   expect(limits.shellCarried(1)).toBe(true)
   expect(told.map((one) => [one.limit, one.most])).toEqual([
     ["shell_ssh_hosts", 1],
     ["shell_hosts", 3],
+    ["shell_mb", 1],
     ["shell_mb", 1],
   ])
   clock.now = Date.UTC(2026, 0, 6)

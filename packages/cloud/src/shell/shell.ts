@@ -26,6 +26,8 @@ const asked = new Set([
   "terminal.get",
   "terminal.read",
   "terminal.send",
+  // The page's own: types a line where there is one, waits for what comes of it and reads the screen.
+  "terminal.typed",
   "terminal.keys",
   "terminal.interrupt",
   "terminal.wait",
@@ -209,8 +211,13 @@ export class Shell {
     const seen: Seen = { page, core: text(message.fleet.core, 64), terminals }
     // A program that writes its title again and again has nobody told of it.
     if (JSON.stringify(seen) === JSON.stringify(this.seen)) return
+    const which = (one: Seen | undefined) =>
+      JSON.stringify([one?.page, one?.core, one?.terminals.map((of) => this.labelled("", of))])
+    const written = which(seen) === which(this.seen)
     this.seen = seen
-    await this.keep("cloud:shell", this.seen)
+    // Which terminals there are is written down. How they look now is told, and nothing is written for
+    // it: a machine that begins anew has them as they were, until the page says more.
+    if (!written) await this.keep("cloud:shell", this.seen)
     this.deps.changed()
   }
 
@@ -263,7 +270,12 @@ export class Shell {
       throw new ShellError("no such terminal", "not_found", 404)
     const terminal = String(params.terminal).slice(prefix.length)
     if (!own.test(terminal)) throw new ShellError("no such terminal", "not_found", 404)
-    const wait = method === "terminal.wait" ? Number(params.timeout ?? 45) * 1000 : 0
+    const wait =
+      method === "terminal.wait"
+        ? Number(params.timeout ?? 45) * 1000
+        : method === "terminal.typed"
+          ? Number(params.seconds) * 1000
+          : 0
     const got = await this.ask(method, { ...params, terminal }, answerMs + wait)
     if (method === "terminal.get") {
       const one = got as Raw
@@ -275,6 +287,19 @@ export class Shell {
       return { text: String(shown ?? "").slice(0, 400_000), complete: complete === true }
     }
     return got
+  }
+
+  /** Types a line into one, if there is one, and answers the screen once it has ended or after so long. */
+  async typed(address: string, seconds: number, line?: string): Promise<string> {
+    const got = (await this.call("terminal.typed", {
+      terminal: address,
+      seconds,
+      ...(line === undefined ? {} : { text: line }),
+    })) as { text?: unknown; ended?: unknown }
+    return JSON.stringify({
+      ended: got?.ended === true,
+      screen: String(got?.text ?? "").slice(-40_000),
+    })
   }
 
   /** Opens one: a shell, or a command in one that stays when it has ended. */

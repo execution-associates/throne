@@ -1,14 +1,15 @@
 // The internet of the Linux in this browser, as unkernel asks for it: each TCP line of a program's over
 // one WebSocket to the machine's relay (cloud/src/shell/relay.ts, which has the frames). It says there
 // how much of each line the programs have read, so that nothing piles up on the way.
-const kinds = { open: 1, data: 2, taken: 3, close: 4 }
+const kinds = { open: 1, data: 2, taken: 3, close: 4, mark: 5 }
 const refused = new Set([0x42, 0x48, 0x49])
 const mostFrame = 1 << 16
 /** Under way of one line, until the far side took it (relay.ts, `toFar`). */
 const toFar = 1 << 17
+/** What a frame counts beside what is in it (`frameCost`). */
+const frameCost = 128
 /** Said once so much was taken, and not for every piece. */
 const tellLine = 1 << 16
-const tellAll = 1 << 17
 /** After it was refused it is not asked at once again. */
 const againMs = 3000
 
@@ -53,7 +54,6 @@ export function backend(url: string) {
   let failed = -Infinity
   let next = 1
   const lines = new Map<number, Line>()
-  let taken = 0
   const names = new Map<string, string>()
   const byAddress = new Map<string, string>()
   let named = 0
@@ -70,7 +70,6 @@ export function backend(url: string) {
       made.onclose = () => {
         socket = undefined
         failed = performance.now()
-        taken = 0
         const error = new Error("the shell's internet is not there")
         fail(error)
         for (const [id, line] of lines) finish(id, line, error)
@@ -97,8 +96,8 @@ export function backend(url: string) {
   const pump = (id: number, line: Line) => {
     if (!line.there || line.over) return
     const before = line.outBytes
-    while (line.out.length > 0 && line.underWay < toFar) {
-      const most = Math.min(mostFrame, toFar - line.underWay)
+    while (line.outBytes > 0 && line.underWay + frameCost < toFar) {
+      const most = Math.min(mostFrame, toFar - line.underWay - frameCost)
       const packet = new Uint8Array(Math.min(most, line.outBytes))
       let at = 0
       while (at < packet.length) {
@@ -110,7 +109,7 @@ export function backend(url: string) {
         else line.out[0] = piece!.subarray(part.length)
       }
       line.outBytes -= packet.length
-      line.underWay += packet.length
+      line.underWay += packet.length + frameCost
       say(kinds.data, id, packet)
     }
     if (line.outBytes < before) line.events.onDrain()
@@ -119,14 +118,8 @@ export function backend(url: string) {
   const heard = (_from: WebSocket, packet: Uint8Array) => {
     const id = new DataView(packet.buffer).getUint32(1, true)
     const payload = packet.subarray(5)
-    if (packet[0] === kinds.data) {
-      // This page has it, whoever is to read it.
-      taken += payload.length
-      if (taken >= tellAll) {
-        say(kinds.taken, 0, u32(taken))
-        taken = 0
-      }
-    }
+    // Said back: this page has all that came before, whoever is to read it.
+    if (packet[0] === kinds.mark) return say(kinds.mark, 0, payload)
     const line = lines.get(id)
     if (!line) return
     if (packet[0] === kinds.open) {
@@ -137,7 +130,7 @@ export function backend(url: string) {
       if (line.paused) line.held.push(payload)
       else pass(id, line, payload)
     } else if (packet[0] === kinds.taken) {
-      line.underWay -= new DataView(packet.buffer).getUint32(5, true)
+      line.underWay -= new DataView(packet.buffer).getUint32(5, true) + frameCost
       pump(id, line)
     } else if (packet[0] === kinds.close) {
       const why = payload[0] ?? 0
@@ -180,7 +173,7 @@ export function backend(url: string) {
       )
       return {
         write(bytes: Uint8Array) {
-          if (line.over) return
+          if (line.over || bytes.length === 0) return
           line.out.push(bytes.slice())
           line.outBytes += bytes.length
           pump(id, line)

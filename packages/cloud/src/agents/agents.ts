@@ -584,6 +584,19 @@ export class Agents {
     }
     const { hidden } = this.deps.secrets
     const alone = apps.length > 0
+    const { shell } = this.deps
+    // What it answers is looked through as every tool's is.
+    const [typed] = shell
+      ? hidden([
+          {
+            name: "send_terminal",
+            description: "",
+            inputSchema: {},
+            run: ({ at, seconds, line }) =>
+              shell.typed(String(at), Number(seconds), line as string | undefined),
+          },
+        ])
+      : []
     const tools = toolsOf(
       {
         ...this.throne,
@@ -594,6 +607,7 @@ export class Agents {
           ),
         apps: hidden(apps),
         shell: this.deps.shell !== undefined,
+        ...(typed ? { typed: (at, seconds, line) => typed.run({ at, seconds, line }) } : {}),
         net: this.deps.net,
       },
       address,
