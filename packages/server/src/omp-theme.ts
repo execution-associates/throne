@@ -2,8 +2,9 @@
 // themes (config.yml's theme.dark and theme.light) by the terminal's ground,
 // and repaints a running session when the file of the theme it shows changes.
 // Keep the palettes separate: another screen reporting its scheme must not
-// change the colours of a terminal that's already open; a fixed appearance
-// scheme change instead rewrites the live agents' overlays (api.ts).
+// change the colours of an open terminal that this one launched. A fixed
+// appearance scheme change rewrites the live agents' overlays, and a screen's
+// report its own agents' and those no screen launched (api.ts).
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { builtInThemeFiles, mixHex, type ThemeFile } from "@throne/protocol"

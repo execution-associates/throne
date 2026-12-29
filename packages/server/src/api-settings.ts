@@ -655,7 +655,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
     action({
       name: "report_scheme",
       description:
-        "Tell throne which scheme (light or dark) a screen shows now. In Settings › Appearance's follow mode, Claude Code's theme (~/.claude/themes/throne.json) follows the last one reported, repainting every running session; with screen, the omp agents that screen launched follow it too.",
+        "Tell throne which scheme (light or dark) a screen shows now. In Settings › Appearance's follow mode, Claude Code's theme (~/.claude/themes/throne.json) follows the last one reported, repainting every running session; with screen, the omp agents that screen launched, and those no screen did, follow it too.",
       method: "POST",
       path: "appearance/scheme",
       input: S.Struct({ scheme: S.Literals(["light", "dark"]), screen: optional(S.String) }),

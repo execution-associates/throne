@@ -2895,7 +2895,9 @@ export const Creator = Html.component({
             Icon(h, "plus"),
             "Add files",
             h.input
-              .class("absolute inset-0 h-full w-full cursor-pointer opacity-0")
+              .class(
+                "absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default",
+              )
               .attr("type", "file")
               .attr("multiple", "")
               .attr("aria-label", "Add files")

@@ -12,24 +12,26 @@ export const Switch = <M>(
     readonly disabled?: boolean
   },
 ) =>
-  h.label.class("switch relative flex items-start gap-3 cursor-pointer").children(
-    h.input
-      .attr("type", "checkbox")
-      .attr("role", "switch")
-      .class("switch-input peer absolute size-control opacity-0")
-      .checked(options.on)
-      .disabled(options.disabled === true)
-      .on("change", options.message),
-    h.span.class("switch-track").attr("aria-hidden", "true"),
-    h.span
-      .class("flex min-w-0 flex-col")
-      .children(
-        h.span.class("switch-label text-13 text-strong").children(options.label),
-        options.hint
-          ? h.span.class("switch-hint text-12 text-muted").children(options.hint)
-          : false,
-      ),
-  )
+  h.label
+    .class("switch relative flex items-start gap-3 cursor-pointer has-disabled:cursor-default")
+    .children(
+      h.input
+        .attr("type", "checkbox")
+        .attr("role", "switch")
+        .class("switch-input peer absolute size-control opacity-0")
+        .checked(options.on)
+        .disabled(options.disabled === true)
+        .on("change", options.message),
+      h.span.class("switch-track").attr("aria-hidden", "true"),
+      h.span
+        .class("flex min-w-0 flex-col")
+        .children(
+          h.span.class("switch-label text-13 text-strong").children(options.label),
+          options.hint
+            ? h.span.class("switch-hint text-12 text-muted").children(options.hint)
+            : false,
+        ),
+    )
 
 /** The track alone, for a switch whose label is elsewhere (a table row). */
 export const SwitchBare = <M>(

@@ -2649,7 +2649,8 @@ The agents' shell and agent overlay paths are kept on their terminal labels;
 a fixed Appearance scheme switch (Light or Dark) rewrites every live agent's
 overlays and `throne.scheme` label, and in System mode a screen reporting its
 own scheme (`report_scheme` with its browser id) rewrites just the agents that
-screen launched, so another screen's report leaves them alone.
+screen launched, so another screen's report leaves them alone, and the agents no
+screen launched (another agent's, a bot's), which follow whichever reported last.
 
 A secret reference, for throne's own secrets, is `op://vault/item/field` or
 `env:NAME`. A bot's environment is its folder's fnox store, set with
