@@ -10,20 +10,23 @@
 // Frames: [type u8][line u32 LE][payload].
 //   open   there: [port u16 LE][name], and back, empty, once the line is there
 //   data   either way, 64 KB at most
-//   taken  [bytes u32 LE] of that line that whoever heard them is done with; of line 0, those of any
-//          line that the page has, whether its program has read them or not
+//   taken  [bytes u32 LE] of that line that whoever heard them is done with
 //   close  [why u8]
+//   mark   [word], of line 0: the page says it back, and so has read all that was sent before it
 // Neither side has more under way than the other has room for: accounts share this isolate's memory,
-// and a slow line, or a program that doesn't read, is to fill none of it.
+// and a slow line, or a program that doesn't read, is to fill none of it. What the page says of itself
+// is believed only where it can't be otherwise: a word that is made up here is known to its reader
+// alone. A frame costs something whatever is in it, here and in what the machine may carry in a day.
 import { connect } from "cloudflare:sockets"
+import { randomBytes } from "node:crypto"
 import ipaddr from "ipaddr.js"
-import { personsPage } from "../address.ts"
+import { relayDoor } from "../address.ts"
 import { inTime } from "../agents/time.ts"
 import type { Env } from "../guard.ts"
 import { isPublic } from "../public.ts"
 import type { Asked, Told } from "./link.ts"
 
-export const kinds = { open: 1, data: 2, taken: 3, close: 4 }
+export const kinds = { open: 1, data: 2, taken: 3, close: 4, mark: 5 }
 /** Why a line is refused or ended. */
 export const reasons = {
   ended: 2,
@@ -36,7 +39,13 @@ export const mostFrame = 1 << 16
 /** Under way to the page: of one line, until its program has read it, and of all, until the page has it. */
 const toProgram = 1 << 19
 const toPage = 1 << 21
-/** From the page, of one line, until the far side took it. */
+/** What a frame takes beside what is in it. */
+export const frameCost = 128
+/** After so much to the page comes a mark. */
+const markEvery = 1 << 16
+/** A page that has so much to come and reads none of it is left: answers to it have to go somewhere. */
+const mostToPage = toPage + (1 << 20)
+/** From the page, of one line and with what its frames cost, until the far side took it. */
 export const toFar = 1 << 17
 /** Lines that one relay looks after, those included that are still asked about. */
 const mostHere = 64
@@ -112,7 +121,7 @@ export async function relay(
   if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
     return new Response("expected a websocket", { status: 400 })
   const got = await guard.fetch(
-    new Request(`${personsPage}/ws/relay${new URL(request.url).search}`, {
+    new Request(`${relayDoor}/ws/relay${new URL(request.url).search}`, {
       headers: { upgrade: "websocket" },
     }),
   )
@@ -131,8 +140,9 @@ function serve(counted: WebSocket, own: ReadonlyArray<string>): Response {
     writer?: WritableStreamDefaultWriter<Uint8Array>
     close: () => void
     /** What the page sent and the far side hasn't taken. */
-    queue: Promise<void>
+    readonly queue: Uint8Array[]
     waiting: number
+    writing: boolean
     /** What was sent to the page and its program hasn't read. */
     unread: number
   }
@@ -192,8 +202,12 @@ function serve(counted: WebSocket, own: ReadonlyArray<string>): Response {
       }
   }
 
-  /** On the way to the page, and those who wait for that to be less. */
-  let underWay = 0
+  /** Sent to the page, how much of that it has read, by its marks, and those who wait for it to be more. */
+  let sent = 0
+  let had = 0
+  let marked = 0
+  let marks: Array<{ readonly word: string; readonly sent: number }> = []
+  const underWay = () => sent - had
   let waiting: Array<() => void> = []
   const wake = () => {
     const all = waiting
@@ -201,11 +215,50 @@ function serve(counted: WebSocket, own: ReadonlyArray<string>): Response {
     for (const one of all) one()
   }
 
-  const say = (type: number, id: number, payload?: Uint8Array) => {
+  const send = (bytes: Uint8Array<ArrayBuffer>) => {
     try {
-      server.send(frame(type, id, payload))
+      server.send(bytes)
     } catch {
-      stop()
+      return stop()
+    }
+    sent += bytes.length + frameCost
+    // The runtime's own word too, where it has one, on what this socket still holds.
+    if (underWay() > mostToPage || (server.bufferedAmount ?? 0) > mostToPage) stop()
+  }
+  const say = (type: number, id: number, payload?: Uint8Array) => {
+    if (over) return
+    send(frame(type, id, payload))
+    if (over || sent - marked < markEvery) return
+    const word = randomBytes(8)
+    send(frame(kinds.mark, 0, word))
+    marked = sent
+    marks.push({ word: word.toString("hex"), sent })
+  }
+  /** The page has read as far as this. False where it says what it can't know. */
+  const read = (word: string): boolean => {
+    const at = marks.findIndex((one) => one.word === word)
+    if (at < 0) return false
+    had = marks[at]!.sent
+    marks = marks.slice(at + 1)
+    wake()
+    return true
+  }
+  /** Sends on what waits for a line, one after the other, and tells the page as it is gone. */
+  const forward = async (id: number, line: Open): Promise<void> => {
+    if (line.writing) return
+    line.writing = true
+    try {
+      for (let one; (one = line.queue.shift()) && open.get(id) === line;) {
+        await line.writer!.write(one)
+        line.waiting -= one.length + frameCost
+        const taken = new Uint8Array(4)
+        new DataView(taken.buffer).setUint32(0, one.length, true)
+        if (open.get(id) === line) say(kinds.taken, id, taken)
+      }
+    } catch {
+      if (open.get(id) === line) end(id, reasons.unreachable)
+    } finally {
+      line.writing = false
     }
   }
   const end = (id: number, reason: number) => {
@@ -221,7 +274,13 @@ function serve(counted: WebSocket, own: ReadonlyArray<string>): Response {
     if (open.size >= mostHere) return say(kinds.close, id, new Uint8Array([reasons.throttled]))
     const port = new DataView(payload.buffer, payload.byteOffset).getUint16(0, true)
     const name = new TextDecoder().decode(payload.subarray(2))
-    const line: Open = { close: () => {}, queue: Promise.resolve(), waiting: 0, unread: 0 }
+    const line: Open = {
+      close: () => {},
+      queue: [],
+      waiting: 0,
+      writing: false,
+      unread: 0,
+    }
     open.set(id, line)
     const mine = () => open.get(id) === line
     // Whatever comes of it, it is one line for the guard from here until it is over.
@@ -242,7 +301,7 @@ function serve(counted: WebSocket, own: ReadonlyArray<string>): Response {
       say(kinds.open, id)
       const reader = socket.readable.getReader()
       for (;;) {
-        while (mine() && (line.unread >= toProgram || underWay >= toPage))
+        while (mine() && (line.unread >= toProgram || underWay() >= toPage))
           await new Promise<void>((done) => waiting.push(done))
         if (!mine()) return
         const { done, value } = await reader.read()
@@ -250,7 +309,6 @@ function serve(counted: WebSocket, own: ReadonlyArray<string>): Response {
         if (done) break
         count(value.length)
         line.unread += value.length
-        underWay += value.length
         for (let at = 0; at < value.length; at += mostFrame)
           say(kinds.data, id, value.subarray(at, at + mostFrame))
       }
@@ -270,34 +328,33 @@ function serve(counted: WebSocket, own: ReadonlyArray<string>): Response {
     const [type] = packet
     const id = new DataView(packet.buffer).getUint32(1, true)
     const payload = packet.subarray(5)
+    count(payload.length + frameCost)
     if (type === kinds.open) return void begin(id, payload)
-    const line = open.get(id)
-    if (type === kinds.taken && payload.length === 4) {
-      const bytes = new DataView(packet.buffer).getUint32(5, true)
-      if (id === 0) underWay = Math.max(0, underWay - bytes)
-      else if (line) line.unread = Math.max(0, line.unread - bytes)
-      return wake()
+    if (type === kinds.mark) {
+      if (!read(Buffer.from(payload).toString("hex"))) stop()
+      return
     }
+    const line = open.get(id)
+    // One that ended here while the page still spoke to it.
     if (!line) return
     if (type === kinds.close) {
       open.delete(id)
       line.close()
       wake()
+    } else if (type === kinds.taken) {
+      const bytes = payload.length === 4 ? new DataView(packet.buffer).getUint32(5, true) : Infinity
+      // More than its program was ever sent.
+      if (bytes > line.unread) return stop()
+      line.unread -= bytes
+      wake()
     } else if (type === kinds.data) {
-      const { writer } = line
-      // Nothing is sent before the line is there, nor more than there is room for.
-      if (!writer || (line.waiting += payload.length) > toFar) return end(id, reasons.invalid)
-      count(payload.length)
-      line.queue = line.queue
-        .then(async () => {
-          await writer.write(payload)
-          line.waiting -= payload.length
-          const taken = new Uint8Array(4)
-          new DataView(taken.buffer).setUint32(0, payload.length, true)
-          if (open.get(id) === line) say(kinds.taken, id, taken)
-        })
-        .catch(() => void (open.get(id) === line && end(id, reasons.unreachable)))
-    }
+      // Nothing is sent before the line is there, nor nothing at all, nor more than there is room for.
+      if (!line.writer || payload.length === 0) return stop()
+      line.waiting += payload.length + frameCost
+      if (line.waiting > toFar) return stop()
+      line.queue.push(payload)
+      void forward(id, line)
+    } else stop()
   })
   for (const one of [server, counted]) {
     one.addEventListener("close", stop)

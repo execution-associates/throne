@@ -134,10 +134,10 @@ granted to each caller.
     | `MODEL_URL`                   | the models' provider, without `/v1/messages`; none, no agents                                                                                  | `https://api.anthropic.com`                                                                                                                                                                                                                                                                                                                                                                                        |
     | `MODEL_KEY`                   | secret: the key for it                                                                                                                         |                                                                                                                                                                                                                                                                                                                                                                                                                    |
     | `MODELS`                      | the first is the default; `price` is dollars for a million tokens                                                                              | `[{"id":"a-model","context":200000,"max_tokens":8000,"price":{"input":1,"output":5,"cache_read":0.1,"cache_write":1.25}}]`                                                                                                                                                                                                                                                                                         |
-    | `DECIDES`                     | which of `MODELS` judges what rules ask in words; none, rules ask nothing in words                                                             | `a-model`                                                                                                                                                                                                                                                                                                                                                                                                          |
+    | `DECIDES`                     | which of `MODELS` judge what rules ask in words, with commas between, the next where one is busy or gone; none, rules ask nothing in words     | `a-model,another-model`                                                                                                                                                                                                                                                                                                                                                                                            |
     | `OWN_MODEL_URL`               | where a person's own key is used; none, they can set none                                                                                      | `https://api.anthropic.com`                                                                                                                                                                                                                                                                                                                                                                                        |
     | `METER`                       | a service binding with `may` and `spent`; none, no model but on a person's own key                                                             |                                                                                                                                                                                                                                                                                                                                                                                                                    |
-    | `LIMITS`                      | how much a machine may compute, ask for and keep, as JSON; `machines` sets it for one by its id (`Door.machine`). What is left out is as shown | `{"runs":2000,"runs_at_once":10,"cpu_minutes":30,"requests":1000,"schedule_seconds":60,"part_minutes":15,"agents_at_once":10,"agents":200,"bot_turns":500,"decisions":1000,"agent_jobs":20,"storage_mb":1024,"shell_lines":32,"shell_lines_minute":200,"shell_lines_day":5000,"shell_hosts":500,"shell_ssh_minute":10,"shell_ssh_day":100,"shell_ssh_hosts":10,"shell_mb":1000,"machines":{"<id>":{"runs":5000}}}` |
+    | `LIMITS`                      | how much a machine may compute, ask for and keep, as JSON; `machines` sets it for one by its id (`Door.machine`). What is left out is as shown | `{"runs":2000,"runs_at_once":10,"cpu_minutes":30,"requests":1000,"schedule_seconds":60,"part_minutes":15,"agents_at_once":10,"agents":200,"bot_turns":500,"decisions":1000,"agent_jobs":20,"storage_mb":1024,"shell_lines":32,"shell_lines_minute":200,"shell_lines_day":5000,"shell_hosts":500,"shell_ssh_minute":10,"shell_ssh_day":100,"shell_ssh_hosts":10,"shell_mb":5000,"machines":{"<id>":{"runs":5000}}}` |
     | `HOOKS_LIMIT`, `FRAMES_LIMIT` | rate limit bindings                                                                                                                            | 120 and 1200 in 60 seconds                                                                                                                                                                                                                                                                                                                                                                                         |
     | `SHELL`                       | the path on the site of the shell's files; without it there is no shell                                                                        | `/shell/1/`                                                                                                                                                                                                                                                                                                                                                                                                        |
     | `SHELL_NET`                   | `on` gives a machine's shell the internet, as much of it as `LIMITS` says; without it the shell has no network                                 | `on`                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -151,7 +151,7 @@ granted to each caller.
     as `browser/t1` and asks its herdr-core what throne's own terminal actions
     ask of any. What the page shows of a terminal goes straight to it. Any
     program may run there, so of a terminal only its looks are taken from it, cut
-    short and once a second at most: labels and parents are throne's own, there
+    short, and told ever more seldom while they go on changing (`pace.ts`): labels and parents are throne's own, there
     is no status, it is no agent whatever its program is called, and it is found
     by its address alone (`inBrowser`, `protocol/src/inbox.ts`). What a screen
     shows is never the person's word.
@@ -160,7 +160,8 @@ granted to each caller.
     The key is the guard's, made at random and deleted with the machine. The
     guard says it on `/ws/shell` alone, which only the signed-in person's page
     opens, and the page keeps it nowhere: after a sign-out nobody reads the disk,
-    and it is there again when its person comes back.
+    and it is there again when its person comes back. A disk that can't be read
+    is left as it is: New terminal says so, and offers to delete it.
   - A page names its machine on both sockets. One whose browser has become
     another person's is closed with 4409, ends its Linux and loads anew.
   - `SHELL_NET` gives that Linux the internet through `relay.ts` at `/ws/net/`
@@ -169,11 +170,14 @@ granted to each caller.
     needs no binding: the Worker opens the lines itself (`cloudflare:sockets`),
     and asks `cloudflare-dns.com` for the addresses. A Worker opens no line to
     Cloudflare's own addresses, so what is behind Cloudflare is not reached from
-    the shell (npm's registry is). A relay ends with the page it was opened for,
-    asks the guard before each line and each address, and holds two megabytes for
-    a page at most. The `shell_…` limits are counted for the machine, whatever
+    the shell (gitlab.com, nodejs.org). npm's registry is too, and is read by the browser itself (`ui/src/linux/npm.ts`): GET and HEAD, without any sign-in, for programs that ask for it by plain HTTP, as `~/.npmrc` and `~/.yarnrc.yml` there tell them to. A relay ends with the page it was opened for,
+    or as that opens another, and asks the guard before each line and each
+    address, by a way that nobody has from outside (`relayDoor`). It has three
+    megabytes on the way to a page at most, by a word in the stream that the page
+    says back once it has read so far; a page that says what it can't know is
+    left, and each frame costs something whatever is in it. The `shell_…` limits are counted for the machine, whatever
     pages and relays it has, and are told as the others are, without what was
-    reached.
+    reached. Of the megabytes its person hears at 80 %, too.
   - What the site does for the shell:
     - `bun packages/cloud/scripts/shell.ts <folder>` writes the files to
       `<folder>/1/` (27 MB; a browser loads some 12 of them, packed, once
@@ -192,7 +196,8 @@ granted to each caller.
       site sends beside it holds as well, so that has to allow at least
       `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self' blob:` and
       `connect-src 'self' blob:`; `assets/worker-*.js`, where Linux runs, has its
-      own from the headers that it is sent with, if any, and needs the same.
+      own from the headers that it is sent with, if any. It needs the same, and
+      `https://registry.npmjs.org` in `connect-src`, which the page must not have.
     - `/m/cloud/ws/shell` and `/m/cloud/ws/net/` go to `Door` as every socket of
       the machine's does, their query with them, with `person: true`, and close
       codes from 4000 on come back as they are. A page with a shell has these two
@@ -2119,8 +2124,15 @@ on` leaves only that one.
   - `POST /api/cloud/touch`, `/lock` and `/times` (`{idle, longest}`, 403 when longer ones need the
     passkey first). The site keeps the times and the lock. The way to open it again is
     `/api/signin/start?fresh&to=…`.
-  - `/m/cloud/api/…` and `/m/cloud/ws/…`: the machine's own. A no of the site's own has the header
-    `throne-site` with why (`locked`, `signed_out`, `not_found`, `away`, `slow_down`, `too_much_open`,
+  - `/m/cloud/api/…` and `/m/cloud/ws/…`: the machine's own. The page names the machine it was
+    opened for, by the id that `/api/cloud` gave it: a request in the header `throne-machine`, a socket in
+    its query, `throne-machine=c_…`. The site compares it with the machine of whoever is signed in now,
+    before anything reaches a machine, and refuses any other with 409 and `throne-site: another_machine`,
+    a socket before it opens; `touch`, `lock` and `times` name it in the same header, and are 404 then. A
+    cookie is the browser's, and the page may be of the person before: it empties itself and is loaded
+    anew. One that names none is answered by the cookie alone.
+    A no of the site's own has the header
+    `throne-site` with why (`locked`, `signed_out`, `another_machine`, `not_found`, `away`, `slow_down`, `too_much_open`,
     `too_large`), and nothing else may have it.
 
   - `/api/assistant/ask` says `cloud: true` of an assistant that asks for the cloud machine, and

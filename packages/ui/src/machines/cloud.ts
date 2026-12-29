@@ -3,6 +3,7 @@
 // site that says whether it is open, and how long, and the page asks it straight.
 import type { Times } from "@throne/link/talk"
 import { cover } from "../linked/gate.ts"
+import { startAnew } from "./anew.ts"
 import type { CloudSite, Host } from "../linked/host.ts"
 import { setLinkControls } from "../linked/marker.ts"
 import type { Machine, Machines, Reach, Way } from "./machines.ts"
@@ -10,6 +11,12 @@ import { readOffers } from "./offers.ts"
 
 /** Where the site answers for it. */
 const prefix = "/m/cloud"
+/**
+ * Every request and socket names the machine that this page was opened for, and the site refuses it,
+ * before anything is done, where whoever is signed in by then has another: the cookie that goes along is
+ * the browser's, whoever sits before it. A request says it in this header, a socket in its query.
+ */
+export const names = "throne-machine"
 /** The site's own no, which a machine can't say: anything else is an answer of the machine's. */
 const siteSays = "throne-site"
 const againMs = 5_000
@@ -90,16 +97,32 @@ export const openCloud = (
   const look = async () => {
     try {
       const now = await site.about()
-      if (now?.id !== id) return reached({ at: "refused", why: "Switched off for now" })
+      if (now && now.id !== id) return another()
+      if (reach()?.at === "locked") return
+      if (!now) {
+        // Theirs is gone or switched off, or whoever is signed in now has none: a request tells.
+        const said = await site.fetch(`${prefix}/api/offers`, {
+          method: "HEAD",
+          headers: { [names]: id },
+        })
+        if (said.headers.get(siteSays) === "another_machine") return another()
+        return reached({ at: "refused", why: "Switched off for now" })
+      }
       times = now.times
       if (now.open) await learn()
       reached({ at: now.open ? "open" : "locked" })
     } catch {
-      reached({ at: "offline", since: heard })
+      if (reach()?.at !== "locked") reached({ at: "offline", since: heard })
     }
+  }
+  /** Somebody else is signed in here now. */
+  const another = () => {
+    reached({ at: "refused", why: "Another account is signed in" })
+    startAnew()
   }
   /** What the site's no comes to. */
   const refused = (said: string) => {
+    if (said === "another_machine") return another()
     if (said === "locked" || said === "signed_out") return reached({ at: "locked" })
     if (said === "away") return reached({ at: "offline", since: heard })
     if (said === "not_found") void look()
@@ -115,7 +138,9 @@ export const openCloud = (
   const ask = async (path: string, init: RequestInit, reads: boolean): Promise<Response> => {
     let answer: Response
     try {
-      answer = await site.fetch(prefix + path, init)
+      const headers = new Headers(init.headers)
+      headers.set(names, id)
+      answer = await site.fetch(prefix + path, { ...init, headers })
     } catch (error) {
       if (init.signal?.aborted) throw error
       reached({ at: "offline", since: heard })
@@ -150,6 +175,7 @@ export const openCloud = (
       if (path.startsWith("/ws/")) {
         const url = new URL(prefix + path, location.href)
         url.protocol = url.protocol.replace("http", "ws")
+        url.searchParams.set(names, id)
         const socket = new site.Socket(url)
         socket.binaryType = "arraybuffer"
         socket.addEventListener("open", () => hear({ type: "open" }))
@@ -201,13 +227,14 @@ export const openCloud = (
   const touch = () => {
     if (reach()?.at !== "open" || Date.now() - touched < touchMs) return
     touched = Date.now()
-    void site.touch().catch(() => undefined)
+    // It may be no longer theirs to touch.
+    void site.touch(id).catch(() => look())
   }
   const lock = () => {
     reached({ at: "locked" })
     // Until the site has heard it, another tab of this browser would still open it.
     const tell = (tries: number): void =>
-      void site.lock().catch(() => {
+      void site.lock(id).then(look, () => {
         if (tries > 1) setTimeout(() => tell(tries - 1), 2_000)
       })
     tell(30)
@@ -219,7 +246,7 @@ export const openCloud = (
       lock: on.lock,
       times: () => times,
       setTimes: async (next) => {
-        times = await site.setTimes(next)
+        times = await site.setTimes(id, next)
       },
       leave: on.leave,
       signOut: on.signOut,
@@ -238,7 +265,7 @@ export const openCloud = (
   all.put(self)
   // Another tab may have locked it, or its time ran out while nobody looked.
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && reach()?.at !== "locked") void look()
+    if (!document.hidden) void look()
   })
 
   return {

@@ -2,8 +2,9 @@
 // (disk.ts) and its internet (net.ts), from the files that the site has of it
 // (packages/cloud/scripts/shell.ts). The page says what to begin with, and gives a port for each
 // connection to the herdr-core in it (boot.ts). It ends as the page ends the worker.
-import { type DiskFolder, folderOf, sealed } from "./disk.ts"
+import { type DiskFolder, folderOf, isUnreadable, sealed } from "./disk.ts"
 import { backend } from "./net.ts"
+import { readRegistry, registry, settings } from "./npm.ts"
 
 export interface Begin {
   /** Where the site has the files: a whole address that ends in their version and a slash. */
@@ -11,6 +12,8 @@ export interface Begin {
   /** The disk's name in this browser, and what it is sealed with. */
   readonly disk: string
   readonly key: Uint8Array
+  /** The person has given up what is on a disk that can't be read. */
+  readonly anew: boolean
   /** Where its internet is had; none without. */
   readonly relay: string | undefined
 }
@@ -22,6 +25,7 @@ export type Asked =
 export type Heard =
   | { readonly begun: true }
   | { readonly cannot: true }
+  | { readonly unreadable: true }
   | { readonly failed: string }
   | { readonly settled: number }
   | { readonly over: string }
@@ -45,6 +49,12 @@ interface Unkernel {
   createKernel(options: unknown): Promise<Kernel>
   bundledBoot(module: WebAssembly.Module): { datadisk?: Uint8Array }
   openDataDisk(options: unknown): Promise<unknown>
+  /** Answers plain HTTP to these names here, and has `inner` for all else. */
+  fetchRoutes(
+    inner: unknown,
+    routes: Record<string, (request: Request) => Promise<Response>>,
+    options: { log: (line: string) => void },
+  ): unknown
 }
 
 const say = (heard: Heard) =>
@@ -75,8 +85,13 @@ const image = (bytes: Uint8Array) => ({
     throw new Error("it is read alone")
   },
 })
+class Unreadable extends Error {}
 /** What is written to it stays in the browser, sealed; in memory alone where a browser keeps nothing. */
-async function disk(unkernel: Unkernel, module: WebAssembly.Module, { disk: name, key }: Begin) {
+async function disk(
+  unkernel: Unkernel,
+  module: WebAssembly.Module,
+  { disk: name, key, anew }: Begin,
+) {
   const template = unkernel.bundledBoot(module).datadisk
   let folder: DiskFolder
   try {
@@ -85,8 +100,18 @@ async function disk(unkernel: Unkernel, module: WebAssembly.Module, { disk: name
     log(`nothing is kept: ${String(error)}`)
     return unkernel.openDataDisk({ template, name, log, mode: "snapshot", snapshotLimit: -1 })
   }
-  return unkernel.openDataDisk({ template, name, log, backend: "opfs", dir: sealed(folder, key) })
+  const dir = sealed(folder, key)
+  if (await isUnreadable(dir)) {
+    if (!anew) throw new Unreadable()
+    for (const one of await folder.list()) await folder.remove(one)
+  }
+  return unkernel.openDataDisk({ template, name, log, backend: "opfs", dir })
 }
+
+/** Alpine's other half, where most programs are, is there from the start. */
+const programs = `
+more=$(sed -n 's#/main/*$#/community#p' /etc/apk/repositories)
+grep -q '/community' /etc/apk/repositories || echo "$more" >> /etc/apk/repositories`
 
 let kernel: Kernel | undefined
 async function begin(options: Begin): Promise<void> {
@@ -101,7 +126,15 @@ async function begin(options: Begin): Promise<void> {
     kernel: module,
     distro: image(new Uint8Array(alpine)),
     disks: [await disk(unkernel, module, options)],
-    ...(options.relay === undefined ? {} : { net: backend(options.relay) }),
+    ...(options.relay === undefined
+      ? {}
+      : {
+          net: unkernel.fetchRoutes(
+            backend(options.relay),
+            { [registry]: (request) => readRegistry(request) },
+            { log },
+          ),
+        }),
     log,
   })
   const root = async (script: string, input?: Uint8Array) => {
@@ -116,7 +149,8 @@ async function begin(options: Begin): Promise<void> {
   // A page goes without a word, and what was written by then is to be there again: it goes to the
   // disk every second, and not after the half a minute that Linux would take.
   const had = await root(
-    `setsid sh -c 'while sleep 1; do sync; done' </dev/null >/dev/null 2>&1 &
+    `setsid sh -c 'while sleep 1; do sync; done' </dev/null >/dev/null 2>&1 &${settings}
+${programs}
 cat /usr/local/share/throne-shell 2>/dev/null || true`,
   )
   const version = new URL(options.files).pathname.replaceAll("'", "")
@@ -156,7 +190,11 @@ async function connect(port: MessagePort): Promise<void> {
 self.addEventListener("message", ({ data }: MessageEvent<Asked>) => {
   if ("begin" in data)
     void begin(data.begin).catch((error: unknown) =>
-      say({ failed: error instanceof Error ? error.message : String(error) }),
+      say(
+        error instanceof Unreadable
+          ? { unreadable: true }
+          : { failed: error instanceof Error ? error.message : String(error) },
+      ),
     )
   else if ("connect" in data) void connect(data.connect)
   else

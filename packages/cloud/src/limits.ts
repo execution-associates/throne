@@ -63,7 +63,7 @@ export const careful: Most = {
   shell_ssh_minute: 10,
   shell_ssh_day: 100,
   shell_ssh_hosts: 10,
-  shell_mb: 1000,
+  shell_mb: 5000,
 }
 export type Limit = keyof Most
 
@@ -105,6 +105,8 @@ export interface Reached {
   readonly why: string
   /** When it goes on, where the day says so. */
   readonly until: number | null
+  /** It isn't reached yet, and soon will be. */
+  readonly nearly?: true
 }
 /** Why something is not done now. */
 export interface Refusal extends Pick<Reached, "why" | "until"> {
@@ -123,6 +125,8 @@ interface Reports {
 const many = (n: number) => n.toLocaleString("en-US")
 const some = (n: number, what: string) => `${many(n)} ${what}${n === 1 ? "" : "s"}`
 const dayMs = 86_400_000
+/** Of the shell's megabytes: after so many of them its person hears that they come to an end. */
+const nearly = 0.8
 const dayOf = (at: number) => Math.floor(at / dayMs)
 
 export const atOnce = (most: Most): Reached => ({
@@ -409,7 +413,7 @@ export class Limits {
    */
   measured(isolate: string, cpuMs: number): void {
     // Nothing takes nothing: it was not measured.
-    if (!(cpuMs > 0)) return
+    if (!(cpuMs > 0) || !Number.isFinite(cpuMs)) return
     const { sql } = this.storage
     const [use] = sql
       .exec<Use>(
@@ -541,13 +545,19 @@ export class Limits {
   }
   /** It carried so much more. Whether that was all for today. */
   shellCarried(bytes: number): boolean {
+    // A sum that something was taken from, or that is no number, would be a day without a limit.
+    if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error("that is no number of bytes")
     const { day, bytes: before } = this.shellDay()
     this.storage.sql.exec("UPDATE limits_shell SET bytes=? WHERE day=?", before + bytes, day)
     return this.shellSpent()
   }
   shellSpent(): boolean {
     const { most } = this
-    if (this.shellDay().bytes < most.shell_mb * 1_000_000) return false
+    const { bytes } = this.shellDay()
+    if (bytes < most.shell_mb * 1_000_000) {
+      if (bytes >= most.shell_mb * 1_000_000 * nearly) this.nearlySpent()
+      return false
+    }
     this.refused({
       limit: "shell_mb",
       most: most.shell_mb,
@@ -555,6 +565,20 @@ export class Limits {
       until: (dayOf(this.now()) + 1) * dayMs,
     })
     return true
+  }
+
+  /** The person hears while there is still some left, once a day; the deployment hears of the end alone. */
+  private nearlySpent(): void {
+    const { most } = this
+    void this.once("person:shell_mb:nearly", () =>
+      this.tell({
+        limit: "shell_mb",
+        most: most.shell_mb,
+        why: `The shell has carried ${many(most.shell_mb * nearly)} of the ${many(most.shell_mb)} MB that it may to and from the internet today. After that it has no internet until 00:00 UTC.`,
+        until: null,
+        nearly: true,
+      }),
+    )
   }
 
   private refused(no: Reached): Refusal {

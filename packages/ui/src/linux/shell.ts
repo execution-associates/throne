@@ -6,23 +6,33 @@
 // One tab of a browser has it at a time, since its disk is one: the next tab takes over when that one
 // closes, with the same files and terminals.
 import type { TerminalControl, TerminalNotice } from "@throne/protocol"
+import { startAnew } from "../machines/anew.ts"
 import { machines, nativeFetch, NativeSocket, offers, says } from "../machines/machines.ts"
 import type { Hc } from "./hc.ts"
 import type { Linux } from "./boot.ts"
+import { Pace } from "./pace.ts"
+import { typed } from "./typed.ts"
 
 const prefix = "browser/"
 /** What throne may ask of it, and nothing else that herdr-core could do. */
 const asked = new Set(
-  "run get read send keys interrupt wait kill".split(" ").map((one) => `terminal.${one}`),
+  "run get read send typed keys interrupt wait kill".split(" ").map((one) => `terminal.${one}`),
 )
 /** The socket is opened anew this often, as every stream of a page's is (cloud/src/agents/pages.ts). */
 const againMs = 9 * 60_000
 
 /** The machine tells the page that it is another's (cloud/src/shell/link.ts). */
 const anothers = 4409
-/** Throne hears of the terminals so often at most: a title may change with every line. */
-const tellMs = 1000
+/** Of a terminal that opens or ends throne hears at once, unless a program does that again and again. */
+const opens = () => new Pace(200, 10_000, 10_000)
+/**
+ * And of one that looks otherwise, by its title, its folder or its program, ever more seldom while it
+ * goes on: each word of it wakes the machine and goes to every page.
+ */
+const changes = () => new Pace(2_000, 60_000, 5_000)
 const mostTerminals = 50
+/** How often its herdr-core is asked how its terminals are, at most. */
+const lookMs = 1000
 /** How long what is being written has to reach the disk as the page is left. */
 const settleMs = 1000
 const notHere = "The shell is not here."
@@ -59,9 +69,11 @@ const page = crypto.randomUUID()
 /** Its disk's name in this browser. */
 const disk = () => `throne-${about?.machine.slice(0, 24)}`
 /** Both sockets say whose page this is: the browser may have become another person's meanwhile. */
-const who = () => `page=${page}&machine=${about?.machine}`
+const who = () => `page=${page}&machine=${about?.machine}${named ? `&throne-machine=${named}` : ""}`
 /** The way to the machine in front, as this browser reaches it. */
 let base = ""
+/** What the site calls that machine, where a site is on the way (machines/cloud.ts, `names`). */
+let named: string | undefined
 const at = (path: string) => {
   const url = new URL(base + path, location.href)
   url.protocol = url.protocol.replace("http", "ws")
@@ -95,21 +107,42 @@ async function follow(from: Linux): Promise<void> {
   const hc = await from.hc()
   const core = await hc.hello
   let telling: ReturnType<typeof setTimeout> | undefined
-  let toldAt = -Infinity
-  let told = ""
-  /** Whether throne has to hear it though nothing changed: it is another socket. */
-  let anew = false
+  let lookedAt = -Infinity
+  /** What throne has heard of each, and how soon it hears more: one that never rests holds up no other. */
+  let told = new Map<string, { readonly text: string; readonly pace: Pace }>()
+  const which = opens()
+  /** Whether throne has to hear it though nothing changed: it is another socket, or a Linux that began. */
+  let anew = true
   const tell = async () => {
     telling = undefined
-    toldAt = performance.now()
+    lookedAt = performance.now()
     const listed = await hc.call<{ terminals?: ReadonlyArray<Record<string, any>> }>(
       "terminal.list",
       {},
     )
     const terminals = (listed.terminals ?? []).slice(0, mostTerminals).map(looks)
-    const now = JSON.stringify(terminals)
-    if (!about || (now === told && !anew)) return
-    told = now
+    if (!about) return
+    const now = performance.now()
+    const next = new Map(
+      terminals.map((one) => {
+        const id = `${one.address}:${one.created_ms}`
+        return [id, { text: JSON.stringify(one), pace: told.get(id)?.pace ?? changes() }] as const
+      }),
+    )
+    const others = next.size !== told.size || [...next.keys()].some((id) => !told.has(id))
+    const changed = [...next].filter(([id, one]) => told.has(id) && told.get(id)!.text !== one.text)
+    if (!anew) {
+      if (!others && changed.length === 0) return
+      const due = Math.min(
+        ...(others ? [which.due(now)] : []),
+        ...changed.map(([, one]) => one.pace.due(now)),
+      )
+      // Not yet: it is looked at again then, and told as it is by that time.
+      if (due > now) return soon(due - now)
+      if (others) which.told(now)
+      for (const [, one] of changed) one.pace.told(now)
+    }
+    told = next
     anew = false
     try {
       if (terminals.length > 0) localStorage.setItem(live(), "1")
@@ -119,14 +152,18 @@ async function follow(from: Linux): Promise<void> {
     }
     say({ fleet: { core, terminals } })
   }
-  const soon = () =>
-    (telling ??= setTimeout(
-      () => void tell().catch(() => undefined),
-      Math.max(80, toldAt + tellMs - performance.now()),
-    ))
-  tellAgain = () => {
+  let looksAt = Infinity
+  /** Looks again in a while; where it was to look later than that, sooner. */
+  const soon = (ms = Math.max(80, lookedAt + lookMs - performance.now())) => {
+    const at = performance.now() + ms
+    if (telling !== undefined && looksAt <= at) return
+    clearTimeout(telling)
+    looksAt = at
+    telling = setTimeout(() => void tell().catch(() => undefined), ms)
+  }
+  tellAgain = (ms) => {
     anew = true
-    soon()
+    soon(ms)
   }
   const events = await hc.call<{ channel: number }>("events.subscribe", {})
   hc.open(events.channel, {
@@ -142,10 +179,16 @@ async function follow(from: Linux): Promise<void> {
   })
   await tell()
 }
-let tellAgain = () => {}
+let tellAgain: (ms?: number) => void = () => {}
+
+/** The person chose to have an empty disk instead of one that can't be read. */
+let anew = false
+export const beginAnew = (): void => void (anew = true)
 
 const start = (): Promise<Linux> => {
   if (linux) return linux
+  // What is in the browser is all there is of it: the browser is asked not to clear it for room.
+  void navigator.storage?.persist?.().catch(() => false)
   const mine: Promise<Linux> = (async () => {
     const of = about
     if (!of) throw new Error(notHere)
@@ -154,6 +197,7 @@ const start = (): Promise<Linux> => {
       files: of.files,
       disk: disk(),
       key: sealing,
+      anew,
       relay: offers("GET shell/net") ? at(`/ws/net/?${who()}`) : undefined,
     })
     // It became another person's while this one started.
@@ -162,6 +206,7 @@ const start = (): Promise<Linux> => {
       throw new Error(notHere)
     }
     running = made
+    anew = false
     void made.exited.then(() => {
       if (running !== made) return
       running = undefined
@@ -186,7 +231,13 @@ async function serve(message: { id: string; method: string; params: object }): P
   try {
     if (!asked.has(method)) throw new Error("the shell has no such thing")
     const hc = await (await start()).hc()
-    say({ id, result: await hc.call(method, params) })
+    say({
+      id,
+      result:
+        method === "terminal.typed"
+          ? await typed((what, of) => hc.call(what, of), params as Parameters<typeof typed>[1])
+          : await hc.call(method, params),
+    })
   } catch (error) {
     say({
       id,
@@ -214,6 +265,9 @@ function leave(another = false): void {
   linux = undefined
   socket = undefined
   release = undefined
+  clearTimeout(trying)
+  opening?.close()
+  opening = undefined
   before?.close()
   key.promise.catch(() => undefined)
   key.reject(new Error(notHere))
@@ -221,22 +275,25 @@ function leave(another = false): void {
   mine = false
   // A page that is loaded anew offers nothing before.
   begun = another
+  // All else on this page is of the one before, too.
+  if (another) startAnew()
   // What was written in the last second is on the disk first.
   void Promise.race([had?.settle(), new Promise((done) => setTimeout(done, settleMs))]).then(() => {
     had?.end()
     // The next tab has the disk once this one's Linux has let it go.
     free?.()
-    // All else on this page is of the one before, too.
-    if (another) location.reload()
   })
 }
 /** Asks whose page this is now. No answer says nothing: it may be offline. */
 async function whose(): Promise<void> {
   const of = about
   // By the browser's own way, which hears the site's no as well (machines/cloud.ts).
-  const answer = await nativeFetch(`${base}/api/shell`).catch(() => undefined)
+  const answer = await nativeFetch(`${base}/api/shell`, {
+    headers: named ? { "throne-machine": named } : {},
+  }).catch(() => undefined)
   if (!answer || !of || about !== of) return
-  if (
+  if (answer.headers.get("throne-site") === "another_machine") leave(true)
+  else if (
     answer.status === 401 ||
     /^(locked|signed_out|not_found)$/.test(answer.headers.get("throne-site") ?? "")
   )
@@ -257,21 +314,28 @@ const hear = () => {
   })
 }
 
+/** The one that is being opened, and when the next is to be. There is one way at a time to be let in. */
+let opening: WebSocket | undefined
+let trying: ReturnType<typeof setTimeout> | undefined
+const connectIn = (ms: number, wait?: number) => {
+  clearTimeout(trying)
+  trying = setTimeout(() => connect(wait), ms)
+}
 function connect(wait = 1000): void {
   const of = about
-  if (!of) return
+  if (!of || opening) return
   const next = new NativeSocket(at(`/ws/shell?${who()}`))
-  let again: ReturnType<typeof setTimeout> | undefined
+  opening = next
   // Let in, as its first word: until then it may be told that it is another's.
   const joined = () => {
-    wait = 1000
+    opening = undefined
     const before = socket
     socket = next
     taken = false
     // What the one before was asked may still be under way; its answer goes by this one.
     if (before) setTimeout(() => before.close(), 1000)
     if (linux) tellAgain()
-    again = setTimeout(() => connect(), againMs)
+    connectIn(againMs)
   }
   next.addEventListener("message", ({ data }) => {
     if (about !== of) return next.close()
@@ -279,22 +343,28 @@ function connect(wait = 1000): void {
       | { id: string; method: string; params: object }
       | { taken: true }
       | { key: string }
+      | { again: number }
     if ("key" in message) {
       key.resolve(Uint8Array.from(atob(message.key), (one) => one.charCodeAt(0)))
       joined()
     } else if ("taken" in message) taken = true
+    // It said more than it is heard with.
+    else if ("again" in message) tellAgain(message.again)
     else void serve(message)
   })
   next.addEventListener("close", ({ code }) => {
-    clearTimeout(again)
+    const wasOpening = opening === next
+    if (wasOpening) opening = undefined
     if (about !== of) return
     if (code === anothers) return leave(true)
-    if (socket !== next && socket !== undefined) return
-    socket = undefined
+    if (!wasOpening) {
+      // Another took its place, and that one looks after itself.
+      if (socket !== next) return
+      socket = undefined
+    }
     void whose()
-    setTimeout(() => {
-      if (about === of) connect(Math.min(wait * 2, 30_000))
-    }, wait)
+    // Also while the one before is still open: it is taken for the person's for a few minutes more.
+    connectIn(wasOpening ? wait : 1000, Math.min(wait * 2, 30_000))
   })
 }
 
@@ -302,7 +372,9 @@ function connect(wait = 1000): void {
 export function offerShell(): void {
   if (begun || !says("GET shell")) return
   begun = true
-  base = machines()?.front()?.at ?? ""
+  const front = machines()?.front()
+  base = front?.at ?? ""
+  named = front?.at === undefined ? undefined : front.id
   hear()
   void (async () => {
     const answer = await fetch("/api/shell")
