@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { expect } from "bun:test"
 import { mkdir, rename, writeFile } from "node:fs/promises"
-import { chooseMenu, installCli, type System } from "./system.ts"
+import { chooseItem, chooseMenu, installCli, type System } from "./system.ts"
 
 type Pins = { pins: string[] }
 
@@ -205,6 +205,28 @@ async function peek(s: System, address: string) {
   assert.ok(await page.$(".peek:not([aria-modal])"), "open under the pointer, the page not taken")
   await page.mouse.move(100, 700)
   await gone()
+  // A right click on its button opens the row's menu beside it, on the same page, and it stays
+  // while the pointer is on the menu; Escape closes the menu alone.
+  await rest()
+  await remembered()
+  await page.click(button, { button: "right" })
+  const item = await page.waitForSelector(".menu .menu-item:last-child")
+  await item!.hover()
+  await Bun.sleep(600)
+  assert.ok(await page.$(".peek:not([aria-modal])"), "open under the row's menu")
+  assert.ok(
+    await item!.evaluate((node) => {
+      const { x, y, width, height } = node.getBoundingClientRect()
+      return node.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+    }),
+    "the menu is over the peek",
+  )
+  assert.equal(page.url(), at)
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => document.querySelector(".menu") === null)
+  assert.ok(await page.$(".peek:not([data-ending-style])"), "the menu closes alone")
+  await page.mouse.move(100, 700)
+  await gone()
   // A click in it keeps it, with the keys where the click was.
   await rest()
   await remembered()
@@ -243,7 +265,29 @@ async function peek(s: System, address: string) {
   await page.waitForSelector(".peek textarea.compose-field")
   assert.equal(await page.$(".peek .xterm-screen"), null)
   assert.equal(page.url(), at)
+  // Its ☰ has its row's menu, over it: Escape closes the menu alone, and the rename alone.
+  const more = '.peek [aria-label="More for Reef survey"]'
+  const noMenu = () => page.waitForFunction(() => document.querySelector('[role="menu"]') === null)
+  await page.click(more)
+  await page.waitForSelector('[role="menu"][aria-label="Reef survey"]')
   await page.keyboard.press("Escape")
+  await noMenu()
+  assert.ok(await page.$('.peek[aria-modal="true"]'), "the peek stays")
+  await chooseMenu(page, more, "Rename…")
+  await page.waitForFunction(() => document.activeElement?.matches("input") === true)
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => document.activeElement?.matches("input") !== true)
+  assert.ok(await page.$('.peek[aria-modal="true"]'), "the peek stays")
+  // Escape closes its @ list first, and leaves it open.
+  await page.click(".peek textarea.compose-field")
+  await page.keyboard.type("@")
+  await page.waitForSelector(".peek .mention-list")
+  await page.keyboard.press("Escape")
+  await page.waitForFunction(() => document.querySelector(".mention-list") === null)
+  assert.ok(await page.$('.peek[aria-modal="true"]'))
+  await page.keyboard.press("Backspace")
+  // A press outside closes it too.
+  await page.mouse.click(20, 450)
   await gone()
 
   // Its Terminal, at the size its text has on its page.
@@ -262,18 +306,10 @@ async function peek(s: System, address: string) {
   assert.ok(Math.abs(drawn.scale - 1) < 0.01, "not shrunk")
   await page.click(".peek .xterm-screen")
   await page.waitForFunction(() => document.activeElement?.matches(".peek textarea") === true)
-  // Escape is the terminal's there; a press outside closes it.
-  await page.mouse.click(20, 450)
+  // Escape closes it, and never reaches the terminal that has the keys.
+  await page.keyboard.press("Escape")
   await gone()
 
-  // Over its own page too, whose terminal then has its size again; and from a sub-row there.
-  const size = async () => {
-    const { terminals } = await s.api<{
-      terminals: Array<{ address: string; cols: number; rows: number }>
-    }>("fleet")
-    const { cols, rows } = terminals.find((one) => one.address === address)!
-    return `${cols}x${rows}`
-  }
   // Its page is reached by its title, and the page's terminal has the keys.
   await rest()
   await page.waitForSelector(".peek-title")
@@ -284,20 +320,28 @@ async function peek(s: System, address: string) {
   await page.waitForFunction(() =>
     document.querySelector<HTMLElement>(".main .xterm-rows")?.innerText.includes("reef"),
   )
-  row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
-  const own = await size()
-  await rest()
-  await s.until(async () => (await size()) !== own, "its terminal at the peek's size")
-  await page.click(".peek-title")
-  await gone()
-  await s.until(async () => (await size()) === own, "its page's terminal at its own size again")
+  // The page's own row has no peek; a sub-row there has. Escape closes that one with the
+  // keys still in the page's terminal, which gets none of it.
+  await page.hover('[aria-label="Pinned"] a[title="Reef survey"]')
+  assert.equal(await page.$(button), null, "no peek at the page on screen")
+  await page.evaluate(() => {
+    const seen = window as unknown as { escapes: number }
+    seen.escapes = 0
+    document.querySelector(".main .xterm-helper-textarea")!.addEventListener("keydown", (event) => {
+      if ((event as KeyboardEvent).key === "Escape") seen.escapes += 1
+    })
+  })
   await page.hover('[aria-label="Pinned"] a[title="Reef samples"]')
   await page.hover('[aria-label="Peek at Reef samples"]')
   await page.waitForFunction(
     () => document.querySelector(".peek-title")?.textContent === "Reef samples",
   )
-  await page.mouse.move(100, 700)
+  assert.ok(
+    await page.evaluate(() => document.activeElement?.matches(".main .xterm-helper-textarea")),
+  )
+  await page.keyboard.press("Escape")
   await gone()
+  assert.equal(await page.evaluate(() => (window as unknown as { escapes: number }).escapes), 0)
   await page.goto(at)
   row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
 
@@ -320,19 +364,37 @@ async function peek(s: System, address: string) {
   await page.click(button)
   await there()
   await gone()
-  // Over that page too, and with no wait for the peek.
-  await page.mouse.move(100, 700)
-  await rest()
-  await page.waitForSelector(".peek")
-  await page.click(button)
-  await gone()
-  assert.equal(page.url(), `${s.base}/agent/${address}`)
+  // With no wait for the peek too.
   await page.goto(at)
   await (await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]'))!.hover()
   await page.click(button)
   await there()
   await Bun.sleep(600)
   assert.equal(await page.$(".peek"), null)
+
+  // Archived from the ☰ of a peek only looked at: it goes too, and Undo brings its row back.
+  await page.goto(at)
+  row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
+  await rest()
+  await page.waitForSelector(".peek:not([aria-modal])")
+  // Safari gives a pressed button no focus: the click alone keeps the peek. With no pointer, as
+  // from the keyboard, the menu is still by its button.
+  await page.$eval(more, (node) => (node as HTMLElement).click())
+  await page.waitForSelector('.peek[aria-modal="true"]')
+  await page.waitForSelector(".menu-item[data-highlighted]", { visible: true })
+  const [menuBox, moreBox] = await Promise.all(
+    [".menu", more].map(async (one) => (await page.$(one))!.boundingBox()),
+  )
+  assert.ok(Math.abs(menuBox!.y - (moreBox!.y + moreBox!.height)) < 12, "under its button")
+  assert.ok(menuBox!.x <= moreBox!.x && menuBox!.x + menuBox!.width >= moreBox!.x)
+  await chooseItem(page, "Archive")
+  await gone()
+  await page.waitForFunction(
+    () => document.querySelector('[aria-label="Pinned"] a[title="Reef survey"]') === null,
+  )
+  await page.waitForSelector(".notice-undo")
+  await page.click(".notice-undo")
+  await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
 }
 
 /**

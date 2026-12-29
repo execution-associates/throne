@@ -562,12 +562,12 @@ describe("the app on screen", () => {
         s.resolve(LoadChanges, Component.noop)
       if (s.pending.some((run) => run.command.name === LoadTranscript.name))
         s.resolve(LoadTranscript, AppMessage.LostTranscript({ address: "t1", absent: false }))
-      // The header has its menu, whose items are its actions. The rail's row has its
-      // peek in place of a ⋯.
+      // The header has its menu, whose items are its actions. The rail's row, being
+      // the page's own, has no peek.
       s.expect(HtmlLocator.role("button", { name: "More for Login fix" }))
         .toHaveCount(1)
         .expect(button("Peek at Login fix"))
-        .toExist()
+        .toBeAbsent()
         .expect(HtmlLocator.role("button", { name: "Archive" }))
         .toBeAbsent()
         .expect(HtmlLocator.role("button", { name: "Delete" }))

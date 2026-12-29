@@ -5,13 +5,13 @@
 // goes to the page, as one anywhere on the row does; a tap or the keyboard, which
 // can't rest on it, opens the peek kept. It holds the chat or the terminal alone, one
 // or the other as on its page, and its title goes to the page itself.
-import type { View } from "effect/ui"
+import { Command, type View } from "effect/ui"
 import type { Html } from "effect/ui/html"
-import { Effect, Queue, Stream } from "effect"
+import { Effect, Queue, Schema, Stream } from "effect"
 import { type Peek, peekOpen } from "../domain/peek.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
-import { buttonClass } from "../ui/Button.ts"
+import { buttonClass, HeaderMenuButton } from "../ui/Button.ts"
 import { Modal } from "../ui/Modal.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { Tide } from "../spindrift/Tide.ts"
@@ -87,7 +87,9 @@ export const leftPeek = (target: string, shown: boolean) =>
           const moved = (event: PointerEvent) => {
             const at = event.target instanceof Element ? event.target : null
             const button = at?.closest("[data-peek]")?.getAttribute("data-peek") ?? null
-            if (button === target || (shown && at?.closest(".peek"))) {
+            // The row of the page on screen has no button: its click took it from under the pointer.
+            const row = at?.closest("[data-peeked]")?.getAttribute("data-peeked")
+            if (button === target || row === target || (shown && at?.closest(".peek"))) {
               clearTimeout(going)
               going = undefined
               return
@@ -113,6 +115,63 @@ export const leftPeek = (target: string, shown: boolean) =>
       )
     }),
   )
+
+/** What Escape closes before the peek it is over or in: a menu, a picker, a dialog, or the @ list of the box being typed in. */
+const above = (): boolean =>
+  document.querySelector(".menu, .picker-popup, .modal-popup:not(.peek)") !== null ||
+  document.activeElement?.matches('[aria-activedescendant^="mentions-"]') === true
+
+/**
+ * Escape, wherever the keys are: taken before the chat or terminal that has them, in the
+ * peek or on the page under it, so it closes the peek and never interrupts an agent.
+ */
+export const escapedPeek = Stream.callback<ReturnType<typeof AppMessage.ClosedPeek>>(
+  Effect.fnUntraced(function* (closed) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const take = (event: KeyboardEvent) => {
+          if (event.key !== "Escape" || event.isComposing) return
+          if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+          if (above()) return
+          event.preventDefault()
+          event.stopPropagation()
+          Queue.offerUnsafe(closed, AppMessage.ClosedPeek())
+        }
+        window.addEventListener("keydown", take, { capture: true })
+        return () => window.removeEventListener("keydown", take, { capture: true })
+      }),
+      (stop) => Effect.sync(stop),
+    )
+  }),
+)
+
+/**
+ * Opens the ☰'s menu once the peek, just kept, has the focus: it takes that as it becomes a
+ * modal, and a menu open by then would lose it and close. With no pointer (0, 0: the
+ * keyboard), it opens under the button.
+ */
+export const PeekMenuAt = Command.make(
+  "PeekMenuAt",
+  { args: { target: Schema.String, x: Schema.Number, y: Schema.Number } },
+  ({ target, x, y }) =>
+    Effect.callback<ReturnType<typeof AppMessage.OpenedPeekMenu>>((resume) => {
+      const until = performance.now() + 500
+      let frame = 0
+      const look = () => {
+        const peek = document.querySelector('.peek[aria-modal="true"]')
+        if (peek?.contains(document.activeElement) !== true && performance.now() < until) {
+          frame = requestAnimationFrame(look)
+          return
+        }
+        const box = document.querySelector(".peek .header-menu")?.getBoundingClientRect()
+        const at =
+          x === 0 && y === 0 ? { x: box?.left ?? 16, y: box?.bottom ?? 52, keys: true } : { x, y }
+        resume(Effect.succeed(AppMessage.OpenedPeekMenu({ target, ...at })))
+      }
+      look()
+      return Effect.sync(() => cancelAnimationFrame(frame))
+    }),
+)
 
 export interface PeekViewOptions {
   readonly title: string
@@ -180,6 +239,10 @@ export const PeekView = (
                   message: views.pick(view),
                 })),
               }),
+            // Its row's menu: what a right click on the row has.
+            HeaderMenuButton(h, `More for ${shown.title}`, (x, y) =>
+              AppMessage.OpenedPeekMenu({ target: peek.target, x, y }),
+            ),
             dialog
               .close(h.button.class("peek-close", buttonClass("icon")))
               .attr("aria-label", "Close")

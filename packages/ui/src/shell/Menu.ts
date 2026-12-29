@@ -75,6 +75,8 @@ export const MenuAt = Schema.Struct({
   x: Schema.Number,
   y: Schema.Number,
   n: Schema.Number,
+  /** Opened from the keyboard at a point of its own: its first item is highlighted. */
+  keys: Schema.optionalKey(Schema.Boolean),
 })
 export type MenuAt = typeof MenuAt.Type
 
@@ -165,6 +167,8 @@ export interface RowMenuOptions<Msg> {
   readonly key: string
   readonly x: number
   readonly y: number
+  /** Opened from the keyboard, though at a point (at 0, 0 it always is). */
+  readonly keys?: boolean | undefined
   readonly label: string
   readonly items: ReadonlyArray<MenuItem>
   /** A calendar page drawn after the items (none, for a page that is only its days). */
@@ -207,7 +211,7 @@ export const RowMenu = <Msg>(h: Html.H<Msg>, options: RowMenuOptions<Msg>) => {
       })),
       anchor,
       ...menuPositioner(keyboard),
-      openMethod: keyboard ? "keyboard" : "mouse",
+      openMethod: keyboard || options.keys === true ? "keyboard" : "mouse",
     },
     onEmit: {
       Picked: ({ value }) => options.onChose(value),

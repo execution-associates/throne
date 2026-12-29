@@ -516,7 +516,7 @@ const slipTarget = (model: AppModel, slip: NeedsMe["slipping"][number]) => {
   return { href: href(milestone ? projectRoute(milestone.projectId) : planRoute()) }
 }
 
-/** Above the asks: what the bots carry that is off its date, so it is seen before the cards. */
+/** Right below the asks: what the bots carry that is off its date. */
 const Slipping = (h: Html.H<AppMessage>, model: AppModel) => {
   const needs = model.needsMe
   if (needs === null || model.planState === "absent") return null
@@ -589,7 +589,7 @@ const Slipping = (h: Html.H<AppMessage>, model: AppModel) => {
     )
 }
 
-/** Below the asks: what is the person's own. */
+/** Below what is slipping: what is the person's own. */
 const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
   const needs = model.needsMe
   if (needs === null || model.planState === "absent") return []
@@ -636,8 +636,8 @@ const PlanLists = (h: Html.H<AppMessage>, model: AppModel) => {
 
 /**
  * Home: a row with the next meeting (with a calendar set up; else a sentence
- * counting what needs the person), what is slipping, the cards that need the
- * person (newest first), what is theirs alone, then what is working, what
+ * counting what needs the person), the cards that need the person (newest
+ * first), what is slipping, what is theirs alone, then what is working, what
  * finished a turn since they looked, what is quiet, and what is done: agents
  * marked done and asks settled lately, each with the way to bring it back. j/k
  * move between cards, the digits and y/n answer the focused one.
@@ -720,11 +720,10 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
       ? nowBody.onMount(SwipeAway().pipe(Mount.map((id) => AppMessage.ClickedPark({ id }))))
       : nowBody
     ).children(
-      Slipping(h, model),
-      // The asks wait for what is slipping too: coming in above them later, it would move an answer from under a tap.
-      (loading || (count > 0 && !model.needsMeSettled)) &&
+      loading &&
         Skeleton(h, { label: "Loading the agents…", rows: 4, row: "card", key: "loading" }),
-      count > 0 && model.needsMeSettled && Cards(h, model, blocked, focus),
+      count > 0 && Cards(h, model, blocked, focus),
+      Slipping(h, model),
       ...PlanLists(h, model),
       // What is working now, then what is done and quiet.
       busy.length > 0 &&

@@ -1,10 +1,11 @@
 // What the tools run on the host share: the checkout they run from, its isb
-// sandbox, how a command is run, and the verified-tree stamp. Bun and Node's
+// sandbox, how a command is run, and the stamp of what was verified. Bun and Node's
 // own modules only, so it runs from a checkout with nothing installed, and
 // from the copy of infra/ Alchemy runs from (infra/src/stage.ts).
 import { createHash } from "node:crypto"
-import { realpathSync } from "node:fs"
-import { basename, resolve } from "node:path"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, join, resolve } from "node:path"
 
 /** The checkout this file is in, as its physical path. */
 export const root = realpathSync(resolve(import.meta.dir, "../.."))
@@ -205,21 +206,66 @@ export const tree = (checkout = root): string | undefined => {
 }
 
 /**
- * Where the verified-tree stamp is: this checkout's own git directory. A
- * checkout whose every check and test passed carries a stamp naming the tree
- * they passed on (infra/verify/verify.ts writes it), so a deploy of that same
- * tree does not run them a second time.
+ * What the checks and tests judge: a tree's hash of every file git would commit here,
+ * uncommitted ones too, but for what a release writes over it (package.json's version
+ * and the notes in docs/releases). A verification run before the commit and the bump
+ * therefore still holds after them; anything else that changes, a merge of main
+ * included, makes another hash. The checkout's own index is not touched, and what is
+ * hashed is written beside the repository's objects, not into them.
+ */
+export const content = (checkout = root): string => {
+  const dir = mkdtempSync(join(tmpdir(), "throne-content-"))
+  const objects = attempt(["git", "rev-parse", "--path-format=absolute", "--git-path", "objects"], {
+    cwd: checkout,
+  })
+  mkdirSync(join(dir, "objects"))
+  const git = (args: ReadonlyArray<string>, input?: string) => {
+    const ran = Bun.spawnSync(["git", ...args], {
+      cwd: checkout,
+      env: {
+        ...process.env,
+        GIT_INDEX_FILE: join(dir, "index"),
+        GIT_OBJECT_DIRECTORY: join(dir, "objects"),
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: objects,
+      },
+      ...(input === undefined ? {} : { stdin: Buffer.from(input) }),
+      stderr: "pipe",
+    })
+    if (ran.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${ran.stderr.toString()}`)
+    return ran.stdout.toString().trim()
+  }
+  try {
+    git(["read-tree", "HEAD"])
+    git(["add", "-A", "--", "."])
+    git(["rm", "-r", "-q", "-f", "--cached", "--ignore-unmatch", "--", "docs/releases"])
+    const manifest = JSON.parse(readFileSync(join(checkout, "package.json"), "utf8"))
+    const blob = git(
+      ["hash-object", "-w", "--stdin"],
+      JSON.stringify({ ...manifest, version: null }),
+    )
+    git(["update-index", "--add", "--cacheinfo", `100644,${blob},package.json`])
+    return git(["write-tree"])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Where the verified stamp is: this checkout's own git directory. It names the
+ * `content` every check and test last passed on (infra/verify/verify.ts writes
+ * it), so neither a wrap nor a deploy of the same runs them a second time.
  */
 export const stampPath = (checkout = root): string =>
   `${attempt(["git", "rev-parse", "--absolute-git-dir"], { cwd: checkout })}/throne-verified`
 
-/** Whether the stamp names the tree this checkout is on. */
-export const verified = async (checkout = root): Promise<boolean> => {
-  const current = tree(checkout)
-  if (current === undefined) return false
-  const stamp = Bun.file(stampPath(checkout))
-  return (await stamp.exists()) && (await stamp.text()).trim() === current
+/** The `content` every check and test last passed on, if they have. */
+export const stamped = (checkout = root): string | undefined => {
+  const path = stampPath(checkout)
+  return existsSync(path) ? readFileSync(path, "utf8").trim() : undefined
 }
+
+/** Whether every check and test has passed on what this checkout holds. */
+export const verified = (checkout = root): boolean => stamped(checkout) === content(checkout)
 
 /** Ends the process with a message on stderr. */
 export const fail = (message: string, code = 1): never => {
