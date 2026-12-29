@@ -149,6 +149,13 @@ is at risk or off track. Phone: Plan takes Settings' tab (the phone frame is in 
 ┌─ Now ──────────────────────────────────────────────────────────────────────────────────────────┐
 │ Next: OCAI board sync · in 40m · Zoom                                                          │
 │                                                                                                │
+│  SLIPPING 3                              what your bots carry that is off its date     Plan →  │
+│ ────────────────────────────────────────────────────────────────────────────────────────────── │
+│  ◆ Invoice Acme for November    12d overdue · after Reconcile November hours      eba          │
+│  ▲ Acme · Client portal         on pace for Jan 13, 5d after its target           eba          │
+│  ▲ Seed list QA                 2d overdue · in progress                          stub         │
+│    the rest is in hand: 54 open · 16 in progress · 12 blocked · 4 to route                     │
+│                                                                                                │
 │  NEEDS YOU 4                                                              the Inbox, as today  │
 │  ┌─ stub · Ticket 500 › Launch ──────────────┐  ┌─ eba · EXA › Acme · Client portal ────────┐  │
 │  │ Send the launch email to all 4,210?       │  │ The report layouts are ready. Sign off?   │  │
@@ -165,25 +172,18 @@ is at risk or off track. Phone: Plan takes Settings' tab (the phone frame is in 
 │  [ ]   Sign the Acme SOW                         EXA         today   eba put it in your mail   │
 │  [ ] ★ Record the launch video                   Ticket 500  Fri     stub wrote the script     │
 │                                                                                                │
-│  SLIPPING 3                              what your bots carry that is off its date     Plan →  │
-│ ────────────────────────────────────────────────────────────────────────────────────────────── │
-│  ◆ Invoice Acme for November    12d overdue · after Reconcile November hours      eba          │
-│  ▲ Acme · Client portal         on pace for Jan 13, 5d after its target           eba          │
-│  ▲ Seed list QA                 2d overdue · in progress                          stub         │
-│    the rest is in hand: 54 open · 16 in progress · 12 blocked · 4 to route                     │
-│                                                                                                │
 │  WORKING 4  ·  FINISHED SINCE YOU LOOKED 2  ·  QUIET 4  ·  DONE 14          (as today)         │
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 Now holds what only you can settle, and nothing your bots are simply getting on with:
 
+- **Slipping** comes first: the reason behind every mark that is not ●, worst first, five rows at
+  most, each with the bot that carries it. On a good day it is one line: "nothing is slipping".
 - **Needs you** is the Inbox, unchanged. With tasks, an ask says which task it hangs on, and
   answering it unblocks that task. A due nudge arrives here too (the third card).
 - **Only you** shows tasks marked `me` and those you carry yourself when due today, overdue or
   starred for this week. Duet reads the same list.
-- **Slipping** is the reason behind every mark that is not ●, worst first, five rows at most, each
-  with the bot that carries it. On a good day it is one line: "nothing is slipping".
 - There is no list of everything. That is Plan.
 
 ---
@@ -691,7 +691,7 @@ A bot reads its brief when it wakes, on a schedule or when something of its chan
 
 ```
  WHAT YOU SEE                                 ONE STEP AWAY
- Now: asks, only-you, slipping                Plan, or Upcoming: everything, by date
+ Now: slipping, asks, only-you                Plan, or Upcoming: everything, by date
  Plan: one line per area                      → its projects in place · Enter its page
  an area: its projects, two lines each        Enter a project
  a project as a list, by milestone            v  the same tasks as a board, by status
