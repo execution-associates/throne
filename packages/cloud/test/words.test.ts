@@ -393,7 +393,8 @@ test("once a day what came in long ago is taken out of a bot's folder, and nothi
   const folder = "/files/bots/harbor/.throne-chat/inbox/"
   const files = () =>
     onDisk("cloud_files").filter((one) => String(one.path).startsWith(folder)).length
-  await until(async () => files() > 0)
+  // What is pushed goes after a burst's ten seconds.
+  await until(async () => files() > 0, 40_000)
   await cut()
   // All of it is old by now, and it is another day.
   change(
@@ -402,12 +403,14 @@ test("once a day what came in long ago is taken out of a bot's folder, and nothi
   )
   await start()
   await push("a new ship")
-  await until(async () =>
-    onDisk("cloud_files").every(
-      (one) => !String(one.path).startsWith(folder) || Number(one.modified) > 1000,
-    ),
+  await until(
+    async () =>
+      onDisk("cloud_files").every(
+        (one) => !String(one.path).startsWith(folder) || Number(one.modified) > 1000,
+      ),
+    40_000,
   )
   const { text } = await gil.tool("read_file", { path: "/files/bots/harbor/CLAUDE.md" })
   expect(text).toContain("You keep the tides.")
-  await until(async () => files() > 0)
-}, 60_000)
+  await until(async () => files() > 0, 40_000)
+}, 150_000)

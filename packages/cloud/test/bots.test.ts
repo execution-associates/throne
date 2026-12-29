@@ -273,7 +273,12 @@ test("deleted, nothing of it is left but its files", async () => {
   const left = onDisk("cloud_lines").filter((one) => String(one.record).includes("low tide"))
   expect(left).toEqual([])
   expect((await tool(ann, "list_jobs", {})).jobs.map((one: any) => one.name)).toEqual(["teller"])
-  expect((await tool(ann, "read_file", { path: "/files/bots/harbor/CLAUDE.md" })).kind).toBe("text")
+  // Under another name, so that the next bot of this one has nothing of it.
+  const kept = onDisk("cloud_files").map((one) => String(one.path))
+  expect(kept.filter((one) => one.startsWith("/files/bots/harbor/"))).toEqual([])
+  expect(kept.some((one) => /^\/files\/bots\/harbor\.deleted-[^/]+\/CLAUDE\.md$/.test(one))).toBe(
+    true,
+  )
 }, 60_000)
 
 test("a long conversation is summed up by itself, with who said what, and stays whole to read", async () => {
@@ -322,7 +327,7 @@ test("a long conversation is summed up by itself, with who said what, and stays 
   expect(asked.body.tools ?? []).toEqual([])
   const told = String(asked.body.messages[0]!.content[0]!.text)
   expect(told).toContain("OWNER: Remember dagmar's birthday")
-  expect(told).toMatch(/CAME IN: \[chat external[^\n]*/)
+  expect(told).toMatch(/CAME IN FROM OUTSIDE: \[chat external[^\n]*/)
   expect(told).not.toMatch(/OWNER: [^\n]*boat sold/)
 
   await types("What did I ask you?")
