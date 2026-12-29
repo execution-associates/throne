@@ -1339,10 +1339,16 @@ checks the public client ID, name, redirect URI, grants, response type and
 `none` authentication method. `needs_client_metadata` indicates that automatic
 registration requires this setup.
 
-The callback is `GET /gw/oauth/callback` under the configured `redirectBase`
+The callback is `GET /gw/oauth/callback/<server>`, or `/gw/oauth/callback`
+for a client that the person registered and for one that a metadata document
+names (it is one for every server, and lists none of them), under the configured `redirectBase`
 (HTTPS or loopback origin). An empty value selects `https://<publicHostname>`
 (`THRONE_PUBLIC_HOSTNAME` or the first `THRONE_HOSTNAMES` entry), falling back
-to `http://127.0.0.1:<THRONE_PORT>`. A pending sign-in is valid once, for a
+to `http://127.0.0.1:<THRONE_PORT>`. A sign-in that comes back to
+another path than its own, or without the `iss` that its server says it sends,
+is refused, and so is a server whose sign-in page and token endpoint are on
+different registrable domains, unless whoever has the page says both are its
+own (`oneHouse`, `credentials.ts`). A pending sign-in is valid once, for a
 day, and survives a restart. An administrator whose browser cannot reach the
 callback (an agent on the admin `/mcp`) passes the redirect URL to
 `complete_gateway_server`, which makes the same checks. Refreshes run once per credential on use within

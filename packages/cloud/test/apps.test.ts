@@ -236,9 +236,9 @@ test("a server is signed in to with OAuth, once, and stays signed in after a res
   const { authorizationUrl } = (await ann.ask("POST", "/api/gateway/servers/signed/connect")).body
   const to = new URL(authorizationUrl)
   expect(to.origin).toBe("https://login.example")
-  expect(to.searchParams.get("redirect_uri")).toBe(`${base}/gw/oauth/callback`)
+  expect(to.searchParams.get("redirect_uri")).toBe(`${base}/gw/oauth/callback/signed`)
   verifiers.set("code-1", to.searchParams.get("code_challenge")!)
-  const back = `/gw/oauth/callback?code=code-1&state=${to.searchParams.get("state")}`
+  const back = `/gw/oauth/callback/signed?code=code-1&state=${to.searchParams.get("state")}`
   // Another account that has the whole link finishes nothing with it, and a stranger is not let in.
   expect((await bo.get(back)).status).toBe(400)
   expect((await fetch(`${base}${back}`)).status).toBe(404)

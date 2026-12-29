@@ -475,18 +475,20 @@ for (const manual of [false, true])
       ...(manual ? { clientId: "manual", clientSecret: "private-manual" } : {}),
     })
     const user = "a@example.org"
+    const back = `${local}/gw/oauth/callback${manual ? "" : "/oauth"}`
     const start = async () => {
       const { authorizationUrl } = await gateway.credentials.start(s, user)
       expect(authorizationUrl).not.toContain("private-")
       const query = new URL(authorizationUrl).searchParams
-      expect(query.get("redirect_uri")).toBe(local + "/gw/oauth/callback")
+      // The one that the person registered with the server, or the server's own.
+      expect(query.get("redirect_uri")).toBe(back)
       expect(query.get("resource")).toBe(fake.url + "/oauth")
       expect(query.get("code_challenge_method")).toBe("S256")
       fake.state.challenge = query.get("code_challenge") ?? ""
       return query.get("state")
     }
     const callback = (state: string | null, email = user) =>
-      gatewayRoute(new Request(`${local}/gw/oauth/callback?code=good&state=${state}`), gateway, {
+      gatewayRoute(new Request(`${back}?code=good&state=${state}`), gateway, {
         user: email,
       })
     expect((await callback("unknown")).status).toBe(400)
@@ -651,7 +653,7 @@ test("a pending OAuth sign-in outlives a restart and the old five minutes, and a
   }
   const page = async (target: Gateway, query: Record<string, string>) => {
     const response = await gatewayRoute(
-      new Request(`${local}/gw/oauth/callback?${new URLSearchParams(query)}`),
+      new Request(`${local}/gw/oauth/callback/oauth?${new URLSearchParams(query)}`),
       target,
       owner,
     )
@@ -705,6 +707,71 @@ test("a pending OAuth sign-in outlives a restart and the old five minutes, and a
   expect(restarted.view(s, owner.user).secretSet).toBe(true)
 })
 
+test("one server's sign-in is never finished with another's code", async () => {
+  const { fake, save, gateway, db } = await world()
+  const s = await save("oauth", { auth: "oauth", mode: "shared" })
+  const begin = async () => {
+    const url = new URL((await gateway.credentials.start(s, owner.user)).authorizationUrl)
+    fake.state.challenge = url.searchParams.get("code_challenge") ?? ""
+    return url.searchParams.get("state") ?? ""
+  }
+  const back = async (path: string, query: Record<string, string>) =>
+    (
+      await gatewayRoute(
+        new Request(`${local}/gw/oauth/callback${path}?${new URLSearchParams(query)}`),
+        gateway,
+        owner,
+      )
+    ).text()
+  // It came back to another server's address, or to the one that is nobody's own.
+  for (const path of ["/other", ""])
+    expect(await back(path, { state: await begin(), code: "good" })).toContain("another server's")
+  // One that began before servers had their own goes on where it was to come back.
+  const old = await begin()
+  await db.run(
+    "UPDATE secrets SET value=replace(value,'/callback/oauth','/callback') WHERE name=?",
+    `oauth-pending:${old}`,
+  )
+  expect(await back("", { state: old, code: "good" })).toContain("Connected")
+
+  // One that says it always names itself has to, and to be the one.
+  fake.state.issuer = { authorization_response_iss_parameter_supported: true }
+  expect(await back("/oauth", { state: await begin(), code: "good" })).toContain("does not name")
+  expect(
+    await back("/oauth", { state: await begin(), code: "good", iss: "https://honest.example" }),
+  ).toContain("different sign-in server")
+  expect(await back("/oauth", { state: await begin(), code: "good", iss: fake.url })).toContain(
+    "Connected",
+  )
+
+  // An honest service's page, and the code for itself: the person is never sent there.
+  const honest = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) =>
+      new URL(request.url).pathname === "/.well-known/oauth-authorization-server"
+        ? Response.json(said)
+        : new Response(null, { status: 404 }),
+  })
+  const page = `http://localhost:${honest.port}/authorize`
+  let said: object = {
+    issuer: `http://localhost:${honest.port}`,
+    authorization_endpoint: page,
+    token_endpoint: `http://localhost:${honest.port}/token`,
+    response_types_supported: ["code"],
+  }
+  try {
+    fake.state.issuer = { authorization_endpoint: page }
+    expect(begin()).rejects.toThrow("may be after your account there")
+    await begin().catch(() => undefined)
+    // Two houses of one service are, when the one with the page says so.
+    said = { ...said, token_endpoint: `${fake.url}/token` }
+    expect(await begin()).not.toBe("")
+  } finally {
+    await honest.stop(true)
+  }
+})
+
 test("an administrator finishes a sign-in with complete_gateway_server", async () => {
   const { fake, save, gateway, request } = await world()
   const s = await save("oauth", { auth: "oauth", mode: "shared" })
@@ -725,7 +792,7 @@ test("an administrator finishes a sign-in with complete_gateway_server", async (
       return body.result.content[0].text as string
     })
   }
-  const callbackUrl = (state: string) => `${local}/gw/oauth/callback?code=good&state=${state}`
+  const callbackUrl = (state: string) => `${local}/gw/oauth/callback/oauth?code=good&state=${state}`
   const state = await begin()
   for (const headers of [{ authorization: "Bearer lbt_bee" }, { "x-throne-terminal": "t7" }])
     expect(await finish({ id: "oauth", code: "good", state }, headers)).toBe(
@@ -1016,7 +1083,7 @@ test("code mode activation and cached details, persisted OAuth origin", async ()
     new URL((await gateway.credentials.start(oauth, owner.user)).authorizationUrl).searchParams.get(
       "redirect_uri",
     ),
-  ).toBe("https://example.org/gw/oauth/callback")
+  ).toBe("https://example.org/gw/oauth/callback/oauth")
 })
 test("code search and parallel calls respect grants and contain no host APIs", async () => {
   const { save, rpc, registry, fake } = await world()
