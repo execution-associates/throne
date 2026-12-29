@@ -251,6 +251,7 @@
 /api/docs/:id PATCH open
 /api/docs/:id/archive POST open
 /api/docs/:id/history GET open
+/api/docs/:id/pin POST open
 /api/docs/:id/restore POST open
 /api/docs/:id/unarchive POST open
 /api/draft DELETE refused: unknown
@@ -351,6 +352,7 @@
 /api/jobs/:name/ui PUT refused: unknown
 /api/library/pages GET open
 /api/library/pages/:page/:id DELETE open
+/api/library/pages/:page/:id/pin POST open
 /api/library/pages/:page/:id/reopen POST open
 /api/list-shares POST refused: trust
 /api/log GET open

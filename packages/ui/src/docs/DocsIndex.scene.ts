@@ -15,6 +15,7 @@ import {
   DocsIndexMessage,
   ListAllDocs,
   ListLibraryPages,
+  PinLibraryItem,
   RecallLayout,
   RemoveLibraryPage,
   RememberLayout,
@@ -243,6 +244,43 @@ describe("DocsIndex", () => {
           .expect(docLink(/^Trip plan/))
           .toExist()
       }),
+  )
+
+  it.effect("Pin to top puts docs and pages first in the order they were pinned", () =>
+    Effect.gen(function* () {
+      const old: StoredPage = {
+        page: "bot:jess",
+        id: "p1",
+        title: "Dev server",
+        url: "https://dev.example.ts.net/",
+        openedAt: now - 90 * 60 * 60_000,
+        pinnedAt: 2,
+      }
+      const s = yield* index([docs[0]!, { ...docs[1]!, pinnedAt: 1 }], [old])
+      s.expectMount(PagePreview({ src: "https://dev.example.ts.net/", address: true }))
+      const names = () =>
+        s
+          .all(Locator.inside(HtmlLocator.role("list", { name: "Library" }), Locator.tag("a")))
+          .map((one) => String(one.attrs?.["aria-label"] ?? "").split(",")[0])
+      assert.deepStrictEqual(names(), ["Proposal", "Dev server", "Trip plan"])
+      s.expect(docLink(/^Proposal, Pinned · Doc/)).toExist()
+
+      s.fire(docLink(/^Trip plan/), "contextmenu", { clientX: 40, clientY: 80 })
+      s.childEmit(Menu, "docs-menu-1", MenuEvents.Picked({ value: "pin" }))
+      s.expectExact(PinLibraryItem.make({ id: "d1", title: "Trip plan", pinned: true }))
+      s.resolve(PinLibraryItem, DocsIndexMessage.FailedChangeDoc({ reason: "throne is away" }))
+      s.expect(Locator.text("throne is away")).toExist()
+
+      s.fire(docLink(/^Dev server/), "contextmenu", { clientX: 40, clientY: 80 })
+      s.childEmit(Menu, "docs-menu-2", MenuEvents.Picked({ value: "unpin" }))
+      s.expectExact(
+        PinLibraryItem.make({ page: "bot:jess", id: "p1", title: "Dev server", pinned: false }),
+      )
+      s.resolve(
+        PinLibraryItem,
+        DocsIndexMessage.SucceededChangeDoc({ notice: "Unpinned Dev server." }),
+      ).emitted(DocsIndexEvents.Noticed({ text: "Unpinned Dev server." }))
+    }),
   )
 
   it.effect("Share… in a card's menu shares a doc the person manages, or a page", () =>

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import { expect } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { run as shortcuts } from "./shortcuts.ts"
 import { chooseMenu, type System } from "./system.ts"
 
@@ -15,6 +17,10 @@ const actions = (title: string) => `button[aria-label="Actions for ${title}"]`
 
 export async function run(s: System) {
   const { base, page } = s
+  const shell = await s.tool<{ address: string }>("start_terminal", {})
+  const tides = join(s.home, "tides.html")
+  await writeFile(tides, "<h1>Tides</h1>")
+  await s.tool("open_page", { path: tides, title: "Tide map", terminal: shell.address })
   const made = await fetch(`${base}/api/docs`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-throne-terminal": "t33" },
@@ -37,6 +43,28 @@ export async function run(s: System) {
   const other = await s.tool<{ doc: Paper }>("create_doc", { title: "Summer plan", text: "Sunny" })
   await page.goto(`${base}/library`)
   await page.waitForSelector(`.docs-grid ${link}`)
+  // Pinned, a doc and then an older page go above a newer doc, and stay there after a reload.
+  const ordered = (...titles: string[]) =>
+    page.waitForFunction(
+      (want) =>
+        [...document.querySelectorAll('.docs-grid button[aria-label^="Actions for "]')]
+          .map((button) => button.getAttribute("aria-label")?.slice("Actions for ".length))
+          .join("|") === want,
+      {},
+      titles.join("|"),
+    )
+  await ordered("Summer plan", "Winter plan", "Tide map")
+  await chooseMenu(page, actions(doc.title), "Pin to top")
+  await ordered("Winter plan", "Summer plan", "Tide map")
+  await chooseMenu(page, actions("Tide map"), "Pin to top")
+  await ordered("Winter plan", "Tide map", "Summer plan")
+  await page.reload()
+  await ordered("Winter plan", "Tide map", "Summer plan")
+  assert.equal((await page.$$(".docs-grid .docs-pin")).length, 2)
+  await chooseMenu(page, actions(doc.title), "Unpin")
+  await ordered("Tide map", "Summer plan", "Winter plan")
+  await chooseMenu(page, actions("Tide map"), "Remove from Library")
+  await ordered("Summer plan", "Winter plan")
   await page.click(".docs-search-open")
   await page.waitForSelector(".docs-search:focus")
   await page.keyboard.type("SUNNY win")

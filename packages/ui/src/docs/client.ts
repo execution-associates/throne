@@ -20,6 +20,8 @@ export const DocSummary = Schema.Struct({
   updatedAt: Schema.String,
   /** Out of the list, among the archived. */
   archived: Schema.Boolean,
+  /** When it was pinned to the top of the Library (ms), or null. */
+  pinnedAt: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   shared: Schema.optionalKey(Schema.Boolean),
   projectionStale: Schema.optionalKey(Schema.Boolean),
   excerpt: Schema.optionalKey(Schema.String),
@@ -98,6 +100,9 @@ export const archiveDoc = (id: string) => decoded(request("POST", `${path(id)}/a
 
 export const unarchiveDoc = (id: string) => decoded(request("POST", `${path(id)}/unarchive`), one)
 
+export const pinDoc = (id: string, pinned: boolean) =>
+  decoded(request("POST", `${path(id)}/pin`, { pinned }), one)
+
 export const deleteDoc = (id: string) => decoded(request("DELETE", path(id)), () => undefined)
 
 export const docHistory = (id: string) =>
@@ -153,6 +158,8 @@ export const StoredPage = Schema.Struct({
   /** Who opened it, by title then. */
   owner: Schema.optionalKey(Schema.String),
   openedAt: Schema.Number,
+  /** When it was pinned to the top of the Library (ms). */
+  pinnedAt: Schema.optionalKey(Schema.Number),
 })
 export type StoredPage = typeof StoredPage.Type
 
@@ -182,6 +189,9 @@ export const openPage = async (page: string, id: string): Promise<StoredPage | n
 
 export const removeLibraryPage = (page: string, id: string) =>
   decoded(request("DELETE", libraryPath(page, id)), () => undefined)
+
+export const pinLibraryPage = (page: string, id: string, pinned: boolean) =>
+  decoded(request("POST", `${libraryPath(page, id)}/pin`, { pinned }), () => undefined)
 
 export const reopenLibraryPage = (page: string, id: string) =>
   decoded(request("POST", `${libraryPath(page, id)}/reopen`), () => undefined)

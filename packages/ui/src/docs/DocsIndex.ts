@@ -24,6 +24,8 @@ import {
   docsChanges,
   listDocs,
   listLibraryPages,
+  pinDoc,
+  pinLibraryPage,
   removeLibraryPage,
   renameDoc,
   StoredPage,
@@ -69,6 +71,8 @@ export interface LibraryPage {
   /** What its preview loads: throne's address for its file, or the address itself. */
   readonly src: string
   readonly openedAt: number
+  /** When it was pinned to the top of the Library, or null. */
+  readonly pinnedAt: number | null
 }
 
 /** The kept pages as the Library shows them, each on its owner's page while it is there. */
@@ -93,6 +97,7 @@ export const libraryPagesOf = (
       address: one.url !== undefined,
       src,
       openedAt: one.openedAt,
+      pinnedAt: one.pinnedAt ?? null,
     }
   })
 }
@@ -236,6 +241,29 @@ export const RemoveLibraryPage = Command.make(
     }),
 )
 
+/** Pins a doc, or a page (with its pane's key), to the top of the Library, or unpins it. */
+export const PinLibraryItem = Command.make(
+  "docs/PinLibraryItem",
+  {
+    args: {
+      page: Schema.optionalKey(Schema.String),
+      id: Schema.String,
+      title: Schema.String,
+      pinned: Schema.Boolean,
+    },
+  },
+  ({ page, id, title, pinned }) =>
+    Effect.promise(async () => {
+      const got =
+        page === undefined ? await pinDoc(id, pinned) : await pinLibraryPage(page, id, pinned)
+      if (!got.ok) return DocsIndexMessage.FailedChangeDoc({ reason: got.reason })
+      docsChanged()
+      return DocsIndexMessage.SucceededChangeDoc({
+        notice: pinned ? `Pinned ${title}.` : `Unpinned ${title}.`,
+      })
+    }),
+)
+
 const layoutKey = "throne.docs.layout"
 
 /** Cards or a list, as this browser last had it. */
@@ -299,7 +327,11 @@ type Entry =
   | { readonly kind: "doc"; readonly doc: DocSummary; readonly at: number }
   | { readonly kind: "page"; readonly page: LibraryPage; readonly at: number }
 
-/** What a tab lists: docs and pages together, newest first, pages matched by title. */
+/**
+ * What a tab lists: docs and pages together, the pinned ones first in the order
+ * they were pinned, then the rest newest first; pages matched by title. The
+ * archived ones are only by time: a pin waits there until its doc is back.
+ */
 export const entriesOf = (
   tab: Tab,
   docs: ReadonlyArray<DocSummary>,
@@ -317,7 +349,14 @@ export const entriesOf = (
           .filter((page) => q === "" || page.title.toLowerCase().includes(q))
           .map((page) => ({ kind: "page", page, at: page.openedAt ?? 0 }))
       : []
-  return [...docEntries, ...pageEntries].sort((a, b) => b.at - a.at)
+  const pinnedAt = (one: Entry) =>
+    tab === "archived"
+      ? Infinity
+      : ((one.kind === "doc" ? one.doc.pinnedAt : one.page.pinnedAt) ?? Infinity)
+  return [...docEntries, ...pageEntries].sort((a, b) => {
+    const [first, second] = [pinnedAt(a), pinnedAt(b)]
+    return first === second ? b.at - a.at : first - second
+  })
 }
 
 export const DocsIndex = Html.component({
@@ -435,6 +474,10 @@ export const DocsIndex = Html.component({
           return closed.evolve({
             sharing: { page, id: pageId, title: one.title, address: one.url !== undefined },
           })
+        if (id === "pin" || id === "unpin")
+          return closed
+            .evolve({ error: null })
+            .run(PinLibraryItem.make({ page, id: pageId, title: one.title, pinned: id === "pin" }))
         if (id === "remove")
           return closed.run(RemoveLibraryPage.make({ page, id: pageId, title: one.title }))
         if (id === "open") {
@@ -457,6 +500,11 @@ export const DocsIndex = Html.component({
         case "archive":
         case "unarchive":
           return closed.run(ChangeIndexDoc.make({ id: doc.id, change: id, title: doc.title }))
+        case "pin":
+        case "unpin":
+          return closed
+            .evolve({ error: null })
+            .run(PinLibraryItem.make({ id: doc.id, title: doc.title, pinned: id === "pin" }))
         case "share":
           return closed.evolve({ sharing: { id: doc.id, title: doc.title, address: false } })
         case "delete":
@@ -521,10 +569,32 @@ export const DocsIndex = Html.component({
 
     const mayManage = (doc: DocSummary) => doc.level === "manage"
 
+    const pinItem = (pinned: boolean): MenuItem =>
+      pinned
+        ? { id: "unpin", label: "Unpin", danger: false }
+        : { id: "pin", label: "Pin to top", danger: false }
+
+    /** A title, with the pin beside it when it is pinned. */
+    const titleLine = (title: string, pinned: boolean, hook?: string) =>
+      h.span
+        .class("flex min-w-0 items-center gap-2 text-14 font-medium text-strong", hook)
+        .children(
+          h.span.class("min-w-0 truncate-1").children(title),
+          pinned &&
+            h.span
+              .class("docs-pin flex-none text-muted [&_svg]:size-3")
+              .attr("role", "img")
+              .attr("title", "Pinned")
+              .attr("aria-label", "Pinned")
+              .children(Icon(h, "pin")),
+        )
+    const docPinned = (doc: DocSummary) => !doc.archived && typeof doc.pinnedAt === "number"
+
     const docItems = (doc: DocSummary): ReadonlyArray<MenuItem> => [
       { id: "open", label: "Open", danger: false },
       ...(mayManage(doc)
         ? [
+            ...(doc.archived ? [] : [pinItem(docPinned(doc))]),
             { id: "share", label: "Share…", danger: false },
             { id: "rename", label: "Rename…", danger: false, apart: true },
             doc.archived === true
@@ -541,6 +611,7 @@ export const DocsIndex = Html.component({
       page.live
         ? { id: "open", label: "Open", danger: false }
         : { id: "open", label: "Open", danger: false, href: page.href },
+      pinItem(page.pinnedAt !== null),
       ...(page.address ? [] : [{ id: "share", label: "Share…", danger: false }]),
       { id: "remove", label: "Remove from Library", danger: true, apart: true },
     ]
@@ -685,7 +756,7 @@ export const DocsIndex = Html.component({
           h.a
             .class("doc-card docs-card")
             .attr("href", href(docRoute(doc.id)))
-            .attr("aria-label", `${doc.title}, ${meta(doc)}`)
+            .attr("aria-label", `${doc.title}, ${docPinned(doc) ? "Pinned · " : ""}${meta(doc)}`)
             .attr("data-menu", "")
             .on("contextmenu", opened(doc), { preventDefault: true })
             .children(
@@ -693,7 +764,7 @@ export const DocsIndex = Html.component({
               h.div
                 .class("flex min-w-0 flex-col gap-1 border-t border-line pl-4 pr-doc-actions py-3")
                 .children(
-                  h.span.class("truncate-1 text-14 font-medium text-strong").children(doc.title),
+                  titleLine(doc.title, docPinned(doc)),
                   h.span.class("truncate-1 text-12 text-muted").children(meta(doc)),
                 ),
             ),
@@ -745,7 +816,7 @@ export const DocsIndex = Html.component({
         .children(
           pageAnchor(page)
             .class("doc-card docs-card library-page relative")
-            .attr("aria-label", `${page.title}, ${pageMeta(page)}`)
+            .attr("aria-label", `${page.title}, ${page.pinnedAt === null ? "" : "Pinned · "}${pageMeta(page)}`)
             .attr("data-menu", "")
             .on("contextmenu", pageOpened(page), { preventDefault: true })
             .children(
@@ -767,7 +838,7 @@ export const DocsIndex = Html.component({
               h.div
                 .class("flex min-w-0 flex-col gap-1 border-t border-line pl-4 pr-doc-actions py-3")
                 .children(
-                  h.span.class("truncate-1 text-14 font-medium text-strong").children(page.title),
+                  titleLine(page.title, page.pinnedAt !== null),
                   h.span.class("truncate-1 text-12 text-muted").children(pageMeta(page)),
                 ),
             ),
@@ -792,9 +863,7 @@ export const DocsIndex = Html.component({
                 )
                 .attr("aria-hidden", "true")
                 .children(Icon(h, page.address ? "external" : "artifact")),
-              h.span
-                .class("min-w-0 flex-1 truncate-1 text-14 font-medium text-strong")
-                .children(page.title),
+              titleLine(page.title, page.pinnedAt !== null, "flex-1"),
               h.span.class("flex-none text-right text-12 text-muted").children(pageMeta(page)),
             ),
           pageActions(page),
@@ -819,9 +888,7 @@ export const DocsIndex = Html.component({
                 )
                 .attr("aria-hidden", "true")
                 .children(Icon(h, "docs")),
-              h.span
-                .class("min-w-0 flex-1 truncate-1 text-14 font-medium text-strong")
-                .children(doc.title),
+              titleLine(doc.title, docPinned(doc), "flex-1"),
               h.span.class("flex-none text-right text-12 text-muted").children(meta(doc)),
             ),
           actions(doc),

@@ -642,6 +642,9 @@ export const steps: readonly string[] = [
           THEN value::jsonb->'appearance'->'prefs' ELSE '{}' END AS p
       FROM kv WHERE key = 'appearance') AS kept
     WHERE key = k AND a->>'light' IS NOT NULL AND a->>'dark' IS NOT NULL;`,
+  // When the person pinned a doc or page to the top of the Library; null when it is not.
+  `ALTER TABLE docs ADD COLUMN pinned_at BIGINT;
+   ALTER TABLE library_pages ADD COLUMN pinned_at BIGINT;`,
 ]
 
 /** Whether a throne has made its tables here, up to the newest this code knows. */

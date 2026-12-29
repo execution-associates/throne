@@ -23,7 +23,13 @@ import {
   type PageOwner,
 } from "../src/pages.ts"
 import { memoryStore, migrateAll } from "../src/store.ts"
-import { libraryActions, removeLibraryPage } from "../src/library.ts"
+import {
+  keepLibraryPage,
+  libraryActions,
+  libraryLimit,
+  moveLibraryPage,
+  removeLibraryPage,
+} from "../src/library.ts"
 
 const call = async <T>(): Promise<T> => {
   throw new Error("this machine's files are read from disk")
@@ -190,7 +196,7 @@ test("an opened page is served as a private sandboxed document, while the Librar
 
 test("the Library keeps every opened page, newest first, past its tab, until it is removed", async () => {
   const { store, dir, open } = await setup()
-  const [list, reopen, remove] = libraryActions(store) as ReadonlyArray<
+  const [list, reopen, , remove] = libraryActions(store) as ReadonlyArray<
     ThroneAction & { run: (args: unknown) => Promise<unknown> }
   >
   // A page a pane held before the Library kept pages is kept the first time it is read.
@@ -242,6 +248,41 @@ test("the Library keeps every opened page, newest first, past its tab, until it 
   expect((await listed()).length).toBe(2)
   await expect(remove!.run({ page: "bot:jess", id: "0123456789ab" })).rejects.toThrow(/no such/)
   await expect(reopen!.run({ page: "agent-one", id: "000000000000" })).rejects.toThrow(/no such/)
+})
+
+test("a pinned page outlasts the Library's limit, a later open and a move to another pane", async () => {
+  const { store } = await setup()
+  const [list, , pin] = libraryActions(store) as ReadonlyArray<
+    ThroneAction & { run: (args: unknown) => Promise<unknown> }
+  >
+  const pages = async () =>
+    ((await list!.run({})) as { pages: Array<{ page: string; id: string; pinnedAt?: number }> })
+      .pages
+  const page = (openedAt: number) => ({ url: "https://dev.example.ts.net/", title: "Dev", openedAt })
+  await keepLibraryPage(store, "a1", "old", page(1))
+  await pin!.run({ page: "a1", id: "old", pinned: true })
+  const { pinnedAt } = (await pages())[0]!
+  expect(pinnedAt).toBeNumber()
+  await store.run(
+    `INSERT INTO library_pages(page,page_id,title,url,opened_at)
+     SELECT 'a2','n' || n,'New','https://dev.example.ts.net/',n + 10 FROM generate_series(1,?::int) n`,
+    libraryLimit,
+  )
+  await keepLibraryPage(store, "a1", "newest", page(100_000))
+  const kept = await pages()
+  expect(kept).toHaveLength(libraryLimit + 1)
+  expect(kept.some((one) => one.id === "n1")).toBe(false)
+  expect(kept.at(-1)).toMatchObject({ id: "old", pinnedAt })
+
+  // Opened again, pinned again or moved over a copy of it, it keeps its place.
+  await keepLibraryPage(store, "a1", "old", page(200_000))
+  await pin!.run({ page: "a1", id: "old", pinned: true })
+  await keepLibraryPage(store, "a3", "old", page(2))
+  await moveLibraryPage(store, "a3", "a1", "old")
+  expect((await pages()).find((one) => one.id === "old")).toMatchObject({ page: "a1", pinnedAt })
+  await pin!.run({ page: "a1", id: "old", pinned: false })
+  expect((await pages()).find((one) => one.id === "old")).not.toHaveProperty("pinnedAt")
+  await expect(pin!.run({ page: "a1", id: "none", pinned: true })).rejects.toThrow(/no such/)
 })
 
 test("open_page takes an https address: kept as one tab, told to every page, never served through throne", async () => {

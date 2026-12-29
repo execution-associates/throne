@@ -11,7 +11,7 @@ import { keepOpenedPage, readUiState, type PaneKeptPage } from "./api-settings.t
 
 const seededKey = "library_seeded"
 
-/** How many pages the Library keeps; the least recently opened go first. */
+/** How many pages the Library keeps beside the pinned ones; the least recently opened go first. */
 export const libraryLimit = 500
 
 interface Row {
@@ -27,6 +27,7 @@ interface Row {
   readonly address: string | null
   readonly owner: string | null
   readonly opened_at: string | number
+  readonly pinned_at: string | number | null
 }
 
 /** A page as the Library lists it. */
@@ -41,6 +42,8 @@ export interface LibraryPage {
   /** The agent or bot that opened it, by its title then. */
   readonly owner?: string
   readonly openedAt: number
+  /** When it was pinned to the top of the Library. */
+  readonly pinnedAt?: number
 }
 
 const listed = (row: Row): LibraryPage => ({
@@ -52,6 +55,7 @@ const listed = (row: Row): LibraryPage => ({
   ...(row.host !== null ? { host: row.host } : {}),
   ...(row.owner !== null ? { owner: row.owner } : {}),
   openedAt: Number(row.opened_at),
+  ...(row.pinned_at !== null ? { pinnedAt: Number(row.pinned_at) } : {}),
 })
 
 /** The page as its pane would keep it, for serving its file. */
@@ -100,7 +104,8 @@ export async function keepLibraryPage(
   )
   await store.run(
     `DELETE FROM library_pages WHERE (page,page_id) IN (
-       SELECT page,page_id FROM library_pages ORDER BY opened_at DESC OFFSET ?)`,
+       SELECT page,page_id FROM library_pages WHERE pinned_at IS NULL
+       ORDER BY opened_at DESC OFFSET ?)`,
     libraryLimit,
   )
 }
@@ -119,8 +124,18 @@ export async function rotateLibraryPage(store: Db, page: string, id: string) {
 /** A page that moved to another pane (a share's takeover) is listed under it. */
 export async function moveLibraryPage(store: Db, from: string, page: string, id: string) {
   if (from === page) return
-  await store.run("DELETE FROM library_pages WHERE page=? AND page_id=?", page, id)
-  await store.run("UPDATE library_pages SET page=? WHERE page=? AND page_id=?", page, from, id)
+  const replaced = await store.get<Pick<Row, "pinned_at">>(
+    "DELETE FROM library_pages WHERE page=? AND page_id=? RETURNING pinned_at",
+    page,
+    id,
+  )
+  await store.run(
+    "UPDATE library_pages SET page=?,pinned_at=COALESCE(pinned_at,?) WHERE page=? AND page_id=?",
+    page,
+    replaced?.pinned_at ?? null,
+    from,
+    id,
+  )
 }
 
 /** A page the Library keeps, as its pane would, or undefined. */
@@ -153,10 +168,7 @@ export async function listLibraryPages(store: Db): Promise<ReadonlyArray<Library
       for (const [id, opened] of Object.entries(pane.pages ?? {}))
         await keepLibraryPage(store, page, id, { ...opened, openedAt: opened.openedAt ?? 0 })
   })
-  const rows = await store.all<Row>(
-    "SELECT * FROM library_pages ORDER BY opened_at DESC LIMIT ?",
-    libraryLimit,
-  )
+  const rows = await store.all<Row>("SELECT * FROM library_pages ORDER BY opened_at DESC")
   return rows.map(listed)
 }
 
@@ -179,7 +191,7 @@ export function libraryActions(
     action({
       name: "list_pages",
       description:
-        "List the Library's pages: every page an agent or bot opened with open_page, newest first, kept after its tab closes or its agent ends. Each has page (its agent's id or bot:<name>), id, title, path and host (a file) or url (an address), owner (who opened it) and openedAt (ms).",
+        "List the Library's pages: every page an agent or bot opened with open_page, newest first, kept after its tab closes or its agent ends. Each has page (its agent's id or bot:<name>), id, title, path and host (a file) or url (an address), owner (who opened it), openedAt (ms) and, when it is pinned to the top of the Library, pinnedAt (ms).",
       method: "GET",
       path: "library/pages",
       input: Schema.Struct({}),
@@ -210,6 +222,24 @@ export function libraryActions(
           forget,
         )
         return { reopened: true, tab: `p:${id}` }
+      },
+    }),
+    action({
+      name: "pin_page",
+      description:
+        "Pin a page to the top of the Library (pinned: true), after what is pinned there already, or unpin it (false), by page (its agent's id or bot:<name>) and id. A pinned page is kept however many are opened after it.",
+      method: "POST",
+      path: "library/pages/:page/:id/pin",
+      input: Schema.Struct({ page: Schema.String, id: Schema.String, pinned: Schema.Boolean }),
+      run: async ({ page, id, pinned }) => {
+        const { changes } = await store.run(
+          `UPDATE library_pages SET pinned_at=${pinned ? "COALESCE(pinned_at,?)" : "NULL"} WHERE page=? AND page_id=?`,
+          ...(pinned ? [Date.now()] : []),
+          page,
+          id,
+        )
+        if (changes === 0) throw new ActionError("no such page in the Library", 404)
+        return { pinned }
       },
     }),
     action({
