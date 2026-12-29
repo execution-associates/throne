@@ -131,6 +131,7 @@ async function follow(from: Linux): Promise<void> {
       "terminal.list",
       {},
     )
+    console.debug(`shell: step list ${JSON.stringify(listed).slice(0, 250)}`)
     const terminals = (listed.terminals ?? []).slice(0, mostTerminals).map(looks)
     if (!about) return
     const now = performance.now()
@@ -225,6 +226,7 @@ const start = (): Promise<Linux> => {
       made.end()
       throw new Error(notHere)
     }
+    console.debug("shell: step begun")
     running = made
     anew = false
     const began = performance.now()
@@ -242,6 +244,7 @@ const start = (): Promise<Linux> => {
       made.end()
       throw error
     })
+    console.debug("shell: step followed")
     setTrouble(null)
     return made
   })().catch((error: unknown) => {
@@ -437,6 +440,7 @@ function connect(wait = 1000): void {
       | { again: number }
       | { here: true }
     if ("key" in message) {
+      console.debug("shell: step key")
       key.resolve(Uint8Array.from(atob(message.key), (one) => one.charCodeAt(0)))
       joined()
     } else if ("called" in message) {
@@ -513,7 +517,9 @@ export function offerShell(wait = 1000): void {
   named = front?.at === undefined ? undefined : front.id
   hear()
   void (async () => {
+    console.debug("shell: step asks")
     const answer = await fetch("/api/shell")
+    console.debug(`shell: step answered ${answer.status}`)
     if (!answer.ok) throw new Error("no shell")
     about = (await answer.json()) as About
     const of = about
@@ -531,6 +537,7 @@ export function offerShell(wait = 1000): void {
     await navigator.locks.request(disk(), async () => {
       if (about !== of) return
       mine = true
+      console.debug(`shell: step lock, terminals before ${hadTerminals()}`)
       connect()
       // It had terminals when a page last had it: they are to be there again.
       if (hadTerminals()) keep()

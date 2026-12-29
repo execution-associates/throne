@@ -42,6 +42,19 @@ let locked = false
 const unnamed: string[] = []
 /** What the site calls an account's machine. */
 const idOf = (account: string) => `c_${account.replaceAll("-", "")}`
+const flying = new Map<Request, string>()
+const wsSaid: string[] = []
+const T = () => Date.now() % 1e6
+const say_ = async (word: string) => {
+  console.log("DBG FLY", word, T(), [...flying.values()].join(" | "))
+  console.log("DBG WS", wsSaid.slice(-30).join(" | "))
+  for (const page of await browser.pages()) if (page.url() !== "about:blank") {
+    const within = (what: Promise<unknown>) => Promise.race([what, Bun.sleep(5000).then(() => "stuck")]).catch(String)
+    console.log("DBG PROBE", word, page.url(), await within(page.evaluate(async () => { const a = performance.now(); await (await fetch("/api/me")).text(); return Math.round(performance.now() - a) })))
+    console.log("DBG TEXT", await within(page.evaluate(() => document.body.innerText.slice(0, 900).replaceAll("\n", "/"))))
+    console.log("DBG STATE", await within(page.evaluate(async () => JSON.stringify([document.readyState, Object.entries(localStorage).filter(([k]) => k.startsWith("throne-")), await navigator.locks.query(), performance.getEntriesByType("resource").slice(-60).map((e: any) => e.name.replace(location.origin, "") + " " + Math.round(e.startTime) + "+" + Math.round(e.duration) + " " + e.responseStatus)]))))
+  }
+}
 /** The site: its page, the shell's files, and the rest by the account's own door. */
 const site = Bun.serve<Peer>({
   hostname: "127.0.0.1",
@@ -93,6 +106,9 @@ const site = Bun.serve<Peer>({
     if (/^\/api\/(themes\/stream|files\/opened)$/.test(pathname))
       return new Response(null, { status: 204 })
     if (pathname.startsWith("/api/")) {
+      flying.set(request, `${request.method} ${pathname}${search} ${T()}`)
+      const gone = () => flying.delete(request)
+      request.signal.addEventListener("abort", gone)
       const headers = new Headers({ ...Object.fromEntries(request.headers), ...who })
       headers.delete("host")
       headers.delete("cookie")
@@ -103,7 +119,8 @@ const site = Bun.serve<Peer>({
         body,
         signal,
       }).catch(() => new Response(null, { status: 502 }))
-      return new Response(got.body, {
+      flying.set(request, flying.get(request) + " head")
+      return new Response(got.body?.pipeThrough(new TransformStream({ flush: () => void gone() })) ?? (gone(), null), {
         status: got.status,
         headers: [...got.headers].filter(
           ([name]) => !/^(transfer-encoding|content-(length|encoding))$/.test(name),
@@ -126,6 +143,7 @@ const site = Bun.serve<Peer>({
   },
   websocket: {
     open(socket) {
+      wsSaid.push(`open ${new URL(socket.data.to).pathname} ${T()}`)
       const peer = new WebSocket(socket.data.to, { headers: socket.data.who } as never)
       peer.binaryType = "arraybuffer"
       peer.addEventListener("open", () => {
@@ -142,10 +160,11 @@ const site = Bun.serve<Peer>({
     },
     message({ data }, message) {
       if (String(message).startsWith('{"fleet"')) fleets++
+      if (data.to.includes("/ws/shell")) wsSaid.push(`page says ${T()} ${String(message).slice(0, 120)}`)
       if (data.peer?.readyState === WebSocket.OPEN) data.peer.send(message as string)
       else data.early.push(message)
     },
-    close: (socket) => socket.data.peer?.close(),
+    close: (socket) => (wsSaid.push(`close ${new URL(socket.data.to).pathname} ${T()}`), socket.data.peer?.close()),
   },
 })
 /** Stands for npm's registry: Chrome is told that it is here. */
@@ -265,7 +284,7 @@ const wrong: string[] = []
 const opened = async (path = "/agents"): Promise<Page> => {
   const page = await browser.newPage()
   page.on("pageerror", (error) => wrong.push(String(error)))
-  if (process.env.SAY) page.on("console", (one) => console.log("page:", one.text().slice(0, 300)))
+  page.on("console", (one) => { if (one.text().includes("shell")) console.log("DBG page:", T(), one.text().slice(0, 300)) })
   await page.goto(`http://127.0.0.1:${site.port}${path}`)
   return page
 }
@@ -535,7 +554,11 @@ test("files and terminals are there again when the page is loaded again", async 
   await Bun.sleep(1500)
   const began = Date.now()
   await desk.reload()
-  await until(async () => (await terminals()).length === 1, startMs)
+  console.log("DBG reloaded", T())
+  await until(async () => (await terminals()).length === 1, startMs).catch(async (error) => {
+    await say_("stall")
+    throw error
+  })
   const [after] = await terminals()
   expect([after.address, after.createdMs, after.labels]).toEqual([
     before.address,

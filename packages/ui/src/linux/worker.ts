@@ -122,6 +122,7 @@ async function begin(options: Begin): Promise<void> {
     fetched(at("unkernel.wasm")).then((one) => WebAssembly.compileStreaming(one)),
     fetched(at("alpine.erofs")).then((one) => one.arrayBuffer()),
   ])
+  log("step files")
   const made = await unkernel.createKernel({
     kernel: module,
     distro: image(new Uint8Array(alpine)),
@@ -137,6 +138,7 @@ async function begin(options: Begin): Promise<void> {
         }),
     log,
   })
+  log("step kernel")
   const root = async (script: string, input?: Uint8Array) => {
     const ran = await made.exec("sh", ["-c", script], {
       user: "root",
@@ -168,8 +170,10 @@ cat /usr/local/share/throne-shell 2>/dev/null || true`,
 async function connect(port: MessagePort): Promise<void> {
   try {
     // A login shell's surroundings are what its terminals have.
+    log("step core")
     const started = await kernel!.exec("sh", ["-lc", "hc server start >/dev/null"])
     if (started.exitCode !== 0) throw new Error(started.stderr.slice(0, 300))
+    log(`step core started ${started.exitCode}`)
     const pipe = await kernel!.spawn("hc", ["connect"], { pty: false })
     void pipe.stderr.cancel().catch(() => undefined)
     const writer = pipe.stdin.getWriter()
