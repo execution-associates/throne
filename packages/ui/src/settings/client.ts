@@ -325,19 +325,17 @@ export const saveAgentSecret = (change: {
 export const removeAgentSecret = (name: string) =>
   send(decodeAgentSecrets)("DELETE", `/api/secrets/${segment(name)}`)
 
-/** What the agents of a throne on no machine use without asking, and all that they ask about. */
+/** Whether the agents of a throne on no machine ask first, what they use without it, and all that they ask about. */
 export const AllowedTools = Schema.Struct({
+  ask: Schema.Boolean,
   tools: Schema.Array(Schema.String),
   asked: Schema.Array(Schema.Struct({ name: Schema.String, about: Schema.String })),
 })
 export const loadAllowedTools = () =>
   send(Schema.decodeUnknownSync(AllowedTools))("GET", "/api/agents/allowed-tools")
-export const saveAllowedTools = (tools: ReadonlyArray<string>) =>
-  send(Schema.decodeUnknownSync(Schema.Struct({ tools: Schema.Array(Schema.String) })))(
-    "PUT",
-    "/api/agents/allowed-tools",
-    { tools },
-  )
+const Allowed = Schema.Struct({ ask: Schema.Boolean, tools: Schema.Array(Schema.String) })
+export const saveAllowedTools = (to: typeof Allowed.Type) =>
+  send(Schema.decodeUnknownSync(Allowed))("PUT", "/api/agents/allowed-tools", to)
 
 /** Whether those agents run on a key of the person's own; never the key. */
 const KeyState = Schema.decodeUnknownSync(Schema.Struct({ set: Schema.Boolean }))

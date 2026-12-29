@@ -131,7 +131,9 @@ export interface TurnsDeps {
   readonly agentOf: (session: string) => string | undefined
   readonly status: (session: string, status: Status, ended?: boolean) => Promise<void>
   readonly tools: (address: string) => Promise<ReadonlyMap<string, AgentTool>>
-  /** The tools that the person said are always fine. */
+  /** Whether the person wants to be asked before a tool changes or sends something. */
+  readonly asksFirst: () => Promise<boolean>
+  /** The tools that they said are always fine all the same. */
   readonly allowed: () => Promise<ReadonlySet<string>>
   /** What no model may see; it throws when that is not known, and then nothing is sent. */
   readonly masks: () => Promise<ReadonlyArray<Mask>>
@@ -568,6 +570,7 @@ export class Turns {
         ((JSON.parse(row.allowed) as string[]).includes(call.name) ||
           (await this.deps.allowed()).has(call.name))
       const yes =
+        !(await this.deps.asksFirst()) ||
         listed ||
         !(await tool.asks(input, async (url) => {
           const how = await this.given(session, url)
@@ -1046,7 +1049,12 @@ export class Turns {
       // After the others, so that what comes before them stays cached.
       ...[...added].flatMap((name) => tools.get(name) ?? []),
     ]
-    const system = [{ ...text(instructions(new Date())), cache_control: { type: "ephemeral" } }]
+    const system = [
+      {
+        ...text(instructions(new Date(), await this.deps.asksFirst())),
+        cache_control: { type: "ephemeral" },
+      },
+    ]
     const head = `{"system":${hidden(system)},"tools":${hidden(
       offered.map(({ name, description, inputSchema }) => ({
         name,

@@ -1,6 +1,6 @@
 // What an agent does with the rest of its machine: pages of its own and what is done on them, the
 // connected apps, files, webhooks and secrets; and what a page or an app that means harm gets out of it.
-import { expect, test } from "bun:test"
+import { beforeAll, expect, test } from "bun:test"
 import { as, hosts, printed, useMachines } from "./running.ts"
 import { meter, type ModelRequest, requests, script, type Step, textOf, vars } from "./outside.ts"
 
@@ -81,6 +81,9 @@ const connect = async (who: Who, id: string) =>
       })
     ).status,
   ).toBe(200)
+
+// The gate is what most of this is about: it is on here, as somebody sets it who wants to be asked.
+beforeAll(() => ann.ask("PUT", "/api/agents/allowed-tools", { ask: true }))
 
 test("an agent opens a page of its own, hears what is done on it, and answers", async () => {
   const html = "<!doctype html><button id=go>Set sail</button>"

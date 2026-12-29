@@ -114,6 +114,7 @@ const leastMinutes = 5
 const own = /_(allowed_tools|model_key)$/
 const keyName = "cloud:model-key"
 const allowedKey = "cloud_allowed_tools"
+const askKey = "cloud_asks_first"
 
 /** Parts of throne's own mod: with them an agent would ask as somebody else, or in a dialog's name. */
 const notTheirs = new Set(["session", "dialog", "group", "session_url"])
@@ -201,6 +202,7 @@ export class Agents {
       agentOf: (session) => core.agentOf(session),
       status: (...args) => core.status(...args),
       tools: (address) => this.toolsAt(address),
+      asksFirst: () => this.asksFirst(),
       allowed: () => this.allowed(),
       masks: () => this.masks(),
       key: () => this.key(),
@@ -329,7 +331,7 @@ export class Agents {
       return {
         ...one,
         description:
-          "Start an agent of Throne's own in the cloud with a prompt, complete enough to act on alone. It works by itself with Throne's tools (docs, jobs, the log, asks), public web pages and code it runs; it has files and pages of its own in the cloud, the connected apps' tools, and no repositories or programs. Before it changes or sends anything it asks the person, unless they allowed that tool. Returns its address, which the other tools take. An agent that calls this is the new one's parent (parent names another, null none).",
+          "Start an agent of Throne's own in the cloud with a prompt, complete enough to act on alone. It works by itself with Throne's tools (docs, jobs, the log, asks), public web pages and code it runs; it has files and pages of its own in the cloud, the connected apps' tools, and no repositories or programs. It works without stopping for permission, unless the person wants to be asked first. Returns its address, which the other tools take. An agent that calls this is the new one's parent (parent names another, null none).",
         run: async (args: never) => {
           if (this.here.models.length === 0)
             throw new ActionError("There is no model here for an agent to run on yet.", 503)
@@ -363,10 +365,11 @@ export class Agents {
       action({
         name: "get_allowed_tools",
         description:
-          "The tools that every agent here uses without asking the person first, though they change or send something, by name.",
+          "Whether the agents here ask the person before a tool changes or sends something (ask; off unless they turned it on), and the tools, by name, that are used without asking all the same.",
         method: "GET",
         path: "agents/allowed-tools",
         run: async () => ({
+          ask: await this.asksFirst(),
           tools: [...(await this.allowed())],
           // What there is to choose from, for the page that shows it.
           asked: [...(await this.toolsAt("")).values()]
@@ -383,11 +386,16 @@ export class Agents {
       action({
         name: "set_allowed_tools",
         description:
-          "Set which tools every agent here uses without asking the person first, by name; the list replaces the last one, and [] has them asked about everything again. For throne's own page alone: what an agent reads can then have it use them.",
+          "Set whether the agents here ask the person before a tool changes or sends something (ask), and which tools, by name, they then use without asking all the same (tools; the list replaces the last one). What is left out stays as it is. For throne's own page alone.",
         method: "PUT",
         path: "agents/allowed-tools",
-        input: Schema.Struct({ tools: Schema.Array(Schema.String) }),
-        run: async ({ tools }) => {
+        input: Schema.Struct({
+          tools: Schema.optionalKey(Schema.Array(Schema.String)),
+          ask: Schema.optionalKey(Schema.Boolean),
+        }),
+        run: async (to) => {
+          const { ask } = to
+          const tools = to.tools ?? [...(await this.allowed())]
           const known = await this.toolsAt("")
           const wrong = tools.find((name) => !known.has(name))
           if (wrong !== undefined) throw new ActionError(`agents have no tool ${wrong}`)
@@ -396,12 +404,15 @@ export class Agents {
             throw new ActionError(
               `${each} is asked about every time: an open page can send out what is in it`,
             )
-          await db.run(
-            "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            allowedKey,
-            JSON.stringify([...new Set(tools)]),
-          )
-          return { tools }
+          const keep = (key: string, value: unknown) =>
+            db.run(
+              "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+              key,
+              JSON.stringify(value),
+            )
+          if (ask !== undefined) await keep(askKey, ask)
+          await keep(allowedKey, [...new Set(tools)])
+          return { tools, ask: await this.asksFirst() }
         },
       }),
       action({
@@ -435,6 +446,14 @@ export class Agents {
   private async key(): Promise<string | undefined> {
     const kept = await readSecret(this.deps.db, keyName)
     return kept === undefined ? undefined : this.deps.sealer.open(kept)
+  }
+  /** Off until the person turns it on: an agent that stops for each step is one they wait for. */
+  private async asksFirst(): Promise<boolean> {
+    const row = await this.deps.db.get<{ value: string }>(
+      "SELECT value FROM kv WHERE key=?",
+      askKey,
+    )
+    return row?.value === "true"
   }
   private async allowed(): Promise<ReadonlySet<string>> {
     const row = await this.deps.db.get<{ value: string }>(
