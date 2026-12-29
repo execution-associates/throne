@@ -74,6 +74,26 @@ test("a page's way to throne is opened anew every nine minutes, and until that c
   expect(Socket.all).toHaveLength(6)
 })
 
+test("a page whose first request failed offers its shell all the same, though nothing else happens", async () => {
+  let asked = 0
+  vi.stubGlobal("fetch", async () =>
+    ++asked < 3
+      ? new Response(null, { status: 502 })
+      : Response.json({ files: "/shell/1/", machine: "a".repeat(64) }),
+  )
+  const { setSaid } = await import("../machines/machines.ts")
+  const { offerShell } = await import("./shell.ts")
+  setSaid(["GET shell"])
+  offerShell()
+  await vi.advanceTimersByTimeAsync(900)
+  expect([asked, Socket.all.length]).toEqual([1, 0])
+  await vi.advanceTimersByTimeAsync(4000)
+  expect([asked, Socket.all.length]).toEqual([3, 1])
+  // And no more is asked once it is offered.
+  await vi.advanceTimersByTimeAsync(minute)
+  expect(asked).toBe(3)
+})
+
 test("what goes on changing is told at once, then ever more seldom, and at once again after a rest", () => {
   const pace = new Pace(2_000, 60_000, 5_000)
   const told: number[] = []

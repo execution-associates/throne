@@ -158,7 +158,7 @@ granted to each caller.
     in it. `ui/src/linux` starts it when a terminal is first asked for and speaks
     to `hc connect` there. The page offers it to the machine over `/ws/shell`,
     which the guard holds (`link.ts`); `shell.ts` has its terminals in the fleet
-    as `browser/t1` and asks its herdr-core what throne's own terminal actions
+    as `browser-mac/t1` and asks its herdr-core what throne's own terminal actions
     ask of any. What the page shows of a terminal goes straight to it. Any
     program may run there, so of a terminal only its looks are taken from it, cut
     short, and told ever more seldom while they go on changing (`pace.ts`): labels and parents are throne's own, there
@@ -172,6 +172,12 @@ granted to each caller.
     opens, and the page keeps it nowhere: after a sign-out nobody reads the disk,
     and it is there again when its person comes back. A disk that can't be read
     is left as it is: New terminal says so, and offers to delete it.
+  - Each browser of a person's has a Linux of its own, with its own files, and goes by its device
+    (`browser-mac`, `browser-iphone`, `browser-mac-2`), for good. A page tells the guard when its person
+    is at it (`{here}`, by their own presses and keys), so a terminal comes in the browser where they
+    ask for it, and an agent's in the one that they last wrote to it from; else where a Linux runs, else
+    in any other that answers within five seconds (`Shell.where`). A terminal stays in its browser. In
+    another it is listed, and says where it is.
   - A page names its machine on both sockets. One whose browser has become
     another person's is closed with 4409, ends its Linux and loads anew.
   - `SHELL_NET` gives that Linux the internet through `relay.ts` at `/ws/net/`

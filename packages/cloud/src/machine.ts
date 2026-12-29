@@ -22,6 +22,7 @@ import { serveMcp } from "../../server/src/mcp.ts"
 import { Sealer } from "../../server/src/sealer.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { asClient, asPage, asProgram } from "./apps/secrets.ts"
+import type { Offer } from "./shell/link.ts"
 import { Shell } from "./shell/shell.ts"
 import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
@@ -211,9 +212,9 @@ export class Machine extends DurableObject<Env> {
     return shell
   }
   /** What the page with the shell says, and that it is gone (guard.ts). */
-  async shellSaid(page: string, said: string): Promise<void> {
+  async shellSaid(offer: Offer, said: string): Promise<void> {
     await this.ready()
-    await this.shell?.heard(page, said)
+    await this.shell?.heard(offer, said)
   }
   async shellLeft(page: string): Promise<void> {
     await this.ready()

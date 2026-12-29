@@ -241,6 +241,10 @@ export class Agents {
       agentOf: (session) => core.agentOf(session),
       status: (...args) => core.status(...args),
       shell: deps.shell !== undefined,
+      wrote: (session) => {
+        const agent = core.agentOf(session)
+        if (agent) void deps.shell?.wrote(agent).catch(() => undefined)
+      },
       tools: (address) => this.toolsAt(address),
       asksFirst: () => this.asksFirst(),
       openAt: (session) => core.openAt(session),
@@ -660,6 +664,7 @@ export class Agents {
           ),
         apps: hidden(apps),
         shell: this.deps.shell !== undefined,
+        ...(shell ? { browserOf: (at: string) => shell.labelOf(at) } : {}),
         ...(typed ? { typed: (at, seconds, line) => typed.run({ at, seconds, line }) } : {}),
         net: this.deps.net,
       },

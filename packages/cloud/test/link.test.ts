@@ -4,8 +4,9 @@ import { expect, test } from "bun:test"
 import { ShellLink } from "../src/shell/link.ts"
 import { Shell } from "../src/shell/shell.ts"
 
+const offer = { page: "a-page-of-anns", browser: "a-browser-1", label: "Safari on iPhone" }
 const held = () => {
-  let page: unknown = { page: "a-page-of-anns", opened: Date.now(), lines: 1 }
+  let page: unknown = { ...offer, opened: Date.now(), lines: 1, here: 0 }
   const heard: string[] = []
   const socket = {
     deserializeAttachment: () => page,
@@ -69,9 +70,7 @@ test("a page that tells of its terminals without end is heard so often, and told
   expect(heard.filter((one) => one !== undefined)).toHaveLength(20)
   expect(JSON.parse(page.heard.at(-1)!).again).toBeGreaterThan(1000)
   // What it was asked it still answers.
-  expect(guard.heard(page.socket, JSON.stringify({ id: "x", result: 1 }), ["shell"])).toBe(
-    "a-page-of-anns",
-  )
+  expect(guard.heard(page.socket, JSON.stringify({ id: "x", result: 1 }), ["shell"])).toEqual(offer)
 })
 
 test("which terminals there are is written down, and how they look is not", async () => {
@@ -79,7 +78,7 @@ test("which terminals there are is written down, and how they look is not", asyn
   let told = 0
   const shell = new Shell({
     db: { run: async (_: string, key: string) => void written.push(key) } as never,
-    pages: async () => ["a-page-of-anns"],
+    pages: async () => [offer],
     say: async () => true,
     changed: () => void told++,
   })
@@ -94,11 +93,11 @@ test("which terminals there are is written down, and how they look is not", asyn
     foreground: null,
   })
   const says = (...terminals: object[]) =>
-    shell.heard("a-page-of-anns", JSON.stringify({ fleet: { core: "c", terminals } }))
+    shell.heard(offer, JSON.stringify({ fleet: { core: "c", terminals } }))
   await says(one("t1", "a"))
   for (const title of ["b", "c", "d", "d"]) await says(one("t1", title))
-  expect([written.length, told]).toEqual([1, 4])
-  expect(shell.terminals()[0]!.title).toBe("d")
+  expect([written, told]).toEqual([["cloud:shell-browsers", "cloud:shell-seen"], 4])
+  expect(shell.terminals()[0]).toMatchObject({ address: "browser-iphone/t1", title: "d" })
   await says(one("t1", "d"), one("t2", ""))
-  expect(written).toHaveLength(2)
+  expect(written).toHaveLength(3)
 })

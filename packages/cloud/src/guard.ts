@@ -12,7 +12,7 @@ import { netOf } from "./shell/relay.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
 import { Limits, type LimitsEnv, mostOf, type Refusal, type Seen, seen } from "./limits.ts"
 import { endLive, joinLive, type Live, tellLive } from "./agents/pages.ts"
-import { ShellLink } from "./shell/link.ts"
+import { type Offer, ShellLink } from "./shell/link.ts"
 import { runtime } from "./settings.ts"
 import program from "./throne.txt"
 
@@ -57,7 +57,12 @@ const againMs = 60_000
 /** How long those who read a model's answer have to say what it used, once it is ended. */
 const haltMs = 2_000
 
-const gone = () => Response.json({ error: "this machine was deleted" }, { status: 410 })
+// A browser keeps this answer for good unless it is told not to, whoever asks there next.
+const gone = () =>
+  Response.json(
+    { error: "this machine was deleted" },
+    { status: 410, headers: { "cache-control": "no-store" } },
+  )
 
 export class Guard extends DurableObject<Env> {
   private readonly ledger = new Ledger(this.ctx.storage, this.env)
@@ -204,7 +209,7 @@ export class Guard extends DurableObject<Env> {
     if (this.no()) return 0
     return tellLive(this.ctx, live, frame)
   }
-  shells(): string[] {
+  shells(): Offer[] {
     return this.no() ? [] : this.shell.pages()
   }
   tellShell(page: string, text: string): boolean {
@@ -213,8 +218,8 @@ export class Guard extends DurableObject<Env> {
   /** A page says something on the shell's socket alone; on any other nobody listens. */
   async webSocketMessage(socket: WebSocket, said: string | ArrayBuffer): Promise<void> {
     if (this.no()) return
-    const page = this.shell.heard(socket, said, this.ctx.getTags(socket))
-    if (page !== undefined) await this.machine().shellSaid(page, said as string)
+    const offer = this.shell.heard(socket, said, this.ctx.getTags(socket))
+    if (offer !== undefined) await this.machine().shellSaid(offer, said as string)
   }
   /** A page that left: only of the shell's is there more to do than to be told. */
   async webSocketClose(socket: WebSocket): Promise<void> {

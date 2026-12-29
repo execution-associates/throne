@@ -3,8 +3,9 @@
 // for as long as it is open, starts it when a terminal is first asked for, and does there what throne
 // asks. Its own view of a terminal goes straight to it, not by way of the cloud.
 //
-// One tab of a browser has it at a time, since its disk is one: the next tab takes over when that one
-// closes, with the same files and terminals.
+// Each browser of a person's has one of its own, with its own files. One tab of a browser has it at a
+// time, since its disk is one: the next tab takes over when that one closes, with the same files and
+// terminals.
 import type { TerminalControl, TerminalNotice } from "@throne/protocol"
 import { startAnew } from "../machines/anew.ts"
 import { machines, nativeFetch, NativeSocket, offers, says } from "../machines/machines.ts"
@@ -12,8 +13,10 @@ import type { Hc } from "./hc.ts"
 import type { Linux } from "./boot.ts"
 import { Pace } from "./pace.ts"
 import { typed } from "./typed.ts"
+import { couldRun, idOf, labelOf } from "./where.ts"
 
-const prefix = "browser/"
+/** A terminal of a shell's, by the browser it is in and by what it is called there. */
+const addressed = /^(browser-[a-z\d-]+)\/(t[\da-z]+)$/
 /** What throne may ask of it, and nothing else that herdr-core could do. */
 const asked = new Set(
   "run get read send typed keys interrupt wait kill".split(" ").map((one) => `terminal.${one}`),
@@ -57,8 +60,10 @@ let begun = false
 let about: About | undefined
 /** Whether this tab is the one that has it. */
 let mine = false
-/** Another browser has one open for this account, which is throne's until it closes. */
-let taken = false
+/** What throne calls this browser, before the address of each of its terminals. */
+let called: string | undefined
+/** When the person last pressed or typed something in this browser's tabs. */
+let touched = -Infinity
 let linux: Promise<Linux> | undefined
 let socket: WebSocket | undefined
 /** What its disk is sealed with. The machine says it as this page is let in, and it is kept nowhere. */
@@ -70,6 +75,9 @@ const page = crypto.randomUUID()
 const disk = () => `throne-${about?.machine.slice(0, 24)}`
 /** Both sockets say whose page this is: the browser may have become another person's meanwhile. */
 const who = () => `page=${page}&machine=${about?.machine}${named ? `&throne-machine=${named}` : ""}`
+/** And the page's socket, which browser it is in. */
+const which = () =>
+  `${who()}&browser=${idOf(`${disk()}:id`)}&label=${encodeURIComponent(labelOf(navigator.userAgent, navigator.maxTouchPoints))}`
 /** The way to the machine in front, as this browser reaches it. */
 let base = ""
 /** What the site calls that machine, where a site is on the way (machines/cloud.ts, `names`). */
@@ -228,6 +236,8 @@ let running: Linux | undefined
 /** What throne asks, done there. */
 async function serve(message: { id: string; method: string; params: object }): Promise<void> {
   const { id, method, params } = message
+  // Said at once, whatever has to be started: that somebody is here.
+  if (method === "shell.ready") return say({ id, result: { can: couldRun() } })
   try {
     if (!asked.has(method)) throw new Error("the shell has no such thing")
     const hc = await (await start()).hc()
@@ -275,6 +285,7 @@ function leave(another = false): void {
   mine = false
   // A page that is loaded anew offers nothing before.
   begun = another
+  called = undefined
   // All else on this page is of the one before, too.
   if (another) startAnew()
   // What was written in the last second is on the disk first.
@@ -324,14 +335,14 @@ const connectIn = (ms: number, wait?: number) => {
 function connect(wait = 1000): void {
   const of = about
   if (!of || opening) return
-  const next = new NativeSocket(at(`/ws/shell?${who()}`))
+  const next = new NativeSocket(at(`/ws/shell?${which()}`))
   opening = next
   // Let in, as its first word: until then it may be told that it is another's.
   const joined = () => {
     opening = undefined
     const before = socket
     socket = next
-    taken = false
+    if (touched > -Infinity) here()
     // What the one before was asked may still be under way; its answer goes by this one.
     if (before) setTimeout(() => before.close(), 1000)
     if (linux) tellAgain()
@@ -341,13 +352,21 @@ function connect(wait = 1000): void {
     if (about !== of) return next.close()
     const message = JSON.parse(String(data)) as
       | { id: string; method: string; params: object }
-      | { taken: true }
+      | { called: string }
       | { key: string }
       | { again: number }
+      | { here: true }
     if ("key" in message) {
       key.resolve(Uint8Array.from(atob(message.key), (one) => one.charCodeAt(0)))
       joined()
-    } else if ("taken" in message) taken = true
+    } else if ("called" in message) {
+      called = message.called
+      try {
+        localStorage.setItem(`${disk()}:called`, called)
+      } catch {
+        // It hears it again.
+      }
+    } else if ("here" in message) for (const one of heard.splice(0)) one()
     // It said more than it is heard with.
     else if ("again" in message) tellAgain(message.again)
     else void serve(message)
@@ -368,10 +387,47 @@ function connect(wait = 1000): void {
   })
 }
 
+// ---- where the person is ------------------------------------------------------------------------
+
+/** Those who wait until throne knows that the person is here. */
+const heard: Array<() => void> = []
+/** Between this browser's tabs: one of them has the shell, and the person may be at another. */
+let tabs: BroadcastChannel | undefined
+let toldAt = -Infinity
+const here = () => {
+  toldAt = performance.now()
+  if (mine) say({ here: Math.round(performance.now() - touched) })
+  else tabs?.postMessage("here")
+}
+const touch = (event: Event) => {
+  if (!event.isTrusted) return
+  touched = performance.now()
+  if (about && touched - toldAt > 2000) here()
+}
+for (const kind of ["pointerdown", "keydown"])
+  addEventListener(kind, touch, { capture: true, passive: true })
+
+/**
+ * The person asks for a terminal on this page: so it is this browser that it comes in. Throne knows
+ * that before it is asked. A page that was only just loaded is let in first.
+ */
+export async function askedHere(): Promise<void> {
+  if (!says("GET shell")) return
+  touched = performance.now()
+  for (let n = 0; n < 50 && !(mine ? socket : about); n++)
+    await new Promise((done) => setTimeout(done, 100))
+  const known = mine ? new Promise<void>((done) => heard.push(done)) : undefined
+  here()
+  // Another tab says it for this one, and nobody says that it was heard.
+  await Promise.race([known, new Promise((done) => setTimeout(done, mine ? 3000 : 300))])
+}
+
+let offering: ReturnType<typeof setTimeout> | undefined
 /** Offers this browser's shell to the throne in front, where that has a use for one. Asked again, it does nothing. */
-export function offerShell(): void {
+export function offerShell(wait = 1000): void {
   if (begun || !says("GET shell")) return
   begun = true
+  clearTimeout(offering)
   const front = machines()?.front()
   base = front?.at ?? ""
   named = front?.at === undefined ? undefined : front.id
@@ -381,6 +437,16 @@ export function offerShell(): void {
     if (!answer.ok) throw new Error("no shell")
     about = (await answer.json()) as About
     const of = about
+    try {
+      called = localStorage.getItem(`${disk()}:called`) ?? undefined
+    } catch {}
+    tabs?.close()
+    tabs = new BroadcastChannel(`${disk()}:here`)
+    tabs.onmessage = () => {
+      if (!mine) return
+      touched = performance.now()
+      here()
+    }
     // Held until the page goes: the next tab has it then.
     await navigator.locks.request(disk(), async () => {
       if (about !== of) return
@@ -396,6 +462,9 @@ export function offerShell(): void {
     })
   })().catch(() => {
     begun = false
+    // Where nothing happens nobody calls this again, and one request that failed would be no shell
+    // until the page is loaded anew.
+    offering = setTimeout(() => offerShell(Math.min(wait * 2, 30_000)), wait)
   })
 }
 addEventListener("visibilitychange", () => {
@@ -406,17 +475,19 @@ addEventListener("visibilitychange", () => {
 
 // ---- a terminal on this page ----------------------------------------------------------------------
 
-/** Why it isn't to be seen here; undefined when it is. */
-const elsewhere = async (): Promise<string | undefined> => {
-  if (taken) return "The shell is open in another browser. Close Throne there to have it here."
+/** Why the terminals of that browser aren't to be seen here; undefined when they are. */
+const elsewhere = async (browser: string): Promise<string | undefined> => {
+  // It may only just have been given its name.
+  for (let n = 0; n < 20 && called === undefined; n++)
+    await new Promise((done) => setTimeout(done, 100))
+  if (browser !== called)
+    return `This terminal is in another browser of yours (${browser.replace("browser-", "").replaceAll("-", " ")}), with files of its own. It goes on there; New terminal opens one here.`
   if (mine) return undefined
   // It has just been loaded, and hasn't asked for it yet.
   for (let n = 0; n < 20 && !mine; n++) await new Promise((done) => setTimeout(done, 100))
-  if (mine) return undefined
-  const held = (await navigator.locks.query()).held?.some((one) => one.name === disk())
-  return held
-    ? "The shell is open in another tab of this browser. Close that one to have it here."
-    : "The shell is open in another browser. Close Throne there to have it here."
+  return mine
+    ? undefined
+    : "The shell is open in another tab of this browser. Close that one to have it here."
 }
 
 /** Those on this page. */
@@ -447,12 +518,13 @@ class LocalTerminal implements TermSocket {
     // It is asked for as the page begins. Locked, the pane tries again by itself until it is open.
     for (let n = 0; n < 20 && !about; n++) await new Promise((done) => setTimeout(done, 100))
     if (!about) return this.over("disconnected")
-    const no = await elsewhere()
+    const [, browser = "", terminal = ""] = addressed.exec(this.query.get("t") ?? "") ?? []
+    const no = await elsewhere(browser)
     if (no) return this.over(no)
     const linuxNow = await start()
     const hc = await linuxNow.hc()
     const { channel } = await hc.call<{ channel: number }>("terminal.attach", {
-      terminal: this.query.get("t")!.slice(prefix.length),
+      terminal,
       cols: Number(this.query.get("cols") ?? 80),
       rows: Number(this.query.get("rows") ?? 24),
       observe: this.query.get("observe") === "1",
@@ -512,9 +584,9 @@ class LocalTerminal implements TermSocket {
   }
 }
 
-/** Whether a terminal is of the Linux in this browser. */
+/** Whether a terminal is of a Linux in one of the person's browsers. */
 export const isLocal = (address: string | undefined): boolean =>
-  address?.startsWith(prefix) === true && says("GET shell")
+  address !== undefined && addressed.test(address) && says("GET shell")
 
 /** The way to a terminal: this browser's own, or throne's socket. */
 export const termSocket = (query: URLSearchParams): TermSocket =>

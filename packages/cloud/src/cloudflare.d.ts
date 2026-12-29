@@ -24,7 +24,10 @@ declare global {
         everything(): Promise<Response>
         fleet(): Promise<string>
         endStreams(): Promise<void>
-        shellSaid(page: string, said: string): Promise<void>
+        shellSaid(
+          offer: { page: string; browser: string; label: string },
+          said: string,
+        ): Promise<void>
         shellLeft(page: string): Promise<void>
         limited(reached: string): Promise<void>
         returned(): Promise<void>
