@@ -140,6 +140,9 @@ export interface TurnsDeps {
   readonly key: () => Promise<string | undefined>
   /** Why nothing more can be kept now. */
   readonly full: () => string | undefined
+  /** How many may be at work at the same time, and that as many are. */
+  readonly atOnce: number
+  readonly crowded: () => void
   /** Runs work that must be gone on with if it is cut off, and keeps the machine meanwhile. */
   readonly under: (work: () => Promise<void>) => void
   readonly changed: () => void
@@ -171,6 +174,9 @@ export class Turns {
   private asking = 0
   private underWay = 0
   private queue: Array<() => void> = []
+  /** The conversations at work now, and those that wait until one of them stops. */
+  private readonly atWork = new Set<string>()
+  private readonly waiting = new Set<string>()
 
   constructor(private readonly deps: TurnsDeps) {}
 
@@ -418,7 +424,11 @@ export class Turns {
   }
   /** Goes on with every turn that is not over and nothing moves. */
   async goOn(): Promise<void> {
-    for (const { id } of await this.going()) if (!this.of(id).moving) this.drive(id)
+    for (const { id } of await this.going()) {
+      if (this.of(id).moving) continue
+      if (this.waiting.has(id) && this.atWork.size >= this.deps.atOnce) continue
+      this.drive(id)
+    }
   }
 
   /** Forgets it whole. */
@@ -462,7 +472,9 @@ export class Turns {
         )
       } finally {
         live.moving = false
+        this.atWork.delete(session)
       }
+      if (this.waiting.size > 0) await this.goOn()
       // Said between the last step and here.
       if (live.again) this.drive(session)
     }
@@ -478,6 +490,16 @@ export class Turns {
     const row = await this.session(session)
     const address = this.deps.agentOf(session)
     if (!row || row.going !== 1 || address === undefined || live.epoch !== epoch) return false
+    // One that the person wrote to last waits for nobody.
+    if (!this.atWork.has(session)) {
+      if (row.alone > 0 && this.atWork.size >= this.deps.atOnce) {
+        this.waiting.add(session)
+        this.deps.crowded()
+        return false
+      }
+      this.waiting.delete(session)
+      this.atWork.add(session)
+    }
     const calls = await this.calls(session)
     // From here to what each of the two waits for first, nothing else runs: it is stopped or it is not.
     if (live.epoch !== epoch) return false

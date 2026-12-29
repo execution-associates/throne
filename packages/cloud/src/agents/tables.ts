@@ -53,6 +53,11 @@ export const agentTables = [
   "run" TEXT PRIMARY KEY,
   "depth" INTEGER NOT NULL
 )`,
+  // The jobs that an agent made, or changed what they do or what starts them, and how deep it was.
+  `CREATE TABLE cloud_jobs (
+  "job" TEXT PRIMARY KEY,
+  "depth" INTEGER NOT NULL
+)`,
   // The tool calls of its last message, until each has its result: how far each one got.
   `CREATE TABLE cloud_calls (
   "session" TEXT NOT NULL,

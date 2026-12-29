@@ -240,6 +240,7 @@ export class Machine extends DurableObject<Env> {
       hold: (work) => this.ctx.waitUntil(work),
       jobs: () => this.jobs!,
       net: this.env.AGENTS,
+      most: this.most,
       full: () => this.full(),
       actions: () => actions,
     })

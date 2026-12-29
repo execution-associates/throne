@@ -9,7 +9,7 @@ import type { Definition } from "../../../server/src/gateway/codemode-messages.t
 import type { CodeCalls } from "../apps/code.ts"
 import type { Env, Guard } from "../guard.ts"
 import kitText from "../job-kit.ts"
-import { type Most, mostOf, type Refusal } from "../limits.ts"
+import { type Most, mostOf, type Refusal, type Seen } from "../limits.ts"
 import { isPublic } from "../public.ts"
 import { foreign } from "../settings.ts"
 import type { Modules } from "./modules.ts"
@@ -121,8 +121,12 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   async may(kind: "run" | "compute"): Promise<Refusal | null> {
     return this.guard.may(kind)
   }
-  atLimit(limit: "runs_at_once" | "storage_mb"): Promise<void> {
+  atLimit(limit: Seen): Promise<void> {
     return this.guard.atLimit(limit)
+  }
+  /** Why agents and jobs may start no agent now; null when they may, and then it is counted. */
+  async mayAgent(): Promise<Refusal | null> {
+    return this.guard.mayAgent()
   }
 
   /**

@@ -6,7 +6,7 @@ import * as Y from "yjs"
 import { careful, Limits, mostOf, type Reached } from "../src/limits.ts"
 import { nextOf, shortestOf } from "../../server/src/jobs/store.ts"
 import { allow, start as startAgent, stands, said, until, uses } from "./agent.ts"
-import { meter, script, vars } from "./outside.ts"
+import { meter, release, requests, script, textOf, vars } from "./outside.ts"
 import {
   as,
   base,
@@ -599,6 +599,110 @@ test("a run that waits for another doesn't run out of time while that one is hel
   const retried = await gil.tool("retry_run", { run: id })
   expect(retried.isError).toBe(true)
   expect(retried.text).toContain("0 runs of jobs today")
+}, 60_000)
+
+const eve = as("account-eve-55", true)
+/** Only this account has agents of these names. */
+const sessions = () => {
+  const mine = onDisk("cloud_agents").filter((one) => /^eve/i.test(String(one.title)))
+  return onDisk("cloud_sessions").filter((one) => mine.some(({ session }) => session === one.id))
+}
+const starts = (prompt: string) =>
+  `const one = yield* agent({ repo: "scratch", prompt: ${JSON.stringify(prompt)} }); return one.address`
+const withAgent = `import { agent } from "throne"`
+
+test("agents and the jobs they schedule start each other so deep and no deeper", async () => {
+  await again({})
+  await allow(eve, ["create_job", "add_trigger"])
+  let made = 0
+  script("eve-hydra", (asked) => {
+    const steps = asked.body.messages.filter((one) => one.role === "assistant").length
+    if (steps === 0) {
+      const name = `head-${++made}`
+      return uses("create_job", {
+        name,
+        code: `import { Effect } from "effect"
+import { agent, Script } from "throne"
+export default Script.make("${name}", { run: Effect.fn(function* () { const one = yield* agent({ repo: "scratch", prompt: "eve-hydra" }); return one.address }) })`,
+      })
+    }
+    if (steps === 1)
+      return uses("add_trigger", {
+        job: `head-${made}`,
+        kind: "schedule",
+        config: { once_at: new Date(Date.now() + 1500).toISOString() },
+      })
+    return "Grown."
+  })
+  await startAgent(eve, "eve-hydra")
+  const failed = await until(async () => {
+    const all = JSON.parse((await eve.tool("list_runs", {})).text).runs as any[]
+    return all.find((one) => one.status === "failed")
+  }, 40_000)
+  expect(failed.error).toContain("started each other 4 deep")
+  expect(
+    sessions()
+      .map((one) => one.depth)
+      .toSorted(),
+  ).toEqual([0, 2, 4])
+}, 60_000)
+
+test("agents and jobs start so many agents a day; the person starts what they like", async () => {
+  await again({ agents: 1 })
+  script("eve-ant", ["Busy."])
+  await make(eve, "nest", starts("eve-ant"), {}, withAgent)
+  await cut()
+  changeWith("limits_days", "UPDATE limits_days SET agents=0")
+  await start()
+  await run(eve, "nest")
+  await all(eve, "nest", "succeeded", 1)
+  await run(eve, "nest")
+  const [no] = await all(eve, "nest", "failed", 1)
+  expect(no.error).toContain("Agents and jobs have started 1 agent here today")
+  await until(async () => (await alerts(eve)).some((one) => one.includes("started 1 agent here")))
+  for (let n = 0; n < 2; n++) expect(await startAgent(eve, "eve-ant")).toBeString()
+}, 60_000)
+
+test("so many agents are at work at once and the next waits its turn, but not for the person", async () => {
+  await again({ agents_at_once: 1 })
+  script("eve-slow", [{ hang: "Thinking" }])
+  script("eve-next", ["Done at last."])
+  script("eve-mine", ["At once."])
+  await make(eve, "first", starts("eve-slow"), {}, withAgent)
+  await make(eve, "second", starts("eve-next"), {}, withAgent)
+  await run(eve, "first")
+  await all(eve, "first", "succeeded", 1)
+  await until(async () => requests.some((one) => textOf(one).includes("eve-slow")))
+  const { id } = await run(eve, "second")
+  await all(eve, "second", "succeeded", 1)
+  const next = (await eve.ask("GET", `/api/runs/${id}`)).body.output as string
+  await stands(eve, await startAgent(eve, "eve-mine"), "done")
+  expect(requests.some((one) => textOf(one).includes("eve-next"))).toBe(false)
+  expect((await stands(eve, next, "working")).status.state).toBe("working")
+  release()
+  await stands(eve, next, "done")
+  await until(async () => (await alerts(eve)).some((one) => one.startsWith("1 agent may be at")))
+}, 60_000)
+
+test("agents make so many jobs that start by themselves; the person's own are not among them", async () => {
+  const hal = as("account-hal-88", true)
+  await again({ agent_jobs: 1 })
+  await allow(hal, ["create_job", "add_trigger"])
+  await make(hal, "one", "return 1")
+  await make(hal, "two", "return 1")
+  const event = { kind: "event", config: { event: "agent_idle" } }
+  script("ivy-climbs", [
+    uses("add_trigger", { job: "one", ...event }),
+    uses("add_trigger", { job: "two", ...event }),
+    "Climbed.",
+  ])
+  const agent = await startAgent(hal, "ivy-climbs")
+  await stands(hal, agent, "done")
+  expect(await said(hal, agent)).toContain("Agents may have 1 job here that start by themselves")
+  const triggers = async (job: string) =>
+    (await hal.ask("GET", `/api/jobs/${job}`)).body.job.triggers.length
+  expect([await triggers("one"), await triggers("two")]).toEqual([1, 0])
+  expect((await hal.ask("POST", "/api/jobs/two/triggers", event)).status).toBe(200)
 }, 60_000)
 
 test("without anybody to report to, the log says it, and nothing of what the machine holds", async () => {

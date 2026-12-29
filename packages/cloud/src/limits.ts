@@ -17,6 +17,12 @@ export interface Most {
   readonly schedule_seconds: number
   /** How long one part of a run may go on, computing or waiting for an answer, before it is ended. */
   readonly part_minutes: number
+  /** Agents at work at the same time. One that the person wrote to last goes on whatever there are. */
+  readonly agents_at_once: number
+  /** Agents that agents and jobs start in a day. */
+  readonly agents: number
+  /** Jobs that agents made, or gave what starts them, and that start by themselves. */
+  readonly agent_jobs: number
   /** All that the machine's database holds. */
   readonly storage_mb: number
 }
@@ -27,6 +33,9 @@ export const careful: Most = {
   requests: 1000,
   schedule_seconds: 60,
   part_minutes: 15,
+  agents_at_once: 10,
+  agents: 200,
+  agent_jobs: 20,
   storage_mb: 1024,
 }
 export type Limit = keyof Most
@@ -95,6 +104,18 @@ export const atOnce = (most: Most): Reached => ({
   why: `${some(most.runs_at_once, "run")} of jobs may go at the same time here, and as many do. The next one begins as soon as one of them ends or waits.`,
   until: null,
 })
+export const agentsAtOnce = (most: Most): Reached => ({
+  limit: "agents_at_once",
+  most: most.agents_at_once,
+  why: `${some(most.agents_at_once, "agent")} may be at work at the same time here, and as many are. The next one goes on as soon as one of them stops, and one that you write to goes on at once.`,
+  until: null,
+})
+export const agentJobs = (most: Most): Reached => ({
+  limit: "agent_jobs",
+  most: most.agent_jobs,
+  why: `Agents may have ${some(most.agent_jobs, "job")} here that start by themselves, and have as many. Another can have a schedule or a trigger once one of those is off or deleted, or if you give it one yourself.`,
+  until: null,
+})
 export const full = (most: Most): Reached => ({
   limit: "storage_mb",
   most: most.storage_mb,
@@ -102,8 +123,17 @@ export const full = (most: Most): Reached => ({
   until: null,
 })
 
+/** The limits that a machine comes to by itself, and tells its guard of. */
+export const seen = {
+  runs_at_once: atOnce,
+  agents_at_once: agentsAtOnce,
+  agent_jobs: agentJobs,
+  storage_mb: full,
+}
+export type Seen = keyof typeof seen
+
 const tables = [
-  "CREATE TABLE IF NOT EXISTS limits_days (day INTEGER PRIMARY KEY, runs INTEGER NOT NULL DEFAULT 0, cpu_ms INTEGER NOT NULL DEFAULT 0)",
+  "CREATE TABLE IF NOT EXISTS limits_days (day INTEGER PRIMARY KEY, runs INTEGER NOT NULL DEFAULT 0, cpu_ms INTEGER NOT NULL DEFAULT 0, agents INTEGER NOT NULL DEFAULT 0)",
   // Each run begun, so that one that is asked for again is not counted twice.
   "CREATE TABLE IF NOT EXISTS limits_runs (run TEXT PRIMARY KEY, day INTEGER NOT NULL)",
   // What computes, or did and was not measured yet. `counted` is what the day holds of it.
@@ -219,6 +249,24 @@ export class Limits {
       storage.sql.exec("INSERT INTO limits_runs(run,day) VALUES(?,?)", run, day)
       storage.sql.exec("UPDATE limits_days SET runs=runs+1 WHERE day=?", day)
     }
+    return null
+  }
+  /** Why agents and jobs may start no agent now; null when they may, and then it is counted. */
+  agent(): Refusal | null {
+    const { most } = this
+    const { day } = this.today()
+    const { sql } = this.storage
+    const [row] = sql
+      .exec<{ agents: number }>("SELECT agents FROM limits_days WHERE day=?", day)
+      .toArray()
+    if (row!.agents >= most.agents)
+      return this.refused({
+        limit: "agents",
+        most: most.agents,
+        why: `Agents and jobs have started ${some(most.agents, "agent")} here today, which is as many as they may. It goes on at 00:00 UTC. You can start one yourself at any time.`,
+        until: (day + 1) * dayMs,
+      })
+    sql.exec("UPDATE limits_days SET agents=agents+1 WHERE day=?", day)
     return null
   }
   /** Why no run could begin now, or null. Nothing is counted. */

@@ -9,7 +9,7 @@ import { createHash } from "node:crypto"
 import { sealingKey } from "./address.ts"
 import { Ledger } from "./agents/ledger.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
-import { atOnce, full, Limits, type LimitsEnv, mostOf, type Refusal } from "./limits.ts"
+import { Limits, type LimitsEnv, mostOf, type Refusal, type Seen, seen } from "./limits.ts"
 import { endLive, joinLive, type Live, tellLive } from "./agents/pages.ts"
 import { runtime } from "./settings.ts"
 import program from "./throne.txt"
@@ -135,9 +135,12 @@ export class Guard extends DurableObject<Env> {
     return this.limits.may(kind)
   }
   /** The machine is at one of the limits that it sees itself. */
-  async atLimit(limit: "runs_at_once" | "storage_mb"): Promise<void> {
-    const most = mostOf(this.env, this.ctx.id.toString())
-    await this.limits.reached((limit === "storage_mb" ? full : atOnce)(most))
+  async atLimit(limit: Seen): Promise<void> {
+    await this.limits.reached(seen[limit](mostOf(this.env, this.ctx.id.toString())))
+  }
+  /** Why agents and jobs may start no agent now; null when they may, and then it is counted. */
+  mayAgent(): Refusal | null {
+    return this.limits.agent()
   }
   /** Something computes in an isolate of the machine's: answers why it may not, where it is asked. */
   computes(id: string, isolate: string, most: number, ask: boolean): Refusal | null {

@@ -3,7 +3,7 @@
 // where it has DBOS (flows.ts). Nothing here looks at the time by itself: between two alarms the
 // machine may be gone.
 import type { Db } from "@throne/chat-server/pg"
-import type { ThroneAction } from "../../../server/src/actions.ts"
+import { ActionError, type ThroneAction } from "../../../server/src/actions.ts"
 import type { AgentSecrets, Seal } from "../../../server/src/agent-secrets.ts"
 import type { Alerts } from "../../../server/src/alerts.ts"
 import { AskEventLog } from "../../../server/src/ask-event-log.ts"
@@ -18,7 +18,8 @@ import type { EventLog } from "../../../server/src/log/log.ts"
 import { jobHooks } from "../../../server/src/push/jobs.ts"
 import { readable } from "../../../server/src/push/match.ts"
 import { writing } from "../db/room.ts"
-import type { Most, Refusal } from "../limits.ts"
+import { speaker } from "../agents/who.ts"
+import { agentJobs, type Most, type Refusal } from "../limits.ts"
 import { type Here, openPath } from "../address.ts"
 import { refused, runOn } from "./build.ts"
 import { Flows } from "./flows.ts"
@@ -71,6 +72,24 @@ export interface Beside extends Pick<ReturnType<typeof jobHooks>, "pushTo" | "bi
 const fullMs = 600_000
 /** Who starts a run and is there to hear that it can't be, or keeps what it is for and asks again. */
 const told = new Set(["manual", "webhook", "push"])
+
+/** What an agent makes a job by, or changes what it does or what starts it. */
+const byAgent = new Set([
+  "create_job",
+  "update_job",
+  "save_jobs",
+  "restore_job_revision",
+  "add_trigger",
+  "update_trigger",
+])
+interface Made {
+  readonly job?: string
+  readonly name?: string
+  readonly jobs?: ReadonlyArray<{ readonly job: string }>
+  readonly trigger?: string
+  readonly kind?: string
+  readonly enabled?: boolean
+}
 
 /** While something is under way the machine is looked at this often, should it be cut off. */
 const underWayMs = 20_000
@@ -207,8 +226,54 @@ export class Jobs {
     }).map((one) =>
       one.method === "GET"
         ? one
-        : { ...one, run: (args: never) => this.changing(async () => one.run(args)) },
+        : {
+            ...one,
+            run: (args: never) =>
+              this.changing(() =>
+                byAgent.has(one.name)
+                  ? this.asMade(args as never, async () => one.run(args))
+                  : Promise.resolve(one.run(args)),
+              ),
+          },
     )
+  }
+
+  /**
+   * What an agent makes of a job is as deep as the agent, so that what it starts counts on from there
+   * (agents.ts, `runDepth`), and there are only so many such jobs that start by themselves.
+   */
+  private async asMade<A>(args: Made, work: () => Promise<A>): Promise<A> {
+    const { depth } = speaker()
+    if (depth === 0) return work()
+    const { store, deps } = this
+    const { db } = deps
+    const named = async () => {
+      const refs = [args.job, args.name, ...(args.jobs ?? []).map((one) => one.job)]
+      if (args.trigger !== undefined) refs.push((await store.trigger(args.trigger))?.job_id)
+      const found = await Promise.all(
+        refs.map((ref) => (ref === undefined ? undefined : store.get(ref))),
+      )
+      return [...new Set(found.flatMap((one) => (one ? [one.id] : [])))]
+    }
+    // Something would start it by itself that doesn't yet.
+    if (args.enabled === true || (args.kind !== undefined && args.enabled !== false)) {
+      const mine = await named()
+      const by = await db.all<{ id: string }>(
+        "SELECT id FROM jobs WHERE enabled AND id IN (SELECT job FROM cloud_jobs) AND id IN (SELECT job_id FROM job_triggers WHERE enabled)",
+      )
+      if (by.length >= deps.most.agent_jobs && !by.some((one) => mine.includes(one.id))) {
+        deps.hold(deps.host.atLimit("agent_jobs").catch(() => undefined))
+        throw new ActionError(agentJobs(deps.most).why, 429)
+      }
+    }
+    const answer = await work()
+    for (const id of await named())
+      await db.run(
+        "INSERT INTO cloud_jobs(job,depth) VALUES(?,?) ON CONFLICT(job) DO UPDATE SET depth=max(depth,excluded.depth)",
+        id,
+        depth,
+      )
+    return answer
   }
 
   private async alert(run: RunSummary): Promise<void> {

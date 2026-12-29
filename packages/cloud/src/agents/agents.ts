@@ -1,6 +1,7 @@
 // The agents of a cloud machine: throne's own actions for them (server/src/api.ts) over a core
 // (core.ts) whose terminals are these agents, their turns (turns.ts), and the asks and dialogs with
 // which they reach the person. Everything the page and /mcp show of them comes through here.
+import type { Most, Refusal } from "../limits.ts"
 import type { Db } from "@throne/chat-server/pg"
 import { attention } from "@throne/protocol"
 import { Schema } from "effect"
@@ -71,6 +72,11 @@ export interface AgentsDeps {
   readonly net: Pick<AgentHost, "models" | "ask" | "left" | "page" | "run" | "tell">
   /** What the connected apps give the agent at an address (apps/tools.ts); "" for any agent. */
   readonly apps: (address: string) => Promise<ReadonlyArray<Tool>>
+  /** What agents may (limits.ts). */
+  readonly most: Most
+  /** Counts one that an agent or a job starts, or answers why it may not. */
+  readonly mayAgent: () => Promise<Refusal | null>
+  readonly crowded: () => void
   /** Why nothing more can be kept now. */
   readonly full: () => string | undefined
   /** An ask was filed: the person's devices are told. */
@@ -174,6 +180,7 @@ export class Agents {
     const core = new Core({
       db: deps.db,
       model: models[0]?.id ?? "",
+      mayAgent: deps.mayAgent,
       changed: () => agents.moved(),
       idle: ({ address, title }, session) => {
         deps.hold(
@@ -207,6 +214,8 @@ export class Agents {
       masks: () => this.masks(),
       key: () => this.key(),
       full: deps.full,
+      atOnce: deps.most.agents_at_once,
+      crowded: deps.crowded,
       under: (work) => deps.hold(deps.changing(work)),
       changed: () => this.moved(),
     })
@@ -482,7 +491,7 @@ export class Agents {
         depth,
       )
   }
-  /** How many agents and jobs lead to a run: by who started it, and by what it was started on. */
+  /** How many agents and jobs lead to a run: by who started it, who made its job, and what it was started on. */
   private async runDepth(run: string, seen = 0): Promise<number> {
     const { db } = this.deps
     const row = await db.get<{
@@ -491,7 +500,7 @@ export class Agents {
       parent_id: string | null
       forked_from: string | null
     }>(
-      "SELECT cloud_runs.depth AS depth, input, parent_id, forked_from FROM job_runs LEFT JOIN cloud_runs ON cloud_runs.run=job_runs.id WHERE job_runs.id=?",
+      "SELECT max(coalesce(cloud_runs.depth,0),coalesce(cloud_jobs.depth,0)) AS depth, input, parent_id, forked_from FROM job_runs LEFT JOIN cloud_runs ON cloud_runs.run=job_runs.id LEFT JOIN cloud_jobs ON cloud_jobs.job=job_runs.job_id WHERE job_runs.id=?",
       run,
     )
     if (!row || seen > mostDeep) return seen
@@ -506,7 +515,9 @@ export class Agents {
             input.ask_id,
           )
         : undefined
-    const from = [input?.run, row.parent_id, row.forked_from].filter(
+    // One that a run started, and waits for or not, has that run's id before its own.
+    const starter = run.includes(".") ? run.slice(0, run.lastIndexOf(".")) : null
+    const from = [input?.run, row.parent_id, row.forked_from, starter].filter(
       (one): one is string => typeof one === "string",
     )
     const before = await Promise.all(from.map((one) => this.runDepth(one, seen + 1)))
