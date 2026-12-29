@@ -10,7 +10,7 @@
 //   bun infra/deploy.ts --hotfix   priority install after targeted checks (wrap skill)
 //
 // The checks and tests run first, in the sandbox, unless `bun run verify`
-// already passed on this very tree (its stamp).
+// already passed on what this checkout holds, all of it committed (its stamp).
 import { fail, main, must, mustIsb, notInCloud, root, tree, verified } from "./src/checkout.ts"
 import { loadDeployEnv } from "./src/deploy-env.ts"
 import { deployLock } from "./src/lock.ts"
@@ -73,7 +73,7 @@ main(async () => {
     if (tree() === undefined) fail("deploy: hotfix requires a clean committed tree")
     console.error("deploy: emergency hotfix, skipping full verification")
     skip = true
-  } else if (await verified()) {
+  } else if (tree() !== undefined && (await verified())) {
     skip = true
     console.error("deploy: this tree is verified, building without running its checks again")
   }
