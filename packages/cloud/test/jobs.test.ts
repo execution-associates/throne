@@ -251,11 +251,34 @@ test("a failed run is run again by itself, and one that takes too long is stoppe
     error: "timed out after 2 seconds",
   })
 
-  await make(ann, "long", script("long", `  yield* Step.run("work", Effect.sleep("40 seconds"))`))
+  // Its isolate stays for the job's next run, which sees whether the cancelled one goes on.
+  await make(
+    ann,
+    "long",
+    script(
+      "long",
+      `  const here = globalThis as unknown as { beats?: number }
+  if (input === "look") {
+    const before = here.beats
+    yield* Step.run("wait", Effect.sleep(700))
+    return [before, here.beats]
+  }
+  yield* Step.run("work", Effect.gen(function* () {
+    for (;;) {
+      here.beats = (here.beats ?? 0) + 1
+      yield* Effect.sleep(50)
+    }
+  }))`,
+    ),
+  )
   const long = await run(ann, "long")
   await until(async () => (await seen(ann, long)).run.status === "running")
+  await Bun.sleep(500)
   await ann.ask("POST", `/api/runs/${long}/cancel`)
   expect((await seen(ann, long)).run.status).toBe("cancelled")
+  const [before, after] = (await ended(ann, await run(ann, "long", "look"))).output
+  expect(before).toBeGreaterThan(3)
+  expect(after).toBe(before)
 }, 60_000)
 
 test("a run calls another job and has its answer", async () => {

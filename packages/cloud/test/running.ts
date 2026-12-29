@@ -7,9 +7,10 @@ import { join } from "node:path"
 import { build, settings } from "../scripts/build.ts"
 import { jobKit } from "../scripts/job-kit.ts"
 
-const dir = mkdtempSync(join(tmpdir(), "throne-cloud-"))
-// Beside the Worker's folder, not in it: wrangler builds again at each change there.
-const kept = mkdtempSync(join(tmpdir(), "throne-cloud-state-"))
+// Each test file's own, in the one process that runs them all: the Worker's folder, and what is
+// kept beside it, as wrangler builds again at each change in the first.
+let dir = ""
+let kept = ""
 const key = randomBytes(32).toString("base64")
 let running: Bun.Subprocess | undefined
 export let base = ""
@@ -69,6 +70,8 @@ export const printed = () => readFileSync(join(kept, "log"), "utf8")
 /** Runs them for the length of a test file. Called once, at its top. */
 export function useMachines(): void {
   beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "throne-cloud-"))
+    kept = mkdtempSync(join(tmpdir(), "throne-cloud-state-"))
     const [door, throne, kit] = await Promise.all([
       build({ entry: join(import.meta.dir, "door.ts"), mode: "test" }),
       build({ entry: join(import.meta.dir, "../src/machine.ts"), mode: "test" }),

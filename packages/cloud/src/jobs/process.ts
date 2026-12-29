@@ -16,10 +16,12 @@ export const answerWith = (one: Serve): void => {
 class Sdk extends RpcTarget implements PartSdk {
   #token: string
   #said: (text: string, error: boolean) => void
-  constructor(token: string, said: (text: string, error: boolean) => void) {
+  #ended: Promise<number>
+  constructor(token: string, said: (text: string, error: boolean) => void, ended: Promise<number>) {
     super()
     this.#token = token
     this.#said = said
+    this.#ended = ended
   }
   async ask(op: string, body: string) {
     const answer = await serve!(
@@ -34,6 +36,10 @@ class Sdk extends RpcTarget implements PartSdk {
   }
   async say(text: string, error: boolean) {
     this.#said(String(text), error === true)
+  }
+  /** Answers once the runner has ended it: a call that nobody waits for goes on otherwise. */
+  killed() {
+    return this.#ended
   }
 }
 
@@ -73,14 +79,13 @@ export function startScript(dir: string, env: Readonly<Record<string, string>>):
     begin: () => {
       if (ended !== null) return
       hosted()
-        .part(code.id, async () => code.modules, given, new Sdk(token, said))
+        .part(code.id, async () => code.modules, given, new Sdk(token, said, exited))
         .then(end, (error: unknown) => {
           said(`${error instanceof Error ? error.message : error}\n`, true)
           end(1)
         })
     },
     release: () => {},
-    // Nobody waits for it any more, and its token is no part's: whatever it asks is refused.
     kill: () => end(137),
   }
 }

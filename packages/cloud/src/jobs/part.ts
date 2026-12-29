@@ -11,6 +11,8 @@ export type PartEnv = Readonly<Record<string, string>>
 export interface PartSdk {
   ask(op: string, body: string): Promise<{ readonly status: number; readonly text: string }>
   say(text: string, error: boolean): Promise<void>
+  /** Answers when throne has ended the part, and with what. */
+  killed(): Promise<number>
 }
 
 /** What a part printed, told a few times a second and before it ends. */
@@ -62,6 +64,9 @@ export const scriptWorker = (definition: unknown) =>
                   exit(code)
                 },
               }).catch(fail)
+              // As this call is answered, Cloudflare ends whatever of it still goes on. A machine
+              // that is gone takes its scripts along.
+              sdk.killed().then(exit, () => exit(137))
             }),
         )
       } finally {
