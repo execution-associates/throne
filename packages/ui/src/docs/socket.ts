@@ -39,6 +39,9 @@ export const connectDoc = (id: string, hooks: Hooks) => {
 
 function session(id: string, first: Hooks) {
   const url = docSocketUrl(id)
+  // The page's sockets go to the machine in front (machines/front.ts). This one's edits are of the
+  // machine it was opened on, also when it connects again after another has come to the front.
+  const Socket = WebSocket
   let hooks = first
   let socket: WebSocket | undefined
   let live = false
@@ -113,7 +116,7 @@ function session(id: string, first: Hooks) {
     return leave
   }
   const connect = () => {
-    const next = new WebSocket(url)
+    const next = new Socket(url)
     socket = next
     next.binaryType = "arraybuffer"
     let level: DocLevel | undefined

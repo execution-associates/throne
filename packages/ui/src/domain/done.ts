@@ -6,7 +6,13 @@ import type { Parked } from "@throne/protocol"
 import { type Ask, closedMs, doneAsk } from "./chat.ts"
 
 export type DoneItem =
-  | { readonly kind: "agent"; readonly parked: Parked; readonly ms: number }
+  | {
+      readonly kind: "agent"
+      readonly parked: Parked
+      readonly ms: number
+      /** Whose number it is, for one of a machine beside this one. */
+      readonly machine?: string
+    }
   | { readonly kind: "ask"; readonly ask: Ask; readonly ms: number }
 
 /** How far back Done reaches before the person asks for more. */
@@ -20,6 +26,9 @@ export interface Doneish {
   readonly closedAsks: ReadonlyArray<Ask>
   /** What throne holds open, a dismissal still inside its undo among them: these win over a closed copy. */
   readonly asks: ReadonlyArray<Ask>
+  readonly parkedOn?:
+    | ReadonlyArray<{ readonly machine: string; readonly parked: Parked }>
+    | undefined
 }
 
 /** Everything done, newest first: the agents marked done and the settled asks. */
@@ -33,6 +42,14 @@ export const doneItems = (world: Doneish): ReadonlyArray<DoneItem> => {
     ...world.parked
       .filter((parked) => parked.deletedMs === undefined)
       .map((parked): DoneItem => ({ kind: "agent", parked, ms: parked.parkedMs })),
+    ...(world.parkedOn ?? [])
+      .filter(({ parked }) => parked.deletedMs === undefined)
+      .map(({ machine, parked }): DoneItem => ({
+        kind: "agent",
+        parked,
+        machine,
+        ms: parked.parkedMs,
+      })),
     ...asks.map((ask): DoneItem => ({ kind: "ask", ask, ms: closedMs(ask) })),
   ].toSorted((a, b) => b.ms - a.ms)
 }
@@ -53,4 +70,6 @@ export const shownDone = (
 
 /** The key a Done item goes by in lists and menus. */
 export const doneKey = (item: DoneItem): string =>
-  item.kind === "agent" ? `parked:${item.parked.id}` : `ask:${item.ask.id}`
+  item.kind === "agent"
+    ? `parked:${item.machine === undefined ? "" : `${item.machine}!`}${item.parked.id}`
+    : `ask:${item.ask.id}`

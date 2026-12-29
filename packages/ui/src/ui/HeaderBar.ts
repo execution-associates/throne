@@ -5,6 +5,7 @@
 // 8px apart. The header is a container: below `fold` (520px) it folds the
 // controls marked `foldClass` into its ⋯ and shows the ones marked
 // `unfoldClass`.
+import { whoseShown } from "../machines/whose.ts"
 import { Icon } from "../icons.ts"
 import { Mount, type View } from "effect/ui"
 import type { Html } from "effect/ui/html"
@@ -17,6 +18,31 @@ import { Tide } from "../spindrift/Tide.ts"
 export const foldClass = "@max-fold/bar:hidden"
 /** Shown only when the header has folded. */
 export const unfoldClass = "@min-fold/bar:hidden"
+
+/** "on titan": whose the page is, where it is one machine's of several, and a press away from another's. */
+const Whose = <M>(h: Html.H<M>) => {
+  const whose = whoseShown()
+  if (whose === undefined) return false
+  const { name } = whose
+  if (!whose.menu)
+    return h.span
+      .class("bar-whose max-w-pins flex-none truncate-1 px-2 text-13 text-muted")
+      .children(`on ${name}`)
+  return h.button
+    .class(
+      "bar-whose flex h-control min-w-0 flex-none cursor-pointer items-center gap-1 rounded-control px-2 text-13 text-muted hover:bg-hover hover:text-strong",
+    )
+    .attr("type", "button")
+    .attr("aria-haspopup", "menu")
+    .attr("aria-label", `On ${name}: go to another machine's`)
+    .attr("data-whose", "")
+    .children(
+      h.span.class("max-w-pins truncate-1").children(`on ${name}`),
+      h.span
+        .class("grid flex-none rotate-90 scale-75")
+        .children(Icon(h, "chevron", { small: true })),
+    )
+}
 
 export const HeaderBar = <M>(
   h: Html.H<M>,
@@ -117,6 +143,7 @@ export const HeaderBar = <M>(
               preventDefault: options.rename !== undefined,
             })
             .children(options.title),
+      Whose(h),
       meta !== ""
         ? h.p
             .class("bar-meta @container flex-meta font-mono text-12 text-muted")

@@ -1,5 +1,7 @@
 // What comes into throne as its API answers it (packages/server/src/push/actions.ts, webhooks.ts).
 import { Schema as S } from "effect"
+import { onMachine } from "../domain/machineId.ts"
+import { elsewhere } from "../machines/everywhere.ts"
 import { LogHit } from "../log/client.ts"
 import { send } from "../settings/client.ts"
 
@@ -84,8 +86,19 @@ const base = "/api/pushes"
 const id = encodeURIComponent
 const made = send(S.decodeUnknownSync(Made))
 const done = send(() => undefined)
-export const listWebhooks = () =>
-  send(S.decodeUnknownSync(S.Struct({ webhooks: S.Array(Source) })))("GET", "/api/webhooks")
+const webhooksIn = S.decodeUnknownSync(S.Struct({ webhooks: S.Array(Source) }))
+export const listWebhooks = () => send(webhooksIn)("GET", "/api/webhooks")
+/** The webhooks of every machine of this page. */
+export const listAllWebhooks = async () => {
+  const [own, others] = await Promise.all([
+    listWebhooks(),
+    elsewhere("/api/webhooks", (body, machine) =>
+      webhooksIn(body).webhooks.map((one) => ({ ...one, id: onMachine(machine, one.id) })),
+    ),
+  ])
+  if (!own.ok) return own
+  return { ok: true as const, value: { webhooks: [...own.value.webhooks, ...others] } }
+}
 export const listArrivals = (source: string, query: string, before: number | null) => {
   const params = new URLSearchParams({ limit: "30" })
   if (query.trim() !== "") params.set("query", query.trim())

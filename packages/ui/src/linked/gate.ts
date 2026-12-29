@@ -189,8 +189,20 @@ export const choose = (
   app: Host,
   /** The one this tab had open, which is opened again. */
   again: string | null = null,
+  /** A way out, on a page that has something of its own to go back to: then none is chosen. */
+  out?: { readonly words: string; readonly press: () => void },
 ): Promise<Chosen> =>
-  new Promise((open) => {
+  new Promise((open, none) => {
+    const wayBack = () =>
+      out
+        ? [
+            button(out.words, () => {
+              screen++
+              out.press()
+              none(new Error("none chosen"))
+            }),
+          ]
+        : []
     let screen = 0
 
     const signIn = (told: Told) => {
@@ -238,6 +250,7 @@ export const choose = (
         ),
         form,
         wrong,
+        ...(out ? [element("div", { className: "row" }, ...wayBack())] : []),
       )
     }
 
@@ -271,7 +284,7 @@ export const choose = (
             : `Signed in as ${email}. The site passes messages between this browser and your machine and can't read them. Each machine decides for itself who it lets in.`,
         ),
         wrong,
-        element("div", { className: "row" }, go),
+        element("div", { className: "row" }, go, ...wayBack()),
       )
     }
 
@@ -346,7 +359,7 @@ export const choose = (
         element(
           "div",
           { className: "row" },
-          button("Back", () => void home()),
+          ...(told.machines.length === 0 && out ? wayBack() : [button("Back", () => void home())]),
         ),
       )
     }
@@ -475,7 +488,7 @@ export const choose = (
           "div",
           { className: "row" },
           button("Connect a machine", () => connect(told)),
-          button("Sign out", () => void app.signOut().then(home)),
+          ...(out ? wayBack() : [button("Sign out", () => void app.signOut().then(home))]),
         ),
         ...(told.keys === null ? [] : [words(told.keys)]),
         ...(app.holdUpdates ? [updates(told, app.holdUpdates)] : []),
@@ -507,6 +520,46 @@ export const choose = (
       }
     }
     void home()
+  })
+
+/** Takes the gate's own page away again, over a machine that is open. */
+export const uncover = () => show("none")
+
+/** What the person calls a machine that has just been let in: its own name, unless they say another. */
+export const nameIt = (given: string): Promise<string> =>
+  new Promise((called) => {
+    const name = element("input", {
+      id: "machine-name",
+      className: fieldClass(),
+      type: "text",
+      autocomplete: "off",
+      spellcheck: false,
+      maxLength: 60,
+      value: given,
+    })
+    const go = element("button", {
+      type: "submit",
+      className: buttonClass("primary"),
+      textContent: "Done",
+    })
+    const form = element(
+      "form",
+      {},
+      element("label", { htmlFor: "machine-name", textContent: "Its name" }),
+      name,
+      go,
+    )
+    form.addEventListener("submit", (event) => {
+      event.preventDefault()
+      called(name.value.trim() || given)
+    })
+    show(
+      "page",
+      title("What do you call this machine?"),
+      words("It is connected. The name is for you alone, and you can change it in Settings."),
+      form,
+    )
+    name.select()
   })
 
 /** What stands over the machine's page for a state of the link. */
@@ -631,6 +684,7 @@ export const tapToOpen = (
   machine: Machine,
   prove: () => Promise<PasskeyProof>,
   leave: () => void,
+  leaveWords = "Your machines",
 ): Promise<PasskeyProof> =>
   new Promise((resolve) => {
     const wrong = problem()
@@ -653,7 +707,7 @@ export const tapToOpen = (
         "The machine checks your passkey itself. The site can't open it for you, or for anybody.",
       ),
       wrong,
-      element("div", { className: "row" }, go, button("Your machines", leave)),
+      element("div", { className: "row" }, go, button(leaveWords, leave)),
     )
     if (navigator.userActivation?.isActive) go.click()
   })

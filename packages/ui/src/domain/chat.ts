@@ -3,6 +3,7 @@
 // through throne's own door, `/api/chat`, as the bots' owner.
 import { safeAskUrl } from "@throne/protocol"
 import { Schema } from "effect"
+import { offMachine, shownName } from "./machineId.ts"
 
 export const AskOption = Schema.Struct({
   id: Schema.String,
@@ -114,10 +115,11 @@ export const Ask = Schema.Struct({
 export type Ask = typeof Ask.Type
 
 /** Who asked: the bot, or the agent by its title. */
-export const askerOf = (ask: Ask): string => ask.agent?.title ?? ask.bot
+export const askerOf = (ask: Ask): string => ask.agent?.title ?? shownName(ask.bot)
 
 /** An agent's ask is throne's own; a bot's is chat's. */
-export const isAgentAsk = (ask: { readonly id: string }): boolean => ask.id.startsWith("aask_")
+export const isAgentAsk = (ask: { readonly id: string }): boolean =>
+  offMachine(ask.id).local.startsWith("aask_")
 
 /** Where an ask is answered, dropped and reopened. */
 export const askPath = (id: string): string =>

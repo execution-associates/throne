@@ -4,7 +4,9 @@
 import { Command, Router, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
+import { offMachine } from "../domain/machineId.ts"
 import { ago } from "../domain/time.ts"
+import { placeOfThing } from "../machines/everywhere.ts"
 import { Problem } from "../jobs/parts.ts"
 import { whoWord } from "../log/LogPage.ts"
 import { Button, ButtonLink } from "../ui/Button.ts"
@@ -24,7 +26,7 @@ import {
   createPush,
   listCoordinators,
   listEvents,
-  listWebhooks,
+  listAllWebhooks,
   type Made,
   removeRoute,
   removeSource,
@@ -278,7 +280,7 @@ export function changesOf(
 
 export const LoadWebhooks = Command.make("webhooks/Load", {}, () =>
   Effect.promise(async () => {
-    const got = await listWebhooks()
+    const got = await listAllWebhooks()
     return got.ok ? M.Loaded({ sources: got.value.webhooks }) : M.FailedLoad({ reason: got.reason })
   }),
 )
@@ -1204,7 +1206,7 @@ export const Webhooks = Html.component({
           .children(
             h.span
               .class("truncate-1 text-13 font-medium", off ? "text-muted" : "text-strong")
-              .children(nameOf(source)),
+              .children([nameOf(source), placeOfThing(source.id)].filter(Boolean).join(" · ")),
             only === null && h.span.class("truncate-1 text-12 text-muted").children(goesTo(source)),
           ),
         h.span
@@ -1218,6 +1220,15 @@ export const Webhooks = Html.component({
                 : source.routes.some((one) => one.shadow) && h.span.children("watching"),
           ),
       ]
+      const there = offMachine(source.id).machine !== undefined
+      const row = h.a
+        .key(source.id)
+        .class(look)
+        .attr("href", href(webhookRoute(source.id)))
+        .attr("aria-label", nameOf(source))
+        .children(...inside)
+      // Another machine's is looked at, and changed, there.
+      if (there) return row
       return linked
         ? h.a
             .key(source.id)

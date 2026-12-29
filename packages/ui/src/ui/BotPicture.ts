@@ -2,6 +2,7 @@
 // throne keeps in its folder (GET /api/bots/<name>/avatar), laid over its initial
 // on the accent, which shows whenever it has none. `rev` changes after an upload,
 // so the image is read again.
+import { shownName } from "../domain/machineId.ts"
 import type { Html } from "effect/ui/html"
 import { cx } from "./cx.ts"
 
@@ -26,7 +27,7 @@ export const BotPicture = <M>(
     )
     .attr("aria-hidden", "true")
     .children(
-      name.slice(0, 1),
+      shownName(name).slice(0, 1),
       // A layer over the initial, covering it once the picture loads. A background
       // (not an <img>) so a bot with none (its avatar answers 404) draws nothing
       // there, no broken-image icon, and the initial shows through.

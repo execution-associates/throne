@@ -146,9 +146,12 @@ export class ClaudeTheme {
 
   /** A screen shows this scheme now. */
   async report(scheme: Scheme): Promise<void> {
-    if ((await this.kv(schemeKey)) === scheme) return
-    await this.setKv(schemeKey, scheme)
-    await this.syncClaude()
+    // In the order they came: of two at once, the later one stays.
+    return this.ordered(async () => {
+      if ((await this.kv(schemeKey)) === scheme) return
+      await this.setKv(schemeKey, scheme)
+      await this.syncClaude()
+    })
   }
 
   /** A screen with this id reports its scheme in system mode: its own live omp agents repaint, and those no screen launched. */

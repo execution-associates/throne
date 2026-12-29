@@ -3,6 +3,7 @@
 // guard refuses cross-site ones). Functions marked OWED call an endpoint the
 // server does not have yet; they answer `absent` (a 404) until it does, and
 // the screen that asked says "not available yet".
+import type { Steady } from "./machines/machines.ts"
 import {
   Bot,
   Changes,
@@ -40,8 +41,14 @@ const refused = (answer: Answer & { ok: false }) => ({
 
 const read =
   <A>(decode: (body: unknown) => A) =>
-  async (method: string, path: string, body?: unknown, keepalive = false): Promise<Read<A>> => {
-    const answer = await request(method, path, body, keepalive)
+  async (
+    method: string,
+    path: string,
+    body?: unknown,
+    keepalive = false,
+    by?: Steady,
+  ): Promise<Read<A>> => {
+    const answer = await request(method, path, body, keepalive, by)
     if (!answer.ok) return refused(answer)
     try {
       return { ok: true, value: decode(answer.body) }
@@ -50,8 +57,8 @@ const read =
     }
   }
 
-const done = async (method: string, path: string, body?: unknown): Promise<Done> => {
-  const answer = await request(method, path, body)
+const done = async (method: string, path: string, body?: unknown, by?: Steady): Promise<Done> => {
+  const answer = await request(method, path, body, false, by)
   return answer.ok ? { ok: true, value: answer.body } : refused(answer)
 }
 
@@ -285,7 +292,7 @@ export const loadMeeting = () =>
  * the next read starts. A new session in the terminal (/clear) starts its
  * records again with a cursor the UI has not seen.
  */
-export const loadTranscript = (address: string, after: string) =>
+export const loadTranscript = (address: string, after: string, by?: Steady) =>
   read(Schema.decodeUnknownSync(TranscriptPage))(
     "GET",
     // `parked:<id>` is a parked agent's kept session, read without resuming it.
@@ -294,6 +301,9 @@ export const loadTranscript = (address: string, after: string) =>
         ? `/api/parked/${address.slice("parked:".length)}`
         : `/api/terminals/${encodeURIComponent(address)}`
     }/transcript${after === "" ? "?tail=1" : `?after=${encodeURIComponent(after)}`}`,
+    undefined,
+    false,
+    by,
   )
 
 /** Where one image of a chat is (a ref its transcript page carries), for an <img>. */
@@ -320,12 +330,12 @@ export const loadOlderTranscript = (address: string, before: string) =>
  * session: a bracketed paste of the text, then Enter, as today's throne's
  * chatSubmit does. Answers `{ok}`.
  */
-export const sendToTerminal = (address: string, text: string, fromChat: boolean) =>
-  done("POST", `/api/terminals/${encodeURIComponent(address)}/send`, { text, fromChat })
+export const sendToTerminal = (address: string, text: string, fromChat: boolean, by?: Steady) =>
+  done("POST", `/api/terminals/${encodeURIComponent(address)}/send`, { text, fromChat }, by)
 
 /** Holds a message for a working agent: it takes it at its next step or once idle (server chat-queue.ts). */
-export const queueToTerminal = (address: string, text: string) =>
-  done("POST", `/api/terminals/${encodeURIComponent(address)}/queue`, { text })
+export const queueToTerminal = (address: string, text: string, by?: Steady) =>
+  done("POST", `/api/terminals/${encodeURIComponent(address)}/queue`, { text }, by)
 
 /** Takes a queued message back before the agent has it: its text, or refused (409) when the agent already took it. */
 export const unqueueFromTerminal = (address: string, id: string) =>

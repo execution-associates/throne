@@ -16,6 +16,7 @@ import {
 } from "@throne/protocol"
 import { Schema } from "effect"
 import { Ask } from "./chat.ts"
+import { FrontMachine, OtherMachine, PageKept } from "./others.ts"
 import { ChatEvent } from "./transcript.ts"
 
 /** One quota window, as `GET /api/usage` reports it */
@@ -147,6 +148,17 @@ export const World = Schema.Struct({
   asks: Schema.Array(Ask),
   /** A newer read, stream event or settlement invalidates an outstanding Inbox snapshot. */
   askRev: Schema.Number,
+  /** The machine in front and those beside it, on a page that has several (machines/). */
+  front: Schema.optionalKey(FrontMachine),
+  others: Schema.optionalKey(Schema.Array(OtherMachine)),
+  /** All of them, the one in front too, in the person's order. */
+  machineOrder: Schema.optionalKey(Schema.Array(Schema.String)),
+  machineNames: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  page: Schema.optionalKey(PageKept),
+  /** Agents archived on the machines beside this one, where every machine's are drawn (together.ts). */
+  parkedOn: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ machine: Schema.String, away: Schema.Boolean, parked: Parked })),
+  ),
   /** Asks settled lately, bots' and agents', newest first: Done's. */
   closedAsks: Schema.Array(Ask),
   chat: Availability,

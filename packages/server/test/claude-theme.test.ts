@@ -58,6 +58,16 @@ test("follow: throne's theme file follows the reported scheme, and the global th
   expect(themeNow().base).toBe("dark-ansi")
 })
 
+test("of two that a page reports at once, the later one stays", async () => {
+  const { theme } = await setup({ mode: "system" }, {})
+  for (let n = 0; n < 20; n++) {
+    await Promise.all([theme.report("dark"), theme.report("light")])
+    expect(await theme.scheme()).toBe("light")
+    await Promise.all([theme.report("light"), theme.report("dark")])
+    expect(await theme.scheme()).toBe("dark")
+  }
+})
+
 test("a fixed mode wins over what a screen reports", async () => {
   const { theme, themeNow } = await setup({ mode: "light" }, {})
   await theme.report("dark")

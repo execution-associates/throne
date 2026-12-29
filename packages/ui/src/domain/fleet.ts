@@ -2,6 +2,8 @@
 // person, what works, what is quiet, how a terminal is named and grouped.
 // What needs the person is the Inbox's rule, shared with the server's push
 // gate (@throne/protocol's inbox.ts).
+import { offMachine } from "./machineId.ts"
+import type { OtherMachine } from "./others.ts"
 import {
   attention,
   type Attention,
@@ -43,6 +45,8 @@ export interface Fleetish {
   readonly terminals: ReadonlyArray<Terminal>
   /** Agents whose dialog was answered here while herdr-core still reports it (World's `answering`). */
   readonly answering?: ReadonlyArray<string> | undefined
+  /** The machines beside this one (World's `others`). */
+  readonly others?: ReadonlyArray<OtherMachine> | undefined
 }
 
 /** Whether the person answered this agent's dialog here and herdr-core has not moved on yet. */
@@ -55,8 +59,8 @@ export interface Asking extends Fleetish {
 
 /** The machine a terminal is on, from its address (`laptop/t7`), or null for this one. */
 export const machineOf = (address: string): string | null => {
-  const slash = address.lastIndexOf("/")
-  return slash > 0 ? address.slice(0, slash) : null
+  const slash = offMachine(address).local.lastIndexOf("/")
+  return slash > 0 ? offMachine(address).local.slice(0, slash) : null
 }
 
 /** The bot a terminal belongs to, by name. */
@@ -177,7 +181,13 @@ export const nestedOf = (world: Fleetish, address: string): ReadonlyArray<Termin
  * closed with it. An agent working for it has a page of its own and outlives it.
  */
 export const childrenOf = (world: Fleetish, address: string): ReadonlyArray<Terminal> =>
-  nestedOf(world, address).filter((terminal) => !workingFor(terminal))
+  // Those of another machine's agent are on that machine.
+  nestedOf(
+    offMachine(address).machine === undefined
+      ? world
+      : { ...world, terminals: (world.others ?? []).flatMap((one) => one.terminals) },
+    address,
+  ).filter((terminal) => !workingFor(terminal))
 
 /** Agents and plain terminals at the top level: what the rail and Now list. Children go with their parent. */
 export const agents = (world: Fleetish): ReadonlyArray<Terminal> =>
@@ -217,7 +227,11 @@ export const splitHostById = (world: Fleetish, id: string): Terminal | undefined
   )
 
 export const agentById = (world: Fleetish, id: string): Terminal | undefined =>
-  world.terminals.find(
+  // Another machine's is known by that machine too, so it is never one of these.
+  (offMachine(id).machine === undefined
+    ? world.terminals
+    : (world.others ?? []).flatMap((one) => one.terminals)
+  ).find(
     (terminal) =>
       terminal.live &&
       !isBot(terminal) &&
@@ -279,7 +293,21 @@ export type Waiting = InboxItem<Ask, Bot>
  * the rule the server's notifications obey too.
  */
 export const waiting = (world: Asking): ReadonlyArray<Waiting> =>
-  inboxItems(world).filter((item) => item.kind !== "agent" || !answeredHere(world, item.terminal))
+  inboxItems({
+    bots: [
+      ...(world.bots ?? []),
+      ...(world.others ?? []).flatMap((one) => (one.at === "open" ? one.bots : [])),
+    ],
+    terminals: [
+      ...world.terminals,
+      // What a machine out of reach last said can't be answered: its rail section says it is away.
+      ...(world.others ?? []).flatMap((one) => (one.at === "open" ? one.terminals : [])),
+    ],
+    asks: [
+      ...world.asks,
+      ...(world.others ?? []).flatMap((one) => (one.at === "open" ? one.asks : [])),
+    ],
+  }).filter((item) => item.kind !== "agent" || !answeredHere(world, item.terminal))
 
 /** How many things need the person: open dialogs and open asks, all of them. */
 export const needsCount = (world: Asking): number => waiting(world).length

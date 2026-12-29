@@ -13,6 +13,7 @@ import { inClaude } from "../embed/marker.ts"
 import { isDesktop } from "../desktop.ts"
 import { linked } from "../linked/marker.ts"
 import { request } from "../api.ts"
+import { steady } from "../machines/machines.ts"
 import { screenId } from "./chrome.ts"
 
 /** An input as held here: its key stays here unless a shortcut took it. */
@@ -321,7 +322,9 @@ const send = async () => {
   if (sending || retry !== undefined) return
   sending = true
   while (waiting.length > 0) {
-    const answer = await request("POST", "/api/debug/modals", waiting[0], true)
+    const one = waiting[0]
+    // To its end on the machine it was of, also as another comes to the front.
+    const answer = await request("POST", "/api/debug/modals", one, true, steady())
     // A throne that does not know of these, or refuses this one, will not take it later either.
     if (!answer.ok && answer.status !== 400 && answer.status !== 404) {
       retry = setTimeout(() => {
@@ -332,11 +335,14 @@ const send = async () => {
       break
     }
     wait = 5000
-    waiting.shift()
+    if (waiting[0] === one) waiting.shift()
     keepWaiting()
   }
   sending = false
 }
+
+/** Another machine comes to the front: what the one before has not taken is not for its log. */
+export const dropModalReports = (): void => void waiting.splice(0)
 
 const tell = (traced: Traced) => {
   if (waiting.length >= 200) waiting.splice(1, 1)

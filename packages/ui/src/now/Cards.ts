@@ -13,6 +13,8 @@ import {
   titleOf,
   type Waiting,
 } from "../domain/fleet.ts"
+import { shownName } from "../domain/machineId.ts"
+import { everyAsk, machineNameOf } from "../domain/others.ts"
 import { elapsed } from "../domain/time.ts"
 import { enterKeyHint, sends, touchKeyboard } from "../domain/sendKey.ts"
 import { AppMessage } from "../messages.ts"
@@ -388,7 +390,9 @@ export const AgentCard = (
       Head(h, {
         kind,
         who: titleOf(terminal),
-        where: projectOf(terminal),
+        where: [machineNameOf(model.world, terminal.address), projectOf(terminal)]
+          .filter(Boolean)
+          .join(" · "),
         link: href(agentRoute(id)),
         age: elapsed(model.now - (terminal.statusMs ?? model.now)),
         ...(many
@@ -493,7 +497,7 @@ const DialogQuestions = (
   const lead = members[0]!
   const size = Math.max(lead.group?.size ?? members.length, members.length)
   // Filed so far, whatever their state: a question answered elsewhere has arrived too.
-  const arrived = groupArrived([...model.world.asks, ...model.world.closedAsks], lead)
+  const arrived = groupArrived([...everyAsk(model.world), ...model.world.closedAsks], lead)
   const done = members.filter((one) => groupAnswered(model, one)).length
   const ready = done === members.length && arrived >= size
   // The number keys pick for the first question still without an answer.
@@ -606,7 +610,12 @@ export const AskCard = (
   const terminalOnly = agent?.terminal_only === true
   const keys = (index: number) =>
     ask.options.length === 2 ? (index === 0 ? "y" : "d") : index < 9 ? String(index + 1) : undefined
-  const where = agent ? (agent.source === "hook" ? "Dialog" : "Agent") : "Chat"
+  const where = [
+    machineNameOf(model.world, ask.id),
+    agent ? (agent.source === "hook" ? "Dialog" : "Agent") : "Chat",
+  ]
+    .filter(Boolean)
+    .join(" · ")
   const link = agent ? (agent.page ? agent.page : null) : href(askRoute(ask))
   // Asked from claude.ai: its session is not a page here to go to.
   const outside = link !== null && newTab(link) !== undefined
@@ -616,7 +625,7 @@ export const AskCard = (
   const members =
     ask.group !== undefined && !terminalOnly
       ? groupMembers(
-          model.world.asks.filter((one) => model.answeredAsks[one.id] !== true),
+          everyAsk(model.world).filter((one) => model.answeredAsks[one.id] !== true),
           ask,
         )
       : []
@@ -755,12 +764,12 @@ export const BotDownCard = (
   return CardShell(h, index, AppMessage.ClickedGo({ route: botRoute(bot.name) }))
     .key(`bot:${bot.name}`)
     .class(cardClass(focused), "bot-down-card focus:outline-none")
-    .attr("aria-label", `${bot.name} is down`)
+    .attr("aria-label", `${shownName(bot.name)} is down`)
     .attr("aria-current", focused ? "true" : undefined)
     .children(
       Head(h, {
         kind: "Down",
-        who: bot.name,
+        who: shownName(bot.name),
         where: bot.machine ?? "this machine",
         link: href(botRoute(bot.name)),
         age: Number.isNaN(since) ? "" : elapsed(model.now - since),
@@ -769,13 +778,16 @@ export const BotDownCard = (
           kind: "link",
           label: "Dismiss",
           hook: "bot-dismiss text-12",
-          ariaLabel: `Dismiss ${bot.name}'s outage`,
+          ariaLabel: `Dismiss ${shownName(bot.name)}'s outage`,
         })
           .attr("aria-keyshortcuts", focused ? "x" : undefined)
           .on("click", AppMessage.DismissedBotAlert({ name: bot.name }))
           .on("keydown", stay),
       }),
-      CardTitle(h, `${bot.name} is ${state === "ok" || state === "starting" ? "down" : state}`),
+      CardTitle(
+        h,
+        `${shownName(bot.name)} is ${state === "ok" || state === "starting" ? "down" : state}`,
+      ),
       bot.health?.reason ? CardDetail(h, bot.health.reason) : false,
       CardActions(
         h,

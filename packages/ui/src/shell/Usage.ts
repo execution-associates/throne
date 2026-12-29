@@ -465,15 +465,19 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
           .attr("rel", "noopener")
           .attr("aria-label", "Execution Associates")
           .attr("title", "Execution Associates"),
-      h.div
-        .class("usage-end flex flex-none items-center justify-end gap-4 lg:flex-1")
-        .children(
-          model.world.fleetLoaded &&
-            !model.world.connected &&
-            h.span
-              .class("usage-down text-bad")
-              .attr("role", "status")
-              .children("herdr-core is not connected"),
-          model.world.host !== null && Host(h, model.world.host, model.now, model.tip),
-        ),
+      h.div.class("usage-end flex flex-none items-center justify-end gap-4 lg:flex-1").children(
+        model.world.fleetLoaded &&
+          !model.world.connected &&
+          h.span
+            .class("usage-down text-bad")
+            .attr("role", "status")
+            .children("herdr-core is not connected"),
+        // The figures are of the machine in front: said where there are several.
+        model.world.host !== null &&
+          (model.world.others ?? []).length > 0 &&
+          h.span
+            .class("usage-machine max-w-pins truncate-1 normal-case tracking-normal text-strong")
+            .children(model.world.front?.name ?? ""),
+        model.world.host !== null && Host(h, model.world.host, model.now, model.tip),
+      ),
     )

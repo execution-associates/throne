@@ -1,5 +1,7 @@
 // What every Jobs page draws the same way: a run's mark and state, a run's
 // row, the page's frame.
+import { shownName } from "../domain/machineId.ts"
+import { placeOfThing } from "../machines/everywhere.ts"
 import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { ago } from "../domain/time.ts"
@@ -49,7 +51,9 @@ export const RunLine = <M>(
         .attr("href", href(runRoute(run.id)))
         .children(
           options.showJob !== false &&
-            h.span.class("truncate-1 text-13 font-medium text-strong").children(run.job),
+            h.span
+              .class("truncate-1 text-13 font-medium text-strong")
+              .children([shownName(run.job), placeOfThing(run.job)].filter(Boolean).join(" · ")),
           h.span.class("font-mono text-12 tabular text-muted").children(`#${run.n}`),
           h.span
             .class("truncate-1 text-12", run.status === "failed" ? "text-bad" : "text-muted")

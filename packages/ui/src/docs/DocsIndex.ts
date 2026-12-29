@@ -1,6 +1,8 @@
 import { Command, Router, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
+import { keyOff, shownName } from "../domain/machineId.ts"
+import { missingWords, placeOfThing } from "../machines/everywhere.ts"
 import { ago } from "../domain/time.ts"
 import { Icon } from "../icons.ts"
 import { AppRoute, docRoute, libraryPageRoute, href } from "../routes.ts"
@@ -23,7 +25,7 @@ import {
   docsChanged,
   docsChanges,
   listDocs,
-  listLibraryPages,
+  listAllPages,
   pinDoc,
   pinLibraryPage,
   removeLibraryPage,
@@ -73,6 +75,8 @@ export interface LibraryPage {
   readonly openedAt: number
   /** When it was pinned to the top of the Library, or null. */
   readonly pinnedAt: number | null
+  /** On a machine that isn't in front: opened there. */
+  readonly away: boolean
 }
 
 /** The kept pages as the Library shows them, each on its owner's page while it is there. */
@@ -91,8 +95,12 @@ export const libraryPagesOf = (
       owner:
         owner?.owner ??
         one.owner ??
-        (one.page.startsWith("bot:") ? one.page.slice(4) : "An ended agent"),
-      href: owner?.href ?? src,
+        (one.page.startsWith("bot:") ? shownName(one.page.slice(4)) : "An ended agent"),
+      // Another machine's opens there: its address is nothing to this page.
+      href:
+        owner?.href ??
+        (keyOff(one.page).machine === undefined ? src : href(libraryPageRoute(one.page, one.id))),
+      away: keyOff(one.page).machine !== undefined,
       live: owner !== undefined,
       address: one.url !== undefined,
       src,
@@ -221,7 +229,7 @@ export const ListLibraryPages = Command.make(
   { args: { n: Schema.Number } },
   ({ n }) =>
     Effect.promise(async () => {
-      const got = await listLibraryPages()
+      const got = await listAllPages()
       return got.ok
         ? DocsIndexMessage.SucceededListPages({ pages: got.value, n })
         : DocsIndexMessage.FailedListPages({ reason: got.reason, n })
@@ -480,6 +488,10 @@ export const DocsIndex = Html.component({
             .run(PinLibraryItem.make({ page, id: pageId, title: one.title, pinned: id === "pin" }))
         if (id === "remove")
           return closed.run(RemoveLibraryPage.make({ page, id: pageId, title: one.title }))
+        if (id === "open" && keyOff(page).machine !== undefined)
+          return closed.run(
+            Router.push(AppRoute, libraryPageRoute(page, pageId)).pipe(Command.asNoop),
+          )
         if (id === "open") {
           const owner = $.props.owners.find((o) => o.page === page)
           return owner === undefined
@@ -595,7 +607,10 @@ export const DocsIndex = Html.component({
       ...(mayManage(doc)
         ? [
             ...(doc.archived ? [] : [pinItem(docPinned(doc))]),
-            { id: "share", label: "Share…", danger: false },
+            // Shared from its own machine, where its shares are kept.
+            ...(keyOff(doc.id).machine === undefined
+              ? [{ id: "share", label: "Share…", danger: false }]
+              : []),
             { id: "rename", label: "Rename…", danger: false, apart: true },
             doc.archived === true
               ? { id: "unarchive", label: "Unarchive", danger: false }
@@ -608,11 +623,11 @@ export const DocsIndex = Html.component({
     // An address is never shared; a page whose agent has ended is shared as the person's.
     const pageItems = (page: LibraryPage): ReadonlyArray<MenuItem> => [
       // Its agent ended: a real link, which iOS follows where a later window.open is blocked.
-      page.live
+      page.live || page.away
         ? { id: "open", label: "Open", danger: false }
         : { id: "open", label: "Open", danger: false, href: page.href },
       pinItem(page.pinnedAt !== null),
-      ...(page.address ? [] : [{ id: "share", label: "Share…", danger: false }]),
+      ...(page.address || page.away ? [] : [{ id: "share", label: "Share…", danger: false }]),
       { id: "remove", label: "Remove from Library", danger: true, apart: true },
     ]
 
@@ -719,6 +734,7 @@ export const DocsIndex = Html.component({
     const meta = (doc: DocSummary) => {
       const since = ago(now, Date.parse(doc.updatedAt))
       return [
+        placeOfThing(doc.id),
         doc.shared && "Shared",
         doc.projectionStale ? "Preview out of date" : !doc.shared && "Doc",
         since === "now" ? "just now" : `${since} ago`,
@@ -774,6 +790,7 @@ export const DocsIndex = Html.component({
     const pageMeta = (page: LibraryPage) => {
       const since = page.openedAt > 0 ? ago(now, page.openedAt) : null
       return [
+        placeOfThing(keyOff(page.page).machine === undefined ? "" : page.page.replace(/^bot:/, "")),
         page.address ? "Address" : "Page",
         page.owner,
         since !== null && (since === "now" ? "just now" : `${since} ago`),
@@ -788,7 +805,7 @@ export const DocsIndex = Html.component({
     /** Its owner's page, where its tab shows; with its owner gone, the page itself in a new tab. */
     const pageAnchor = (page: LibraryPage) =>
       // Inside Claude and over the link a page is its still picture, whoever opened it.
-      carried()
+      carried() || page.away
         ? h.a.attr("href", href(libraryPageRoute(page.page, page.id)))
         : page.live
           ? h.a
@@ -974,6 +991,8 @@ export const DocsIndex = Html.component({
                 .disabled(model.creating)
                 .on("click", DocsIndexMessage.ClickedNew()),
             ),
+            missingWords() !== undefined &&
+              h.p.class("lists-missing py-2 text-12 text-muted").children(missingWords()),
             model.error !== null &&
               h.p.class("py-2 text-12 text-bad").attr("role", "alert").children(model.error),
             h.div.class("pt-6").children(

@@ -2,6 +2,8 @@
 // duration, a bar per hour), then every run by day, newest first, each one
 // opening in place to its steps and the tail of its log, and a few at once
 // retried or cancelled. Every job's on the Jobs page; one job's on its own.
+import { shownName } from "../domain/machineId.ts"
+import { placeOfThing } from "../machines/everywhere.ts"
 import { Icon } from "../icons.ts"
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -17,7 +19,7 @@ import { Tip } from "../ui/Tip.ts"
 import {
   cancelRun,
   getRun,
-  listRuns,
+  listAllRuns,
   readRunLog,
   retryRun,
   RunDetail,
@@ -71,13 +73,13 @@ const Load = Command.make(
       const scope = job === null ? {} : { job }
       // The tiles want two days, to tell whether failures rose; the list its window.
       const [list, recent] = await Promise.all([
-        listRuns({
+        listAllRuns({
           ...scope,
           ...(status === "any" ? {} : { status }),
           since: now - sinceMs[since],
           limit: 300,
         }),
-        listRuns({ ...scope, since: now - 2 * 86400_000, limit: 500 }),
+        listAllRuns({ ...scope, since: now - 2 * 86400_000, limit: 500 }),
       ])
       if (!list.ok) return RunsListMessage.Failed({ reason: list.reason })
       return RunsListMessage.Loaded({
@@ -411,7 +413,13 @@ export const RunsList = Html.component({
         select(
           "Job",
           model.job,
-          [["", "Any job"], ...h.props.jobs.map((one) => [one, one] as const)],
+          [
+            ["", "Any job"],
+            ...h.props.jobs.map(
+              (one) =>
+                [one, [shownName(one), placeOfThing(one)].filter(Boolean).join(" · ")] as const,
+            ),
+          ],
           (value) => RunsListMessage.PickedJob({ job: value }),
         ),
       select(
@@ -509,7 +517,7 @@ export const RunsList = Html.component({
             h.label.class("flex flex-none items-center").children(
               h.input
                 .attr("type", "checkbox")
-                .attr("aria-label", `Select ${run.job} #${run.n}`)
+                .attr("aria-label", `Select ${shownName(run.job)} #${run.n}`)
                 .attr("checked", on ? "" : undefined)
                 .on("change", RunsListMessage.Selected({ id: run.id })),
             ),

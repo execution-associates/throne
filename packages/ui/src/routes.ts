@@ -1,3 +1,4 @@
+import { keyOff } from "./domain/machineId.ts"
 import { Route } from "effect/ui"
 import { Schema } from "effect"
 
@@ -194,6 +195,8 @@ export const agentRoute = (id: string, tab: AgentTab = "terminal"): AppRoute =>
     ? AppRoute.Agent({ params: { id } })
     : AppRoute.AgentTab({ params: { id, tab } })
 
+/** An archived agent of another machine's, by its number there and the machine. */
+export const parkedAt = (id: string): AppRoute => AppRoute.Parked({ params: { id } })
 /** A parked agent's page: its conversation, read while it is parked. */
 export const parkedRoute = (id: number): AppRoute => AppRoute.Parked({ params: { id: String(id) } })
 
@@ -393,4 +396,21 @@ export const placeOf = (route: AppRoute): Place => {
     default:
       return { kind: "now" }
   }
+}
+
+/** A route to something of another machine's: that machine, and where it is there. */
+export const onOther = (
+  route: AppRoute,
+): { readonly machine: string; readonly to: string } | undefined => {
+  const params = (route as { readonly params?: Readonly<Record<string, string>> }).params
+  for (const [name, value] of Object.entries(params ?? {})) {
+    if (typeof value !== "string") continue
+    const { machine, key: local } = keyOff(value)
+    if (machine !== undefined)
+      return {
+        machine,
+        to: href({ ...route, params: { ...params, [name]: local } } as unknown as AppRoute),
+      }
+  }
+  return undefined
 }

@@ -22,6 +22,8 @@ export class TestRelay {
   tamper: (payload: Uint8Array, from: "machine" | "app") => Uint8Array | undefined = (one) => one
   /** Whether machines are turned away, as by a site that is down. Pairings go on. */
   down = false
+  /** Machines by their rooms that can't be reached: off, as far as anybody here can tell. */
+  readonly away = new Set<string>()
   /** Tokens the machines showed. */
   readonly tokens: string[] = []
   /** And what each said of itself beside it (mark.ts). */
@@ -56,7 +58,8 @@ export class TestRelay {
           if (url.pathname.endsWith("/machine"))
             this.marks.push(request.headers.get("x-throne-machine"))
         }
-        if (machine && !pairing && this.down) return new Response("down", { status: 503 })
+        if (machine && !pairing && (this.down || this.away.has(room)))
+          return new Response("down", { status: 503 })
         if (!machine && !this.machines.has(room)) return new Response("offline", { status: 503 })
         // A page can show its token only as a protocol, and is answered with the other one.
         const spoken = request.headers.get("sec-websocket-protocol")?.split(",")[0]

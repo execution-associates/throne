@@ -46,14 +46,23 @@ const paint = (color: string, scheme: string) => {
  * reported (server claude-theme.ts). Best effort; a missed one is sent again.
  */
 let shown: string | undefined
+let soon: ReturnType<typeof setTimeout> | undefined
+let said: Promise<unknown> = Promise.resolve()
 const report = (scheme: string) => {
   if (scheme !== "light" && scheme !== "dark") return
   // Claude's light or dark is not the person's for their own agents' terminals.
   if (inClaude()) return
   shown = scheme
-  void request("POST", "/api/appearance/scheme", { scheme, screen: screenId }).catch(
-    () => undefined,
-  )
+  // A page that opens is one and then the other within a moment. The last is what is told, and
+  // never beside one before it: throne would keep whichever it was done with last.
+  clearTimeout(soon)
+  soon = setTimeout(() => {
+    said = said.then(() =>
+      request("POST", "/api/appearance/scheme", { scheme, screen: screenId }).catch(
+        () => undefined,
+      ),
+    )
+  }, 50)
 }
 const again = () => {
   if (document.visibilityState === "visible" && shown !== undefined) report(shown)
