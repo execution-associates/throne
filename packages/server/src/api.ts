@@ -876,10 +876,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   }
   const ompThemeLook = async (machine: string | null, labels: Record<string, string>) => {
     if (!ompTheme) return undefined
-    // With no screen of its own it follows the last one reported: a label it kept
-    // while it wasn't running, or copied from the agent it forks, may be stale.
-    const reported = labels["throne.screen"] ? undefined : await claudeTheme?.scheme()
-    const scheme = reported ?? labels["throne.scheme"]
+    const scheme = labels["throne.scheme"]
     const screen = scheme === "light" || scheme === "dark" ? scheme : await claudeTheme?.scheme()
     if (screen) labels["throne.scheme"] = screen
     await initialThemeSync
