@@ -880,7 +880,7 @@ export function jobActions(deps: {
       input: S.Struct({
         job: S.String,
         kind: S.Literals(["schedule", "webhook", "event"]),
-        config: optional(S.Union([ScheduleConfig, EventConfig, WebhookConfig])),
+        config: optional(S.Union([ScheduleConfig, EventConfig, S.Struct({})])),
         auth: optional(Auth),
       }),
       run: guarded(async ({ job, kind, config, auth }) => {

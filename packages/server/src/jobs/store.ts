@@ -608,6 +608,13 @@ export class JobStore {
   /** A webhook's config, held to what its job has. */
   private webhookOf(job: Job, given: WebhookConfig): WebhookConfig {
     const { check, secrets, answer_seconds } = given
+    if (check !== undefined && typeof check !== "boolean")
+      throw new JobError("check is true or false")
+    if (
+      secrets !== undefined &&
+      !(Array.isArray(secrets) && secrets.every((one) => typeof one === "string"))
+    )
+      throw new JobError("secrets is a list of the names that the job's settings have")
     if ((check === true || answer_seconds !== undefined) && job.spec.bot)
       throw new JobError("a bot's prompt has no script to check who calls, or to answer them", 422)
     if (check === true && job.spec.files?.[checkFile] === undefined)
@@ -662,6 +669,13 @@ export class JobStore {
       throw new JobError("only a webhook has an auth kind")
     }
     const webhook = trigger.kind === "webhook"
+    const given = Object.keys(patch.config ?? {})
+    if (
+      !webhook &&
+      patch.config !== undefined &&
+      !given.some((one) => ["cron", "once_at", "every_seconds", "event"].includes(one))
+    )
+      throw new JobError(`that is no config of a trigger of the kind ${trigger.kind}`)
     const was = trigger.config as WebhookConfig & { legacy_path?: string }
     const config =
       webhook && patch.config !== undefined

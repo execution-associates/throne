@@ -406,6 +406,8 @@ test("a trigger is held to what its job has, and goes back to a key", async () =
     /settings name no such secret/,
   )
   await refused({ job: "heron", config: { answer_seconds: 11 } }, /1 to 10/)
+  await refused({ job: "heron", config: { check: "yes" } }, /true or false/)
+  await refused({ job: "heron", config: { check: true, secrets: "HERON" } }, /is a list/)
   const { id, url } = await checked("turns", "return accept()")
   expect((await post(url, "{}")).status).toBe(202)
   expect((await ann.tool("rotate_webhook", { trigger: id })).isError).toBe(true)

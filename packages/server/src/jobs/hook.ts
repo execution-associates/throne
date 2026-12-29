@@ -136,7 +136,7 @@ export interface Checked {
 }
 
 /** How many checks of one webhook are run: strangers' requests among them. */
-const checkRate = { perMinute: 300, burst: 60 } as const
+const checkRate = { perMinute: 120, burst: 60 } as const
 /** How long what the check is given of the secrets is kept, so that a stranger's knock reads none. */
 const secretsMs = 60_000
 
@@ -383,6 +383,11 @@ async function serveChecked(request: Request, trigger: Trigger, deps: HookDeps):
     if (gone !== undefined) throw new Error(`secret ${gone}: the job's settings no longer name it`)
     values = await checks.secrets(id, names, `job ${job.name}'s webhook check`)
     verdict = judged(await checks.run({ code, request: given, bytes, secrets: values }, job))
+    if (
+      verdict.kind === "accept" &&
+      Buffer.byteLength(JSON.stringify(verdict.input?.of) ?? "") > hookBodyCap
+    )
+      throw new Error(`the input it gives the run is over ${hookBodyCap} bytes`)
   } catch (error) {
     if (error instanceof Busy)
       return refuse(503, "too many callers at once", { "retry-after": "5" })
