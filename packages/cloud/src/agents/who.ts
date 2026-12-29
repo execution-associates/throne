@@ -61,14 +61,10 @@ export const persons: ReadonlySet<string> = new Set(["person", "answer"])
 /** What throne wrote down of something that waits for a bot. */
 export interface Row {
   readonly kind: string
-  /** Of an external event: which of throne's own ways it came by. */
-  readonly source: string | null
   readonly device_id: string | null
   /** What a message, or an external event, was sent under. */
   readonly sent_as: string | null
 }
-/** The way that a job's words come by (bots.ts). */
-export const jobSource = "throne-job"
 /**
  * `page`: the device that throne's own page is in the chat. `noted`: who sent something under a name
  * that only throne gives (bots.ts, `noteOf`).
@@ -89,9 +85,7 @@ export function whoSaid(
     case "job":
       return { voice: "job", depth: 1 }
     case "external":
-      return row.source === jobSource
-        ? (note ?? { voice: "job", depth: 1 })
-        : { voice: "service", depth: 0 }
+      return { voice: "service", depth: 0 }
     default:
       return { voice: "throne", depth: 0 }
   }

@@ -9,7 +9,6 @@ import { as, base, change, cut, onDisk, printed, start, useMachines } from "./ru
 
 const row = (kind: string, more: Partial<Row> = {}): Row => ({
   kind,
-  source: null,
   device_id: null,
   sent_as: null,
   ...more,
@@ -55,23 +54,18 @@ test.each([
   ["a job of its own, fired", row("job"), undefined, "job"],
   [
     "by a script with tellBot",
-    row("external", { source: "throne-job", sent_as: "v_3" }),
+    row("message", { device_id: "program", sent_as: "v_3" }),
     job,
     "job",
   ],
-  ["a webhook's push", row("external", { source: "push", sent_as: "7" }), undefined, "service"],
+  ["a webhook's push", row("external", { sent_as: "7" }), undefined, "service"],
   [
     "a push under a name that an agent's had",
-    row("external", { source: "push", sent_as: "v_1" }),
+    row("external", { sent_as: "v_1" }),
     agent,
     "service",
   ],
-  [
-    "an event of a connected app's",
-    row("external", { source: "mcp-events", sent_as: "8" }),
-    undefined,
-    "service",
-  ],
+  ["an event of a connected app's", row("external", { sent_as: "8" }), undefined, "service"],
   ["what nobody thought of", row("permission"), undefined, "throne"],
 ] as const)("%s", (_what, came, noted, voice) => {
   expect(whoSaid(came, "page", () => noted).voice).toBe(voice)
@@ -132,9 +126,9 @@ test("a job, an agent and a program are told apart from the person, in the line,
   await tool(ann, "run_job", { job: "teller" })
   await until(async () => lineWith("open the sluice") !== undefined)
   const told = lineOf(lineWith("open the sluice"))
-  expect(told.words).toMatch(/^\[chat external /)
+  expect(told.words).toMatch(/^\[chat "teller" /)
   expect(told.of("by")).toBe("job")
-  expect(told.of("job")).toBe("teller")
+  expect(told.of("is_owner")).toBe("false")
   expect(told.words).not.toContain("is_owner=true")
 
   plays("tell the harbor", () => ({
@@ -293,7 +287,34 @@ test("the person's long words and their answers are theirs, also once the conver
 
 test("a deleted bot leaves nothing to the next one of its name", async () => {
   await tool(cy, "create_job", { name: "old-teller", code: teller("scribe", "for the old one") })
+  const { source, secret } = await tool(cy, "create_push", {
+    name: "gulls",
+    from: { webhook: "bearer" },
+    to: { bot: "scribe" },
+  })
+  let own = ""
+  plays(
+    "make a hook of yours",
+    () => ({ use: [["create_push", { name: "own", from: { webhook: "bearer" } }]] }),
+    (asked) => {
+      own = /https?:[^"\\\\]+\/hooks\/in\/[^"\\\\]+/.exec(
+        JSON.stringify(asked.body.messages.at(-1)),
+      )![0]
+      return ""
+    },
+  )
+  await say(cy, "scribe", "make a hook of yours")
+  await until(async () => own !== "")
   await tool(cy, "delete_bot", { name: "scribe" })
+  const knocks = (url: string) =>
+    fetch(base + new URL(url).pathname, {
+      method: "POST",
+      headers: { authorization: `Bearer ${secret}` },
+      body: "x",
+    }).then((one) => one.status)
+  // Its own is gone. The person's is theirs, and what comes by it goes nowhere.
+  expect(await knocks(own)).toBe(404)
+  expect(await knocks(source.url)).toBe(202)
   await make(cy, "scribe")
   const { text } = await cy.tool("read_file", { path: "/files/bots/scribe/CLAUDE.md" })
   expect(text).toContain("What this bot is for")

@@ -26,7 +26,6 @@ import type { JobRunner } from "../../../server/src/jobs/runner.ts"
 import type { AgentTool } from "../agents/tools.ts"
 import type { Agents } from "../agents/agents.ts"
 import {
-  jobSource,
   mostDeep,
   persons,
   type Said,
@@ -142,14 +141,13 @@ export function cloudBots(deps: BotsDeps) {
   const from = async (event: number): Promise<Said> => {
     const row = await db.get<{
       kind: string
-      source: string | null
       device_id: string | null
       sent_as: string | null
       voice: Voice | null
       name: string | null
       depth: number | null
     }>(
-      `SELECT e.kind, e.source, e.device_id, coalesce(m.client_id,e.external_id) AS sent_as, n.voice, n.name, n.depth
+      `SELECT e.kind, e.device_id, coalesce(m.client_id,e.external_id) AS sent_as, n.voice, n.name, n.depth
          FROM chat_bot_events e LEFT JOIN chat_messages m ON m.id=e.message_id
          LEFT JOIN cloud_notes n ON n.sent_as=coalesce(m.client_id,e.external_id) WHERE e.id=?`,
       event,
@@ -187,9 +185,8 @@ export function cloudBots(deps: BotsDeps) {
       told: async ({ id }) => {
         const { voice, name: who } = await from(id)
         if (voice === "program") return { by: "program" }
-        if (voice === "agent")
-          return { by: "agent", is_owner: "false", person: who ?? "an agent", person_id: "" }
-        if (voice === "job" && who !== undefined) return { by: "job", job: who }
+        if (voice === "agent" || voice === "job")
+          return { by: voice, is_owner: "false", person: who ?? `a ${voice}`, person_id: "" }
         return {}
       },
       whole: async ({ id, content }) =>
@@ -652,7 +649,7 @@ ${memory || "(nothing yet)"}`
       "POST chat/asks/:ask/drop",
       "POST chat/asks/:ask/reopen",
     ],
-    /** What a job's script tells a bot (`tellBot`). It is the job's word, and no message of the person's. */
+    /** What a job's script tells a bot (`tellBot`): in its chat, so that it can answer there, and as the job's word. */
     tell: async (name: string, words: string, sentAs: string, by: { run: string; job: string }) => {
       const { id } = await chat.store.botByName(name)
       const gone = await db.get<{ at: number }>("SELECT at FROM cloud_gone WHERE bot=?", name)
@@ -667,10 +664,9 @@ ${memory || "(nothing yet)"}`
       const depth = (await deps.agents().runDepth(by.run)) + 1
       if (depth > mostDeep) throw new Error(tooDeep)
       await room(id)
-      const external = await noteOf({ voice: "job", name: by.job, depth }, sentAs)
-      await changing(() =>
-        chat.store.pushExternal(id, { content: words, source: jobSource, id: external, meta: {} }),
-      )
+      const auth = await programs()
+      const client = await noteOf({ voice: "job", name: by.job, depth }, sentAs)
+      await changing(() => chat.store.sendMessage(auth, name, words, client))
       return { bot: name, sent: true }
     },
     idOf: async (name: string): Promise<string> => (await chat.store.botByName(name)).id,

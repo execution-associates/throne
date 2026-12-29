@@ -64,7 +64,7 @@ granted to each caller.
     `MEMORY.md` what it keeps for itself. Its conversation is summed
     up as it outgrows its model (`shorten`, `turns.ts`): the older part leaves the model's sight and stays
     in the transcript, the notes keep apart what its person said from what came in, and the person's own
-    words follow them word for word, taken from the transcript and not from the model. It is its person's
+    words follow them word for word, taken from the transcript and not from the model. A deleted bot's webhooks, events and grants go with it, and its folder gets another name. It is its person's
     alone: throne's actions for a bot's people are not there, and what a program with the account's token
     writes to it is not what the person typed (`who.ts`).
     It connects itself to a service without an app by throne's own tools: a push source to hear by, and a
@@ -72,7 +72,15 @@ granted to each caller.
   - `jobs/pipelines.ts`: throne's pipelines over the same tables, moved by the machine's alarm. No services,
     Duet or Claude projects are among their parts here. What a rule asks in words is judged by the first
     of the models in `DECIDES` that answers (`agents/decisions.ts`), whose number is its own estimate; without it such a rule
-    is refused as it is saved. What can't be judged is delivered.
+    is refused as it is saved. What can't be judged is held, unless every outcome of the rule is to deliver
+    or it says otherwise (`unjudged`): it is asked about again, on the next day where the day's questions are
+    used up, and is put aside as failed in the end; the person is told once a day of each route. On a
+    machine it is delivered where a rule doesn't say.
+  - `agents/who.ts` says whose word something is that reaches a bot, by what throne wrote down as it came:
+    typed on the person's page, their answer, a program of theirs, an agent, a job, outside, throne. One
+    table says what follows: what it may open, who waits for it, whether it is counted, how it stands in the
+    line and in the notes of a long conversation. Agents, bots and jobs set each other going four deep. At
+    most a hundred things of others wait for a bot; past it a push stays where it is, and a script or an agent hears so.
   - `limits.ts` is what one machine may in a day (UTC) and in all, counted by the guard: runs begun and
     computing by the day, runs that compute at once, requests of one part of a run and how long
     it may go on, the shortest time between a schedule's firings, agents at work at once, agents that agents and
