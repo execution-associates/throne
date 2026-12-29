@@ -281,7 +281,8 @@ test("a pinned page outlasts the Library's limit, a later open and a move to ano
   // Opened again, pinned again or moved over a copy of it, it keeps its place.
   await keepLibraryPage(store, "a1", "old", page(200_000))
   await pin!.run({ page: "a1", id: "old", pinned: true })
-  await keepLibraryPage(store, "a3", "old", page(2))
+  await moveLibraryPage(store, "gone", "a1", "old")
+  await keepLibraryPage(store, "a3", "old", page(300_000))
   await moveLibraryPage(store, "a3", "a1", "old")
   expect((await pages()).find((one) => one.id === "old")).toMatchObject({ page: "a1", pinnedAt })
   await pin!.run({ page: "a1", id: "old", pinned: false })

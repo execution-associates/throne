@@ -124,9 +124,13 @@ export async function rotateLibraryPage(store: Db, page: string, id: string) {
 /** A page that moved to another pane (a share's takeover) is listed under it. */
 export async function moveLibraryPage(store: Db, from: string, page: string, id: string) {
   if (from === page) return
+  // One no longer kept under `from` has nothing to put in the place of what is there.
   const replaced = await store.get<Pick<Row, "pinned_at">>(
-    "DELETE FROM library_pages WHERE page=? AND page_id=? RETURNING pinned_at",
+    `DELETE FROM library_pages WHERE page=? AND page_id=?
+       AND EXISTS (SELECT 1 FROM library_pages WHERE page=? AND page_id=?) RETURNING pinned_at`,
     page,
+    id,
+    from,
     id,
   )
   await store.run(
