@@ -35,7 +35,8 @@ granted to each caller.
     before the next, in the machine's own object (why is written there); `tools.ts` says what they can
     do and what the person is asked first; `pages.ts` has the fleet's stream, held by the guard so that
     the machine sleeps under an open page. `Fleet.news` tells such a page when to read
-    (`ui/src/domain/news.ts`). The one way to a model is `model.ts`, in the guard: the Worker's
+    (`ui/src/domain/news.ts`). `Fleet.can` names what it may offer (`ui/src/domain/can.ts`):
+    no terminals here, but the tools agents need not ask about and a key of the person's own. The one way to a model is `model.ts`, in the guard: the Worker's
     `MODEL_URL`, `MODEL_KEY` and `MODELS` (`ModelSpec`, as JSON) say which there are, `OWN_MODEL_URL`
     where a person's own key goes, and `METER`, a binding with `may` and `spent`, refuses and counts.
     Without `METER` no model is asked but on a person's own key.

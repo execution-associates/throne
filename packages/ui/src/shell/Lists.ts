@@ -1,3 +1,4 @@
+import { hasTerminals } from "../domain/can.ts"
 import { panelClass } from "../ui/Panel.ts"
 import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
@@ -89,10 +90,15 @@ export const AgentsList = (h: Html.H<AppMessage>, own: AppModel, place: Place) =
       title: "Agents",
       meta: [
         `${running} ${running === 1 ? "agent" : "agents"}`,
-        `${plain} ${plain === 1 ? "terminal" : "terminals"}`,
+        ...(hasTerminals(model.world)
+          ? [`${plain} ${plain === 1 ? "terminal" : "terminals"}`]
+          : []),
         `${doneItems(model.world).length} done`,
       ],
-      controls: [NewTerminalButton(h, model.tip, "agents"), NewAgentButton(h, model.tip, "agents")],
+      controls: [
+        hasTerminals(model.world) && NewTerminalButton(h, model.tip, "agents"),
+        NewAgentButton(h, model.tip, "agents"),
+      ],
     }),
     h.div
       .class(bodyClass)

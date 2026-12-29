@@ -69,6 +69,18 @@ describe("Settings › the search", () => {
     assert.deepStrictEqual(names("  "), [])
   })
 
+  it("finds what throne has to offer first only where it does", () => {
+    const names = (can?: ReadonlyArray<string>) =>
+      ["allowed tools", "own key"].flatMap((query) =>
+        findSettings(query, { can })
+          .filter(({ field }) => field === null)
+          .map(({ row }) => row.id),
+      )
+    assert.deepStrictEqual(names(), [])
+    assert.deepStrictEqual(names(["allowed-tools"]), ["allowed-tools"])
+    assert.deepStrictEqual(names(["allowed-tools", "model-key"]), ["allowed-tools", "model-key"])
+  })
+
   it.effect("the arrows and Enter go to a field's row, and mark the field", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(SettingsFind, {})

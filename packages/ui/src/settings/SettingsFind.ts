@@ -66,7 +66,7 @@ const routeOf = ({ row }: FoundSetting) => settingsRoute(row.section, row.id)
 
 export const SettingsFind = Html.component({
   name: "SettingsFind",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ can: Schema.optionalKey(Schema.Array(Schema.String)) }),
   model: Schema.Struct({ query: Schema.String, at: Schema.Number }),
   message: SettingsFindMessage,
   events: SettingsFindEvents,
@@ -74,7 +74,7 @@ export const SettingsFind = Html.component({
 }).make({
   init: ($) => $.set({ query: "", at: 0 }),
   update: ($, message) => {
-    const found = findSettings($.model.query).slice(0, shownMost)
+    const found = findSettings($.model.query, $.props).slice(0, shownMost)
     const choose = (at: number) => {
       const one = found[at]
       if (one === undefined) return $.model
@@ -101,7 +101,7 @@ export const SettingsFind = Html.component({
     }
   },
   view: (h, { query, at }) => {
-    const found = findSettings(query).slice(0, shownMost)
+    const found = findSettings(query, h.props).slice(0, shownMost)
     const list = h.id("found")
     return h.div.class("settings-find relative w-label max-md:w-auto").children(
       h.input

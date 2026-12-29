@@ -5,7 +5,10 @@ import { AppMessage } from "../messages.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { Modal } from "../ui/Modal.ts"
 
-const groups = (): ReadonlyArray<{
+const groups = (
+  /** Whether there are any: what opens or shows one is not named where there are none. */
+  terminals: boolean,
+): ReadonlyArray<{
   readonly title: string
   readonly keys: ReadonlyArray<readonly [string, string]>
 }> => [
@@ -15,14 +18,20 @@ const groups = (): ReadonlyArray<{
       [keyLabel("palette"), "Jump to an agent, a bot or a setting"],
       [keyLabel("git-agent"), "New Git agent"],
       [keyLabel("scratch-agent"), "New Scratch agent"],
-      [keyLabel("terminal"), "New terminal"],
-      [keyLabel("pane-terminal"), "A new terminal, a tab beside the agent on screen"],
+      ...(terminals
+        ? ([
+            [keyLabel("terminal"), "New terminal"],
+            [keyLabel("pane-terminal"), "A new terminal, a tab beside the agent on screen"],
+          ] as const)
+        : []),
       [keyLabel("turn-tabs"), "The agent's tabs: beside it or below it"],
       [
         keyLabel("expand"),
         "From its tabs: expand them over the agent; from the agent: hide or show its pane",
       ],
-      [keyLabel("agent-view"), "An agent or a bot: Chat or Terminal"],
+      ...(terminals
+        ? ([[keyLabel("agent-view"), "An agent or a bot: Chat or Terminal"]] as const)
+        : []),
       ["Esc", "In an agent's chat while it works: interrupt"],
       ["/", "In an agent's chat: Claude Code's commands"],
       [keyLabel("inbox"), "The inbox: what needs you, one at a time (its key again closes it)"],
@@ -71,12 +80,12 @@ const searchText = (group: string, key: string, what: string) =>
     .toLowerCase()
 
 /** The groups with only the shortcuts every word of the query is found in. */
-export const helpMatches = (query: string) => {
+export const helpMatches = (query: string, terminals = true) => {
   const words = query
     .toLowerCase()
     .split(/\s+/)
     .filter((word) => word !== "")
-  return groups()
+  return groups(terminals)
     .map((group) => ({
       ...group,
       keys: group.keys.filter(([key, what]) => {
@@ -89,8 +98,8 @@ export const helpMatches = (query: string) => {
 }
 
 /** The keyboard shortcuts, opened with ? or the footer's keys button; the field filters them as it is typed in. */
-export const Help = (h: Html.H<AppMessage>, open: boolean, query: string) => {
-  const shown = helpMatches(query)
+export const Help = (h: Html.H<AppMessage>, open: boolean, query: string, terminals: boolean) => {
+  const shown = helpMatches(query, terminals)
   return Modal(h, {
     key: "help",
     open,

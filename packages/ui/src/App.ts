@@ -1,3 +1,4 @@
+import { hasTerminals } from "./domain/can.ts"
 import { chatInput, isSessionCommand } from "./agent/Chat.ts"
 import {
   comboOf,
@@ -936,12 +937,13 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       hint: project.path,
       group: "Actions",
     })
-    items.push({
-      id: `term:${project.path}`,
-      label: `New terminal in ${project.name}`,
-      hint: project.path,
-      group: "Actions",
-    })
+    if (hasTerminals(world))
+      items.push({
+        id: `term:${project.path}`,
+        label: `New terminal in ${project.name}`,
+        hint: project.path,
+        group: "Actions",
+      })
   }
   const seen = seenOf(model)
   items.push({
@@ -1022,7 +1024,9 @@ const menuItemsOf = (
             ]
           : [
               { id: "agent", label: "New agent", danger: false },
-              { id: "terminal", label: "New terminal", danger: false },
+              ...(hasTerminals(model.world)
+                ? [{ id: "terminal", label: "New terminal", danger: false }]
+                : []),
             ]),
         { id: "doc", label: "New doc", danger: false, apart: true },
         { id: "job", label: "New job", danger: false },
@@ -1488,11 +1492,15 @@ const shortcutRows = (model: AppModel) => {
       whileModal: true,
       message: AppMessage.OpenedCreator({ kind: "scratch", path: "" }),
     }),
-    ...on("terminal", {
-      whileModal: true,
-      message: AppMessage.OpenedCreator({ kind: "terminal", path: "" }),
-    }),
-    ...on("pane-terminal", { message: AppMessage.PressedNewTerminal() }),
+    ...(hasTerminals(model.world)
+      ? [
+          ...on("terminal", {
+            whileModal: true,
+            message: AppMessage.OpenedCreator({ kind: "terminal", path: "" }),
+          }),
+          ...on("pane-terminal", { message: AppMessage.PressedNewTerminal() }),
+        ]
+      : []),
     ...on("turn-tabs", { message: AppMessage.PressedTurnPane() }),
     ...on("mode", { message: AppMessage.CycledMode() }),
     ...on("expand", { message: AppMessage.PressedExpand() }),
@@ -3002,6 +3010,7 @@ export const App = Html.component({
             fleetLoaded: true,
             terminals: fleet.terminals,
             ...(fleet.news === undefined ? {} : { news: fleet.news }),
+            ...(fleet.can === undefined ? {} : { can: fleet.can }),
           },
           // An answer is done once its terminal has moved on from the dialog it answered.
           answered: Object.fromEntries(
@@ -6385,7 +6394,7 @@ export const App = Html.component({
                     backgroundImage: `linear-gradient(${scrim}, ${scrim}), url("${wallpaper.image}")`,
                   }),
         ),
-        Help(h, model.help, model.helpQuery),
+        Help(h, model.help, model.helpQuery, hasTerminals(model.world)),
         Inbox(h, model),
         MeetingDetails(h, model),
         model.creator.n > 0 &&

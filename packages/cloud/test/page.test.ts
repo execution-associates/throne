@@ -227,3 +227,82 @@ document.querySelector("h1").textContent = "Seen " + n
   expect(await shown("Seen 2")).toEqual(["Seen 2", "rgb(1, 2, 3)", from, "null"])
   await page.close()
 }, 60_000)
+
+test("the page offers what a machine in the cloud can do, and nothing of what it cannot", async () => {
+  const page = await browser.newPage()
+  const at = `http://127.0.0.1:${site.port}`
+  const shots = process.env.SHOTS
+  const { terminals } = (await as("account-ann-1", true).ask("GET", "/api/fleet")).body
+  const agent = `/agent/${terminals[0].address}`
+  await as("account-ann-1", true).ask("PUT", "/api/secrets", { name: "TIDES_KEY", value: "k-1" })
+  const has = (label: string) =>
+    page.evaluate(
+      (name) =>
+        [...document.querySelectorAll("button,a")].some(
+          (one) => one.getAttribute("aria-label") === name || one.textContent === name,
+        ),
+      label,
+    )
+  for (const [path, ready] of [
+    [agent, "Message the agent"],
+    ["/agents", "Agents"],
+    ["/settings/agents/allowed-tools", "create_doc"],
+    ["/settings/models/model-key", "Anthropic API key"],
+    ["/settings/connections/secrets", "TIDES_KEY"],
+    ["/settings/connections", "MCP gateway"],
+    ["/settings/server", "Export docs"],
+  ] as const) {
+    for (const [size, width, height] of [
+      ["desk", 1300, 850],
+      ["phone", 390, 844],
+    ] as const)
+      for (const scheme of ["light", "dark"] as const) {
+        if (!shots && (size === "phone" || scheme === "dark")) continue
+        await page.setViewport({ width, height })
+        await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }])
+        await page.goto(`${at}${path}`)
+        await page.waitForFunction(
+          (words) =>
+            document.body.innerText.includes(words) ||
+            [...document.querySelectorAll("textarea,input")].some((one) =>
+              one.getAttribute("placeholder")?.includes(words),
+            ),
+          { timeout: 20_000 },
+          ready,
+        )
+        // What there is to offer comes with the fleet, a moment after the page.
+        for (const over = Date.now() + 3000; Date.now() < over; await Bun.sleep(50))
+          if (!(await has("Terminal")) && !(await has("New terminal"))) break
+        expect({ path, terminal: (await has("Terminal")) || (await has("New terminal")) }).toEqual({
+          path,
+          terminal: false,
+        })
+        if (shots) {
+          await Bun.sleep(700)
+          await page.screenshot({
+            path: `${shots}/${path
+              .split("/")
+              .slice(-1)[0]!
+              .replace(/^t\d+$/, "agent")}-${size}-${scheme}.png`,
+          })
+        }
+      }
+  }
+
+  // What is pressed there is done.
+  await page.setViewport({ width: 1300, height: 850 })
+  await page.goto(`${at}/settings/agents/allowed-tools`)
+  await shows(page, "create_doc")
+  await page.evaluate(() =>
+    [...document.querySelectorAll("label.switch")]
+      .find((one) => one.querySelector(".switch-label")?.textContent === "create_doc")!
+      .querySelector("input")!
+      .click(),
+  )
+  await shows(page, "1 tool without asking")
+  const ann = as("account-ann-1", true)
+  for (const over = Date.now() + 5000; Date.now() < over; await Bun.sleep(50))
+    if ((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools.length > 0) break
+  expect((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools).toEqual(["create_doc"])
+  await page.close()
+}, 90_000)
