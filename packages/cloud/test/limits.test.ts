@@ -368,6 +368,55 @@ test("past the day's computing nothing computes, and a run that is under way wai
   expect(steps).toBe(2)
 }, 60_000)
 
+test("each of many saves at once asks for its own computing", async () => {
+  const ivo = as("account-ivo-99", true)
+  // As much as two scripts are given to load with.
+  await again({ cpu_minutes: 2 })
+  const saved = await Promise.all(
+    Array.from({ length: 8 }, (_, n) =>
+      ivo.tool("create_job", {
+        name: `save-${n}`,
+        code: `import { Effect } from "effect"
+import { Script } from "throne"
+export default Script.make("save-${n}", { run: () => Effect.succeed(${n}) })`,
+      }),
+    ),
+  )
+  const good = saved.filter((one) => one.text.includes('"ok": true'))
+  const refused = saved.filter((one) => one.text.includes("set aside for what computes just now"))
+  expect(good.length).toBeGreaterThan(0)
+  expect(refused.length).toBeGreaterThan(0)
+  expect(good.length + refused.length).toBe(8)
+}, 60_000)
+
+test("a script calls no webhook of its own throne, and those of others", async () => {
+  const jo = as("account-jo-100", true)
+  await again({})
+  await make(jo, "echoes", "return 1")
+  const { webhook } = JSON.parse(
+    (await jo.tool("add_trigger", { job: "echoes", kind: "webhook" })).text,
+  )
+  hosts.set("site.example", () => new Response("there", { status: 202 }))
+  // Another machine's address, and one that only begins as its own does.
+  const other = webhook.path.replace(/[0-9a-f]{64}/, "0".repeat(64))
+  await make(
+    jo,
+    "caller",
+    `return yield* Effect.promise(() => Promise.all(${JSON.stringify([webhook.path, `${webhook.path}?a=1`, other, "/hooks"])}.map(
+      (path) => fetch("https://site.example" + path, { method: "POST", body: "{}" }).then(async (one) => [one.status, (await one.text()).slice(0, 45)]),
+    )))`,
+  )
+  const { id } = await run(jo, "caller")
+  await all(jo, "caller", "succeeded", 1)
+  const no = [403, "throne: a script calls no webhook of its own "]
+  expect((await jo.ask("GET", `/api/runs/${id}`)).body.output).toEqual([
+    no,
+    no,
+    [202, "there"],
+    [202, "there"],
+  ])
+}, 60_000)
+
 test("a schedule fires no more often than it may, also one from before", async () => {
   await make(di, "clock", `return 1`)
   const every = (every_seconds: number) =>

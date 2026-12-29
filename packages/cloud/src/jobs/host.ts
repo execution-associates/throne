@@ -9,6 +9,7 @@ import type { Definition } from "../../../server/src/gateway/codemode-messages.t
 import type { CodeCalls } from "../apps/code.ts"
 import type { Env, Guard } from "../guard.ts"
 import kitText from "../job-kit.ts"
+import { isHookOf } from "../address.ts"
 import { type Most, mostOf, type Refusal, type Seen } from "../limits.ts"
 import { isPublic } from "../public.ts"
 import { foreign } from "../settings.ts"
@@ -31,7 +32,7 @@ const partMs = 60_000
 const codeMs = 10_000
 const schemaMs = 1000
 const version = createHash("sha256")
-  .update(JSON.stringify([foreign, partMs, main]))
+  .update(JSON.stringify([foreign, partMs, main, "no webhook of its own"]))
   .update(kitText)
   .digest("hex")
   .slice(0, 12)
@@ -149,7 +150,7 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
       mainModule: "main.js",
       modules: whole(await code()),
       env: {},
-      globalOutbound: exports.Net({}),
+      globalOutbound: exports.Net({ props: { script: machine } }),
       // Said, so that a script that never stops computing is ended whatever the default is.
       limits: { cpuMs: partMs, subRequests },
       tails: [exports.Measured({ props: { machine, isolate } })],
@@ -246,11 +247,23 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
  * anew, and is looked at as the first was. Nothing is kept in Cloudflare's cache, which is one for
  * every account here, whatever a script asks for in its request (`cf`).
  *
+ * `script`: the machine whose script or program this is for. It reaches no webhook of its own machine:
+ * what it started there would be nobody's doing, however many led to it (agents.ts, `runDepth`).
+ *
  * `deployed`: only for what the deployment itself names, its models, which it may have beside it.
  */
-export class Net extends WorkerEntrypoint<Env, { readonly deployed?: true }> {
+export class Net extends WorkerEntrypoint<
+  Env,
+  { readonly deployed?: true; readonly script?: string }
+> {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
+    const { script } = this.ctx.props
+    if (script !== undefined && isHookOf(script, url))
+      return new Response(
+        "throne: a script calls no webhook of its own throne. Start the job with start or call, or push to it with push.",
+        { status: 403 },
+      )
     if (!this.ctx.props.deployed && !isPublic(url))
       return new Response(`throne: the cloud reaches public addresses only, not ${url.host}`, {
         status: 403,

@@ -62,6 +62,10 @@ granted to each caller.
     held where every write passes (`db/room.ts`), by the size of the database after it, with a little
     beyond the limit for what a person needs to get out and for what a run or a turn did already. Cloudflare
     holds `requests` itself, and only once deployed: the runtime on your own machine lets all through.
+    How deep agents and jobs have started each other is kept with the agent, the run and the job
+    (`runDepth`, `agents.ts`). A script or `run_code` is refused its own machine's webhooks (`Net`,
+    `jobs/host.ts`), which would start at the beginning again; by way of a server elsewhere it can still
+    reach them, and then the day's limits are what ends it.
     `who.ts` keeps apart what the person typed on their page from what a client, an agent or a job
     says: only the first gives an agent an address to read, allows something, and starts its count of
     turns anew. `Agents.said` is where the machine says which it is. `question.ts` shows the person the

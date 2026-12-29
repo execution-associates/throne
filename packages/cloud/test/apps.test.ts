@@ -3,7 +3,7 @@
 // (door.ts), under names that nobody has.
 import { expect, test } from "bun:test"
 import { createHash, createHmac } from "node:crypto"
-import { as, base, hosts, printed, start, stop, useMachines } from "./running.ts"
+import { as, base, hosts, onDisk, printed, start, stop, useMachines } from "./running.ts"
 
 useMachines()
 const ann = as("account-ann-1", true)
@@ -348,11 +348,16 @@ export default Script.make("ships", { run: Effect.fn(function* (input: any) { re
       cursor: "c1",
     })
   expect((await send(event({ name: "Vela" }), `whsec_${btoa("x".repeat(32))}`)).status).toBe(401)
+  // Each look at an event's words is computing, and counted as that (src/limits.ts).
+  const looks = () =>
+    onDisk("limits_uses").filter((one) => String(one.isolate).startsWith("schema:")).length
+  const before = looks()
   const accepted = await until(async () => {
     const got = await send(event({ name: "Vela" }))
     return got.status !== 503 && got
   })
   expect(accepted.status).toBe(204)
+  expect(looks()).toBeGreaterThan(before)
   const run = await until(
     async () =>
       (await ann.ask("GET", "/api/runs?job=ships")).body.runs.find((one: any) => one.ended_at),

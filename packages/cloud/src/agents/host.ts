@@ -87,7 +87,7 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
         "program.js": { js: `export default async () => {\n${code}\n}\n` },
       },
       env: {},
-      globalOutbound: net ? this.net : null,
+      globalOutbound: net ? this.ctx.exports.Net({ props: { script: machine } }) : null,
       limits: { cpuMs: runMs, subRequests: 50 },
       tails: [this.ctx.exports.Measured({ props: { machine, isolate: id } })],
     }))
