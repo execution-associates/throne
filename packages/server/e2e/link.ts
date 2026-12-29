@@ -364,7 +364,7 @@ export default Script.make("ebb", { run: () => Effect.succeed(null) })`,
       () => TestApp.open(relay.site, pinned).catch(() => undefined),
       "the link to come back",
     )
-    const back = again.open(`/ws/term?t=${shellAt}&cols=100&rows=30`)
+    let back = again.open(`/ws/term?t=${shellAt}&cols=100&rows=30`)
     await s.until(async () => back.heard().includes("tide-42"), "the shell as it was left")
 
     // Taken away at the shell. From when the list changes there is one second, for the channel, a
@@ -392,6 +392,9 @@ export default Script.make("ebb", { run: () => Effect.succeed(null) })`,
       () => TestApp.open(relay.site, pinned).catch(() => undefined),
       "the app back after the restart",
     )
+    // A terminal of the new session, for the removal below to close.
+    back = again.open(`/ws/term?t=${shellAt}&cols=100&rows=30`)
+    await s.until(async () => back.heard().includes("tide-42"), "the shell after the restart")
     const fleetStream = again.open("/api/fleet")
     await s.until(async () => fleetStream.heard().includes(shellAt), "a stream that is open")
     // The agent is at work for some seconds, and a request waits for it to stop.

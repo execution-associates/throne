@@ -677,8 +677,11 @@ test("a site knows a machine that left it and joined anew by its mark, and learn
 test("throne devices takes no dead server's word, nor that of a process given its pid since", async () => {
   const machine = machineAt(relayFor())
   await machine.joined()
-  machine.link.stop()
   const file = join(machine.dir, "status.json")
+  await until(() => existsSync(file))
+  // A throne that stops takes its word with it, while its process may go on.
+  machine.link.stop()
+  expect(existsSync(file)).toBe(false)
   const listed = async () => {
     const said: string[] = []
     const write = spyOn(process.stdout, "write").mockImplementation((text) => {
