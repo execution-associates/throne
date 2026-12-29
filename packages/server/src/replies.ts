@@ -111,8 +111,10 @@ export const replyFile = (token: string): string => `.throne-replies/${token}`
 /** Where a message sent before throne had its name told its agent to put them. */
 export const formerReplyFile = (token: string): string => formerName(replyFile(token))
 
-/** What a message carries so its agent can answer. */
-export function replyFooter(token: string): string {
+/** What a message carries so its agent can answer: in a shell where it has one, else with the tool. */
+export function replyFooter(token: string, shell = true): string {
+  if (!shell)
+    return `\n---\nthrone: to answer this message, call reply_message with token ${token}. You may answer more than once.`
   return [
     "",
     "---",

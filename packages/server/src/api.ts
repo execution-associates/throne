@@ -62,6 +62,7 @@ import {
   askCommandNote,
   roleLinkNote,
   ompArgv,
+  type Harness,
   splitArgs,
   ompEffortLevel,
   ompEffortLevels,
@@ -263,6 +264,47 @@ export interface ApiDeps {
   readonly asks?: Pick<AgentAsks, "withdrawTerminal">
   /** Stops what an archived or deleted agent leaves serving. None in tests that need none. */
   readonly devServers?: Pick<DevServers, "of" | "settled">
+  /** Given where this throne is no machine (packages/cloud): the one harness its agents run on. */
+  readonly here?: Here
+}
+
+export interface Here {
+  readonly harness: Harness & { readonly id: "claude-sdk" }
+  /** What is said of whatever needs a machine. */
+  readonly refuses: string
+}
+
+/** What create_agent is asked, where there is no machine: a folder, a repository or another harness is refused. */
+export function startHere<
+  A extends {
+    readonly harness?: string | undefined
+    readonly project?: string | undefined
+    readonly cwd?: string | undefined
+    readonly repos?: ReadonlyArray<unknown> | undefined
+    readonly checkout?: string | undefined
+    readonly machine?: string | null | undefined
+    readonly model?: string | undefined
+    readonly effort?: string | undefined
+    readonly attachments?: ReadonlyArray<string> | undefined
+  },
+>(asked: A, { harness, refuses }: Here) {
+  if (
+    (asked.harness !== undefined && asked.harness !== harness.id) ||
+    (asked.project ?? "").trim() !== "" ||
+    isAbsolute(asked.cwd ?? "") ||
+    (asked.repos ?? []).length > 0 ||
+    (asked.attachments ?? []).length > 0 ||
+    asked.checkout === "worktree" ||
+    machineArg(asked.machine) !== null
+  )
+    throw new ActionError(refuses, 409)
+  const model = (asked.model ?? "").trim()
+  if (model !== "" && !harness.models.includes(model))
+    throw new ActionError(`there is no model ${model} here: ${harness.models.join(", ")}`)
+  const effort = (asked.effort ?? "").trim()
+  if (effort !== "" && !harness.effortLevels.includes(effort))
+    throw new ActionError(`effort: ${harness.effortLevels.join(", ")}`)
+  return { ...asked, harness: harness.id, scratch: true }
 }
 
 /** Each machine's omp models as last read ("" is this machine). */
@@ -1874,7 +1916,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         auto_title: "autoTitle",
         model_preset: "preset",
       },
-      run: async (given) => {
+      run: async (asked) => {
+        const given = deps.here ? startHere(asked, deps.here) : asked
         // Who may use what of the gateway is decided at the machine, by this way too.
         if (given.gatewayServers !== undefined || given.gatewaySkills !== undefined) {
           if (overLink())
@@ -2023,7 +2066,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         }
         // Its key, resolved now and handed over in a file only it reads.
         let sdkKey = ""
-        if (sdk) {
+        if (sdk && !deps.here) {
           const reference = await claudeApiKey(deps.store)
           if (!reference) {
             throw new ActionError(
@@ -2343,6 +2386,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
               }
             throw error
           })
+        if (deps.here) {
+          labels["throne.project"] = "scratch"
+          const address = await launch("/")
+          return { address, ...linkToNew(address) }
+        }
         const repos = args.repos ?? []
         if (repos.length > 0) {
           if (repos.length > 8) throw new ActionError("repos: at most 8")
@@ -2572,6 +2620,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         machine: optional(S.String.annotate({ description: "Another machine; absent: this one." })),
       }),
       run: async ({ machine }) => {
+        if (deps.here) return { harnesses: [deps.here.harness] }
         const on = machine?.trim() || null
         if (on !== null && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(on)) {
           throw new ActionError("no such machine")
@@ -2639,7 +2688,9 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       path: "agents/defaults",
       // With Settings' auto-titling, which the dialog's switch starts at.
       run: async () => ({
+        ...(deps.here ? { kind: "scratch" } : {}),
         ...(await agentDefaults.read()),
+        ...(deps.here ? { harness: deps.here.harness.id } : {}),
         ...(({ agents, readWithDecision, readWithEndpoint }) => ({
           autoTitle: agents,
           readWithDecision: readWithDecision !== false,
@@ -2821,7 +2872,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             : undefined
         const sent = await call<{ status?: string }>("terminal.send", {
           terminal: found.address,
-          text: `${header}${message}${opened ? `\n${replyFooter(opened.token)}` : ""}`,
+          text: `${header}${message}${opened ? `\n${replyFooter(opened.token, deps.here === undefined)}` : ""}`,
         })
         deps.log?.later({
           kind: "message",
