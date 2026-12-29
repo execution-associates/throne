@@ -3,16 +3,19 @@
 // of its pane while that shows. Any other raises a toast at the corner of the
 // screen, whose Open shows the ask in the Inbox's carousel, on that agent's
 // asks alone when an agent asked it.
+// The session on screen says here, too, that nothing masks saved secrets in it.
 import type { Html } from "effect/ui/html"
 import { type Ask, askerOf } from "../domain/chat.ts"
 import { askPage, paneShown } from "../agent/Pane.ts"
-import { agentById } from "../domain/fleet.ts"
+import { agentById, terminalOfBot } from "../domain/fleet.ts"
 import { botPage, pageOf } from "../domain/pane.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, type Toast, viewOf } from "../model.ts"
 import { placeOf } from "../routes.ts"
 import { Button } from "../ui/Button.ts"
+import { unmaskedWords } from "../ui/unmasked.ts"
+import { unmaskedLabel } from "@throne/protocol"
 
 /** How long a toast stays while the page is in view. */
 export const toastFor = "8 seconds"
@@ -73,20 +76,59 @@ export const liveToasts = (model: AppModel): ReadonlyArray<{ toast: Toast; ask: 
     return ask === undefined ? [] : [{ toast, ask }]
   })
 
+/**
+ * The warning for the session on screen when nothing masks it, once per
+ * session. `stays`: it names something to do, so it waits to be dismissed.
+ */
+export const unmaskedToast = (
+  model: AppModel,
+): { address: string; text: string; stays: boolean } | undefined => {
+  const place = placeOf(model.route)
+  const terminal =
+    place.kind === "agent"
+      ? agentById(model.world, place.id)
+      : place.kind === "bot"
+        ? terminalOfBot(model.world.terminals, place.name)
+        : undefined
+  if (!terminal?.live) return undefined
+  const text = unmaskedWords(terminal.labels)
+  if (text === undefined || model.unmaskedSeen[terminal.address] === text) return undefined
+  return { address: terminal.address, text, stays: terminal.labels[unmaskedLabel] === "tap" }
+}
+
 /** The toast stack, newest at the foot, at the corner over the main area. */
 export const Toasts = (h: Html.H<AppMessage>, model: AppModel) => {
   const live = liveToasts(model)
   const shown = live.slice(-shownToasts)
   const more = live.length - shown.length
+  const unmasked = unmaskedToast(model)
   return h.div
     .class(
       "toasts pointer-events-none absolute bottom-3 right-4 z-30 flex flex-col items-end gap-2",
       "max-md:bottom-auto max-md:top-3 max-md:left-3 max-md:right-3",
     )
     .attr("role", "region")
-    .attr("aria-label", "New asks")
+    .attr("aria-label", "Notifications")
     .attr("aria-live", "polite")
     .children(
+      unmasked !== undefined &&
+        h.div
+          .key(`unmasked-${unmasked.address}`)
+          .class(
+            "toast toast-unmasked pointer-events-auto flex w-full items-start gap-3 rounded-surface border border-faint bg-surface-deep py-2 pl-3 pr-2 text-13 shadow-float",
+          )
+          .children(
+            h.span.class("min-w-0 flex-1 text-warn wrap-anywhere").children(unmasked.text),
+            Button(h, {
+              kind: "quiet",
+              icon: "close",
+              hook: "toast-close",
+              ariaLabel: "Dismiss",
+            }).on(
+              "click",
+              AppMessage.ClosedUnmasked({ address: unmasked.address, text: unmasked.text }),
+            ),
+          ),
       more > 0 &&
         h.button
           .class(

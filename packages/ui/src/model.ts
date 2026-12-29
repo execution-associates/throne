@@ -281,6 +281,8 @@ export const AppModel = Schema.Struct({
   notice: Schema.NullOr(Notice),
   /** New asks raised at the corner of the screen, oldest first. */
   toasts: Schema.Array(Toast),
+  /** Sessions whose warning that nothing masks them was shown here, by address: what it said (shell/toasts.ts). */
+  unmaskedSeen: Schema.Record(Schema.String, Schema.String),
   /** Actions held for their Undo, by id. */
   held: Schema.Record(Schema.String, Held),
   /** A terminal throne just started or resumed, to open once the fleet lists it. */

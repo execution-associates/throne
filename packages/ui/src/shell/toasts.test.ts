@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest"
+import { unmaskedLabel } from "@throne/protocol"
 import { ask } from "../domain/chat.fixtures.ts"
 import { terminal } from "../domain/fleet.fixtures.ts"
 import { emptyWorld } from "../domain/world.ts"
 import type { AppModel } from "../model.ts"
 import { agentRoute, botRoute, nowRoute } from "../routes.ts"
-import { arrivalOf, freshAsks } from "./toasts.ts"
+import { arrivalOf, freshAsks, unmaskedToast } from "./toasts.ts"
 
 const agentAsk = (id: string, address: string, source: "tool" | "hook" = "tool") =>
   ask(id, 100, { bot: "", agent: { address, title: address, source } })
@@ -23,6 +24,31 @@ const model = (fields: Partial<AppModel>): AppModel =>
     world: { ...emptyWorld, terminals: [terminal("t7"), terminal("t8")] },
     ...fields,
   }) as AppModel
+
+describe("a session nothing masks", () => {
+  const at = (why: string, seen: Record<string, string> = {}) =>
+    unmaskedToast(
+      model({
+        route: agentRoute("t7"),
+        unmaskedSeen: seen,
+        world: {
+          ...emptyWorld,
+          terminals: [terminal("t7", { labels: { [unmaskedLabel]: why } }), terminal("t8")],
+        },
+      }),
+    )
+
+  it("says so once, and again only for another reason", () => {
+    const first = at("omp")!
+    expect(at("omp", { t7: first.text })).toBeUndefined()
+    expect(at("tap", { t7: first.text })?.text).not.toBe(first.text)
+  })
+
+  it("stays until dismissed only when there is something to do", () => {
+    expect(at("omp")?.stays).toBe(false)
+    expect(at("tap")?.stays).toBe(true)
+  })
+})
 
 describe("a new ask", () => {
   it("is one open now that was not held before", () => {

@@ -402,7 +402,7 @@ import { PicksBar, TaskDialogView } from "./plan/TaskBar.ts"
 import { dragThreshold, dropOf, movedBy } from "./domain/pinOrder.ts"
 import { UsageFooter, UsageStrip } from "./shell/Usage.ts"
 import { Inbox } from "./shell/Inbox.ts"
-import { arrivalOf, freshAsks, Toasts, toastFor } from "./shell/toasts.ts"
+import { arrivalOf, freshAsks, Toasts, toastFor, unmaskedToast } from "./shell/toasts.ts"
 import { agentOverflow, botOverflow } from "./shell/header.ts"
 import { EdgeBack } from "./ui/EdgeBack.ts"
 import { Modal } from "./ui/Modal.ts"
@@ -1410,6 +1410,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   doneAll: false,
   notice: null,
   toasts: [],
+  unmaskedSeen: {},
   held: {},
   awaiting: null,
   creator: {
@@ -3179,6 +3180,11 @@ export const App = Html.component({
       case "TickedToast":
       case "ClosedToast":
         return $.set({ ...model, toasts: model.toasts.filter((one) => one.n !== message.n) })
+      case "ClosedUnmasked":
+        return $.set({
+          ...model,
+          unmaskedSeen: { ...model.unmaskedSeen, [message.address]: message.text },
+        })
       // A toast's Open: the Inbox's carousel at that ask.
       case "OpenedToast": {
         const toasts = model.toasts.filter((one) => one.n !== message.n)
@@ -6389,6 +6395,18 @@ export const App = Html.component({
           ),
         )
       : []),
+    ...[unmaskedToast(model)].map(
+      (unmasked) =>
+        model.visible &&
+        unmasked?.stays === false &&
+        Subscription.make(`unmasked-${unmasked.address}`, unmasked.text, (text) =>
+          Stream.tick(toastFor).pipe(
+            Stream.drop(1),
+            Stream.take(1),
+            Stream.map(() => AppMessage.ClosedUnmasked({ address: unmasked.address, text })),
+          ),
+        ),
+    ),
     model.notice !== null &&
       Subscription.make("notice", model.notice.n, (n) =>
         Stream.tick(noticeFor).pipe(

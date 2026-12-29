@@ -1,6 +1,5 @@
-// What a session nothing masks goes without, in words: on its page, and in the machine's setup.
-import type { Html } from "effect/ui/html"
-import { type Terminal, unmaskedLabel, type UnmaskedWhy } from "@throne/protocol"
+// What a session nothing masks goes without, in words: in a toast on its page, and in the machine's setup.
+import { unmaskedLabel, type UnmaskedWhy } from "@throne/protocol"
 
 const shown = "Your saved secrets are not hidden from the model here"
 
@@ -21,16 +20,4 @@ const words: Readonly<Record<UnmaskedWhy, string>> = {
 export const unmaskedWords = (labels: Readonly<Record<string, string>>): string | undefined => {
   const why = labels[unmaskedLabel]
   return why === undefined ? undefined : (words[why as UnmaskedWhy] ?? `${shown}.`)
-}
-
-/** The line under a session's header, while it runs without masking. */
-export const Unmasked = <M>(h: Html.H<M>, terminal: Terminal | null) => {
-  const text = terminal?.live ? unmaskedWords(terminal.labels) : undefined
-  return (
-    text !== undefined &&
-    h.p
-      .class("session-unmasked flex-none border-b border-line bg-plate px-4 py-2 text-12 text-warn")
-      .attr("role", "status")
-      .children(text)
-  )
 }

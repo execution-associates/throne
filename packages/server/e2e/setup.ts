@@ -283,10 +283,12 @@ export async function run(s: System) {
     const untapped = await claudeAgent()
     await s.until(async () => labels(untapped), "the agent")
     await page.goto(`${base}/agent/${untapped.address}`)
-    await shown("your saved secrets are not hidden from the model", ".session-unmasked")
+    await shown("your saved secrets are not hidden from the model", ".toast-unmasked")
+    await page.click(".toast-unmasked .toast-close")
+    await page.waitForFunction(() => document.querySelector(".toast-unmasked") === null)
     await page.goto(`${base}/agent/${tapped.address}`)
     await shown("Survey the harbor")
-    assert.equal(await page.$(".session-unmasked"), null)
+    assert.equal(await page.$(".toast-unmasked"), null)
     // Throne's own tools are in its list from its first start, and again when it is resumed.
     const reads = (address: string) => Bun.$`hc read ${address}`.env(s.env).text()
     const servers = (docs: boolean, asks: boolean) =>
