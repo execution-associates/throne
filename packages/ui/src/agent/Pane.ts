@@ -1,4 +1,4 @@
-import { hasTerminals } from "../machines/machines.ts"
+import { hasTerminals, offers } from "../machines/machines.ts"
 import { Html } from "effect/ui/html"
 import { ariaKeys, withKeyInBrackets } from "../domain/shortcuts.ts"
 import type { View } from "effect/ui"
@@ -236,7 +236,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
   const selectedPage = selected && pageIdOf(selected)
   const opened = selectedPage ? pages[selectedPage] : undefined
   const share = () =>
-    selectedPage && opened
+    selectedPage && opened && offers("GET shares")
       ? ShareDialog(h, {
           key: JSON.stringify([page, selectedPage]),
           onEmit: { Closed: () => undefined },

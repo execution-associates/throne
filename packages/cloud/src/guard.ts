@@ -95,7 +95,9 @@ export class Guard extends DurableObject<Env> {
     return askModel(this.env, call, {
       machine: this.ctx.id.toString(),
       ledger: this.ledger,
-      net: this.ctx.exports.Net({ props: { deployed: true } }) as { fetch(request: Request): Promise<Response> },
+      net: this.ctx.exports.Net({ props: { deployed: true } }) as {
+        fetch(request: Request): Promise<Response>
+      },
       stop,
       over: () => this.calls.delete(call.id),
     })

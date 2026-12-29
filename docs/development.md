@@ -1993,9 +1993,14 @@ on` leaves only that one.
     `/api/assistant/allow-cloud` lets it in, by the site's word alone: 403 or 423 when the passkey is
     wanted first.
 
+  A page that an agent made there is framed only from the address its machine gives in `throne-page-frame`, and only when that
+  is another origin than the site's (`documentApart`, `agent/page-bridge.ts`); the site names that origin in the `frame-src` of
+  the policy it sends, and leaves the header out where it has none.
+
   What such a machine can do it says itself, at `GET /api/offers`: each method and path of its API. The
   UI asks `offers("POST terminals")` (`machines/machines.ts`) before it shows a way to something, and
-  a row of Settings names what it sets (`settings/rows.ts`). One of the person's own is not asked, and offers all; a cloud machine that says anything but a short list of them (`machines/offers.ts`) offers nothing.
+  a row of Settings names the write that sets it (`settings/rows.ts`), or, for what only such a machine has, is there where
+  it says so (`says`). One of the person's own is not asked, and offers all; a cloud machine that says anything but a short list of them (`machines/offers.ts`) offers nothing.
 
 - **Updates.** The app updates itself as it does everywhere, each update checked
   against the key it was built with. Its Machines page has a box that holds them

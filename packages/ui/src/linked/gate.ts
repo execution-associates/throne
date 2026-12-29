@@ -888,7 +888,7 @@ export const letAssistantIn = async (host: Host, request: string) => {
       title(`Let ${asking.name} into your cloud machine?`),
       words(back),
       words(
-        "It can do all that an agent of yours can there: read and change your docs, run your jobs, and answer what waits for you. You may be asked for your passkey first.",
+        "It can use what is there: your docs, files, agents, jobs, connected apps and secrets. It can't answer what waits for you, or allow what an agent asks you for. You may be asked for your passkey first.",
       ),
       wrong,
       element("div", { className: "row" }, allow, refuse),
