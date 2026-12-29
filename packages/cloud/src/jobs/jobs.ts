@@ -136,6 +136,15 @@ export class Jobs {
     if ((await this.store.eventTriggers(event)).length > 0) await this.store.emit(event, fields)
   }
 
+  /** The jobs whose settings name each secret. */
+  async using(): Promise<ReadonlyMap<string, ReadonlyArray<string>>> {
+    const by = new Map<string, string[]>()
+    for (const job of await this.store.list())
+      for (const name of job.spec.settings?.secrets ?? [])
+        by.set(name, [...(by.get(name) ?? []), job.name])
+    return by
+  }
+
   // ---- when to look -------------------------------------------------------------------------
 
   /** Changes under way: the machine may be cut off in the middle of one. */

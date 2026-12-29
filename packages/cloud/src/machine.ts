@@ -8,8 +8,6 @@ import type { ThroneAction } from "../../server/src/actions.ts"
 import { actionTools } from "../../server/src/actions.ts"
 import { agentAskTools, serveAgentAsks } from "../../server/src/agent-asks-http.ts"
 import { AgentAsks } from "../../server/src/agent-asks.ts"
-import { AgentSecrets } from "../../server/src/agent-secrets.ts"
-import { agentSecretActions } from "../../server/src/api-agent-secrets.ts"
 import { calendarActions } from "../../server/src/api-calendar.ts"
 import { docActions } from "../../server/src/api-docs.ts"
 import { toolsFor } from "../../server/src/api-server-settings.ts"
@@ -24,6 +22,7 @@ import { EventLog } from "../../server/src/log/log.ts"
 import { serveMcp } from "../../server/src/mcp.ts"
 import { pinActions, Pins } from "../../server/src/pins.ts"
 import { Sealer } from "../../server/src/sealer.ts"
+import { asClient } from "./apps/secrets.ts"
 import { asked } from "./ask.ts"
 import { opened } from "./db/sqlite.ts"
 import type { Host } from "./jobs/host.ts"
@@ -67,23 +66,24 @@ export class Machine extends DurableObject<Env> {
   private async start(): Promise<Throne> {
     const db = await opened(this.ctx.storage)
     const actions = this.actionsOver(db)
+    await this.parts.secrets.begin()
     const asks = {
       asks: new AgentAsks(db),
       terminals: () => [],
       pushes: () => false,
     }
     const jobs = this.jobs!
-    const tools = [
+    const tools = this.parts.secrets.hidden([
       ...toolsFor("access", actionTools(actions)),
       ...agentAskTools(asks, () => ({ address: "", title: "claude.ai" })).map((tool) =>
         /^(get|list)_/.test(tool.name)
           ? tool
           : { ...tool, run: (args: Record<string, unknown>) => jobs.asking(() => tool.run(args)) },
       ),
-    ]
-    const { routes } = actionRoutes("access", actions, (_entry, run) => run())
+    ])
+    const { routes } = actionRoutes("access", actions, (_entry, run) => this.parts.asking(run))
     const app = httpHandler([
-      route("/mcp", ({ request }) => serveMcp(request, tools)),
+      route("/mcp", ({ request }) => asClient(() => serveMcp(request, tools))),
       ...routes,
       ...this.parts.routes,
       route("/api/jobs/:name/ui", ({ request }, { name }) =>
@@ -113,9 +113,9 @@ export class Machine extends DurableObject<Env> {
 
   private actionsOver(db: Db): ReadonlyArray<ThroneAction> {
     const sealer = new Sealer(() => Buffer.from(this.env.SEALING_KEY, "base64"))
-    const secrets = new AgentSecrets(db, undefined, undefined, undefined, sealer)
-    // What the log must never keep, read again each time a secret changes.
-    const log = new EventLog(db)
+    this.parts = parts({ db, sealer, machine: this.env.MACHINE })
+    const { secrets, known } = this.parts.secrets
+    const log = new EventLog(db, known)
     const docs = (this.docs = new DocStore(db, { writer: true }))
     this.jobs = new Jobs({
       db,
@@ -126,7 +126,6 @@ export class Machine extends DurableObject<Env> {
       machine: this.env.MACHINE,
       hold: (work) => this.ctx.waitUntil(work),
     })
-    this.parts = parts({ db, machine: this.env.MACHINE })
     return [
       ...this.jobs.actions,
       ...logActions(log),
@@ -140,14 +139,7 @@ export class Machine extends DurableObject<Env> {
         settings: () => readCalendar(db),
         save: (settings) => writeCalendar(db, settings),
       }),
-      ...agentSecretActions({
-        secrets,
-        sessionOf: async () => undefined,
-        unmask: async () => {},
-        caller: () => "owner",
-        usedBy: async () => new Map(),
-        changed: async () => {},
-      }),
+      ...this.parts.secrets.actions(() => this.jobs!.using()),
       ...docActions({ docs, access: ownerAccess, caller: () => "owner" }),
       ...this.parts.actions,
     ]
