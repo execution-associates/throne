@@ -107,12 +107,70 @@ export const uiFile = "ui:"
 
 /** A job's files as the Code tab lists them: main.ts, those beside it, then each folder's. */
 export const filePaths = (files: Readonly<Record<string, string>>): ReadonlyArray<string> => {
-  const folder = (path: string) => path.slice(0, path.lastIndexOf("/") + 1)
   const others = Object.keys(files).toSorted(
-    (a, b) => folder(a).localeCompare(folder(b)) || a.localeCompare(b),
+    (a, b) => folderOf(a).localeCompare(folderOf(b)) || a.localeCompare(b),
   )
   return [mainFile, ...others]
 }
+
+const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1)
+
+/** `path` as written in a file in `folder`, from the job's folder; undefined when it leaves it. */
+const joined = (folder: string, path: string): string | undefined => {
+  const parts: Array<string> = []
+  for (const part of `${folder}${path}`.split("/")) {
+    if (part === "" || part === ".") continue
+    if (part !== "..") parts.push(part)
+    else if (parts.pop() === undefined) return undefined
+  }
+  return parts.join("/")
+}
+
+/** The job's file that `written` names in `from`, as an import finds it, or as its path in prose. */
+const fileNamed = (written: string, from: string, paths: ReadonlySet<string>) => {
+  const folder = folderOf(from)
+  if (/^\.\.?\//.test(written)) {
+    const path = joined(folder, written)
+    if (path === undefined || path === "") return undefined
+    // An import may leave the extension out, or say .js for a .ts file.
+    const bare = path.replace(/\.([cm]?)jsx?$/, ".$1ts")
+    const endings = [".ts", ".tsx", ".js", ".mjs", ".json", "/index.ts", "/index.js"]
+    return [path, bare, `${bare}x`, ...endings.map((end) => path + end)].find((one) =>
+      paths.has(one),
+    )
+  }
+  if (!written.includes(".")) return undefined
+  return [folder + written, written].find((one) => paths.has(one))
+}
+
+export interface FileRef {
+  readonly from: number
+  readonly to: number
+  readonly path: string
+}
+
+/** Where `text`, in the file `file`, names another of the job's files. */
+export const fileRefs = (
+  text: string,
+  file: string,
+  paths: ReadonlySet<string>,
+): ReadonlyArray<FileRef> =>
+  // The characters a job's path may have (checkPath in the server's spec.ts).
+  [...text.matchAll(/[\w@[\]./-]+/g)].flatMap((match) => {
+    const whole = match[0]
+    const lead = /^\[*/.exec(whole)![0].length
+    // As it stands first: a path may have brackets of its own ([id].ts).
+    for (const [at, written] of [
+      [0, whole],
+      [lead, whole.slice(lead).replace(/[\].]+$/, "")],
+    ] as const) {
+      const path = fileNamed(written, file, paths)
+      if (path === undefined) continue
+      const from = match.index + at
+      return path === file ? [] : [{ from, to: from + written.length, path }]
+    }
+    return []
+  })
 
 /** What the editor reads a file as: a script, JSON, or plain text. */
 export const fileLanguage = (path: string): "ts" | "json" | "text" =>
@@ -129,8 +187,8 @@ export const changedFiles = (
 export const tabOf = (spec: Pick<JobSpec, "service" | "pipeline">) =>
   spec.pipeline ? "pipelines" : spec.service !== undefined ? "services" : "jobs"
 
-/** The tab a job's card opens: its own UI when it has one. */
-export const cardTab = (job: Pick<JobView, "spec">): "ui" | "overview" =>
+/** The tab a job opens on: its own UI when it has one. */
+export const firstTab = (job: Pick<JobView, "spec">): "ui" | "overview" =>
   (job.spec.ui ?? null) === null ? "overview" : "ui"
 
 /** A job's UI as the Code tab edits it: its spec as JSON, its HTML as it is, or nothing. */

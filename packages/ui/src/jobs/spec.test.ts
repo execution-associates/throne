@@ -7,11 +7,12 @@ import {
   uiText,
   cardMatches,
   cardState,
-  cardTab,
+  firstTab,
   changedFiles,
   dependenciesOf,
   fileLanguage,
   filePaths,
+  fileRefs,
   freshName,
   keyOfShape,
   runStats,
@@ -293,6 +294,34 @@ test("the Code tab lists main.ts, the files beside it, then each folder's", () =
 })
 
 test("a card opens the job's own UI when it has one", () => {
-  expect(cardTab(job())).toBe("overview")
-  expect(cardTab(job({ spec: { code: "", ui: { html: "<p>" } } }))).toBe("ui")
+  expect(firstTab(job())).toBe("overview")
+  expect(firstTab(job({ spec: { code: "", ui: { html: "<p>" } } }))).toBe("ui")
+})
+
+test("a file's text links the job's other files it names", () => {
+  const paths = new Set(["main.ts", "src/duties.ts", "src/tap.ts", "triage/db.ts", "lib/index.ts"])
+  const named = (text: string, file = "src/duties.ts") =>
+    fileRefs(text, file, paths).map((ref) => [text.slice(ref.from, ref.to), ref.path])
+  expect(named(`import { a } from '../triage/db.ts'`)).toEqual([
+    ["../triage/db.ts", "triage/db.ts"],
+  ])
+  // As an import finds them: no extension, .js for a .ts file, a folder's index.
+  expect(named(`"./tap" "./tap.js" "../lib"`).map(([, path]) => path)).toEqual([
+    "src/tap.ts",
+    "src/tap.ts",
+    "lib/index.ts",
+  ])
+  // In prose: from the job's folder or beside it, without the sentence's full stop.
+  expect(named("// See triage/db.ts, [tap.ts] and main.ts.")).toEqual([
+    ["triage/db.ts", "triage/db.ts"],
+    ["tap.ts", "src/tap.ts"],
+    ["main.ts", "main.ts"],
+  ])
+  // Itself, packages, other paths and what is outside the job are no links.
+  expect(
+    named(`"./duties.ts" 'node:fs' 'effect' "/triage/db.ts" "x/main.ts" "../../main.ts" tap`),
+  ).toEqual([])
+  expect(fileRefs(`"./[id].ts"`, "main.ts", new Set(["[id].ts"])).map((ref) => ref.path)).toEqual([
+    "[id].ts",
+  ])
 })

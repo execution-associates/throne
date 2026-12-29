@@ -494,10 +494,14 @@ async function jobUi(s: System) {
     }),
     /Carousel.*is no component/,
   )
+  const notes = "# Greeter\nIts words are in lib/words.ts.\n"
   await s.tool("create_job", {
     name: "greeter",
     code: greeter,
-    files: { "lib/words.ts": 'export const words = ["Hello"]\n', "notes.md": "# Greeter\n" },
+    files: {
+      "lib/words.ts": 'export const words = ["Hello"] // as in ../notes.md\n',
+      "notes.md": notes,
+    },
     ui: { spec },
   })
   // Jobs opens on Pipelines; Scripts is a tab of its own.
@@ -509,7 +513,7 @@ async function jobUi(s: System) {
   await page.click('.jobs-tabs a[href="/scripts"]')
   await page.waitForSelector('.job-card[aria-label^="greeter:"]')
   await page.click('.job-card[aria-label^="greeter:"]')
-  await page.waitForFunction(() => location.pathname === "/jobs/greeter/ui")
+  await page.waitForFunction(() => location.pathname === "/jobs/greeter")
   const field = 'input[aria-label="Name"]'
   await page.waitForSelector(field)
   await page.click(field, { count: 3 })
@@ -534,44 +538,53 @@ async function jobUi(s: System) {
   await page.hover(".runs-hour:last-child button")
   await page.waitForSelector(tip, { visible: true })
   assert.match(await page.$eval(tip, (el) => el.textContent ?? ""), /1 run · 1 ok/)
-  // The Code tab has the UI beside the script, in its own editor.
+  // The Code tab opens on main.ts and has nothing of the UI, whose source the UI tab opens.
+  const editor = (label: string) => `.job-editor .cm-content[aria-label="${label}"]`
+  const link = (path: string) => `.job-editor .code-link[data-file="${path}"]`
+  const listed = async () => {
+    await page.click(".code-file .picker-trigger")
+    await page.waitForSelector(".picker-item")
+    return page.$$eval(".picker-item", (items) => items.map((one) => one.textContent))
+  }
   await page.goto(`${base}/jobs/greeter/code`)
-  await page.waitForSelector(".code-files button")
-  await page.$$eval(".code-files button", (buttons) =>
-    (buttons as HTMLElement[]).find((one) => one.textContent === "UI")!.click(),
-  )
+  await page.waitForSelector(editor("main.ts"))
+  assert.deepEqual(await listed(), ["main.ts", "notes.md", "lib/words.ts"])
+  await page.keyboard.press("Escape")
+  await page.click('.job-tabs a[href="/jobs/greeter"]')
+  await page.waitForSelector(".job-ui-edit")
+  await page.click(".job-ui-edit")
   await page.waitForFunction(() =>
     document.querySelector(".job-ui-editor .cm-content")?.textContent?.includes('"Greet"'),
   )
-  // And each file beside main.ts, which a save changes alone.
-  const openFile = (path: string) =>
-    page.$$eval(
-      ".code-files button",
-      (buttons, title) => (buttons as HTMLElement[]).find((one) => one.title === title)!.click(),
-      path,
-    )
-  assert.deepEqual(
-    await page.$$eval(".code-files button", (buttons) => buttons.map((one) => one.textContent)),
-    ["main.ts", "notes.md", "lib/words.ts", "UI"],
+  // A file named in another's text is a link to it, with a way back.
+  await listed()
+  await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>(".picker-item")]
+      .find((one) => one.textContent === "notes.md")!
+      .click(),
   )
-  await openFile("lib/words.ts")
-  const words = '.job-editor .cm-content[aria-label="lib/words.ts"]'
+  await page.waitForSelector(link("lib/words.ts"))
+  await page.click(link("lib/words.ts"))
+  await page.waitForSelector(editor("lib/words.ts"))
+  await page.click(".code-back")
+  await page.waitForSelector(link("lib/words.ts"))
+  await page.click(link("lib/words.ts"))
+  const words = editor("lib/words.ts")
   await page.waitForFunction(
     (selector) => document.querySelector(selector)?.textContent?.includes('["Hello"]'),
     {},
     words,
   )
   await page.screenshot({ path: `${captures}/job-files.png` })
-  await page.click(words)
+  // Focused, not clicked: a click could land on the link in it.
+  await page.focus(words)
   await page.keyboard.type("// said first\n")
   // An edit waits in the draft while another file is open, even one left at
   // once: typed and switched away from before the page does anything else.
   await page.evaluate(async () => {
     document.execCommand("insertText", false, "// and last")
     await Promise.resolve()
-    ;[...document.querySelectorAll<HTMLElement>(".code-files button")]
-      .find((one) => one.title === "notes.md")!
-      .click()
+    document.querySelector<HTMLElement>('.code-link[data-file="notes.md"]')!.click()
   })
   await page.waitForSelector('.job-editor .cm-content[aria-label="notes.md"]')
   await page.click(".code-save")
@@ -583,7 +596,7 @@ async function jobUi(s: System) {
   }, "the saved file")
   assert.match(saved.files["lib/words.ts"]!, /\/\/ and last/)
   assert.equal(saved.code, greeter)
-  assert.equal(saved.files["notes.md"], "# Greeter\n")
+  assert.equal(saved.files["notes.md"], notes)
 
   const html = `<!doctype html><title>Greeter</title>
 <button id="go">Greet from HTML</button><output id="out"></output>

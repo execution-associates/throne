@@ -11,7 +11,7 @@ import { describeCron, elapsed, when } from "../domain/time.ts"
 import {
   AppRoute,
   href,
-  JobTab,
+  JobPlace,
   jobRoute,
   jobsRoute,
   runRoute,
@@ -25,6 +25,7 @@ import { areaClass, fieldClass } from "../ui/Field.ts"
 import { Skeleton } from "../ui/Loading.ts"
 import { Modal } from "../ui/Modal.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
+import { Picker } from "../ui/Picker.ts"
 import { Segmented } from "../ui/Segmented.ts"
 import { SwitchBare } from "../ui/Switch.ts"
 import {
@@ -71,6 +72,7 @@ import {
   dependenciesOf,
   fileLanguage,
   filePaths,
+  firstTab,
   inputOf,
   mainFile,
   tabOf,
@@ -81,8 +83,6 @@ import {
   uiText,
 } from "./spec.ts"
 
-const Tab = Schema.Literals(["overview", ...JobTab.literals])
-type Tab = typeof Tab.Type
 const AddKind = Schema.Literals(["schedule", "webhook", "event"])
 const When = Schema.Literals(["cron", "once", "every"])
 const EventName = Schema.Literals(["agent_idle", "run_ended", "ask_changed"])
@@ -140,6 +140,9 @@ export const JobPageMessage = UiSchema.TaggedEnum({
   EditedFile: { path: Schema.String, code: Schema.String },
   EditedUi: { code: Schema.String },
   PickedFile: { file: Schema.String },
+  FollowedFile: { from: Schema.String, file: Schema.String },
+  ClickedFileBack: {},
+  ClickedEditUi: {},
   EditorRefused: { reason: Schema.String },
   ClickedSave: {},
   ClickedTest: {},
@@ -521,6 +524,8 @@ const Model = Schema.Struct({
   epoch: Schema.Number,
   /** The file the Code tab's editor shows: its path, or uiFile. */
   file: Schema.String,
+  /** The files its links were followed from, for the way back. */
+  trail: Schema.Array(Schema.String),
   saving: Schema.Boolean,
   testAfterSave: Schema.Boolean,
   editorError: Schema.NullOr(Schema.String),
@@ -656,7 +661,7 @@ const editorMessage = (event: CodeEvent): JobPageMessage =>
 
 export const JobPage = Html.component({
   name: "JobPage",
-  props: Schema.Struct({ name: Schema.String, tab: Tab, now: Schema.Number }),
+  props: Schema.Struct({ name: Schema.String, tab: JobPlace, now: Schema.Number }),
   model: Model,
   message: JobPageMessage,
   restore: false,
@@ -678,6 +683,7 @@ export const JobPage = Html.component({
       draft: null,
       epoch: 0,
       file: mainFile,
+      trail: [],
       saving: false,
       testAfterSave: false,
       editorError: null,
@@ -801,7 +807,12 @@ export const JobPage = Html.component({
       }),
     EditedUi: ($, { code }) =>
       $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, ui: code }) }),
-    PickedFile: ($, { file }) => $.evolve({ file }),
+    PickedFile: ($, { file }) => $.evolve({ file, trail: [] }),
+    FollowedFile: ($, { from, file }) => $.evolve({ file, trail: [...$.model.trail, from] }),
+    ClickedFileBack: ($) =>
+      $.evolve({ file: $.model.trail.at(-1) ?? mainFile, trail: $.model.trail.slice(0, -1) }),
+    ClickedEditUi: ($) =>
+      $.evolve({ file: uiFile, trail: [] }).run(go(jobRoute($.props.name, "code"))),
     EditorRefused: ($, { reason }) => $.evolve({ editorError: reason }),
     ClickedSave: ($) => {
       const job = $.model.job
@@ -1057,7 +1068,7 @@ export const JobPage = Html.component({
     ),
   ],
   view: (h, model) => {
-    const { name, now, tab } = h.props
+    const { name, now } = h.props
     const job = model.job
     const back = {
       href: href(jobsRoute(job === null ? "jobs" : tabOf(job.spec))),
@@ -1086,6 +1097,7 @@ export const JobPage = Html.component({
             .class(bodyClass)
             .children(Problem(h, model.error), Skeleton(h, { label: "Loading the job…", rows: 4 })),
         )
+    const tab = h.props.tab === "home" ? firstTab(job) : h.props.tab
     const last = job.recent[0]
     const settings = job.spec.settings ?? {}
     const draft = model.draft ?? draftOf(job)
@@ -1107,13 +1119,13 @@ export const JobPage = Html.component({
           ["settings", "Settings"],
         ] as const
       )
-        .filter(([one]) => one !== "ui" || job.spec.ui !== undefined)
+        .filter(([one]) => one !== "ui" || firstTab(job) === "ui")
         // What starts a pipeline is wired in it.
         .filter(([one]) => one !== "triggers" || !job.spec.pipeline)
         .map(([one, label]) => ({
           label: one === "code" && dirty ? `${label} •` : label,
           on: tab === one,
-          href: href(jobRoute(job.name, one)),
+          href: href(jobRoute(job.name, one === firstTab(job) ? "home" : one)),
         })),
     })
 
@@ -1510,6 +1522,11 @@ export const JobPage = Html.component({
             ? draft.code !== draft.codeBase
             : draft.files[path] !== draft.filesBase[path]
       const uiName = uiLanguage(draft.ui) === "html" ? "ui.html" : "ui.json"
+      const paths = filePaths(draft.files)
+      // The UI's source is opened from the UI tab, and listed only while it is open or changed.
+      const listed = [...paths, ...(file === uiFile || changed(uiFile) ? [uiFile] : [])]
+      const nameOf = (path: string) => (path === uiFile ? uiName : path)
+      const back = model.trail.at(-1)
       const named = draft.dependencies
       const imported = (job.imports ?? []).filter((one) => !(one in named))
       const resolved = job.build?.resolved ?? {}
@@ -1745,7 +1762,34 @@ export const JobPage = Html.component({
         )
       return h.div.class("flex min-w-0 flex-col gap-3").children(
         h.div.class("flex flex-wrap items-center gap-2").children(
-          h.code.class("font-mono text-13 text-strong").children(file === uiFile ? uiName : file),
+          back !== undefined &&
+            Button(h, {
+              kind: "quiet",
+              label: `← ${nameOf(back)}`,
+              ariaLabel: `Back to ${nameOf(back)}`,
+              hook: "code-back",
+            }).on("click", JobPageMessage.ClickedFileBack()),
+          listed.length === 1
+            ? h.code.class("font-mono text-13 text-strong").children(nameOf(file))
+            : h.div.class("code-file w-field max-w-full font-mono").children(
+                Picker(h, {
+                  key: "code-file",
+                  props: {
+                    label: "File",
+                    id: "code-file",
+                    value: file,
+                    placeholder: mainFile,
+                    items: listed.map((path) => ({
+                      value: path,
+                      label: nameOf(path),
+                      ...(changed(path) ? { note: "changed" } : {}),
+                    })),
+                    custom: false,
+                    disabled: false,
+                  },
+                  onEmit: { Chose: ({ value }) => JobPageMessage.PickedFile({ file: value }) },
+                }),
+              ),
           h.span
             .class("text-12", dirty ? "text-warn" : "text-muted")
             .children(dirty ? "changed, not saved" : `revision ${job.revision} · saved`),
@@ -1772,31 +1816,6 @@ export const JobPage = Html.component({
         model.editorError !== null && Problem(h, model.editorError),
         h.div.class("flex min-w-0 gap-4 max-lg:flex-col").children(
           h.div.class("flex min-w-0 flex-1 flex-col gap-2").children(
-            h.div
-              .class("code-files flex max-h-log flex-wrap gap-1 overflow-y-auto")
-              .attr("role", "group")
-              .attr("aria-label", "File")
-              .children(
-                [...filePaths(draft.files), uiFile].map((path) => {
-                  const cut = path.lastIndexOf("/") + 1
-                  return h.button
-                    .key(path)
-                    .class(
-                      "max-w-full truncate-1 rounded-chip border px-2 py-1 font-mono text-12",
-                      path === file
-                        ? "border-line bg-plate text-strong"
-                        : "border-transparent text-ink hover:bg-hover",
-                    )
-                    .attr("type", "button")
-                    .attr("title", path === uiFile ? "Its UI tab" : path)
-                    .attr("aria-pressed", path === file ? "true" : "false")
-                    .on("click", JobPageMessage.PickedFile({ file: path }))
-                    .children(
-                      cut > 0 && h.span.class("text-muted").children(path.slice(0, cut)),
-                      `${path === uiFile ? "UI" : path.slice(cut)}${changed(path) ? " •" : ""}`,
-                    )
-                }),
-              ),
             file !== uiFile
               ? CodeHost(h)
                   .key(`editor:${file}`)
@@ -1808,12 +1827,16 @@ export const JobPage = Html.component({
                       ? JobPageMessage.Edited({ code })
                       : JobPageMessage.EditedFile({ path: file, code }),
                   )
+                  .on("code-open", ({ path }) =>
+                    JobPageMessage.FollowedFile({ from: file, file: path }),
+                  )
                   .onMount(
                     CodeEditor({
                       code: file === mainFile ? draft.code : (draft.files[file] ?? ""),
                       epoch: model.epoch,
                       language: fileLanguage(file),
                       label: file,
+                      files: paths,
                     }).pipe(Mount.map(editorMessage)),
                   )
               : CodeHost(h)
@@ -1830,6 +1853,7 @@ export const JobPage = Html.component({
                       epoch: model.epoch,
                       language: uiLanguage(draft.uiBase),
                       label: uiLanguage(draft.uiBase) === "html" ? "ui.html" : "ui.json",
+                      files: [],
                     }).pipe(Mount.map(editorMessage)),
                   ),
             file === uiFile &&
@@ -2379,6 +2403,16 @@ export const JobPage = Html.component({
             tab !== "overview" &&
               job.description !== "" &&
               h.p.class("min-w-0 flex-1 truncate-1 text-13 text-muted").children(job.description),
+            tab === "ui" &&
+              firstTab(job) === "ui" &&
+              h.span
+                .class("ml-auto")
+                .children(
+                  Button(h, { kind: "quiet", label: "Edit source", hook: "job-ui-edit" }).on(
+                    "click",
+                    JobPageMessage.ClickedEditUi(),
+                  ),
+                ),
           ),
         Problem(h, model.error),
         tab === "overview"
