@@ -5,8 +5,8 @@
 // - A model, to Claude Code: its own agent mention, `@agent-throne:<type>`, of
 //   the subagent type the throne mod registers for it.
 // - A model, to omp: its own model mention, `^<provider>/<model>`.
-// - An omp role ("@slow"): a link with the model the role is now, since omp gives
-//   a subagent's work to an exact model only (`throne://model/omp/@slow/<model>`).
+// - An omp role ("@slow"): a link too. Which model that is depends on the session
+//   (its machine, preset and provider), so the omp extension says it there.
 // - The rest: a Markdown link, `[name](throne://machine/minime)`, which the mod
 //   and the omp extension explain to the session (mod/hooks/mentions.ts).
 //
@@ -85,20 +85,13 @@ export const ompModel = (selector: string, name: string): Mention => ({
   token: `^${selector}`,
 })
 
-/** An omp role, `@slow`, and the model it is set to: "" for one of omp's own it is not. */
-export const ompRole = (role: string, model: string): Mention => {
-  const label = role.replace(/^@/, "")
-  return {
-    kind: "model",
-    label,
-    detail: model === "" ? "omp's own pick" : model,
-    token: link("model", label, `omp/@${label}${model === "" ? "" : `/${model}`}`),
-  }
-}
+/** An omp role, `@slow`, and what its machine's config sets it to, "" for one it does not name. */
+export const ompRole = (role: string, model: string): Mention =>
+  linked("model", role.slice(1), `omp/${role}`, model === "" ? "omp's own pick" : model)
 
 /** The role an omp role's token names, as omp's --model takes it, or undefined for any other mention. */
 const roleOf = (token: string): string | undefined =>
-  /\(throne:\/\/model\/omp\/(@[^/)]+)[^)]*\)$/.exec(token)?.[1]
+  /\(throne:\/\/model\/omp\/(@[^)]+)\)$/.exec(token)?.[1]
 
 /** A model's own id: its selector without the provider. */
 const modelId = (selector: string): string => selector.slice(selector.indexOf("/") + 1)
@@ -326,6 +319,8 @@ const fit = (mention: Mention, query: string): number | undefined => {
   )
     return 1
   if (label.includes(query)) return 2
+  // A role goes by its name: its model's would put it ahead of that model.
+  if (roleOf(mention.token) !== undefined) return undefined
   return bare(mention.detail).includes(query) ? 3 : undefined
 }
 

@@ -321,11 +321,24 @@ export default function throne(pi) {
   registerRoutes(pi, url, terminal)
   registerDrafts(pi, url, terminal)
 
+  // A role's model is this session's: its preset and provider may set another than the config does.
+  const roleLine = (ctx, role) => {
+    const model = ctx.models?.resolve?.(role)
+    return model
+      ? `throne://model/omp/${role} is ${model.provider}/${model.id} in this session.`
+      : `throne://model/omp/${role} has no model in this session: tell the person, and use an ordinary subagent.`
+  }
+
   // What the throne:// links the chat writes for "@" are (mod/hooks/mentions.ts).
   pi.on("before_agent_start", (event, ctx) => {
     if (ctx.agent.kind !== "main") return
-    if (!/\]\(throne:\/\/(?:model|agent|bot|machine)\//.test(event.prompt ?? "")) return
-    return { message: { customType: "throne-mentions", content: MENTION_NOTE, display: false } }
+    const said = event.prompt ?? ""
+    if (!/\]\(throne:\/\/(?:model|agent|bot|machine)\//.test(said)) return
+    const roles = new Set(
+      Array.from(said.matchAll(/\]\(throne:\/\/model\/omp\/(@[^)\s]+)\)/g), (one) => one[1]),
+    )
+    const content = [MENTION_NOTE, ...Array.from(roles, (role) => roleLine(ctx, role))].join("\n")
+    return { message: { customType: "throne-mentions", content, display: false } }
   })
 
   let server

@@ -109,7 +109,12 @@ const boot = async (editor: Editor, options: Options = {}) => {
   }
   const ctx = context()
   const emit = async (name: string, event: object = {}, at: object = ctx) => {
-    for (const handler of handlers.get(name) ?? []) await handler(event, at)
+    const answers: unknown[] = []
+    for (const handler of handlers.get(name) ?? []) {
+      const answer = await handler(event, at)
+      if (answer !== undefined) answers.push(answer)
+    }
+    return answers
   }
   const call = (body: object = {}) =>
     fetch(`http://127.0.0.1:${throne.port}/api/draft/t77`, {
@@ -376,4 +381,20 @@ test("omp blocks text edits without an integer revision before sending a request
     method: "PATCH",
     body: { title: "Rename", terminal: "t77" },
   })
+})
+
+test("an omp role in the prompt is told as the model it is in this session", async () => {
+  const { ctx, emit } = await boot({ text: "" })
+  const models = {
+    resolve: (role: string) =>
+      role === "@slow" ? { provider: "throne-codex", id: "gpt-6.3-astra" } : undefined,
+  }
+  const prompt = "[slow](throne://model/omp/@slow) plans, [gone](throne://model/omp/@gone) checks"
+  const [told] = (await emit("before_agent_start", { prompt }, { ...ctx, models })) as Array<{
+    message: { content: string }
+  }>
+  expect(told!.message.content).toContain(
+    "throne://model/omp/@slow is throne-codex/gpt-6.3-astra in this session.",
+  )
+  expect(told!.message.content).toContain("throne://model/omp/@gone has no model in this session")
 })

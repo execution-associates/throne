@@ -23,8 +23,7 @@ export const loadMentionModels = async (source: string): Promise<ReadonlyArray<M
 /** omp's roles: the three it finds a model for by itself, then the others its config sets. */
 export const ompRoles = (aliases: Readonly<Record<string, string>>): ReadonlyArray<Mention> =>
   [...new Set(["@default", "@slow", "@smol", ...Object.keys(aliases)])].map((role) =>
-    // A role set to another role, or to several models, names no one model to hand work to.
-    ompRole(role, /^[^@\s,()]+\/[^\s,()]+$/.test(aliases[role] ?? "") ? aliases[role]! : ""),
+    ompRole(role, aliases[role] ?? ""),
   )
 
 /**
