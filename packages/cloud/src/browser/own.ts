@@ -119,6 +119,12 @@ export class Own {
       /** The page that is asked, the newest first; `wanted` alone, where one is named and is there. */
       readonly page: (wanted?: string) => Promise<string | null>
       readonly say: (page: string, text: string) => Promise<boolean>
+      /**
+       * The first number that nothing on any page has yet, in whichever Chrome: one that an agent read on a
+       * page before would else press something on the next.
+       */
+      readonly next: () => Promise<number>
+      readonly take: (next: number) => Promise<void>
     },
   ) {}
   /** `alone`: neither the person nor their answer began what the agent is at. */
@@ -144,9 +150,13 @@ export class Own {
       answerMs,
     )
     try {
-      if (!(await this.deps.say(page, JSON.stringify({ id, asked: { ...asked, agent, title } }))))
+      const from = await this.deps.next()
+      const what = JSON.stringify({ id, asked: { ...asked, agent, title, from } })
+      if (!(await this.deps.say(page, what)))
         throw new Error(missing)
       const got = await answer.promise
+      const next = Number((got as { next?: unknown } | null)?.next)
+      if (Number.isSafeInteger(next) && next > from) await this.deps.take(next)
       this.looked.delete(agent)
       this.looked.set(agent, page)
       if (this.looked.size > 200) this.looked.delete(this.looked.keys().next().value!)

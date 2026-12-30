@@ -338,6 +338,9 @@ export class Agents {
         deps.hold(this.prompts.settled(ask).catch(() => undefined))
         this.delivery.kick()
         this.moved()
+        // An open page shows it at once.
+        const frame = `event: ask\ndata: ${JSON.stringify({ ask })}\n\n`
+        deps.hold(deps.net.tell("chat", frame).catch(() => undefined))
       },
     })
     this.asks = {

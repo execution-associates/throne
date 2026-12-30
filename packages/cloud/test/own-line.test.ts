@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { fleet, said, stands, start, tool, until, uses } from "./agent.ts"
 import { declines } from "../src/browser/own-asks.ts"
+import { lineOf, make, plays, say } from "./bot.ts"
 import { script, vars } from "./outside.ts"
 import { as, base, useMachines } from "./running.ts"
 
@@ -11,9 +12,9 @@ useMachines({ ...vars, EXTENSION: "a".repeat(32) })
 const ann = as(whose, true)
 
 const asked: Array<Record<string, any>> = []
-/** Answers in the extension's place; nothing at all while it is undefined. */
-let answer: ((of: Record<string, any>) => object) | undefined = () => ({
-  value: { says: "shop.example.org in the person's own Chrome.", page: "Hello, Ann." },
+/** Answers in the extension's place, each page with three numbers; nothing at all while it is undefined. */
+let answer: ((of: Record<string, any>) => object) | undefined = ({ from }) => ({
+  value: { says: "shop.example.org in the person's own Chrome.", page: "Hello, Ann.", next: from + 3 },
 })
 let page: WebSocket
 /** Which page each thing was asked of. */
@@ -148,7 +149,50 @@ test("an answer lets it act there only by an option that doesn't decline, with t
   await until(async () => asked.length > before)
   expect(asked.at(-1)).toMatchObject({ agent, alone: true })
   expect(await others(agent)).toBe(true)
+  // Archived and taken up again it is at another address, and the page is told there too.
+  await stands(ann, agent, "done")
+  const { parked } = (await ann.ask("POST", "/api/terminals/park", { terminal: agent })).body
+  const { body } = await ann.ask("POST", `/api/parked/${parked.id}/resume`, {})
+  await until(() => others(body.address))
 }, 120_000)
+
+test("a bot's question is judged the same way", async () => {
+  const bot = await make(ann, "keeper")
+  const options = [
+    { id: "a", label: "Order them" },
+    { id: "b", label: "Leave it" },
+    { id: "c", label: "Something cheaper", declines: true },
+  ]
+  plays("ask me first", (asked) => ({
+    use: [
+      ["ask", { reply_token: lineOf(asked).of("reply_token"), question: "Order lamps?", options }],
+    ],
+  }))
+  plays("ask_id=", opens)
+  const alone = async (choice: string, mark = "") => {
+    await say(ann, "keeper", "ask me first")
+    const ask = await until(async () =>
+      (await ann.ask("GET", "/api/chat/asks")).body.asks.find((one: any) => one.state === "open"),
+    )
+    await stands(ann, bot.address, "done")
+    const before = asked.length
+    await ann.ask("POST", `/api/chat/asks/${ask.id}/answer${mark}`, { choice })
+    await until(async () => asked.length > before)
+    await stands(ann, bot.address, "done")
+    return asked.at(-1)!.alone as boolean
+  }
+  expect(await alone("a")).toBe(false)
+  for (const choice of ["b", "c"])
+    expect([choice, await alone(choice, lets)]).toEqual([choice, true])
+  // Somebody else has said something to it.
+  script("from another", ["Noted."])
+  await tool(ann, "send_bot", { name: "keeper", text: "from another" })
+  await until(() => others(bot.address))
+  await stands(ann, bot.address, "done")
+  expect(await alone("a")).toBe(true)
+  expect(await alone("a", lets)).toBe(false)
+  expect(await others(bot.address)).toBe(false)
+}, 90_000)
 
 test("what turns something down is known by its words too", () => {
   for (const one of [
@@ -191,13 +235,16 @@ test("a press goes to the Chrome where its number was read, or nowhere", async (
   await stands(ann, agent, "done")
   // The one that opened last is asked.
   expect(askedOf.at(-1)).toBe(other)
+  // The numbers go on from page to page and from Chrome to Chrome.
+  const { from } = asked.at(-1)!
+  expect(from).toBeGreaterThan(3)
   // Then the first one is loaded again, and is the last.
   page.close()
   page = await opensPage()
   script("press it", [uses("browser_press", { ref: 1 }), "I pressed."])
   await ann.ask("POST", `/api/terminals/${agent}/send`, { text: "press it" })
   await until(async () => (await said(ann, agent)).includes("I pressed."))
-  expect(asked.at(-1)!.do).toBe("press")
+  expect(asked.at(-1)).toMatchObject({ do: "press", from: from + 3 })
   expect(askedOf.at(-1)).toBe(other)
   const before = asked.length
   other.close()
@@ -207,6 +254,36 @@ test("a press goes to the Chrome where its number was read, or nowhere", async (
   await until(async () => (await said(ann, agent)).includes("I tried."))
   expect(asked).toHaveLength(before)
   expect(await said(ann, agent)).toContain("Read it again with browser_read")
+}, 60_000)
+
+test("a question of an agent's is on an open page at once", async () => {
+  const live = await fetch(`${base}/api/chat/stream`, {
+    headers: { "x-test-account": whose, "x-test-person": "1", accept: "text/event-stream" },
+  })
+  const heard: string[] = []
+  const reader = live.body!.getReader()
+  void (async () => {
+    for (let got = await reader.read(); !got.done; got = await reader.read())
+      heard.push(new TextDecoder().decode(got.value))
+  })().catch(() => undefined)
+  await until(async () => heard.join("").includes("events_cursor"))
+  const states = (id: string) =>
+    [...heard.join("").matchAll(/event: ask\ndata: (.*)\n/g)]
+      .map((one) => JSON.parse(one[1]!).ask)
+      .filter((one) => one.question === id)
+      .map((one) => one.state)
+  script("ask it now", [
+    uses("ask_user", { question: "Seen at once?", options: [{ id: "yes", label: "Yes" }] }),
+    "I asked.",
+  ])
+  await start(ann, "ask it now")
+  await until(async () => states("Seen at once?").includes("open"), 5000)
+  const { id } = (await ann.ask("GET", "/api/agent-asks")).body.asks.find(
+    (one: any) => one.question === "Seen at once?",
+  )
+  await ann.ask("POST", `/api/agent-asks/${id}/answer`, { choice: "yes" })
+  await until(async () => states("Seen at once?").includes("answered"), 5000)
+  await reader.cancel()
 }, 60_000)
 
 test("what is no longer waited for is known as that", async () => {

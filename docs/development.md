@@ -270,32 +270,47 @@ granted to each caller.
     - At what neither the person nor their answer began (a message to a bot, a mail, a job, another
       agent) an agent only reads, on listed sites, and asks for none. The machine says whose word it is
       (`Turns.byPerson`), and what isn't said counts as nobody's. A site can say "Also without you".
-    - An answer of the person's counts as their word, and a question can look more harmless than what it
-      opens. So under one that was asked at what they didn't begin throne says that the answer also lets
-      the agent act there, with a tick to take away (`browser/own-asks.ts`, `ui/src/now/OwnChromeLine.ts`).
+    - An answer of the person's counts as their word where they pressed an option that doesn't decline
+      (the agent marks those that do with `declines`, and Throne knows the usual words for it); one in
+      their own words lets nothing where there were options. Once somebody else has said something to the
+      agent (`cloud_sessions.clean`), the person's word is not enough by itself, as it may stand on what
+      that one said: the page then says that their message or answer also lets the agent act there, with a
+      tick, and sends that along (`?own_chrome=1`). What doesn't send it lets it only read. Nothing of it
+      is kept beforehand, and what isn't written down is a no (`browser/own-asks.ts`,
+      `ui/src/now/OwnChromeLine.ts`, `Turns.say`).
+    - Press and type go to the page of Throne that answered this agent's last look, as the numbers are of
+      that Chrome alone. The numbers go on over all pages and Chromes (`cloud:own-next`), so one from a page
+      before is nowhere on the next. What a page hears after it slept it first asks about (`/api/own-chrome/waits`).
     - The list can be turned off, by a press in the extension's window and Chrome's question after it:
       nothing that Throne, an agent or a page says does it. It opens any site at the person's word alone.
-    - Never: addresses at home or at work, by what Chrome connected to and not by their name
-      (`atHome`; the request itself has gone by then, a site that was at home once is refused by its name
-      until Chrome closes, and a router's own public IPv6 address isn't told from any other. Behind a
-      proxy Chrome may name the proxy's address, and then every site can look like one at home), pages of Throne's own or the browser's, and typing
-      a password, code or card number. No picture is made there, as what the person typed would be on it.
+    - Never: addresses at home or at work, by what Chrome connected to and not by their name (`atHome`).
+      The request itself has gone by then. A site that was at home once is refused by its name until Chrome
+      closes. A page from Chrome's cache, or from what the site keeps in the browser, comes without an
+      address: one of a site seen on the net before is let through; else it is had anew right after an open
+      or a followed link, and otherwise refused and left as it is. **Behind a proxy this can't be relied
+      on**: Chrome may name the proxy's address, and then every site can look like one at home, or none
+      does. A router's own public IPv6 address isn't told from any other.
+    - Chrome lets go of a `webRequest` listener while no site is allowed, and doesn't take it up again as
+      one is. So `listen()` takes both off and adds them anew with each permission.
+    - Never either: pages of Throne's own or the browser's, the hosts that the folder was made with
+      (`--never`), and typing a password, code or card number. No picture is made there, as what the person
+      typed would be on it.
     - Only a page whose origin is Throne's may ask. A page that an agent made and that is kept at
       Throne's address is shut off from the site (`sandbox`), and has the origin "null".
     - Stop agents in this browser ends it at once, and takes the tabs out of the group. What an agent has read it can pass on, as from any page. What was done
       there is listed in the window, and kept in that browser alone. Disconnect leaves nothing.
     - What is left open: with Read only, links are still followed as the person, so one that signs them
       out does that; and a site can offer a download.
-    - `test/own-chrome.test.ts` does all this in a whole Chrome but Chrome's own question, which nobody
-      can answer there; `test/own-line.test.ts` is the way from the agent to it. Settings › Connections
-      tells how it stands (`OwnChromePanel.ts`).
+    - `test/own-chrome.test.ts` does this in a whole Chrome with the sites let in from the start.
+      `test/own-chrome-person.test.ts` begins as a person does, with none: it has a screen of its own
+      (Xvfb), and answers Chrome's question with real keys (xdotool). `test/own-line.test.ts` is the way
+      from the agent to it. Settings › Connections tells how it stands (`OwnChromePanel.ts`).
   - What the site does for the extension:
     - `bun packages/cloud/scripts/extension.ts <folder> <the site's origin>` makes the folder, and says
       its id, which is made of the `key` in its manifest. Only pages of that origin may speak to it.
-      The folder is packed and put into Chrome's store, whose review wants a sentence on each
-      permission: `scripting` reads and presses in the tabs of the group, `tabs` and `tabGroups` find
-      and mark them, `storage` keeps the list, `webRequest` tells which address a page came from, and
-      the hosts are optional: each is asked for as the person lists it.
+      `--never <host>` names one that no agent gets to beside it, once for each: where one signs in,
+      where pages' frames are, where pages are shared. `--store` leaves out the `key`, which the store
+      doesn't take. What the store asks for is drafted in `docs/own-chrome-store.md`.
     - Before it is in the store, a person loads it from a folder: `docs/own-chrome-by-hand.md` says how,
       and what to try. `version` in the manifest has to rise with every upload to the store.
     - The store gives a new item a key of its own: that one's public half then goes into the manifest,

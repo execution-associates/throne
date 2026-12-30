@@ -321,6 +321,13 @@ test("with May act it types and presses; passwords stay the person's, and a site
   ).toContain("Only the person types passwords, codes and card numbers")
   // The page as it is now names its fields anew.
   got = await says({ do: "read" })
+  // One that was read on a page before is on none that comes later.
+  const old = refOf(got, "Order")
+  const next = await says({ do: "open", url: "http://shop.example.org", from: got.value.next })
+  expect(refOf(next, "Order")).toBeGreaterThan(old)
+  expect(text(await says({ do: "press", ref: old }))).toContain("isn't on the page any more")
+  expect(shop.orders).toBe(0)
+  got = next
   got = await says({ do: "type", ref: refOf(got, "How many"), text: "2", enter: false })
   expect(text(got)).toContain('"How many" = "2"')
   expect(text(await says({ do: "press", ref: refOf(got, "Order") }))).toContain("On its way.")

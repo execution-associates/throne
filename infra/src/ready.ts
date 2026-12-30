@@ -30,11 +30,12 @@ const LAYOUT = `
   # Whole, as an extension needs it.
   ls -d ~/browsers/chrome/*/chrome-linux64 >/dev/null 2>&1 ||
     (cd ~ && bunx @puppeteer/browsers install chrome@stable --path ~/browsers >/dev/null)
-  dpkg -s libnss3 libgbm1 libxkbcommon0 >/dev/null 2>&1 || {
+  # Chrome's own questions are answered on a screen, with keys (packages/cloud/test/own-chrome-person.test.ts).
+  dpkg -s libnss3 libgbm1 libxkbcommon0 xvfb xdotool >/dev/null 2>&1 || {
     $S apt-get update -qq >/dev/null
     $S env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libnspr4 libnss3 libatk1.0-0t64 \\
       libatk-bridge2.0-0t64 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 \\
-      libasound2t64 libcups2t64 libpango-1.0-0 libcairo2 libdrm2 libxshmfence1 fonts-liberation >/dev/null
+      libasound2t64 libcups2t64 libpango-1.0-0 libcairo2 libdrm2 libxshmfence1 fonts-liberation xvfb xdotool >/dev/null
   }`
 
 const DESKTOP = `

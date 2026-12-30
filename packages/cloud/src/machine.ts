@@ -96,6 +96,20 @@ export class Machine extends DurableObject<Env> {
   private async start(): Promise<Throne> {
     this.most = await this.env.HOST.most()
     const db = await opened(this.ctx.storage, this.room)
+    this.numbers = {
+      next: async () =>
+        Number(
+          (await db.get<{ value: string }>("SELECT value FROM kv WHERE key='cloud:own-next'"))
+            ?.value ?? 1,
+        ),
+      // Several agents may read at once: the highest stays.
+      take: (next) =>
+        db.run(
+          `INSERT INTO kv(key,value) VALUES('cloud:own-next',?) ON CONFLICT(key) DO UPDATE
+             SET value=max(CAST(value AS INTEGER),CAST(excluded.value AS INTEGER))`,
+          String(next),
+        ),
+    }
     const actions = await this.actionsOver(db)
     const { secrets, agents } = this.parts
     const { asks } = agents
@@ -244,11 +258,15 @@ export class Machine extends DurableObject<Env> {
     await this.shell?.left(page)
   }
 
+  /** The numbers on the pages that agents read there: they go on over all pages, and a restart. */
+  private numbers: { next(): Promise<number>; take(next: number): Promise<unknown> } | undefined
   /** The person's own Chrome (browser/own.ts). */
   private readonly own = this.env.EXTENSION
     ? new Own({
         page: (wanted) => this.env.AGENTS.ownPage(wanted),
         say: (page, text) => this.env.AGENTS.tellOwn(page, text),
+        next: () => this.numbers!.next(),
+        take: async (next) => void (await this.numbers!.take(next)),
       })
     : undefined
   async ownSaid(page: string, said: string): Promise<void> {

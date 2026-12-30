@@ -62,6 +62,7 @@ jobs:
           ln -s herdr-core "$HOME/.local/bin/hc"
           bunx @puppeteer/browsers install chrome-headless-shell@stable --path "$HOME/browsers"
           bunx @puppeteer/browsers install chrome@stable --path "$HOME/browsers"
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xdotool
           bun packages/cloud/scripts/shell.ts
       - name: Verify
         env:

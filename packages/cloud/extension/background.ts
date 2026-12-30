@@ -21,7 +21,13 @@ import {
 type Asked = { readonly machine: string; readonly account: string } & (
   | { readonly do: "hello" }
   // `alone`: neither the person nor their answer began what it is at. Unsaid, it is taken for that.
-  | ({ readonly agent: string; readonly title: string; readonly alone?: boolean } & (
+  // `from`: the first number for what is new on a page, as no two pages of any Chrome have the same.
+  | ({
+      readonly agent: string
+      readonly title: string
+      readonly alone?: boolean
+      readonly from?: number
+    } & (
       | { readonly do: "open"; readonly url: string }
       | { readonly do: "read" }
       | { readonly do: "press"; readonly ref: number }
@@ -411,10 +417,10 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
   const seen = async (did: string, fresh = false): Promise<Answer> => {
     const at = await place(of, fresh)
     await frame(at, title, did)
-    const { text } = await hand(at, "read", true)
+    const { text, next } = await hand(at, "read", true, Number(asked.from) || 1)
     await still(of)
     const how = at.reach === "read" ? "where you may only read" : "signed in as they are there"
-    return { says: `${at.site} in the person's own Chrome, ${how}.`, page: text }
+    return { says: `${at.site} in the person's own Chrome, ${how}.`, page: text, next }
   }
   busy++
   void show()
