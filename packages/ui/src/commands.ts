@@ -1,6 +1,7 @@
 // The app's requests, each a Command whose answer is a message. Reads put
 // what the server holds into the world; changes answer with a line for the
 // notice. Every one goes through client.ts.
+import { remember } from "./storage.ts"
 import { shownName } from "./domain/machineId.ts"
 import { lookAgain } from "./machines/follow.ts"
 import { tellOutcome } from "./machines/known.ts"
@@ -1451,6 +1452,17 @@ export const SaveAskMinimized = Command.make(
     Effect.promise(async () => {
       await request("PATCH", "/api/ui-state", { minimizedAsks: { [ask]: minimized } })
       return AppMessage.SavedAskMinimized({ ask })
+    }),
+)
+
+/** A chat's tick for the person's own Chrome, kept in this browser alone (now/OwnChromeLine.ts). */
+export const RememberOwnChrome = Command.make(
+  "app/RememberOwnChrome",
+  { args: { key: Schema.String, on: Schema.Boolean } },
+  ({ key, on }) =>
+    Effect.sync(() => {
+      remember(key, on ? "1" : "0")
+      return Component.noop
     }),
 )
 

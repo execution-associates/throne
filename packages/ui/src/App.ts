@@ -122,6 +122,7 @@ import {
   LoadUiState,
   SaveUiState,
   SaveAgentDefaults,
+  RememberOwnChrome,
   SaveAgentView,
   SaveAskMinimized,
   ExchangeDraft,
@@ -4379,8 +4380,11 @@ export const App = Html.component({
           }),
         )
       }
-      case "TurnedOwnChrome":
-        return $.set({ ...model, chromeOff: { ...model.chromeOff, [message.key]: !message.on } })
+      case "TurnedOwnChrome": {
+        const { key, on, keep } = message
+        const turned = $.set({ ...model, chromeOff: { ...model.chromeOff, [key]: !on } })
+        return keep ? turned.run(RememberOwnChrome.make({ key, on })) : turned
+      }
       case "UnqueuedChat": {
         // Back in the box, before whatever is being written there now.
         const { model: held, id } = backTo(model, message.id, message.owner)

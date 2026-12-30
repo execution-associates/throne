@@ -49,6 +49,7 @@ import {
   QueueToTerminal,
   RenameTerminal,
   ScrollChatToLatest,
+  RememberOwnChrome,
   SendToTerminal,
   LoadUsage,
   LoadMeeting,
@@ -1401,12 +1402,29 @@ describe("where somebody else has said something to an agent", () => {
         AppMessage.LoadedTranscript({ address: "t1", from: "", cursor: "s:1", records: [] }),
       )
       const box = HtmlLocator.role("textbox", { name: "Message Login fix" })
+      // Above the box it starts off; what is sent then is in the next case.
+      s.expect(tick).toBeChecked(false)
+      s.click(tick).expectHas(RememberOwnChrome)
+      s.resolve(RememberOwnChrome, Component.noop)
       s.expect(tick).toBeChecked()
       s.type(box, "Go on")
       s.click(button("Send")).expectHas(SendToTerminal)
       assert.isTrue(lets(s))
       s.resolve(SendToTerminal, Component.noop)
     }),
+  )
+  it.effect(
+    "the box's tick is remembered for this agent, and for no other that has its address",
+    () =>
+      Effect.gen(function* () {
+        const chat = { ...done("t1", 1), title: "Login fix", labels: others }
+        localStorage.setItem(`throne.own-chrome:agent:/t1:${chat.createdMs}`, "1")
+        const kept = yield* openAgentChat(chat)
+        kept.s.expect(tick).toBeChecked()
+        const another = yield* openAgentChat({ ...chat, createdMs: chat.createdMs + 1 })
+        another.s.expect(tick).toBeChecked(false)
+        localStorage.clear()
+      }),
   )
   it.effect("and without the tick, or without the line, it doesn't", () =>
     Effect.gen(function* () {
@@ -1417,8 +1435,7 @@ describe("where somebody else has said something to an agent", () => {
           LoadTranscript,
           AppMessage.LoadedTranscript({ address: "t1", from: "", cursor: "s:1", records: [] }),
         )
-        if (labels === others) s.click(tick).expect(tick).toBeChecked(false)
-        else s.expect(tick).toBeAbsent()
+        if (labels !== others) s.expect(tick).toBeAbsent()
         s.type(HtmlLocator.role("textbox", { name: "Message Login fix" }), "Go on")
         s.click(button("Send")).expectHas(SendToTerminal)
         // A tick that was taken away is said; where there is no line, nothing is.

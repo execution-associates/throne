@@ -278,7 +278,8 @@ granted to each caller.
       something to the agent (`cloud_sessions.clean`), the person's word is not enough by itself, as it
       may stand on what that one said: the page then says that their message or answer also lets the
       agent act there, with a tick, and sends along what the tick says (`?own_chrome=1` or `0`). A `0`
-      holds in any turn; what says nothing then lets it only read. Nothing of it
+      holds in any turn; what says nothing then lets it only read. Under a question the tick starts on;
+      above a chat's box it starts off, and the browser remembers it for that bot or agent. Nothing of it
       is kept beforehand, and what isn't written down is a no (`browser/own-asks.ts`,
       `ui/src/now/OwnChromeLine.ts`, `Turns.say`).
     - Press and type go to the page of Throne that answered this agent's last look, as the numbers are of

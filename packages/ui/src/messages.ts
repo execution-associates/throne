@@ -415,7 +415,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedUnqueue: { id: Schema.String, queued: Schema.String, edit: Schema.Boolean },
   /** A queued message taken back for editing: its text goes into the chat's box. */
   /** The tick under a question or above a chat's box, that lets the agent act in the person's own Chrome. */
-  TurnedOwnChrome: { key: Schema.String, on: Schema.Boolean },
+  TurnedOwnChrome: { key: Schema.String, on: Schema.Boolean, keep: Schema.Boolean },
   UnqueuedChat: {
     id: Schema.String,
     owner: Schema.optionalKey(Schema.String),

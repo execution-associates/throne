@@ -3,7 +3,9 @@
 // somebody else has said something to the agent since they last let it (cloud/src/agents/turns.ts, `say`);
 // the machine marks that on the agent itself, so it comes with the fleet, whichever machine is in front.
 //
-// The tick goes along with what is sent. Nothing is kept of it: what doesn't say so lets nothing.
+// The tick goes along with what is sent. The machine keeps nothing of it beforehand: what doesn't say
+// so lets nothing. Under a question it starts on. Above a chat's box it starts off, as it stands there
+// all day for a bot that gets mail, and this browser remembers what was chosen for that bot or agent.
 import type { Terminal } from "@throne/protocol"
 import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
@@ -12,13 +14,29 @@ import { botOf } from "../domain/fleet.ts"
 import { offMachine } from "../domain/machineId.ts"
 import { everyTerminal } from "../domain/others.ts"
 import { groupMembers } from "@throne/protocol"
-import { noMachine } from "../machines/machines.ts"
+import { machines, noMachine } from "../machines/machines.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
+import { remembered } from "../storage.ts"
 
 /** The machine's word for it (cloud/src/agents/agents.ts). */
 const othersLabel = "throne.browser.others"
-const chatTick = (terminal: Terminal) => `chat:${terminal.address}`
+/**
+ * What this browser remembers a chat's tick under: a bot by its name, an agent by the number on its
+ * machine and when it was made, so that no other is ever taken for it.
+ */
+export const chatTick = (terminal: Terminal): string => {
+  const { machine = machines()?.front()?.id ?? "", local } = offMachine(terminal.address)
+  const bot = botOf(terminal)
+  const who =
+    bot === null ? `agent:${machine}/${local}:${terminal.createdMs}` : `bot:${machine}/${bot}`
+  return `throne.own-chrome:${who}`
+}
+const onByChat = (model: AppModel, terminal: Terminal): boolean => {
+  const key = chatTick(terminal)
+  const off = model.chromeOff[key]
+  return off === undefined ? remembered(key) === "1" : !off
+}
 export const opensChrome = (terminal: Terminal | undefined): boolean =>
   terminal?.labels[othersLabel] !== undefined
 
@@ -42,7 +60,7 @@ const askTick = (asks: ReadonlyArray<Ask>, ask: Ask) =>
  * the tick is on.
  */
 export const letsByChat = (model: AppModel, terminal: Terminal): boolean | undefined =>
-  opensChrome(terminal) ? model.chromeOff[chatTick(terminal)] !== true : undefined
+  opensChrome(terminal) ? onByChat(model, terminal) : undefined
 
 /**
  * The same of an answer: `option` is the one that is pressed, null for the person's own words, and left
@@ -78,6 +96,7 @@ const Line = (
   on: boolean,
   key: string,
   words: string,
+  keep = false,
 ): View.Content<AppMessage, never> =>
   h.label
     .key("own-chrome-line")
@@ -87,7 +106,7 @@ const Line = (
         .attr("type", "checkbox")
         .class("mt-1 flex-none")
         .checked(on)
-        .on("change", () => AppMessage.TurnedOwnChrome({ key, on: !on })),
+        .on("change", () => AppMessage.TurnedOwnChrome({ key, on: !on, keep })),
       h.span.children(words),
     )
 
@@ -98,6 +117,7 @@ export const OwnChromeChatLine = (h: Html.H<AppMessage>, model: AppModel, termin
     letsByChat(model, terminal) === true,
     chatTick(terminal),
     "This also lets it act in my own Chrome, on the sites I allowed there. Somebody else has written to it meanwhile.",
+    true,
   )
 
 /** For the whole card: where it holds several questions, the one tick is for all of them. */
