@@ -33,7 +33,7 @@ const paths =
         "/settings/agents/naming",
         "/settings/models/providers",
         "/settings/notifications/devices",
-        "/settings/connections",
+        "/connections",
         "/settings/server/advanced",
       ]
 

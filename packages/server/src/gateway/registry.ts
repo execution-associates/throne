@@ -30,7 +30,7 @@ export interface GatewayOptions {
    * endpoint of different houses are refused in any case (`oneHouse`, credentials.ts).
    */
   ownCallbacks?: boolean
-  /** What stdio servers need: Settings › Connections › Secrets and herdr-core's machines. */
+  /** What stdio servers need: Connections › Secrets and herdr-core's machines. */
   stdio?: StdioOptions
 }
 export type Caller = {
@@ -295,7 +295,7 @@ export class Registry {
       if (!envName.test(name)) throw new ActionError(`invalid environment variable name ${name}`)
       if (value.startsWith("op://") || value.startsWith("env:"))
         throw new ActionError(
-          `${name}: env holds plain values; name a secret from Settings › Connections › Secrets in secrets instead`,
+          `${name}: env holds plain values; name a secret from Connections › Secrets in secrets instead`,
         )
     }
     for (const name of secrets ?? [])

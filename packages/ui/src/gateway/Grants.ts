@@ -23,8 +23,8 @@ import {
   listServers,
   listSkills,
 } from "./client.ts"
+import { Principals, resolve } from "./reach.ts"
 
-export const Principals = S.Array(S.Struct({ id: S.String, label: S.String }))
 const Shared = S.Literals(["agents", "bots"])
 const Access = S.Struct({
   policy: Policy,
@@ -59,25 +59,9 @@ export const GrantMessage = UiSchema.TaggedEnum({
 })
 const M = GrantMessage
 
-const sharedOf = (id: string): typeof Shared.Type =>
-  id === "bots" || id.startsWith("bot:") ? "bots" : "agents"
 const everyone = { agents: "all agents", bots: "all bots" } as const
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`
 const usable = (access: Access) => access.skills.filter((s) => s.name && !s.problem)
-/** What a bot or agent gets, and whose grants say so. */
-export function resolve(access: Access, id: string) {
-  const shared = sharedOf(id)
-  const own = id !== shared && access.custom.includes(id)
-  const all = shared === "bots" ? access.policy.botsDefault : access.policy.agentsDefault
-  const source = own ? id : shared
-  return {
-    shared,
-    own,
-    everything: !own && all !== "custom",
-    source,
-    grants: access.grants.filter((g) => g.principal === source),
-  }
-}
 /** Everything on offer now, as grants of its own: where picking starts from. */
 const everything = (access: Access, principal: string): Grant[] => [
   ...access.servers
@@ -95,7 +79,7 @@ function summary(access: Access, id: string) {
     (g) => g.kind === "skill" && usable(access).some((s) => s.name === g.target),
   ).length
   return servers || skills
-    ? [servers && plural(servers, "server"), skills && plural(skills, "skill")]
+    ? [servers && plural(servers, "app"), skills && plural(skills, "skill")]
         .filter(Boolean)
         .join(" · ")
     : "Nothing"
@@ -347,7 +331,7 @@ export const GrantEditor = Html.component({
                     .value(m.filter)
                     .on("input", ({ value }) => M.FilteredTools({ value })),
                 !shown.length
-                  ? Empty(h, m.filter ? "No matching tools." : "This server lists no tools.")
+                  ? Empty(h, m.filter ? "No matching tools." : "This app lists no tools.")
                   : h.div.class("max-h-pre overflow-y-auto").children(
                       shown.map(([name, text]) =>
                         h.label
@@ -405,7 +389,8 @@ export const GrantEditor = Html.component({
           offered.push({ id, name: id, note: "gone", text: "", tools: 0 })
       const rows = offered.filter((o) => matches(`${o.id} ${o.name} ${o.text}`, m.query))
       const has = (id: string) => all || granted.has(id)
-      const title = kind === "server" ? "Servers" : "Skills"
+      const noun = kind === "server" ? "app" : "skill"
+      const title = kind === "server" ? "Apps" : "Skills"
       // All and None act on the rows in view, so a search narrows them too.
       const missing = rows.filter((o) => !granted.has(o.id) && o.note !== "gone")
       const held = rows.flatMap((o) => granted.get(o.id) ?? [])
@@ -419,7 +404,7 @@ export const GrantEditor = Html.component({
             .children(`${offered.filter((o) => has(o.id)).length} of ${offered.length}`),
           editable &&
             offered.length > 1 && [
-              Button(h, { kind: "link", label: "All", ariaLabel: `Give every ${kind}` })
+              Button(h, { kind: "link", label: "All", ariaLabel: `Give every ${noun}` })
                 .disabled(saving || !missing.length)
                 .on(
                   "click",
@@ -433,7 +418,7 @@ export const GrantEditor = Html.component({
                     revoke: false,
                   }),
                 ),
-              Button(h, { kind: "link", label: "None", ariaLabel: `Take every ${kind} away` })
+              Button(h, { kind: "link", label: "None", ariaLabel: `Take every ${noun} away` })
                 .disabled(saving || !held.length)
                 .on("click", M.ToggledMany({ grants: held, revoke: true })),
             ],
@@ -444,9 +429,9 @@ export const GrantEditor = Html.component({
             ? Empty(
                 h,
                 m.query
-                  ? `No matching ${kind}s.`
+                  ? `No matching ${noun}s.`
                   : kind === "server"
-                    ? "No servers yet. Add one under Servers."
+                    ? "No apps yet. Add one under Apps."
                     : "No skills yet. Add a skill folder under Skills.",
               )
             : h.ul.class("divide-y divide-line").children(
@@ -516,8 +501,15 @@ export const GrantEditor = Html.component({
         access.servers.length + usable(access).length > 8 &&
         h.input
           .class(fieldClass("max-w-field"))
-          .attr("aria-label", "Find a server or skill")
-          .attr("placeholder", show === "all" ? "Find a server or skill" : `Find a ${show}`)
+          .attr("aria-label", "Find an app or skill")
+          .attr(
+            "placeholder",
+            show === "all"
+              ? "Find an app or skill"
+              : show === "server"
+                ? "Find an app"
+                : "Find a skill",
+          )
           .value(m.query)
           .on("input", ({ value }) => M.Searched({ value })),
       show !== "skill" && checklist(source, all, editable, "server"),
@@ -569,7 +561,7 @@ export const GrantEditor = Html.component({
             .class("text-12 text-muted wrap-anywhere")
             .children(
               at.everything
-                ? `Every server, tool and skill, including ones added later. `
+                ? `Every app, tool and skill, including ones added later. `
                 : `Only what is ticked below. `,
               followers.length
                 ? `${plural(followers.length, at.shared === "bots" ? "bot" : "agent")} ${followers.length === 1 ? "follows" : "follow"} this: ${followers.map((p) => labelOf(p.id)).join(", ")}.`
@@ -618,7 +610,7 @@ export const GrantEditor = Html.component({
             at.own
               ? "Only what is ticked below. A tick saves at once."
               : at.everything
-                ? `Follows ${group}: every server, tool and skill. Pick “Its own” to take some away.`
+                ? `Follows ${group}: every app, tool and skill. Pick “Its own” to take some away.`
                 : `Follows ${group}: ${summary(access, id).toLowerCase()}. Pick “Its own” to change it for ${name} alone.`,
           ),
         ...lists(at.source, at.everything, at.own),

@@ -209,7 +209,7 @@ export class Credentials {
     if (!metadata.registration_endpoint) {
       if (supportsDocument)
         throw new ActionError(
-          "This server requires a published client metadata document for automatic registration. Turn on client metadata in Settings.",
+          "This server requires a published client metadata document for automatic registration. Turn on client metadata in Connections › Gateway settings.",
           409,
           "needs_client_metadata",
         )
@@ -679,7 +679,7 @@ export class Credentials {
           ok: false,
           id,
           reason:
-            "The OAuth client secret could not be read. Check it in Settings, then start a new connection.",
+            "The OAuth client secret could not be read. Check it in Connections, then start a new connection.",
         }
       const code = errorCode((error as { errorCode?: unknown })?.errorCode)
       // A refusal the SDK could not parse has a message that quotes the raw body: leave it out.

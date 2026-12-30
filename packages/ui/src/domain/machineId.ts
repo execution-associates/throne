@@ -79,13 +79,13 @@ export const shownName = (name: string): string => offMachine(name).local
  * name after a word of their own (`kids:t1`, `bot:clem`).
  */
 export const keyOn = (machine: string, key: string): string => {
-  const [, word, rest] = /^(kids|bot|agent):([\s\S]+)$/.exec(key) ?? []
+  const [, word, rest] = /^(kids|bot|agent|doc|page):([\s\S]+)$/.exec(key) ?? []
   return word && rest ? `${word}:${onMachine(machine, rest)}` : onMachine(machine, key)
 }
 export const keyOff = (
   key: string,
 ): { readonly machine: string | undefined; readonly key: string } => {
-  const [, word = "", rest = key] = /^((?:kids|bot|agent):)([\s\S]+)$/.exec(key) ?? []
+  const [, word = "", rest = key] = /^((?:kids|bot|agent|doc|page):)([\s\S]+)$/.exec(key) ?? []
   const { machine, local } = offMachine(rest)
   return { machine, key: `${word}${local}` }
 }

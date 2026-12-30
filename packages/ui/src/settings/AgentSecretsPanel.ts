@@ -5,7 +5,9 @@ import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
-import { Panel } from "../ui/Panel.ts"
+import { Segmented } from "../ui/Segmented.ts"
+import { connectionsRoute, href } from "../routes.ts"
+import { Intro, Panel } from "../ui/Panel.ts"
 import { Table, Trunc } from "../ui/Table.ts"
 import {
   type AgentSecret,
@@ -20,11 +22,23 @@ import { Confirm, Empty, ErrorLine, State } from "./parts.ts"
 const Field = Schema.Literals(["name", "value", "note", "host", "header", "template"])
 type Field = typeof Field.Type
 
+const Show = Schema.Literals(["All", "In Throne", "Linked", "Problems"])
+type Show = typeof Show.Type
+/** Which secrets each choice shows. */
+const showing: Record<Show, (secret: AgentSecret) => boolean> = {
+  All: () => true,
+  "In Throne": (one) => one.linked === undefined && one.onePassword === undefined,
+  Linked: (one) => one.linked !== undefined || one.onePassword !== undefined,
+  Problems: (one) => one.problem !== undefined,
+}
+
 export const AgentSecretsPanelMessage = UiSchema.TaggedEnum({
   Loaded: { loaded: AgentSecrets },
   FailedLoad: { reason: Schema.String, absent: Schema.Boolean },
   Edited: { field: Field, value: Schema.String },
   Searched: { query: Schema.String },
+  PickedShow: { show: Show },
+  ClickedAdd: {},
   Saved: {},
   SucceededSave: { loaded: AgentSecrets, name: Schema.String },
   ClickedEdit: { name: Schema.String },
@@ -132,9 +146,7 @@ const standing = <M>(h: Html.H<M>, secret: AgentSecret) => {
   if (secret.problem !== undefined) return h.span.class("text-12 text-bad").children(secret.problem)
   if (secret.served > 0) {
     const times = secret.served === 1 ? "Served once" : `Served ${secret.served} times`
-    return State(
-      h,
-      "running",
+    return h.span.children(
       secret.readBy === undefined ? times : `${times}, last to ${secret.readBy}`,
     )
   }
@@ -144,21 +156,32 @@ const standing = <M>(h: Html.H<M>, secret: AgentSecret) => {
 /** Where else it goes: the host the tap sends it to, the jobs that read it. */
 const uses = <M>(h: Html.H<M>, secret: AgentSecret) => {
   const jobs = secret.usedBy ?? []
-  return h.div
-    .class("flex flex-col gap-1 text-12 text-muted")
-    .children(
-      standing(h, secret),
-      secret.send !== undefined &&
-        h.span.children(`Sent to ${secret.send.host} as ${secret.send.header}`),
-      jobs.length > 0 &&
-        h.span.children(
-          `Used by ${jobs.length === 1 ? "1 job" : `${jobs.length} jobs`}: ${jobs.join(", ")}`,
-        ),
-    )
+  const apps = secret.apps ?? []
+  return h.div.class("flex flex-col gap-1 text-12 text-muted").children(
+    standing(h, secret),
+    secret.send !== undefined &&
+      h.span.children(`Sent to ${secret.send.host} as ${secret.send.header}`),
+    jobs.length > 0 &&
+      h.span.children(
+        `Used by ${jobs.length === 1 ? "1 job" : `${jobs.length} jobs`}: ${jobs.join(", ")}`,
+      ),
+    apps.length > 0 &&
+      h.span.children(
+        `Used by ${apps.length === 1 ? "1 app" : `${apps.length} apps`}: `,
+        apps.flatMap((app, at) => [
+          at > 0 && ", ",
+          h.a
+            .key(app)
+            .class("text-accent no-underline hover:underline")
+            .attr("href", href(connectionsRoute("apps", app)))
+            .children(app),
+        ]),
+      ),
+  )
 }
 
 /**
- * Settings › Connections › Secrets: every key throne keeps, one kind. Each has a name (the
+ * Connections › Secrets: every key throne keeps, one kind. Each has a name (the
  * variable `throne secret exec` sets), a note, a value typed into a masked
  * field (kept in throne, or an op://vault/item/field reference read from
  * 1Password and cached for an hour), and optionally a host throne's tap sends
@@ -171,6 +194,8 @@ export const AgentSecretsPanel = Html.component({
   props: Schema.Struct({
     /** Whether throne is on a machine: 1Password, the tap and a command to hand a value to are there. */
     machine: Schema.Boolean,
+    /** What it opens searching for: one secret's name, from a link to it. */
+    find: Schema.optionalKey(Schema.String),
   }),
   model: Schema.Struct({
     loaded: Schema.NullOr(AgentSecrets),
@@ -183,6 +208,9 @@ export const AgentSecretsPanel = Html.component({
     confirming: Schema.NullOr(Schema.String),
     /** What the list is narrowed to. */
     query: Schema.String,
+    show: Show,
+    /** Whether the form for a new one is open. */
+    adding: Schema.Boolean,
   }),
   message: AgentSecretsPanelMessage,
   events: SettingsSectionEvents,
@@ -197,13 +225,17 @@ export const AgentSecretsPanel = Html.component({
       error: null,
       saving: false,
       confirming: null,
-      query: "",
+      query: $.props.find ?? "",
+      show: "All",
+      adding: false,
     }).run(LoadAgentSecrets.make()),
   update: {
     Loaded: ($, { loaded }) => $.evolve({ loaded, error: null }),
     FailedLoad: ($, { reason, absent }) => $.evolve({ absent, error: absent ? null : reason }),
     Edited: ($, { field, value }) => $.evolve({ draft: (draft) => ({ ...draft, [field]: value }) }),
     Searched: ($, { query }) => $.evolve({ query }),
+    PickedShow: ($, { show }) => $.evolve({ show }),
+    ClickedAdd: ($) => $.evolve({ adding: true, editing: null, error: null, draft: emptyDraft }),
     Saved: ($) => {
       if ($.model.saving) return $.model
       const { name, value, note, host, header, template } = $.model.draft
@@ -224,13 +256,14 @@ export const AgentSecretsPanel = Html.component({
       )
     },
     SucceededSave: ($, { loaded, name }) =>
-      $.evolve({ loaded, draft: emptyDraft, editing: null, saving: false }).emit(
+      $.evolve({ loaded, draft: emptyDraft, editing: null, adding: false, saving: false }).emit(
         SettingsSectionEvents.Noticed({ text: `Saved ${name}.` }),
       ),
     ClickedEdit: ($, { name }) => {
       const secret = $.model.loaded?.secrets.find((one) => one.name === name)
       return $.evolve({
         editing: name,
+        adding: false,
         error: null,
         draft: {
           name,
@@ -242,7 +275,7 @@ export const AgentSecretsPanel = Html.component({
         },
       })
     },
-    ClickedNew: ($) => $.evolve({ editing: null, error: null, draft: emptyDraft }),
+    ClickedNew: ($) => $.evolve({ editing: null, adding: false, error: null, draft: emptyDraft }),
     ClickedRemove: ($, { name }) => $.evolve({ confirming: name }),
     ClickedKeep: ($) => $.evolve({ confirming: null }),
     ConfirmedRemove: ($, { name }) =>
@@ -260,16 +293,21 @@ export const AgentSecretsPanel = Html.component({
     const panel = {
       title: "Secrets",
       hook: "agent-secrets",
-      description: !machine
-        ? "Every key your jobs and connected apps use, kept sealed. A job gets one by naming it in its settings. Wherever a value would show, in a chat, a file an agent reads or a tool's answer, it stands as ⟨secret NAME⟩: no agent here is given it. A value is never shown here, and only you change them, signed in on this page."
-        : "Every key your agents, bots and jobs use, kept sealed. A command gets one with throne secret exec NAME -- command, a job by naming it in its settings, an API by sending it to its host as a header. Every value is masked as ⟨secret NAME⟩ in what a session sends its model; an agent can reveal one (read_secret) or unmask it in its own session. A value is never shown here, and they change only from this machine's own throne, never through Access.",
     }
+    const about = !machine
+      ? "Every key your jobs and connected apps use, kept sealed. A job gets one by naming it in its settings. Wherever a value would show, in a chat, a file an agent reads or a tool's answer, it stands as ⟨secret NAME⟩: no agent here is given it. A value is never shown here, and only you change them, signed in on this page."
+      : "A command gets one with throne secret exec NAME -- command, a job or an app by naming it, an API by having it sent to its host as a header. Agents see ⟨secret NAME⟩ in place of a value unless they ask to reveal it. Values are never shown here, and change only from this machine's own throne, never through Access."
     const error = model.error !== null && ErrorLine(h, model.error)
     if (model.absent) return Panel(h, panel, Empty(h, "Not available on this throne."))
     if (model.loaded === null)
       return Panel(h, panel, error, model.error === null && Loading(h, "Loading the secrets…"))
     const all = model.loaded.secrets
-    const found = matching(all, model.query)
+    // A choice whose secrets are gone (the last problem solved) reads as All.
+    const show = all.some(showing[model.show]) ? model.show : "All"
+    const found = matching(all.filter(showing[show]), model.query)
+    const choices = Show.literals
+      .map((label) => ({ label, count: all.filter(showing[label]).length }))
+      .filter((one) => one.label === "All" || one.count > 0)
     const secrets = found.slice(0, shownMost)
     const draft = model.draft
     const editing = model.editing
@@ -307,11 +345,91 @@ export const AgentSecretsPanel = Html.component({
       (editing !== null || draft.value.trim() !== "") &&
       (draft.host.trim() === "" || draft.header.trim() !== "") &&
       !model.saving
+    // The form takes the list's place, so it is where the eye is however long the list.
+    if (model.adding || editing !== null)
+      return Panel(
+        h,
+        { hook: "agent-secrets", title: editing === null ? "Add a secret" : `Change ${editing}` },
+        error,
+        Form(
+          h,
+          input(
+            "name",
+            "Name",
+            { placeholder: "RUNPOD_API_KEY", readonly: editing !== null },
+            machine
+              ? "The variable throne secret exec sets: letters, digits and underscores."
+              : "What a job calls it: letters, digits and underscores.",
+          ),
+          input(
+            "value",
+            "Value",
+            { type: "password", placeholder: editing === null ? "" : "Leave empty to keep it" },
+            !machine
+              ? editing === null
+                ? "The key itself, kept sealed and never shown again."
+                : "A new value replaces the saved one; left empty, the saved one stays."
+              : editing === null
+                ? "The key itself, kept in throne and never shown again, or op://vault/item/field to read it from 1Password."
+                : "A new value or op:// reference replaces the saved one; left empty, the saved one stays.",
+          ),
+          input("note", "Note", { placeholder: "What it is for" }, "Optional."),
+          machine &&
+            input(
+              "host",
+              "Send to host",
+              { placeholder: "api.example.com" },
+              "Optional: throne's tap sets it as a header on every request your sessions make to this one host, so they call the API without holding the key. Empty: not sent.",
+            ),
+          machine &&
+            draft.host.trim() !== "" &&
+            input(
+              "header",
+              "Header",
+              { placeholder: "Authorization" },
+              "The header that carries it.",
+            ),
+          machine &&
+            draft.host.trim() !== "" &&
+            input(
+              "template",
+              "Header value",
+              { placeholder: "Bearer {secret}" },
+              "{secret} is where the key goes; empty: the key alone.",
+            ),
+        ),
+        h.div.class("flex gap-3").children(
+          Button(h, {
+            kind: "primary",
+            label: model.saving ? "Saving…" : editing === null ? "Add" : "Save",
+            pending: model.saving,
+          })
+            .attr("disabled", ready ? undefined : "")
+            .on("click", M.Saved()),
+          Button(h, { kind: "quiet", label: "Cancel" }).on("click", M.ClickedNew()),
+        ),
+      )
     const searchId = h.id("agent-secrets-search")
     return Panel(
       h,
-      panel,
+      {
+        ...panel,
+        actions: [Button(h, { kind: "primary", label: "Add secret" }).on("click", M.ClickedAdd())],
+      },
+      Intro(h, about),
       error,
+      choices.length > 1 &&
+        h.div.class("overflow-x-auto").children(
+          Segmented(h, {
+            label: "Show",
+            items: choices.map(({ label, count }) => ({
+              label,
+              count,
+              on: show === label,
+              message: M.PickedShow({ show: label }),
+            })),
+          }),
+        ),
       // Shown while a search is on, too: it can never hide a filter it set.
       (all.length > 8 || model.query !== "") &&
         h.div.class("flex flex-col gap-1").children(
@@ -341,17 +459,20 @@ export const AgentSecretsPanel = Html.component({
               stack: true,
               columns: [
                 { label: "Name" },
-                { label: "Note" },
-                { label: "Value" },
-                { label: "Use" },
+                { label: "Note", wrap: true },
+                { label: "Use", wrap: true },
                 { label: "Actions", hidden: true },
               ],
               rows: secrets.map((secret) => ({
                 key: secret.name,
                 cells: [
-                  h.span.class("font-mono text-13 text-strong").children(secret.name),
+                  h.div
+                    .class("flex min-w-0 flex-col gap-1")
+                    .children(
+                      h.span.class("font-mono text-13 text-strong").children(secret.name),
+                      Trunc(h, source(secret), "text-12 text-muted"),
+                    ),
                   h.span.class("text-12 text-muted").children(secret.note ?? ""),
-                  Trunc(h, source(secret), "font-mono text-12 text-muted"),
                   uses(h, secret),
                   model.confirming === secret.name
                     ? Confirm(h, {
@@ -379,67 +500,6 @@ export const AgentSecretsPanel = Html.component({
                 ],
               })),
             }),
-      h.h3
-        .class("text-13 text-strong")
-        .children(editing === null ? "Add a secret" : `Change ${editing}`),
-      Form(
-        h,
-        input(
-          "name",
-          "Name",
-          { placeholder: "RUNPOD_API_KEY", readonly: editing !== null },
-          machine
-            ? "The variable throne secret exec sets: letters, digits and underscores."
-            : "What a job calls it: letters, digits and underscores.",
-        ),
-        input(
-          "value",
-          "Value",
-          { type: "password", placeholder: editing === null ? "" : "Leave empty to keep it" },
-          !machine
-            ? editing === null
-              ? "The key itself, kept sealed and never shown again."
-              : "A new value replaces the saved one; left empty, the saved one stays."
-            : editing === null
-              ? "The key itself, kept in throne and never shown again, or op://vault/item/field to read it from 1Password."
-              : "A new value or op:// reference replaces the saved one; left empty, the saved one stays.",
-        ),
-        input("note", "Note", { placeholder: "What it is for" }, "Optional."),
-        machine &&
-          input(
-            "host",
-            "Send to host",
-            { placeholder: "api.example.com" },
-            "Optional: throne's tap sets it as a header on every request your sessions make to this one host, so they call the API without holding the key. Empty: not sent.",
-          ),
-        machine &&
-          draft.host.trim() !== "" &&
-          input(
-            "header",
-            "Header",
-            { placeholder: "Authorization" },
-            "The header that carries it.",
-          ),
-        machine &&
-          draft.host.trim() !== "" &&
-          input(
-            "template",
-            "Header value",
-            { placeholder: "Bearer {secret}" },
-            "{secret} is where the key goes; empty: the key alone.",
-          ),
-      ),
-      h.div.class("flex gap-3").children(
-        Button(h, {
-          kind: "primary",
-          label: model.saving ? "Saving…" : editing === null ? "Add" : "Save",
-          pending: model.saving,
-        })
-          .attr("disabled", ready ? undefined : "")
-          .on("click", M.Saved()),
-        editing !== null &&
-          Button(h, { kind: "quiet", label: "Cancel" }).on("click", M.ClickedNew()),
-      ),
     )
   },
 })

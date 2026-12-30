@@ -2,7 +2,9 @@
 // by every device: kv `pins`, a list of keys. A terminal's key is its address
 // (t7, macmini/t2); a bot's is `bot:<name>`. A terminal's pin goes when its
 // terminal does (closed, or marked done: a resumed one is a new terminal); a
-// bot's when the bot is deleted.
+// bot's when the bot is deleted. What is pinned in the Library is pinned there
+// alone (docs.ts, library.ts): here it has only its place among the others, once
+// the person moved it or something past it, as `doc:<id>` or `page:<pane>/<id>`.
 import type { Db } from "@throne/chat-server/pg"
 import { Schema as S } from "effect"
 import { action, ActionError, type ThroneAction } from "./actions.ts"
@@ -13,6 +15,22 @@ export const botPin = (name: string): string => `bot:${name}`
 /** The bot a pin key names, or undefined for a terminal's. */
 export const botOfPin = (key: string): string | undefined =>
   key.startsWith("bot:") ? key.slice(4) : undefined
+
+/** The keys of a doc and of a page that are pinned in the Library. */
+export const docPin = (id: string): string => `doc:${id}`
+export const pagePin = (pane: string, id: string): string => `page:${pane}/${id}`
+
+/** Whether a key is a Library pin's place. */
+export const isLibraryPin = (key: string): boolean => /^(doc|page):/.test(key)
+
+/** The keys of what is pinned in the Library now. */
+export const libraryPins = async (db: Db): Promise<ReadonlySet<string>> => {
+  const rows = await db.all<{ key: string }>(
+    `SELECT 'doc:' || id AS key FROM docs WHERE pinned_at IS NOT NULL AND deleted=0
+     UNION ALL SELECT 'page:' || page || '/' || page_id AS key FROM library_pages WHERE pinned_at IS NOT NULL`,
+  )
+  return new Set(rows.map((one) => one.key))
+}
 
 export class Pins {
   constructor(private readonly db: Db) {}
@@ -54,22 +72,24 @@ export class Pins {
   /** Hands a pin on to another key, in the same place. */
   replace(from: string, to: string): Promise<ReadonlyArray<string>> {
     return this.db.tx(async () =>
-      this.write((await this.all()).map((one) => (one === from ? to : one))),
+      this.write([...new Set((await this.all()).map((one) => (one === from ? to : one)))]),
     )
   }
 
   /**
    * Puts the pins in a new order: the keys given first, in that order, then
    * every pin they leave out (one made meanwhile) in the order it had. A key
-   * that is not pinned is passed over: it pins nothing.
+   * that is not pinned is passed over: it pins nothing. `library` is what is
+   * pinned in the Library, which takes a place here when it is given one.
    */
   reorder(
     keys: ReadonlyArray<string>,
     gone: (key: string) => boolean = () => false,
+    library: ReadonlySet<string> = new Set(),
   ): Promise<ReadonlyArray<string>> {
     return this.db.tx(async () => {
       const before = (await this.all()).filter((one) => !gone(one))
-      const given = [...new Set(keys)].filter((one) => before.includes(one))
+      const given = [...new Set(keys)].filter((one) => before.includes(one) || library.has(one))
       return this.write([...given, ...before.filter((one) => !given.includes(one))])
     })
   }
@@ -90,55 +110,69 @@ export const pinActions = (deps: {
   readonly bots: () => ReadonlyArray<string>
   /** Which pins are of things that are gone, as of now. */
   readonly gone: () => (key: string) => boolean
-}): ReadonlyArray<ThroneAction> => [
-  action({
-    name: "list_pins",
-    description:
-      "What is pinned to the sidebar, above Agents, in the person's order: agents and terminals by address, bots as bot:<name>. Shared by every device.",
-    method: "GET",
-    path: "pins",
-    run: async () => ({ pins: await deps.pins.all() }),
-  }),
-  action({
-    name: "pin_agent",
-    description:
-      "Pin an agent or terminal to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). A pin goes when its terminal does.",
-    method: "POST",
-    path: "pins",
-    input: S.Struct({
-      terminal: S.String.annotate({ description: "Its address: t7, or macmini/t2." }),
-      pinned: S.Boolean,
+  /** What is pinned in the Library, by key. */
+  readonly library: () => Promise<ReadonlySet<string>>
+}): ReadonlyArray<ThroneAction> => {
+  /** A Library pin's place goes with its pin; the rest as `gone` says. */
+  const goneOf = (library: ReadonlySet<string>) => {
+    const gone = deps.gone()
+    return (key: string) => (isLibraryPin(key) ? !library.has(key) : gone(key))
+  }
+  return [
+    action({
+      name: "list_pins",
+      description:
+        "What is pinned to the sidebar, above Agents, in the person's order: agents and terminals by address, bots as bot:<name>. What is pinned in the Library (pin_doc, pin_page) is shown there too: one the person has moved is here for its place, as doc:<id> or page:<pane>/<id>, and the rest come after these. Shared by every device.",
+      method: "GET",
+      path: "pins",
+      run: async () => ({ pins: await deps.pins.all() }),
     }),
-    run: async ({ terminal: address, pinned }) => {
-      if (botOfPin(address) !== undefined) throw new ActionError("no such terminal", 404)
-      if (pinned && !deps.live(address)) throw new ActionError("no such terminal", 404)
-      return { pins: await deps.pins.set(address, pinned, deps.gone()) }
-    },
-  }),
-  action({
-    name: "pin_bot",
-    description:
-      "Pin a bot to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). Its pin is bot:<name>, and goes when the bot is deleted.",
-    method: "POST",
-    path: "pins/bot",
-    input: S.Struct({ name: S.String, pinned: S.Boolean }),
-    run: async ({ name, pinned }) => {
-      if (pinned && !deps.bots().includes(name)) throw new ActionError("no such bot", 404)
-      return { pins: await deps.pins.set(botPin(name), pinned, deps.gone()) }
-    },
-  }),
-  action({
-    name: "reorder_pins",
-    description:
-      "Set the order of what is pinned to the sidebar (every device): the pins given first, in that order, then every pin left out, in the order it had. A key that is not pinned is passed over. Returns the pins in their new order.",
-    method: "PUT",
-    path: "pins",
-    input: S.Struct({
-      pins: S.Array(S.String).annotate({ description: "Pin keys, as list_pins gives them." }),
+    action({
+      name: "pin_agent",
+      description:
+        "Pin an agent or terminal to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). A pin goes when its terminal does.",
+      method: "POST",
+      path: "pins",
+      input: S.Struct({
+        terminal: S.String.annotate({ description: "Its address: t7, or macmini/t2." }),
+        pinned: S.Boolean,
+      }),
+      run: async ({ terminal: address, pinned }) => {
+        if (botOfPin(address) !== undefined || isLibraryPin(address))
+          throw new ActionError("no such terminal", 404)
+        if (pinned && !deps.live(address)) throw new ActionError("no such terminal", 404)
+        return { pins: await deps.pins.set(address, pinned, goneOf(await deps.library())) }
+      },
     }),
-    run: async ({ pins: keys }) => {
-      if (keys.length > 500) throw new ActionError("at most 500 pins")
-      return { pins: await deps.pins.reorder(keys, deps.gone()) }
-    },
-  }),
-]
+    action({
+      name: "pin_bot",
+      description:
+        "Pin a bot to the sidebar (pinned: true), at the end of what is pinned, or unpin it (false). Its pin is bot:<name>, and goes when the bot is deleted.",
+      method: "POST",
+      path: "pins/bot",
+      input: S.Struct({ name: S.String, pinned: S.Boolean }),
+      run: async ({ name, pinned }) => {
+        if (pinned && !deps.bots().includes(name)) throw new ActionError("no such bot", 404)
+        return { pins: await deps.pins.set(botPin(name), pinned, goneOf(await deps.library())) }
+      },
+    }),
+    action({
+      name: "reorder_pins",
+      description:
+        "Set the order of what is pinned to the sidebar (every device): the pins given first, in that order, then every pin left out, in the order it had. A key that is not pinned is passed over. Returns the pins in their new order.",
+      method: "PUT",
+      path: "pins",
+      input: S.Struct({
+        pins: S.Array(S.String).annotate({
+          description:
+            "Pin keys, as list_pins gives them; a Library pin as doc:<id> or page:<pane>/<id>.",
+        }),
+      }),
+      run: async ({ pins: keys }) => {
+        if (keys.length > 500) throw new ActionError("at most 500 pins")
+        const library = await deps.library()
+        return { pins: await deps.pins.reorder(keys, goneOf(library), library) }
+      },
+    }),
+  ]
+}

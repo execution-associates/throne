@@ -1,3 +1,4 @@
+// How MCP clients reach throne (their addresses), and how its gateway behaves.
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema as S } from "effect"
@@ -6,11 +7,7 @@ import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Panel, PanelStack } from "../ui/Panel.ts"
-import { Segmented } from "../ui/Segmented.ts"
 import { Empty, ErrorLine } from "../settings/parts.ts"
-import { GrantEditor, Principals } from "./Grants.ts"
-import { Servers } from "./Servers.ts"
-import { GatewaySkills } from "./Skills.ts"
 import { Policy, checkMetadata, getPolicy, savePolicy } from "./client.ts"
 
 const modes = [
@@ -71,8 +68,8 @@ const Copy = Command.make("gateway/Copy", { args: { value: S.String } }, ({ valu
     }
   }),
 )
-const GatewaySettings = Html.component({
-  name: "GatewaySettings",
+export const ClientsPanel = Html.component({
+  name: "GatewayClients",
   props: S.Struct({}),
   model: S.Struct({
     draft: S.NullOr(Policy),
@@ -127,6 +124,19 @@ const GatewaySettings = Html.component({
     const origin = globalThis.location?.origin ?? ""
     return PanelStack(
       h,
+      Panel(
+        h,
+        {
+          title: "Connect a client",
+          description: "Use Streamable HTTP. Replace <id> with the app's ID.",
+        },
+        Form(
+          h,
+          address("All apps", `${origin}/gw/mcp`),
+          address("One app", `${origin}/gw/s/<id>/mcp`),
+          address("Skills", `${origin}/gw/skills/mcp`),
+        ),
+      ),
       Panel(
         h,
         { title: "Gateway settings" },
@@ -211,78 +221,7 @@ const GatewaySettings = Html.component({
               ),
             ),
       ),
-      Panel(
-        h,
-        {
-          title: "Connect a client",
-          description: "Use Streamable HTTP. Replace <id> with the server ID.",
-        },
-        Form(
-          h,
-          address("Aggregate", `${origin}/gw/mcp`),
-          address("Per server", `${origin}/gw/s/<id>/mcp`),
-          address("Skills", `${origin}/gw/skills/mcp`),
-        ),
-      ),
       m.message && Empty(h, m.message, true),
     )
   },
-})
-const tabs = ["Servers", "Access", "Skills", "Settings"] as const
-const Tab = S.Literals(tabs)
-const Message = UiSchema.TaggedEnum({
-  PickedTab: { tab: Tab },
-  ClickedImage: { src: S.String },
-})
-const GatewaySectionEvents = UiSchema.TaggedEnum({
-  /** A picture in a skill's folder, to show full size. */
-  OpenedImage: { src: S.String },
-})
-export const GatewaySection = Html.component({
-  name: "GatewaySection",
-  props: S.Struct({ principals: Principals }),
-  model: S.Struct({ tab: Tab }),
-  message: Message,
-  events: GatewaySectionEvents,
-  restore: false,
-}).make({
-  init: ($) => $.set({ tab: "Servers" }),
-  update: {
-    PickedTab: ($, { tab }) => $.evolve({ tab }),
-    ClickedImage: ($, { src }) => $.emit(GatewaySectionEvents.OpenedImage({ src })),
-  },
-  view: (h, { tab }) =>
-    PanelStack(
-      h,
-      h.div.class("overflow-x-auto").children(
-        Segmented(h, {
-          label: "MCP gateway",
-          items: tabs.map((label) => ({
-            label,
-            on: tab === label,
-            message: Message.PickedTab({ tab: label }),
-          })),
-        }),
-      ),
-      tab === "Servers"
-        ? Servers(h, { props: {} })
-        : tab === "Access"
-          ? Panel(
-              h,
-              {
-                title: "Access",
-                description:
-                  "Which servers, tools and skills each bot and agent gets. A tick saves at once; restart a bot to apply it.",
-              },
-              GrantEditor(h, {
-                props: { bot: null, principals: h.props.principals, show: "all" },
-              }),
-            )
-          : tab === "Skills"
-            ? GatewaySkills(h, {
-                props: { principals: h.props.principals },
-                onEmit: { OpenedImage: ({ src }) => Message.ClickedImage({ src }) },
-              })
-            : GatewaySettings(h, { props: {} }),
-    ),
 })

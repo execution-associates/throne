@@ -4,6 +4,7 @@
 // where the page outlives it, so the Library can list it and /api/pages can
 // still serve its file (pages.ts servePage). Its events and state stay with
 // the pane: a page kept here only shows.
+import { pagePin, Pins } from "./pins.ts"
 import type { Db } from "@throne/chat-server/pg"
 import { Schema } from "effect"
 import { action, ActionError, type ThroneAction } from "./actions.ts"
@@ -140,6 +141,7 @@ export async function moveLibraryPage(store: Db, from: string, page: string, id:
     from,
     id,
   )
+  await new Pins(store).replace(pagePin(from, id), pagePin(page, id))
 }
 
 /** A page the Library keeps, as its pane would, or undefined. */
@@ -243,6 +245,8 @@ export function libraryActions(
           id,
         )
         if (changes === 0) throw new ActionError("no such page in the Library", 404)
+        // Its place in the sidebar goes with the pin: pinned again, it comes last.
+        if (!pinned) await new Pins(store).set(pagePin(page, id), false)
         return { pinned }
       },
     }),

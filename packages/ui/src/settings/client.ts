@@ -291,6 +291,8 @@ export const AgentSecret = Schema.Struct({
   send: Schema.optionalKey(SecretSend),
   /** The jobs whose settings read it. */
   usedBy: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The apps (MCP servers) that are handed it, by id. */
+  apps: Schema.optionalKey(Schema.Array(Schema.String)),
   updatedAt: Schema.String,
   /** When throne last served it. */
   readAt: Schema.optionalKey(Schema.String),

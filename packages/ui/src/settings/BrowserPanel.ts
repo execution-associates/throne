@@ -1,4 +1,4 @@
-// Settings › Connections, where agents are in the cloud: the browser that they have there
+// Connections, where agents are in the cloud: the browser that they have there
 // (packages/cloud/src/browser), how long it was open today, and the sign-ins that it keeps.
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

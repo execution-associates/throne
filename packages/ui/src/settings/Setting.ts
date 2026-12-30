@@ -7,7 +7,7 @@ import { Icon } from "../icons.ts"
 import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { href, type SettingsSection, settingsRoute } from "../routes.ts"
+import { href, rowRoute, settingsRoute, type SetUnder } from "../routes.ts"
 import { Intro, Panel, type PanelOptions } from "../ui/Panel.ts"
 import { hasRow, settingsRowOf } from "./rows.ts"
 
@@ -18,7 +18,7 @@ import { hasRow, settingsRowOf } from "./rows.ts"
 export const OpenRow = Schema.optional(Schema.NullOr(Schema.String))
 
 export interface SettingOptions<M> extends PanelOptions<M> {
-  readonly section: SettingsSection
+  readonly section: SetUnder
   readonly row: string
   readonly open: string | null | undefined
   /** What it is set to now; null while that is being read. */
@@ -32,7 +32,7 @@ const headClass = "setting-head grid grid-setting items-center gap-x-4 px-panel 
 const Head = <M>(
   h: Html.H<M>,
   options: {
-    readonly section: SettingsSection
+    readonly section: SetUnder
     readonly row: string
     readonly summary: string | null
     readonly warn: boolean
@@ -40,10 +40,13 @@ const Head = <M>(
   },
 ) => {
   const row = settingsRowOf(options.section, options.row)
-  const to = options.open === true ? undefined : options.row
+  const to =
+    options.open === true && options.section !== "connections"
+      ? settingsRoute(options.section)
+      : rowRoute(options.section, options.row)
   return h.a
     .class(headClass, "row-link no-underline hover:bg-hover", options.open === true && "bg-hover")
-    .attr("href", href(settingsRoute(options.section, to)))
+    .attr("href", href(to))
     .attr("aria-expanded", options.open === null ? undefined : options.open ? "true" : "false")
     .children(
       h.span.class("setting-name text-14 font-medium text-strong").children(row?.title ?? ""),
@@ -69,7 +72,8 @@ export const Setting = <M>(
   options: SettingOptions<M>,
   ...body: View.Children<M, never>
 ) => {
-  if (options.open === undefined) return Panel(h, options, ...body)
+  if (options.open === undefined)
+    return Panel(h, options, ...body).attr("data-setting", `${options.section}/${options.row}`)
   if (!hasRow(options.section, options.row)) return NoRow(h)
   const open = options.open === options.row
   const path = `${options.section}/${options.row}`
@@ -102,7 +106,7 @@ export const Setting = <M>(
 export const SettingPage = <M>(
   h: Html.H<M>,
   options: {
-    readonly section: SettingsSection
+    readonly section: SetUnder
     readonly row: string
     readonly summary: string | null
     readonly warn?: boolean
@@ -120,7 +124,7 @@ export const SettingPage = <M>(
 export const SettingControl = <M>(
   h: Html.H<M>,
   options: {
-    readonly section: SettingsSection
+    readonly section: SetUnder
     readonly row: string
     readonly open: string | null
     readonly hint?: string

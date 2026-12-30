@@ -585,7 +585,7 @@ export const DocsIndex = Html.component({
     const pinItem = (pinned: boolean): MenuItem =>
       pinned
         ? { id: "unpin", label: "Unpin", danger: false }
-        : { id: "pin", label: "Pin to top", danger: false }
+        : { id: "pin", label: "Pin", danger: false }
 
     /** A title, with the pin beside it when it is pinned. */
     const titleLine = (title: string, pinned: boolean, hook?: string) =>

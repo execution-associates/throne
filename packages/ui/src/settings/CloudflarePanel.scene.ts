@@ -4,7 +4,7 @@ import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { CloudflareMessage, CloudflarePanel, Run } from "./CloudflarePanel.ts"
 
-describe("Settings › Connections › Cloudflare", () => {
+describe("Connections › Cloudflare", () => {
   it.effect("keeps local management and other shares available without a title", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(CloudflarePanel, {})
