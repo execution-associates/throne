@@ -20,7 +20,7 @@ RUN rm -f /etc/apt/sources.list.d/* \
  && apt-get -o Acquire::Retries=5 update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends \
       bash bzip2 ca-certificates coreutils curl diffutils dnsutils ffmpeg file findutils gawk git gnupg \
-      gzip imagemagick jq less openssl patch poppler-utils procps python3 python3-venv ripgrep rsync sed \
+      gzip imagemagick iproute2 jq less openssl patch poppler-utils procps python3 python3-venv ripgrep rsync sed \
       sqlite3 tar tini tree tzdata unzip util-linux wget xz-utils zip zstd \
  && curl -fsSLo /tmp/node.tar.xz "https://nodejs.org/dist/v$NODE/node-v$NODE-linux-x64.tar.xz" \
  && echo "$NODE_SHA256  /tmp/node.tar.xz" | sha256sum -c --quiet \

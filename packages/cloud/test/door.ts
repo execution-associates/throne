@@ -6,7 +6,8 @@ import { outside } from "../src/shell/relay.ts"
 import type { Asked, Spent } from "../src/agents/model.ts"
 import { Net as Real } from "../src/jobs/host.ts"
 import { reached } from "./reached.ts"
-export { Box } from "../src/worker.ts"
+import { Box as RealBox } from "../src/worker.ts"
+import { boxOf } from "../src/box/box.ts"
 export { BoxNet, StandBox } from "./box.ts"
 import { Guard as RealGuard } from "../src/worker.ts"
 export { AgentHost, Door, Host, Measured } from "../src/worker.ts"
@@ -54,6 +55,7 @@ interface Env {
     forget(account: string): Promise<void>
   }
   readonly GUARDS: DurableObjectNamespace<Guard>
+  readonly BOXES: DurableObjectNamespace<{ fall(): Promise<void> }>
   readonly HOSTS: string
   readonly SITE: string
   readonly PAGES?: string
@@ -66,6 +68,12 @@ interface Env {
 export class Guard extends RealGuard {
   fall(): void {
     this.ctx.facets.abort("throne", new Error("the test had it fall"))
+  }
+}
+/** One that is begun anew beside its container, as at a deploy. */
+export class Box extends RealBox {
+  fall(): void {
+    this.ctx.abort("the test had it fall")
   }
 }
 /** What the site does with a whole machine. */
@@ -88,6 +96,13 @@ export default {
     }
     const what = does[request.headers.get("x-test-does") ?? ""]
     if (whose && what) return what(env.DOOR, whose)
+    if (whose && request.headers.get("x-test-does") === "fall-box") {
+      const machine = env.GUARDS.idFromName(accountOf(whose)).toString()
+      await env.BOXES.getByName(boxOf(machine, request.headers.get("x-test-run")!))
+        .fall()
+        .catch(() => undefined)
+      return new Response("fell")
+    }
     if (whose && request.headers.get("x-test-does") === "fall") {
       await env.GUARDS.getByName(accountOf(whose)).fall()
       return new Response("fell")

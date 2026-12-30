@@ -230,6 +230,12 @@ export class Guard extends DurableObject<Env> {
     await this.limits.tellBoxes()
     await this.look()
   }
+  /** For the site, where an account may run no programs any more. */
+  async endContainers(): Promise<void> {
+    if (this.gone()) return
+    await this.endBoxes()
+    await this.limits.tellBoxes()
+  }
   /** Ends every container of this machine's. Fails where one may still be there. */
   private async endBoxes(): Promise<void> {
     const { BOXES } = this.env

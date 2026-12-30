@@ -64,6 +64,10 @@ export class Door extends WorkerEntrypoint<Env> {
   rest(account: string, on: boolean): Promise<void> {
     return this.env.GUARDS.getByName(accountOf(account)).rest(on)
   }
+  /** Ends every container of its jobs' programs, now: whether it may have others is the meter's to say. */
+  endContainers(account: string): Promise<void> {
+    return this.env.GUARDS.getByName(accountOf(account)).endContainers()
+  }
   /** Everything it keeps, as a file for its person. */
   everything(account: string): Promise<Response> {
     return this.env.GUARDS.getByName(accountOf(account)).everything()

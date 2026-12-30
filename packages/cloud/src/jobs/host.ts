@@ -155,8 +155,17 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   /** Has one there for this run; `no`: why not, `soon` when it is worth asking again in a moment. */
   async boxOpen(run: string): Promise<{ no: Refusal | null; isNew: boolean }> {
     const box = this.box(run)
-    const { guard } = this
     if (await box.there()) return { no: null, isNew: false }
+    try {
+      return await this.boxBegun(run)
+    } catch {
+      // Cloudflare fails to begin one now and then, above all just after a deploy: another is tried once.
+      await new Promise((done) => setTimeout(done, 2000))
+      return this.boxBegun(run)
+    }
+  }
+  private async boxBegun(run: string): Promise<{ no: Refusal | null; isNew: boolean }> {
+    const { guard } = this
     let terms
     try {
       terms = await guard.boxOpens(run)
@@ -172,7 +181,7 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
     }
     if (!("id" in terms)) return { no: terms, isNew: false }
     try {
-      return { no: null, isNew: await box.open(this.ctx.props.machine, terms) }
+      return { no: null, isNew: await this.box(run).open(this.ctx.props.machine, terms) }
     } catch (error) {
       await guard.boxEnded(terms.id)
       throw error

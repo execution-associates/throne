@@ -212,7 +212,10 @@ const dateOf = (at: number) =>
 const boxesSpent = (may: Most, until: number | null): Reached => ({
   limit: "container_minutes",
   most: may.container_minutes,
-  why: `Jobs have run programs here for ${some(may.container_minutes, "minute")}, which is as long as they may. ${until === null ? "What runs no programs goes on." : `They can again from ${dateOf(until)}. What runs no programs goes on.`}`,
+  why:
+    may.container_minutes === 0
+      ? "Jobs may run no programs here now. What runs none goes on."
+      : `Jobs have run programs here for ${some(may.container_minutes, "minute")}, which is as long as they may. ${until === null ? "What runs no programs goes on." : `They can again from ${dateOf(until)}. What runs no programs goes on.`}`,
   until,
 })
 

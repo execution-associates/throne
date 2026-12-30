@@ -6,8 +6,15 @@ import { WorkerEntrypoint } from "cloudflare:workers"
 import { isHookOf } from "../address.ts"
 import type { Env } from "../guard.ts"
 import { isPublic } from "../public.ts"
+import ipaddr from "ipaddr.js"
 
 const no = (status: number, why: string) => new Response(`throne: ${why}\n`, { status })
+/** How long what a name stands for is believed. */
+const believedMs = 60_000
+/** The names asked for of late, and whether all that each stands for is public. */
+const known = new Map<string, { readonly fine: Promise<boolean>; readonly until: number }>()
+const publicly = (one: string) => ipaddr.isValid(one) && ipaddr.process(one).range() === "unicast"
+
 /** What was carried is told after so much of it. */
 const tellBytes = 4 << 20
 
@@ -33,6 +40,11 @@ export class BoxNet extends WorkerEntrypoint<
     if (own.includes(host) || isHookOf(script, url))
       return no(403, "a program of a job does not reach the throne that runs it")
     if (!isPublic(url)) return no(403, `the cloud reaches public addresses only, not ${url.host}`)
+    if (!(await this.reaches(host)))
+      return no(
+        403,
+        `the cloud reaches public addresses only, and ${url.host} has none, or another too`,
+      )
     if (request.headers.has("upgrade"))
       return no(501, "a program here speaks HTTP and HTTPS, and opens no WebSocket")
     const { method, headers, signal } = request
@@ -50,6 +62,43 @@ export class BoxNet extends WorkerEntrypoint<
     } catch {
       return no(502, `${url.host} did not answer`)
     }
+  }
+  /**
+   * Whether this name stands for public addresses alone. A place that a site sends a program on to is
+   * asked for anew, and is looked at as the first was.
+   */
+  private reaches(host: string): Promise<boolean> {
+    // An address was looked at as it is written.
+    if (ipaddr.isValid(host.replace(/^\[|\]$/g, ""))) return Promise.resolve(true)
+    const now = Date.now()
+    const had = known.get(host)
+    if (had && had.until > now) return had.fine
+    if (known.size > 500) known.clear()
+    const fine = this.addresses(host).then(
+      (all) => all.length > 0 && all.every(publicly),
+      () => false,
+    )
+    known.set(host, { fine, until: now + believedMs })
+    // One that couldn't be asked for is asked for again.
+    void fine.then((yes) => void (yes || known.delete(host)))
+    return fine
+  }
+  /** The addresses that a name has, by a resolver that no private name is known to. */
+  protected async addresses(host: string): Promise<string[]> {
+    const all = await Promise.all(
+      ["A", "AAAA"].map(async (type) => {
+        const answer = await fetch(
+          `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=${type}`,
+          { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(5000) },
+        )
+        if (!answer.ok) throw new Error("names can't be looked up")
+        const { Answer = [] } = (await answer.json()) as {
+          Answer?: ReadonlyArray<{ type: number; data: string }>
+        }
+        return Answer.filter((one) => one.type === (type === "A" ? 1 : 28)).map((one) => one.data)
+      }),
+    )
+    return all.flat()
   }
   /** Past every check. */
   protected out(url: URL, init: RequestInit): Promise<Response> {

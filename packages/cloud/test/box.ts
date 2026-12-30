@@ -192,7 +192,7 @@ class Stand implements Container {
         const got = await this.net!.fetch(
           new Request(first, second === "" ? {} : { method: "POST", body: second }),
         )
-        to.out += `${got.status} ${(await got.text()).slice(0, 400)}`
+        to.out += `${got.status} ${got.headers.get("location") ?? (await got.text()).slice(0, 400)}`
         return 0
       }
       default:
@@ -204,6 +204,9 @@ class Stand implements Container {
 /** By the objects' ids: a container goes on when its object is begun anew. */
 const stands = new Map<string, Stand>()
 export class StandBox extends Real {
+  fall(): void {
+    this.ctx.abort("the test had it fall")
+  }
   protected override get container(): Container {
     const id = this.ctx.id.toString()
     if (!stands.has(id)) stands.set(id, new Stand())
@@ -211,6 +214,15 @@ export class StandBox extends Real {
   }
 }
 export class BoxNet extends RealNet {
+  protected override async addresses(host: string): Promise<string[]> {
+    return (
+      {
+        "inside.example": ["10.0.0.7"],
+        "both.example": ["93.184.216.34", "fd00::11"],
+        "nowhere.example": [],
+      }[host] ?? ["93.184.216.34", "2606:2800:220:1::1"]
+    )
+  }
   protected override out(url: URL, init: RequestInit): Promise<Response> {
     return reached(url, init, this.env as never)
   }

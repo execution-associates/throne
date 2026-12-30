@@ -197,10 +197,10 @@ test("one that says too much, or whose container falls over, fails its Command a
 }, 60_000)
 
 test("it reaches public names, and neither this throne nor anything private; and only so much", async () => {
-  hosts.set(
-    "tides.example",
-    async (request) =>
-      new Response(`${request.method} ${await request.text()} ${request.headers.get("cookie")}`),
+  hosts.set("tides.example", async (request) =>
+    new URL(request.url).pathname === "/on"
+      ? new Response(null, { status: 302, headers: { location: "http://10.0.0.1/" } })
+      : new Response(`${request.method} ${await request.text()} ${request.headers.get("cookie")}`),
   )
   expect(
     await does(
@@ -212,6 +212,13 @@ test("it reaches public names, and neither this throne nor anything private; and
     inside: yield* get("http://10.0.0.1/"),
     meta: yield* get("http://169.254.169.254/latest"),
     local: yield* get("http://box.internal/"),
+    named: yield* get("http://inside.example/"),
+    both: yield* get("https://both.example/"),
+    nowhere: yield* get("https://nowhere.example/"),
+    six: yield* get("http://[fd00::11]:8080/"),
+    link: yield* get("http://[fe80::1]/"),
+    written: yield* get("http://[::ffff:10.0.0.1]/"),
+    on: yield* get("https://tides.example/on"),
     own: yield* get("${new URL(base).origin}/"),
   }`,
     ),
@@ -221,6 +228,14 @@ test("it reaches public names, and neither this throne nor anything private; and
     inside: expect.stringMatching(/^403 throne: /),
     meta: expect.stringMatching(/^403 throne: /),
     local: expect.stringMatching(/^403 throne: /),
+    named: expect.stringMatching(/^403 throne: /),
+    both: expect.stringMatching(/^403 throne: /),
+    nowhere: expect.stringMatching(/^403 throne: /),
+    six: expect.stringMatching(/^403 throne: /),
+    link: expect.stringMatching(/^403 throne: /),
+    written: expect.stringMatching(/^403 throne: /),
+    // Told where it is sent, and not taken there: what follows it asks here again.
+    on: "302 http://10.0.0.1/",
     own: expect.stringMatching(/^403 throne: /),
   })
 }, 60_000)

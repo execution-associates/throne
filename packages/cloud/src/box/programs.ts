@@ -22,6 +22,23 @@ const placeMs = 3000
 const work = "/work"
 const id = /^[\w-]{1,64}$/
 
+/** The pauses before it is asked again. */
+const againMs = [300, 1000, 3000, 6000]
+/**
+ * What the container's object answers. It is begun anew now and then, as at each deploy, and what it was
+ * asked then fails, while the container and its programs go on. All that is asked of it is the same when
+ * it is asked twice, so it is asked again.
+ */
+async function sure<A>(ask: () => Promise<A>): Promise<A> {
+  for (const pause of againMs)
+    try {
+      return await ask()
+    } catch {
+      await new Promise((done) => setTimeout(done, pause))
+    }
+  return ask()
+}
+
 /** Said to the script as the program's own failure, and not as throne's. */
 class Failed extends Error {}
 
@@ -91,8 +108,9 @@ export class Programs {
       if (no.soon) return { waits: true, why: no.why }
       throw new Failed(no.why)
     }
-    for (const file of files) await this.deps.host.boxPut(run, file.path, this.reading(file))
-    await this.deps.host.boxStart(run, name, program)
+    const { host } = this.deps
+    for (const file of files) await sure(() => host.boxPut(run, file.path, this.reading(file)))
+    await sure(() => host.boxStart(run, name, program))
     return { begun: true }
   }
   private async opened(run: string) {
@@ -106,7 +124,7 @@ export class Programs {
       if (no || !isNew) return no
       try {
         for (const [path, text] of Object.entries(await this.deps.jobFiles(run)))
-          await this.deps.host.boxPut(run, posix.join(work, path), text)
+          await sure(() => this.deps.host.boxPut(run, posix.join(work, path), text))
       } catch (error) {
         await this.deps.host.boxEnd(run, true)
         throw error
@@ -123,7 +141,8 @@ export class Programs {
     name: string,
     { out, err, ms, keep }: Readonly<Record<string, unknown>>,
   ): Promise<Heard> {
-    const heard = await this.deps.host.boxWait(run, name, count(out), count(err), count(ms))
+    const { host } = this.deps
+    const heard = await sure(() => host.boxWait(run, name, count(out), count(err), count(ms)))
     if (heard.over?.code !== 0 || heard.over.why !== undefined) return heard
     // Said to have ended once what it leaves is kept: cut off in between, it is kept again.
     for (const path of paths(keep, "keep")) await this.kept(run, path)
@@ -164,7 +183,7 @@ export class Programs {
   /** Keeps what a program left at this path, a piece at a time, and only once it is all there. */
   private async kept(run: string, path: string): Promise<void> {
     const { files, host } = this.deps
-    const left = await host.boxFiles(run, path, mostFiles)
+    const left = await sure(() => host.boxFiles(run, path, mostFiles))
     if (left.length === 0) throw new Failed(`it left no ${path}`)
     tooMuch(left, "keep")
     for (const one of left) {
