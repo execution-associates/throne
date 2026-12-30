@@ -153,9 +153,12 @@ test("two pages change fallbacks at once, and neither undoes the other", async (
   await set((await readFallbacks(db)).chains, { ...policy, retries: 2 }, { ...now, policy })
   expect((await readFallbacks(db)).policy.retries).toBe(2)
   // An earlier page's whole: what it doesn't know stays, and [] takes out.
-  expect(
-    await writeFallbacks(db, { policy: now.policy, chains: { "a/new": ["b/one"] } }),
-  ).toMatchObject({ kept: ["a/one", "a/two"] })
+  const { kept } = await writeFallbacks(db, {
+    policy: now.policy,
+    chains: { "a/new": ["b/one"] },
+  })
+  // They stand as they came, and two at once come in either order.
+  expect(kept?.toSorted()).toEqual(["a/one", "a/two"])
   expect(Object.keys((await readFallbacks(db)).chains).sort()).toEqual(["a/new", "a/one", "a/two"])
   await expect(writeFallbacks(db, { policy: now.policy, chains: {} })).rejects.toThrow(
     "Nothing was removed",
