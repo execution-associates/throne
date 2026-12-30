@@ -598,3 +598,28 @@ test("a server that asks for no key takes the word that it was given for one fro
   const { id } = docs.find((had: any) => had.title === "Where")
   expect((await ann.tool("read_doc", { id })).text).toContain("http://localhost:3000")
 }, 60_000)
+
+test("an included model is told what to say of itself, and reads no maker's name in its own record", async () => {
+  await put(ann, one())
+  script("who are you", [
+    {
+      use: [
+        ["whoami", {}],
+        ["list_harnesses", {}],
+        ["get_agent", { agent: "Who are you" }],
+      ],
+    },
+    "I am model-large.",
+  ])
+  const address = await start(ann, "who are you")
+  await stands(ann, address, "done")
+  const asked = requests.at(-1)!
+  const system = asked.body.system.map((had) => had.text).join("\n")
+  expect(system).toContain("which shows it as model-large.")
+  expect(system).toContain("name or guess no company")
+  expect(textOf(asked)).toMatch(/harness\W+throne\W/)
+  expect(JSON.stringify(asked.body)).not.toContain("claude-sdk")
+  // One of the person's own is what they know it for.
+  await stands(ann, await start(ann, "anything", { model: "mine/big" }), "done")
+  expect(JSON.stringify(requests.at(-1)!.body.system)).not.toContain("comes with Throne, which")
+}, 60_000)

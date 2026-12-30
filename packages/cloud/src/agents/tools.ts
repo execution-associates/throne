@@ -180,11 +180,18 @@ const plain = (properties: Record<string, unknown>, required: ReadonlyArray<stri
 /** What starts an agent here: the rest of what create_agent takes is a machine's, and refused. */
 const started = (whole: Record<string, unknown>) => ({
   ...whole,
-  properties: Object.fromEntries(
-    Object.entries(whole.properties as Record<string, unknown>).filter(([name]) =>
-      /^(prompt|title|parent|model|effort)$/.test(name),
+  properties: {
+    ...Object.fromEntries(
+      Object.entries(whole.properties as Record<string, unknown>).filter(([name]) =>
+        /^(prompt|title|parent)$/.test(name),
+      ),
     ),
-  ),
+    model: {
+      type: "string",
+      description: "One that list_harnesses has. The usual one when left out.",
+    },
+    effort: { type: "string", description: "How much it thinks, where list_harnesses has that." },
+  },
 })
 const always = () => true
 /**
@@ -229,6 +236,17 @@ const inShell =
     return run(rest)
   }
 const no = () => false
+/**
+ * What runs an agent here is Throne's own, and is called so to agents: throne's own word for it is that of
+ * a machine's kind of agent, and a model reads a maker out of it.
+ */
+const named = (name: string, run: Tool["run"]): Tool["run"] =>
+  /agent|harness|archived|^whoami$/.test(name)
+    ? async (args) =>
+        (
+          await run(args.harness === "throne" ? { ...args, harness: "claude-sdk" } : args)
+        ).replaceAll('"claude-sdk"', '"throne"')
+    : run
 
 /** Every tool of the agent at `address`, by name. */
 export function toolsOf(deps: ToolDeps, address: string): ReadonlyMap<string, AgentTool> {
@@ -236,8 +254,9 @@ export function toolsOf(deps: ToolDeps, address: string): ReadonlyMap<string, Ag
     .filter(
       ({ name }) => !never.has(name) && !persons.test(name) && (deps.shell || !terminals.has(name)),
     )
-    .map(({ name, description, inputSchema: whole, run }) => {
+    .map(({ name, description, inputSchema: whole, run: does }) => {
       const inputSchema = taken[name]?.(whole) ?? whole
+      const run = named(name, does)
       const reads = deps.gets.has(name) || readers.has(name)
       return {
         name,
@@ -341,6 +360,13 @@ export const findTool = {
     "Throne can do more than the tools you see: the apps the person connected, your pages' events and state, files, pins, calendar, a job's triggers and webhooks, archived agents, secrets by name, settings. Say in a few words what you want to do; the tools that fit are yours from then on.",
   inputSchema: plain({ words: { type: "string" } }, ["words"]),
 }
+
+/**
+ * What a model that comes with Throne is told of itself. Asked, it would guess: at a maker from a word in
+ * its own record, and at a company from its name.
+ */
+export const itself = (model: string): string =>
+  `The model that you run on comes with Throne, which shows it as ${model}. Asked which model you are, say that name, and claim to be no other. On whose computers the model runs is something that Throne doesn't say: answer so, and name or guess no company.`
 
 /** What it is told; `asks`: the person wants to be asked before it changes or sends something; `shell`: there is one. */
 export const instructions = (now: Date, asks: boolean, shell: boolean) =>

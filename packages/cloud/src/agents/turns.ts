@@ -36,6 +36,7 @@ import {
   findTool,
   findTools,
   instructions,
+  itself,
 } from "./tools.ts"
 import { oneBreak, ownMarks, unmarked } from "./marks.ts"
 import { persons, speakAs, speaker, type Voice, voices } from "./who.ts"
@@ -1305,6 +1306,7 @@ export class Turns {
         ...text(instructions(new Date(), await this.deps.asksFirst(), this.deps.shell)),
         cache_control: { type: "ephemeral" },
       },
+      ...(model.account === undefined ? [text(itself(model.id))] : []),
       ...(about === undefined ? [] : [text(about)]),
       ...(row.since > 0 ? [text(await this.earlier(row))] : []),
     ]
