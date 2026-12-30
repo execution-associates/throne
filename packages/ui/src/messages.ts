@@ -1,3 +1,4 @@
+import { LibraryPin } from "./docs/client.ts"
 import { StoredPage } from "./docs/client.ts"
 import { UiSchema } from "effect/ui"
 import {
@@ -132,6 +133,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** Opens one that waits for the person's passkey. */
   UnlockedMachine: { machine: Schema.String },
   TickedReads: {},
+  ReadLibraryPins: { pins: Schema.Array(LibraryPin) },
   CountedApps: { waiting: Schema.Number },
   /** `pins`: what is pinned to the sidebar, when it was read too. */
   LoadedSeen: {

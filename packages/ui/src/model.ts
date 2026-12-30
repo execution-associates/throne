@@ -1,3 +1,4 @@
+import { LibraryPin } from "./docs/client.ts"
 import { agentsInTerminals } from "./machines/machines.ts"
 import { Schema } from "effect"
 import { TextSettings } from "./domain/text.ts"
@@ -433,6 +434,8 @@ export const AppModel = Schema.Struct({
    * failed in the last day. Null until throne has answered.
    */
   jobRuns: Schema.NullOr(Schema.Struct({ live: Schema.Array(RunSummary), failed: Schema.Number })),
+  /** What is pinned in the Library (docs/pinned.ts), under the sidebar's own pins. */
+  libraryPins: Schema.Array(LibraryPin),
   /** How many apps in Connections need the person: a sign-in, or a look at what failed. */
   appsWaiting: Schema.Number,
   /** Counts notices and held actions, so each gets a fresh id. */

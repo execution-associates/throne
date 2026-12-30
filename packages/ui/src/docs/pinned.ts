@@ -1,0 +1,72 @@
+// What is pinned in the Library, for the sidebar's Pinned: the docs and pages of every machine, in
+// the order they were pinned, as the Library lists them. The Library's pin is the only one there is.
+import { Command, Subscription } from "effect/ui"
+import { Effect, Stream } from "effect"
+import { AppMessage } from "../messages.ts"
+import { docRoute, libraryPageRoute, type AppRoute, type Place } from "../routes.ts"
+import {
+  docsChanged,
+  docsChanges,
+  listAllPages,
+  listDocs,
+  pinDoc,
+  pinLibraryPage,
+  type DocSummary,
+  type StoredPage,
+  LibraryPin,
+} from "./client.ts"
+
+/** One pin's name among all of them, in a menu's target and a row's key. */
+export const libraryPinKey = ({ page, id }: LibraryPin): string =>
+  JSON.stringify([page ?? null, id])
+
+export const libraryPinRoute = ({ page, id }: LibraryPin): AppRoute =>
+  page === undefined ? docRoute(id) : libraryPageRoute(page, id)
+
+export const libraryPinHere = ({ page, id }: LibraryPin, place: Place): boolean =>
+  page === undefined
+    ? place.kind === "doc" && place.id === id
+    : place.kind === "page" && place.owner === page && place.id === id
+
+/** The pinned ones, first pinned first. An archived doc is in no list of docs, and so not here. */
+export const libraryPinsOf = (
+  docs: ReadonlyArray<DocSummary>,
+  pages: ReadonlyArray<StoredPage>,
+): ReadonlyArray<LibraryPin> =>
+  [
+    ...docs.map(({ id, title, pinnedAt }) => ({ at: pinnedAt, pin: { id, title } })),
+    ...pages.map(({ page, id, title, pinnedAt }) => ({ at: pinnedAt, pin: { page, id, title } })),
+  ]
+    .flatMap(({ at, pin }) => (typeof at === "number" ? [{ at, pin }] : []))
+    .toSorted((a, b) => a.at - b.at)
+    .map(({ pin }) => pin)
+
+/** The pins now, as each changes here, and now and then for a change from elsewhere. */
+export const watchLibraryPins = Subscription.make("library-pins", "30 seconds", (every) =>
+  Stream.merge(Stream.tick(every), docsChanges).pipe(
+    Stream.mapEffect(() => Effect.promise(() => Promise.all([listDocs(), listAllPages()]))),
+    // One that could not be read says nothing: what is on screen stays.
+    Stream.flatMap(([docs, pages]) =>
+      docs.ok && pages.ok
+        ? Stream.succeed(
+            AppMessage.ReadLibraryPins({ pins: libraryPinsOf(docs.value, pages.value) }),
+          )
+        : Stream.empty,
+    ),
+  ),
+)
+
+export const UnpinLibrary = Command.make(
+  "app/UnpinLibrary",
+  { args: { pin: LibraryPin } },
+  ({ pin: { page, id, title } }) =>
+    Effect.promise(async () => {
+      const got =
+        page === undefined ? await pinDoc(id, false) : await pinLibraryPage(page, id, false)
+      // Either way the lists are read again: a refused one comes back.
+      docsChanged()
+      return AppMessage.Noticed({
+        text: got.ok ? `Unpinned ${title}.` : `Could not unpin ${title}: ${got.reason}`,
+      })
+    }),
+)

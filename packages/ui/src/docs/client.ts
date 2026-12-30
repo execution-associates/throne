@@ -192,6 +192,15 @@ export const StoredPage = Schema.Struct({
 })
 export type StoredPage = typeof StoredPage.Type
 
+/** A doc or page pinned in the Library, as the sidebar lists it. */
+export const LibraryPin = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  /** A page's pane: an agent's id or `bot:<name>`. A doc has none. */
+  page: Schema.optionalKey(Schema.String),
+})
+export type LibraryPin = typeof LibraryPin.Type
+
 const libraryPath = (page: string, id: string) =>
   `/api/library/pages/${encodeURIComponent(page)}/${encodeURIComponent(id)}`
 

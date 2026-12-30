@@ -27,7 +27,7 @@ import { agentRoute, href, parkedAt, parkedRoute } from "../routes.ts"
 import { onMachine } from "../domain/machineId.ts"
 import { labelOf } from "../domain/together.ts"
 import { NowCarousel } from "../shell/Inbox.ts"
-import { doneAskRoute, StripPin } from "../shell/Rail.ts"
+import { doneAskRoute, StripLibraryPin, StripPin } from "../shell/Rail.ts"
 import { Icon } from "../icons.ts"
 import { countWord, Mark, MoreButton, NewMenuButton, SearchButton } from "../ui.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
@@ -430,7 +430,10 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
       hook: "now-bar md:hidden",
       strip: {
         label: "Pinned",
-        items: pinned.map((one) => StripPin(h, model, one, { kind: "now" }, "now")),
+        items: [
+          ...pinned.map((one) => StripPin(h, model, one, { kind: "now" }, "now")),
+          ...model.libraryPins.map((pin) => StripLibraryPin(h, model, pin, { kind: "now" }, "now")),
+        ],
       },
       controls: [SearchButton(h), NewMenuButton(h, model.tip, "now")],
     }),

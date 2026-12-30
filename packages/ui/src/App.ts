@@ -368,6 +368,7 @@ import {
 } from "./settings/rows.ts"
 import { ConnectionsView } from "./connections/Connections.ts"
 import { watchApps } from "./connections/watch.ts"
+import { libraryPinKey, libraryPinRoute, UnpinLibrary, watchLibraryPins } from "./docs/pinned.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { endPeek, leavePeek, peekEnding, peekOpen, turnPeek } from "./domain/peek.ts"
@@ -1212,6 +1213,18 @@ const menuItemsOf = (
         : [],
     }
   }
+  if (kind === "library") {
+    const pin = model.libraryPins.find((one) => libraryPinKey(one) === id)
+    return {
+      label: pin?.title ?? "Pinned",
+      items: pin
+        ? [
+            { id: "open", label: "Open", danger: false },
+            { id: "unpin", label: "Unpin", danger: false },
+          ]
+        : [],
+    }
+  }
   // A settled ask under Done: the way to who asked, back to life when it has ended.
   if (kind === "ask") {
     const item = doneItems(together(model).world).find(
@@ -1469,6 +1482,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   themeAgents: {},
   importProblems: [],
   jobRuns: null,
+  libraryPins: [],
   appsWaiting: 0,
   made: 0,
 })
@@ -2852,6 +2866,16 @@ export const App = Html.component({
             })
           return $.set({ ...model, menu: null })
         }
+        if (kind === "library") {
+          const chosen = model.libraryPins.find((one) => libraryPinKey(one) === id)
+          if (chosen === undefined) return $.set(model)
+          return message.id === "unpin"
+            ? $.set({
+                ...model,
+                libraryPins: model.libraryPins.filter((one) => one !== chosen),
+              }).run(UnpinLibrary.make({ pin: chosen }))
+            : $.set(model).run(go(libraryPinRoute(chosen)))
+        }
         if (kind === "ask") {
           const item = doneItems(together(model).world).find(
             (one) => one.kind === "ask" && one.ask.id === id,
@@ -3207,6 +3231,10 @@ export const App = Html.component({
           ),
           readAt: {},
         })
+      case "ReadLibraryPins":
+        return Equal.equals(message.pins, model.libraryPins)
+          ? model
+          : $.set({ ...model, libraryPins: message.pins })
       case "CountedApps":
         return message.waiting === model.appsWaiting
           ? model
@@ -5796,6 +5824,7 @@ export const App = Html.component({
           ),
         ),
       ),
+    model.visible && watchLibraryPins,
     // The mark on Connections: soon out after the sign-in that clears it, else now and then.
     model.visible &&
       hasConnections() &&
