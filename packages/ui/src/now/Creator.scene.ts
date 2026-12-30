@@ -1168,17 +1168,17 @@ describe("a kept draft the form opens differently", () => {
   it.effect("a model the prompt closes with runs it", () =>
     Effect.gen(function* () {
       const s = yield* open()
-      s.resolve(LoadDraft, CreatorMessage.LoadedDraft({ draft: "say hello ^zai/glm-5.4" }))
+      s.resolve(LoadDraft, CreatorMessage.LoadedDraft({ draft: "lint . ^zai/glm-5.4" }))
       settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
       s.expect(Locator.text("(zai/glm-5.4)", { exact: false })).toExist()
       create(s)
       s.emitted(
         CreatorEvents.Created({
           kind: "scratch",
-          title: "say hello",
-          prompt: "say hello",
+          title: "lint .",
+          prompt: "lint .",
           project: "scratch",
-          cwd: "say-hello-0001",
+          cwd: "lint-0001",
           branch: null,
           base: "",
           worktree: false,

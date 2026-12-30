@@ -282,7 +282,7 @@ export const modelsIn = (draft: string, mentions: DraftMentions): ReadonlyArray<
 
 /** Words that leave a model named after them part of the sentence: "hand it to @sonnet". */
 const leansOn =
-  /(?:^|[^\p{L}\p{N}_/-])(?:to|by|with|from|for|on|in|at|as|via|using|use|through|than|like|and|or|of|ask|have|let|tell|the|a|an)$/iu
+  /(?:^|[^\p{L}\p{N}_/-])(?:to|by|with|from|for|on|in|at|as|via|using|use|through|than|like|and|or|of|ask|have|let|tell|the|a|an|without|about|against|into|onto|under|over|between|not|no|is|are|be|was|call|called|spawn|run|start|try|pick|choose|prefer|get|make|give|mention|add|remove|support|test|compare|vs|versus|if|when|but|except|instead)$|[:=]$/iu
 
 /**
  * The model that runs a prompt, and where it is named: the one the prompt opens
@@ -293,18 +293,20 @@ const leansOn =
 export const mainModel = (
   draft: string,
   mentions: DraftMentions,
-): { readonly model: Mention; readonly at: number } | undefined => {
+): { readonly model: Mention; readonly at: number; readonly closes: boolean } | undefined => {
   const all = draftSegments(draft, mentions)
   const said = all.filter((one) =>
     typeof one === "string" ? /[^\s.!]/.test(one) : one.kind !== "repo",
   )
-  const found = (one: Segment | undefined) => {
+  const found = (one: Segment | undefined, closes: boolean) => {
     const model = one === undefined || typeof one === "string" ? undefined : mentions[one.label]
-    return model?.kind === "model" && typeof one === "object" ? { model, at: one.at } : undefined
+    return model?.kind === "model" && typeof one === "object"
+      ? { model, at: one.at, closes }
+      : undefined
   }
-  const opening = found(said[0])
+  const opening = found(said[0], false)
   if (opening) return opening
-  const closing = found(said.at(-1))
+  const closing = found(said.at(-1), true)
   if (!closing || modelsIn(draft, mentions).length > 1) return undefined
   return leansOn.test(draft.slice(0, closing.at).trimEnd()) ? undefined : closing
 }

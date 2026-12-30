@@ -798,13 +798,16 @@ const withRepo = (
 const unled = (model: CreatorModel): CreatorModel => {
   const main = mainModel(model.prompt, model.mentions)
   if (!main) return model
+  if (main.closes) {
+    // With the stop after it, and never one before it: "lint . @sonnet." is "lint .".
+    const after = model.prompt.slice(main.at + main.model.label.length + 1).replace(/^[\s.!]+/, "")
+    const before = model.prompt.slice(0, main.at).trimEnd()
+    return { ...model, prompt: after === "" ? before : `${before} ${after}` }
+  }
   const prompt = mapMentions(model.prompt, model.mentions, (one) =>
     one.at === main.at ? undefined : `@${one.label}`,
   )
-  return {
-    ...model,
-    prompt: prompt.replace(/^((?:@\S+\s+)*)[,:]\s*/, "$1").replace(/\s+([.!]*)\s*$/, "$1"),
-  }
+  return { ...model, prompt: prompt.replace(/^((?:@\S+\s+)*)[,:]\s*/, "$1") }
 }
 
 /** The prompt's words for a title and a branch, without its files: what it says of where and who is not among them. */

@@ -1257,14 +1257,19 @@ async function repositories(s: System) {
   await page.keyboard.down("Control")
   await page.keyboard.press("a")
   await page.keyboard.up("Control")
-  await page.keyboard.type("@opus")
+  // One it closes with runs it too, and is no part of what the agent is told.
+  await page.keyboard.type("look around @opus")
   await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(opus)')
   await page.keyboard.press("Enter")
-  await page.keyboard.type("look around")
   await page.waitForSelector(
-    "xpath///*[contains(@class,'creator-summary') and contains(.,'Claude Code')]",
+    "xpath///*[contains(@class,'creator-summary') and contains(.,'Claude Code (opus)')]",
   )
-  await page.click('form[aria-label="New agent"] button[type="submit"]:not([disabled])')
+  const [asked] = await Promise.all([
+    page.waitForRequest((one) => one.method() === "POST" && one.url().endsWith("/api/agents")),
+    page.click('form[aria-label="New agent"] button[type="submit"]:not([disabled])'),
+  ])
+  const sent = JSON.parse(asked.postData() ?? "{}") as { model?: string; prompt?: string }
+  assert.deepEqual([sent.model, sent.prompt], ["opus", "look around"])
   await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
   const once = new URL(page.url()).pathname.split("/")[2]!
   const { harness, extraArgs } = await s.api<Kept>("agents/defaults")

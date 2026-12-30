@@ -199,7 +199,11 @@ describe("models and their harness", () => {
   it("a model opens a prompt with nothing but repositories before it", () => {
     const [throne] = repoMentions([{ name: "throne", path: "/w/throne" }])
     const all = { ...mentions, throne: throne! }
-    expect(mainModel("@throne @sonnet fix it", all)).toEqual({ model: sonnet, at: 8 })
+    expect(mainModel("@throne @sonnet fix it", all)).toEqual({
+      model: sonnet,
+      at: 8,
+      closes: false,
+    })
     expect(mainModel("Have @sonnet fix it", all)).toBeUndefined()
     expect(mainModel("fix it", all)).toBeUndefined()
   })
@@ -212,7 +216,14 @@ describe("models and their harness", () => {
     expect(runs("fix it. @sonnet.")).toBe(sonnet)
     expect(runs("fix it @sonnet @throne")).toBe(sonnet)
     expect(runs("Plan it, then hand it to @sonnet")).toBeUndefined()
-    expect(runs("Review it with @sonnet")).toBeUndefined()
+    for (const helper of [
+      "Review it with",
+      "Do it without",
+      "write docs about",
+      "then call",
+      "reviewer:",
+    ])
+      expect(runs(`${helper} @sonnet`)).toBeUndefined()
     expect(runs(`Have @${astra.label} review it @sonnet`)).toBeUndefined()
     expect(runs(`@${astra.label} fix it @sonnet`)).toBe(astra)
   })
