@@ -24,7 +24,10 @@ export default Script.make("tide", { run: Effect.fn(function* () {
 `
 
 test("everything of one account comes out as a file, with no secret's value and nothing of another's", async () => {
-  const made = await ann.ask("POST", "/api/docs", { title: "Reef", text: "Two moorings." })
+  const made = await ann.ask("POST", "/api/docs", {
+    title: "Reef",
+    text: "Two moorings. My models are at https://own.example.org.",
+  })
   expect(made.status).toBe(201)
   await ann.tool("ask_user", { question: "Paint the buoy?" })
   await tool(ann, "create_job", { name: "tide", code: waits })
@@ -104,7 +107,8 @@ test("everything of one account comes out as a file, with no secret's value and 
   expect(lines).toContainEqual({
     doc: made.body.doc.id,
     title: "Reef",
-    text: expect.stringContaining("Two moorings."),
+    // The address of an account is no secret, only its key is.
+    text: expect.stringContaining("https://own.example.org"),
   })
   const rows = (table: string) => lines.filter((one) => one.table === table).map((one) => one.row)
   expect(rows("agent_asks")[0].question).toBe("Paint the buoy?")

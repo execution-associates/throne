@@ -21,7 +21,9 @@ import {
   type StreamEvent,
   toChatRequest,
 } from "../../../server/src/llm/openai.ts"
+import { charsIn, parsedOf, textOf, TooMuch } from "./given.ts"
 import { busyStatus, turnedAway } from "./model.ts"
+import { Lines } from "./sse.ts"
 import { inTime } from "./time.ts"
 
 /** Whose model it is, and how it is reached. */
@@ -50,43 +52,32 @@ export interface Asking {
   readonly stop: AbortSignal
   readonly quirks: Quirks
   readonly waits?: typeof waits
+  /** It is over: read to its end, refused, or left. */
+  readonly over?: () => void
 }
 
-/** How long it may take to begin, to say nothing in the middle, and in all. */
-export const waits = { first: 120_000, silent: 120_000, all: 30 * 60_000 }
-/** The most of an answer, of one line of it, and of what is read of a refusal. */
-const most = { answer: 24_000_000, line: 4_000_000, refusal: 64_000, blocks: 200 }
+/**
+ * How long it may take to begin, to send nothing in the middle, to say only that it is still there, and
+ * in all.
+ */
+export const waits = { first: 120_000, silent: 120_000, idle: 600_000, all: 30 * 60_000 }
+/** The most characters of an answer; and in bytes of what they come in, of one line, and of a refusal. */
+const most = {
+  answer: 1_000_000,
+  stream: 24_000_000,
+  line: 1_100_000,
+  refusal: 64_000,
+  blocks: 200,
+}
 /** What is asked for where nobody knows how much a model writes: Anthropic's wire has to be told. */
 const usualOutput = 8192
 
 const refusal = (error: string, status: number, after?: string | null) =>
   Response.json({ error }, { status, headers: after ? { "retry-after": after } : {} })
 
-/** The bytes of a body, as many as may be; undefined where there are more. */
-async function capped(
-  body: ReadableStream<Uint8Array> | null,
-  cap: number,
-): Promise<string | undefined> {
-  if (!body) return ""
-  const from = body.getReader()
-  const text = new TextDecoder()
-  let out = ""
-  let size = 0
-  for (;;) {
-    const { done, value } = await from.read()
-    if (done) return out + text.decode()
-    size += value.byteLength
-    if (size > cap) {
-      void from.cancel().catch(() => undefined)
-      return undefined
-    }
-    out += text.decode(value, { stream: true })
-  }
-}
-
 /** Asks it, and answers its events as they come, or `{error}` with why there are none. */
 export async function askOwn(own: Own, call: { effort: string; body: string }, asking: Asking) {
-  const { quirks, stop, waits: wait = waits } = asking
+  const { quirks, stop, waits: wait = waits, over = () => undefined } = asking
   const given = JSON.parse(call.body) as Json
   const hidden = (text: string) => text.replaceAll(own.key, "[key]")
   // What it doesn't take is found out by its own words, once for each.
@@ -102,21 +93,44 @@ export async function askOwn(own: Own, call: { effort: string; body: string }, a
       )
     } catch {
       quit.abort()
+      over()
       return stop.aborted
         ? refusal("it was stopped", 499)
         : refusal(`${own.provider} could not be reached, or did not answer in time`, 502)
     }
     if (answer.ok && answer.body) {
-      const events = shown(own, eventsOf(own, answer, quit, wait, given), hidden)
-      return new Response(events, { headers: { "content-type": "text/event-stream" } })
+      const context = {
+        model: own.id,
+        signature: signatureFor(own.id),
+        inputEstimate: Math.ceil(call.body.length / 3.5),
+      }
+      const ends = () => {
+        quit.abort()
+        over()
+      }
+      const events = eventsOf(own, answer, ended, wait, context, hidden)
+      return new Response(shown(sound(own, events, hidden, idsIn(given)), ends), {
+        headers: { "content-type": "text/event-stream" },
+      })
     }
-    const body = await inTime(capped(answer.body, most.refusal), 10_000).catch(() => undefined)
+    const body = await textOf(answer.body, most.refusal, 10_000, stop).catch(() => "")
     quit.abort()
-    const words = hidden(providerMessage(/^\s*</.test(body ?? "") ? "" : (body ?? "")))
+    // The key is out of it before it is cut, or half of one could stand at the cut.
+    const words = /^\s*</.test(body) ? "" : providerMessage(parsedOf(body, hidden) ?? hidden(body))
     if (answer.status >= 400 && tries < 4 && learnt(words, quirks, own)) continue
+    over()
     return refused(own, answer, words)
   }
 }
+/** What the tools that were used in a conversation are called by. */
+const idsIn = (given: Json) =>
+  new Set(
+    list(given.messages).flatMap((one) =>
+      list(isObject(one) ? one.content : undefined).flatMap((block) =>
+        isObject(block) && block.type === "tool_use" ? [String(block.id)] : [],
+      ),
+    ),
+  )
 
 function request(
   own: Own,
@@ -248,35 +262,32 @@ function refused({ id, provider }: Own, answer: Response, words: string): Respon
 async function* dataOf(
   body: ReadableStream<Uint8Array>,
   wait: typeof waits,
+  ended: AbortSignal,
 ): AsyncGenerator<string, void> {
   const from = body.getReader()
-  const text = new TextDecoder()
+  const lines = new Lines(most.line)
   const until = Date.now() + wait.all
-  let left = ""
+  let said = Date.now()
   let size = 0
+  const data = (line: string) => (line.startsWith("data:") ? [line.slice(5).trim()] : [])
   try {
     for (;;) {
-      if (Date.now() > until) throw new Error("its answer had no end")
-      const { done, value } = await inTime(from.read(), wait.silent)
-      size += value?.byteLength ?? 0
-      if (size > most.answer) throw new Error("its answer was too big")
-      const lines = (left + (done ? text.decode() : text.decode(value, { stream: true }))).split(
-        "\n",
-      )
-      left = done ? "" : lines.pop()!
-      if (left.length > most.line) throw new Error("its answer was too big")
-      for (const line of lines) if (line.startsWith("data:")) yield line.slice(5).trim()
-      if (done) return
+      const now = Date.now()
+      // Some send a line that says nothing for as long as they think.
+      if (now > until || now - said > wait.idle) throw new Error("its answer had no end")
+      const { done, value } = await inTime(from.read(), wait.silent, ended)
+      if (done) {
+        yield* data(lines.rest())
+        return
+      }
+      size += value.byteLength
+      if (size > most.stream) throw new TooMuch()
+      const all = lines.feed(value).flatMap(data)
+      if (all.length > 0) said = now
+      yield* all
     }
   } finally {
     void from.cancel().catch(() => undefined)
-  }
-}
-const parsed = (text: string): unknown => {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return undefined
   }
 }
 
@@ -284,28 +295,31 @@ const parsed = (text: string): unknown => {
 async function* eventsOf(
   own: Own,
   answer: Response,
-  quit: AbortController,
+  ended: AbortSignal,
   wait: typeof waits,
-  given: Json,
+  context: { model: string; signature: string; inputEstimate: number },
+  hidden: (text: string) => string,
 ): AsyncGenerator<Json, void> {
-  const context = {
-    model: own.id,
-    signature: signatureFor(own.id),
-    inputEstimate: Math.ceil(JSON.stringify(given.messages ?? "").length / 3.5),
+  /** All that it says, in whatever part of an event: some of it is held until the end. */
+  let size = 0
+  const counted = (part: unknown) => {
+    size += charsIn(part ?? "")
+    if (size > most.answer) throw new TooMuch()
   }
   try {
     if (/\bjson\b/i.test(answer.headers.get("content-type") ?? "")) {
-      const body = await inTime(capped(answer.body, most.line), wait.silent)
-      const whole = body === undefined ? undefined : parsed(body)
+      const whole = parsedOf(await textOf(answer.body, most.line, wait.silent, ended), hidden)
       if (!isObject(whole)) throw new Error("its answer was not in the form that it should have")
       if (whole.error !== undefined && whole.error !== null) throw new Error(providerMessage(whole))
       yield* wholeAs(own.api === "anthropic" ? whole : fromChatResponse(whole, context))
       return
     }
     if (own.api === "anthropic") {
-      for await (const data of dataOf(answer.body!, wait)) {
-        const event = parsed(data)
-        if (isObject(event)) yield event
+      for await (const data of dataOf(answer.body!, wait, ended)) {
+        const event = parsedOf(data, hidden)
+        if (!isObject(event)) continue
+        counted(event.content_block ?? event.delta)
+        yield event
       }
       return
     }
@@ -313,22 +327,26 @@ async function* eventsOf(
     const all = (events: ReadonlyArray<StreamEvent>) => events.map((one) => one.data)
     yield* all(chat.start())
     let done = false
-    for await (const data of dataOf(answer.body!, wait)) {
+    for await (const data of dataOf(answer.body!, wait, ended)) {
       if (data === "[DONE]") {
         done = true
         break
       }
-      yield* all(chat.push(parsed(data)))
+      const event = parsedOf(data, hidden)
+      if (isObject(event)) counted(event.choices)
+      yield* all(chat.push(event))
       if (chat.failed !== undefined) return
     }
     yield* all(chat.end(done))
   } catch (error) {
     yield {
       type: "error",
-      error: { type: "api_error", message: error instanceof Error ? error.message : String(error) },
+      error: {
+        // It is not asked for the same once more.
+        type: error instanceof TooMuch ? "invalid_request_error" : "api_error",
+        message: error instanceof Error ? error.message : String(error),
+      },
     }
-  } finally {
-    quit.abort()
   }
 }
 /** A message that came whole, as the events it would have come in. */
@@ -379,7 +397,6 @@ const deltas: Readonly<Record<string, readonly [block: string, field: string]>> 
   text_delta: ["text", "text"],
   thinking_delta: ["thinking", "thinking"],
   signature_delta: ["thinking", "signature"],
-  input_json_delta: ["tool_use", "partial_json"],
 }
 const counts = (given: unknown) =>
   Object.fromEntries(
@@ -390,7 +407,7 @@ const counts = (given: unknown) =>
       "cache_creation_input_tokens",
     ].flatMap((name) => {
       const value = isObject(given) ? given[name] : undefined
-      return typeof value === "number" && value >= 0 && value < 1e10
+      return typeof value === "number" && value >= 0 && value < 1e9
         ? [[name, Math.floor(value)]]
         : []
     }),
@@ -406,19 +423,31 @@ const reasons = new Set([
 
 /**
  * The same events made anew: in their order, each with what it may have and nothing else, numbered from
- * nought, and none of them with the key in it.
+ * nought, and none of them with the key in it. What a tool is given is handed on once it is whole: only
+ * then is it known what it says.
  */
 export async function* sound(
   own: Own,
   events: AsyncIterable<Json>,
   hidden: (text: string) => string,
+  /** What tools were called by before: it is each of them once. */
+  ids: Set<string>,
 ): AsyncGenerator<Json, void> {
   let begun = false
+  let called = false
+  /** What a tool was given is not JSON: it was cut off in it, or is none. */
+  let torn = false
   let reason: string | undefined
   let usage: Record<string, number> = {}
   let next = 0
-  const ids = new Set<string>()
-  type Open = { index: number; type: string; without: Without; last?: readonly [string, string] }
+  type Open = {
+    index: number
+    type: string
+    without: Without
+    /** The kind of piece that is held back, and the field it is in. */
+    last?: readonly [string, string]
+    input: string[]
+  }
   const open = new Map<unknown, Open>()
   const start = function* () {
     if (begun) return
@@ -437,19 +466,30 @@ export async function* sound(
       },
     }
   }
+  const piece = function* (one: Open, [type, field]: readonly [string, string], text: string) {
+    if (text !== "")
+      yield { type: "content_block_delta", index: one.index, delta: { type, [field]: text } }
+  }
+  const says = function* (one: Open, kind: readonly [string, string], text: string) {
+    // What was held back is of the kind that it came in.
+    if (one.last && one.last[0] !== kind[0]) yield* piece(one, one.last, one.without.rest())
+    one.last = kind
+    yield* piece(one, kind, one.without.take(text))
+  }
   const stop = function* (at: unknown) {
     const one = open.get(at)
     if (!one) return
     open.delete(at)
-    const rest = one.without.rest()
-    if (rest !== "" && one.last)
-      yield {
-        type: "content_block_delta",
-        index: one.index,
-        delta: { type: one.last[0], [one.last[1]]: rest },
-      }
+    if (one.last) yield* piece(one, one.last, one.without.rest())
+    if (one.type === "tool_use" && one.input.length > 0) {
+      const input = parsedOf(one.input.join(""), hidden)
+      if (isObject(input))
+        yield* piece(one, ["input_json_delta", "partial_json"], JSON.stringify(input))
+      else torn = true
+    }
     yield { type: "content_block_stop", index: one.index }
   }
+  const failed = (type: string, message: string) => ({ type: "error", error: { type, message } })
   for await (const event of events) {
     switch (event.type) {
       case "message_start":
@@ -464,55 +504,46 @@ export async function* sound(
         if (type === "text") made = { type, text: "" }
         else if (type === "thinking") made = { type, thinking: "", signature: "" }
         else if (type === "redacted_thinking" && typeof block.data === "string")
-          made = { type, data: hidden(block.data) }
+          made = { type, data: block.data }
         else if (
           type === "tool_use" &&
           typeof block.name === "string" &&
-          /^[\w.-]{1,128}$/.test(hidden(block.name))
+          /^[\w.-]{1,128}$/.test(block.name)
         ) {
-          let id =
-            typeof block.id === "string" && /^[\w-]{1,128}$/.test(hidden(block.id)) ? block.id : ""
+          let id = typeof block.id === "string" && /^[\w-]{1,128}$/.test(block.id) ? block.id : ""
           // Two calls of one id would be one, and neither of them told from the other.
           if (id === "" || ids.has(id)) id = `toolu_${crypto.randomUUID().replaceAll("-", "")}`
           ids.add(id)
+          called = true
           made = { type, id, name: block.name, input: {} }
         } else break
         yield* start()
-        const index = next++
-        open.set(event.index, {
-          index,
+        const one: Open = {
+          index: next++,
           type: made.type as string,
           without: new Without(own.key, hidden),
-        })
-        yield { type: "content_block_start", index, content_block: made }
+          input: [],
+        }
+        open.set(event.index, one)
+        yield { type: "content_block_start", index: one.index, content_block: made }
         // Some say its beginning here.
-        const first =
-          type === "text" ? block.text : type === "thinking" ? block.thinking : undefined
-        if (typeof first === "string" && first !== "")
-          yield {
-            type: "content_block_delta",
-            index,
-            delta:
-              type === "text"
-                ? { type: "text_delta", text: hidden(first) }
-                : { type: "thinking_delta", thinking: hidden(first) },
-          }
+        for (const [kind, [of, field]] of Object.entries(deltas))
+          if (of === type && typeof block[field] === "string")
+            yield* says(one, [kind, field], block[field])
         break
       }
       case "content_block_delta": {
         const one = open.get(event.index)
         const delta = isObject(event.delta) ? event.delta : {}
-        const [block, field] = deltas[String(delta.type)] ?? []
-        if (!one || field === undefined || block !== one.type || typeof delta[field] !== "string")
+        const kind = String(delta.type)
+        if (one?.type === "tool_use") {
+          if (kind === "input_json_delta" && typeof delta.partial_json === "string")
+            one.input.push(delta.partial_json)
           break
-        const text = one.without.take(delta[field])
-        one.last = [String(delta.type), field]
-        if (text !== "")
-          yield {
-            type: "content_block_delta",
-            index: one.index,
-            delta: { type: delta.type, [field]: text },
-          }
+        }
+        const [block, field] = deltas[kind] ?? []
+        if (one && field !== undefined && block === one.type && typeof delta[field] === "string")
+          yield* says(one, [kind, field], delta[field])
         break
       }
       case "content_block_stop":
@@ -525,13 +556,10 @@ export async function* sound(
         break
       case "error": {
         const error = isObject(event.error) ? event.error : {}
-        yield {
-          type: "error",
-          error: {
-            type: hidden(String(error.type ?? "api_error")).slice(0, 100),
-            message: `${own.provider}: ${hidden(providerMessage({ error })) || "it broke off"}`,
-          },
-        }
+        yield failed(
+          String(error.type ?? "api_error").slice(0, 100),
+          `${own.provider}: ${providerMessage({ error }) || "it broke off"}`,
+        )
         return
       }
       case "message_stop":
@@ -544,36 +572,35 @@ export async function* sound(
   }
   // Without a word of its end it was cut off, and is no answer.
   if (reason === undefined) {
-    yield {
-      type: "error",
-      error: { type: "api_error", message: `${own.provider}'s answer ended before it was whole` },
-    }
+    yield failed("api_error", `${own.provider}'s answer ended before it was whole`)
     return
   }
   yield* start()
   for (const at of open.keys()) yield* stop(at)
   // What it calls is what it did, whatever it says of it.
-  if (ids.size > 0 && reason !== "max_tokens") reason = "tool_use"
-  else if (ids.size === 0 && reason === "tool_use") reason = "end_turn"
+  if (called && reason !== "max_tokens") reason = "tool_use"
+  else if (!called && reason === "tool_use") reason = "end_turn"
+  if (torn && reason === "tool_use") {
+    yield failed("api_error", `${own.provider}: what it gave a tool was not whole`)
+    return
+  }
   yield { type: "message_delta", delta: { stop_reason: reason, stop_sequence: null }, usage }
   yield { type: "message_stop" }
 }
 
-function shown(
-  own: Own,
-  events: AsyncIterable<Json>,
-  hidden: (text: string) => string,
-): ReadableStream<Uint8Array> {
-  const from = sound(own, events, hidden)
+function shown(from: AsyncGenerator<Json, void>, ends: () => void): ReadableStream<Uint8Array> {
   const bytes = new TextEncoder()
   return new ReadableStream<Uint8Array>({
     async pull(into) {
       const { done, value } = await from.next()
-      if (done) into.close()
-      else into.enqueue(bytes.encode(`data: ${JSON.stringify(value)}\n\n`))
+      if (!done) return into.enqueue(bytes.encode(`data: ${JSON.stringify(value)}\n\n`))
+      ends()
+      into.close()
     },
-    async cancel() {
-      await from.return()
+    cancel() {
+      // What it waits for is ended by this, and only then can it end itself.
+      ends()
+      void from.return().catch(() => undefined)
     },
   })
 }

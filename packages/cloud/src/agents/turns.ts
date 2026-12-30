@@ -22,6 +22,7 @@ import { type Mask, maskText } from "../../../server/src/mask.ts"
 import { bytesOf, fit, keptBytes } from "./bytes.ts"
 import { writing } from "../db/room.ts"
 import type { AgentHost } from "./host.ts"
+import { deeply } from "./given.ts"
 import { busyWords, isBusy, Line, type Turned } from "./line.ts"
 import { busyStatus, type ModelView, saysTooLong, turnedAway } from "./model.ts"
 import { type Accounts, wayOn } from "./own.ts"
@@ -61,6 +62,8 @@ const mostLinks = 5
 /** A conversation is cut when it fills this much of what its model reads, and then to so much. */
 const full = 0.8
 const cutTo = 0.5
+/** The most characters that are sent at once: a request stands in memory several times over. */
+const mostSent = 4_000_000
 /** How much of what a model reads stays as it was when a bot's conversation is summed up. */
 const keptOf = 0.25
 /** What is kept of the notes, and of the person's own words beside them, in characters. */
@@ -267,6 +270,12 @@ export class Turns {
     },
     ask: (call, { account }) =>
       account === undefined ? this.deps.net.ask(call) : this.deps.accounts.ask(call),
+    standIn: (asked, plan, failed, { message, status, after }) =>
+      this.deps.accounts.standIn(asked, plan, failed, {
+        error: message,
+        status,
+        ...(after === undefined ? {} : { after }),
+      }),
     left: async (id) => {
       this.deps.accounts.left(id)
       await this.deps.net.left(id)
@@ -916,7 +925,18 @@ export class Turns {
       await accounts.answered(model.id)
       if (turned.times > 0 || model !== plan[0])
         await this.deps.status(session, { state: "working", msg: "" })
-      return this.keep(session, live, epoch, said, sent, model.id)
+      // No value of a secret's is kept, however it was written: what was said is plain only now.
+      const masks = await this.deps.masks().catch(() => undefined)
+      if (!masks)
+        return this.fail(
+          session,
+          epoch,
+          "Throne could not tell which secrets to hide in the answer, so it was not kept. Try again.",
+        )
+      const content = said.content.map(
+        (one) => deeply(one, (from) => maskText(from, masks)) as Block,
+      )
+      return this.keep(session, live, epoch, { ...said, content }, sent, model.wrote ?? model.id)
     }
   }
 
@@ -958,7 +978,12 @@ export class Turns {
       const read = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
       const tokens = read.reduce((sum, name) => sum + (Number(usage[name]) || 0), 0)
       if (tokens > 0)
-        await db.run("UPDATE cloud_sessions SET ratio=? WHERE id=?", sent / tokens, session)
+        // No token is less than a letter, whatever it says that it counted.
+        await db.run(
+          "UPDATE cloud_sessions SET ratio=? WHERE id=?",
+          Math.max(1, sent / tokens),
+          session,
+        )
       if (stop === "max_tokens")
         await this.add(session, note("The answer was as long as this model writes, and ends here."))
       const more = await db.get("SELECT 1 FROM cloud_inputs WHERE session=?", session)
@@ -986,6 +1011,10 @@ export class Turns {
     const live = this.of(session)
     if (live.epoch !== epoch) return false
     live.text = ""
+    // What there was of an answer is not one, and is let go of.
+    live.part = undefined
+    live.from += live.events.length
+    live.events = []
     await this.close(session, () => "The turn ended before this.", [], [note(why)])
     this.push(live, { type: "result", subtype: "error_during_execution" })
     await this.deps.status(session, { state: "error", msg: why }, true)
@@ -1069,6 +1098,9 @@ export class Turns {
               break
             case "content_block_start":
               blocks[at] = { ...one.content_block! }
+              // Some of it comes all at once, and is as long as what comes in pieces.
+              size += JSON.stringify(one.content_block).length
+              if (size > mostAnswer) return tooBig
               json[at] = ""
               break
             case "content_block_delta": {
@@ -1100,7 +1132,11 @@ export class Turns {
               const why = `${one.error?.type} ${one.error?.message}`
               return {
                 error: one.error?.message ?? "the model broke off",
-                status: turnedAway(0, why) ? busyStatus : saysTooLong.test(why) ? 400 : 500,
+                status: turnedAway(0, why)
+                  ? busyStatus
+                  : one.error?.type === "invalid_request_error" || saysTooLong.test(why)
+                    ? 400
+                    : 500,
               }
             }
             default:
@@ -1273,7 +1309,7 @@ export class Turns {
             asked?: string
           }
           // What another model thought is signed for that one, and refused by this.
-          const strange = type === "assistant" && (asked ?? row.model) !== model.id
+          const strange = type === "assistant" && (asked ?? row.model) !== (model.wrote ?? model.id)
           if ((type === "user" || type === "assistant") && message)
             out.add(
               type,
@@ -1287,7 +1323,9 @@ export class Turns {
       if (rows.length < 20) break
       from = rows.at(-1)!.n
     }
-    return `${head}${out.end()}]}`
+    const body = `${head}${out.end()}]}`
+    if (body.length > mostSent * 1.25) throw new Full(tooLongToSend)
+    return body
   }
 
   // ---- a conversation that lasts ----------------------------------------------------------------
@@ -1376,7 +1414,7 @@ ${words.join("\n") || "(nothing)"}`
       ;({ text: notes } = await askOnce(
         this.ways,
         "aside",
-        await this.deps.accounts.plan(model.id),
+        [{ asked: model.id, plan: await this.deps.accounts.plan(model.id) }],
         { agent: address, effort },
         maskText(
           JSON.stringify({
@@ -1432,9 +1470,9 @@ ${words.join("\n") || "(nothing)"}`
       row.id,
       row.since,
     )
-    const counted = Math.min(perToken, row.ratio || perToken)
+    const counted = Math.min(perToken, Math.max(1, row.ratio || perToken))
     // Half of what was thought, once it was too much.
-    const most = model.context * (shorter ? counted / 2 : counted)
+    const most = Math.min(mostSent, model.context * counted) / (shorter ? 2 : 1)
     const shorn = (one: { size: number }) => Math.min(one.size, 400)
     const size = (before: number) =>
       lines.reduce(
@@ -1455,10 +1493,7 @@ ${words.join("\n") || "(nothing)"}`
       }
       if (now <= most * full) break
     }
-    if (now > most * full || (shorter && before === row.cut_before))
-      throw new Full(
-        "This conversation is as long as its model can read. Start a new agent, and tell it what it needs from here.",
-      )
+    if (now > most * full || (shorter && before === row.cut_before)) throw new Full(tooLongToSend)
     await db.run("UPDATE cloud_sessions SET cut_before=? WHERE id=?", before, row.id)
     return before
   }
@@ -1522,6 +1557,8 @@ const lost = (id: string): Block => ({
 })
 
 class Full extends Error {}
+const tooLongToSend =
+  "This conversation is as long as its model can read. Start a new agent, and tell it what it needs from here."
 
 interface Whole {
   readonly id: string

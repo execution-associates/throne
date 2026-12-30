@@ -33,18 +33,25 @@ import {
 import { readSecret, writeSecret } from "../../../server/src/secrets.ts"
 import { isPublic } from "../public.ts"
 import type { ModelView } from "./model.ts"
+import { parsedOf, textOf } from "./given.ts"
 import { inTime } from "./time.ts"
 import { askOwn, type Own, type Quirks } from "./own-wire.ts"
 
 /** The models that come with Throne, as a provider among the person's own. */
 export const included = "included"
-/** What stands where a machine has a key's reference: the key is kept, and is of that address. */
+/** What stands where a machine has a key's reference: the key is kept, that of the account named after it. */
 export const keptKey = "secret:KEPT"
+const keptOf = (name: string) => `${keptKey}-${name}`
 const secretOf = (name: string) => `cloud:provider:${name}`
-/** What nobody has said of a model: how much it reads. */
+/** The keys that were used once: they may stand in a conversation, and open something still. */
+const pastKeys = "cloud:past-provider-keys"
+/** Where the release before kept the one key that there could be. */
+const formerKey = "cloud:model-key"
+/** What nobody has said of a model: how much it reads. And the most that is believed of one. */
 const usualContext = 128_000
+const mostContext = 1_000_000
 /** The most accounts, and the most of a provider's list of models in bytes. */
-const most = { providers: 20, list: 5_000_000 }
+const most = { providers: 20, list: 2_000_000, past: 50 }
 const listMs = 15_000
 
 /** Said where what is included is used up: what lets everything here go on, and where. */
@@ -52,7 +59,8 @@ export const wayOn =
   "To go on now, add an account of your own in Settings › Models, and set one of its models under Fallbacks there."
 
 interface Kept {
-  readonly key: string
+  /** By this name an export knows it for a key (export.ts), and its address for none. */
+  readonly api_key: string
   readonly origin: string
 }
 export interface AccountsDeps {
@@ -79,6 +87,7 @@ export class Accounts {
   private readonly quirks = new Map<string, Quirks>()
   private readonly calls = new Map<string, AbortController>()
   private readonly state: FallbackState
+  private secret: ReadonlyArray<string> = []
 
   constructor(private readonly deps: AccountsDeps) {
     this.state = new FallbackState(deps.db)
@@ -86,6 +95,36 @@ export class Accounts {
   async load(): Promise<void> {
     this.providers = await listProviders(this.deps.db)
     this.off = await unavailableModels(this.deps.db)
+    const now = await Promise.all(this.providers.map((one) => this.kept(one.name)))
+    this.secret = [
+      ...new Set([...now.flatMap((one) => (one ? [one.api_key] : [])), ...(await this.past())]),
+    ]
+  }
+  /** As the machine starts. */
+  async begin(): Promise<void> {
+    const { db, sealer } = this.deps
+    const former = await readSecret(db, formerKey)
+    if (former !== undefined)
+      await db.tx(async () => {
+        await this.nowPast([sealer.open(former)])
+        await writeSecret(db, formerKey, "")
+      })
+    await this.load()
+  }
+  private async past(): Promise<ReadonlyArray<string>> {
+    const sealed = await readSecret(this.deps.db, pastKeys)
+    if (sealed === undefined) return []
+    const all = JSON.parse(this.deps.sealer.open(sealed)) as Array<Pick<Kept, "api_key">>
+    return all.map((one) => one.api_key)
+  }
+  private async nowPast(keys: ReadonlyArray<string>): Promise<void> {
+    if (keys.length === 0) return
+    const all = [...new Set([...keys, ...(await this.past())])].slice(0, most.past)
+    await writeSecret(
+      this.deps.db,
+      pastKeys,
+      this.deps.sealer.seal(JSON.stringify(all.map((api_key) => ({ api_key })))),
+    )
   }
 
   // ---- which models there are -------------------------------------------------------------------
@@ -96,13 +135,14 @@ export class Accounts {
       provider.models.flatMap((model) => {
         const id = `${provider.name}/${model.id}`
         if (model.gone || this.off.has(id)) return []
-        const known = model.contextWindow ?? usualContext
+        const known = Math.min(model.contextWindow ?? usualContext, mostContext)
         return [
           {
             id,
             context: Math.min(known, this.quirks.get(id)?.context ?? known),
             ...(model.reasoningEfforts?.length ? { efforts: model.reasoningEfforts } : {}),
             account: provider.name,
+            wrote: `${id} ${new URL(provider.baseUrl).origin}`,
           },
         ]
       }),
@@ -169,6 +209,15 @@ export class Accounts {
     })
     return next
   }
+  /** The same for a question that nobody waits for: it goes on at once (once.ts). */
+  standIn(
+    asked: string,
+    plan: ReadonlyArray<ModelView>,
+    failed: ModelView,
+    why: Failed,
+  ): Promise<ModelView | undefined> {
+    return this.next(asked, plan, failed, why, Number.POSITIVE_INFINITY)
+  }
   answered(id: string): Promise<void> {
     return this.state.answered(this.named(id))
   }
@@ -184,12 +233,11 @@ export class Accounts {
     const kept = await this.kept(name)
     if (!kept || kept.origin !== new URL(baseUrl).origin)
       throw new ModelListError(`${name} has no key for its address: type it again`)
-    return kept.key
+    return kept.api_key
   }
-  /** Every key, for what must not be seen of them anywhere. */
-  async keys(): Promise<ReadonlyArray<string>> {
-    const all = await Promise.all(this.providers.map((one) => this.kept(one.name)))
-    return all.flatMap((one) => (one ? [one.key] : []))
+  /** Every key, those of before too, for what must not be seen of them anywhere. */
+  get keys(): ReadonlyArray<string> {
+    return this.secret
   }
 
   /** A model of the person's own answers, in the form that an included one does. */
@@ -223,15 +271,7 @@ export class Accounts {
     const over = () => {
       this.calls.delete(call.id)
     }
-    const answer = await askOwn(own, call, { fetch: this.deps.fetch, stop: stop.signal, quirks })
-    if (!answer.ok || !answer.body) {
-      over()
-      return answer
-    }
-    // Kept until it is read, so that whoever stops waiting can end it.
-    return new Response(answer.body.pipeThrough(new TransformStream({ flush: over })), {
-      headers: answer.headers,
-    })
+    return askOwn(own, call, { fetch: this.deps.fetch, stop: stop.signal, quirks, over })
   }
   /** Nobody waits for this call any more, or for any. */
   left(id?: string): void {
@@ -276,49 +316,30 @@ export class Accounts {
     inTime(this.page(input, init), listMs)
   private async page(input: string, init?: RequestInit): Promise<Response> {
     const answer = await this.deps.fetch(new Request(input, { ...init, redirect: "manual" }))
-    // A list may be long, and no longer than that; and it isn't somewhere else.
-    const reader = answer.body?.getReader()
-    const parts: Uint8Array[] = []
-    let size = 0
-    while (reader) {
-      const { done, value } = await reader.read()
-      if (done) break
-      size += value.byteLength
-      if (size > most.list) {
-        void reader.cancel().catch(() => undefined)
-        throw new Error("its list of models is too long")
-      }
-      parts.push(value)
-    }
     if (answer.status >= 300 && answer.status < 400)
       return new Response("a redirect, which is not followed", { status: 421 })
     // What it lists is kept and shown, so the key is taken out of it, however it is written there.
-    const text = await new Blob(parts as BlobPart[]).text()
+    const text = await textOf(answer.body, most.list, listMs, init?.signal ?? undefined)
     const headers = new Headers(init?.headers)
-    const key = (headers.get("x-api-key") ?? headers.get("authorization") ?? "").replace(
-      /^Bearer /,
-      "",
-    )
-    let plain = text
-    try {
-      plain = JSON.stringify(JSON.parse(text))
-    } catch {
-      // Not JSON: whoever reads it says so.
-    }
-    const inJson = JSON.stringify(key).slice(1, -1)
-    return new Response(
-      key === "" ? plain : plain.replaceAll(inJson, "[key]").replaceAll(key, "[key]"),
-      { status: answer.status },
-    )
+    const key = headers.get("x-api-key") ?? headers.get("authorization")?.replace(/^Bearer /, "")
+    const hidden = (one: string) => (key ? one.replaceAll(key, "[key]") : one)
+    const list = parsedOf(text, hidden)
+    return new Response(list === undefined ? hidden(text) : JSON.stringify(list), {
+      status: answer.status,
+    })
   }
 
   /** What the person typed where a machine has a reference: a key of its own, or the word that one is kept. */
   private static typed(key: string): string | undefined {
-    if (key === keptKey) return undefined
+    if (key === keptKey || key.startsWith(`${keptKey}-`)) return undefined
     if (/^(op:\/\/|env:|secret:)/.test(key))
       throw new ProviderError("Type the key itself: it is sealed, and never shown again")
     if (!/^[\x21-\x7e]{8,1000}$/.test(key)) throw new ProviderError("that is not a key")
     return key
+  }
+  /** The account whose key is meant where one that is kept is. */
+  private meant(key: string, otherwise: string): Pick<Provider, "name"> {
+    return { name: key.startsWith(`${keptKey}-`) ? key.slice(keptKey.length + 1) : otherwise }
   }
   private async save(given: ReadonlyArray<Provider>): Promise<ReadonlyArray<Provider>> {
     const { db, sealer } = this.deps
@@ -330,22 +351,33 @@ export class Accounts {
         .map((one) => [one.name, Accounts.typed(one.key)]),
     )
     const all = this.fit(given.map((one) => ({ ...one, key: keptKey })))
+    const keys = new Map<string, string>()
     for (const one of all)
-      if (typed.get(one.name) === undefined)
-        // A key goes nowhere but where it was given for.
-        await this.keyOf(one)
+      keys.set(
+        one.name,
+        typed.get(one.name) ??
+          // A key goes nowhere but where it was given for, and along with an account that is called anew.
+          (await this.keyOf({
+            ...this.meant(given.find(({ name }) => name === one.name)!.key, one.name),
+            baseUrl: one.baseUrl,
+          })),
+      )
     await db.tx(async () => {
+      const had = await Promise.all([...before.keys()].map((name) => this.kept(name)))
+      const stays = new Set(keys.values())
+      await this.nowPast(
+        had.flatMap((one) => (one && !stays.has(one.api_key) ? [one.api_key] : [])),
+      )
       await saveProviders(db, all)
       for (const one of all) {
-        const key = typed.get(one.name)
-        if (key !== undefined)
-          await writeSecret(
-            db,
-            secretOf(one.name),
-            sealer.seal(
-              JSON.stringify({ key, origin: new URL(one.baseUrl).origin } satisfies Kept),
-            ),
-          )
+        const api_key = keys.get(one.name)!
+        await writeSecret(
+          db,
+          secretOf(one.name),
+          sealer.seal(
+            JSON.stringify({ api_key, origin: new URL(one.baseUrl).origin } satisfies Kept),
+          ),
+        )
       }
       for (const name of before.keys())
         if (!all.some((one) => one.name === name)) await writeSecret(db, secretOf(name), "")
@@ -378,6 +410,7 @@ export class Accounts {
     const status = await refreshStatus(this.deps.db)
     const own = this.providers.map((provider) => ({
       ...provider,
+      key: keptOf(provider.name),
       ...(status[provider.name] ? { refreshed: status[provider.name] } : {}),
     }))
     const mine: Provider = {
@@ -427,7 +460,9 @@ export class Accounts {
         const [one] = this.fit([{ ...given, name: "probe", key: keptKey, models: [] }])
         // With a key that is kept already it is asked at the address that it was given for, and no other.
         const { origin } = new URL(one!.baseUrl)
-        const kept = this.providers.find((had) => new URL(had.baseUrl).origin === origin)
+        const same = this.providers.filter((had) => new URL(had.baseUrl).origin === origin)
+        const { name } = this.meant(given.key, same[0]?.name ?? "")
+        const kept = same.find((had) => had.name === name)
         const key = Accounts.typed(given.key) ?? (kept ? await this.keyOf(kept) : undefined)
         if (key === undefined) throw new ProviderError("type the key for this address")
         return {

@@ -77,6 +77,8 @@ export interface Meter {
 export type ModelView = Pick<ModelSpec, "id" | "context" | "efforts"> & {
   /** Which account of the person's own it is on (own.ts); none: it comes with Throne. */
   readonly account?: string
+  /** Whose thoughts it can read: those of this name at this address alone. */
+  readonly wrote?: string
 }
 export interface ModelCall {
   readonly id: string

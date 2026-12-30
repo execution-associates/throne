@@ -17,7 +17,7 @@ const body = JSON.stringify({
   tools: [{ name: "look", description: "Looks.", input_schema: { type: "object" } }],
   messages: [{ role: "user", content: [{ type: "text", text: "Hello" }] }],
 })
-const short = { first: 300, silent: 300, all: 2000 }
+const short = { first: 300, silent: 300, idle: 700, all: 2000 }
 const ask = async (
   api: Own["api"],
   fetch: (request: Request) => Response | Promise<Response>,
@@ -306,4 +306,165 @@ test("an answer that comes whole is one too", async () => {
     }),
   )
   expect(joined(messages.events, "partial_json")).toBe('{"at":1}')
+})
+
+const starts = (index: number, content_block: object) => ({
+  type: "content_block_start",
+  index,
+  content_block,
+})
+const more = (index: number, delta: object) => ({ type: "content_block_delta", index, delta })
+
+test("the key is found however it is written, and before anything is cut", async () => {
+  // Its first half where a block begins, the second as it goes on.
+  const split = await ask("anthropic", () =>
+    stream(begin, starts(0, { type: "text", text: key.slice(0, 10) }), say(key.slice(10)), ...over),
+  )
+  expect(joined(split.events, "text")).toBe("[key]")
+  // Its first letter as JSON may write it, in what a tool is given.
+  const escaped = `\\u0073${key.slice(1)}`
+  const given = await ask("anthropic", () =>
+    stream(
+      begin,
+      starts(0, { type: "tool_use", id: "a", name: "look", input: {} }),
+      more(0, { type: "input_json_delta", partial_json: `{"at":"${escaped.slice(0, 9)}` }),
+      more(0, { type: "input_json_delta", partial_json: `${escaped.slice(9)}"}` }),
+      ...over,
+    ),
+  )
+  expect(JSON.parse(joined(given.events, "partial_json"))).toEqual({ at: "[key]" })
+  // At the end of what is kept of a mistake.
+  const words = `${"x".repeat(390)} ${key}`
+  for (const answer of [
+    () => Response.json({ error: { message: words } }, { status: 400 }),
+    () => stream(begin, { type: "error", error: { type: "api_error", message: words } }),
+  ]) {
+    const { error, events } = await ask("anthropic", answer)
+    expect(error || errorOf(events)).not.toContain(key.slice(0, 6))
+  }
+})
+
+test("all that it says is counted, in whatever part of an answer it stands", async () => {
+  const data = "x".repeat(900_000)
+  const { text, events } = await ask("anthropic", () =>
+    stream(begin, ...[0, 1, 2].map((n) => starts(n, { type: "redacted_thinking", data })), ...over),
+  )
+  expect(errorOf(events)).toBe("mine: its answer was too big")
+  expect(text.length).toBeLessThan(1_500_000)
+  // Held until the end, as a second tool's input is.
+  const call = (index: number, given: string) =>
+    chunk({
+      tool_calls: [{ index, id: `c${index}`, function: { name: "look", arguments: given } }],
+    })
+  const held = await ask("openai-chat", () =>
+    stream(
+      call(0, "{}"),
+      ...Array.from({ length: 30 }, () => call(1, "y".repeat(50_000))),
+      "[DONE]",
+    ),
+  )
+  expect(errorOf(held.events)).toBe("mine: its answer was too big")
+  // It isn't asked for once more: that would be as long.
+  expect(held.events.at(-1).error.type).toBe("invalid_request_error")
+})
+
+test("what is many things in few letters isn't taken apart, and a line in crumbs is read once", async () => {
+  const many = await ask("anthropic", () => stream(begin, `[${"{},".repeat(320_000)}{}]`, ...over))
+  expect(errorOf(many.events)).toBe("mine: its answer was too big")
+  const crumbs = new TextEncoder().encode("y".repeat(256))
+  let sent = 0
+  const began = performance.now()
+  const slow = await ask(
+    "anthropic",
+    () =>
+      new Response(
+        new ReadableStream({
+          pull(into) {
+            into.enqueue(crumbs)
+            if (++sent > 20_000) into.close()
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+  )
+  expect(errorOf(slow.events)).toBe("mine: its answer was too big")
+  expect(sent * 256).toBeLessThan(1_300_000)
+  expect(performance.now() - began).toBeLessThan(1500)
+})
+
+test("a provider that is only still there is left, and so is one that nobody listens to", async () => {
+  const still = (gone: () => void) =>
+    new Response(
+      new ReadableStream({
+        async pull(into) {
+          await Bun.sleep(30)
+          into.enqueue(new TextEncoder().encode(": thinking\n\n"))
+        },
+        cancel: gone,
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    )
+  let gone = 0
+  const began = performance.now()
+  const left = await ask("anthropic", () => still(() => void gone++))
+  expect(errorOf(left.events)).toBe("mine: its answer had no end")
+  expect(performance.now() - began).toBeLessThan(1500)
+  let ended = 0
+  let signal: AbortSignal | undefined
+  const answer = await askOwn(
+    own("anthropic"),
+    { effort: "", body },
+    {
+      fetch: async (request) => {
+        signal = request.signal
+        return still(() => void gone++)
+      },
+      stop: new AbortController().signal,
+      quirks: {},
+      waits: { ...short, idle: 60_000, all: 60_000 },
+      over: () => void ended++,
+    },
+  )
+  const reader = answer.body!.getReader()
+  void reader.read().catch(() => undefined)
+  await Bun.sleep(50)
+  await reader.cancel()
+  await Bun.sleep(100)
+  expect({ ended, aborted: signal!.aborted, gone }).toEqual({ ended: 1, aborted: true, gone: 2 })
+})
+
+test("what is held back stays of its own kind, and a tool's call is one of all in the conversation", async () => {
+  const { events } = await ask("anthropic", () =>
+    stream(
+      begin,
+      starts(0, { type: "thinking", thinking: "", signature: "" }),
+      more(0, { type: "thinking_delta", thinking: "docs" }),
+      more(0, { type: "signature_delta", signature: "EqQBSIG" }),
+      ...over,
+    ),
+  )
+  expect(joined(events, "thinking")).toBe("docs")
+  expect(joined(events, "signature")).toBe("EqQBSIG")
+  const before = JSON.stringify({
+    messages: [
+      { role: "user", content: [{ type: "text", text: "Look." }] },
+      { role: "assistant", content: [{ type: "tool_use", id: "call_0", name: "look", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "call_0", content: "x" }] },
+    ],
+  })
+  const calls = async (id: string, given = before) => {
+    const got = await ask(
+      "anthropic",
+      () => stream(begin, starts(0, { type: "tool_use", id, name: "look", input: {} }), ...over),
+      { body: given },
+    )
+    return got.events.find((one) => one.content_block)!.content_block.id
+  }
+  expect(await calls("call_0")).toMatch(/^toolu_/)
+  expect(await calls("call_1")).toBe("call_1")
+  // One of before is no call of this answer.
+  const none = await ask("anthropic", () => stream(begin, block, say("No."), ...over), {
+    body: before,
+  })
+  expect(none.events.at(-2).delta.stop_reason).toBe("end_turn")
 })

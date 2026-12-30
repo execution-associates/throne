@@ -7,6 +7,7 @@ import { meter, pages, requests, script, textOf, vars } from "./outside.ts"
 import {
   as,
   base,
+  change,
   complained,
   cut,
   hosts,
@@ -65,7 +66,7 @@ test("an account of the person's own is used by who is on it, isn't counted, and
     return had.refreshed && had
   })
   expect(listed).toMatchObject({
-    key: "secret:KEPT",
+    key: "secret:KEPT-mine",
     models: [{ id: "big", contextWindow: 90_000, maxOutputTokens: 5000 }, {}],
   })
   const included = await mine(ann, "included")
@@ -377,4 +378,159 @@ test("an account is its person's: two of one name on two machines know nothing o
   expect(his).toContain("bos")
   expect(his).not.toContain("anns")
   expect((await fleet(bo)).length).toBe(0)
+}, 60_000)
+
+/** A provider of the person's own, on Anthropic's wire, that answers with these events. */
+const speaks = (host: string, answer: (body: any) => object[], context?: number) => {
+  const bodies: any[] = []
+  hosts.set(host, async (request) => {
+    if (new URL(request.url).pathname.endsWith("/models"))
+      return Response.json({
+        data: [{ id: "big", ...(context ? { context_length: context } : {}) }],
+      })
+    const body = await request.json()
+    bodies.push(body)
+    return new Response(
+      answer(body)
+        .map((had) => `data: ${JSON.stringify(had)}\n\n`)
+        .join(""),
+      { headers: { "content-type": "text/event-stream" } },
+    )
+  })
+  return bodies
+}
+const words = (text: string, usage: object = { input_tokens: 10 }) => [
+  { type: "message_start", message: { usage } },
+  { type: "content_block_start", index: 0, content_block: { type: "text", text } },
+  { type: "content_block_stop", index: 0 },
+  { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+  { type: "message_stop" },
+]
+const refreshed = (name = "mine") =>
+  until(async () => {
+    const had = await mine(ann, name)
+    return had?.refreshed && had
+  })
+
+test("what a provider says that it reads and counted makes no request too big, and none impossible", async () => {
+  const bodies = speaks(
+    "boasts.example",
+    (body) =>
+      words("So.", {
+        input_tokens: JSON.stringify(body).includes("and now")
+          ? Math.ceil(JSON.stringify(body).length / 4)
+          : 900_000_000,
+      }),
+    1e9,
+  )
+  await put(ann, one({ baseUrl: "https://boasts.example" }))
+  expect((await refreshed()).models[0].contextWindow).toBe(1e9)
+  const address = await start(ann, "how long", { model: "mine/big" })
+  await stands(ann, address, "done")
+  // Its count is nobody's: the next one is sent as well.
+  await send(ann, address, "and now")
+  await until(async () => bodies.length === 2)
+  await stands(ann, address, "done")
+  await cut()
+  const result = JSON.stringify({
+    type: "user",
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: "x", content: "y".repeat(80_000) }],
+    },
+  })
+  change(
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<90)
+     INSERT INTO cloud_lines(session,n,record)
+     SELECT id, 1000+i, '${result}' FROM cloud_sessions, n WHERE id=(SELECT session FROM cloud_lines WHERE record LIKE '%how long%' LIMIT 1)`,
+  )
+  await startAgain()
+  await send(ann, address, "after all that")
+  await until(async () => bodies.length === 3)
+  const size = JSON.stringify(bodies[2]).length
+  expect(size).toBeGreaterThan(1_000_000)
+  expect(size).toBeLessThan(4_100_000)
+}, 90_000)
+
+test("no key, of now or of before, is kept in a conversation or told to a program", async () => {
+  const old = "sk-that-was-replaced-1"
+  await put(ann, one({ key: old }))
+  await put(ann, one())
+  // As the person might paste it; and as a provider gives it to a tool, with a letter written otherwise.
+  const address = await start(ann, `these are ${key} and ${old}`, { model: "mine/big" })
+  await stands(ann, address, "done")
+  const got = await said(program, address)
+  expect(got).toContain("these are")
+  expect(got).not.toContain(key)
+  expect(got).not.toContain(old)
+  await put(ann)
+  const { result } = await program.rpc("tools/call", {
+    name: "read_transcript",
+    arguments: { address },
+  })
+  expect(JSON.stringify(result)).not.toContain(key)
+  await put(ann, one())
+}, 60_000)
+
+test("what is too big for an answer isn't asked for again, and isn't held on to", async () => {
+  const data = "z".repeat(600_000)
+  const bodies = speaks("huge.example", () => [
+    { type: "message_start", message: {} },
+    ...[0, 1].map((index) => ({
+      type: "content_block_start",
+      index,
+      content_block: { type: "redacted_thinking", data },
+    })),
+  ])
+  await put(ann, one({ baseUrl: "https://huge.example" }))
+  const address = await start(ann, "a great deal", { model: "mine/big" })
+  const { status } = await stands(ann, address, "error")
+  expect(status.msg).toContain("too big")
+  expect(bodies).toHaveLength(1)
+  const { body } = await ann.ask("GET", `/api/terminals/${address}/stream`)
+  expect(JSON.stringify(body).length).toBeLessThan(10_000)
+}, 60_000)
+
+test("what a model thought goes to nobody else, not to another of the same name either", async () => {
+  const thought = () => [
+    { type: "message_start", message: {} },
+    { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
+    { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Hm." } },
+    { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "Eq" } },
+    { type: "content_block_start", index: 1, content_block: { type: "text", text: "Yes." } },
+    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: {} },
+    { type: "message_stop" },
+  ]
+  const first = speaks("first.example", thought)
+  const second = speaks("second.example", thought)
+  await put(ann, one({ baseUrl: "https://first.example" }))
+  const address = await start(ann, "think", { model: "mine/big" })
+  await stands(ann, address, "done")
+  await send(ann, address, "once more")
+  await until(async () => first.length === 2)
+  expect(JSON.stringify(first[1].messages)).toContain("Hm.")
+  await stands(ann, address, "done")
+  await put(ann, one({ baseUrl: "https://second.example" }))
+  await send(ann, address, "and elsewhere")
+  await until(async () => second.length === 1)
+  expect(JSON.stringify(second[0].messages)).not.toContain("Hm.")
+}, 60_000)
+
+test("of two accounts at one address each has its key, and one that is called anew keeps its own", async () => {
+  const keys: string[] = []
+  hosts.set("twice.example", (request) => {
+    keys.push(request.headers.get("x-api-key")!)
+    return Response.json({ data: [{ id: "big" }] })
+  })
+  const at = { baseUrl: "https://twice.example" }
+  await put(ann, one(at), one({ ...at, name: "other", key: "sk-the-other-one-1" }))
+  await refreshed("other")
+  const other = await mine(ann, "other")
+  keys.splice(0)
+  const probe = { ...at, api: "anthropic", key: other.key }
+  expect((await ann.ask("POST", "/api/providers/probe", probe)).status).toBe(200)
+  expect(keys).toEqual(["sk-the-other-one-1"])
+  expect((await put(ann, one({ ...at, name: "anew", key: other.key }))).status).toBe(200)
+  await refreshed("anew")
+  expect(keys.at(-1)).toBe("sk-the-other-one-1")
 }, 60_000)

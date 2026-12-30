@@ -220,7 +220,7 @@ export class Agents {
       hold: deps.hold,
       changed: () => agents.moved(),
     })
-    await accounts.load()
+    await accounts.begin()
     const core = new Core({
       db: deps.db,
       ...(deps.shell ? { shell: deps.shell } : {}),
@@ -817,8 +817,11 @@ export class Agents {
   /** What a rule asks of an item in words. */
   async judge(state: unknown, questions: Questions): Promise<Decided> {
     const { accounts } = this
-    const models = (await Promise.all(this.judges.map((one) => accounts.plan(one)))).flat()
-    if (models.length === 0) throw new DecisionError("questions in words are not answered here")
+    const choices = await Promise.all(
+      this.judges.map(async (asked) => ({ asked, plan: await accounts.plan(asked) })),
+    )
+    if (choices.every(({ plan }) => plan.length === 0))
+      throw new DecisionError("questions in words are not answered here")
     const no = await this.deps.mayDecide()
     if (no) throw new NotNow(no.why, no.until ?? Date.now() + 3_600_000)
     // Less than an item is held for one question (push/deliver.ts): then it is asked about again.
@@ -829,7 +832,7 @@ export class Agents {
         askOnce(
           this.turns.ways,
           "aside",
-          [...new Set(models)],
+          choices,
           { agent: "decisions", effort: "low" },
           maskText(JSON.stringify(body), masks),
           stop,
@@ -845,6 +848,10 @@ export class Agents {
     })
   }
 
+  /** The keys of the person's own model accounts, for whatever must not show them. */
+  keys(): ReadonlyArray<Mask> {
+    return this.accounts.keys.map((value) => ({ name: "MODEL_KEY", value }))
+  }
   /** Every value that no model may see. It throws when one can't be read. */
   private async masks(): Promise<ReadonlyArray<Mask>> {
     const { secrets } = this.deps.secrets
@@ -852,11 +859,10 @@ export class Agents {
     const { values, missing } = await secrets.values(names, false, "throne", false)
     const [unread] = Object.keys(missing)
     if (unread !== undefined) throw new Error(`the secret ${unread} could not be read`)
-    const keys = await this.accounts.keys()
     return [
       ...Object.entries(values).map(([name, value]) => ({ name, value })),
       ...(await secrets.extraMasks()),
-      ...keys.map((value) => ({ name: "MODEL_KEY", value })),
+      ...this.keys(),
     ]
   }
 

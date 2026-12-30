@@ -147,7 +147,7 @@ const saved = (providers: ReadonlyArray<Provider>): Array<Provider> =>
 
 /** The key that the one being edited has, where only its being there is known. */
 const keptFor = (providers: ReadonlyArray<Provider>, editing: string | null): string =>
-  providers.some((one) => one.name === editing && one.key === keptKey) ? keptKey : ""
+  providers.find((one) => one.name === editing && isKept(one))?.key ?? ""
 
 const newForDays = 7
 const isNew = (model: { addedAt?: string | undefined }, now: number): boolean =>
@@ -170,7 +170,7 @@ const refreshedText = (provider: Provider, now: number): string | undefined => {
 const isIncluded = (provider: Provider): boolean =>
   provider.api === "subscription" && provider.name === "included"
 /** And what stands for a key there, which is typed, kept sealed and never sent back. */
-const keptKey = "secret:KEPT"
+const isKept = ({ key }: Provider): boolean => /^secret:KEPT(-|$)/.test(key)
 
 /** Where a provider's models come from, in words. */
 const sourceOf = (provider: Provider): string =>
@@ -180,7 +180,7 @@ const sourceOf = (provider: Provider): string =>
       ? "this machine's Claude Code sign-in"
       : provider.api === "codex"
         ? "the ChatGPT login in ~/.codex/auth.json"
-        : provider.key === keptKey
+        : isKept(provider)
           ? provider.baseUrl
           : `${provider.baseUrl} · ${provider.key}`
 
@@ -266,7 +266,7 @@ export const ProvidersPanel = Html.component({
           name: provider.name,
           api: provider.api,
           baseUrl: provider.baseUrl,
-          key: provider.key === keptKey ? "" : provider.key,
+          key: isKept(provider) ? "" : provider.key,
           models: "",
         },
       })
