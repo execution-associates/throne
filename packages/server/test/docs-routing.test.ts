@@ -44,8 +44,24 @@ test("the page's streams over one socket: throne's own page alone, on the listen
     return got instanceof Response ? got.status : got
   }
   const valid = { [accessHeader]: "valid" }
-  expect(await status("local", {}, at)).toEqual({ caller: undefined, live: true })
-  expect(await status("access", valid, at)).toEqual({ caller: identity, live: true })
+  expect(await status("local", {}, at)).toEqual({ caller: undefined, live: {} })
+  // Behind Access it ends with the assertion, or within the hour, and never at once.
+  const minute = 60_000
+  for (const [until, least, most] of [
+    [undefined, 55, 55],
+    [Date.now() + 10 * minute, 10, 10],
+    [Date.now() + 24 * 60 * minute, 55, 55],
+    [Date.now() - 30_000, 0.5, 0.5],
+  ] as const) {
+    const url = new URL(at, "http://localhost:8290")
+    const headers = { host: url.host, origin: url.origin, upgrade: "websocket", ...valid }
+    const got = await listenerEntry(new Request(url, { headers }), url, "access", {
+      health,
+      verify: async () => ({ ...identity, ...(until === undefined ? {} : { until }) }),
+    })
+    const { live } = got as { live: { until: number } }
+    expect((live.until - Date.now()) / minute).toBeWithin(least - 0.1, most + 0.1)
+  }
   expect(await status("bots", {}, at)).toBe(404)
   for (const [role, more] of [
     ["local", {}],

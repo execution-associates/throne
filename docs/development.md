@@ -2688,7 +2688,8 @@ one, so there they go over one socket, `/ws/live` (`live-socket.ts`; in the page
 which stands in for `EventSource`). The page asks for a stream by its name, never by a path, and the
 server passes on what its own route answers, to the caller of the socket. It opens for throne's own
 page alone: the guard's checks, and an `Origin`, which a browser always sends (`listener-entry.ts`).
-A page that leaves 8 MB unread is let go, and opens it anew. Each stream begins as the browser's own
+A page that leaves 8 MB unread is let go, and opens it anew. So does one that has heard nothing for
+half a minute, and behind Access each when its assertion ends, or within the hour. Each stream begins as the browser's own
 and goes over to the socket once that has begun it, so nothing is missed while it opens; over HTTP/2
 and 3, and where no socket gets through, it stays so. The link and the cloud have ways of their own.
 

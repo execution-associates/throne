@@ -263,6 +263,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     page: Schema.String,
     id: Schema.String,
     receipt: Schema.String,
+    message: Schema.optionalKey(Schema.String),
     data: Schema.Unknown,
   },
   /** An agent asked to show the person a file (open_file), or a page in a tab of its own (open_page). */

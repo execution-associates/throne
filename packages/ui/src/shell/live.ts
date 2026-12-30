@@ -20,8 +20,13 @@ const names: Readonly<Record<string, string>> = {
 const Native = globalThis.EventSource as typeof EventSource | undefined
 
 const times = {
-  /** A socket that isn't open by then is as good as refused. */
+  /** A socket that isn't open by then is as good as refused, and so is one that begins no stream. */
   opening: 10_000,
+  /** The fleet's stream says something every eight seconds, if only that it is there. */
+  silent: 30_000,
+  look: 10_000,
+  /** What a page that was put to sleep has waiting for it is read by then. */
+  waking: 2000,
   /** After one that was lost. */
   again: 500,
   /** After a stream that ended or was lost: about what a browser waits. */
@@ -35,8 +40,10 @@ const times = {
 class LiveSource extends Target {
   readyState = 0
   last: string | undefined
-  /** The browser's own, while there is no socket. */
+  /** The browser's own, until a socket has begun it. */
   own: EventSource | undefined
+  /** It comes over the socket. */
+  carried = false
   /** What is not whole yet of what the socket brought. */
   private rest = ""
   private readonly heard = new Set<string>(["message"])
@@ -119,14 +126,27 @@ class LiveSource extends Target {
   }
 }
 
+/** One socket, from its opening to its end. */
+interface Line {
+  readonly socket: WebSocket
+  isOpen: boolean
+  /** It has begun a stream: something on the way may let a socket open and pass nothing. */
+  proven: boolean
+  /** What was asked of it and isn't over, each with the time by which it has to begin. */
+  readonly asked: Map<number, ReturnType<typeof setTimeout> | undefined>
+  /** When something came last. */
+  heard: number
+  look: ReturnType<typeof setTimeout> | undefined
+  readonly end: () => void
+}
+
 export class Live {
   private readonly sources = new Map<number, LiveSource>()
   private count = 0
-  private socket: WebSocket | undefined
-  private isOpen = false
+  private line: Line | undefined
   private timer: ReturnType<typeof setTimeout> | undefined
   private tries = 0
-  /** Something was lost, and nothing has come through since. */
+  /** Something was lost, and no socket has begun a stream since. */
   private away = false
 
   constructor(private readonly address: () => string) {}
@@ -135,23 +155,26 @@ export class Live {
     const id = ++this.count
     const source = new LiveSource(names[path]!, path, () => {
       if (!this.sources.delete(id)) return
-      if (this.isOpen) this.socket!.send(JSON.stringify({ shut: id }))
+      const { line } = this
+      if (line?.asked.has(id)) {
+        clearTimeout(line.asked.get(id))
+        line.asked.delete(id)
+        line.socket.send(JSON.stringify({ shut: id }))
+      }
       if (this.sources.size === 0) this.rest()
     })
     this.sources.set(id, source)
-    if (this.isOpen) this.ask(id, source)
-    else {
-      this.own(id, source)
-      if (!this.socket && this.timer === undefined) this.connect()
-    }
+    this.begin(id, source)
+    if (!this.line && this.timer === undefined) this.connect()
     return source
   }
 
-  /** The browser's own for now, and again should it be lost while there is no socket. */
-  private own(id: number, source: LiveSource) {
+  /** The browser's own for now, and asked of the socket: whichever of them is there. */
+  private begin(id: number, source: LiveSource) {
+    if (this.sources.get(id) !== source || source.carried) return
     source.native({
       opened: () => {
-        if (!this.away || this.isOpen) return
+        if (!this.away || this.line) return
         // The server is back: so may its socket be, however long that was given up for.
         this.away = false
         this.tries = 0
@@ -159,24 +182,31 @@ export class Live {
       },
       lost: () => {
         this.away = true
-        setTimeout(() => {
-          if (!this.isOpen && this.sources.get(id) === source) this.own(id, source)
-        }, times.stream)
+        this.later(id, source)
       },
     })
+    if (this.line?.isOpen) this.ask(this.line, id, source)
   }
-  private ask(id: number, { name, last }: LiveSource) {
-    this.socket!.send(JSON.stringify({ open: name, id, ...(last === undefined ? {} : { last }) }))
+  private later(id: number, source: LiveSource) {
+    setTimeout(() => this.begin(id, source), times.stream)
+  }
+  private ask(line: Line, id: number, { name, last }: LiveSource) {
+    if (line.asked.has(id)) return
+    line.asked.set(
+      id,
+      setTimeout(() => {
+        // Where others come over it, it is this one's own answer that is slow, and that one is still heard.
+        if (!line.proven || Date.now() - line.heard > times.opening) line.end()
+      }, times.opening),
+    )
+    line.socket.send(JSON.stringify({ open: name, id, ...(last === undefined ? {} : { last }) }))
   }
   /** Nobody listens any more. */
   private rest() {
     clearTimeout(this.timer)
     this.timer = undefined
     this.tries = 0
-    const socket = this.socket
-    this.socket = undefined
-    this.isOpen = false
-    socket?.close()
+    this.line?.end()
   }
   private again(ms: number) {
     clearTimeout(this.timer)
@@ -187,7 +217,7 @@ export class Live {
   }
 
   private connect() {
-    if (this.socket || this.sources.size === 0) return
+    if (this.line || this.sources.size === 0) return
     let socket: WebSocket
     try {
       socket = new WebSocket(this.address())
@@ -195,57 +225,97 @@ export class Live {
       // This page may open none, now or later.
       return
     }
-    this.socket = socket
-    const late = setTimeout(() => {
-      gone()
-      socket.close()
-    }, times.opening)
-    const gone = () => {
-      clearTimeout(late)
-      if (this.socket !== socket) return
-      const had = this.isOpen
-      this.socket = undefined
-      this.isOpen = false
-      if (!had) return this.again(Math.min(times.try * 2 ** this.tries++, times.tryMost))
-      this.away = true
-      for (const [id, source] of this.sources) {
-        // One that the socket had not begun yet is still the browser's own.
-        if (source.own) continue
-        source.lost()
-        this.own(id, source)
-      }
-      this.again(times.again)
+    const line: Line = {
+      socket,
+      isOpen: false,
+      proven: false,
+      asked: new Map(),
+      heard: Date.now(),
+      look: undefined,
+      end: () => {
+        clearTimeout(late)
+        clearTimeout(line.look)
+        for (const timer of line.asked.values()) clearTimeout(timer)
+        line.asked.clear()
+        socket.close()
+        if (this.line !== line) return
+        this.line = undefined
+        if (this.sources.size === 0) return
+        for (const [id, source] of this.sources) {
+          if (!source.carried) continue
+          source.carried = false
+          source.lost()
+          this.begin(id, source)
+        }
+        // One that carried something was cut off, and is back at once, as a rule. Any other is tried
+        // less and less.
+        if (line.proven) {
+          this.away = true
+          this.again(times.again)
+        } else this.again(Math.min(times.try * 2 ** this.tries++, times.tryMost))
+      },
     }
+    const late = setTimeout(line.end, times.opening)
+    this.line = line
     socket.addEventListener("open", () => {
       clearTimeout(late)
-      if (this.socket !== socket) return socket.close()
-      this.isOpen = true
-      this.away = false
-      this.tries = 0
-      for (const [id, source] of this.sources) this.ask(id, source)
+      if (this.line !== line) return socket.close()
+      line.isOpen = true
+      for (const [id, source] of this.sources) this.ask(line, id, source)
     })
     socket.addEventListener("message", ({ data }) => {
-      if (this.socket === socket) this.hear(String(data))
+      if (this.line !== line) return
+      line.heard = Date.now()
+      this.hear(line, String(data))
     })
-    socket.addEventListener("close", gone)
+    socket.addEventListener("close", line.end)
   }
 
-  private hear(said: string) {
+  /**
+   * Whether it is still there. A connection can be gone without a word, and a page that hears nothing
+   * can't tell that from quiet, but the fleet's stream is never quiet for long.
+   */
+  private watch(line: Line, silent = false) {
+    line.look = setTimeout(
+      () => {
+        const quiet = Date.now() - line.heard > times.silent
+        const beats = [...this.sources.values()].some((one) => one.name === "fleet" && one.carried)
+        if (!quiet || !beats) return this.watch(line)
+        // A page that was asleep, or whose timers the browser slows down, may have it all waiting.
+        if (silent) return line.end()
+        this.watch(line, true)
+      },
+      silent ? times.waking : times.look,
+    )
+  }
+
+  private hear(line: Line, said: string) {
     const [, given, kind, text = ""] = /^(\d+)([+:-])([\s\S]*)$/.exec(said) ?? []
     const id = Number(given)
     const source = this.sources.get(id)
-    if (!source) return
+    if (!source || !line.asked.has(id)) return
     if (kind === ":") return source.text(text)
+    clearTimeout(line.asked.get(id))
     // From its beginning here it is the socket's: the browser's own was kept until now.
     source.drop()
-    if (kind === "+") return source.began()
+    if (kind === "+") {
+      line.asked.set(id, undefined)
+      source.carried = true
+      if (!line.proven) {
+        line.proven = true
+        this.tries = 0
+        this.away = false
+        this.watch(line)
+      }
+      return source.began()
+    }
+    line.asked.delete(id)
+    source.carried = false
     const refused = text !== "200"
     source.lost(refused)
     if (refused) return void this.sources.delete(id)
     // One stream ended, as the browser's own would: that one is asked for again.
-    setTimeout(() => {
-      if (this.isOpen && this.sources.get(id) === source && !source.own) this.ask(id, source)
-    }, times.stream)
+    this.later(id, source)
   }
 }
 

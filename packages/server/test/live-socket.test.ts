@@ -15,26 +15,32 @@ const asked: Array<{
   signal: AbortSignal
 }> = []
 let answers: (path: string) => Response = () => new Response("no", { status: 404 })
+/** How long a socket has, for the test of its end. */
+let lasts: number | undefined
 const server = Bun.serve<LiveSocketData>({
   hostname: "127.0.0.1",
   port: 0,
   fetch: (request, bun) =>
     bun.upgrade(request, {
-      data: liveSocketData(async (one) => {
-        const { pathname: path } = new URL(one.url)
-        const { headers, signal } = one
-        asked.push({
-          path,
-          accept: headers.get("accept"),
-          last: headers.get("last-event-id"),
-          signal,
-        })
-        return answers(path)
-      }),
+      data: liveSocketData(
+        async (one) => {
+          const { pathname: path } = new URL(one.url)
+          const { headers, signal } = one
+          asked.push({
+            path,
+            accept: headers.get("accept"),
+            last: headers.get("last-event-id"),
+            signal,
+          })
+          return answers(path)
+        },
+        lasts === undefined ? undefined : Date.now() + lasts,
+      ),
     })
       ? undefined
       : new Response(null, { status: 400 }),
   websocket: {
+    open: (ws) => liveSockets.open(ws),
     message: (ws, message) => liveSockets.message(ws, message),
     close: (ws) => liveSockets.close(ws),
   },
@@ -156,6 +162,19 @@ test("one that is refused is said to be, and the others go on", async () => {
   await until("both", () => page.said.length === 2)
   expect(page.said.toSorted()).toEqual(["1-404", "2+"])
   page.close()
+})
+
+test("it ends when it has to be asked for again, with all that it carried", async () => {
+  const told = stream()
+  answers = () => told.answer()
+  lasts = 300
+  const page = await open()
+  lasts = undefined
+  page.say({ open: "fleet", id: 1 })
+  await until("the stream", () => page.said.length === 1)
+  await until("its end", () => page.code() !== undefined)
+  expect(page.code()).toBe(1000)
+  await until("the stream let go", told.left)
 })
 
 test("a page that reads nothing is let go, before much is held for it", async () => {

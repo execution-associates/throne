@@ -1298,14 +1298,25 @@ const pageMessage = {
   id: Schema.String,
   data: Schema.Unknown,
   receipt: Schema.String,
+  /** The message itself, whichever of a page's streams it comes by. An earlier throne names none. */
+  message: Schema.optionalKey(Schema.String),
+}
+/** Those that this page has had, the newest last. */
+const delivered = new Set<string>()
+const hadAlready = (message: string | undefined): boolean => {
+  if (message === undefined) return false
+  if (delivered.has(message)) return true
+  delivered.add(message)
+  if (delivered.size > 200) delivered.delete(delivered.values().next().value!)
+  return false
 }
 const decodePageMessage = Schema.decodeUnknownSync(Schema.Struct(pageMessage))
 export const DeliverPageMessage = Command.make(
   "app/DeliverPageMessage",
   { args: pageMessage },
-  ({ page, id, data, receipt }) =>
+  ({ page, id, data, receipt, message }) =>
     Effect.promise(async () => {
-      const frames = sendToPage(page, id, data)
+      const frames = hadAlready(message) ? 0 : sendToPage(page, id, data)
       await request("POST", `${pageUrl(page, id)}/receipt`, { receipt, frames })
       return Component.noop
     }),

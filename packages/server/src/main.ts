@@ -2935,8 +2935,10 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       if (entry.socket) return upgrade(entry.socket)
       if (entry.live)
         return upgrade(
-          liveSocketData(async (asked) =>
-            handlers[role]({ request: asked, url: new URL(asked.url), caller: entry.caller }),
+          liveSocketData(
+            async (asked) =>
+              handlers[role]({ request: asked, url: new URL(asked.url), caller: entry.caller }),
+            entry.live.until,
           ),
         )
       if (events(request)) bunServer.timeout(request, 0)
@@ -2961,7 +2963,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       async open(ws) {
         if ("doc" in ws.data) return docSockets.open(ws as ServerWebSocket<DocSocketData>)
         if ("modsOf" in ws.data) return modFeeds.open(ws as ServerWebSocket<ModFeedData>)
-        if ("live" in ws.data) return
+        if ("live" in ws.data) return liveSockets.open(ws as ServerWebSocket<LiveSocketData>)
         return attachViewer(ws.data, {
           get open() {
             return ws.readyState === 1

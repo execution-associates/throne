@@ -160,7 +160,7 @@ test("where no socket gets through the streams are the browser's own, until one 
   expect(wire.sockets.length).toBeGreaterThan(2)
   expect(wire.sockets.length).toBeLessThan(7)
   wire.takes.sockets = true
-  await vi.advanceTimersByTimeAsync(300_000)
+  while (!wire.sockets.at(-1)!.open) await vi.advanceTimersByTimeAsync(1000)
   const socket = wire.sockets.at(-1)!
   expect(socket.sent[0]).toEqual({ open: "chat", id: 1, last: "4" })
   // The browser's own goes only once the other has begun.
@@ -206,6 +206,100 @@ test("a server that is away for a while is on the socket again soon after it is 
   expect(live()).toHaveLength(0)
   socket.says("1:data: back\n\n")
   expect(fleet.at(-1)).toBe("back")
+})
+
+const asks = (n: number) => wire.sockets[n]!.sent.flatMap((one) => ("open" in one ? [one.id] : []))
+
+test("a socket that opens and passes nothing is as good as none, whatever is lost meanwhile", async () => {
+  const fleet = heard(liveStream("/api/fleet"))
+  await vi.advanceTimersByTimeAsync(20)
+  expect(asks(0)).toEqual([1])
+  // The server starts again: the browser's own is lost, and is asked for again beside the dead socket.
+  live()[0]!.lost()
+  await vi.advanceTimersByTimeAsync(2100)
+  live()[0]!.says("back")
+  // So is one that is opened anew, as the chat's is within the hour.
+  const chat = heard(liveStream("/api/chat/stream"))
+  await vi.advanceTimersByTimeAsync(20)
+  live()[1]!.says("hello")
+  expect([fleet, chat]).toEqual([["lost 0", "back"], ["hello"]])
+  // It is given up, and tried less and less.
+  await vi.advanceTimersByTimeAsync(10 * 60_000)
+  expect(wire.sockets.length).toBeGreaterThan(3)
+  expect(wire.sockets.length).toBeLessThan(12)
+  live()[0]!.says("still")
+  expect(fleet.at(-1)).toBe("still")
+  expect(live()).toHaveLength(2)
+})
+
+test("a socket that is let in and closed at once is tried less and less", async () => {
+  const fleet = heard(liveStream("/api/fleet"))
+  for (let at = 0; at < 10 * 60_000; at += 100) {
+    await vi.advanceTimersByTimeAsync(100)
+    for (const one of wire.sockets) if (one.open) one.end()
+  }
+  expect(wire.sockets.length).toBeLessThan(12)
+  live()[0]!.says("heard")
+  expect(fleet).toEqual(["heard"])
+})
+
+test("a socket that has gone quiet is gone, though nobody said so, and a sleeping page's isn't", async () => {
+  const fleet = heard(liveStream("/api/fleet"))
+  await vi.advanceTimersByTimeAsync(20)
+  const [first] = wire.sockets
+  first!.says("1+")
+  for (let n = 0; n < 10; n++) {
+    first!.says("1:: beat\n\n")
+    await vi.advanceTimersByTimeAsync(8000)
+  }
+  expect(wire.sockets).toHaveLength(1)
+  // Asleep for an hour, with what came waiting: read a moment after it wakes.
+  vi.setSystemTime(Date.now() + 3_600_000)
+  await vi.advanceTimersByTimeAsync(11_000)
+  first!.says("1:data: waited\n\n")
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(wire.sockets).toHaveLength(1)
+  // And then nothing at all.
+  await vi.advanceTimersByTimeAsync(50_000)
+  expect(wire.sockets.length).toBeGreaterThan(1)
+  expect(fleet).toEqual(["waited", "lost 0"])
+})
+
+test("without the fleet's stream quiet says nothing", async () => {
+  liveStream("/api/files/opened")
+  await vi.advanceTimersByTimeAsync(20)
+  wire.sockets[0]!.says("1+")
+  await vi.advanceTimersByTimeAsync(10 * 60_000)
+  expect(wire.sockets).toHaveLength(1)
+})
+
+test("a stream is asked for once of each socket, also where one was lost just as it had ended", async () => {
+  liveStream("/api/fleet")
+  liveStream("/api/chat/stream")
+  await vi.advanceTimersByTimeAsync(20)
+  for (const said of ["1+", "2+", "2-200"]) wire.sockets[0]!.says(said)
+  await vi.advanceTimersByTimeAsync(1000)
+  wire.sockets[0]!.end()
+  await vi.advanceTimersByTimeAsync(600)
+  wire.sockets[1]!.says("1+")
+  wire.sockets[1]!.says("2+")
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(asks(1)).toEqual([1, 2])
+})
+
+test("one whose own answer is slow takes nothing from the others", async () => {
+  liveStream("/api/fleet")
+  liveStream("/api/chat/stream")
+  await vi.advanceTimersByTimeAsync(20)
+  wire.sockets[0]!.says("1+")
+  for (let n = 0; n < 4; n++) {
+    await vi.advanceTimersByTimeAsync(8000)
+    wire.sockets[0]!.says("1:: beat\n\n")
+  }
+  expect(wire.sockets).toHaveLength(1)
+  expect(live()).toHaveLength(1)
+  wire.sockets[0]!.says("2+")
+  expect(live()).toHaveLength(0)
 })
 
 test("over HTTP/2 each stream is the browser's own, and so it is where something stands in for it", async () => {

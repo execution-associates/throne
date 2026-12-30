@@ -22,6 +22,9 @@ export interface LiveSocketData {
   /** Asks the listener's own routes, as whoever opened the socket. */
   readonly live: (request: Request) => Promise<Response>
   readonly open: Map<number, AbortController>
+  /** When it ends, for whoever opened it to prove again who they are. */
+  readonly until?: number | undefined
+  over?: ReturnType<typeof setTimeout>
 }
 interface LiveSocket {
   readonly data: LiveSocketData
@@ -32,9 +35,10 @@ interface LiveSocket {
   terminate(): void
 }
 
-export const liveSocketData = (live: LiveSocketData["live"]): LiveSocketData => ({
+export const liveSocketData = (live: LiveSocketData["live"], until?: number): LiveSocketData => ({
   live,
   open: new Map(),
+  until,
 })
 
 const asked = (
@@ -99,6 +103,11 @@ const pass = async (ws: LiveSocket, id: number, path: string, last: string | und
 }
 
 export const liveSockets = {
+  open(ws: LiveSocket): void {
+    const { until } = ws.data
+    if (until !== undefined)
+      ws.data.over = setTimeout(() => ws.close(1000, "open it again"), until - Date.now())
+  },
   message(ws: LiveSocket, message: string | Buffer): void {
     const wants = asked(message)
     if (!wants) return ws.close(1008, "not one of throne's streams")
@@ -112,6 +121,7 @@ export const liveSockets = {
     void pass(ws, wants.id, liveStreams[wants.open]!, wants.last)
   },
   close(ws: LiveSocket): void {
+    clearTimeout(ws.data.over)
     for (const stop of ws.data.open.values()) stop.abort()
     ws.data.open.clear()
   },
