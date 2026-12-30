@@ -19,6 +19,7 @@ import {
 import { JobRunner } from "../src/jobs/runner.ts"
 import { Already } from "../src/jobs/store.ts"
 import { checkSpec } from "../src/jobs/spec.ts"
+import { Line } from "../src/jobs/hook-line.ts"
 import { answered, checkedRequest, checkMs, judged } from "../src/jobs/hook-check.ts"
 
 const root = mkdtempSync(join(tmpdir(), "throne-check-"))
@@ -411,6 +412,25 @@ test("a service has its turn within its few seconds, whoever else knocks, known 
   expect(runs).toHaveLength(4)
   expect(knocks).toBeGreaterThan(500)
 }, 30_000)
+
+test("who was let in before waits for nobody's time to come back, until they are refused", async () => {
+  const line = new Line(() => 0)
+  // One check of a stranger's that took long: half a minute's worth of what failed ones may take.
+  const slow = line.enter("stranger", false)!
+  expect(await slow.turn()).toBe(true)
+  slow.ran(5000)
+  let went = false
+  const other = line.enter("another", false)!
+  void other.turn().then((got) => (went = got))
+  const known = line.enter("service", true)!
+  expect(await Promise.race([known.turn(), Bun.sleep(200).then(() => "late")])).toBe(true)
+  expect(went).toBe(false)
+  // It was refused this time: now it is like the others.
+  known.ran(10)
+  const again = line.enter("service", true)!
+  expect(await Promise.race([again.turn(), Bun.sleep(200).then(() => "late")])).toBe("late")
+  for (const one of [other, again]) one.leave()
+})
 
 test("what is let in costs nothing, and what is sent again does", async () => {
   // A thousand at once would be far more than failed ones may take.
