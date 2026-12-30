@@ -41,9 +41,7 @@ test("every action, route and socket is decided on", () => {
 
 test("what the cloud's door and guard answer themselves is decided on too", async () => {
   const before = await Promise.all(
-    ["guard.ts", "worker.ts"].map((file) =>
-      Bun.file(join(packages, "cloud/src", file)).text(),
-    ),
+    ["guard.ts", "worker.ts"].map((file) => Bun.file(join(packages, "cloud/src", file)).text()),
   )
   // Also one that is written as a pattern.
   const paths = before.flatMap((text) =>

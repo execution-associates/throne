@@ -330,7 +330,14 @@ test("throne is told who is let in, as the machine's file has it, and nothing of
   await machine.joined()
   const ann = "a".repeat(20)
   machine.file.change(
-    (now) => now && { ...now, people: [{ id: ann, name: "Ann" }, { id: "no", name: "x" }] },
+    (now) =>
+      now && {
+        ...now,
+        people: [
+          { id: ann, name: "Ann" },
+          { id: "no", name: "x" },
+        ],
+      },
   )
   await until(() => machine.letIn.at(-1)?.join() === ann)
   const told = machine.letIn.length
