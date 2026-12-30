@@ -248,8 +248,8 @@ granted to each caller.
       and in Settings › Connections, which also tells how long it was open today: `/api/browser`), and with
       the machine. A site's are put into that site alone, and none takes the room of the others (`fitting`). A sign-in that a site keeps elsewhere, as in IndexedDB, is gone with the browser.
     - It closes after five minutes without use, ten while its person has it. `browser_minutes` is how
-      long it may be open in a day; its person hears at 80 %. 0 in `machines` of `LIMITS` is the switch
-      for one machine.
+      long it may be open in a day; its person hears at 80 %. `browser_month_minutes` is the same for
+      a month, and the smaller holds. 0 in `machines` of `LIMITS` is the switch for one machine.
     - A page that only turns this browser away is told to the agent as that (`wall.ts`): it says that it
       is Cloudflare's, and some sites let no such one in.
     - What is left open: a page can mislead the agent that reads it, and the agent then acts with the
@@ -258,6 +258,13 @@ granted to each caller.
   - What the site does for the browser:
     - the binding `BROWSER` to Browser Run, `BROWSERS` to the class `Browser`, and a migration that
       adds it under `new_sqlite_classes`; it hands on `/ws/browser` as it does the page's other sockets;
+    - `METER` may have a method `browser({machine})`, which says what this machine's browser may where
+      that differs by account: `{limits: {browser_minutes, browser_month_minutes}, since, until}`
+      (`OwnTerms`, `limits.ts`), or null for what `LIMITS` says. It is asked before one opens and each
+      minute while it is open. What was used before `since` doesn't count, `until` is when it begins
+      anew (both in ms; null: never), and at 0 it is closed. While the meter doesn't answer, what it said
+      last holds for an hour, then `LIMITS`; with a 0 in it, until the meter says otherwise. `LIMITS` has to give it more than 0 for the machine to have
+      a browser at all.
     - `METER` may have a method `browsed({machine, id, since, ms})`: how long the browser `id` was open
       so far, told every ten minutes and at its end, again until it is heard. An id counts once, at
       its largest;
