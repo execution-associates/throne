@@ -1317,11 +1317,12 @@ export default Script.make("chooser", {
   })
   const { run: chose } = await s.tool<{ run: { id: string } }>("run_job", { job: "chooser" })
   const chosen = await s.until(async () => {
-    const { run } = await s.tool<{
-      run: { status: string; error: string | null; output: { address: string } | null }
+    const { run, output } = await s.tool<{
+      run: { status: string; error: string | null }
+      output: { address: string } | null
     }>("get_run", { run: chose.id })
     assert.notEqual(run.status, "failed", run.error ?? "")
-    return run.output ?? undefined
+    return output ?? undefined
   }, "the job to start its agent")
   await s.until(
     async () =>
