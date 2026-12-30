@@ -4,8 +4,15 @@ import { expect, test } from "bun:test"
 import { join } from "node:path"
 import { action, runAction } from "../src/actions.ts"
 import { httpHandler, route } from "../src/http.ts"
-import { asPerson } from "../src/people.ts"
-import { actionsHere, refusedHere, routesHere, socketsHere } from "../src/people-routes.ts"
+import { asWorker, fromDoor } from "../src/people.ts"
+import {
+  actionsHere,
+  guarded,
+  refusedHere,
+  routesHere,
+  socketsHere,
+  toolsHere,
+} from "../src/people-routes.ts"
 
 const packages = join(import.meta.dir, "../..")
 const sources = await Promise.all(
@@ -53,7 +60,7 @@ test("what is in no list, or one person's own, is the owner's alone; all else is
   const asked = (name: string) =>
     action({ name, description: "", method: "GET", path: name, run: () => "done" })
   expect(await runAction(asked("brand_new"), {})).toBe("done")
-  await asPerson(ann, async () => {
+  await fromDoor(ann, async () => {
     await expect(runAction(asked("brand_new"), {})).rejects.toThrow("Only the owner")
     await expect(runAction(asked("get_appearance"), {})).rejects.toThrow("Only the owner")
     expect(await runAction(asked("list_docs"), {})).toBe("done")
@@ -77,7 +84,7 @@ test("a route is asked for whoever the door says, however many ask at once, and 
       request,
       url: new URL(request.url),
       caller: undefined,
-      ...(who ? { who } : {}),
+      ...(who ? { who, link: true as const } : {}),
     })
     return [answer.status, JSON.stringify(await answer.json())]
   }
@@ -90,4 +97,32 @@ test("a route is asked for whoever the door says, however many ask at once, and 
   }
   expect((await ask("/api/draft"))[0]).toBe(200)
   expect((await ask("/api/draft", ann))[0]).toBe(403)
+})
+
+test("an agent that works for somebody else loses nothing of what it may do", async () => {
+  const asked = (name: string) =>
+    action({ name, description: "", method: "GET", path: name, run: () => "done" })
+  await asWorker(ann, async () => {
+    expect(await runAction(asked("pin_agent"), {})).toBe("done")
+    expect(await runAction(asked("brand_new"), {})).toBe("done")
+  })
+  const handle = httpHandler([route("/api/draft", () => Response.json("draft"))])
+  const request = new Request("http://throne/api/draft")
+  const entry = { request, url: new URL(request.url), caller: undefined }
+  expect((await handle({ ...entry, who: ann })).status).toBe(200)
+})
+
+test("a tool that is no action is decided on too, and one in no list is the owner's alone", async () => {
+  const names = found(
+    /\{\s*name: "(\w+)",\s*(?:title: [^\n]*\n\s*)?description:(?:(?!\bname:)[\s\S])*?inputSchema/g,
+  )
+  expect(names).toContain("inbox_answer")
+  expect(names.filter((name) => !actionsHere.has(name) && !toolsHere.has(name))).toEqual([])
+  const tool = (name: string) => guarded({ name, run: async () => "done" })
+  await fromDoor(ann, async () => {
+    expect(await tool("ask_user").run()).toBe("done")
+    for (const name of ["inbox_answer", "brand_new"])
+      await expect(tool(name).run()).rejects.toThrow("Only the owner")
+  })
+  expect(await tool("brand_new").run()).toBe("done")
 })

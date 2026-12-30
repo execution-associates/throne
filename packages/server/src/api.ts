@@ -2902,11 +2902,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
                 owner: callerOwner(gatewayContext.getStore(), fleet().terminals),
               })
             : undefined
-        await deps.terminals?.wrote?.(found.address)
         const sent = await call<{ status?: string }>("terminal.send", {
           terminal: found.address,
           text: `${header}${message}${opened ? `\n${replyFooter(opened.token, deps.here === undefined)}` : ""}`,
         })
+        await deps.terminals?.wrote?.(found.address)
         deps.log?.later({
           kind: "message",
           source: "agents",

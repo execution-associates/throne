@@ -3,10 +3,14 @@
 // People are let in to a machine of one's own; a cloud machine has its one person, and nothing there
 // says any other.
 //
-// Who asks is said by the door that let a request in (the listener, the link) and by
-// nothing in the request: no header, argument or tool names a person. Whatever nobody says is the
-// owner's, so with nobody else let in all is as it is for one. What works for somebody, an agent, a job
-// or a bot, is written down as they start it (`works_for`), and acts as them from then on.
+// Two things are told apart. **Who is at the door** says what may be done: it is said by the link alone
+// (`fromDoor`), and nothing in a request (no header, argument or tool) names a person. **Whom it is for**
+// says whose a thing is by name and who is told of it: the door's person, or whoever an agent, a job or a
+// bot works for (`works_for`, `asWorker`). That never takes anything away: an agent of the owner's that
+// somebody wrote to may still do all it did.
+//
+// Background work (a loop, a job, a turn) asks `whom()`, never `whoAsks()`: it may have been started
+// in the middle of somebody's request, and would be theirs for good. test/people-rule.test.ts holds it.
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { Db } from "@throne/chat-server/pg"
 
@@ -21,14 +25,45 @@ const nobodyElse: Person = { id: ownerId, name: "", owner: true }
 /** What names somebody else: made by whoever lets them in, of nothing that says who they are. */
 export const personRule = /^[0-9a-f]{20}$/
 
-const asking = new AsyncLocalStorage<Person>()
+interface Asking {
+  /** Whom this is for. */
+  readonly by: Person
+  /** Who was let in at a door for it, which limits what may be done. */
+  readonly door?: Person
+  /** A person's own word: from the link, Access or throne's page, and not a program's. */
+  readonly hand?: true
+}
+const asking = new AsyncLocalStorage<Asking>()
 /** Whom what runs now is done for. */
-export const whoAsks = (): Person => asking.getStore() ?? nobodyElse
-/** Runs what somebody asked for. For doors, and for what works for somebody (`whom`): never with a word of a request. */
-export const asPerson = <A>(who: Person, work: () => A): A => asking.run(who, work)
+export const whoAsks = (): Person => asking.getStore()?.by ?? nobodyElse
+/** Who is at the door: the owner where nobody else was let in for this. */
+export const atTheDoor = (): Person => asking.getStore()?.door ?? nobodyElse
+/** Whether what runs now is a person's own word. */
+export const byHand = (): boolean => asking.getStore()?.hand === true
+/** Runs what somebody asked for over the link. For the link alone: never with a word of a request. */
+export const fromDoor = <A>(who: Person, work: () => A): A =>
+  asking.run({ by: who, door: who, hand: true }, work)
+/** Runs what a person asked for at the machine's own page or through Access. */
+export const fromHand = <A>(who: Person, work: () => A): A =>
+  asking.run({ by: who, hand: true }, work)
+/** Runs what works for somebody (`whom`): an agent's, a job's or a bot's doing, or a program's asking. */
+export const asWorker = <A>(who: Person, work: () => A): A => asking.run({ by: who }, work)
+/** What runs now, to run something else in the same later: a router runs a handler in a turn of its own. */
+export const sameAsNow = (): (<A>(work: () => A) => A) => {
+  const now = asking.getStore() ?? { by: nobodyElse }
+  return (work) => asking.run(now, work)
+}
 
 /** What can work for somebody. */
-export type Worker = "agent" | "job" | "bot"
+export type Worker = "agent" | "job" | "bot" | "command" | "push"
+interface Work {
+  readonly person: string
+  readonly since: number
+  /** An agent's terminal was made then: its address is another's should it be given out again. */
+  born: number | null
+}
+/** How much later than its row a terminal of this machine's may seem to be made, and be that row's. */
+const clockSlack = 60_000
 
 const plainName = (given: string) =>
   given
@@ -42,7 +77,9 @@ export class People {
   private readonly here = new Map<string, Person>()
   /** Those who are not let in any more, by whose names what they did is still told. */
   private readonly gone = new Map<string, Person>()
-  private readonly works = new Map<string, string>()
+  private readonly works = new Map<string, Work>()
+  /** When the terminal at an address was made, as the fleet has it now; undefined where it has none. */
+  born: (address: string) => number | undefined = () => undefined
   private self = nobodyElse
   private written: Promise<unknown> = Promise.resolve()
 
@@ -61,10 +98,15 @@ export class People {
     for (const { id, name, gone_at } of rows)
       if (id === ownerId) this.self = { ...nobodyElse, name }
       else (gone_at === null ? this.here : this.gone).set(id, { id, name, owner: false })
-    const works = await this.db.all<{ kind: string; ref: string; person: string }>(
-      "SELECT kind, ref, person FROM works_for",
+    const works = await this.db.all<Work & { kind: string; ref: string }>(
+      "SELECT kind, ref, person, since, born FROM works_for",
     )
-    for (const { kind, ref, person } of works) this.works.set(`${kind} ${ref}`, person)
+    for (const { kind, ref, person, since, born } of works)
+      this.works.set(`${kind} ${ref}`, {
+        person,
+        since: Number(since),
+        born: born === null ? null : Number(born),
+      })
   }
 
   /** The owner, by name where there is somebody else. */
@@ -111,7 +153,7 @@ export class People {
       this.gone.delete(id)
       this.here.set(id, { id, name: plainName(name), owner: false })
     }
-    for (const [key, person] of this.works) if (!stay.has(person)) this.works.delete(key)
+    for (const [key, { person }] of this.works) if (!stay.has(person)) this.works.delete(key)
     const self = this.self
     const here = [...this.here.values()]
     // One list after another, in the order they were said.
@@ -142,26 +184,66 @@ export class People {
 
   /** Whom an agent, a job or a bot works for: the owner, unless somebody who is let in started it. */
   whom(kind: Worker, ref: string): Person {
-    const id = this.works.get(`${kind} ${ref}`)
-    return (id === undefined ? undefined : this.find(id)) ?? this.self
+    const work = this.works.get(`${kind} ${ref}`)
+    if (!work || (kind === "agent" && !this.still(ref, work))) return this.self
+    return this.find(work.person) ?? this.self
+  }
+  /** Whether the terminal at an agent's address is the one the row was written of. */
+  private still(address: string, work: Work): boolean {
+    const born = this.born(address)
+    if (born === undefined || born === work.born) return true
+    // Another machine's clock says nothing of ours.
+    const later = !address.includes("/") && born > work.since + clockSlack
+    if (work.born !== null || later) {
+      this.forget("agent", address)
+      return false
+    }
+    work.born = born
+    this.later("UPDATE works_for SET born = ? WHERE kind = 'agent' AND ref = ?", born, address)
+    return true
+  }
+  /** Looks at each agent's row against the fleet, as it changes: what no terminal has said yet is learned. */
+  look(): void {
+    for (const [key, work] of this.works)
+      if (key.startsWith("agent ")) this.still(key.slice("agent ".length), work)
+  }
+  private forget(kind: Worker, ref: string) {
+    if (this.works.delete(`${kind} ${ref}`))
+      this.later("DELETE FROM works_for WHERE kind = ? AND ref = ?", kind, ref)
+  }
+  /** Written after what was written before; memory has it already. */
+  private later(sql: string, ...values: Array<string | number>) {
+    this.written = this.written
+      .then(() => this.db.run(sql, ...values))
+      .catch((error: unknown) => console.error(`throne: who works for whom: ${String(error)}`))
+  }
+  /** Once all that was to be written is. */
+  async settled(): Promise<void> {
+    await this.written
   }
   /** It works for whoever asks now. An address may have been another's before, so the owner is said too. */
   async worksFor(kind: Worker, ref: string, who: Person = whoAsks()): Promise<void> {
     const key = `${kind} ${ref}`
-    if (who.owner || !this.here.has(who.id)) {
-      if (!this.works.delete(key)) return
-      await this.db.run("DELETE FROM works_for WHERE kind = ? AND ref = ?", kind, ref)
-      return
-    }
-    if (this.works.get(key) === who.id) return
-    this.works.set(key, who.id)
-    await this.db.run(
-      `INSERT INTO works_for(kind, ref, person, since) VALUES(?, ?, ?, ?)
-       ON CONFLICT(kind, ref) DO UPDATE SET person = excluded.person, since = excluded.since`,
+    if (who.owner || !this.here.has(who.id))
+      return (this.forget(kind, ref), this.written.then(() => {}))
+    const born = kind === "agent" ? (this.born(ref) ?? null) : null
+    const was = this.works.get(key)
+    if (was?.person === who.id && was.born === born) return
+    const since = Date.now()
+    this.works.set(key, { person: who.id, since, born })
+    this.later(
+      `INSERT INTO works_for(kind, ref, person, since, born) VALUES(?, ?, ?, ?, ${born === null ? "NULL" : "?"})
+       ON CONFLICT(kind, ref) DO UPDATE SET person = excluded.person, since = excluded.since, born = excluded.born`,
       kind,
       ref,
       who.id,
-      Date.now(),
+      since,
+      ...(born === null ? [] : [born]),
     )
+    await this.written
+  }
+  /** A person wrote to an agent: from now on it works for them. A program's word moves nobody. */
+  async wrote(address: string): Promise<void> {
+    if (byHand()) await this.worksFor("agent", address)
   }
 }

@@ -103,6 +103,9 @@ export interface Entering {
 }
 
 export class PushStore {
+  /** A source was added: it works for whoever added it (people.ts). */
+  made?: (id: string) => Promise<void>
+
   constructor(
     readonly db: Db,
     private readonly log: Pick<EventLog, "record">,
@@ -190,7 +193,7 @@ export class PushStore {
   /** A new source, and for a webhook open to the outside its key or signing secret, given this once. */
   async addSource(input: NewSource): Promise<{ source: Source; secret?: string }> {
     const id = newId("src")
-    return this.db.tx(async () => {
+    const added = await this.db.tx(async () => {
       if (await this.db.get("SELECT 1 FROM push_sources WHERE name=?", input.name))
         throw new PushError(`there is a push source named ${input.name} already`, 409)
       const row = (await this.db.get<Parameters<typeof sourceOf>[0]>(
@@ -208,6 +211,8 @@ export class PushStore {
       const secret = await this.rotate(id, input.auth)
       return { source: { ...sourceOf(row), auth: input.auth }, secret }
     })
+    await this.made?.(id)
+    return added
   }
 
   /** Another name for a source: jobs and the log know it by its id. */

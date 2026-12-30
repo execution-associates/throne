@@ -143,6 +143,8 @@ export class Commands {
     private readonly agents: {
       created: (address: string) => number | undefined
       notify: (address: string, id: string) => Promise<boolean>
+      /** A command was made: it works for whoever made it (people.ts). */
+      made?: (id: string) => Promise<void>
     },
     private readonly now: () => number = Date.now,
   ) {}
@@ -175,6 +177,7 @@ export class Commands {
       created,
       once_at === undefined ? now : instant(once_at, now),
     )
+    await this.agents.made?.(id)
     return summary(await this.get(id))
   }
   tools(): ReadonlyArray<Tool> {

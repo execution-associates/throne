@@ -516,13 +516,17 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
         if (text.trim() === "") throw new ActionError("text is required")
         const found = find(address) ?? (await currentTerminal(call, address))
         if (!found?.live) throw new ActionError("no such terminal", 404)
-        await deps.wrote?.(address)
+        // Whoever wrote to it last is whom it works for, once it has what they wrote.
+        const moved = async <A>(answer: A) => {
+          await deps.wrote?.(address)
+          return answer
+        }
         // An Agent SDK agent takes a follow-up on its runner's socket, even mid-turn.
         const sdkId = found.labels["throne.sdk"]
         if (sdkId) {
           await reachSdk(() => sendSdk(sdkId, { type: "user", text }))
           // The runner reports its turn to herdr-core; until it has, its status is what herdr-core said.
-          return { ok: true, status: found.status?.state ?? null, started: true }
+          return moved({ ok: true, status: found.status?.state ?? null, started: true })
         }
         if (found.status?.state === "blocked") {
           throw new ActionError("it is waiting on a dialog; answer that first", 409)
@@ -545,14 +549,14 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
             // The editor already holds the whole message. A key, unlike a
             // second paste, doesn't wait for the old draft to be submitted.
             await call("terminal.keys", { terminal: address, keys: ["enter"] })
-            return { ok: true, status: current.status?.state ?? null, started: null }
+            return moved({ ok: true, status: current.status?.state ?? null, started: null })
           }
         }
         const sent = await call<{ status?: string | null; started?: boolean | null }>(
           "terminal.send",
           { terminal: address, text },
         )
-        return { ok: true, status: sent.status ?? null, started: sent.started ?? null }
+        return moved({ ok: true, status: sent.status ?? null, started: sent.started ?? null })
       },
     }),
     action({
@@ -574,8 +578,9 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
         // idle would take it: send_terminal, which its own queue takes mid-turn.
         if (address.includes("/"))
           throw new ActionError("send it: an agent on another machine takes it mid-turn", 409)
+        const queued = await deps.queue.add(address, text)
         await deps.wrote?.(address)
-        return { ok: true, queued: await deps.queue.add(address, text) }
+        return { ok: true, queued }
       },
     }),
     action({

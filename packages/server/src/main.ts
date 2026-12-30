@@ -173,8 +173,8 @@ import { agentInstructions, forAgent, surfaceOf } from "./own-server.ts"
 import { ParkedAgents, Seen } from "./parked.ts"
 import { DevServers } from "./dev-servers.ts"
 import { botPrefixes, Chat } from "./chat.ts"
-import { asPerson, People, type Person, whoAsks } from "./people.ts"
-import { refusedHere, socketPath, socketsHere } from "./people-routes.ts"
+import { asWorker, fromDoor, People, type Person, whoAsks } from "./people.ts"
+import { guarded, refusedHere, socketPath, socketsHere } from "./people-routes.ts"
 import { Projects } from "./projects.ts"
 import { Apns, apnsTransport } from "./apns.ts"
 import { AdminPush, AgentNotices, PushGate, sentTags } from "./push.ts"
@@ -398,6 +398,10 @@ const { runtime, store, settingsStart, runsLoops, runner } = started
 // What agents' chats hold while they work (chat-queue.ts): on the fleet, so the UI shows it.
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
 const people = await People.open(store)
+// An address is given out again: what is said of an agent holds for the terminal it was said of.
+people.born = (address) =>
+  fleet.snapshot().terminals.find((one) => one.address === address)?.createdMs || undefined
+fleet.watch(() => people.look())
 const assetTokens = await pageTokens(store)
 const humanInput = new HumanInput()
 const drafts = new Drafts((address, typing) => humanInput.composer(address, typing))
@@ -425,6 +429,7 @@ const commands = new Commands(store, {
       ? terminal.createdMs
       : undefined
   },
+  made: (id) => people.worksFor("command", id),
   notify: async (address, id) => {
     const current = fleet.snapshot()
     if (
@@ -1026,7 +1031,7 @@ let createAgentAction: ThroneAction | undefined
 let botJobs: BotTargets | undefined
 const jobRunner = new JobRunner({
   store: jobStore,
-  asJob: (job, work) => asPerson(people.whom("job", job), work),
+  asJob: (job, work) => asWorker(people.whom("job", job), work),
   secrets: agentSecrets,
   root: join(stateDir(), "jobs"),
   localUrl: () => localListening.promise,
@@ -1473,6 +1478,7 @@ const contextFrom = async (job: string): Promise<string> => {
     throw new Error("the script that gives its context has answered no text yet")
   return last.output.slice(0, 60_000)
 }
+pushStore.made = (id) => people.worksFor("push", id)
 const pushDelivery = new PushDelivery(
   pushStore,
   {
@@ -1704,7 +1710,7 @@ const ompCatalogs: OmpCatalogs = new Map()
 const restarting = new Set<string>()
 const deps: ApiDeps = {
   restarting,
-  asAgent: (address, work) => asPerson(people.whom("agent", address), work),
+  asAgent: (address, work) => asWorker(people.whom("agent", address), work),
   ompCatalogs,
   tapReady,
   ompProviders: () => machineSetup.tellOmp(),
@@ -1741,7 +1747,7 @@ const deps: ApiDeps = {
     // An agent's, a bot's or an assistant's word moves nobody to another.
     wrote: async (address) => {
       if (gatewayContext.getStore()?.principal || overAssistant()) return
-      await people.worksFor("agent", address)
+      await people.wrote(address)
     },
     transcripts,
     annotate: (address, msg, questions) => fleet.annotate(address, msg, questions),
@@ -2263,22 +2269,23 @@ const modelGateway = gatewayRelay((request, path) =>
 )
 const mcpTools =
   (role: Role, request?: Request, email = "") =>
-  async (): Promise<ReadonlyArray<Tool>> => [
-    // The Access settings change only from this machine: never a tool behind Access.
-    ...toolsFor(role, fixedTools),
-    ...askToolsFor(role, request),
-    // The whole Inbox in one list, agents' and bots' asks answered by one tool each.
-    ...inboxTools({
-      items: inboxNow,
-      asks: agentAsks,
-      chat: (request, rest) => chat.serveAdmin(request, rest),
-    }),
-    // Every agent's asks alone, for callers that use them: inbox covers both.
-    ...inboxAskTools(agentAskDeps),
-    modelGateway,
-    // Throne's own page inside Claude, for the person behind Access alone.
-    ...(role === "access" && email !== "" ? appTools(appBridge, email) : []),
-  ]
+  async (): Promise<ReadonlyArray<Tool>> =>
+    [
+      // The Access settings change only from this machine: never a tool behind Access.
+      ...toolsFor(role, fixedTools),
+      ...askToolsFor(role, request),
+      // The whole Inbox in one list, agents' and bots' asks answered by one tool each.
+      ...inboxTools({
+        items: inboxNow,
+        asks: agentAsks,
+        chat: (request, rest) => chat.serveAdmin(request, rest),
+      }),
+      // Every agent's asks alone, for callers that use them: inbox covers both.
+      ...inboxAskTools(agentAskDeps),
+      modelGateway,
+      // Throne's own page inside Claude, for the person behind Access alone.
+      ...(role === "access" && email !== "" ? appTools(appBridge, email) : []),
+    ].map(guarded)
 
 // A question dialog's questions, read from the session's transcript once
 // it is up (herdr-core's status carries the first only), a few times while
@@ -2898,7 +2905,17 @@ function routesFor(role: Role) {
     ),
   )
   const handle = httpHandler(routes)
-  return Object.assign(async (entry: Admitted) => handle({ ...entry, who: await whoOf(entry) }), {
+  /** A person at this machine's page, or through Access. A browser says where its page is from; a program doesn't. */
+  const byHandHere = ({ request, link }: Admitted) =>
+    !link &&
+    (role === "access" ||
+      (local &&
+        request.headers.has("origin") &&
+        !request.headers.has("authorization") &&
+        !request.headers.has("x-throne-terminal")))
+  const admit = async (entry: Admitted) =>
+    handle({ ...entry, who: await whoOf(entry), ...(byHandHere(entry) ? { hand: true } : {}) })
+  return Object.assign(admit, {
     registered: handle.registered,
   })
 }
@@ -2940,18 +2957,17 @@ const managedLink = runsLoops
               })
             : notFound(),
         ),
+      // Run as whoever opened it, this and all that is said on it later (session.ts).
       connect: (url, peer, who) =>
-        asPerson(named(who), () =>
-          refusedHere(socketsHere, socketPath(url.pathname))
-            ? undefined
-            : connectApp(url, who.owner ? "owner" : `person:${who.id}`, peer),
-        ),
+        refusedHere(socketsHere, socketPath(url.pathname))
+          ? undefined
+          : connectApp(url, who.owner ? "owner" : `person:${who.id}`, peer),
       actions: () => actions,
       acts: [{ refusal: "trust", no: "deny", holds: (ask) => shares.proposed(ask) }],
       assistant: {
         tools: mcpTools("access"),
         run: (assistant, work, who) =>
-          asPerson(named(who), () =>
+          fromDoor(named(who), () =>
             gatewayContext.run({ ...linkCaller, assistant }, () =>
               actionContext.run({ local: false, caller: "owner" }, work),
             ),

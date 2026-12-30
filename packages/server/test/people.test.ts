@@ -1,7 +1,7 @@
 // Who asks, and whom what runs works for: throne's own list of it, in Postgres and in the cloud's
 // database alike (cloud/test/stores.test.ts runs this file there).
 import { expect, test } from "bun:test"
-import { asPerson, ownerId, People, whoAsks } from "../src/people.ts"
+import { asWorker, atTheDoor, fromDoor, fromHand, ownerId, People, whoAsks } from "../src/people.ts"
 import { memoryStore } from "../src/store.ts"
 
 const ann = { id: "a".repeat(20), name: "Ann" }
@@ -28,18 +28,18 @@ test("what somebody starts works for them, and for the owner once they are gone,
     ["Ann", false],
     ["Bo", false],
   ])
-  await asPerson(people.find(ann.id)!, async () => {
+  await asWorker(people.find(ann.id)!, async () => {
     await people.worksFor("agent", "t1")
     await people.worksFor("job", "job_1")
   })
-  await asPerson(people.find(bo.id)!, () => people.worksFor("agent", "m/t2"))
+  await asWorker(people.find(bo.id)!, () => people.worksFor("agent", "m/t2"))
   // Another process, as after a restart, has the same.
   const again = await People.open(db)
   expect([again.whom("agent", "t1").id, again.whom("agent", "m/t2").id]).toEqual([ann.id, bo.id])
   expect(again.whom("bot", "t1").owner).toBe(true)
 
   // The address is given out once more, and this time it is the owner's.
-  await asPerson(people.find(ann.id)!, () => people.worksFor("agent", "t3"))
+  await asWorker(people.find(ann.id)!, () => people.worksFor("agent", "t3"))
   await people.worksFor("agent", "t3")
   expect(people.whom("agent", "t3").owner).toBe(true)
 
@@ -53,7 +53,7 @@ test("what somebody starts works for them, and for the owner once they are gone,
   await people.set([ann, bo], "Stephan")
   expect(people.whom("agent", "t1").owner).toBe(true)
   // One who is gone meanwhile takes nothing on.
-  await asPerson({ ...ann, id: "c".repeat(20), owner: false }, () => people.worksFor("agent", "t9"))
+  await asWorker({ ...ann, id: "c".repeat(20), owner: false }, () => people.worksFor("agent", "t9"))
   expect(people.whom("agent", "t9").owner).toBe(true)
 })
 
@@ -63,7 +63,7 @@ test("who is let in is so at once, before it is written down, and lists said at 
   const first = people.set([ann])
   // A door serves her in the same turn.
   expect(people.find(ann.id)?.name).toBe("Ann")
-  const starts = asPerson(people.find(ann.id)!, () => people.worksFor("agent", "t1"))
+  const starts = asWorker(people.find(ann.id)!, () => people.worksFor("agent", "t1"))
   const second = people.set([ann, bo])
   const third = people.set([bo])
   expect([people.find(ann.id), people.find(bo.id)?.name]).toEqual([undefined, "Bo"])
@@ -72,6 +72,71 @@ test("who is let in is so at once, before it is written down, and lists said at 
   const again = await People.open(db)
   expect([again.find(ann.id), again.find(bo.id)?.name]).toEqual([undefined, "Bo"])
   expect(again.whom("agent", "t1").owner).toBe(true)
+})
+
+test("an agent's row is its terminal's: another at the same address has none of it", async () => {
+  const db = await memoryStore()
+  const people = await People.open(db)
+  await people.set([ann])
+  const made = new Map<string, number>()
+  people.born = (address) => made.get(address)
+  const starts = (address: string) =>
+    asWorker(people.find(ann.id)!, () => people.worksFor("agent", address))
+
+  // Known as it is written.
+  made.set("t1", Date.now() - 1000)
+  await starts("t1")
+  expect(people.whom("agent", "t1").id).toBe(ann.id)
+  made.set("t1", Date.now() + 5)
+  expect(people.whom("agent", "t1").owner).toBe(true)
+
+  // Learned from the fleet afterwards, and kept.
+  await starts("t2")
+  made.set("t2", Date.now() - 1000)
+  people.look()
+  await people.settled()
+  made.delete("t2")
+  const again = await People.open(db)
+  again.born = () => Date.now() + 5
+  expect(again.whom("agent", "t2").owner).toBe(true)
+
+  // One that was made long after its row, before anything was learned, is another's.
+  await starts("t3")
+  made.set("t3", Date.now() + 3_600_000)
+  people.look()
+  expect(people.whom("agent", "t3").owner).toBe(true)
+  // Unless its machine's clock is not ours.
+  await starts("mac/t4")
+  made.set("mac/t4", Date.now() + 3_600_000)
+  expect(people.whom("agent", "mac/t4").id).toBe(ann.id)
+  await people.settled()
+})
+
+test("a person's own word moves an agent to them, and a program's moves nobody", async () => {
+  const db = await memoryStore()
+  const people = await People.open(db)
+  await people.set([ann])
+  const hers = people.find(ann.id)!
+  await fromDoor(hers, () => people.wrote("t1"))
+  expect(people.whom("agent", "t1").id).toBe(ann.id)
+  // A script with no header, a job, another agent: taken for nobody's in particular.
+  await people.wrote("t1")
+  await asWorker(people.owner, () => people.wrote("t1"))
+  expect(people.whom("agent", "t1").id).toBe(ann.id)
+  await fromHand(people.owner, () => people.wrote("t1"))
+  expect(people.whom("agent", "t1").owner).toBe(true)
+})
+
+test("who is at the door and whom work is for are told apart", async () => {
+  const hers = { ...ann, owner: false }
+  fromDoor(hers, () => {
+    expect([atTheDoor().id, whoAsks().id]).toEqual([ann.id, ann.id])
+    // What is then done for somebody else's agent is theirs, and nobody is at its door.
+    asWorker({ ...bo, owner: false }, () =>
+      expect([atTheDoor().owner, whoAsks().id]).toEqual([true, bo.id]),
+    )
+  })
+  asWorker(hers, () => expect([atTheDoor().owner, whoAsks().id]).toEqual([true, ann.id]))
 })
 
 test("no name and no id is taken as it comes", async () => {
@@ -90,7 +155,7 @@ test("many at once are each asked for by whom they are", async () => {
   await people.set([ann, bo])
   const seen = await Promise.all(
     [ann, bo, ann].map(({ id }, n) =>
-      asPerson(people.find(id)!, async () => {
+      asWorker(people.find(id)!, async () => {
         await Bun.sleep(3 - n)
         await people.worksFor("agent", `t${n}`)
         return whoAsks().id

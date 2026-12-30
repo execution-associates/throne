@@ -5,7 +5,7 @@
 // own, or of a computer of theirs, and there is only the owner's as yet: theirs would be written over it.
 // Inviting and removing people, the machine's name and end, its plan and its times are no action of
 // throne's: they are the door's (packages/link, the site), which has the list.
-import { whoAsks } from "./people.ts"
+import { atTheDoor } from "./people.ts"
 
 export type Whose = "everybody" | "later"
 const words = (text: string) => text.trim().split(/\s+/)
@@ -79,6 +79,20 @@ export const actionsHere = table({
 `),
 })
 
+/**
+ * MCP's tools that are no action, by name. `inbox…` answer bots' asks as the owner's person in their
+ * chat, and the app's two are for who is behind Access.
+ */
+export const toolsHere = table({
+  everybody: words(`
+  ask_user get_ask withdraw_ask list_my_asks agent_ask_list agent_ask_answer agent_ask_drop
+  agent_ask_reopen schedule_command list_commands get_command cancel_command model_gateway
+`),
+  later: words(
+    `inbox inbox_answer inbox_drop inbox_reopen open_throne throne_app find_tools run_code web_fetch`,
+  ),
+})
+
 /** Routes that are no action, as they are registered (http.ts), on a machine of one's own and in the cloud. */
 export const routesHere = table({
   everybody: words(`
@@ -100,11 +114,23 @@ export const socketsHere = table({
   later: words(`/ws/chat /ws/shell /ws/net /ws/relay /ws/browser`),
 })
 
-/** Why whoever asks now may not, in words for them; undefined where they may. */
+/** Why whoever is at the door may not, in words for them; undefined where they may. */
 export const refusedHere = (list: ReadonlyMap<string, Whose>, name: string): string | undefined =>
-  whoAsks().owner || list.get(name) === "everybody"
+  atTheDoor().owner || list.get(name) === "everybody"
     ? undefined
     : "Only the owner of this machine has this so far."
+
+/** A tool, refused by its name to whoever it is not for, whether it is an action's or its own. */
+export const guarded = <T extends { readonly name: string; readonly run: (...args: any[]) => any }>(
+  tool: T,
+): T => ({
+  ...tool,
+  run: async (...args: any[]) => {
+    const no = refusedHere(actionsHere.has(tool.name) ? actionsHere : toolsHere, tool.name)
+    if (no) throw new Error(no)
+    return tool.run(...args)
+  },
+})
 
 /** The socket's own path, whatever comes behind it: a doc's id, a network's place. */
 export const socketPath = (pathname: string): string =>

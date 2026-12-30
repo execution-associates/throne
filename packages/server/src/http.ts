@@ -9,7 +9,7 @@ import {
   type Method,
 } from "./actions.ts"
 import { refusedOffLocal, refusedRoute } from "./api-server-settings.ts"
-import { asPerson, type Person, whoAsks } from "./people.ts"
+import { asWorker, fromDoor, fromHand, type Person, sameAsNow } from "./people.ts"
 import { refusedHere, routesHere } from "./people-routes.ts"
 
 export type Role = "local" | "access" | "bots"
@@ -30,10 +30,19 @@ export interface Admitted {
    */
   readonly person?: true
   /**
-   * Whom this is asked for (people.ts), as the door that let it in knows them: the owner where it says
-   * nobody. Nothing a request holds sets it.
+   * Whom this is asked for (people.ts), as the door that let it in knows them: over the link (`link`)
+   * that limits what may be done. Nothing a request holds sets it. Without it, what runs already stays.
    */
   readonly who?: Person
+  /** A person's own word at the machine's page or through Access, and not a program's. */
+  readonly hand?: true
+}
+
+/** Runs a request's handler as whom the request is for. */
+const saidBy = ({ who, link, hand, held }: Admitted & { held?: ReturnType<typeof sameAsNow> }) => {
+  if (who === undefined) return held ?? sameAsNow()
+  const as = link ? fromDoor : hand ? fromHand : asWorker
+  return <A>(work: () => A): A => as(who, work)
 }
 
 // Never reconstruct the caller from headers inside a route. The native listener
@@ -58,7 +67,7 @@ export function route(
       const entry = yield* Admission
       const params = yield* HttpRouter.params
       // Said here, in the handler's own turn: Effect runs what belongs to several requests in one.
-      const result = asPerson(entry.who ?? whoAsks(), () => {
+      const result = saidBy(entry)(() => {
         const no = named ? undefined : refusedHere(routesHere, path)
         return no ? Response.json({ error: no }, { status: 403 }) : handle(entry, params)
       })
@@ -132,7 +141,8 @@ export function httpHandler(routes: ReadonlyArray<Route>) {
     (entry: Admitted) =>
       app.handler(
         entry.request,
-        Context.make(Admission, { ...entry, who: entry.who ?? whoAsks() }),
+        // Held here: the router runs the handler in a turn that may be another request's.
+        Context.make(Admission, { ...entry, held: sameAsNow() } as Admitted),
       ),
     // What was registered, for whoever has to decide about every route (managed/policy.ts).
     { registered: routes.map(({ method, path }): Registered => ({ method, path })) },

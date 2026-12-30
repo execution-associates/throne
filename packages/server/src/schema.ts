@@ -650,7 +650,7 @@ export const steps: readonly string[] = [
   // What is the owner's has no row, so an earlier throne finds all as it left it.
   `CREATE TABLE people(id TEXT PRIMARY KEY, name TEXT NOT NULL, added_at BIGINT NOT NULL, gone_at BIGINT);
    CREATE TABLE works_for(kind TEXT NOT NULL, ref TEXT NOT NULL, person TEXT NOT NULL, since BIGINT NOT NULL,
-     PRIMARY KEY(kind, ref));`,
+     born BIGINT, PRIMARY KEY(kind, ref));`,
 ]
 
 /** Whether a throne has made its tables here, up to the newest this code knows. */

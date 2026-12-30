@@ -35,7 +35,7 @@ import {
 import type { ThroneAction } from "../actions.ts"
 import type { Registered } from "../http.ts"
 import type { Connection, Peer } from "../app-bridge.ts"
-import type { Person } from "../people.ts"
+import { fromDoor, type Person } from "../people.ts"
 import { type AskAct, refusedAnswer } from "./asks.ts"
 import type { Device, Identity } from "./identity.ts"
 import { masked, maskedEvents } from "./masks.ts"
@@ -750,13 +750,14 @@ export class ManagedSession {
 
   private socket(id: number, url: URL) {
     const mux = this.mux!
+    const who = this.who!
     let open = true
     let connection: Connection | undefined
     const end = () => {
       if (!open) return false
       open = false
       // As a socket does: the close is heard after whoever asked for it has returned.
-      queueMicrotask(() => connection?.closed())
+      queueMicrotask(() => fromDoor(who, () => connection?.closed()))
       return true
     }
     const peer: Peer = {
@@ -768,7 +769,7 @@ export class ManagedSession {
         if (!open) return
         mux.send(id, data, () => {
           delivered?.()
-          if (open && mux.behind(id) === 0) connection?.drained?.()
+          if (open && mux.behind(id) === 0) fromDoor(who, () => connection?.drained?.())
         })
         if (mux.behind(id) > behindLimit) peer.close(1013)
       },
@@ -781,15 +782,17 @@ export class ManagedSession {
     this.live.set(id, {
       message: (message) => {
         if (!open) return
-        connection?.message(
-          message.text ? new TextDecoder().decode(message.bytes) : Buffer.from(message.bytes),
+        fromDoor(who, () =>
+          connection?.message(
+            message.text ? new TextDecoder().decode(message.bytes) : Buffer.from(message.bytes),
+          ),
         )
       },
       stop: end,
     })
     mux.hear(id)
     mux.control({ t: "began", id })
-    connection = this.deps.connect(url, peer, this.who!)
+    connection = fromDoor(who, () => this.deps.connect(url, peer, who))
     if (!connection) peer.close(1008)
   }
 }

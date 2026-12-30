@@ -59,6 +59,9 @@ export class ManagedLink {
   private inviting = false
   private telling: ReturnType<typeof setTimeout> | undefined
   private askedGone = 0
+  /** Who is let in as throne has yet to write it down. */
+  private unsaid: Identity | "none" | undefined
+  private lists = 0
   private stopped = false
   private readonly writer = thisProcess()
 
@@ -95,6 +98,8 @@ export class ManagedLink {
   }
 
   private look() {
+    const owed = this.unsaid
+    if (owed !== undefined) this.say(owed === "none" ? undefined : owed)
     const stamp = this.file.stamp()
     if (stamp === this.stamp) return
     this.stamp = stamp
@@ -134,7 +139,11 @@ export class ManagedLink {
    */
   private say(identity: Identity | undefined) {
     const others = (identity?.people ?? []).filter(({ id }) => personRule.test(id))
+    this.unsaid = undefined
+    const list = ++this.lists
     this.deps.letIn(others).catch((error: unknown) => {
+      // Said again at the next look, unless something newer was said meanwhile.
+      if (list === this.lists) this.unsaid = identity ?? "none"
       console.error(`throne: who is let in was not written down: ${String(error)}`)
     })
   }
