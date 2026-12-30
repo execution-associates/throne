@@ -9,6 +9,8 @@ import { buttonClass } from "../ui/Button.ts"
 
 interface State {
   readonly open: boolean
+  /** It is on its way there. */
+  readonly opens: boolean
   readonly url: string
   /** The person has it. */
   readonly held: boolean
@@ -200,7 +202,7 @@ export const ShowBrowser = Mount.makeStream(
               note.hidden = false
               note.textContent = state.other
                 ? "Another agent has the browser. There is one, and it comes here once this agent uses it."
-                : mine
+                : mine || state.opens
                   ? "Opening the page…"
                   : byOwnClock(
                       state.why ??
