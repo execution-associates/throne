@@ -44,6 +44,8 @@ export interface Most {
   readonly shell_ssh_hosts: number
   /** What it carries in a day, both ways. */
   readonly shell_mb: number
+  /** How long its browser may be open in a day (browser/browser.ts). None at 0: it has no browser. */
+  readonly browser_minutes: number
 }
 export const careful: Most = {
   runs: 2000,
@@ -67,6 +69,7 @@ export const careful: Most = {
   shell_ssh_day: 100,
   shell_ssh_hosts: 10,
   shell_mb: 5000,
+  browser_minutes: 60,
 }
 export type Limit = keyof Most
 
@@ -135,7 +138,7 @@ const checkOf = (
 const many = (n: number) => n.toLocaleString("en-US")
 const some = (n: number, what: string) => `${many(n)} ${what}${n === 1 ? "" : "s"}`
 const dayMs = 86_400_000
-/** Of the shell's megabytes: after so many of them its person hears that they come to an end. */
+/** Of the shell's megabytes and the browser's minutes: after so many of them its person hears that they come to an end. */
 const nearly = 0.8
 const dayOf = (at: number) => Math.floor(at / dayMs)
 
@@ -193,7 +196,7 @@ const tables = [
   "CREATE TABLE IF NOT EXISTS limits_told (name TEXT PRIMARY KEY, day INTEGER NOT NULL)",
 ]
 /** What a day counts beside: added to a table that may be from before it was. */
-const counts = ["bot_turns", "decisions"]
+const counts = ["bot_turns", "decisions", "browser_ms"]
 interface ShellDay {
   readonly lines: number
   readonly ssh: number
@@ -621,7 +624,11 @@ export class Limits {
     const { most } = this
     const { bytes } = this.shellDay()
     if (bytes < most.shell_mb * 1_000_000) {
-      if (bytes >= most.shell_mb * 1_000_000 * nearly) this.nearlySpent()
+      if (bytes >= most.shell_mb * 1_000_000 * nearly)
+        this.nearlySpent(
+          "shell_mb",
+          `The shell has carried ${many(most.shell_mb * nearly)} of the ${many(most.shell_mb)} MB that it may to and from the internet today. After that it has no internet until 00:00 UTC.`,
+        )
       return false
     }
     this.refused({
@@ -633,17 +640,45 @@ export class Limits {
     return true
   }
 
-  /** The person hears while there is still some left, once a day; the deployment hears of the end alone. */
-  private nearlySpent(): void {
+  /** Its browser was open for so much longer. Why it may not go on, or be opened, now; null when it may. */
+  browser(ms: number): string | null {
     const { most } = this
-    void this.once("person:shell_mb:nearly", () =>
-      this.tell({
-        limit: "shell_mb",
-        most: most.shell_mb,
-        why: `The shell has carried ${many(most.shell_mb * nearly)} of the ${many(most.shell_mb)} MB that it may to and from the internet today. After that it has no internet until 00:00 UTC.`,
-        until: null,
-        nearly: true,
-      }),
+    const { day } = this.today()
+    const { sql } = this.storage
+    sql.exec("UPDATE limits_days SET browser_ms=browser_ms+? WHERE day=?", ms, day)
+    const [row] = sql
+      .exec<{ browser_ms: number }>("SELECT browser_ms FROM limits_days WHERE day=?", day)
+      .toArray()
+    const all = most.browser_minutes * 60_000
+    if (row!.browser_ms >= all)
+      return this.refused({
+        limit: "browser_minutes",
+        most: most.browser_minutes,
+        why: `Your agents' browser was open for ${some(most.browser_minutes, "minute")} today, and that is all for one day. It works again from 00:00 UTC.`,
+        until: (day + 1) * dayMs,
+      }).why
+    if (row!.browser_ms >= all * nearly)
+      this.nearlySpent(
+        "browser_minutes",
+        `Your agents' browser was open for ${many(most.browser_minutes * nearly)} of the ${some(most.browser_minutes, "minute")} it has for today. After that it is closed until 00:00 UTC.`,
+      )
+    return null
+  }
+
+  /** For how many minutes it was open today, and may be. */
+  browserToday(): { minutes: number; most: number } {
+    const { day } = this.today()
+    const [row] = this.storage.sql
+      .exec<{ browser_ms: number }>("SELECT browser_ms FROM limits_days WHERE day=?", day)
+      .toArray()
+    const most = this.most.browser_minutes
+    return { minutes: Math.min(most, Math.ceil((row?.browser_ms ?? 0) / 60_000)), most }
+  }
+
+  /** The person hears while there is still some left, once a day; the deployment hears of the end alone. */
+  private nearlySpent(limit: Limit, why: string): void {
+    void this.once(`person:${limit}:nearly`, () =>
+      this.tell({ limit, most: this.most[limit], why, until: null, nearly: true }),
     )
   }
 

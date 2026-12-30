@@ -1,8 +1,8 @@
 import { hasTerminals, offers } from "../machines/machines.ts"
 import { Html } from "effect/ui/html"
 import { ariaKeys, withKeyInBrackets } from "../domain/shortcuts.ts"
-import type { View } from "effect/ui"
-import type { Terminal } from "@throne/protocol"
+import type { View as Drawn } from "effect/ui"
+import { browserLabel, type Terminal } from "@throne/protocol"
 import {
   addressOf,
   botPage,
@@ -11,14 +11,20 @@ import {
   isView,
   pageIdOf,
   pageOf,
+  pageTab,
   paneShare,
   shownTab,
   sideOpen,
   tabsOf,
+  terminalTab,
+  type View,
 } from "../domain/pane.ts"
 import { askOrder, openAsksOf } from "../domain/agentAsks.ts"
 import type { Ask } from "../domain/chat.ts"
 import { agentById, childrenOf, machineOf, starterOf, titleOf } from "../domain/fleet.ts"
+import type { ChatEvent } from "../domain/transcript.ts"
+import { leadsTo } from "../domain/turns.ts"
+import { ShowBrowser } from "./Browser.ts"
 import { FilesFace } from "../files/FilesFace.ts"
 import { Icon, type IconName } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
@@ -61,11 +67,11 @@ export interface PaneOptions<R = never> {
   /** What the agent's side is called on a phone's switch. */
   readonly mainLabel: string
   /** The agent's side: its chat or its terminal. */
-  readonly main: View.Input<AppMessage, R>
+  readonly main: Drawn.Input<AppMessage, R>
   /** Where its Files are rooted, on which machine; null while throne does not know the folder. */
   readonly files: { readonly host: string | null; readonly root: string } | null
   /** What changed in its folder, a view of its Files, where the folder is a repository. */
-  readonly changes?: () => View.Input<AppMessage, never>
+  readonly changes?: () => Drawn.Input<AppMessage, never>
   /** How many files changed, for its Files' Changes switch. */
   readonly changed?: number
 }
@@ -131,9 +137,12 @@ export const asksOnScreen = (model: AppModel, page: string | undefined): string 
     ? (page.startsWith("bot:") ? hostOf(model.world, page) : agentById(model.world, page))?.address
     : undefined
 
-/** A page's views: its Files, and its Asks while it has any open. */
-const viewsOf = (model: AppModel, page: string) =>
-  paneAsks(model, page).length > 0 ? (["files", "asks"] as const) : (["files"] as const)
+/** A page's views: its Files, the browser once its agent has opened a page, and its Asks while it has any open. */
+const viewsOf = (model: AppModel, page: string): ReadonlyArray<View> => [
+  "files",
+  ...(hostOf(model.world, page)?.labels[browserLabel] === undefined ? [] : ["browser" as const]),
+  ...(paneAsks(model, page).length > 0 ? ["asks" as const] : []),
+]
 
 /** A page's side-area tabs as drawn. */
 export const paneTabs = (model: AppModel, page: string): ReadonlyArray<string> => {
@@ -148,8 +157,41 @@ export const paneTabs = (model: AppModel, page: string): ReadonlyArray<string> =
   )
 }
 
+/**
+ * The tab that the agent's last turn leads to, and what its button says; undefined where there is
+ * none, or where it is on screen already.
+ */
+export const leadOf = (
+  model: AppModel,
+  page: string,
+  events: ReadonlyArray<ChatEvent>,
+): { readonly tab: string; readonly label: string } | undefined => {
+  const lead = leadsTo(events)
+  if (!lead) return undefined
+  const tabs = paneTabs(model, page)
+  const found = (): { tab: string; label: string } | undefined => {
+    if (lead.to === "browser") return { tab: "browser", label: "Open the browser" }
+    if (lead.to === "page") {
+      const [id, one] =
+        Object.entries(model.panes[page]?.pages ?? {})
+          .filter(([, one]) => one.title === lead.title)
+          .toSorted(([, a], [, b]) => (b.openedAt ?? 0) - (a.openedAt ?? 0))[0] ?? []
+      return id === undefined ? undefined : { tab: pageTab(id), label: `Open ${one!.title}` }
+    }
+    const host = hostOf(model.world, page)
+    const kids =
+      host === undefined ? [] : childrenOf(model.world, host.address).filter((one) => one.live)
+    const kid = kids.find((one) => one.address === lead.address) ?? kids.at(-1)
+    return kid && { tab: terminalTab(kid.address), label: "Open the shell" }
+  }
+  const it = found()
+  if (!it || !tabs.includes(it.tab)) return undefined
+  return paneShown(model, page) && shownTab(tabs, model.panes[page]) === it.tab ? undefined : it
+}
+
 /** A view tab's name; neither closes from its tab. */
-const viewLabel = (tab: string) => (tab === "asks" ? "Asks" : "Files")
+const viewLabel = (tab: string) =>
+  tab === "asks" ? "Asks" : tab === "browser" ? "Browser" : "Files"
 
 /** A tab bar's buttons, as every icon button is: a glyph, and a fill under the pointer. */
 const barButtonClass =
@@ -408,6 +450,22 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                             ),
                         ]
                   }),
+                  // It stays joined while another tab shows, and is told to rest (ShowBrowser).
+                  tabs.includes("browser") &&
+                    o.host !== undefined &&
+                    h.div
+                      .key("browser")
+                      .class(
+                        "pane-browser flex min-h-0 min-w-0 flex-1 flex-col",
+                        selected !== "browser" && "hidden",
+                      )
+                      .attr("aria-label", "Browser")
+                      .children(
+                        h.div
+                          .key(o.host.address)
+                          .class("flex min-h-0 min-w-0 flex-1 flex-col")
+                          .onMount(ShowBrowser({ address: o.host.address })),
+                      ),
                   // Its Asks, answerable here as in the Inbox; the tab goes once none are open.
                   tabs.includes("asks") &&
                     h.div
@@ -563,7 +621,7 @@ const TabBar = (
   h: Html.H<AppMessage>,
   o: {
     readonly page: string
-    readonly share: () => View.Input<AppMessage, never>
+    readonly share: () => Drawn.Input<AppMessage, never>
     readonly tabs: ReadonlyArray<string>
     readonly selected: string | null
     readonly labelOf: (tab: string) => string
@@ -608,7 +666,9 @@ const TabBar = (
                 ? "artifact"
                 : isAsks
                   ? "inbox"
-                  : "folder"
+                  : tab === "browser"
+                    ? "browser"
+                    : "folder"
             const title = kid
               ? `${label} · ${starterOf(kid) === "agent" ? "started by the agent" : "started by you"} · drag to move · right-click to rename or close`
               : opened

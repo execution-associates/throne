@@ -16,6 +16,7 @@ import { pageMotion } from "./shell/navigation.ts"
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html"
 import type { View } from "effect/ui"
 import {
+  browserLabel,
   type Bot,
   askGroupId,
   groupArrived,
@@ -3014,8 +3015,23 @@ export const App = Html.component({
           // The side area shows for it here; what throne keeps stays as it was.
           return withPane(base, page, { selected: terminalTab(kid.address), hidden: false })
         }, model)
+        // So is its browser, as its agent opens the first page in it.
+        const browsing = world.fleetLoaded
+          ? fleet.terminals.filter(
+              (one) =>
+                one.live &&
+                one.labels[browserLabel] !== undefined &&
+                world.terminals.some(
+                  (was) => was.address === one.address && was.labels[browserLabel] === undefined,
+                ),
+            )
+          : []
+        const shownSides = browsing.reduce(
+          (base, one) => withPane(base, pageOf(one), { selected: "browser", hidden: false }),
+          shownKids,
+        )
         const next: AppModel = {
-          ...shownKids,
+          ...shownSides,
           world: {
             ...world,
             connected: fleet.connected,
@@ -4549,7 +4565,9 @@ export const App = Html.component({
       }
       case "PickedPaneTab": {
         if (message.tab === null) return $.set(withPane(model, message.page, { phone: "agent" }))
-        const change = { selected: message.tab }
+        // From the chat it may be picked while the side area is put away: then it comes back.
+        const put = !model.narrow && !paneShown(model, message.page)
+        const change = { selected: message.tab, ...(put ? { hidden: false } : {}) }
         const picked = $.set(
           withPane(model, message.page, {
             ...change,

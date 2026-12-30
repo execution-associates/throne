@@ -4,7 +4,7 @@
 import type { CloudBots } from "../bots/bots.ts"
 import type { Most, Refusal } from "../limits.ts"
 import type { Db } from "@throne/chat-server/pg"
-import { attention } from "@throne/protocol"
+import { attention, browserLabel } from "@throne/protocol"
 import { Schema } from "effect"
 import {
   action,
@@ -89,7 +89,23 @@ export interface AgentsDeps {
   readonly sealer: Seal
   /** The shell in the person's browser, where the deployment has one. */
   readonly shell?: Shell
-  readonly net: Pick<AgentHost, "models" | "ask" | "left" | "page" | "run" | "tell">
+  readonly net: Pick<
+    AgentHost,
+    | "models"
+    | "ask"
+    | "left"
+    | "page"
+    | "run"
+    | "tell"
+    | "browserOpen"
+    | "browserRead"
+    | "browserPress"
+    | "browserType"
+    | "browserPicture"
+  >
+  /** Whether agents have a browser, and where a picture of a page is kept. */
+  readonly browser: boolean
+  readonly keepPicture: (bytes: Uint8Array) => Promise<string>
   /** What the connected apps give the agent at an address (apps/tools.ts); "" for any agent. */
   readonly apps: (address: string) => Promise<ReadonlyArray<Tool>>
   /** What agents may (limits.ts). */
@@ -260,6 +276,7 @@ export class Agents {
       agentOf: (session) => core.agentOf(session),
       status: (...args) => core.status(...args),
       shell: deps.shell !== undefined,
+      browser: deps.browser,
       wrote: (session) => {
         const agent = core.agentOf(session)
         if (agent) void deps.shell?.wrote(agent).catch(() => undefined)
@@ -605,6 +622,37 @@ export class Agents {
     return !found || attention(found) !== "working"
   }
 
+  /** The browser as the agent at `address` has it: a tab beside it from its first page on. */
+  private browserFor(address: string): NonNullable<Parameters<typeof toolsOf>[0]["browser"]> {
+    const { net, keepPicture } = this.deps
+    return {
+      browserOpen: (...args) => net.browserOpen(...args),
+      browserRead: (...args) => net.browserRead(...args),
+      browserPress: (...args) => net.browserPress(...args),
+      browserType: (...args) => net.browserType(...args),
+      browserPicture: (...args) => net.browserPicture(...args),
+      keeps: (picture) => keepPicture(Buffer.from(picture, "base64")),
+      opened: async () => {
+        const { labels } = this.core.fleet().terminals.find((one) => one.address === address) ?? {}
+        if (labels && labels[browserLabel] === undefined)
+          await this.core.call("terminal.label", {
+            terminal: address,
+            labels: { [browserLabel]: "1" },
+          })
+      },
+    }
+  }
+  /** The person gave the browser back to an agent that waits for it. */
+  async browserBack(address: string): Promise<void> {
+    if (!this.core.fleet().terminals.some((one) => one.address === address)) return
+    await speakAs({ by: "other", own: true, same: true }, () =>
+      this.core.call("terminal.send", {
+        terminal: address,
+        text: "[throne browser] The person gave the browser back to you. Read the page with browser_read, and go on with what you were at. If there was nothing more to do there, end your turn with a word about what you see.",
+      }),
+    )
+  }
+
   private readonly tools = new Map<string, ReadonlyMap<string, AgentTool>>()
   private throne: Pick<Parameters<typeof toolsOf>[0], "throne" | "gets"> | undefined
   /** Its tools: throne's, which stay, and the apps' as they are now. */
@@ -666,6 +714,7 @@ export class Agents {
         ...(shell ? { browserOf: (at: string) => shell.labelOf(at) } : {}),
         ...(typed ? { typed: (at, seconds, line) => typed.run({ at, seconds, line }) } : {}),
         net: this.deps.net,
+        ...(this.deps.browser ? { browser: this.browserFor(address) } : {}),
       },
       address,
     )

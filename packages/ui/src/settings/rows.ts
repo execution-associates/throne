@@ -148,6 +148,10 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Ask event log",
   ]),
 
+  {
+    ...row("connections", "browser", "Your agents' browser", ["Forget sign-ins"]),
+    needs: "GET browser",
+  },
   page("connections", "gateway", "MCP gateway", [
     "Servers",
     "Access for bots and agents",

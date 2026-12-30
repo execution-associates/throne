@@ -13,6 +13,7 @@ import { AgentsSection } from "./AgentsSection.ts"
 import { AllowedToolsPanel } from "./AllowedToolsPanel.ts"
 import { AlertsSection } from "./AlertsSection.ts"
 import { Appearance, ThemeBench, Themes } from "./Appearance.ts"
+import { BrowserPanel } from "./BrowserPanel.ts"
 import { CalendarPanel } from "./CalendarPanel.ts"
 import { CloudflarePanel } from "./CloudflarePanel.ts"
 import { LinkedVaultsPanel } from "./LinkedVaultsPanel.ts"
@@ -104,6 +105,7 @@ const Section = (
       return SettingList(
         h,
         linked() && LinkPanel(h, { props: {} }),
+        BrowserPanel(h, { props: { open } }),
         ConnectionPages(h, { props: {} }),
         LinkedVaultsPanel(h, { props: { open }, onEmit }),
         CalendarPanel(h, { props: { open, now: model.now }, onEmit }),

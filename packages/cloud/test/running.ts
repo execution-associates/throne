@@ -51,6 +51,9 @@ const configured = (site: string) =>
       ...(given.OUTSIDE
         ? [{ binding: "METER", service: "cloud-test", entrypoint: given.METER_OF ?? "TestMeter" }]
         : []),
+      ...(given.CHROME
+        ? [{ binding: "BROWSER", service: "cloud-test", entrypoint: "TestBrowsers" }]
+        : []),
     ],
     // As a deployment sets them, but smaller.
     ...(given.LIMITED
@@ -64,8 +67,13 @@ const configured = (site: string) =>
       : {}),
     rules: [{ type: "Text", globs: ["*.txt"], fallthrough: false }],
     worker_loaders: [{ binding: "LOADER" }],
-    durable_objects: { bindings: [{ name: "GUARDS", class_name: "Guard" }] },
-    migrations: [{ tag: "v1", new_sqlite_classes: ["Guard"] }],
+    durable_objects: {
+      bindings: [
+        { name: "GUARDS", class_name: "Guard" },
+        { name: "BROWSERS", class_name: "Browser" },
+      ],
+    },
+    migrations: [{ tag: "v1", new_sqlite_classes: ["Guard", "Browser"] }],
   })
 export async function start(): Promise<void> {
   const port = freePort()

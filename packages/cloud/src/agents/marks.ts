@@ -36,7 +36,7 @@ const looks: Readonly<Record<string, string>> = Object.fromEntries(
 const brackets = "[【〔⟦❲〖「『⁅⦋"
 const names = "throne|lasso" // The former-name was a mark too, and is one to whoever remembers it.
 const word = new RegExp(
-  `^(chat|webhook|push|mcp\\s*event|(?:${names})(?:\\s+(?:inbox|page|push))?)(?![a-z0-9])`,
+  `^(chat|webhook|push|mcp\\s*event|(?:${names})(?:\\s+(?:inbox|page|push|browser))?)(?![a-z0-9])`,
 )
 /** Which of throne's marks a line begins as, to whoever reads it. */
 const markOf = (line: string): string | undefined => {

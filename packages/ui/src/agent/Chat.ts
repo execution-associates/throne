@@ -28,6 +28,7 @@ import {
   type Turn,
   turnsOf,
   workLine,
+  runningStep,
 } from "../domain/turns.ts"
 import { AppMessage } from "../messages.ts"
 import {
@@ -47,6 +48,7 @@ import { AgentCard, AskCard } from "../now/Cards.ts"
 import { PromptSlots } from "./ModPanes.ts"
 import { ModelPicker } from "../ui/ModelPicker.ts"
 import {
+  gaveBack,
   agentAsks,
   type InboxLine,
   inboxLines,
@@ -77,7 +79,7 @@ import { machineOfAddress, pastedFile, uploadPasteWithProgress } from "../termin
 import { Orb } from "../ui/Orb.ts"
 import { filePicker, uploadable, uploadFailure } from "../ui/filePicker.ts"
 import { ChatSkeleton } from "./ChatSkeleton.ts"
-import { paneShowsAsks } from "./Pane.ts"
+import { leadOf, paneShowsAsks } from "./Pane.ts"
 import { pageOf } from "../domain/pane.ts"
 import { imagePaths, withoutImagePaths } from "../domain/images.ts"
 import { enterKeyHint, sends, withSendHint } from "../domain/sendKey.ts"
@@ -1130,6 +1132,12 @@ const Prompt = (
   const inbox =
     event.kind === "user" && images.length === 0 ? inboxLines(event.text ?? "") : undefined
   if (inbox) return InboxAnswers(h, model, inbox, index)
+  // Throne's word to the agent about what the person did, and not theirs.
+  if (event.kind === "user" && gaveBack(event.text))
+    return h.p
+      .key(`p${index}`)
+      .class("chat-prompt chat-gave-back text-center text-12 text-muted")
+      .children("You gave the browser back")
   // Blocks a harness wrapped in tags (a job's post, a peer's message, a
   // reminder) and throne's own sent messages are metadata: each folds into
   // one line. Only the person's own words read as their bubble.
@@ -1238,7 +1246,7 @@ const spokenOf = (text: string): string => {
 
 /** The last thing the person sent, as the pinned strip shows it: its start, its images counted. */
 export const lastPrompt = (events: ReadonlyArray<ChatEvent>) => {
-  const last = events.findLast((event) => event.kind === "user")
+  const last = events.findLast((event) => event.kind === "user" && !gaveBack(event.text))
   if (!last) return undefined
   const paths = imagePaths(last.text ?? "")
   const images = (last.images?.length ?? 0) + paths.length
@@ -1842,6 +1850,9 @@ export const ChatView = (
   const ompFirst =
     ompAgent && terminal.live && terminal.turn === 0 && terminal.status?.state !== "error"
   const kind = attention(terminal)
+  // What it does just now, where its stream doesn't show it already.
+  const step = kind === "working" && reply === false ? runningStep(events) : undefined
+  const lead = kind === "working" || !inPane ? undefined : leadOf(model, pageOf(terminal), events)
   const openAsks = agentAsks(model.world, terminal).open
   // Its page's, under its own peek: the peek's composer is the one the keys go to, until
   // it is on its way out.
@@ -2016,6 +2027,17 @@ export const ChatView = (
                 ? Prompt(h, model, id, { kind: "user", text: liveWords }, events.length, terminal)
                 : false,
               reply,
+              // Where to go to see it, or to do what the agent asks for.
+              lead !== undefined &&
+                h.div
+                  .key("lead")
+                  .class("chat-lead mt-2 flex")
+                  .children(
+                    Button(h, { kind: "secondary", label: lead.label, icon: "onward" }).on(
+                      "click",
+                      AppMessage.PickedPaneTab({ page: pageOf(terminal), tab: lead.tab }),
+                    ),
+                  ),
               planAsk !== undefined
                 ? h.div
                     .key(`ask-${planAsk.id}`)
@@ -2046,7 +2068,12 @@ export const ChatView = (
                       Orb(h),
                       h.span
                         .class("chat-working-text min-w-0")
-                        .children(terminal.status?.msg ?? "Working"),
+                        .children(
+                          terminal.status?.msg ||
+                            (step === undefined
+                              ? "Working"
+                              : [step.verb, step.target, step.context].filter(Boolean).join(" ")),
+                        ),
                       h.span
                         .class("mono muted font-mono text-12 text-muted")
                         .children(elapsed(model.now - (terminal.statusMs ?? model.now))),

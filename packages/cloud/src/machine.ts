@@ -47,6 +47,8 @@ export interface Env {
   readonly SHELL: string
   /** Whether it reaches the internet. */
   readonly SHELL_NET: boolean
+  /** Whether its agents have a browser. */
+  readonly BROWSER: boolean
   /** Where its pages' frames are loaded from; SITE where they have no place of their own. */
   readonly PAGES: string
   /** What it cannot do itself: its alarm, and the isolates its jobs run in. */
@@ -128,6 +130,7 @@ export class Machine extends DurableObject<Env> {
       .map((one) => `${one.method} ${one.path}`)
       .concat(this.parts.bots.offers)
       .concat(this.env.SHELL ? ["GET shell"] : [], this.env.SHELL_NET ? ["GET shell/net"] : [])
+      .concat(this.env.BROWSER ? ["GET browser"] : [])
     const app = httpHandler([
       route("/api/offers", () => Response.json({ offers })),
       // Where its files are, and whose it is: the page has a disk for each machine, and ends its Linux
@@ -221,6 +224,11 @@ export class Machine extends DurableObject<Env> {
     await this.shell?.left(page)
   }
 
+  /** The person gave the browser back (browser/browser.ts). */
+  async browserBack(agent: string): Promise<void> {
+    await (await this.ready()).agents.browserBack(agent)
+  }
+
   // ---- limits (limits.ts) ---------------------------------------------------------------------
 
   private tell: ((reached: Reached) => Promise<void>) | undefined
@@ -287,6 +295,7 @@ export class Machine extends DurableObject<Env> {
       hold: (work) => this.ctx.waitUntil(work),
       jobs: () => this.jobs!,
       net: this.env.AGENTS,
+      browser: this.env.BROWSER,
       ...(this.env.SHELL ? { shell: await this.shellOver(db) } : {}),
       most: this.most,
       full: () => this.full(),

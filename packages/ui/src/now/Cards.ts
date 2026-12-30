@@ -15,7 +15,7 @@ import {
 } from "../domain/fleet.ts"
 import { shownName } from "../domain/machineId.ts"
 import { everyAsk, machineNameOf } from "../domain/others.ts"
-import { elapsed } from "../domain/time.ts"
+import { elapsed, byOwnClock } from "../domain/time.ts"
 import { enterKeyHint, sends, touchKeyboard } from "../domain/sendKey.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
@@ -701,7 +701,7 @@ export const AskCard = (
         h.p
           .class("ask-question truncate-1 min-w-0 text-13 font-medium text-strong")
           .attr("title", ask.question)
-          .children(ask.question),
+          .children(byOwnClock(ask.question)),
       !minimized &&
         dialog !== undefined &&
         DialogQuestions(h, model, dialog, { who, machine, focused }),
@@ -719,7 +719,7 @@ export const AskCard = (
                   .attr("target", newTab(link))
                   .attr("rel", newTab(link) && "noopener noreferrer")
                   .attr("title", `Open ${who}`)
-                  .children(ask.question)
+                  .children(byOwnClock(ask.question))
               : ask.question,
           ),
           ask.why
