@@ -7,7 +7,7 @@ import type { Decision, Verdict } from "../decisions/rules.ts"
 import type { HookAuth } from "../jobs/store.ts"
 import type { EventLog } from "../log/log.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
-import { same } from "../since-read.ts"
+import { same } from "@throne/protocol/since-read"
 import { fieldOf, jsonText, oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
 import {
   type Condition,

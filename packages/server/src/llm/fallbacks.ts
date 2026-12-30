@@ -11,7 +11,7 @@
 // gateway (hold an answer until it is clearly passing; rests kept on disk,
 // escalating for spent quotas; when everything rests, ask the one whose rest
 // ends soonest).
-import { changed, same } from "../since-read.ts"
+import { changed, same } from "@throne/protocol/since-read"
 import type { Db } from "@throne/chat-server/pg"
 import type { Failure } from "./anthropic.ts"
 

@@ -2,7 +2,7 @@
 // list, the admin's Web Push devices, Access (the Cloudflare connection,
 // admins, session length, each bot's application) and a bot's people. Each
 // is an `/api` route and an MCP tool of the same name (`actions.ts`).
-import { changed } from "./since-read.ts"
+import { changed } from "@throne/protocol/since-read"
 import { keepLibraryPage, moveLibraryPage, rotateLibraryPage } from "./library.ts"
 import { join } from "node:path"
 import type { ClaudeTheme } from "./claude-theme.ts"

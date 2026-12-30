@@ -230,7 +230,7 @@ granted to each caller.
   - `src/browser` is the browser that agents have: Chrome at Cloudflare (Browser Run), one for each
     machine and one agent's at a time, driven through DevTools by an object of its own (`browser.ts`,
     a Durable Object named by the machine's id). `hands.ts` runs in the page, apart from its scripts,
-    and reads it as text with a number before what can be pressed. The agent's tools are
+    and reads it as text with a number before what can be pressed, which nothing on another page has. The agent's tools are
     `browser_open`, `browser_read`, `browser_press`, `browser_type` and `browser_picture`, which keeps a
     file: no model is given a picture. What they may not is held in the object, not in what a model is
     told: no password, code or card number is typed, no file given, public addresses alone are opened
@@ -2607,8 +2607,9 @@ Settings alone, and a dev server never opens it from the shared database
 ### In the database
 
 What a page saves whole (the providers, the fallbacks, the appearance) comes with `was`, how the page
-had read it: `since-read.ts` changes only what differs from that, in one transaction with reading what
-is there now, so a page that was open for an hour undoes nothing of another. Where both changed the
+had read it: `since-read.ts` (`packages/protocol`) changes only what differs from that, in one transaction with reading what
+is there now, so a page that was open for an hour undoes nothing of another. What is pressed before the page
+has read the appearance is done to it in the same way as it comes, and saved then. Where both changed the
 same thing the answer is 409, with how it is now. Of a model account everything but its list of models
 is one thing, so that a key never goes to an address it wasn't typed for. `was` is what the form was
 filled from, not what the page has read since. A page of an earlier throne sends no `was`: what it
