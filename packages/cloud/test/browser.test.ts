@@ -458,6 +458,8 @@ test("an agent works in a tab beside it; the person takes the browser, signs in,
   await picture(page, "watch")
   await press(page, "Take over")
   await shown(page, "You have the browser.")
+  // Said before the first sign-in; once there is one, the button that forgets stands there.
+  await shown(page, "Your agents can use a sign-in you make here until you forget it")
   await pressFar(page, "input[name=user]")
   await page.keyboard.type("ann")
   await pressFar(page, "input[name=password]")
