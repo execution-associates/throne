@@ -89,7 +89,14 @@ export async function run(s: System) {
     const saved = async () => (await s.api<{ doc: { text: string } }>(`docs/${doc}`)).doc.text
     await s.until(async () => (await saved()).includes("Low tide."), "the doc's first words")
     assert.ok([...live.open.values()].some((one) => one.includes("/ws/docs/")))
-    assert.ok([...live.open.values()].some((one) => one.endsWith("/api/fleet")))
+    // Its streams are on the socket that carries them all, and none is the browser's own any more.
+    await s.until(async () => {
+      const now = [...live.open.values()]
+      return (
+        now.some((one) => one.endsWith("/ws/live")) &&
+        !now.some((one) => one.endsWith("/api/fleet"))
+      )
+    }, "the page's streams on their socket")
     live.over.length = 0
 
     /** The page at its own address is as it was: nothing of it ended, and all of it still goes. */

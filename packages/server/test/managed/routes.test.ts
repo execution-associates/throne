@@ -145,8 +145,17 @@ test("sockets have a list of their own: each one throne serves is on it, and not
   const open = (path: string) => linkSocket(new URL(path, "https://throne"))
   expect(["/ws/term?t=t1", "/ws/mods?t=t1", "/ws/docs/doc_1"].map(open)).toEqual([true, true, true])
   expect(
-    ["/ws", "/ws/", "/ws/term/x", "/ws/termx", "/ws/docs", "/ws/docs/a/b", "/ws/other"].map(open),
-  ).toEqual(Array(7).fill(false))
+    [
+      "/ws",
+      "/ws/",
+      "/ws/term/x",
+      "/ws/termx",
+      "/ws/docs",
+      "/ws/docs/a/b",
+      "/ws/other",
+      "/ws/live",
+    ].map(open),
+  ).toEqual(Array(8).fill(false))
 })
 
 test("the checked-in decisions name every route by method, and none that throne answers is left to chance", () => {

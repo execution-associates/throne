@@ -1,6 +1,7 @@
 // Chat's live stream, shared: however many components listen, the page
 // holds one connection, open only while something listens.
 import { Effect, Queue, Stream } from "effect"
+import { liveStream } from "../shell/live.ts"
 import { type StreamEvent, streamEventOf } from "../domain/chat.ts"
 
 const names = ["hello", "ask", "bot_presence"] as const
@@ -18,7 +19,7 @@ const close = () => {
 
 const open = () => {
   close()
-  const next = new EventSource("/api/chat/stream")
+  const next = liveStream("/api/chat/stream")
   for (const name of names) {
     next.addEventListener(name, (event) => {
       const read = streamEventOf(name, (event as MessageEvent<string>).data)
