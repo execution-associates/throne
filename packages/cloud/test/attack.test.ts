@@ -541,6 +541,37 @@ test("what the provider finds too long is cut and sent once more", async () => {
   expect(await said(ann, address)).toContain("Read it all.")
 }, 60_000)
 
+test("a conversation that a later release went on with goes on here, without what another model thought", async () => {
+  script("before the later one", ["Yes."])
+  const address = await start(ann, "before the later one")
+  await stands(ann, address, "done")
+  await cut()
+  const line = (asked: string, thinking: string) =>
+    JSON.stringify({
+      type: "assistant",
+      asked,
+      message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking, signature: "Eq" },
+          { type: "text", text: "Later." },
+        ],
+      },
+    })
+  const at = "(SELECT session FROM cloud_lines WHERE record LIKE '%before the later one%' LIMIT 1)"
+  change(
+    `INSERT INTO cloud_lines(session,n,record) SELECT ${at}, 100, '${line("theirs/big https://a.example", "Strange.")}' WHERE ${at} IS NOT NULL`,
+    `INSERT INTO cloud_lines(session,n,record) SELECT ${at}, 101, '${line("model-large", "Own.")}' WHERE ${at} IS NOT NULL`,
+  )
+  await startAgain()
+  await send(ann, address, "and here again")
+  await stands(ann, address, "done")
+  const sent = textOf(requests.at(-1)!)
+  expect(sent).toContain("Later.")
+  expect(sent).toContain("Own.")
+  expect(sent).not.toContain("Strange.")
+}, 60_000)
+
 test("a secret is hidden before a text is cut, and in what a provider says of a mistake", async () => {
   const key = "sk-own-key-of-ann-0002-with-some-length"
   await ownAccount(ann, key)
