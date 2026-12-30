@@ -2336,6 +2336,12 @@ agent's row holds when its terminal was made, so the next one at that address ha
 none of it. The owner's have no row. What works for somebody who is taken off the
 list works for the owner from then on; their name stays in `people`.
 
+**Taken off the list**, somebody's sessions end, and what waits for them ends
+with them: what they queued for an agent is dropped, their chat grants go, and a
+bot's open question to them becomes the owner's (`People.removed`). A device is
+looked at again as it is let in, so that an answer to a passkey prompt opens
+nothing for whoever was taken off meanwhile.
+
 **Each person's own** are pins, read marks, appearance, what was open last (the
 panes, with the pages agents opened, are the machine's), push devices and their
 kinds, and the thread with each bot. The owner's are kept where they always were;
@@ -2343,9 +2349,18 @@ another's under `ownKey`, or under a chat person of theirs (`Chat.personFor`). A
 push about an agent goes to whom it works for, about a bot's trouble or throne's
 own to the owner, and a bot's question to the person whose thread it is in.
 
-**Names** appear from two people on: before what a person types to an agent, so
-the agent is told and the chat shows it; on an agent's ask that was answered; and
-in a doc's history. Keys typed into a terminal carry none.
+**Names** appear from two people on: on an agent's ask that was answered, in a
+doc's history, and before every line that a person says to an agent (a message
+sent or queued, a first prompt, words typed into an ask or a dialog), so that no
+line of it reads as anybody else's. One line that is a command of the session's
+stays as it is. A program's `from` is never a person's name. Names are one each
+on a machine and `Owner` is the owner's; letter case, spaces and look-alike
+letters make no other name. A bot is told who writes by the chat's own mark. Keys
+typed into a terminal, and what a shared page sends an agent, carry no name.
+
+`e2e/people.ts` has a second person with all of throne behind them. A push device
+cannot be added over the link (`add_push_device` is refused there), so so far a
+guest has none; the journey adds theirs at the machine.
 
 ## Setting a machine up
 
