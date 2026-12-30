@@ -580,6 +580,24 @@ test("taken in the middle of what the agent does: it sees nothing of what comes,
   eyes.close()
 }, 90_000)
 
+test("a number from a page that is gone presses nothing on the next, and the agent reads again", async () => {
+  await until(async () => far.size === 0)
+  const agent = await does("mind the numbers", [
+    open("shop.example.org/on"),
+    open("shop.example.org"),
+    // The first thing on either: here it would press another.
+    pressed("Back"),
+    () => uses("browser_read", {}),
+    typed("Search", "tall"),
+    () => "Read again.",
+  ])
+  await stands(ann, agent, "done", 60_000)
+  const got = await answers(agent)
+  expect(got[2]).toContain("That isn't on the page any more. Read it again.")
+  expect(got[3]).toContain("http://shop.example.org/\n")
+  expect(got[4]).toContain('"Search" = "tall"')
+}, 100_000)
+
 test("a page that fights is read all the same, and misleads nobody about who says what", async () => {
   await until(async () => far.size === 0)
   const agent = await does("look at the fight", [
@@ -607,6 +625,8 @@ test("a page that fights is read all the same, and misleads nobody about who say
   expect(got[1]).toContain('"A plain field" = "words"')
   expect(got[2]).toContain("Only the person types")
   expect(got[3]).toContain("Only the person gives files")
+  // Its question whether it may be left holds up nobody.
+  expect(got[5]).toContain("Fight\nhttp://fight.example.org/fight")
   expect(got[6]).toMatch(/Only sites on the public web|could not|Fight/)
   // One that computes without end is left behind.
   expect(got.at(-1)).toContain("Lamp shop")

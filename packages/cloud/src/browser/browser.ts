@@ -66,6 +66,8 @@ interface Tab {
   readonly wrote: Set<string>
   /** The page that was asked for by its address, which comes with nothing in it. */
   fresh?: string | undefined
+  /** How many pages came in it. */
+  came: number
 }
 /** What an agent hears: what throne says to it, and what stands on a page, kept apart. */
 export interface Answer {
@@ -316,7 +318,15 @@ export class Browser extends DurableObject<Env> {
       targetId: target,
       flatten: true,
     })
-    const tab: Tab = { target, session: sessionId, told: "", at: "", theirs, wrote: new Set() }
+    const tab: Tab = {
+      target,
+      session: sessionId,
+      told: "",
+      at: "",
+      theirs,
+      wrote: new Set(),
+      came: 0,
+    }
     this.tabs.push(tab)
     // Not `Runtime.enable`: with it all that a page writes to its console would come here.
     await this.send("Page.enable", {}, sessionId)
@@ -358,6 +368,7 @@ export class Browser extends DurableObject<Env> {
       this.moved(its)
     } else if (method === "Page.frameNavigated" && !params.frame.parentId && tab) {
       tab.at = params.frame.url
+      tab.came++
       tab.context = undefined
       const { url, loaderId } = params.frame
       const back = loaderId !== tab.fresh && tab.wrote.has(bare(url))
@@ -543,15 +554,21 @@ export class Browser extends DurableObject<Env> {
       this.fire("Runtime.terminateExecution", {}, tab.session)
       if (!(await lives(liveMs / 3))) await leave()
     }
-    let { errorText } = await go().catch(async (error: unknown) => {
-      if (!(error instanceof Silent)) throw error
-      await leave()
-      return go()
-    })
+    const goes = () =>
+      go().catch(async (error: unknown) => {
+        if (!(error instanceof Silent)) throw error
+        await leave()
+        return go()
+      })
+    const { came } = tab
+    let { errorText } = await goes()
     // Few sites are without TLS, and nobody said that this one is.
     if (!named && /ERR_(SSL|CONNECTION)/.test(errorText ?? "")) {
       url!.protocol = "http:"
-      ;({ errorText } = await go())
+      // Chrome's page that says so comes after the answer. Asked to go on before that, the page that was
+      // here is asked whether it lets go, and is replaced over the question: nobody would ever answer.
+      for (let n = 0; tab.came === came && n < 60; n++) await rest(50)
+      ;({ errorText } = await goes())
     }
     return errorText ? `It would not open: ${errorText}` : undefined
   }
@@ -630,7 +647,9 @@ export class Browser extends DurableObject<Env> {
     const { tab } = this
     const no = this.no(await this.at())
     if (no) return { says: no }
-    const { at, text } = await this.use(tab, still, "read", tab.theirs)
+    const from = this.get<number>("next") ?? 1
+    const { at, text, next } = await this.use(tab, still, "read", tab.theirs, from)
+    if (next > from) this.put("next", next)
     const wrong = this.no(URL.parse(at))
     if (wrong) return { says: wrong }
     const turned = wall(at, text)

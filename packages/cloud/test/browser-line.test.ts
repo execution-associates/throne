@@ -280,7 +280,7 @@ test("whoever wrote on a page is not forgotten with the object, and a dead brows
   it.kv.set("session", "S-old").set("lease", { agent: "a", last: 0 })
   await it.browser.read("a")
   const reads = it.sent.filter(({ params }) => /\.read\(/.test(params.expression ?? ""))
-  expect(reads[0]!.params.expression).toContain("read(true)")
+  expect(reads[0]!.params.expression).toContain("read(true,")
 
   const dead = far()
   dead.kv.set("session", "S-dead").set("counted", Date.now()).set("last", Date.now())

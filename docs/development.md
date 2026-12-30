@@ -230,7 +230,7 @@ granted to each caller.
   - `src/browser` is the browser that agents have: Chrome at Cloudflare (Browser Run), one for each
     machine and one agent's at a time, driven through DevTools by an object of its own (`browser.ts`,
     a Durable Object named by the machine's id). `hands.ts` runs in the page, apart from its scripts,
-    and reads it as text with a number before what can be pressed. The agent's tools are
+    and reads it as text with a number before what can be pressed, which nothing on another page has. The agent's tools are
     `browser_open`, `browser_read`, `browser_press`, `browser_type` and `browser_picture`, which keeps a
     file: no model is given a picture. What they may not is held in the object, not in what a model is
     told: no password, code or card number is typed, no file given, public addresses alone are opened
