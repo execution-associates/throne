@@ -32,7 +32,7 @@ import {
   validateProviders,
 } from "../../../server/src/llm/providers.ts"
 import { readSecret, writeSecret } from "../../../server/src/secrets.ts"
-import { isPublic } from "../public.ts"
+import { isPublic, standsFor } from "../public.ts"
 import type { ModelView } from "./model.ts"
 import { isKey, parsedOf, textOf } from "./given.ts"
 import { inTime } from "./time.ts"
@@ -313,7 +313,8 @@ export class Accounts {
   private unfit({ name, baseUrl }: Pick<Provider, "name" | "baseUrl">): string | undefined {
     const url = new URL(baseUrl)
     if (url.protocol !== "https:") return `${name}'s address begins with https`
-    if (!isPublic(url)) return `the cloud reaches public addresses only, not ${url.host}`
+    if (!isPublic(url) || standsFor(url.hostname))
+      return `the cloud reaches public addresses only, not ${url.host}`
     const host = url.hostname.toLowerCase().replace(/\.$/, "")
     const own = this.deps.ours.some((one) => {
       const mine = new URL(one).hostname.toLowerCase()

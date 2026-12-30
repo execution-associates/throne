@@ -153,6 +153,8 @@ test("no provider is at an address of ours, a private one, or one that isn't htt
     "https://[::1]/v1",
     "https://metadata.google.internal/v1",
     "https://localhost/v1",
+    "https://127.0.0.1.nip.io/v1",
+    "https://10-0-0-7.sslip.io./v1",
     base.replace("http:", "https:"),
   ]) {
     const { status, body } = await put(ann, one({ baseUrl }))
