@@ -95,7 +95,8 @@ export const LoadOwnModel = Command.make("settings/LoadOwnModel", {}, () =>
     const answer = await loadHarnesses("")
     const own = answer.ok ? answer.value.find((one) => one.id === "claude-sdk") : undefined
     // A machine of one's own has the harness in no list of its server's.
-    return M.ReceivedOwnModel({ model: own?.models[0] ?? "" })
+    // By its plain name: nothing before it, which could say whose it is.
+    return M.ReceivedOwnModel({ model: own?.models[0]?.split("/").at(-1) ?? "" })
   }),
 )
 

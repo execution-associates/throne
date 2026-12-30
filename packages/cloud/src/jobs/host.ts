@@ -30,6 +30,9 @@ export default scriptWorker(definition)
 `
 /** A request with no answer after so long is held, to be ended with the machine's way out. */
 const slowMs = 1000
+/** When a guard that failed is asked again, and after how long held its failing counts as the first. */
+const againMs = 200
+const steadyMs = 5000
 /** How long one part of a run may compute, code mode's code, and the look at one event's schema. */
 const partMs = 60_000
 const codeMs = 10_000
@@ -408,30 +411,49 @@ export class Net extends WorkerEntrypoint<
     return new Response(readable, got)
   }
   /**
-   * Calls `cut` once the machine reaches nobody any more, or once its guard can't say: it is asked once,
-   * `after` so long, and answers when that comes (guard.ts, `hold`). Answers how to let go.
+   * Calls `cut` once the machine reaches nobody any more: its guard is asked, `after` so long, and
+   * answers when that comes (guard.ts, `hold`). A guard that is begun anew, as with each deploy, or too
+   * busy for a moment is asked once more, of a new stub; only where that fails too is it a cut. Answers
+   * how to let go.
    */
   private whenOff(machine: string, cut: () => void, after = 0): () => void {
     const { GUARDS } = this.env
-    const guard = GUARDS.get(GUARDS.idFromString(machine))
+    const guard = () => GUARDS.get(GUARDS.idFromString(machine))
     const id = crypto.randomUUID()
     let held = false
     let over = false
+    let failed = 0
+    let later: ReturnType<typeof setTimeout> | undefined
     const ask = () => {
       held = true
-      void Promise.resolve(guard.hold(id))
-        .catch(() => true)
-        .then((off) => {
-          if (off && !over) cut()
-        })
+      const at = Date.now()
+      void Promise.resolve()
+        .then(() => guard().hold(id))
+        .then(
+          (off) => {
+            if (off && !over) cut()
+          },
+          () => {
+            if (over) return
+            // One that was held for a while had not failed before.
+            failed = Date.now() - at > steadyMs ? 1 : failed + 1
+            if (failed > 1) cut()
+            else later = setTimeout(ask, againMs)
+          },
+        )
     }
-    const later = after > 0 ? setTimeout(ask, after) : undefined
-    if (after === 0) ask()
+    if (after > 0) later = setTimeout(ask, after)
+    else ask()
     return () => {
       if (over) return
       over = true
       clearTimeout(later)
-      if (held) this.ctx.waitUntil(Promise.resolve(guard.release(id)).catch(() => undefined))
+      if (held)
+        this.ctx.waitUntil(
+          Promise.resolve()
+            .then(() => guard().release(id))
+            .catch(() => undefined),
+        )
     }
   }
   /** A socket of the far side's, handed on through one of this Worker's own, which can end it. */

@@ -42,6 +42,8 @@ export function botPrompt(terminal: Terminal): PermissionDialog | undefined {
 }
 
 export interface BotPermissionsDeps {
+  /** Takes kept secrets' values out of what an ask says (shown.ts). */
+  readonly hide?: (text: string) => string
   readonly store: Pick<Store, "permissionRequest" | "expirePermissionAsks" | "db">
   /** The fleet now, or undefined while herdr-core is not connected. */
   readonly terminals: () => ReadonlyArray<Terminal> | undefined
@@ -124,13 +126,18 @@ export class BotPermissions {
       await this.deps.store.expirePermissionAsks(id)
     }
     if (!dialog || !current || current.filed) return
-    const what = callShown(terminal.status) ?? dialog.title
+    const hide = this.deps.hide ?? ((text: string) => text)
+    const { status } = terminal
+    const what =
+      callShown(
+        status && { msg: status.msg && hide(status.msg), permission: { body: hide(dialog.body) } },
+      ) ?? hide(dialog.title)
     try {
       await this.deps.store.permissionRequest(id, {
         request_id: current.id,
         tool_name: what.slice(0, 200),
-        description: [dialog.title, dialog.question].filter((one) => one.trim()).join("\n"),
-        input_preview: dialog.body,
+        description: [hide(dialog.title), dialog.question].filter((one) => one.trim()).join("\n"),
+        input_preview: hide(dialog.body),
       })
       current.filed = true
     } catch (error) {
@@ -182,7 +189,8 @@ export class BotPermissions {
     // Its status began before the ask was filed: not a later dialog of the same words.
     if ((terminal.statusMs ?? 0) > Date.parse(row.created_at) + 5000) return undefined
     const filed = JSON.parse(row.permission) as { input_preview: string }
-    if (!squash(dialog.body).startsWith(squash(filed.input_preview))) return undefined
+    const body = this.deps.hide?.(dialog.body) ?? dialog.body
+    if (!squash(body).startsWith(squash(filed.input_preview))) return undefined
     return { id: row.permission_request_id, filed: true }
   }
 

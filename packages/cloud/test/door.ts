@@ -7,7 +7,14 @@ import { outside } from "../src/shell/relay.ts"
 import type { Asked, Spent } from "../src/agents/model.ts"
 import type { OwnTerms } from "../src/limits.ts"
 import { Net as Real } from "../src/jobs/host.ts"
-export { AgentHost, Browser, Door, Guard, Host, Measured } from "../src/worker.ts"
+import { Guard as RealGuard } from "../src/guard.ts"
+export { AgentHost, Browser, Door, Host, Measured } from "../src/worker.ts"
+/** A guard that a test can have begun anew, as a deploy does. */
+export class Guard extends RealGuard {
+  crash(): void {
+    this.ctx.abort("begun anew")
+  }
+}
 
 // The shell's internet: three names, and one server behind each public address, the test's own.
 outside.addresses = async (name) =>
@@ -60,6 +67,7 @@ interface Env {
     forget(account: string): Promise<void>
     network(account: string, on: boolean): Promise<void>
   }
+  readonly GUARDS: { getByName(name: string): { crash(): Promise<void> } }
   readonly HOSTS: string
   readonly SITE: string
   readonly PAGES?: string
@@ -91,6 +99,12 @@ export default {
     if (whose && request.headers.has("x-test-sign-out")) {
       await env.DOOR.endStreams(whose)
       return new Response("out")
+    }
+    if (whose && request.headers.get("x-test-does") === "crash") {
+      await env.GUARDS.getByName(whose)
+        .crash()
+        .catch(() => undefined)
+      return new Response("begun anew")
     }
     const what = does[request.headers.get("x-test-does") ?? ""]
     if (whose && what) return what(env.DOOR, whose)

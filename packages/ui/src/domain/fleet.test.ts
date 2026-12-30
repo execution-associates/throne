@@ -161,9 +161,23 @@ describe("an agent's dialog", () => {
     expect(statusLine(asks("run_code", "code:\n    return 6 * 7"))).toBe(
       "Wants to run return 6 * 7",
     )
-    expect(statusLine(asks("send_terminal", `line: ${"x".repeat(200)}`))).toBe(
-      `Wants to run ${"x".repeat(79)}…`,
+    // Whatever is left out is said, first, and a comment or a blank line is not what is shown.
+    expect(
+      statusLine(asks("run_code", "network: true\ncode:\n    // tidy up\n    \n    await wipe()")),
+    ).toBe("Wants to run (with network access, 2 more lines) await wipe()")
+    expect(statusLine(asks("send_terminal", "line:\n    ls\n    rm -rf /"))).toBe(
+      "Wants to run (1 more line) ls",
     )
+    expect(statusLine(asks("send_terminal", `line: ${"x".repeat(200)}`))).toBe(
+      `Wants to run (cut short) ${"x".repeat(79)}…`,
+    )
+    expect(statusLine(asks("run_code", "network: true\nurl: a"))).toBe(
+      "Wants to run run_code (with network access)",
+    )
+    const own = terminal("t2", {
+      status: { state: "blocked", kind: "permission", msg: "Bash(# tidy\nrm -rf build\nls)" },
+    })
+    expect(statusLine(own)).toBe("Wants to run Bash((2 more lines) rm -rf build)")
     expect(statusLine(asks("delete_file", "path: a.txt"))).toBe("Wants to run delete_file")
   })
 
