@@ -1,0 +1,402 @@
+// The person's own Chrome for their agents in Throne. Throne's page asks, and only that page can
+// (externally_connectable), for the account that the person said yes to. What holds whatever is asked
+// is in rules.ts, and is looked at right before each step: on at all, a tab of the group "Throne", a
+// site of the person's list. The page is done to by hands.ts, which types no password, code or card
+// number and gives no file.
+import type { Hands, What } from "../src/browser/hands.ts"
+import { type Did, forNow, log, own, settings } from "./kept.ts"
+import { careful, never, type Reach, reachOf, type Settings, siteOf } from "./rules.ts"
+
+/** What Throne's page asks: `agent` is its address there, and `title` what its person calls it. */
+type Asked = { readonly machine: string; readonly account: string } & (
+  | { readonly do: "hello" }
+  | ({ readonly agent: string; readonly title: string } & (
+      | { readonly do: "open"; readonly url: string }
+      | { readonly do: "read" }
+      | { readonly do: "picture" }
+      | { readonly do: "press"; readonly ref: number }
+      | {
+          readonly do: "type"
+          readonly ref: number
+          readonly text: string
+          readonly enter: boolean
+        }
+    ))
+)
+class No extends Error {}
+const { session } = chrome.storage
+
+// ---- stopped at once -----------------------------------------------------------------------------
+
+/** It changes with whatever the person changes: what was begun before asks and does nothing more. */
+let turn = 0
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || !changes.settings) return
+  turn++
+  void show()
+})
+const show = async () => {
+  const { on } = await settings()
+  await chrome.action.setBadgeText({ text: on ? "on" : "" })
+  await chrome.action.setBadgeBackgroundColor({ color: "#c8641e" })
+  if (!on) await letGo()
+}
+/** The tabs stay, and are the person's alone again. */
+async function letGo(): Promise<void> {
+  const groups = await forNow<number[]>("groups", [])
+  await session.set({ groups: [], tabs: {} })
+  for (const id of groups)
+    for (const tab of await chrome.tabs.query({ groupId: id }).catch(() => []))
+      await chrome.tabs.ungroup(tab.id!).catch(() => {})
+}
+// Who closes the group has had enough of it.
+chrome.tabGroups.onRemoved.addListener(({ id }) => {
+  void (async () => {
+    const groups = await forNow<number[]>("groups", [])
+    if (!groups.includes(id)) return
+    await session.set({ groups: groups.filter((one) => one !== id) })
+    turn++
+    await chrome.storage.local.set({ settings: { ...(await settings()), on: false } })
+  })()
+})
+void show()
+
+// ---- which tabs ------------------------------------------------------------------------------------
+
+/** A tab is the agents' only while it is in a group that this extension made. */
+async function ours(id: number | undefined): Promise<chrome.Tab | undefined> {
+  if (id === undefined) return undefined
+  const tab = await chrome.tabs.get(id).catch(() => undefined)
+  return tab && tab.groupId !== -1 && (await forNow<number[]>("groups", [])).includes(tab.groupId)
+    ? tab
+    : undefined
+}
+async function group(tab: chrome.Tab): Promise<void> {
+  const groups = await forNow<number[]>("groups", [])
+  for (const id of groups) {
+    const there = await chrome.tabGroups.get(id).catch(() => undefined)
+    if (there?.windowId === tab.windowId)
+      return void (await chrome.tabs.group({ tabIds: tab.id!, groupId: id }))
+  }
+  const id = await chrome.tabs.group({
+    tabIds: tab.id!,
+    createProperties: { windowId: tab.windowId },
+  })
+  await session.set({ groups: [...groups, id] })
+  await chrome.tabGroups.update(id, { title: "Throne", color: "orange" })
+}
+const tabs = () => forNow<Record<string, number>>("tabs", {})
+/** The agent's own tab, or one that the person put into the group for whoever comes. */
+async function tabOf(agent: string): Promise<chrome.Tab> {
+  const mine = await ours((await tabs())[agent])
+  if (mine) return mine
+  const given = await ours(await forNow<number | undefined>("given", undefined))
+  if (!given) throw new No("There is no tab for you there. Open a page first with browser_open.")
+  await session.set({ given: undefined, tabs: { ...(await tabs()), [agent]: given.id! } })
+  return given
+}
+/** A window that a page of theirs opened goes with it. */
+chrome.tabs.onCreated.addListener((tab) => {
+  void (async () => {
+    if (tab.openerTabId === undefined || !(await ours(tab.openerTabId))) return
+    // What the person opens from a tab of the group with their own hand is theirs.
+    const all = await tabs()
+    const agent = Object.keys(all).find((one) => all[one] === tab.openerTabId)
+    if (agent === undefined || !acting.has(agent)) return
+    await group(tab)
+    await session.set({ tabs: { ...all, [agent]: tab.id! } })
+  })()
+})
+/** The agents that do something just now. */
+const acting = new Set<string>()
+
+// ---- which sites -------------------------------------------------------------------------------------
+
+const waiting = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>()
+/** The person is asked for a site that is on no list, in a window of this extension's own. */
+async function ask(site: string, title: string): Promise<void> {
+  if (careful(site))
+    throw new No(
+      `${site} is a place for sign-ins, mail or money: the person has to type it into the list of Throne's extension themselves. Tell them so in one sentence, or do without it.`,
+    )
+  const no = await forNow<Record<string, number>>("no", {})
+  if ((no[site] ?? 0) > Date.now() - 5 * 60_000) return
+  let asks = waiting.get(site)
+  if (!asks) {
+    waiting.set(site, (asks = Promise.withResolvers<void>()))
+    const of = new URLSearchParams({ site, agent: title })
+    await chrome.windows.create({
+      url: `allow.html?${of}`,
+      type: "popup",
+      width: 440,
+      height: 330,
+      focused: true,
+    })
+  }
+  await Promise.race([asks.promise, new Promise((done) => setTimeout(done, 90_000))])
+}
+// Only this extension's own window says it, and it has put the site on the list itself.
+chrome.runtime.onMessage.addListener((said, from) => {
+  const { answered, no } = said as { answered?: string; no?: boolean }
+  if (from.id !== chrome.runtime.id || !answered) return
+  void (async () => {
+    if (no) await session.set({ no: { ...(await forNow("no", {})), [answered]: Date.now() } })
+    waiting.get(answered)?.resolve()
+    waiting.delete(answered)
+  })()
+})
+
+// ---- one step ----------------------------------------------------------------------------------------
+
+interface Place {
+  readonly id: number
+  readonly origin: string
+  readonly site: string
+  readonly reach: Reach
+}
+interface Turn {
+  readonly agent: string
+  readonly machine: string
+  readonly number: number
+}
+const off =
+  "The person has turned agents off in their own Chrome. Only they turn that on again, in Throne's extension. Tell them so in one sentence, or use your own browser."
+/** Whether it is on, for this account, and nothing was changed since this began. */
+async function still({ machine, number }: Turn): Promise<Settings> {
+  const now = await settings()
+  if (!now.on || now.machine !== machine) throw new No(off)
+  if (turn !== number)
+    throw new No("The person changed what agents may do in their Chrome meanwhile. Look again.")
+  return now
+}
+/** Where the agent's tab is, if it may be used there. */
+async function place(of: Turn): Promise<Place> {
+  const now = await still(of)
+  const tab = await tabOf(of.agent)
+  const url = URL.parse(tab.url || tab.pendingUrl || "about:blank")
+  const no = url ? never(url, own()) : "That page has no address."
+  if (no || !url) throw new No(no ?? "")
+  const site = siteOf(url)
+  const reach = reachOf(now, site)
+  if (!reach)
+    throw new No(
+      `The page went on to ${site}, which is not on the person's list for their own Chrome, so you see nothing of it. Open that site with browser_open if you need it: they are asked then.`,
+    )
+  return { id: tab.id!, origin: url.origin, site, reach }
+}
+/** Calls the hands in that page, if it is still at that site as they come there. */
+async function hand<K extends keyof Hands>(
+  { id, origin }: Place,
+  name: K,
+  ...args: Parameters<Hands[K]>
+): Promise<ReturnType<Hands[K]>> {
+  const target = { tabId: id }
+  await chrome.scripting.executeScript({ target, files: ["hands.js"] })
+  const [done] = await chrome.scripting.executeScript({
+    target,
+    func: (called: string, given: unknown[], at: string) =>
+      location.origin === at
+        ? {
+            value: (
+              globalThis as unknown as {
+                __throneHands: Record<string, (...all: unknown[]) => unknown>
+              }
+            ).__throneHands[called]!(...given),
+          }
+        : { moved: true },
+    args: [name as string, args as unknown[], origin] as [string, unknown[], string],
+  })
+  const got = done?.result as { value?: unknown; moved?: true } | null | undefined
+  if (!got) throw new No("The page could not be read.")
+  if (got.moved) throw new No("The page went on to another one meanwhile. Read it again.")
+  return got.value as ReturnType<Hands[K]>
+}
+/** A frame around the page that says who does what there, for as long as they are at it. */
+async function frame({ id }: Place, title: string, what: string): Promise<void> {
+  await chrome.scripting
+    .executeScript({
+      target: { tabId: id },
+      func: (words: string) => {
+        const held = globalThis as unknown as {
+          __throneFrame?: { box: HTMLElement; say: HTMLElement; late: number }
+        }
+        let { __throneFrame: now } = held
+        if (!now) {
+          const box = document.createElement("div")
+          const root = box.attachShadow({ mode: "closed" })
+          const line = document.createElement("div")
+          line.style.cssText =
+            "position:fixed;inset:0;box-sizing:border-box;border:4px solid #c8641e;pointer-events:none;z-index:2147483647"
+          const say = document.createElement("div")
+          say.style.cssText =
+            "position:fixed;left:50%;bottom:12px;transform:translateX(-50%);max-width:80vw;padding:6px 14px;border-radius:16px;background:#162c38;color:#f1d6a8;font:13px/1.4 system-ui,sans-serif;pointer-events:none;z-index:2147483647;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"
+          root.append(line, say)
+          now = held.__throneFrame = { box, say, late: 0 }
+        }
+        now.say.textContent = words
+        if (!now.box.isConnected) document.documentElement.append(now.box)
+        clearTimeout(now.late)
+        const { box } = now
+        now.late = setTimeout(() => box.remove(), 6000) as unknown as number
+      },
+      args: [`Throne: ${title} ${what}`],
+    })
+    .catch(() => {})
+}
+let logging: Promise<unknown> = Promise.resolve()
+const note = (did: Did) =>
+  (logging = logging.then(async () =>
+    chrome.storage.local.set({ log: [did, ...(await log())].slice(0, 300) }),
+  ))
+
+async function settle(id: number, first: number): Promise<void> {
+  await new Promise((done) => setTimeout(done, first))
+  for (const over = Date.now() + 10_000; Date.now() < over;) {
+    if ((await chrome.tabs.get(id)).status === "complete") break
+    await new Promise((done) => setTimeout(done, 120))
+  }
+  await new Promise((done) => setTimeout(done, 250))
+}
+const theirs =
+  "Say what is needed, ask them to do it in that tab, which is in the group Throne of their Chrome, and end your turn."
+
+async function answer(asked: Asked, from: string): Promise<unknown> {
+  const now = await settings()
+  if (asked.do === "hello") {
+    const mine = now.machine === asked.machine
+    // Somebody has to say yes to an account first, in the extension's own window.
+    if (!mine)
+      await session.set({ offer: { machine: asked.machine, account: asked.account, from } })
+    return { version: chrome.runtime.getManifest().version, connected: mine, on: mine && now.on }
+  }
+  const { agent } = asked
+  const title = asked.title.replaceAll(/\s+/g, " ").slice(0, 60) || "An agent"
+  const of: Turn = { agent, machine: asked.machine, number: turn }
+  await still(of)
+  const says = (site: string, what: string) => note({ at: Date.now(), agent: title, site, what })
+  const seen = async (did: string): Promise<string> => {
+    const at = await place(of)
+    await frame(at, title, did)
+    const { text } = await hand(at, "read", true)
+    await still(of)
+    return `${at.site} in the person's own Chrome, ${at.reach === "read" ? "where you may only read" : "signed in as they are there"}.\n\n${text}`
+  }
+  acting.add(agent)
+  try {
+    if (asked.do === "open") {
+      const url = URL.parse(
+        /^[a-z][a-z\d+.-]*:(?!\d)/i.test(asked.url) ? asked.url : `https://${asked.url}`,
+      )
+      if (!url) throw new No("That is no address.")
+      const no = never(url, own())
+      if (no) throw new No(no)
+      const site = siteOf(url)
+      let turned = of
+      if (!reachOf(now, site)) {
+        await ask(site, title)
+        // The person's yes is a change as well.
+        turned = { ...of, number: turn }
+        if (!reachOf(await still(turned), site))
+          throw new No(
+            `The person didn't put ${site} on the list for their own Chrome. Ask them, or do without it.`,
+          )
+      }
+      await still(turned)
+      const all = await tabs()
+      const mine = await ours(all[agent])
+      // Beside what the person is at, never in front of it.
+      const tab = mine
+        ? await chrome.tabs.update(mine.id!, { url: url.href })
+        : await chrome.tabs.create({ url: url.href, active: false })
+      if (!mine) {
+        await group(tab)
+        await session.set({ tabs: { ...(await tabs()), [agent]: tab.id! } })
+      }
+      void says(site, `opened ${url.pathname.slice(0, 100)}`)
+      await settle(tab.id!, 400)
+      Object.assign(of, { number: turned.number })
+      return await seen("opened this page")
+    }
+    if (asked.do === "read") {
+      const at = await place(of)
+      void says(at.site, "read the page")
+      return await seen("reads this page")
+    }
+    if (asked.do === "picture") {
+      const at = await place(of)
+      const tab = await chrome.tabs.get(at.id)
+      if (!tab.active)
+        return {
+          no: "A picture can only be made while the person looks at that tab. browser_read reads it at any time.",
+        }
+      const picture = await chrome.tabs.captureVisibleTab(tab.windowId, {
+        format: "jpeg",
+        quality: 80,
+      })
+      // They may have gone to another tab as it was made.
+      const after = await chrome.tabs.get(at.id)
+      if (!after.active || (await place(of)).origin !== at.origin)
+        return { no: "The page changed. Try again." }
+      void says(at.site, "made a picture")
+      return { picture: picture.slice(picture.indexOf(",") + 1) }
+    }
+    const at = await place(of)
+    const what = (await hand(at, "what", asked.ref)) as What | null
+    if (!what) return "That isn't on the page any more. Read it again."
+    if (what.theirs === "file") return `Only the person gives files. ${theirs}`
+    if (asked.do === "press" && at.reach === "read") {
+      // A link to another page of the site is reading on; what a press would do beside is not done.
+      const to = URL.parse((await hand(at, "leads", asked.ref)) ?? "")
+      if (!to || to.origin !== at.origin)
+        return `The person lets you only read ${at.site}: you can follow its links to its own pages, and press or type nothing.`
+      await still(of)
+      await chrome.tabs.update(at.id, { url: to.href })
+      void says(at.site, `followed "${what.label.slice(0, 80)}"`)
+    } else if (at.reach === "read")
+      return `The person lets you only read ${at.site}. Tell them so in one sentence if more is needed: they can change that in Throne's extension.`
+    else if (asked.do === "press") {
+      await frame(at, title, `presses "${what.label.slice(0, 60)}"`)
+      await still(of)
+      void says(at.site, `pressed "${what.label.slice(0, 80)}"`)
+      await hand(await place(of), "press", asked.ref)
+    } else {
+      if (what.theirs === "secret")
+        return `Only the person types passwords, codes and card numbers. ${theirs}`
+      await frame(at, title, `types into "${what.label.slice(0, 60)}"`)
+      await still(of)
+      void says(at.site, `typed "${asked.text.slice(0, 80)}" into "${what.label.slice(0, 60)}"`)
+      const there = await place(of)
+      const did =
+        what.takes === "choice"
+          ? await hand(there, "choose", asked.ref, asked.text)
+          : await hand(there, "write", asked.ref, asked.text)
+      if (!did) return "That could not be typed there."
+      if (asked.enter) {
+        await still(of)
+        await hand(await place(of), "enter", asked.ref)
+      }
+    }
+    // It may have opened a window, which is the agent's tab then.
+    await settle(
+      (await tabOf(agent)).id!,
+      asked.do === "press" || (asked.do === "type" && asked.enter) ? 500 : 100,
+    )
+    return await seen(asked.do === "press" ? "pressed something here" : "typed here")
+  } finally {
+    acting.delete(agent)
+  }
+}
+chrome.runtime.onMessageExternal.addListener((asked, from, reply) => {
+  // Chrome lets in only the pages that the manifest names; a frame inside one is no such page.
+  if (from.frameId !== 0 || !from.origin) return undefined
+  answer(asked as Asked, from.origin).then(
+    (value) => reply({ value }),
+    (error: unknown) => {
+      if (!(error instanceof No)) console.warn("it did not work:", error)
+      reply({
+        error: error instanceof No ? error.message : "That did not work in the person's Chrome.",
+      })
+    },
+  )
+  return true
+})

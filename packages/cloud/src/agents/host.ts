@@ -119,6 +119,14 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
     return this.browser.shot(agent)
   }
 
+  /** The page in the person's own Chrome, and a word to it (browser/own.ts). */
+  async ownPage(): Promise<string | null> {
+    return this.guard.ownPage()
+  }
+  async tellOwn(page: string, text: string): Promise<boolean> {
+    return this.guard.tellOwn(page, text)
+  }
+
   /** The pages that could run the shell, the newest first (shell/link.ts), and a word to one of them. */
   async shells(): Promise<Offer[]> {
     return this.guard.shells()

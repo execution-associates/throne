@@ -11,6 +11,7 @@ import { Ledger } from "./agents/ledger.ts"
 import { netOf } from "./shell/relay.ts"
 import type { Browser } from "./browser/browser.ts"
 import { Hours } from "./browser/hours.ts"
+import { OwnLink } from "./browser/own.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
 import { Limits, type LimitsEnv, mostOf, type Refusal, type Seen, seen } from "./limits.ts"
 import { endLive, joinLive, type Live, tellLive } from "./agents/pages.ts"
@@ -43,6 +44,8 @@ export interface Env extends ModelEnv, LimitsEnv {
    */
   readonly BROWSER?: BrowserRun
   readonly BROWSERS?: DurableObjectNamespace<Browser>
+  /** The id of the extension for a person's own Chrome (scripts/extension.ts). Without it there is none. */
+  readonly EXTENSION?: string
   /**
    * How often one caller may knock at one machine unknown, at a webhook or for a page's files.
    * Without them only the machine itself says when it is too much.
@@ -90,6 +93,7 @@ export class Guard extends DurableObject<Env> {
         )
     },
   )
+  private readonly own = new OwnLink(this.ctx, this.ctx.id.toString())
   private readonly hours = new Hours(this.ctx.storage, this.env, this.ctx.id.toString())
   /** The calls to models under way here, and what ends each. */
   private readonly calls = new Map<string, AbortController>()
@@ -110,8 +114,9 @@ export class Guard extends DurableObject<Env> {
       const shell = this.env.SHELL ?? ""
       const netted = netOf(this.env)
       const browser = this.browser !== undefined
+      const extension = this.env.EXTENSION ?? ""
       const worker = this.env.LOADER.get(
-        `${id}:${version}:${site}:${pages}:${shell}:${netted}:${browser}`,
+        `${id}:${version}:${site}:${pages}:${shell}:${netted}:${browser}:${extension}`,
         () => ({
           ...runtime,
           mainModule: "throne.js",
@@ -124,6 +129,7 @@ export class Guard extends DurableObject<Env> {
             SHELL: shell,
             SHELL_NET: netted,
             BROWSER: browser,
+            EXTENSION: extension,
             HOST: this.ctx.exports.Host({ props: { machine: id } }),
             AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
           },
@@ -139,6 +145,8 @@ export class Guard extends DurableObject<Env> {
     // Said here: a machine that is over, or rests, is not woken to say it.
     const no = this.no()
     if (no) return no
+    const own = this.env.EXTENSION ? this.own.join(request) : undefined
+    if (own) return own
     if (this.env.SHELL) {
       const joined = this.shell.join(request)
       if (joined) return joined
@@ -213,12 +221,21 @@ export class Guard extends DurableObject<Env> {
   async endStreams(): Promise<void> {
     endLive(this.ctx)
     this.shell.end("shell", "relay")
+    this.own.end()
     await this.browser
       ?.endViews()
       .catch((error: unknown) => console.error("a browser's views went on:", String(error)))
     // One that does nothing has no other, and is not begun for it.
     if (!this.no()) await this.machine().endStreams()
   }
+  /** The page in the person's own Chrome that is asked, and a word to it (browser/own.ts). */
+  ownPage(): string | null {
+    return this.no() ? null : this.own.page()
+  }
+  tellOwn(page: string, text: string): boolean {
+    return !this.no() && this.own.say(page, text)
+  }
+
   // ---- its browser (browser/browser.ts) ---------------------------------------------------------
 
   private get browser() {
@@ -261,6 +278,8 @@ export class Guard extends DurableObject<Env> {
   /** A page says something on the shell's socket alone; on any other nobody listens. */
   async webSocketMessage(socket: WebSocket, said: string | ArrayBuffer): Promise<void> {
     if (this.no()) return
+    const page = this.own.heard(socket, said, this.ctx.getTags(socket))
+    if (page !== undefined) return this.machine().ownSaid(page, said as string)
     const offer = this.shell.heard(socket, said, this.ctx.getTags(socket))
     if (offer !== undefined) await this.machine().shellSaid(offer, said as string)
   }
@@ -298,6 +317,7 @@ export class Guard extends DurableObject<Env> {
   private async halt(end: () => void): Promise<boolean> {
     endLive(this.ctx)
     this.shell.end("shell", "relay")
+    this.own.end()
     for (const stop of this.calls.values()) stop.abort()
     // Beside the rest, which waits for no page.
     const shut = this.browser

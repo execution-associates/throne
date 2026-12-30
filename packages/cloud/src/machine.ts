@@ -23,6 +23,7 @@ import { Sealer } from "../../server/src/sealer.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { asClient, asPage, asProgram } from "./apps/secrets.ts"
 import type { Offer } from "./shell/link.ts"
+import { Own } from "./browser/own.ts"
 import { Shell } from "./shell/shell.ts"
 import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
@@ -49,6 +50,8 @@ export interface Env {
   readonly SHELL_NET: boolean
   /** Whether its agents have a browser. */
   readonly BROWSER: boolean
+  /** The extension for the person's own Chrome, by its id; "" where there is none. */
+  readonly EXTENSION: string
   /** Where its pages' frames are loaded from; SITE where they have no place of their own. */
   readonly PAGES: string
   /** What it cannot do itself: its alarm, and the isolates its jobs run in. */
@@ -131,6 +134,7 @@ export class Machine extends DurableObject<Env> {
       .concat(this.parts.bots.offers)
       .concat(this.env.SHELL ? ["GET shell"] : [], this.env.SHELL_NET ? ["GET shell/net"] : [])
       .concat(this.env.BROWSER ? ["GET browser"] : [])
+      .concat(this.env.EXTENSION ? ["GET own-chrome"] : [])
     const app = httpHandler([
       route("/api/offers", () => Response.json({ offers })),
       // Where its files are, and whose it is: the page has a disk for each machine, and ends its Linux
@@ -142,6 +146,13 @@ export class Machine extends DurableObject<Env> {
                 files: this.env.SHELL,
                 machine: this.env.MACHINE,
               }),
+            ),
+          ]
+        : []),
+      ...(this.env.EXTENSION
+        ? [
+            route("/api/own-chrome", () =>
+              Response.json({ id: this.env.EXTENSION, machine: this.env.MACHINE }),
             ),
           ]
         : []),
@@ -224,6 +235,16 @@ export class Machine extends DurableObject<Env> {
     await this.shell?.left(page)
   }
 
+  /** The person's own Chrome (browser/own.ts). */
+  private readonly own = this.env.EXTENSION
+    ? new Own({
+        page: () => this.env.AGENTS.ownPage(),
+        say: (page, text) => this.env.AGENTS.tellOwn(page, text),
+      })
+    : undefined
+  async ownSaid(page: string, said: string): Promise<void> {
+    this.own?.heard(page, said)
+  }
   /** The person gave the browser back (browser/browser.ts). */
   async browserBack(agent: string): Promise<void> {
     await (await this.ready()).agents.browserBack(agent)
@@ -296,6 +317,7 @@ export class Machine extends DurableObject<Env> {
       jobs: () => this.jobs!,
       net: this.env.AGENTS,
       browser: this.env.BROWSER,
+      ...(this.own ? { own: this.own } : {}),
       ...(this.env.SHELL ? { shell: await this.shellOver(db) } : {}),
       most: this.most,
       full: () => this.full(),

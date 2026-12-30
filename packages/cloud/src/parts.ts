@@ -12,6 +12,7 @@ import { Agents } from "./agents/agents.ts"
 import { Heard } from "./agents/heard.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { type AppsPart, cloudApps } from "./apps/apps.ts"
+import type { Own } from "./browser/own.ts"
 import type { Shell } from "./shell/shell.ts"
 import { cloudSecrets, type SecretsPart } from "./apps/secrets.ts"
 import { appTools } from "./apps/tools.ts"
@@ -40,6 +41,8 @@ export interface PartsDeps {
   readonly shell?: Shell
   /** Whether agents have a browser. */
   readonly browser: boolean
+  /** The person's own Chrome, where the deployment has the extension for it. */
+  readonly own?: Own
   /** Every action the machine serves, which are its agents' tools. */
   readonly actions: () => ReadonlyArray<ThroneAction>
   readonly hold: (work: Promise<unknown>) => void
@@ -204,6 +207,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     net: deps.net,
     ...(deps.shell ? { shell: deps.shell } : {}),
     browser: deps.browser,
+    ...(deps.own ? { own: deps.own } : {}),
     keepPicture: async (bytes) => {
       const path = `/files/browser/${new Date().toISOString().replaceAll(/[:.]/g, "-")}.jpg`
       await files.store.write(path, bytes)

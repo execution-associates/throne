@@ -32,6 +32,7 @@ declare global {
         limited(reached: string): Promise<void>
         returned(): Promise<void>
         browserBack(agent: string): Promise<void>
+        ownSaid(page: string, said: string): Promise<void>
       }
       /** Ends it as it stands; the next `get` starts it anew. */
       abort(name: string, reason: Error): void

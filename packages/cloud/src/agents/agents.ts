@@ -54,6 +54,7 @@ import { runOn } from "./sdk.ts"
 import { everyTime, type AgentTool, free, toolsOf } from "./tools.ts"
 import { Turns } from "./turns.ts"
 import { mostDeep, speakAs, speaker, type Voice } from "./who.ts"
+import type { Own, OwnAsked } from "../browser/own.ts"
 import type { Shell } from "../shell/shell.ts"
 
 /** Of throne's actions for agents, terminals, bots and settings, those that need no machine. */
@@ -76,6 +77,9 @@ const there = new Set(
 const shells = new Set(["start_terminal", "close_terminal", "send_terminal_keys"])
 /** Its part of throne that others serve here (parts.ts): it is not this file's to refuse. */
 const others = /gateway|_push|^notify$|_access$|_people|bot_person|secret|^(get|update)_settings$/
+
+/** On an agent whose browser is the person's own Chrome, since it opened a page there last. */
+const ownLabel = "throne.browser.own"
 
 /** Below this many days a deleted agent's conversation is kept, as its old link still resumes it. */
 const keptDays = 30
@@ -103,6 +107,8 @@ export interface AgentsDeps {
   >
   /** Whether agents have a browser, and where a picture of a page is kept. */
   readonly browser: boolean
+  /** The person's own Chrome, where the deployment has the extension for it (browser/own.ts). */
+  readonly own?: Own
   readonly keepPicture: (bytes: Uint8Array) => Promise<string>
   /** What the connected apps give the agent at an address (apps/tools.ts); "" for any agent. */
   readonly apps: (address: string) => Promise<ReadonlyArray<Tool>>
@@ -257,7 +263,8 @@ export class Agents {
       agentOf: (session) => core.agentOf(session),
       status: (...args) => core.status(...args),
       shell: deps.shell !== undefined,
-      browser: deps.browser,
+      browser: deps.browser ? "cloud" : undefined,
+      own: deps.own !== undefined,
       wrote: (session) => {
         const agent = core.agentOf(session)
         if (agent) void deps.shell?.wrote(agent).catch(() => undefined)
@@ -625,8 +632,27 @@ export class Agents {
 
   /** The browser as the agent at `address` has it: a tab beside it from its first page on. */
   private browserFor(address: string): NonNullable<Parameters<typeof toolsOf>[0]["browser"]> {
-    const { net, keepPicture } = this.deps
+    const { net, keepPicture, own } = this.deps
+    const agent = () => this.core.fleet().terminals.find((one) => one.address === address)
+    const label = (labels: Record<string, string>) =>
+      this.core.call("terminal.label", { terminal: address, labels })
     return {
+      cloud: this.deps.browser,
+      ...(own
+        ? {
+            own: {
+              ask: (asked: OwnAsked) => {
+                const its = agent()
+                return own.ask(address, its ? titleOf(its) : "An agent", asked)
+              },
+              is: () => agent()?.labels[ownLabel] !== undefined,
+              set: async (on: boolean) => {
+                if ((agent()?.labels[ownLabel] !== undefined) !== on)
+                  await label({ [ownLabel]: on ? "1" : "" })
+              },
+            },
+          }
+        : {}),
       browserOpen: (...args) => net.browserOpen(...args),
       browserRead: (...args) => net.browserRead(...args),
       browserPress: (...args) => net.browserPress(...args),
@@ -634,12 +660,8 @@ export class Agents {
       browserPicture: (...args) => net.browserPicture(...args),
       keeps: (picture) => keepPicture(Buffer.from(picture, "base64")),
       opened: async () => {
-        const { labels } = this.core.fleet().terminals.find((one) => one.address === address) ?? {}
-        if (labels && labels[browserLabel] === undefined)
-          await this.core.call("terminal.label", {
-            terminal: address,
-            labels: { [browserLabel]: "1" },
-          })
+        const labels = agent()?.labels
+        if (labels && labels[browserLabel] === undefined) await label({ [browserLabel]: "1" })
       },
     }
   }
@@ -715,7 +737,7 @@ export class Agents {
         ...(shell ? { browserOf: (at: string) => shell.labelOf(at) } : {}),
         ...(typed ? { typed: (at, seconds, line) => typed.run({ at, seconds, line }) } : {}),
         net: this.deps.net,
-        ...(this.deps.browser ? { browser: this.browserFor(address) } : {}),
+        ...(this.deps.browser || this.deps.own ? { browser: this.browserFor(address) } : {}),
       },
       address,
     )

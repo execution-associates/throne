@@ -200,8 +200,9 @@ export interface TurnsDeps {
   readonly tools: (address: string) => Promise<ReadonlyMap<string, AgentTool>>
   /** Whether there is a shell in the person's browser to be had. */
   readonly shell: boolean
-  /** Whether agents have a browser. */
-  readonly browser: boolean
+  /** Whether agents have a browser in the cloud, and may have the person's own. */
+  readonly browser: "cloud" | undefined
+  readonly own: boolean
   /** Whether the person wants to be asked before a tool changes or sends something. */
   readonly asksFirst: () => Promise<boolean>
   /** What the conversation is stopped at a question about, if it is. */
@@ -1193,7 +1194,13 @@ export class Turns {
     const system = [
       {
         ...text(
-          instructions(new Date(), await this.deps.asksFirst(), this.deps.shell, this.deps.browser),
+          instructions(
+            new Date(),
+            await this.deps.asksFirst(),
+            this.deps.shell,
+            this.deps.browser !== undefined,
+            this.deps.own,
+          ),
         ),
         cache_control: { type: "ephemeral" },
       },

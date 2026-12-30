@@ -1,0 +1,163 @@
+// The extension's own window: what agents may do in this browser is said here, and nowhere else.
+import { change, forNow, log, own, settings } from "./kept.ts"
+import { careful, never, type Reach, siteOf, typedSite } from "./rules.ts"
+
+const at = <A extends HTMLElement>(id: string) => document.getElementById(id) as A
+/** By the person's own hand alone. */
+const pressed = (id: string, work: () => Promise<unknown>) =>
+  at(id).addEventListener("click", (event) => {
+    if (event.isTrusted) void work().then(draw)
+  })
+const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+const url = URL.parse(tab?.url ?? "")
+const site = url && never(url, own()) === undefined ? siteOf(url) : undefined
+interface Offer {
+  readonly machine: string
+  readonly account: string
+  readonly from: string
+}
+
+const row = (
+  text: string,
+  ...buttons: ReadonlyArray<readonly [string, () => Promise<unknown>]>
+) => {
+  const item = document.createElement("li")
+  item.className = "row"
+  const words = document.createElement("span")
+  words.className = "wide"
+  words.textContent = text
+  item.append(
+    words,
+    ...buttons.map(([label, work]) => {
+      const button = document.createElement("button")
+      button.textContent = label
+      button.addEventListener("click", (event) => event.isTrusted && void work().then(draw))
+      return button
+    }),
+  )
+  return item
+}
+
+async function draw(): Promise<void> {
+  const now = await settings()
+  const offer = await forNow<Offer | undefined>("offer", undefined)
+  const groups = await forNow<number[]>("groups", [])
+  const connected = now.machine !== undefined
+  at("state").textContent = !connected
+    ? offer
+      ? "Nobody's agents can use this browser."
+      : "Open Throne in this browser and sign in. Then you can let your agents use it."
+    : now.on
+      ? `The agents of ${now.account} can use the tabs of the group Throne here.`
+      : `Off. The agents of ${now.account} can't do anything here.`
+  const other = offer !== undefined && offer.machine !== now.machine
+  at("connect").hidden = !other
+  if (other)
+    at("connect").textContent =
+      `${connected ? "Change to" : "Let"} the agents of ${offer.account}${connected ? "" : " use this browser"}`
+  at("stop").hidden = !now.on
+  at("start").hidden = now.on || !connected
+  at("all").hidden = !connected
+  const shared = tab !== undefined && groups.includes(tab.groupId)
+  at("here").hidden = !connected || !now.on || site === undefined
+  if (site !== undefined) {
+    const reach = now.sites[site]
+    at("tab").textContent =
+      `${site}: ${reach === "act" ? "agents may act here" : reach === "read" ? "agents may only read here" : now.limited ? "not on the list" : "agents may act here, as on any site"}. ${shared ? "This tab is in the group Throne." : "Agents don't see this tab."}`
+    at("share").textContent = shared ? "Take this tab back" : "Give it to your agents"
+    for (const id of ["add-read", "add-act"]) at(id).hidden = careful(site)
+  }
+  at<HTMLInputElement>("limited").checked = now.limited
+  at("limit-says").textContent = now.limited
+    ? "Only these sites."
+    : "Off: agents may open any site in the group Throne and act there, signed in as you are."
+  at("sites").replaceChildren(
+    ...Object.entries(now.sites)
+      .toSorted(([a], [b]) => a.localeCompare(b))
+      .map(([name, reach]) =>
+        row(
+          name,
+          [
+            reach === "act" ? "May act" : "Read only",
+            async () =>
+              change({
+                sites: { ...(await settings()).sites, [name]: reach === "act" ? "read" : "act" },
+              }),
+          ],
+          [
+            "Remove",
+            async () => {
+              const { [name]: _, ...sites } = (await settings()).sites
+              await change({ sites })
+            },
+          ],
+        ),
+      ),
+  )
+  const did = await log()
+  at("log").replaceChildren(
+    ...(did.length === 0
+      ? [row("Nothing yet.")]
+      : did
+          .slice(0, 100)
+          .map((one) =>
+            row(
+              `${new Date(one.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}  ${one.agent}, ${one.site}: ${one.what}`,
+            ),
+          )),
+  )
+}
+const put = (name: string, reach: Reach) => async () =>
+  change({ sites: { ...(await settings()).sites, [name]: reach } })
+
+pressed("connect", async () => {
+  const offer = await forNow<Offer | undefined>("offer", undefined)
+  if (!offer) return
+  // The list was made for the other account, and what that one did is nobody's to read.
+  await chrome.storage.local.set({ log: [] })
+  await change({
+    machine: offer.machine,
+    account: offer.account,
+    on: true,
+    limited: true,
+    sites: {},
+  })
+})
+pressed("start", () => change({ on: true }))
+pressed("stop", () => change({ on: false }))
+pressed("leave", async () => {
+  await chrome.storage.local.set({ log: [], settings: undefined })
+})
+pressed("share", async () => {
+  if (tab?.id === undefined) return
+  const groups = await forNow<number[]>("groups", [])
+  if (groups.includes(tab.groupId)) return chrome.tabs.ungroup(tab.id)
+  const id = await chrome.tabs.group({
+    tabIds: tab.id,
+    createProperties: { windowId: tab.windowId },
+  })
+  await chrome.storage.session.set({ groups: [...groups, id], given: tab.id })
+  await chrome.tabGroups.update(id, { title: "Throne", color: "orange" })
+  Object.assign(tab, { groupId: id })
+})
+if (site !== undefined) {
+  pressed("add-read", put(site, "read"))
+  pressed("add-act", put(site, "act"))
+}
+at("limited").addEventListener("change", (event) => {
+  if (event.isTrusted) void change({ limited: at<HTMLInputElement>("limited").checked }).then(draw)
+})
+at<HTMLFormElement>("add").addEventListener("submit", (event) => {
+  event.preventDefault()
+  if (!event.isTrusted) return
+  const field = at<HTMLInputElement>("name")
+  const name = typedSite(field.value, own())
+  at("wrong").textContent = name === undefined ? "That is no site that agents can use." : ""
+  if (name === undefined) return
+  const reach = (event.submitter as HTMLButtonElement | null)?.value === "act" ? "act" : "read"
+  void put(name, reach)().then(() => {
+    field.value = ""
+    return draw()
+  })
+})
+await draw()
