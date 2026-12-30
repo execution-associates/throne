@@ -178,7 +178,7 @@ export interface PaneKept {
   readonly size?: number
   /** The side area's tabs in order: files, `t:<address>` for a terminal, or `p:<id>` for a page. */
   readonly tabs?: ReadonlyArray<string>
-  /** The tab shown; absent: the last. */
+  /** The tab shown; absent: the first. */
   readonly selected?: string
   /**
    * The side area put away (true, its tabs kept and its terminals running) or
@@ -187,6 +187,8 @@ export interface PaneKept {
   readonly hidden?: boolean
   /** What its Files show: what changed in the folder; absent: its tree. */
   readonly filesView?: "changes"
+  /** The person closed its Files tab. */
+  readonly filesClosed?: true
   /** The pages an agent opened (open_page), by id, each a `p:<id>` tab. */
   readonly pages?: Readonly<Record<string, PaneKeptPage>>
   /** The file open in its Files (at a line, when one was asked for); absent while the tree shows. */
@@ -301,6 +303,7 @@ const keptPane = (raw: unknown): PaneKept | undefined => {
     ...(tabs.length > 0 ? { tabs } : {}),
     ...(isTab(selected) ? { selected } : {}),
     ...(changesShown ? { filesView: "changes" as const } : {}),
+    ...(o.filesClosed === true ? { filesClosed: true as const } : {}),
     ...(typeof o.hidden === "boolean" ? { hidden: o.hidden } : {}),
     ...(() => {
       const pages = keptPages(o.pages, tabs)
@@ -511,11 +514,11 @@ export const keepOpenedPage = (
     const tab = `p:${id}`
     const stamped = { openedAt: Date.now(), ...opened }
     await keepLibraryPage(store, page, id, stamped, owner)
-    const tabs = had.tabs?.includes(tab) ? had.tabs : [...(had.tabs ?? []), tab]
+    const tabs = had.tabs?.includes(tab) ? had.tabs : [tab, ...(had.tabs ?? [])]
     const { hidden: _, ...rest } = had
     const merged = keptPane({
       ...rest,
-      tabs: tabs.slice(-tabsLimit),
+      tabs: tabs.slice(0, tabsLimit),
       selected: tab,
       // A move between panes keeps its time; an open is stamped now.
       pages: { ...had.pages, [id]: stamped },
@@ -867,7 +870,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
     action({
       name: "get_ui_state",
       description:
-        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section), how the agents are listed (agentOrder: priority or grouped), whether the sidebar is folded to icons (railFolded), whether each agent shows its Chat or its Terminal (agentView, by agent id), what an agent opens on until it is switched (newAgentView: chat or terminal, the Chat when absent; Settings › Agents), each page's pane (panes, by agent id or bot:<name>: orientation beside or below, absent as the window's width decides; size, the agent's share 0.3-0.8; tabs, the side area's tabs in order, files, t:<terminal address> or p:<page id>; selected, the tab shown; hidden, the side area put away (true, its tabs kept) or shown (false) as last chosen, absent shown while it holds more than its Files; filesView, changes when its Files show what changed; pages, the pages its agent opened (open_page) by id; file, the one its Files show; a page that kept nothing shows the agent alone), the new-agent dialog's prompt typed but not yet sent (draft), and which asks are minimized in their agents' Chats (minimizedAsks, by ask id).",
+        "What the UI keeps across restarts, browser tabs and devices: which sidebar sections and groups are folded (folded, by section), how the agents are listed (agentOrder: priority or grouped), whether the sidebar is folded to icons (railFolded), whether each agent shows its Chat or its Terminal (agentView, by agent id), what an agent opens on until it is switched (newAgentView: chat or terminal, the Chat when absent; Settings › Agents), each page's pane (panes, by agent id or bot:<name>: orientation beside or below, absent as the window's width decides; size, the agent's share 0.3-0.8; tabs, the side area's tabs in order, files, t:<terminal address> or p:<page id>; selected, the tab shown; hidden, the side area put away (true, its tabs kept) or shown (false) as last chosen, absent shown while it holds more than its Files; filesView, changes when its Files show what changed; filesClosed, the person closed its Files tab; pages, the pages its agent opened (open_page) by id; file, the one its Files show; a page that kept nothing shows the agent alone), the new-agent dialog's prompt typed but not yet sent (draft), and which asks are minimized in their agents' Chats (minimizedAsks, by ask id).",
       method: "GET",
       path: "ui-state",
       run: () => readUiState(store),
@@ -875,7 +878,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
     action({
       name: "update_ui_state",
       description:
-        "Change the UI's kept state: each folded entry replaces that section's (false unfolds it), agentOrder replaces the order, railFolded folds the sidebar to icons or opens it, each agentView entry sets that agent's view (chat or terminal; null forgets it; the 500 most recently set are kept), newAgentView sets what an agent opens on until it is switched (chat or terminal), each panes entry sets fields of one page's pane (by agent id or bot:<name>: orientation, size, tabs, selected, hidden, filesView (tree or changes), file as {path, line}; a null field forgets it, a null entry forgets the page; the 500 most recently set are kept), draft replaces the new-agent dialog's unsent prompt (null or empty clears it; at most 65536 characters), each minimizedAsks entry minimizes that ask in its agent's Chat (false expands it; the 200 most recently minimized are kept); what is not given stays. Returns the whole state.",
+        "Change the UI's kept state: each folded entry replaces that section's (false unfolds it), agentOrder replaces the order, railFolded folds the sidebar to icons or opens it, each agentView entry sets that agent's view (chat or terminal; null forgets it; the 500 most recently set are kept), newAgentView sets what an agent opens on until it is switched (chat or terminal), each panes entry sets fields of one page's pane (by agent id or bot:<name>: orientation, size, tabs, selected, hidden, filesView (tree or changes), filesClosed, file as {path, line}; a null field forgets it, a null entry forgets the page; the 500 most recently set are kept), draft replaces the new-agent dialog's unsent prompt (null or empty clears it; at most 65536 characters), each minimizedAsks entry minimizes that ask in its agent's Chat (false expands it; the 200 most recently minimized are kept); what is not given stays. Returns the whole state.",
       method: "PATCH",
       path: "ui-state",
       input: S.Struct({
@@ -895,6 +898,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
                 selected: optional(S.NullOr(S.String)),
                 hidden: optional(S.NullOr(S.Boolean)),
                 filesView: optional(S.NullOr(S.Literals(["tree", "changes"]))),
+                filesClosed: optional(S.NullOr(S.Boolean)),
                 file: optional(
                   S.NullOr(S.Struct({ path: S.String, line: optional(S.NullOr(S.Number)) })),
                 ),

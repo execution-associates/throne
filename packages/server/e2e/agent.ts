@@ -372,6 +372,25 @@ export async function run(s: System) {
     ] === true
   // The pane beside shows the ask in the Chat's place until it shows its Files.
   await press('button[role="tab"][title^="Files"]')
+  // Its Files close and stay closed over a reload; + brings them back, after the Asks.
+  await press('.pane-tab-close[aria-label="Close Files"]')
+  await page.waitForSelector('.pane-tablist > [data-tab="files"]', { hidden: true })
+  await s.until(
+    async () =>
+      Object.values(
+        (await s.api<{ panes?: Record<string, { filesClosed?: boolean }> }>("ui-state")).panes ??
+          {},
+      ).some((pane) => pane.filesClosed === true),
+    "throne keeping the Files closed",
+  )
+  await page.reload()
+  await page.waitForSelector('.pane-add[aria-label="New tab"]', { visible: true })
+  assert.equal(await page.$('.pane-tablist > [data-tab="files"]'), null)
+  await press(".pane-add")
+  await press('xpath///*[@role="menuitem"][normalize-space()="Files"]')
+  await page.waitForSelector('.pane-tablist > [data-tab="asks"] + [data-tab="files"]', {
+    visible: true,
+  })
   await offered(true)
   await press('.chat-ask .ask-minimize[aria-expanded="true"]')
   await offered(false)

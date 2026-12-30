@@ -15,17 +15,17 @@ import {
 } from "./pane.ts"
 
 describe("a pane's side area", () => {
-  it("keeps the tabs in the person's order, then the children not yet placed", () => {
+  it("keeps the tabs in the person's order, after the children not yet placed", () => {
     expect(tabsOf(["a", "b", "c"], ["t:b", "files", "t:a"], ["files"])).toEqual([
+      "t:c",
       "t:b",
       "files",
       "t:a",
-      "t:c",
     ])
   })
 
   it("shows the browser as its agent has one, where the person put it, and after the Asks", () => {
-    expect(tabsOf(["a"], undefined, ["files", "browser"])).toEqual(["files", "browser", "t:a"])
+    expect(tabsOf(["a"], undefined, ["files", "browser"])).toEqual(["t:a", "browser", "files"])
     const all = ["files", "browser", "asks"] as const
     expect(tabsOf(["a"], ["t:a", "browser", "files"], all)).toEqual([
       "asks",
@@ -38,9 +38,9 @@ describe("a pane's side area", () => {
 
   it("keeps a page's tab while the pane keeps that page", () => {
     expect(tabsOf(["a"], ["p:x1", "t:a", "p:gone"], ["files"], ["x1"])).toEqual([
-      "files",
       "p:x1",
       "t:a",
+      "files",
     ])
   })
 
@@ -48,8 +48,8 @@ describe("a pane's side area", () => {
     expect(tabsOf(["b"], ["t:a", "changes", "t:b", "files"], ["files"])).toEqual(["t:b", "files"])
   })
 
-  it("with nothing kept, has its Files, then the children as tabs, oldest first", () => {
-    expect(tabsOf(["a", "b"], undefined, ["files"])).toEqual(["files", "t:a", "t:b"])
+  it("with nothing kept, has the children as tabs, newest first", () => {
+    expect(tabsOf(["a", "b"], undefined, ["files"])).toEqual(["t:b", "t:a", "files"])
     expect(tabsOf([], undefined, ["files"])).toEqual(["files"])
   })
 
@@ -69,7 +69,7 @@ describe("a pane's side area", () => {
     expect(shownTab(["asks", "files", "t:a"], pane)).toBe("asks")
     expect(shownTab(["asks", "files", "t:a"], undefined)).toBe("asks")
     expect(shownTab(["files", "t:a"], pane)).toBe("files")
-    expect(shownTab(["files", "t:a"], { selected: "asks" })).toBe("t:a")
+    expect(shownTab(["t:a", "files"], { selected: "asks" })).toBe("t:a")
     expect(shownTab(["files", "t:a"], { selected: "files", back: "t:a" })).toBe("files")
   })
 
@@ -85,15 +85,15 @@ describe("a pane's side area", () => {
     expect(newcomersOf(["a"], undefined)).toEqual(["t:a"])
   })
 
-  it("shows the selected tab while it is one, else the last", () => {
+  it("shows the selected tab while it is one, else the first", () => {
     expect(selectedOf(["files", "t:a"], "files")).toBe("files")
-    expect(selectedOf(["files", "t:a"], "t:gone")).toBe("t:a")
-    expect(selectedOf(["files", "t:a"], null)).toBe("t:a")
+    expect(selectedOf(["t:a", "files"], "t:gone")).toBe("t:a")
+    expect(selectedOf(["t:a", "files"], null)).toBe("t:a")
     expect(selectedOf([], "files")).toBeNull()
   })
 
-  it("adds a tab once, at the end", () => {
-    expect(withTab(["t:a"], "files")).toEqual(["t:a", "files"])
+  it("adds a tab once, at the far left", () => {
+    expect(withTab(["t:a"], "files")).toEqual(["files", "t:a"])
     expect(withTab(["files", "t:a"], "files")).toEqual(["files", "t:a"])
   })
 
