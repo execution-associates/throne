@@ -53,9 +53,15 @@ granted to each caller.
     is sealed with the origin that it was given for, goes to no other, and is shown to nobody. Their
     models are `<provider>/<model>`; the included ones are the provider `included` in that list and in
     chains. `agents/own-wire.ts` asks them, from the machine and past the guard, so nothing of it is
-    counted or told to `METER`, and takes nothing of an answer but its form: size, time, order and the
-    fields each event may have. Each account has a line of its own. Where the meter refuses (402), what
-    stands in for the model goes on (`usageLimit`), and without that the person is told where to set one.
+    counted or told to `METER`. All that such a server gives is counted before it is taken apart or kept
+    (`agents/given.ts`), of an answer only its form is taken, no model is believed to read more than a
+    million tokens, and no request is longer than four million characters. The keys, those of before too,
+    are taken out of what is kept once it is parsed (`turns.ts`), and out of what a program with a token or
+    an MCP client is told (`apps/secrets.ts`). That is a comparison of text: a key in base64, backwards or
+    spread over several parts of an answer is not found. Each account has a line of its own. Where the
+    meter refuses (402), what stands in for the model goes on (`usageLimit`), and without that the person
+    is told where to set one. What the deployment's own provider says of a mistake stays in the guard,
+    which says it in Throne's words (`model.ts`).
   - A provider's limit on requests at once is the key's, so all machines share it, and a machine knows of
     no other. At it (429, 503, 529, or words such as "Concurrency limit reached" with any status) a call
     is no answer and is told to `METER` as nothing used, and it is asked again (`agents/line.ts`): after
