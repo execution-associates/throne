@@ -2,8 +2,8 @@
 // anything is open beside it, one side area of tabs on the other. A tab is a
 // terminal the agent or the person started under it (a shell, a canvas, a page)
 // or its Files (the folder's tree, or what changed in it); a page the agent opened
-// (open_page); or its Asks, while it has any open. Files is always a tab and
-// never closes; Asks is there exactly while asks are open; closing a page's tab
+// (open_page); or its Asks, while it has any open. A new tab comes in at the far
+// left. Files is there until the person closes it (+ brings it back); Asks is there exactly while asks are open; closing a page's tab
 // ends nothing; closing a terminal's ends that terminal.
 import { Schema } from "effect"
 import { botOf, type Fleetish, idOf, splitHostById, terminalOfBot } from "./fleet.ts"
@@ -54,6 +54,8 @@ export const Pane = Schema.Struct({
   file: Schema.optionalKey(Schema.NullOr(PaneFile)),
   /** What its Files show; absent: the tree. */
   filesView: Schema.optionalKey(FilesView),
+  /** The person closed its Files tab; opening Files again clears it. */
+  filesClosed: Schema.optionalKey(Schema.Boolean),
   /**
    * The side area put away (true) or shown (false), as the person or an agent
    * last chose. Absent: shown while it holds more than its Files.
@@ -82,6 +84,7 @@ export const PaneKept = Schema.Struct({
   hidden: Schema.optionalKey(Schema.Boolean),
   pages: Schema.optionalKey(Schema.Record(Schema.String, PanePage)),
   filesView: Schema.optionalKey(FilesView),
+  filesClosed: Schema.optionalKey(Schema.Boolean),
   file: Schema.optionalKey(
     Schema.Struct({ path: Schema.String, line: Schema.optionalKey(Schema.Number) }),
   ),
@@ -129,10 +132,10 @@ export const horizontalOf = (pane: Pane | undefined, atLeast1024: boolean): bool
 
 /**
  * The side area's tabs as drawn: the kept ones whose terminal is still there,
- * whose view this page has and whose page it keeps, then any view or child not
- * yet placed (one the agent started), in the order they came. Its Files are
- * always among them: first, until the person moves them. Its Asks, while it has
- * any, come before everything, wherever they were kept.
+ * whose view this page has and whose page it keeps. Views and children not yet
+ * placed (one the agent started) come before them, newest first. Its Files,
+ * where the page has them and they were never placed, come last. Its Asks, while
+ * it has any, come before everything, wherever they were kept.
  */
 export const tabsOf = (
   kids: ReadonlyArray<string>,
@@ -148,14 +151,15 @@ export const tabsOf = (
     return address === null ? allowed.has(tab) : there.has(address)
   })
   const placed = new Set(known)
-  const all = [
-    ...known,
-    ...views.filter((view) => view !== "asks" && view !== "files" && !placed.has(view)),
-    ...kids.map(terminalTab).filter((tab) => !placed.has(tab)),
-  ]
   return [
     ...(views.includes("asks") ? ["asks"] : []),
-    ...(all.includes("files") ? all : ["files", ...all]),
+    ...kids
+      .map(terminalTab)
+      .filter((tab) => !placed.has(tab))
+      .toReversed(),
+    ...views.filter((view) => view !== "asks" && view !== "files" && !placed.has(view)),
+    ...known,
+    ...(views.includes("files") && !placed.has("files") ? ["files"] : []),
   ]
 }
 
@@ -172,7 +176,7 @@ export const newcomersOf = (
   return kids.map(terminalTab).filter((tab) => !placed.has(tab))
 }
 
-/** The tab shown: the selected one while it is a tab, else its Asks, else the last, else none. */
+/** The tab shown: the selected one while it is a tab, else its Asks, else the first, else none. */
 export const selectedOf = (
   tabs: ReadonlyArray<string>,
   selected: string | null | undefined,
@@ -181,7 +185,7 @@ export const selectedOf = (
     ? selected
     : tabs.includes("asks")
       ? "asks"
-      : (tabs.at(-1) ?? null)
+      : (tabs[0] ?? null)
 
 /**
  * The tab a pane shows: as `selectedOf`, except that while its Asks were
@@ -193,9 +197,9 @@ export const shownTab = (
 ): string | null =>
   selectedOf(tabs, pane?.selected === "asks" && !tabs.includes("asks") ? pane.back : pane?.selected)
 
-/** The tabs with `tab` among them, at the end when it is new. */
+/** The tabs with `tab` among them, at the far left when it is new. */
 export const withTab = (tabs: ReadonlyArray<string>, tab: string): ReadonlyArray<string> =>
-  tabs.includes(tab) ? tabs : [...tabs, tab]
+  tabs.includes(tab) ? tabs : [tab, ...tabs]
 
 /**
  * The tabs without `tab`, and the one shown after: the same when another was
