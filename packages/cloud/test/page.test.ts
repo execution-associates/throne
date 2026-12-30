@@ -432,9 +432,12 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
   await page.goto(`${at}/settings/appearance`)
   const mark = ".exa-mark-row label.switch, label.switch:has([aria-label='Show EXA wordmark'])"
   await page.waitForSelector(mark)
+  // Found and pressed at once: the list is drawn anew as the page has read what it shows.
+  const pressMark = () =>
+    page.evaluate((one) => document.querySelector<HTMLElement>(one)!.click(), mark)
   const was = await looks()
   await ann.ask("PUT", "/api/appearance", { appearance: { ...was, mode: "dark" }, was, themes: [] })
-  await page.click(mark)
+  await pressMark()
   await until(async () => (await looks()).exaMark === false)
   expect(await looks()).toMatchObject({ mode: "dark", exaMark: false })
   // And this page is dark now as well.
@@ -462,7 +465,7 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
   const shown = () =>
     page.$eval("[aria-label='Show EXA wordmark']", (one) => (one as HTMLInputElement).checked)
   expect(await shown()).toBe(true)
-  await page.click(mark)
+  await pressMark()
   await until(async () => !(await shown()))
   expect((await looks()).exaMark).toBe(true)
   read.resolve()
