@@ -126,6 +126,100 @@ const saysBusy =
 export const turnedAway = (status: number, words: string): boolean =>
   status === 429 || status === 503 || status === 529 || saysBusy.test(words)
 
+/** How providers say that a request is longer than the model reads. */
+export const saysTooLong =
+  /too long|too many (input )?tokens|context (window|length)|maximum context/i
+
+/**
+ * Why there is no answer, in Throne's words alone: a provider's own may name it, and are about an account
+ * that is the deployment's and not the person's. Whoever asked acts on these (turns.ts): they say what is
+ * busy and what is too long so that it is known.
+ */
+const inOurWords = (status: number, words: string): { error: string; status: number } =>
+  turnedAway(status, words)
+    ? { error: "the models are busy", status: busyStatus }
+    : status === 401 || status === 403
+      ? { error: "the model provider did not let Throne in", status: 403 }
+      : saysTooLong.test(words)
+        ? { error: "This is too long for the model.", status: 400 }
+        : status >= 500 || status < 400
+          ? { error: "The model could not answer.", status: status < 400 ? 502 : status }
+          : {
+              error: "The model did not take this. Write to it again, or begin with a new agent.",
+              status,
+            }
+
+const tokenKinds = [
+  "input_tokens",
+  "output_tokens",
+  "cache_read_input_tokens",
+  "cache_creation_input_tokens",
+]
+const usageIn = (given: unknown) =>
+  Object.fromEntries(
+    Object.entries(numbers(given as Record<string, unknown> | undefined)).filter(([name]) =>
+      tokenKinds.includes(name),
+    ),
+  )
+const blockFields = "type text thinking signature data id name input partial_json".split(" ")
+const picked = (given: object | undefined, fields: ReadonlyArray<string>) =>
+  Object.fromEntries(Object.entries(given ?? {}).filter(([name]) => fields.includes(name)))
+
+/** An event as it is handed on: what the wire has for it, and nothing that a provider adds of its own. */
+function handedOn(raw: unknown, model: string, call: string): object | undefined {
+  const one = raw as {
+    type?: string
+    index?: number
+    content_block?: object
+    delta?: Record<string, unknown>
+    usage?: unknown
+    message?: { usage?: unknown }
+    error?: { type?: unknown; message?: unknown }
+  } | null
+  switch (one?.type) {
+    case "message_start":
+      return {
+        type: one.type,
+        message: {
+          id: `msg_${call.replaceAll("-", "")}`,
+          type: "message",
+          role: "assistant",
+          model,
+          content: [],
+          stop_reason: null,
+          stop_sequence: null,
+          usage: usageIn(one.message?.usage),
+        },
+      }
+    case "content_block_start":
+      return {
+        type: one.type,
+        index: one.index,
+        content_block: picked(one.content_block, blockFields),
+      }
+    case "content_block_delta":
+      return { type: one.type, index: one.index, delta: picked(one.delta, blockFields) }
+    case "content_block_stop":
+      return { type: one.type, index: one.index }
+    case "message_delta":
+      return {
+        type: one.type,
+        delta: { stop_reason: one.delta?.stop_reason, stop_sequence: one.delta?.stop_sequence },
+        usage: usageIn(one.usage),
+      }
+    case "message_stop":
+      return { type: one.type }
+    case "error": {
+      const { error, status } = inOurWords(500, `${one.error?.type} ${one.error?.message}`)
+      return {
+        type: one.type,
+        error: { type: status === busyStatus ? "overloaded_error" : "api_error", message: error },
+      }
+    }
+  }
+  return undefined
+}
+
 /** How long a provider may take to begin its answer, and to say nothing in the middle of one. */
 export const waits = { first: 60_000, silent: 90_000 }
 /** How often what an answer has used is put down as it comes. */
@@ -232,16 +326,17 @@ export async function askModel(
     // A call that a provider refuses costs nothing.
     await end(nothing, false)
     const words = typeof said?.error?.message === "string" ? said.error.message.slice(0, 5000) : ""
-    if (turnedAway(answer.status, words))
-      return refusal("the models are busy", busyStatus, answer.headers.get("retry-after"))
-    // The key is the deployment's to put right, not the person's: they are told no more.
-    if (!own && (answer.status === 401 || answer.status === 403))
-      return refusal("the model provider did not let Throne in", 403)
-    return refusal(
-      words || `the model provider answered ${answer.status}`,
-      answer.status >= 400 ? answer.status : 502,
-      answer.headers.get("retry-after"),
-    )
+    // A key of the person's own is on their account, and so are its mistakes.
+    const { error, status } =
+      own && !turnedAway(answer.status, words)
+        ? {
+            error: words || `the model provider answered ${answer.status}`,
+            status: answer.status >= 400 ? answer.status : 502,
+          }
+        : inOurWords(answer.status, words)
+    if (!own && status !== busyStatus)
+      console.error("a model's provider refused a call:", answer.status)
+    return refusal(error, status, answer.headers.get("retry-after"))
   }
   const from = answer.body.getReader()
   const cut = () => end(() => count.tokens(asked.about), true)
@@ -249,23 +344,31 @@ export async function askModel(
   stop.signal.addEventListener("abort", quit)
   if (stop.signal.aborted) quit()
   let put = 0
+  const bytesOf = new TextEncoder()
   return new Response(
     new ReadableStream<Uint8Array>({
       async pull(into) {
         try {
-          const { done, value } = await inTime(from.read(), wait.silent, stop.signal)
-          if (done) {
-            await (count.whole ? end(() => count.tokens(), false) : cut())
-            into.close()
-            return
-          }
-          count.feed(value)
-          into.enqueue(value)
-          // Whoever reads may stop at the last event, and never ask for the end.
-          if (count.whole) await end(() => count.tokens(), false)
-          else if (count.begun && Date.now() - put > seenMs) {
-            put = Date.now()
-            ledger.seen(call.id, count.tokens(asked.about))
+          // Until there is something to hand on: a stream that was given nothing is not asked again.
+          for (let given = false; !given;) {
+            const { done, value } = await inTime(from.read(), wait.silent, stop.signal)
+            if (done) {
+              await (count.whole ? end(() => count.tokens(), false) : cut())
+              into.close()
+              return
+            }
+            for (const event of count.feed(value)) {
+              const one = handedOn(event, spec.id, call.id)
+              if (!one) continue
+              into.enqueue(bytesOf.encode(`data: ${JSON.stringify(one)}\n\n`))
+              given = true
+            }
+            // Whoever reads may stop at the last event, and never ask for the end.
+            if (count.whole) await end(() => count.tokens(), false)
+            else if (count.begun && Date.now() - put > seenMs) {
+              put = Date.now()
+              ledger.seen(call.id, count.tokens(asked.about))
+            }
           }
         } catch (error) {
           quit()
@@ -297,8 +400,10 @@ class Count {
     return this.said !== undefined
   }
 
-  feed(bytes: Uint8Array): void {
-    for (const event of this.events.feed(bytes)) {
+  /** The events that these bytes complete, counted. */
+  feed(bytes: Uint8Array): unknown[] {
+    const events = this.events.feed(bytes)
+    for (const event of events) {
       const one = event as {
         type?: string
         message?: { usage?: Record<string, number> }
@@ -317,6 +422,7 @@ class Count {
         for (const [name, text] of Object.entries(one.delta ?? {}))
           if (name !== "type" && typeof text === "string") this.written += text.length
     }
+    return events
   }
 
   /**
