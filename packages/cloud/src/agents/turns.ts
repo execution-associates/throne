@@ -23,7 +23,7 @@ import { bytesOf, fit, keptBytes } from "./bytes.ts"
 import { writing } from "../db/room.ts"
 import type { AgentHost } from "./host.ts"
 import { busyWords, isBusy, Line, type Turned } from "./line.ts"
-import { busyStatus, type ModelView, turnedAway } from "./model.ts"
+import { busyStatus, type ModelView, saysTooLong, turnedAway } from "./model.ts"
 import { type Accounts, wayOn } from "./own.ts"
 import { askOnce, type Ways } from "./once.ts"
 import { SseReader } from "./sse.ts"
@@ -867,7 +867,7 @@ export class Turns {
       if (live.epoch !== epoch) return false
       if ("error" in said) {
         if (said.why) console.error("a model's answer broke off:", said.why)
-        if (!shorter && said.status < 500 && tooMany.test(said.error)) {
+        if (!shorter && said.status < 500 && saysTooLong.test(said.error)) {
           shorter = true
           continue
         }
@@ -1096,13 +1096,13 @@ export class Turns {
             case "message_stop":
               over = true
               break
-            case "error":
+            case "error": {
+              const why = `${one.error?.type} ${one.error?.message}`
               return {
                 error: one.error?.message ?? "the model broke off",
-                status: turnedAway(0, `${one.error?.type} ${one.error?.message}`)
-                  ? busyStatus
-                  : 500,
+                status: turnedAway(0, why) ? busyStatus : saysTooLong.test(why) ? 400 : 500,
               }
+            }
             default:
               continue
           }
@@ -1522,8 +1522,6 @@ const lost = (id: string): Block => ({
 })
 
 class Full extends Error {}
-/** How providers say that a request is longer than the model reads. */
-const tooMany = /too long|too many (input )?tokens|context (window|length)|maximum context/i
 
 interface Whole {
   readonly id: string

@@ -530,7 +530,9 @@ test("a model that is busy is asked again, and one that refuses is not", async (
   await until(async () => (await said(ann, address)).includes("At last."))
   script("too much", [{ status: 400, error: "messages: no such field" }])
   const other = await start(ann, "too much")
-  expect((await stands(ann, other, "error")).status.msg).toBe("messages: no such field")
+  expect((await stands(ann, other, "error")).status.msg).toBe(
+    "The model did not take this. Write to it again, or begin with a new agent.",
+  )
 }, 60_000)
 
 // ---- what is not there --------------------------------------------------------------------------
