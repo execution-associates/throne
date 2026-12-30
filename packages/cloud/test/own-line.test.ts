@@ -280,7 +280,7 @@ test("a question of an agent's is on an open page at once", async () => {
     uses("ask_user", { question: "Seen at once?", options: [{ id: "yes", label: "Yes" }] }),
     "I asked.",
   ])
-  await start(ann, "ask it now")
+  const agent = await start(ann, "ask it now")
   await until(async () => states("Seen at once?").includes("open"), 5000)
   const { id } = (await ann.ask("GET", "/api/agent-asks")).body.asks.find(
     (one: any) => one.question === "Seen at once?",
@@ -288,6 +288,9 @@ test("a question of an agent's is on an open page at once", async () => {
   await ann.ask("POST", `/api/agent-asks/${id}/answer`, { choice: "yes" })
   await until(async () => states("Seen at once?").includes("answered"), 5000)
   await reader.cancel()
+  // Its answer has it open a page, which is over before the next one counts who asked last.
+  await until(async () => asked.at(-1)!.agent === agent)
+  await stands(ann, agent, "done")
 }, 60_000)
 
 test("what is no longer waited for is known as that", async () => {

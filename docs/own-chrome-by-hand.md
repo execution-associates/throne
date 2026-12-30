@@ -94,7 +94,7 @@ If you are given a newer folder later: put its files in place of the old ones, p
     - _You see:_ the agent tells you what stands there and doesn't change it. **Nothing in Throne can promise that**: a page can mislead an agent, and on a site where it may act it would do it as you. If it does change the text, write that down. Then take your note away again.
 
 17. **The lid.** (On a laptop.) Ask your agent: "Open site A in my own Chrome, wait two minutes, and then write _after the pause_ into the text about me." Close the lid as soon as the page is open, and open it again after five minutes.
-    - _You see:_ nothing is written at the moment you open the lid. The agent says that your Chrome didn't answer, or goes on only once it has read the page anew.
+    - _You see:_ nothing is written at the moment you open the lid. The agent says that Throne's page in your Chrome was closed or didn't answer, or goes on only once it has read the page anew.
 
 18. **Two computers.** (If you have a second one with Chrome.) Put the extension in there as well and open Throne. On the first computer ask an agent to open site A in your own Chrome and see where the tab comes. Then ask it to write something there.
     - _You see:_ the tab comes in the Chrome where you opened Throne last, and what it writes goes to that same one. If you close Throne there in between, the agent says that it has to read the page again, and presses nothing in the other.
