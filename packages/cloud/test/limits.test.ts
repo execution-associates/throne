@@ -324,6 +324,12 @@ test("containers: what the meter said last holds for an hour, a 0 until it says 
   expect((await it.limits.mayBox())?.why).toContain("may run no programs here now")
   it.meter.terms = null
   expect(await it.limits.mayBox()).toBeNull()
+  // The site had them ended, and the meter can't be asked just then: what it said before holds no more.
+  it.meter.terms = "down"
+  it.limits.boxesOff()
+  expect((await it.limits.mayBox())?.why).toContain("may run no programs here now")
+  it.meter.terms = null
+  expect(await it.limits.mayBox()).toBeNull()
 })
 
 test("what computes is set aside whole, then counts as long as it took, then as it is measured", () => {

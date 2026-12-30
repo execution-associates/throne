@@ -89,11 +89,19 @@ export function startScript(dir: string, env: Readonly<Record<string, string>>):
   let waiting = 0
   let waited = 0
   let since = 0
+  /** Aborted as this part is over: what was asked for it begins nothing any more. */
+  const part = new AbortController()
   const program = async (op: string, body: string) => {
     if (!programs || ended !== null) throw new Error("the script is over")
     if (waiting++ === 0) since = Date.now()
     try {
-      return await programs.ask(run, op, JSON.parse(body) as Record<string, unknown>, given)
+      return await programs.ask(
+        run,
+        op,
+        JSON.parse(body) as Record<string, unknown>,
+        given,
+        part.signal,
+      )
     } finally {
       if (--waiting === 0) waited += Date.now() - since
     }
@@ -102,10 +110,11 @@ export function startScript(dir: string, env: Readonly<Record<string, string>>):
     if (ended !== null) return
     ended = exit
     clearTimeout(timer)
+    part.abort()
     // 75: it stopped to wait, and goes on in another part.
     programs?.hold(
       programs
-        .over(run, exit === 75)
+        .over(run, exit !== 75)
         .catch((error: unknown) =>
           console.log(`jobs: the container of ${run} was not ended: ${String(error)}`),
         ),

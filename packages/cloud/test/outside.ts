@@ -52,6 +52,10 @@ export const meter = {
   /** What containers may (limits.ts, `OwnTerms`), and what each was used for. */
   terms: null as OwnTerms | null,
   contained: [] as Contained[],
+  /** How long it takes to say it: what it says is from before. */
+  slow: 0,
+  /** How often it was asked for that. */
+  asks: 0,
   /** How long each browser was open, by its id: told again, it is no other. */
   browsed: new Map<string, { machine: string; ms: number }>(),
   /** What a machine's browser may, where that is not for LIMITS to say. */
@@ -217,8 +221,12 @@ const server = Bun.serve({
         }
       } else if (url.pathname.endsWith("limited")) meter.limited.push(body as never)
       else if (url.pathname.endsWith("contained")) meter.contained.push(body as never)
-      else if (url.pathname.endsWith("containers")) return Response.json(meter.terms)
-      else if (url.pathname.endsWith("browsed")) {
+      else if (url.pathname.endsWith("containers")) {
+        const said = JSON.stringify(meter.terms)
+        meter.asks++
+        await Bun.sleep(meter.slow)
+        return new Response(said)
+      } else if (url.pathname.endsWith("browsed")) {
         const { id, ...of } = body as { id: string; machine: string; ms: number }
         meter.browsed.set(id, of)
       } else if (url.pathname.endsWith("/browser")) return Response.json(meter.browser)

@@ -98,6 +98,42 @@ const configured = (site: string) =>
       { tag: "v2", new_sqlite_classes: ["Box", "StandBox"] },
     ],
   })
+/** Where the runtime tells of the isolate that the deployment's own Worker is in. */
+let inspector = 0
+export interface Heap {
+  /** Of its own memory, in bytes: what is in use, and what buffers have beside it. */
+  readonly used: number
+  readonly buffers: number
+}
+/** Asks how much memory that isolate has in use, `swept` first or as it is; until `end`. */
+export async function heap() {
+  const socket = new WebSocket(`ws://127.0.0.1:${inspector}/ws`)
+  const waits = new Map<number, (said: any) => void>()
+  await new Promise<void>((done, fail) => {
+    socket.onopen = () => done()
+    socket.onerror = () => fail(new Error("the inspector is not there"))
+  })
+  socket.onmessage = ({ data }) => {
+    const { id, result } = JSON.parse(String(data))
+    waits.get(id)?.(result)
+    waits.delete(id)
+  }
+  let n = 0
+  const ask = (method: string) =>
+    new Promise<any>((done) => {
+      waits.set(++n, done)
+      socket.send(JSON.stringify({ id: n, method }))
+    })
+  await ask("Runtime.enable")
+  return {
+    now: async (swept = false): Promise<Heap> => {
+      if (swept) await ask("HeapProfiler.collectGarbage")
+      const { usedSize, backingStorageSize = 0 } = await ask("Runtime.getHeapUsage")
+      return { used: usedSize, buffers: backingStorageSize }
+    },
+    end: () => socket.close(),
+  }
+}
 export async function start(): Promise<void> {
   const port = freePort()
   writeFileSync(join(dir, "wrangler.json"), configured(`http://127.0.0.1:${port}`))
@@ -112,7 +148,7 @@ export async function start(): Promise<void> {
       "--port",
       String(port),
       "--inspector-port",
-      String(freePort()),
+      String((inspector = freePort())),
       "--persist-to",
       join(kept, "state"),
     ],

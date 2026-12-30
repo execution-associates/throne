@@ -48,7 +48,7 @@ export interface Most {
   readonly container_minutes: number
   /** Containers that run at the same time: one for each run of a job that runs programs. */
   readonly containers_at_once: number
-  /** How long one of them may run. */
+  /** How long those of one run may be there, all together. */
   readonly container_run_minutes: number
   /** How large they are: one of `sizes`, 1 the smallest. */
   readonly container_size: number
@@ -248,10 +248,12 @@ export const full = (most: Most): Reached => ({
   until: null,
 })
 
-/** How long a container may take to be gone, after it had to be. */
-const boxGraceMs = 120_000
+/** How often each container that is on the books is asked after. */
+const boxAskMs = 60_000
 /** Less than this is no time to run anything in. */
 const leastMs = 60_000
+/** The same of what is left for one run. */
+const leastOfRunMs = 5_000
 const boxesSpent = (may: Most, until: number | null): Reached => ({
   limit: "container_minutes",
   most: may.container_minutes,
@@ -285,11 +287,14 @@ const tables = [
   "CREATE TABLE IF NOT EXISTS limits_shell (day INTEGER PRIMARY KEY, lines INTEGER NOT NULL DEFAULT 0, ssh INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0, minute INTEGER NOT NULL DEFAULT 0, lines_minute INTEGER NOT NULL DEFAULT 0, ssh_minute INTEGER NOT NULL DEFAULT 0)",
   // The addresses that were reached today, each as a hash: they are counted, and nobody reads them.
   "CREATE TABLE IF NOT EXISTS limits_shell_hosts (host TEXT NOT NULL, ssh INTEGER NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (host, ssh))",
-  // Each container, from before it is started. `ended` is when it was over, or is to be thought so.
+  // Each container, from before it is started. `ended` is when it was over, `seen` when it was last known to
+  // be there. `ends`: 1, it is to be ended, 2, with all that its object keeps of the run (`kept`).
   `CREATE TABLE IF NOT EXISTS limits_boxes (
   id TEXT PRIMARY KEY, run TEXT NOT NULL, since INTEGER NOT NULL, until INTEGER NOT NULL,
-  size INTEGER NOT NULL, ended INTEGER, told INTEGER NOT NULL DEFAULT 0
+  size INTEGER NOT NULL, ended INTEGER, told INTEGER NOT NULL DEFAULT 0, seen INTEGER,
+  ends INTEGER NOT NULL DEFAULT 0, kept INTEGER NOT NULL DEFAULT 1
 )`,
+  "CREATE INDEX IF NOT EXISTS limits_boxes_run ON limits_boxes (run)",
   "CREATE INDEX IF NOT EXISTS limits_boxes_ended ON limits_boxes (ended, told)",
   // What jobs' own checks of who calls computed (`check`): of which job, and whether for a caller that was
   // let in lately.
@@ -877,17 +882,9 @@ export class Limits {
 
   // ---- containers (box/box.ts) ----------------------------------------------------------------
 
-  /** Those that were never heard of again ended when they had to. */
-  private lost(): void {
-    this.storage.sql.exec(
-      "UPDATE limits_boxes SET ended=until WHERE ended IS NULL AND until<?",
-      this.now() - boxGraceMs,
-    )
-  }
   /** What containers may now, by the meter where it says so, and what they used of it. */
   private async containers() {
     const { may, terms } = await this.asked("containers")
-    this.lost()
     // One that goes on is counted for all that it may still take, or several at once would take it twice.
     const { ms } = this.storage.sql
       .exec<{ ms: number }>(
@@ -921,16 +918,36 @@ export class Limits {
   async boxOpens(run: string): Promise<BoxTerms | Refusal> {
     const { may, terms, ms, over, open, period } = await this.containers()
     const had = this.storage.sql
-      .exec<{ id: string; until: number; size: number }>(
-        "SELECT id,until,size FROM limits_boxes WHERE run=? AND ended IS NULL",
+      .exec<{ id: string; until: number; size: number; ends: number }>(
+        "SELECT id,until,size,ends FROM limits_boxes WHERE run=? AND ended IS NULL",
         run,
       )
       .toArray()[0]
+    if (had?.ends)
+      return {
+        limit: "containers_at_once",
+        why: "the container that this run had is being ended",
+        until: null,
+        soon: true,
+      }
     const rest = {
       requests: may.container_requests,
       bytes: may.container_mb * 1_000_000,
     }
-    if (had) return { ...had, ...rest }
+    if (had) return { id: had.id, until: had.until, size: had.size, ...rest }
+    const { used } = this.storage.sql
+      .exec<{ used: number }>(
+        "SELECT coalesce(sum(ended-since),0) AS used FROM limits_boxes WHERE run=?",
+        run,
+      )
+      .toArray()[0]!
+    const left = may.container_run_minutes * 60_000 - used
+    if (used > 0 && left < leastOfRunMs)
+      return {
+        limit: "container_run_minutes",
+        why: `The programs of one run may go on for ${some(may.container_run_minutes, "minute")} here, all together, and those of this run have.`,
+        until: null,
+      }
     const all = may.container_minutes * 60_000
     if (over >= all - leastMs) return this.refused(boxesSpent(may, terms.until), period)
     if (open >= may.containers_at_once || ms >= all - leastMs)
@@ -949,7 +966,7 @@ export class Limits {
       )
     const box = {
       id: crypto.randomUUID(),
-      until: this.now() + Math.min(may.container_run_minutes * 60_000, all - ms),
+      until: this.now() + Math.min(left, all - ms),
       size: Math.min(Math.max(Math.floor(may.container_size), 1), sizes.length),
     }
     this.storage.sql.exec(
@@ -962,25 +979,102 @@ export class Limits {
     )
     return { ...box, ...rest }
   }
-  /** It is over, or never began. Said twice, the first is true. */
-  boxEnded(id: string): void {
+  /** It is over, since `at`, or never began. Said twice, the first is true. */
+  boxEnded(id: string, at = this.now()): void {
     this.storage.sql.exec(
-      "UPDATE limits_boxes SET ended=min(until,?) WHERE id=? AND ended IS NULL",
-      this.now(),
+      "UPDATE limits_boxes SET ended=max(since,min(until,?)) WHERE id=? AND ended IS NULL",
+      at,
       id,
     )
   }
-  /** The runs whose containers are thought to be there. */
-  boxes(): string[] {
-    this.lost()
+  /**
+   * The site switched them off. While the meter doesn't answer, that stands, and not what it said before:
+   * a 0 holds until it says otherwise (`asked`).
+   */
+  boxesOff(): void {
+    this.storage.sql.exec(
+      "INSERT INTO limits_terms(what,at,own) VALUES('containers',?1,?2) ON CONFLICT(what) DO UPDATE SET at=excluded.at, own=excluded.own",
+      this.now(),
+      JSON.stringify({
+        limits: { container_minutes: 0 },
+        since: 0,
+        until: null,
+      } satisfies OwnTerms),
+    )
+  }
+  /** Whether this one is still wanted: asked just before it is started. */
+  boxStands(id: string): boolean {
+    return (
+      this.storage.sql
+        .exec("SELECT 1 FROM limits_boxes WHERE id=? AND ended IS NULL AND ends=0", id)
+        .toArray().length > 0
+    )
+  }
+  /**
+   * The containers of this run, or of all, are to be ended, and with `whole` nothing is to be left of the
+   * run in their object. It is on the books until it is done (`boxesToEnd`).
+   */
+  boxesEnd(run: string | null, whole: boolean): void {
+    this.storage.sql.exec(
+      `UPDATE limits_boxes SET ends=max(ends,?1) WHERE ${whole ? "(ended IS NULL OR kept=1)" : "ended IS NULL"} AND (?2 IS NULL OR run=?2)`,
+      whole ? 2 : 1,
+      run,
+    )
+  }
+  /** The runs whose container, or what is kept of them beside it, is still to be ended. */
+  boxesToEnd(): Array<{ readonly run: string; readonly whole: boolean }> {
     return this.storage.sql
-      .exec<{ run: string }>("SELECT run FROM limits_boxes WHERE ended IS NULL")
+      .exec<{ run: string; ends: number }>(
+        "SELECT run, max(ends) AS ends FROM limits_boxes WHERE (ends>0 AND ended IS NULL) OR (ends=2 AND kept=1) GROUP BY run",
+      )
       .toArray()
-      .map(({ run }) => run)
+      .map(({ run, ends }) => ({ run, whole: ends === 2 }))
+  }
+  /** It is done: the run has no container, and with `whole` nothing else there. */
+  boxesOver(run: string, whole: boolean): void {
+    const { sql } = this.storage
+    sql.exec(
+      "UPDATE limits_boxes SET ended=max(since,min(until,?)) WHERE run=? AND ended IS NULL AND ends>0",
+      this.now(),
+      run,
+    )
+    if (whole) sql.exec("UPDATE limits_boxes SET kept=0 WHERE run=?", run)
+  }
+  /** Those that are thought to be there. Each is asked after next once this was called. */
+  boxesOpen(): Array<{ readonly id: string; readonly run: string }> {
+    this.asksBoxes = undefined
+    return this.storage.sql
+      .exec<{ id: string; run: string }>(
+        "SELECT id,run FROM limits_boxes WHERE ended IS NULL AND ends=0",
+      )
+      .toArray()
+  }
+  /**
+   * What was found of one. "unknown": its object has not heard of it, which it may still in a moment.
+   * One that is not there any more ended `at`, or when it was last seen.
+   */
+  boxFound(id: string, how: "there" | "unknown" | { readonly at: number | null }): void {
+    const { sql } = this.storage
+    if (how === "there")
+      return void sql.exec("UPDATE limits_boxes SET seen=? WHERE id=?", this.now(), id)
+    const { since, seen } = sql
+      .exec<{ since: number; seen: number | null }>(
+        "SELECT since,seen FROM limits_boxes WHERE id=?",
+        id,
+      )
+      .toArray()[0]!
+    if (how === "unknown" && this.now() - since < 3 * boxAskMs) return
+    this.boxEnded(id, (how === "unknown" ? null : how.at) ?? seen ?? since)
+  }
+  /** Nobody could say for so long after its time, or nobody is there to ask any more: it ended then. */
+  boxesLost(after: number): void {
+    this.storage.sql.exec(
+      "UPDATE limits_boxes SET ended=until, kept=0 WHERE ended IS NULL AND until<?",
+      this.now() - after,
+    )
   }
   /** Tells the deployment how long each was there. Never rejects. */
   async tellBoxes(): Promise<void> {
-    this.lost()
     const { sql } = this.storage
     const meter = this.env.METER as Reports | undefined
     for (const { id, since, ended, size } of sql
@@ -1007,16 +1101,18 @@ export class Limits {
     // What a period counts is no older than a year, whoever says when it began.
     sql.exec("DELETE FROM limits_boxes WHERE told=1 AND ended<?", this.now() - 400 * dayMs)
   }
-  /** When to look again at one that nobody has said the end of, or that the meter hasn't heard of. */
+  /** When containers are looked at next: while one is there, or something of one is still to be done. */
   boxesOwe(): number | undefined {
-    const { open, untold } = this.storage.sql
-      .exec<{ open: number | null; untold: number }>(
-        "SELECT min(CASE WHEN ended IS NULL THEN until END) AS open, count(CASE WHEN ended IS NOT NULL AND told=0 THEN 1 END) AS untold FROM limits_boxes",
+    const { owed } = this.storage.sql
+      .exec<{ owed: number }>(
+        "SELECT count(*) AS owed FROM limits_boxes WHERE ended IS NULL OR told=0 OR (ends=2 AND kept=1)",
       )
       .toArray()[0]!
-    if (untold > 0) return this.now() + 60_000
-    return open === null ? undefined : open + boxGraceMs + 1000
+    if (owed === 0) return (this.asksBoxes = undefined)
+    // The first time that was said stands: whoever asks again puts it off no further.
+    return (this.asksBoxes ??= this.now() + boxAskMs)
   }
+  private asksBoxes: number | undefined
   private refused(no: Reached, day?: number): Refusal {
     void this.reached(no, day)
     return { limit: no.limit, why: no.why, until: no.until }

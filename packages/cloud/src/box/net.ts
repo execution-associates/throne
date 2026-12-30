@@ -4,6 +4,7 @@
 // of it is looked at, kept or logged: requests and bytes are counted, and nothing more.
 import { WorkerEntrypoint } from "cloudflare:workers"
 import { isHookOf } from "../address.ts"
+import { inTime } from "../agents/time.ts"
 import type { Env } from "../guard.ts"
 import { isPublic } from "../public.ts"
 import ipaddr from "ipaddr.js"
@@ -15,21 +16,85 @@ const believedMs = 60_000
 const known = new Map<string, { readonly fine: Promise<boolean>; readonly until: number }>()
 const publicly = (one: string) => ipaddr.isValid(one) && ipaddr.process(one).range() === "unicast"
 
-/** What was carried is told after so much of it. */
-const tellBytes = 4 << 20
+/**
+ * What is carried is counted before it passes, so that what is broken off is counted too: at first as much
+ * as is said to come, or so much, then ever more at a time. What wasn't needed is given back at the end.
+ */
+const firstBytes = 64 << 10
+const mostBytes = 4 << 20
+/**
+ * What of all containers' web is held in this isolate, which many accounts' may be in: one piece for each
+ * way of each request, while it is counted. Past `most` the next piece waits, which has its sender wait.
+ */
+export const held = { now: 0, top: 0, most: 16 << 20 }
+let freed = Promise.withResolvers<void>()
+const free = (bytes: number) => {
+  held.now -= bytes
+  freed.resolve()
+  freed = Promise.withResolvers()
+}
+const take = async (bytes: number) => {
+  while (held.now > 0 && held.now + bytes > held.most) await freed.promise
+  held.now += bytes
+  held.top = Math.max(held.top, held.now)
+}
+/** How long a piece may wait for whoever it is for. */
+const takenMs = 60_000
+/** How many requests of one container are under way at once; the next one waits for its turn. */
+const mostAtOnce = 32
+const underWay = new Map<string, { n: number; waits: Array<() => void> }>()
+/** The containers whose run has asked as much as it may, and since when: while they are ended nobody is asked for them. */
+const spent = new Map<string, number>()
+const spentMs = 5_000
 
 /** Reached by a container alone: its object names it and its machine in `props`. */
 export class BoxNet extends WorkerEntrypoint<
   Env,
   { readonly box: string; readonly script: string }
 > {
-  private counted(requests: number, bytes: number): Promise<boolean> {
+  private async counted(requests: number, bytes: number): Promise<boolean> {
     const { BOXES } = this.env
-    return Promise.resolve(
-      BOXES!.get(BOXES!.idFromString(this.ctx.props.box)).asked(requests, bytes),
-    )
+    const { box } = this.ctx.props
+    if (Date.now() - (spent.get(box) ?? 0) < spentMs) return false
+    const how = await BOXES!.get(BOXES!.idFromString(box)).asked(requests, bytes)
+    if (how === "spent") {
+      if (spent.size > 1000) spent.clear()
+      spent.set(box, Date.now())
+    }
+    return how === "fine"
+  }
+  /** Waits for a turn among the container's own requests; what it answers gives it back, once. */
+  private async turn(): Promise<() => void> {
+    const { box } = this.ctx.props
+    const its = underWay.get(box) ?? { n: 0, waits: [] }
+    underWay.set(box, its)
+    if (its.n >= mostAtOnce) await new Promise<void>((done) => its.waits.push(done))
+    else its.n++
+    let over = false
+    return () => {
+      if (over) return
+      over = true
+      const next = its.waits.shift()
+      if (next) next()
+      else if (--its.n === 0) underWay.delete(box)
+    }
   }
   override async fetch(request: Request): Promise<Response> {
+    const back = await this.turn()
+    // One that the program gave up holds no turn.
+    request.signal.addEventListener("abort", back)
+    let streams = false
+    try {
+      return await this.answer(request, () => {
+        streams = true
+        return back
+      })
+    } finally {
+      if (!streams) back()
+    }
+  }
+  /** `streams`: called where the answer goes on after this; what it gives is to be called at its end. */
+  private async answer(request: Request, streams: () => () => void): Promise<Response> {
     const url = new URL(request.url)
     const { script } = this.ctx.props
     if (!(await this.counted(1, 0)))
@@ -39,6 +104,9 @@ export class BoxNet extends WorkerEntrypoint<
     const host = url.hostname.replace(/\.$/, "").toLowerCase()
     if (own.includes(host) || isHookOf(script, url))
       return no(403, "a program of a job does not reach the throne that runs it")
+    // Another port is written in what is asked for alone: the container reaches none.
+    if (url.port !== "")
+      return no(403, "a program reaches the web on its own ports, 80 for HTTP and 443 for HTTPS")
     if (!isPublic(url)) return no(403, `the cloud reaches public addresses only, not ${url.host}`)
     if (!(await this.reaches(host)))
       return no(
@@ -52,13 +120,19 @@ export class BoxNet extends WorkerEntrypoint<
       const answer = await this.out(url, {
         method,
         headers,
-        body: request.body === null ? null : this.counting(request.body),
+        body:
+          request.body === null ? null : this.counting(request.body, headers.get("content-length")),
         signal,
         redirect: "manual",
         cache: "no-store",
         cf: { cacheEverything: false },
       } as RequestInit)
-      return answer.body === null ? answer : new Response(this.counting(answer.body), answer)
+      return answer.body === null
+        ? answer
+        : new Response(
+            this.counting(answer.body, answer.headers.get("content-length"), streams()),
+            answer,
+          )
     } catch {
       return no(502, `${url.host} did not answer`)
     }
@@ -104,22 +178,52 @@ export class BoxNet extends WorkerEntrypoint<
   protected out(url: URL, init: RequestInit): Promise<Response> {
     return fetch(url.href, init)
   }
-  /** The same bytes, counted, and ended once there are too many. */
-  private counting(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
-    let untold = 0
-    return body.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({
-        transform: async (bytes, to) => {
-          untold += bytes.length
-          if (untold >= tellBytes) {
-            const now = untold
-            untold = 0
-            if (!(await this.counted(0, now))) return to.error(new Error("that is too much"))
-          }
-          to.enqueue(bytes)
-        },
-        flush: async () => void (untold > 0 && (await this.counted(0, untold))),
-      }),
-    )
+  /**
+   * The same bytes, each counted before it passes, and ended once there are too many, or as soon as whoever
+   * they are for takes none for a minute. One piece is held at a time.
+   */
+  private counting(
+    body: ReadableStream<Uint8Array>,
+    comes: string | null,
+    over: () => void = () => {},
+  ): ReadableStream<Uint8Array> {
+    const said = Number(comes ?? "")
+    let next = Number.isSafeInteger(said) && said > 0 ? Math.min(said, mostBytes) : firstBytes
+    let left = 0
+    const { readable, writable } = new IdentityTransformStream()
+    const reader = body.getReader()
+    const writer = writable.getWriter()
+    const pass = async (piece: Uint8Array) => {
+      await take(piece.length)
+      try {
+        left -= piece.length
+        if (left < 0) {
+          const more = Math.max(next, -left)
+          next = Math.min(Math.max(next, firstBytes) * 2, mostBytes)
+          left += more
+          if (!(await this.counted(0, more))) throw new Error("that is too much")
+        }
+        await inTime(writer.write(piece), takenMs)
+      } finally {
+        free(piece.length)
+      }
+    }
+    const all = async () => {
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          await pass(value)
+        }
+        await writer.close()
+      } catch (error) {
+        await Promise.allSettled([reader.cancel(error), writer.abort(error)])
+      } finally {
+        over()
+        if (left > 0) await this.counted(0, -left).catch(() => undefined)
+      }
+    }
+    this.ctx.waitUntil(all())
+    return readable
   }
 }

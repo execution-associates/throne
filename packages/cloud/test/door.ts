@@ -10,6 +10,8 @@ import { Net as Real } from "../src/jobs/host.ts"
 import { reached } from "./reached.ts"
 import { Box as RealBox } from "../src/worker.ts"
 import { boxOf } from "../src/box/box.ts"
+import { how } from "./box.ts"
+import { held } from "../src/box/net.ts"
 export { BoxNet, StandBox } from "./box.ts"
 import { Guard as RealGuard } from "../src/worker.ts"
 export { AgentHost, Browser, Door, Host, Measured } from "../src/worker.ts"
@@ -55,6 +57,7 @@ interface Env {
     rest(account: string, on: boolean): Promise<void>
     everything(account: string): Promise<Response>
     forget(account: string): Promise<void>
+    endContainers(account: string): Promise<void>
   }
   readonly GUARDS: DurableObjectNamespace<Guard>
   readonly BOXES: DurableObjectNamespace<{ fall(): Promise<void> }>
@@ -88,6 +91,7 @@ const does: Record<string, (door: Env["DOOR"], whose: string) => Promise<Respons
   rest: async (door, whose) => (await door.rest(whose, true), new Response("rests")),
   go: async (door, whose) => (await door.rest(whose, false), new Response("goes on")),
   forget: async (door, whose) => (await door.forget(whose), new Response("forgotten")),
+  "end-containers": async (door, whose) => (await door.endContainers(whose), new Response("ended")),
 }
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -102,6 +106,15 @@ export default {
     }
     const what = does[request.headers.get("x-test-does") ?? ""]
     if (whose && what) return what(env.DOOR, whose)
+    // What of the containers' web is held now, and was at the most since it was asked last (box/net.ts).
+    if (request.headers.has("x-test-held")) {
+      const { now, top, most } = held
+      held.top = now
+      return Response.json({ now, top, most })
+    }
+    // How the stand-ins of containers are from here on (box.ts).
+    if (request.headers.has("x-test-how"))
+      return Response.json(Object.assign(how, JSON.parse(request.headers.get("x-test-how")!)))
     if (whose && request.headers.get("x-test-does") === "fall-box") {
       const machine = env.GUARDS.idFromName(accountOf(whose)).toString()
       await env.BOXES.getByName(boxOf(machine, request.headers.get("x-test-run")!))

@@ -4,16 +4,34 @@
 import { posix } from "node:path"
 import { type FileRow, type FileStore, home, limits, NoRoom, partSize } from "../files/store.ts"
 import type { Host } from "../jobs/host.ts"
-import type { Heard, Program } from "./box.ts"
+import type { BoxFile, Heard, Program } from "./box.ts"
+import { Hearing, mostSaid } from "./hearing.ts"
 
 /** The machine's own way to its containers, which it can name by a run alone. */
 export type BoxHost = Pick<
   Host,
-  "boxOpen" | "boxPut" | "boxStart" | "boxWait" | "boxKill" | "boxFiles" | "boxGet" | "boxEnd"
+  | "boxOpen"
+  | "boxPut"
+  | "boxFilled"
+  | "boxStart"
+  | "boxFollow"
+  | "boxKill"
+  | "boxFiles"
+  | "boxGet"
+  | "boxStays"
+  | "boxWhy"
+  | "boxFail"
+  | "boxEnd"
 >
 /** All the files that one program is given, or leaves, together. */
 const mostBytes = 256 << 20
 const mostFiles = 1000
+/** Of one run, at the same time. */
+const mostPrograms = 8
+/** What the list of the files that one leaves is, at the most. */
+const mostList = 6 << 20
+/** How often its container is told that the script waits still. */
+const staysMs = 20_000
 /** All that it is asked by: its arguments, its variables and its input. */
 const mostAsked = 4 << 20
 /** How often it is asked whether there is a place now. */
@@ -21,6 +39,11 @@ const placeMs = 3000
 /** The run's own folder in its container, where the job's files are. */
 const work = "/work"
 const id = /^[\w-]{1,64}$/
+/** Where a file that is kept is until all of it is there. */
+const keeping = `${home}/.throne-keep`
+
+/** Said to the script as the program's own failure, and not as throne's. */
+class Failed extends Error {}
 
 /** The pauses before it is asked again. */
 const againMs = [300, 1000, 3000, 6000]
@@ -29,18 +52,18 @@ const againMs = [300, 1000, 3000, 6000]
  * asked then fails, while the container and its programs go on. All that is asked of it is the same when
  * it is asked twice, so it is asked again.
  */
-async function sure<A>(ask: () => Promise<A>): Promise<A> {
+async function sure<A>(ask: () => Promise<A>, wanted: () => void = () => {}): Promise<A> {
   for (const pause of againMs)
     try {
+      wanted()
       return await ask()
-    } catch {
+    } catch (error) {
+      if (error instanceof Failed) throw error
       await new Promise((done) => setTimeout(done, pause))
     }
+  wanted()
   return ask()
 }
-
-/** Said to the script as the program's own failure, and not as throne's. */
-class Failed extends Error {}
 
 export interface ProgramsDeps {
   readonly host: BoxHost
@@ -50,27 +73,58 @@ export interface ProgramsDeps {
 }
 
 export class Programs {
-  /** The runs that had a container since this machine began: of others there is nothing to end. */
-  private readonly had = new Set<string>()
-  /** Begun one after the other for each run, or two programs would each begin its container. */
-  private readonly beginning = new Map<string, Promise<void>>()
-  constructor(private readonly deps: ProgramsDeps) {}
+  /** What begins or ends a run's container, one after the other. */
+  private readonly turns = new Map<string, Promise<unknown>>()
+  /** The programs that were ended, by the turn that their script had for them: also before they began. */
+  private readonly ended = new Set<string>()
+  private readonly hearing: Hearing
+  /** When each run's container was told last that its script waits. */
+  private readonly told = new Map<string, number>()
+  constructor(private readonly deps: ProgramsDeps) {
+    const { host } = deps
+    this.hearing = new Hearing({
+      follow: (run, id, out, err) => host.boxFollow(run, id, out, err),
+      why: (run) => host.boxWhy(run),
+      fail: (run, why) => host.boxFail(run, why),
+    })
+  }
 
-  /** One call of a script's; what it answers is JSON. `given`: the variables that the run has. */
+  private inTurn<A>(run: string, work: () => Promise<A>): Promise<A> {
+    const mine = (this.turns.get(run) ?? Promise.resolve()).then(work)
+    const over = mine.then(
+      () => undefined,
+      () => undefined,
+    )
+    this.turns.set(run, over)
+    void over.then(() => void (this.turns.get(run) === over && this.turns.delete(run)))
+    return mine
+  }
+
+  /**
+   * One call of a script's; what it answers is JSON. `given`: the variables that the run has. `part` is
+   * aborted as the part of the run that asks is over: nothing begins for it then.
+   */
   async ask(
     run: string,
     op: string,
     body: Readonly<Record<string, unknown>>,
     given: Readonly<Record<string, string>>,
+    part: AbortSignal,
   ): Promise<unknown> {
+    const { turn } = body
     if (typeof body.id !== "string" || !id.test(body.id)) throw new Error("a program has an id")
+    if (typeof turn !== "string" || !id.test(turn)) throw new Error("a program has a turn")
     switch (op) {
       case "start":
-        return this.failing(() => this.start(run, body.id as string, body, given))
+        return this.failing(() => this.start(run, body.id as string, turn, body, given, part))
       case "wait":
         return this.failing(() => this.wait(run, body.id as string, body))
       case "kill":
-        await this.deps.host.boxKill(run, body.id)
+        // It may be on its way there still.
+        if (this.ended.size > 1000) this.ended.clear()
+        this.ended.add(turn)
+        const there = this.hearing.one(run, body.id)?.turn === turn
+        await sure(() => this.deps.host.boxKill(run, body.id as string, turn, there))
         return {}
       default:
         throw new Error("there is no such call")
@@ -91,49 +145,82 @@ export class Programs {
   private async start(
     run: string,
     name: string,
+    turn: string,
     body: Readonly<Record<string, unknown>>,
     given: Readonly<Record<string, string>>,
+    part: AbortSignal,
   ): Promise<{ waits: true; why: string } | { begun: true }> {
     const program = asProgram(body, given)
+    // Looked at after all that takes time, and last of all just before it starts.
+    const wanted = () => {
+      if (part.aborted || this.ended.has(turn)) throw new Failed("it was stopped")
+    }
     // Before a container is begun for it, which costs time and money.
     const files = await this.wanted(paths(body.files, "files"))
     paths(body.keep, "keep")
-    let no = await this.opened(run)
+    let no = await this.opened(run, wanted)
     // Asked again here for a while, and by the script after: neither is counted as its own time.
     for (let n = 0; no?.soon && n < 8; n++) {
       await new Promise((done) => setTimeout(done, placeMs))
-      no = await this.opened(run)
+      no = await this.opened(run, wanted)
     }
     if (no) {
       if (no.soon) return { waits: true, why: no.why }
       throw new Failed(no.why)
     }
     const { host } = this.deps
-    for (const file of files) await sure(() => host.boxPut(run, file.path, this.reading(file)))
-    await sure(() => host.boxStart(run, name, program))
+    for (const file of files)
+      await sure(() => host.boxPut(run, file.path, this.reading(file)), wanted)
+    const { hearing } = this
+    const before = hearing.one(run, name)
+    if (before) {
+      // Its end was asked for, and this is another try: what is left of it is not waited for in vain.
+      for (const late = Date.now() + 10_000; this.ended.has(before.turn) && !before.over;) {
+        if (Date.now() > late) throw new Error("the one before it has not ended yet")
+        await new Promise((done) => setTimeout(done, 50))
+      }
+      // Only one that failed is started again.
+      if (!before.over || before.over.code === 0) {
+        before.turn = turn
+        return { begun: true }
+      }
+    }
+    if (hearing.going(run) >= mostPrograms)
+      throw new Failed(`a run has at most ${mostPrograms} programs at the same time`)
+    const asked = JSON.stringify({ ...program, most: mostSaid })
+    const how = await sure(
+      () => host.boxStart(run, name, turn, before !== undefined, streamOf(asked)),
+      wanted,
+    )
+    if (how === "started") hearing.began(run, name, turn)
+    else
+      hearing.failed(
+        run,
+        name,
+        turn,
+        how === "lost"
+          ? { code: 137, why: "The container that it ran in was lost with it." }
+          : how === "stopped"
+            ? { code: 137, why: "it was stopped" }
+            : { code: 1, why: how.why },
+      )
     return { begun: true }
   }
-  private async opened(run: string) {
-    // Whoever comes meanwhile waits until the job's files are there.
-    for (let other; (other = this.beginning.get(run));) await other
-    const done = Promise.withResolvers<void>()
-    this.beginning.set(run, done.promise)
-    try {
-      this.had.add(run)
-      const { no, isNew } = await this.deps.host.boxOpen(run)
-      if (no || !isNew) return no
-      try {
+  /** Has a container there with the job's files in it; whoever comes meanwhile waits until they are. */
+  private opened(run: string, wanted: () => void) {
+    return this.inTurn(run, async () => {
+      wanted()
+      const { host } = this.deps
+      const { no, isNew } = await host.boxOpen(run)
+      if (no) return no
+      // Should it stop here, whoever comes next puts them there.
+      if (isNew) {
         for (const [path, text] of Object.entries(await this.deps.jobFiles(run)))
-          await sure(() => this.deps.host.boxPut(run, posix.join(work, path), text))
-      } catch (error) {
-        await this.deps.host.boxEnd(run, true)
-        throw error
+          await sure(() => host.boxPut(run, posix.join(work, path), streamOf(text)), wanted)
+        await sure(() => host.boxFilled(run), wanted)
       }
       return null
-    } finally {
-      this.beginning.delete(run)
-      done.resolve()
-    }
+    })
   }
 
   private async wait(
@@ -142,7 +229,12 @@ export class Programs {
     { out, err, ms, keep }: Readonly<Record<string, unknown>>,
   ): Promise<Heard> {
     const { host } = this.deps
-    const heard = await sure(() => host.boxWait(run, name, count(out), count(err), count(ms)))
+    if (Date.now() - (this.told.get(run) ?? 0) > staysMs) {
+      this.told.set(run, Date.now())
+      // One that doesn't hear it is over, or begun anew just now, and is told again soon.
+      void host.boxStays(run).catch(() => this.told.delete(run))
+    }
+    const heard = await this.hearing.wait(run, name, count(out), count(err), count(ms))
     if (heard.over?.code !== 0 || heard.over.why !== undefined) return heard
     // Said to have ended once what it leaves is kept: cut off in between, it is kept again.
     for (const path of paths(keep, "keep")) await this.kept(run, path)
@@ -183,7 +275,7 @@ export class Programs {
   /** Keeps what a program left at this path, a piece at a time, and only once it is all there. */
   private async kept(run: string, path: string): Promise<void> {
     const { files, host } = this.deps
-    const left = await sure(() => host.boxFiles(run, path, mostFiles))
+    const left = await sure(async () => filesIn(await host.boxFiles(run, path, mostFiles)))
     if (left.length === 0) throw new Failed(`it left no ${path}`)
     tooMuch(left, "keep")
     for (const one of left) {
@@ -192,7 +284,7 @@ export class Programs {
       if (at !== path && !at.startsWith(`${path}/`)) throw new Failed(`it left no ${path}`)
       if (one.size > limits.file)
         throw new NoRoom(`a file here is at most ${limits.file >> 20} MB: ${at}`)
-      const aside = `${home}/.throne-keep/${crypto.randomUUID()}`
+      const aside = `${keeping}/${crypto.randomUUID()}`
       try {
         await files.write(aside, new Uint8Array())
         let size = 0
@@ -227,14 +319,50 @@ export class Programs {
     }
   }
 
-  /** A part of a run ended: its container goes, and with `waits` it may have another later. */
-  async over(run: string, waits: boolean): Promise<void> {
-    if (!this.had.has(run)) return
-    this.had.delete(run)
-    await this.deps.host.boxEnd(run, waits)
+  /**
+   * A part of a run ended: its container goes, and the run may have another later, or with `whole` it is
+   * over. By the guard's books: this machine may be another than the one that began it.
+   */
+  async over(run: string, whole: boolean): Promise<void> {
+    const { host } = this.deps
+    this.hearing.end(run)
+    this.told.delete(run)
+    await host.boxEnd(run, whole)
+    // And what was just beginning, before the next part of the run begins anything.
+    if (this.turns.has(run)) await this.inTurn(run, () => host.boxEnd(run, whole))
+  }
+  /** What a machine that fell had not kept whole. */
+  async tidy(): Promise<void> {
+    const { files } = this.deps
+    for (const { path } of await files.under(keeping)) await files.remove(path)
   }
 }
 
+/** A text as a stream of bytes, which passes other isolates without being held there. */
+const streamOf = (text: string): ReadableStream<Uint8Array> => new Response(text).body!
+/** The files that the container's tool lists; it is anybody's word. */
+async function filesIn(from: ReadableStream<Uint8Array>): Promise<BoxFile[]> {
+  let all = ""
+  const text = new TextDecoder()
+  for await (const piece of from) {
+    all += text.decode(piece, { stream: true })
+    if (all.length > mostList) throw new Failed("it left more files than can be listed")
+  }
+  let said: unknown
+  try {
+    said = JSON.parse(all)
+  } catch {
+    throw new Error("the container did not say which files it has")
+  }
+  return Array.isArray(said)
+    ? said.flatMap((one: unknown) => {
+        const { path, size } = one as { path?: unknown; size?: unknown }
+        return typeof path === "string" && Number.isSafeInteger(size) && (size as number) >= 0
+          ? [{ path, size: size as number }]
+          : []
+      })
+    : []
+}
 const count = (of: unknown): number =>
   typeof of === "number" && Number.isSafeInteger(of) && of >= 0 ? of : 0
 const text = (of: unknown): of is string => typeof of === "string" && !of.includes("\0")

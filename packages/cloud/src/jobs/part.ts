@@ -46,15 +46,18 @@ function teller(sdk: PartSdk) {
 /** Runs a program in the run's container (box/box.ts), and waits for it however long that takes. */
 const programsOf =
   (sdk: PartSdk): __Programs =>
-  async ({ said, ...asked }, signal) => {
-    const { id, keep } = asked
+  async ({ said, ...given }, signal) => {
+    const { id, keep } = given
+    /** This try of it, and no later one by the same id: what is ended before it began never begins. */
+    const turn = crypto.randomUUID()
+    const asked = { ...given, turn }
     const call = async <A>(op: string, body: object): Promise<A> => {
       const { status, text } = await sdk.ask(`program/${op}`, JSON.stringify(body))
       const answer = JSON.parse(text) as A & { error?: string }
       if (status >= 300) throw new Error(answer.error ?? "throne did not say why")
       return answer
     }
-    const quit = () => void call("kill", { id }).catch(() => undefined)
+    const quit = () => void call("kill", { id, turn }).catch(() => undefined)
     signal.addEventListener("abort", quit)
     try {
       interface Told {
@@ -81,14 +84,23 @@ const programsOf =
         if (signal.aborted) throw new Error("it was stopped")
         const begun = await call<Told>("start", asked)
         if (begun.over) return ended(begun.over.code, begun.over.why)
+        if (signal.aborted) throw new Error("it was stopped")
         if (!begun.waits) break
         // Another run has the place: throne waited a while, and is asked again.
       }
       const since = Date.now()
       for (;;) {
         // Its lines come soon at first. Each look is one of what a part may ask.
-        const ms = said === undefined ? 50_000 : Date.now() - since < 60_000 ? 2000 : 15_000
-        const more = await call<Told>("wait", { id, out: out.length, err: err.length, ms, keep })
+        const gone = Date.now() - since
+        const ms = said === undefined || gone > 600_000 ? 50_000 : gone < 60_000 ? 2000 : 15_000
+        const more = await call<Told>("wait", {
+          id,
+          turn,
+          out: out.length,
+          err: err.length,
+          ms,
+          keep,
+        })
         out += more.out
         err += more.err
         const end = more.over !== undefined

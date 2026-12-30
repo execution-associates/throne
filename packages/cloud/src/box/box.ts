@@ -8,7 +8,13 @@
 // no other container. The wall is the machine that Cloudflare gives it, which no other run is given.
 //
 // It costs money while it is there, so it ends by itself in every way: this object's alarm ends it at
-// its time, and Cloudflare a little after nobody asks for it any more (`idleMs`).
+// its time, and the machine's guard, which has it on its books, looks every minute whether anybody asks
+// for it any more (`look`). Until it is gone it is ended again and again.
+//
+// Many accounts' objects may be in this isolate, which has 128 MB. So nothing that a container says, and
+// nothing that it is given, is held here: it passes as a stream from or to the machine, which is in an
+// isolate of its account's own (hearing.ts, programs.ts). Of the tool's own short answers so much is read,
+// and no more.
 import { DurableObject } from "cloudflare:workers"
 import { inTime } from "../agents/time.ts"
 import type { Env } from "../guard.ts"
@@ -35,35 +41,39 @@ export interface BoxFile {
   readonly size: number
 }
 
-/** What a program may say, on each of its two ways, before it is ended for it. */
-const mostSaid = 2_000_000
-/** Programs at the same time. */
-const mostPrograms = 8
+/** So much of what the tool answers is read; one that says more is not the tool any more. */
+const mostAnswer = 16_384
 /** How long it stays when nobody asks for it: this object may be gone for a moment, as at a deploy. */
 const idleMs = 120_000
+/** How often that is written down. */
+const askedMs = 15_000
 /** How long it may take to be there, and to answer. */
 const beginMs = 60_000
 const answerMs = 30_000
+/** When it is ended again, where that failed. */
+const againMs = 30_000
 /** How often a run may have a new one, where one was lost. */
 const mostBegun = 3
 const tool = "/usr/local/lib/throne/program"
+const itself = "The container that it ran in is gone: it ended itself, or ran out of memory."
+const timeUp = "The programs of this run have had all the time that they may here, and were ended."
 
 interface State {
   readonly terms: BoxTerms
   /** What it is one of, as its programs are of it. */
   readonly begun: number
+  /** The job's own files are in it. */
+  readonly filled?: true
+  /** Why it is to be ended, or was; and since when it is gone. */
+  readonly over?: string
+  readonly gone?: number
 }
-/** One program that is listened to. */
-interface Listened {
-  out: string
-  err: string
-  over?: { code: number; why?: string }
-  /** Woken as there is more. */
-  more: ReturnType<typeof Promise.withResolvers<void>>
-}
-
 export class Box extends DurableObject<Env> {
-  private readonly heard = new Map<string, Listened>()
+  /** The turns that were ended, also before their program was started. */
+  private readonly killed = new Set<string>()
+  /** How many ask it for something now. */
+  private busy = 0
+  private begins = false
   /** One thing at a time that begins or ends it. */
   private turn: Promise<unknown> = Promise.resolve()
 
@@ -96,292 +106,329 @@ export class Box extends DurableObject<Env> {
         () => undefined,
         () => undefined,
       )
-      .then(() =>
-        this.gone("The container that it ran in is gone: it ended itself, or ran out of memory."),
-      )
+      .then(() => {
+        if (this.container.running) return
+        this.gone(itself)
+        const { state } = this
+        if (state)
+          this.ctx.waitUntil(
+            this.told(state).catch((error: unknown) =>
+              console.error("the end of a container was not told:", message(error)),
+            ),
+          )
+      })
   }
   /** It is not there any more: whatever ran in it is over, and is not run again by itself. */
   private gone(why: string): void {
-    if (this.container.running) return
-    for (const one of this.heard.values())
-      if (!one.over) {
-        one.over = { code: 137, why }
-        one.more.resolve()
-      }
     const { state } = this
-    if (state) this.ctx.waitUntil(this.told(state.terms.id))
+    if (state && state.gone === undefined)
+      this.kv.put("state", { ...state, over: state.over ?? why, gone: Date.now() } satisfies State)
   }
-  private async told(id: string): Promise<void> {
+  private guard() {
     const { GUARDS } = this.env
     const machine = this.kv.get<string>("machine")
-    if (!machine) return
-    await GUARDS.get(GUARDS.idFromString(machine)).boxEnded(id)
+    return machine === undefined ? undefined : GUARDS.get(GUARDS.idFromString(machine))
+  }
+  private async told({ terms, gone }: State): Promise<void> {
+    await this.guard()?.boxEnded(terms.id, gone)
+  }
+  /** Somebody asks for it: while nobody does it is ended. */
+  private async asks<A>(work: () => Promise<A>): Promise<A> {
+    const now = () => {
+      if (Date.now() - (this.kv.get<number>("last") ?? 0) > askedMs) this.kv.put("last", Date.now())
+    }
+    now()
+    this.busy++
+    try {
+      return await work()
+    } finally {
+      this.busy--
+      if (this.state) now()
+    }
+  }
+  /** Somebody waits for what goes on in it. */
+  stays(): Promise<void> {
+    return this.asks(async () => {})
+  }
+  /** Why it is over, or null while it is there. */
+  why(): string | null {
+    const { state } = this
+    return state?.over ?? (this.container.running && state ? null : itself)
   }
 
-  /** Whether one is there, for whoever would else ask for a place. */
-  there(): boolean {
+  /** Whether one is there, for whoever would else ask for a place, and has the job's files. */
+  there(): "there" | "new" | null {
     const { state } = this
-    return this.container.running && state !== undefined && state.terms.until > Date.now()
+    if (!this.container.running || !state || state.over || state.terms.until <= Date.now())
+      return null
+    return state.filled ? "there" : "new"
   }
-  /** Has one there, with what it may; answers whether it is new, and so has nothing in it yet. */
-  open(machine: string, terms: BoxTerms): Promise<boolean> {
+  /**
+   * Has one there, with what it may. "new": it has nothing in it yet; "again": another has to be asked for,
+   * as this one is over; "no": it is not wanted any more.
+   */
+  open(machine: string, terms: BoxTerms): Promise<"there" | "new" | "again" | "no"> {
     return this.inTurn(async () => {
       const { container, state } = this
-      if (container.running && state?.terms.id === terms.id) return false
-      if (container.running) await container.destroy()
+      if (state?.terms.id === terms.id) {
+        const there = this.there()
+        if (there) return there
+        await this.finish(state.over ?? itself)
+        return "again"
+      }
+      if (state && (container.running || state.gone === undefined))
+        await this.finish(state.over ?? "It was ended for another.")
       const begun = (state?.begun ?? 0) + 1
       if (begun > mostBegun)
         throw new Error(`the container of this run was lost ${mostBegun} times: it has no other`)
-      this.heard.clear()
-      this.kv.put("machine", machine)
-      this.kv.put("state", { terms, begun } satisfies State)
-      this.kv.put("asked", { requests: 0, bytes: 0 })
-      // Before it is there, so that it is ended whatever comes.
-      await this.ctx.storage.setAlarm(terms.until)
-      const net = (this.ctx.exports as unknown as { BoxNet(options: object): unknown }).BoxNet({
-        props: { box: this.ctx.id.toString(), script: machine },
-      })
-      await container.interceptAllOutboundHttp(net)
-      await container.interceptOutboundHttps("*", net)
-      const [image] = Object.values(container.images ?? {})
-      if (!image) throw new Error("this throne has no image for its containers")
-      container.start({
-        image,
-        instance: sizes[terms.size - 1] ?? sizes[0],
-        enableInternet: false,
-        entrypoint: ["/usr/local/lib/throne/begin"],
-      })
-      this.lookAfter()
+      this.begins = true
       try {
+        this.kv.put("machine", machine)
+        this.kv.put("state", { terms, begun } satisfies State)
+        this.kv.put("last", Date.now())
+        // Before it is there, so that it is ended whatever comes.
+        await this.ctx.storage.setAlarm(terms.until)
+        const net = (this.ctx.exports as unknown as { BoxNet(options: object): unknown }).BoxNet({
+          props: { box: this.ctx.id.toString(), script: machine },
+        })
+        await container.interceptAllOutboundHttp(net)
+        await container.interceptOutboundHttps("*", net)
+        const [image] = Object.values(container.images ?? {})
+        if (!image) throw new Error("this throne has no image for its containers")
+        // Whoever ends it from here on waits for this to be done, and finds it.
+        if (!(await this.guard()!.boxStands(terms.id))) {
+          await this.finish("It was ended before it began.")
+          return "no"
+        }
+        container.start({
+          image,
+          instance: sizes[terms.size - 1] ?? sizes[0],
+          enableInternet: false,
+          entrypoint: ["/usr/local/lib/throne/begin"],
+        })
+        this.lookAfter()
         const answer = await inTime(this.run([tool, "files", "/work", "0"]), beginMs)
         if (answer.code !== 0) throw new Error(answer.err || "it does not answer")
-        return true
+        return "new"
       } catch (error) {
-        await container.destroy().catch(() => undefined)
+        await this.finish("It did not begin.").catch(() => undefined)
         throw new Error(`the container did not begin: ${message(error)}`)
+      } finally {
+        this.begins = false
       }
     })
+  }
+  /** The job's own files are in it: until this was said they are put there again. */
+  filled(): void {
+    const { state } = this
+    if (state) this.kv.put("state", { ...state, filled: true } satisfies State)
   }
 
   // ---- files ---------------------------------------------------------------------------------
 
   /** Puts a file at this path, in folders that are made for it. */
-  async put(path: string, from: ReadableStream<Uint8Array> | string): Promise<void> {
-    const stdin = typeof from === "string" ? new Blob([from]).stream() : from
-    const { code, err } = await this.run([tool, "put", path], stdin)
-    if (code !== 0) throw new Error(`${path} could not be put into the container: ${tail(err)}`)
-  }
-  /** The files at this path, or in this folder, `most` and one more at the most. */
-  async files(path: string, most: number): Promise<BoxFile[]> {
-    const { code, out, err } = await this.run([tool, "files", path, String(most)])
-    if (code !== 0) throw new Error(`${path} could not be looked for: ${tail(err)}`)
-    const said: unknown = JSON.parse(out)
-    if (!Array.isArray(said)) throw new Error("the container answers nonsense")
-    return said.flatMap((one: unknown) => {
-      const { path: at, size } = one as { path?: unknown; size?: unknown }
-      return typeof at === "string" && Number.isSafeInteger(size) && (size as number) >= 0
-        ? [{ path: at, size: size as number }]
-        : []
+  put(path: string, from: ReadableStream<Uint8Array>): Promise<void> {
+    return this.asks(async () => {
+      const { code, err } = await this.run([tool, "put", path], from)
+      if (code !== 0) throw new Error(`${path} could not be put into the container: ${tail(err)}`)
     })
   }
+  /** The files at this path, or in this folder, `most` and one more at the most, as the tool says them. */
+  files(path: string, most: number): Promise<ReadableStream<Uint8Array>> {
+    return this.passing([tool, "files", path, String(most)])
+  }
   /** So many bytes of the file at this path: fewer is an error where they are read. */
-  async get({ path, size }: BoxFile): Promise<ReadableStream<Uint8Array>> {
-    const process = await this.exec([tool, "get", path, String(size)])
-    void new Response(process.stderr).text().catch(() => undefined)
-    return process.stdout!
+  get({ path, size }: BoxFile): Promise<ReadableStream<Uint8Array>> {
+    return this.passing([tool, "get", path, String(size)])
+  }
+  /** What the tool says to this, as it comes: whoever asked reads it, and nobody here. */
+  private passing(argv: string[]): Promise<ReadableStream<Uint8Array>> {
+    return this.asks(async () => (await this.exec(argv, "ignore")).stdout!)
   }
 
   // ---- programs ------------------------------------------------------------------------------
 
   /**
    * Starts a program, once: asked again by the same id, that one goes on, or has ended. One that a
-   * container was lost with is said to have failed, once, and is not started again by itself.
+   * container was lost with is "lost", once, and is not started again by itself. `anew`: the one before
+   * failed, and this is another try. `turn` is who asks: one whose turn was ended meanwhile starts nothing.
+   * `asked` is the program (programs.ts), for the tool alone to read, so that no secret is among its arguments.
    */
-  async start(id: string, program: Program): Promise<void> {
-    const { state } = this
-    if (!state || !this.container.running) throw new Error("there is no container")
-    const had = this.kv.get<number>(`program:${id}`)
-    if (this.heard.has(id)) {
-      const one = this.heard.get(id)!
-      // It failed, and is asked for again: that is another try.
-      if (!one.over || one.over.code === 0) return
-      this.heard.delete(id)
-      await this.run([tool, "forget", id])
-    } else if (had !== undefined && had !== state.begun) {
-      this.kv.delete(`program:${id}`)
-      this.heard.set(id, {
-        out: "",
-        err: "",
-        over: { code: 137, why: "The container that it ran in was lost with it." },
-        more: Promise.withResolvers(),
-      })
-      return
-    }
-    if ([...this.heard.values()].filter((one) => !one.over).length >= mostPrograms)
-      throw new Error(`a run has at most ${mostPrograms} programs at the same time`)
-    this.kv.put(`program:${id}`, state.begun)
-    const listened: Listened = { out: "", err: "", more: Promise.withResolvers() }
-    this.heard.set(id, listened)
-    // By its input, so that no secret is among its arguments.
-    const { code, err } = await this.run(
-      [tool, "start", id],
-      new Blob([JSON.stringify({ ...program, most: mostSaid })]).stream(),
-    )
-    if (code !== 0) {
-      listened.over = { code: 1, why: `it could not be started: ${tail(err)}` }
-      listened.more.resolve()
-      return
-    }
-    this.ctx.waitUntil(this.listen(id, listened))
-  }
-  private async listen(id: string, into: Listened): Promise<void> {
-    const text = { out: new TextDecoder(), err: new TextDecoder() }
-    const at = { out: 0, err: 0 }
-    for (let tries = 0; tries < 3 && this.container.running; tries++) {
-      try {
-        const process = await this.exec([tool, "follow", id, String(at.out), String(at.err)])
-        void new Response(process.stderr).text().catch(() => undefined)
-        for await (const { kind, what } of pieces(process.stdout!)) {
-          tries = 0
-          if (kind === "x") {
-            const { code, why } = JSON.parse(new TextDecoder().decode(what)) as {
-              code?: unknown
-              why?: unknown
-            }
-            into.over = {
-              code: typeof code === "number" ? code : 1,
-              ...(typeof why === "string" ? { why: why.slice(0, 1000) } : {}),
-            }
-            into.more.resolve()
-            return
-          }
-          if (kind !== "o" && kind !== "e") continue
-          const way = kind === "o" ? "out" : "err"
-          at[way] += what.length
-          // Its own keeper stops at this; what is there is root, and may have put another in its place.
-          if (at[way] > mostSaid + 65_536) throw new Error("it says too much")
-          into[way] += text[way].decode(what, { stream: true })
-          into.more.resolve()
-        }
-      } catch (error) {
-        console.error("a program was not heard:", message(error))
-      }
-      await new Promise((done) => setTimeout(done, 500))
-    }
-    if (into.over) return
-    // Nothing starts in it any more: too many processes, no memory, no disk. It is of no use.
-    if (this.container.running)
-      await this.finish("The container that it ran in stopped answering, and was ended.")
-    into.over ??= { code: 137, why: "The container that it ran in is gone." }
-    into.more.resolve()
-  }
-  /** What it has said since so many characters of each: as soon as it is over, or after `ms`. */
-  async wait(id: string, out: number, err: number, ms: number): Promise<Heard> {
-    const one = this.heard.get(id)
-    if (!one) {
+  start(
+    id: string,
+    turn: string,
+    anew: boolean,
+    asked: ReadableStream<Uint8Array>,
+  ): Promise<"started" | "lost" | "stopped" | { readonly why: string }> {
+    return this.asks(async () => {
       const { state } = this
-      if (this.container.running && this.kv.get<number>(`program:${id}`) === state?.begun) {
-        // This object is new, and the program isn't.
-        const listened: Listened = { out: "", err: "", more: Promise.withResolvers() }
-        this.heard.set(id, listened)
-        this.ctx.waitUntil(this.listen(id, listened))
-        return this.wait(id, out, err, ms)
+      if (!state || state.over || !this.container.running) throw new Error("there is no container")
+      const had = this.kv.get<number>(`program:${id}`)
+      if (!anew && had !== undefined && had !== state.begun) {
+        this.kv.delete(`program:${id}`)
+        return "lost"
       }
-      return {
-        out: "",
-        err: "",
-        over: { code: 137, why: "The container that it ran in is gone, and it with it." },
-      }
-    }
-    const late = Date.now() + Math.min(Math.max(ms, 0), 50_000)
-    while (!one.over && Date.now() < late) {
-      one.more = Promise.withResolvers()
-      let timer: ReturnType<typeof setTimeout> | undefined
-      await Promise.race([
-        one.more.promise,
-        new Promise<void>((done) => void (timer = setTimeout(done, late - Date.now()))),
-      ])
-      clearTimeout(timer)
-    }
-    return {
-      out: one.out.slice(out),
-      err: one.err.slice(err),
-      ...(one.over ? { over: one.over } : {}),
-    }
+      if (anew) await this.run([tool, "forget", id])
+      if (this.killed.has(turn)) return "stopped"
+      this.kv.put(`program:${id}`, state.begun)
+      const { code, err } = await this.run([tool, "start", id], asked)
+      if (code !== 0) return { why: `it could not be started: ${tail(err)}` }
+      // Too soon to be ended there as that was asked for.
+      if (this.killed.has(turn)) await this.run([tool, "kill", id])
+      return "started"
+    })
   }
-  /** Ends it, and all that it started and left in its session. */
-  async kill(id: string): Promise<void> {
-    if (this.container.running && this.heard.has(id)) await this.run([tool, "kill", id])
+  /** What a program says from so many bytes of each way on, and how it ended (hearing.ts). */
+  follow(id: string, out: number, err: number): Promise<ReadableStream<Uint8Array>> {
+    return this.passing([tool, "follow", id, String(out), String(err)])
+  }
+  /**
+   * Ends a program, and all that it started and left in its session, where it is `there`; and has it not
+   * start where it is on its way.
+   */
+  async kill(id: string, turn: string, there: boolean): Promise<void> {
+    if (this.killed.size > 1000) this.killed.clear()
+    this.killed.add(turn)
+    if (there && this.container.running) await this.run([tool, "kill", id])
   }
 
   // ---- what it asks of the web (net.ts) --------------------------------------------------------
 
-  /** Counts so many requests and bytes; false once that is more than it may. */
-  asked(requests: number, carried: number): boolean {
+  /**
+   * Counts so many requests and bytes, of the whole run; bytes that were counted ahead may be given back.
+   * "spent" once that is more than it may: then nothing is written down any more, and the container ends.
+   */
+  asked(requests: number, carried: number): "fine" | "spent" | "over" {
     const { state } = this
-    if (!state) return false
+    if (!state || state.over) return "over"
     const had = this.kv.get<{ requests: number; bytes: number }>("asked") ?? {
       requests: 0,
       bytes: 0,
     }
-    const now = { requests: had.requests + requests, bytes: had.bytes + Math.max(0, carried) }
-    this.kv.put("asked", now)
-    return now.requests <= state.terms.requests && now.bytes <= state.terms.bytes
+    const within = (one: { requests: number; bytes: number }) =>
+      one.requests <= state.terms.requests && one.bytes <= state.terms.bytes
+    if (within(had)) {
+      const now = {
+        requests: had.requests + requests,
+        bytes: Math.max(0, had.bytes + (Number.isSafeInteger(carried) ? carried : 0)),
+      }
+      this.kv.put("asked", now)
+      if (within(now)) return "fine"
+    }
+    this.endSoon(
+      "The programs of this run have asked as much of the web as those of one run may, and were ended.",
+    )
+    return "spent"
   }
 
   // ---- its end -------------------------------------------------------------------------------
 
   /**
-   * Ends it. `waits`: the run goes on later, with a new one, in which its programs may be started
-   * again. Asked of a run that never had one, it does nothing.
+   * Ends it. The run goes on later with a new one, in which its programs may be started again, or with
+   * `whole` it is over and nothing of it is left here. Fails while the container is there still.
    */
-  end(waits: boolean): Promise<void> {
+  end(whole: boolean, why: string): Promise<void> {
     return this.inTurn(async () => {
-      if (!this.state) return
-      await this.finish("It was ended with its run.")
-      this.heard.clear()
-      if (waits) {
-        const kept = Array.from(this.kv.list({ prefix: "program:" }), ([name]) => name)
-        for (const name of kept) this.kv.delete(name)
-        this.kv.delete("state")
-      } else await this.ctx.storage.deleteAll()
+      if (this.state) await this.finish(why)
+      else if (this.container.running) await this.destroyed()
+      this.killed.clear()
       await this.ctx.storage.deleteAlarm()
+      if (whole) return void (await this.ctx.storage.deleteAll())
+      const kept = Array.from(this.kv.list({ prefix: "program:" }), ([name]) => name)
+      for (const name of kept) this.kv.delete(name)
+      this.kv.delete("state")
     })
   }
+  /** What its guard asks each minute of one on its books; one that nobody asks for, or that is late, is ended. */
+  async look(id: string): Promise<"there" | "unknown" | { at: number | null }> {
+    const { state } = this
+    if (this.begins) return "there"
+    if (state?.terms.id !== id) return "unknown"
+    if (this.container.running) {
+      const idle = this.busy === 0 && Date.now() - (this.kv.get<number>("last") ?? 0) > idleMs
+      if (!state.over && !idle && state.terms.until > Date.now()) return "there"
+      await this.endThis(
+        state.terms.until > Date.now() ? "Nobody asked for it any more, and it was ended." : timeUp,
+      )
+    }
+    return { at: this.state?.gone ?? null }
+  }
+  /** Ends the one that is there now, and leaves what is written of it. */
+  endThis(why: string): Promise<void> {
+    const id = this.state?.terms.id
+    return this.inTurn(async () => {
+      if (id !== undefined && this.state?.terms.id === id) await this.finish(why)
+    })
+  }
+  private endSoon(why: string): void {
+    this.ctx.waitUntil(
+      this.endThis(why).catch((error: unknown) =>
+        console.error("a container was not ended:", message(error)),
+      ),
+    )
+  }
+  /** Ends it and tells its guard. Where that fails it is done again by the alarm, until it is done. */
   private async finish(why: string): Promise<void> {
     const { state } = this
-    if (this.container.running) await this.container.destroy()
+    if (!state) return
+    // Written first, so that whoever hears of its end hears why.
+    if (state.over === undefined) this.kv.put("state", { ...state, over: why } satisfies State)
+    await this.ctx.storage.setAlarm(Date.now() + againMs)
+    await this.destroyed()
     this.gone(why)
-    if (state) await this.told(state.terms.id)
+    await this.told(this.state!)
+    await this.ctx.storage.deleteAlarm()
+  }
+  private async destroyed(): Promise<void> {
+    for (let n = 0; this.container.running && n < 3; n++)
+      try {
+        await inTime(this.container.destroy(), answerMs)
+      } catch (error) {
+        console.error("a container was not ended:", message(error))
+        await new Promise((done) => setTimeout(done, 500))
+      }
+    if (this.container.running) throw new Error("the container is there still")
   }
   override async alarm(): Promise<void> {
     const { state } = this
     if (!state) return
-    const minutes = Math.round((state.terms.until - Date.now()) / 60_000)
-    if (minutes > 0) return void (await this.ctx.storage.setAlarm(state.terms.until))
-    // Again, should it fail: Cloudflare has an alarm come back that threw.
-    await this.finish(
-      "The programs of this run have had all the time that they may here, and were ended.",
-    )
+    if (state.over === undefined && state.terms.until - Date.now() > 500)
+      return void (await this.ctx.storage.setAlarm(state.terms.until))
+    try {
+      await this.endThis(state.over ?? timeUp)
+    } catch (error) {
+      // Cloudflare has an alarm that threw come back a few times only.
+      console.error("a container was not ended:", message(error))
+      await this.ctx.storage.setAlarm(Date.now() + againMs)
+    }
   }
 
-  private exec(argv: string[], stdin?: ReadableStream<Uint8Array>): Promise<ExecProcess> {
+  private exec(
+    argv: string[],
+    stderr: "pipe" | "ignore",
+    stdin?: ReadableStream<Uint8Array>,
+  ): Promise<ExecProcess> {
     return this.container.exec(argv, {
       env: {
         PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         LANG: "C.UTF-8",
       },
+      stdout: "pipe",
+      // Of what nobody reads nothing comes here at all.
+      stderr,
       ...(stdin ? { stdin } : {}),
     })
   }
   /** One of the tool's own calls, whose answer is short. */
   private async run(argv: string[], stdin?: ReadableStream<Uint8Array>) {
-    const process = await inTime(this.exec(argv, stdin), beginMs)
+    const process = await inTime(this.exec(argv, "pipe", stdin), beginMs)
     const read = async (from: ReadableStream<Uint8Array> | undefined) => {
       let all = ""
       const text = new TextDecoder()
       for await (const piece of from ?? []) {
-        if (all.length < 1_000_000) all += text.decode(piece, { stream: true })
+        all += text.decode(piece, { stream: true })
+        // What is left is not asked for, which ends whoever says it.
+        if (all.length > mostAnswer) break
       }
       return all
     }
@@ -395,27 +442,3 @@ export class Box extends DurableObject<Env> {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const tail = (text: string) => text.trim().slice(-300)
-
-/** What `program follow` says, piece by piece: a letter, four bytes of length, and so many bytes. */
-export async function* pieces(
-  from: AsyncIterable<Uint8Array>,
-): AsyncGenerator<{ kind: string; what: Uint8Array }> {
-  let left = new Uint8Array()
-  for await (const more of from) {
-    const all = new Uint8Array(left.length + more.length)
-    all.set(left)
-    all.set(more, left.length)
-    let at = 0
-    while (all.length - at >= 5) {
-      const size = new DataView(all.buffer, at + 1).getUint32(0)
-      if (size > 1 << 20) throw new Error("the container answers nonsense")
-      if (all.length - at - 5 < size) break
-      yield {
-        kind: String.fromCharCode(all[at]!),
-        what: all.subarray(at + 5, at + 5 + size),
-      }
-      at += 5 + size
-    }
-    left = all.slice(at)
-  }
-}

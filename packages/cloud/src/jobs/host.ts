@@ -16,7 +16,7 @@ import { foreign } from "../settings.ts"
 import { type CheckCall, checkMs } from "../../../server/src/jobs/hook-check.ts"
 import type { Modules } from "./modules.ts"
 import type { PartEnv, PartSdk } from "./part.ts"
-import { type BoxFile, boxOf, type Heard, type Program } from "../box/box.ts"
+import { type BoxFile, boxOf } from "../box/box.ts"
 
 /** The library, Effect and what starts a script: each module's code, and what it needs of the others. */
 interface Kit {
@@ -181,17 +181,22 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   }
   /** Has one there for this run; `no`: why not, `soon` when it is worth asking again in a moment. */
   async boxOpen(run: string): Promise<{ no: Refusal | null; isNew: boolean }> {
-    const box = this.box(run)
-    if (await box.there()) return { no: null, isNew: false }
-    try {
-      return await this.boxBegun(run)
-    } catch {
-      // Cloudflare fails to begin one now and then, above all just after a deploy: another is tried once.
-      await new Promise((done) => setTimeout(done, 2000))
-      return this.boxBegun(run)
+    const there = await this.box(run).there()
+    if (there) return { no: null, isNew: there === "new" }
+    for (let failed = false; ;) {
+      try {
+        const begun = await this.boxBegun(run)
+        if (begun) return begun
+      } catch (error) {
+        // Cloudflare fails to begin one now and then, above all just after a deploy: another is tried once.
+        if (failed) throw error
+        failed = true
+        await new Promise((done) => setTimeout(done, 2000))
+      }
     }
   }
-  private async boxBegun(run: string): Promise<{ no: Refusal | null; isNew: boolean }> {
+  /** Undefined where the one that was on the books is over: it is asked for anew. */
+  private async boxBegun(run: string): Promise<{ no: Refusal | null; isNew: boolean } | undefined> {
     const { guard } = this
     let terms
     try {
@@ -208,32 +213,70 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
     }
     if (!("id" in terms)) return { no: terms, isNew: false }
     try {
-      return { no: null, isNew: await this.box(run).open(this.ctx.props.machine, terms) }
+      const how = await this.box(run).open(this.ctx.props.machine, terms)
+      if (how === "again") return undefined
+      if (how !== "no") return { no: null, isNew: how === "new" }
+      return {
+        no: {
+          limit: "container_minutes",
+          why: "The programs of this run were ended before they began.",
+          until: null,
+        },
+        isNew: false,
+      }
     } catch (error) {
       await guard.boxEnded(terms.id)
       throw error
     }
   }
-  boxPut(run: string, path: string, from: ReadableStream<Uint8Array> | string): Promise<void> {
+  // What goes in and what comes out passes here, and is read by the machine alone (box/box.ts).
+  boxPut(run: string, path: string, from: ReadableStream<Uint8Array>): Promise<void> {
     return this.box(run).put(path, from)
   }
-  boxStart(run: string, id: string, program: Program): Promise<void> {
-    return this.box(run).start(id, program)
+  /** The job's own files are in it now. */
+  async boxFilled(run: string): Promise<void> {
+    await this.box(run).filled()
   }
-  boxWait(run: string, id: string, out: number, err: number, ms: number): Promise<Heard> {
-    return this.box(run).wait(id, out, err, ms)
+  boxStart(
+    run: string,
+    id: string,
+    turn: string,
+    anew: boolean,
+    asked: ReadableStream<Uint8Array>,
+  ): Promise<"started" | "lost" | "stopped" | { readonly why: string }> {
+    return this.box(run).start(id, turn, anew, asked)
   }
-  boxKill(run: string, id: string): Promise<void> {
-    return this.box(run).kill(id)
+  boxFollow(
+    run: string,
+    id: string,
+    out: number,
+    err: number,
+  ): Promise<ReadableStream<Uint8Array>> {
+    return this.box(run).follow(id, out, err)
   }
-  boxFiles(run: string, path: string, most: number): Promise<BoxFile[]> {
+  boxKill(run: string, id: string, turn: string, there: boolean): Promise<void> {
+    return this.box(run).kill(id, turn, there)
+  }
+  boxFiles(run: string, path: string, most: number): Promise<ReadableStream<Uint8Array>> {
     return this.box(run).files(path, most)
   }
   boxGet(run: string, file: BoxFile): Promise<ReadableStream<Uint8Array>> {
     return this.box(run).get(file)
   }
-  boxEnd(run: string, waits: boolean): Promise<void> {
-    return this.box(run).end(waits)
+  /** Its script waits for what goes on in it. */
+  boxStays(run: string): Promise<void> {
+    return this.box(run).stays()
+  }
+  /** Why it is over; null while it is there. */
+  async boxWhy(run: string): Promise<string | null> {
+    return this.box(run).why()
+  }
+  boxFail(run: string, why: string): Promise<void> {
+    return this.box(run).endThis(why)
+  }
+  /** Its container goes, by the guard's books, and with `whole` all that is kept of the run beside it. */
+  async boxEnd(run: string, whole: boolean): Promise<void> {
+    if (this.env.BOXES) await this.guard.boxOver(run, whole)
   }
 
   /**

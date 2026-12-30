@@ -20,8 +20,15 @@ const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
 const read = (from: ReadableStream<Uint8Array> | undefined) =>
   from ? new Response(from).arrayBuffer().then((all) => new Uint8Array(all)) : new Uint8Array()
 
+/** What a test has them do: how long one takes to begin, how often ending one fails, and one that is gone without a word. */
+export const how = { beginMs: 0, failsToEnd: 0, vanish: false, hollow: false, begun: 0 }
+
 class Stand implements Container {
-  running = false
+  private there = false
+  get running(): boolean {
+    if (how.vanish) this.there = false
+    return this.there
+  }
   readonly images = { box: "an-image" }
   private files = new Map<string, Uint8Array>()
   private programs = new Map<string, Program>()
@@ -29,11 +36,11 @@ class Stand implements Container {
   private net: { fetch(request: Request): Promise<Response> } | undefined
   /** How it was started, for a program that says it. */
   private how: object = {}
-  private idle: ReturnType<typeof setTimeout> | undefined
 
   start(options: Parameters<Container["start"]>[0]): void {
     if (this.running) throw new Error("it runs already")
-    this.running = true
+    this.there = true
+    how.begun++
     this.how = options
     this.files = new Map()
     this.programs = new Map()
@@ -43,8 +50,11 @@ class Stand implements Container {
     return this.ends.promise
   }
   async destroy(): Promise<void> {
-    clearTimeout(this.idle)
-    this.running = false
+    if (how.failsToEnd > 0) {
+      how.failsToEnd--
+      throw new Error("the test had it stay")
+    }
+    this.there = false
     for (const one of this.programs.values()) one.end()
     this.ends.resolve()
   }
@@ -58,6 +68,7 @@ class Stand implements Container {
     if (!this.running) throw new Error("exec() requires a running container.")
     const [, op, ...given] = argv as [string, string, ...string[]]
     if (op === "follow") return this.follow(given[0]!, Number(given[1]), Number(given[2]))
+    if (op === "files" && given[0] === "/work") await wait(how.beginMs)
     let code = 0
     let out: Uint8Array = new Uint8Array()
     let err = ""
@@ -113,6 +124,12 @@ class Stand implements Container {
     }
     const stdout = new ReadableStream<Uint8Array>({
       pull: async (into) => {
+        // Its tool was put aside for one that says nothing, without end.
+        if (how.hollow) {
+          const none = new Uint8Array(5 * 13_000)
+          for (let n = 0; n < none.length; n += 5) none[n] = 46
+          return into.enqueue(none)
+        }
         for (;;) {
           const over = one.over
           let more = false
@@ -180,12 +197,38 @@ class Stand implements Container {
         to.out += "done\n"
         return 0
       }
+      case "say":
+        // So many characters, by the number of the line that each is on.
+        for (let n = 0; to.out.length < Number(first); n++) to.out += `${n} low tide ⚓\n`
+        return 0
+      case "add": {
+        const had = this.files.get(at(first))
+        this.files.set(at(first), bytes.encode(`${had ? text.decode(had) : ""}x`))
+        await wait(Number(second))
+        return 0
+      }
+      case "ask": {
+        // Asks for it so many times, whatever it is answered.
+        let last = 0
+        for (let n = 0; n < Number(second) && this.running; n++)
+          last = (await this.net!.fetch(new Request(first))).status
+        to.out += last
+        await wait(20_000)
+        return 0
+      }
+      case "break": {
+        // Asks for something large, and leaves after the first of it.
+        const from = (await this.net!.fetch(new Request(first))).body!.getReader()
+        await from.read()
+        await from.cancel().catch(() => undefined)
+        return 0
+      }
       case "flood":
         while (this.running && !to.over && to.out.length < most) to.out += "x".repeat(65_536)
         to.over = { code: 137, why: "it said more than 2 MB: have it write that to a file" }
         return 137
       case "crash":
-        this.running = false
+        this.there = false
         this.ends.reject(new Error("exit code 137"))
         return 137
       case "fetch": {

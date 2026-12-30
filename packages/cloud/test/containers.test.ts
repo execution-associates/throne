@@ -330,6 +330,291 @@ test("a machine that is switched off, or deleted, leaves none", async () => {
   }
 }, 90_000)
 
+// ---- what goes wrong as one begins, is asked too much of, or won't go ---------------------------
+
+const doors = (who: Who, what: string, more: Record<string, string> = {}) =>
+  who.get("/", { headers: { "x-test-does": what, ...more } })
+const stands = async (how: object) =>
+  (await ann.get("/", { headers: { "x-test-how": JSON.stringify(how) } })).json() as Promise<any>
+const only = (more: object) =>
+  (meter.terms = {
+    limits: {
+      container_minutes: 600,
+      containers_at_once: 5,
+      container_run_minutes: 10,
+      container_size: 1,
+      ...more,
+    },
+    since: 0,
+    until: null,
+  })
+interface Row {
+  readonly since: number
+  readonly ended: number | null
+  readonly seen: number | null
+  readonly kept: number
+}
+const rows = (id: string) =>
+  onDisk("limits_boxes").filter((one) => one.run === id) as unknown as Row[]
+
+test("cancelled while it waits for a place, or as its container begins, a run starts no program", async () => {
+  const who = as("account-late-1", true)
+  only({ containers_at_once: 1 })
+  try {
+    await make(who, "holds", `return yield* Command.run(["count", "9000"])`)
+    await make(who, "waits", `return yield* Command.run(["count", "600000"])`)
+    const one = await begun(who, "holds")
+    await until(async () => rows(one).length === 1)
+    const two = await begun(who, "waits")
+    await Bun.sleep(4000)
+    await who.tool("cancel_run", { run: two })
+    await ended(who, two)
+    await ended(who, one)
+    await Bun.sleep(8000)
+    expect(rows(two)).toEqual([])
+
+    await stands({ beginMs: 5000 })
+    const three = await begun(who, "waits")
+    await until(async () => rows(three).length === 1)
+    await who.tool("cancel_run", { run: three })
+    await ended(who, three)
+    await until(async () => rows(three).every((one) => one.ended !== null), 20_000)
+    await Bun.sleep(5000)
+    expect(rows(three).filter((one) => one.ended === null)).toEqual([])
+  } finally {
+    await stands({ beginMs: 0 })
+    meter.terms = null
+  }
+}, 120_000)
+
+test("a time limit that passes as the container begins starts nothing, and the next try is the only one", async () => {
+  await stands({ beginMs: 5000 })
+  try {
+    expect(
+      await does(
+        ann,
+        `const late = yield* Command.run(["add", "/sent", "600000"]).pipe(Effect.timeout("500 millis"), Effect.catchCause(() => Effect.succeed("late")))
+  yield* Effect.promise(() => new Promise((done) => setTimeout(done, 8000)))
+  const none = yield* all(Command.run(["cat", "/sent"]))
+  const step = yield* Step.run("send", { retries: 2, backoff: "1 second" }, Effect.suspend(() => {
+    const first = !(globalThis as any).again
+    ;(globalThis as any).again = true
+    return Command.run(["add", "/sent", first ? "600000" : "0"]).pipe(Effect.timeout(first ? "1 second" : "60 seconds"), Effect.catchCause(() => Effect.fail(new Error("too late"))))
+  }))
+  return { late, none, sent: (yield* Command.run(["cat", "/sent"])).out }`,
+      ),
+    ).toEqual({
+      late: "late",
+      none: { failed: expect.stringContaining("No such file"), code: 1 },
+      // Once by each try of the step: what was cut off had begun by then.
+      sent: "xx",
+    })
+  } finally {
+    await stands({ beginMs: 0 })
+  }
+}, 120_000)
+
+test("the machine falls as the container begins: the job's own files are there all the same", async () => {
+  await stands({ beginMs: 6000 })
+  try {
+    for (const both of [false, true]) {
+      const name = `falls-${both}`
+      await make(ann, name, `return (yield* Command.run(["cat", "words.txt"])).out`, {
+        files: { "words.txt": "my own words" },
+      })
+      const id = await begun(ann, name)
+      await until(async () => rows(id).length === 1)
+      if (both) await doors(ann, "fall-box", { "x-test-run": id })
+      await doors(ann, "fall")
+      const { run, output } = await ended(ann, id)
+      expect({ error: run.error, output }).toEqual({ error: null, output: "my own words" })
+    }
+  } finally {
+    await stands({ beginMs: 0 })
+  }
+}, 120_000)
+
+test("past what it may ask of the web nothing more is counted, the container ends, and the script hears why", async () => {
+  const who = as("account-web-11", true)
+  hosts.set("tides.example", () => new Response("low"))
+  only({ container_requests: 5 })
+  /** The number of requests that is written down, as V8 writes one: after its name an I, and seven bits a byte. */
+  const asked = () =>
+    onDisk("_cf_KV")
+      .filter((one) => one.key === "asked")
+      .map((one) => {
+        const bytes = Buffer.from(one.value as Uint8Array)
+        let at = bytes.indexOf("requests") + "requests".length + 1
+        let n = 0
+        for (let by = 1; ; by *= 128) {
+          n += (bytes[at]! & 127) * by
+          if (bytes[at++]! < 128) return n / 2
+        }
+      })
+  try {
+    await make(
+      who,
+      "asks",
+      `const first = yield* all(Command.run(["ask", "https://tides.example/", "300"]))
+  const again = yield* all(Command.run(["ask", "https://tides.example/", "1000000"]))
+  return { first, again }`,
+    )
+    const id = await begun(who, "asks")
+    let most = 0
+    const look = setInterval(() => {
+      for (const one of asked()) most = Math.max(most, one)
+    }, 50)
+    const { output } = await ended(who, id)
+    clearInterval(look)
+    expect(output.first).toEqual({
+      failed: expect.stringContaining("asked as much of the web"),
+      code: 137,
+    })
+    // A second container of the run has nothing left either.
+    expect(output.again).toMatchObject({ code: 137 })
+    expect(most).toBeLessThanOrEqual(6)
+    expect(most).toBeGreaterThan(0)
+  } finally {
+    meter.terms = null
+  }
+}, 120_000)
+
+test("what is broken off is counted, and another port is none of the web's", async () => {
+  const who = as("account-web-12", true)
+  hosts.set("tides.example", () => new Response(new Uint8Array(3_000_000)))
+  only({ container_mb: 10 })
+  try {
+    expect(
+      await does(
+        who,
+        `const port = (yield* Command.run(["fetch", "http://tides.example:8443/"])).out
+  for (let n = 0; n < 3; n++) yield* Command.run(["break", "https://tides.example/"])
+  return { port, last: yield* all(Command.run(["ask", "https://tides.example/", "5"])) }`,
+      ),
+    ).toEqual({
+      port: expect.stringContaining("own ports"),
+      last: { failed: expect.stringContaining("asked as much of the web"), code: 137 },
+    })
+  } finally {
+    meter.terms = null
+  }
+}, 60_000)
+
+test("the time and the web of a run are those of all its containers, and it hears that its time was up", async () => {
+  const who = as("account-time-1", true)
+  only({ container_run_minutes: 0.2 })
+  try {
+    const long = `yield* all(Command.run(["count", "60000"]))`
+    expect(await does(who, `return [${long}, ${long}]`)).toEqual([
+      { failed: expect.stringContaining("all the time that they may"), code: 137 },
+      { failed: expect.stringContaining("all together"), code: 1 },
+    ])
+    // Also once it had stopped to wait.
+    expect(
+      await does(
+        who,
+        `yield* Step.run("one", Command.run(["count", "9000"]))
+  yield* sleep("1 second")
+  return ${long}`,
+      ),
+    ).toMatchObject({ failed: expect.stringMatching(/all together|all the time that they may/) })
+  } finally {
+    meter.terms = null
+  }
+}, 120_000)
+
+test("switched off as one just begins, it ends too, and no other begins", async () => {
+  const who = as("account-off-22", true)
+  only({})
+  meter.slow = 3000
+  try {
+    await make(who, "long", `return yield* Command.run(["count", "600000"])`)
+    const { asks } = meter
+    const id = await begun(who, "long")
+    // Asked first whether the run may begin, and then for its container. The meter has said yes to that,
+    // and it wasn't heard yet.
+    await until(async () => meter.asks === asks + 2)
+    only({ container_minutes: 0 })
+    expect((await doors(who, "end-containers")).status).toBe(200)
+    const { run } = await ended(who, id)
+    expect(run.error).toContain("no programs")
+    expect(rows(id).filter((one) => one.ended === null)).toEqual([])
+  } finally {
+    meter.slow = 0
+    meter.terms = null
+  }
+}, 60_000)
+
+test("one that won't go is ended until it does, and stands on the books until then", async () => {
+  const who = as("account-stay-1", true)
+  await make(who, "long", `return yield* Command.run(["count", "600000"])`)
+  const id = await begun(who, "long")
+  await until(async () => rows(id).length === 1)
+  await Bun.sleep(2000)
+  await stands({ failsToEnd: 8 })
+  await who.tool("cancel_run", { run: id })
+  await Bun.sleep(5000)
+  expect(rows(id)).toMatchObject([{ ended: null }])
+  await until(async () => rows(id)[0]!.ended !== null, 100_000)
+  expect((await stands({})).failsToEnd).toBe(0)
+}, 150_000)
+
+test("one that is gone without a word is off the books in two minutes, since it was last there", async () => {
+  const who = as("account-gone-1", true)
+  await make(who, "long", `return yield* all(Command.run(["count", "600000"]))`)
+  const id = await begun(who, "long")
+  await until(async () => (rows(id)[0]?.seen ?? 0) > 0, 90_000)
+  await stands({ vanish: true })
+  await doors(who, "fall-box", { "x-test-run": id })
+  try {
+    await until(async () => rows(id)[0]!.ended !== null, 100_000)
+    const [one] = rows(id)
+    expect(one!.ended!).toBeLessThanOrEqual(Date.now())
+    expect(one!.ended! - one!.since).toBeLessThan(180_000)
+    expect((await ended(who, id)).output).toMatchObject({ code: 137 })
+  } finally {
+    await stands({ vanish: false })
+  }
+}, 240_000)
+
+test("much that is said comes whole, also to whoever asks again; pieces of nothing are counted", async () => {
+  const said = (await does(
+    ann,
+    `const all = yield* Effect.all([1, 2, 3].map(() => Command.run(["say", "1500000"])), { concurrency: 3 })
+  return all.map(({ out }) => { const lines = out.split("\\n"); return [out.length, lines.length - 1, lines.every((one, n) => one === "" || one === n + " low tide ⚓")] })`,
+  )) as unknown[]
+  expect(said).toHaveLength(3)
+  for (const one of said) expect(one).toEqual([expect.any(Number), expect.any(Number), true])
+  await stands({ hollow: true })
+  try {
+    expect(await does(ann, `return yield* all(Command.run(["echo", "low"]))`)).toEqual({
+      failed: expect.stringContaining("said more to throne"),
+      code: 137,
+    })
+  } finally {
+    await stands({ hollow: false })
+  }
+}, 120_000)
+
+test("of a run that waited and was cancelled nothing is left, and nothing of a file half kept", async () => {
+  const who = as("account-left-1", true)
+  await make(
+    who,
+    "waits",
+    `yield* Step.run("one", Command.run(["echo", "low"]))
+  yield* sleep("1 hour")
+  return 1`,
+  )
+  const id = await begun(who, "waits")
+  await until(async () => (rows(id)[0]?.ended ?? 0) > 0)
+  await write(who, "/files/.throne-keep/half", "of it")
+  await doors(who, "fall")
+  await who.tool("cancel_run", { run: id })
+  await until(async () => rows(id)[0]!.kept === 0)
+  const { text } = await who.tool("list_files", { path: "/files" })
+  expect(text).not.toContain("half")
+}, 60_000)
+
 test("without containers a job is told that it runs no programs, and what it is told of itself says so", async () => {
   await stop()
   deploy({ CONTAINERS: "" })

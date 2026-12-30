@@ -103,18 +103,28 @@ granted to each caller.
     policy `durable_object`), where the deployment binds `BOXES` to the class `Box` with one image; without
     it jobs run no programs. The script asks `box/programs.ts` in the machine, which sends the files
     that `files` names and keeps those of `keep`; `Box` starts the container at the run's first program and
-    ends it with the run, when the run stops to wait, at its time by an alarm, and two minutes after
-    nobody asks for it. `container/program`, in the image, starts each program once and keeps what it
+    ends it with the run, when the run stops to wait, and at its time by an alarm. The guard has each on its
+    books from before it is started, and nothing is started that is not on them any more: a run that is
+    over, or a program that was ended, while its container was still beginning starts nothing. Each minute
+    it asks after those on the books: one that nobody has asked for in two minutes is ended, one that is
+    gone without a word is off them since it was last seen, and one that could not be ended is ended again. `container/program`, in the image, starts each program once and keeps what it
     says in files there, so that a script that was cut off finds it again by the call's place in the run.
     A container that was lost fails the program and is not begun again by itself. In it everything is
     root, so the wall is the container's own machine: it holds no token or binding, and what it says is
     believed only for its run. `box/net.ts` is all that it reaches: HTTP and HTTPS to public names, not the
     site. HTTPS is answered there by a certificate that the container trusts, so what is sent passes
-    readable; it is neither kept nor logged, and requests and bytes are counted.
+    readable; it is neither kept nor logged. Requests and bytes are counted, bytes before they pass, and over
+    all containers of a run, as its time is: past them the container ends.
+    Many accounts' containers may be looked after in one isolate, which has 128 MB. So what one says or is
+    given passes `Box` as a stream and is read in the machine's own isolate alone (`box/hearing.ts`), by
+    the piece: the rest stays in the container until it is asked for. Of its web, which is counted in the
+    shared one, a piece at a time is held for each request, and all together no more than `held.most`
+    (`box/net.ts`); past that the next piece waits.
     How long, how many and how large is in `LIMITS` (`container_…`), or by account from `METER`'s
     `containers({machine})`, which answers and holds as `browser({machine})` below does; `contained({machine, id, since,
     seconds, size})` tells it how long each was there. `Door.endContainers(account)` ends those that run.
-    The class's container application outlives its Worker and costs on: whoever deploys has to delete it.
+    The class's container application outlives its Worker: whoever deploys has to delete it, and only once
+    `endContainers` was asked of every machine and answered, as deleting it ends no container that runs.
     [containers.md](containers.md) has the image. `test/containers.test.ts` runs with a stand-in for the
     container; `bun run container:test` runs `test/container.real.ts` with the real image in a virtual
     machine that has a Docker, and is to be run before a release that changes `box/` or `container/`:

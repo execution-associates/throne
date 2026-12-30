@@ -76,6 +76,8 @@ const againMs = 60_000
 /** How long those who read a model's answer have to say what it used, once it is ended. */
 const haltMs = 2_000
 
+const notEnded = (error: unknown) => console.error("a container was not ended:", String(error))
+
 // A browser keeps this answer for good unless it is told not to, whoever asks there next.
 const gone = () =>
   Response.json(
@@ -233,35 +235,82 @@ export class Guard extends DurableObject<Env> {
       until: null,
     }
     if (this.no()) return off
-    const terms = await this.limits.boxOpens(run)
-    // Switched off while the meter was asked: what was begun for it is over.
-    if (!this.no() || !("id" in terms)) {
-      await this.look()
-      return terms
+    for (;;) {
+      const before = this.ended
+      const terms = await this.limits.boxOpens(run)
+      if (!("id" in terms)) return terms
+      // Switched off while the meter was asked: what was begun for it is over, and what it said may be too.
+      if (this.no() || before !== this.ended) this.limits.boxEnded(terms.id)
+      else {
+        await this.look()
+        return terms
+      }
+      if (this.no()) return off
     }
-    this.limits.boxEnded(terms.id)
-    return off
   }
-  async boxEnded(id: string): Promise<void> {
-    this.limits.boxEnded(id)
+  /** How often all containers were ended here: one that was just beginning then is none of those that may. */
+  private ended = 0
+  /** Whether it is still to be started: asked by its object last of all. */
+  boxStands(id: string): boolean {
+    return !this.no() && this.limits.boxStands(id)
+  }
+  async boxEnded(id: string, at?: number): Promise<void> {
+    this.limits.boxEnded(id, at)
+    await this.limits.tellBoxes()
+    await this.look()
+  }
+  /**
+   * A run stopped to wait, and has another container later, or it is over (`whole`). By the books, so also
+   * for one that this machine doesn't remember; what can't be ended now is asked for again by the alarm.
+   */
+  async boxOver(run: string, whole: boolean): Promise<void> {
+    this.limits.boxesEnd(run, whole)
+    if (!this.limits.boxesToEnd().some((one) => one.run === run)) return
+    await this.endBox(run, whole, "It was ended with its run.").catch(notEnded)
     await this.limits.tellBoxes()
     await this.look()
   }
   /** For the site, where an account may run no programs any more. */
   async endContainers(): Promise<void> {
     if (this.gone()) return
-    await this.endBoxes()
+    this.limits.boxesOff()
+    await this.endBoxes(false, "Jobs may run no programs here now, and it was ended.")
     await this.limits.tellBoxes()
   }
+  private async endBox(run: string, whole: boolean, why: string): Promise<void> {
+    await this.env.BOXES?.getByName(boxOf(this.ctx.id.toString(), run)).end(whole, why)
+    this.limits.boxesOver(run, whole)
+  }
   /** Ends every container of this machine's. Fails where one may still be there. */
-  private async endBoxes(): Promise<void> {
+  private async endBoxes(whole: boolean, why: string): Promise<void> {
+    this.ended++
+    this.limits.boxesEnd(null, whole)
+    await Promise.all(this.limits.boxesToEnd().map((one) => this.endBox(one.run, one.whole, why)))
+  }
+  /**
+   * Looks after what is on the books: ends again what couldn't be ended, and closes those whose container
+   * is gone without a word. Its object ends one there that nobody asks for any more, or whose time is up.
+   */
+  private async askBoxes(): Promise<void> {
     const { BOXES } = this.env
-    if (BOXES)
-      await Promise.all(
-        this.limits
-          .boxes()
-          .map((run) => BOXES.getByName(boxOf(this.ctx.id.toString(), run)).end(false)),
-      )
+    const open = this.limits.boxesOpen()
+    await Promise.all([
+      ...this.limits
+        .boxesToEnd()
+        .map((one) => this.endBox(one.run, one.whole, "It was ended.").catch(notEnded)),
+      ...open.map(async ({ id, run }) => {
+        try {
+          if (BOXES)
+            this.limits.boxFound(
+              id,
+              await BOXES.getByName(boxOf(this.ctx.id.toString(), run)).look(id),
+            )
+        } catch (error) {
+          console.error("a container was not looked at:", String(error))
+        }
+      }),
+    ])
+    this.limits.boxesLost(BOXES ? 86_400_000 : 0)
   }
   /** The alarm is no later than what the containers are looked at for. */
   private async look(): Promise<void> {
@@ -374,7 +423,7 @@ export class Guard extends DurableObject<Env> {
    * Ends all that is under way: what its pages hear, its agents' turns, its jobs. What a model was
    * asked is counted, as far as it got, and the meter told of it. False while the meter has not heard.
    */
-  private async halt(end: () => void): Promise<boolean> {
+  private async halt(end: () => void, whole: boolean): Promise<boolean> {
     endLive(this.ctx)
     this.shell.end("shell", "relay")
     for (const stop of this.calls.values()) stop.abort()
@@ -388,9 +437,12 @@ export class Guard extends DurableObject<Env> {
     end()
     this.limits.cut()
     await shut
-    const boxes = await this.endBoxes().then(
+    const boxes = await this.endBoxes(
+      whole,
+      "This machine was switched off, and it was ended.",
+    ).then(
       () => true,
-      (error: unknown) => (console.error("a container was not ended:", String(error)), false),
+      (error: unknown) => (notEnded(error), false),
     )
     await this.ledger.left(undefined, new Set())
     await this.tells()
@@ -415,8 +467,9 @@ export class Guard extends DurableObject<Env> {
     if (on) {
       // First, so that nothing begins meanwhile.
       this.ctx.storage.kv.put("resting", true)
-      const told = await this.halt(() =>
-        this.ctx.facets.abort("throne", new Error("this machine is switched off for now")),
+      const told = await this.halt(
+        () => this.ctx.facets.abort("throne", new Error("this machine is switched off for now")),
+        false,
       )
       if (told) await this.ctx.storage.deleteAlarm()
       else await this.ctx.storage.setAlarm(Date.now() + againMs)
@@ -439,7 +492,7 @@ export class Guard extends DurableObject<Env> {
    */
   async forget(): Promise<void> {
     this.ctx.storage.kv.put("gone", true)
-    const told = await this.halt(() => this.ctx.facets.delete("throne"))
+    const told = await this.halt(() => this.ctx.facets.delete("throne"), true)
     // Also one that is switched off for this machine by now, and has its sign-ins still.
     await this.env.BROWSERS?.getByName(this.ctx.id.toString()).forget()
     await this.ctx.storage.deleteAlarm()
@@ -466,9 +519,7 @@ export class Guard extends DurableObject<Env> {
     if (this.gone()) return
     if (this.resting()) {
       // The meter is still to hear, or a container to end.
-      await this.endBoxes().catch((error: unknown) =>
-        console.error("a container was not ended:", String(error)),
-      )
+      await this.askBoxes()
       await this.tells()
       if (this.owes() !== undefined) await this.ctx.storage.setAlarm(Date.now() + againMs)
       return
@@ -476,7 +527,7 @@ export class Guard extends DurableObject<Env> {
     // Set first: the machine sets its own in the course of it, and this one stands if it cannot.
     await this.ctx.storage.setAlarm(Date.now() + againMs)
     // The meter is told beside it: one that does not answer holds nothing up.
-    this.ctx.waitUntil(this.tells())
+    this.ctx.waitUntil(this.askBoxes().then(() => this.tells()))
     try {
       await this.machine().tick()
     } catch (error) {

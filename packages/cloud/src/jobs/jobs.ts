@@ -233,24 +233,26 @@ export class Jobs {
       under: (work) => deps.hold(this.changing(() => writing("own", work))),
       log: say,
     })
+    const programs = new Programs({
+      host: deps.host,
+      files: deps.files(),
+      jobFiles: async (id) => {
+        const run = await store.run(id)
+        if (!run) throw new Error("there is no such run")
+        return filesOf(await store.specAt(run.job_id, run.revision))
+      },
+    })
+    if (deps.programs)
+      deps.hold(
+        programs.tidy().catch((error: unknown) => say(`jobs: what was half kept stays: ${error}`)),
+      )
     answerWith(
       (request, op) =>
         writing(op === "step/end" || op === "done" ? "kept" : "own", () =>
           runner.serveSdk(request, op),
         ),
       deps.most.part_minutes,
-      Object.assign(
-        new Programs({
-          host: deps.host,
-          files: deps.files(),
-          jobFiles: async (id) => {
-            const run = await store.run(id)
-            if (!run) throw new Error("there is no such run")
-            return filesOf(await store.specAt(run.job_id, run.revision))
-          },
-        }),
-        { hold: deps.hold },
-      ),
+      Object.assign(programs, { hold: deps.hold }),
     )
     this.flows = new Flows({
       db,
@@ -267,6 +269,17 @@ export class Jobs {
       hold: deps.hold,
       changed: () => this.look(),
       log: say,
+      // Also one that no script of this machine's was at: it waited, or the machine that ran it is gone.
+      ended: (run) => {
+        if (deps.programs)
+          deps.hold(
+            programs
+              .over(run, true)
+              .catch((error: unknown) =>
+                say(`jobs: the container of ${run} was not ended: ${error}`),
+              ),
+          )
+      },
     })
     const { flows } = this
     runner.control = {

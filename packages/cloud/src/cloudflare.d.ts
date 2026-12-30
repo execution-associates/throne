@@ -72,6 +72,11 @@ declare global {
     get(id: cf.DurableObjectId): T & { fetch(request: Request): Promise<Response> }
   }
   /** The container of an object whose class has one, by the `durable_object` scheduling policy. */
+  /** Bytes in and the same out: a write is done once they were taken. */
+  class IdentityTransformStream {
+    readonly readable: ReadableStream<Uint8Array>
+    readonly writable: WritableStream<Uint8Array>
+  }
   interface Container {
     readonly running: boolean
     /** The deployment's images, by the names that it gave them. */
@@ -89,7 +94,12 @@ declare global {
     interceptOutboundHttps(names: string, by: unknown): Promise<void>
     exec(
       argv: string[],
-      options: { env: Record<string, string>; stdin?: ReadableStream<Uint8Array> },
+      options: {
+        env: Record<string, string>
+        stdin?: ReadableStream<Uint8Array>
+        stdout?: "pipe" | "ignore"
+        stderr?: "pipe" | "ignore"
+      },
     ): Promise<ExecProcess>
   }
   interface ExecProcess {

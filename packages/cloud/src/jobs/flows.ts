@@ -53,6 +53,8 @@ export interface FlowDeps {
   /** When to look next may have changed. */
   readonly changed: () => Promise<void>
   readonly log: (line: string) => void
+  /** A run is over, however it ended. */
+  readonly ended?: (run: string) => void
 }
 
 export class Flows implements RunControl {
@@ -254,6 +256,7 @@ export class Flows implements RunControl {
   /** What is left of a run's holds, once nobody waits for it. */
   private async over(run: string): Promise<void> {
     const { db } = this.deps
+    this.deps.ended?.(run)
     await db.tx(async () => {
       await db.run("DELETE FROM job_flows WHERE run=?", run)
       // Whoever waits for it counts them still.
