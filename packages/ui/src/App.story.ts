@@ -914,7 +914,7 @@ describe("the app", () => {
             page: { id: "abc123", title: "Report", openedAt: 42 },
           }),
         )
-        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "p:abc123"])
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["p:abc123", "files"])
         assert.strictEqual(s.model.panes["t1"]?.selected, "p:abc123")
         assert.deepStrictEqual(s.model.panes["t1"]?.pages, {
           abc123: { path: "/w/report.html", title: "Report", openedAt: 42 },
@@ -954,16 +954,16 @@ describe("the app", () => {
           }),
         )
       poll(20)
-      assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "p:a", "p:b"])
+      assert.deepStrictEqual(paneTabs(s.model, "t1"), ["p:a", "p:b", "files"])
       assert.strictEqual(s.model.panes["t1"]?.selected, "p:a")
       assert.strictEqual(s.model.panes["t1"]?.orientation, undefined)
       s.send(AppMessage.ClosedPaneTab({ page: "t1", tab: "p:a" })).keepPending(SavePane)
       poll(20)
-      assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "p:b"])
+      assert.deepStrictEqual(paneTabs(s.model, "t1"), ["p:b", "files"])
       s.resolve(SavePane, Component.noop)
       poll(30)
       assert.strictEqual(s.model.panes["t1"]?.selected, "p:a")
-      assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "p:b", "p:a"])
+      assert.deepStrictEqual(paneTabs(s.model, "t1"), ["p:a", "p:b", "files"])
     }),
   )
 
@@ -1039,20 +1039,22 @@ describe("the app", () => {
       return s
     }
 
-    it.effect("has its Files, then its children as tabs, the last shown, until one is picked", () =>
-      Effect.gen(function* () {
-        const s = yield* opened()
-        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "t:t2", "t:t3", "t:t4"])
-        s.send(AppMessage.PickedPaneTab({ page: "t1", tab: "t:t3" }))
-        assert.strictEqual(s.model.panes["t1"]?.selected, "t:t3")
-        const save = s.pending.find((run) => run.command.name === SavePane.name)!
-        assert.deepStrictEqual(save.command.args, { page: "t1", change: { selected: "t:t3" } })
-        s.resolve(SavePane, Component.noop)
-        // The picked terminal takes the keys.
-        const land = s.pending.find((run) => run.command.name === FocusLanding.name)!
-        assert.deepStrictEqual(land.command.args, { key: "t1", pane: "t3" })
-        s.resolve(FocusLanding, Component.noop)
-      }),
+    it.effect(
+      "has its children as tabs, newest first and shown, then its Files, until one is picked",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* opened()
+          assert.deepStrictEqual(paneTabs(s.model, "t1"), ["t:t4", "t:t3", "t:t2", "files"])
+          s.send(AppMessage.PickedPaneTab({ page: "t1", tab: "t:t3" }))
+          assert.strictEqual(s.model.panes["t1"]?.selected, "t:t3")
+          const save = s.pending.find((run) => run.command.name === SavePane.name)!
+          assert.deepStrictEqual(save.command.args, { page: "t1", change: { selected: "t:t3" } })
+          s.resolve(SavePane, Component.noop)
+          // The picked terminal takes the keys.
+          const land = s.pending.find((run) => run.command.name === FocusLanding.name)!
+          assert.deepStrictEqual(land.command.args, { key: "t1", pane: "t3" })
+          s.resolve(FocusLanding, Component.noop)
+        }),
     )
 
     it.effect("a new terminal from the tab bar's + is a tab, shown once throne names it", () =>
@@ -1067,7 +1069,7 @@ describe("the app", () => {
           StartTerminal,
           AppMessage.Started({ address: "t5", title: "shell", open: false, parent: "t1" }),
         )
-        assert.deepStrictEqual(s.model.panes["t1"]?.tabs, ["files", "t:t2", "t:t3", "t:t4", "t:t5"])
+        assert.deepStrictEqual(s.model.panes["t1"]?.tabs, ["t:t5", "t:t4", "t:t3", "t:t2", "files"])
         assert.strictEqual(s.model.panes["t1"]?.selected, "t:t5")
         s.resolve(SavePane, Component.noop)
       }),
@@ -1078,7 +1080,7 @@ describe("the app", () => {
         const s = yield* opened()
         s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids, kid("t6", 6)) }))
         assert.strictEqual(s.model.panes["t1"]?.selected, "t:t6")
-        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "t:t2", "t:t3", "t:t4", "t:t6"])
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["t:t6", "t:t4", "t:t3", "t:t2", "files"])
       }),
     )
 
@@ -1090,7 +1092,7 @@ describe("the app", () => {
         s.resolve(FocusLanding, Component.noop)
         s.send(AppMessage.ClosedPaneTab({ page: "t1", tab: "t:t3" })).keepPending(Hold)
         assert.strictEqual(s.model.notice?.text, "Closed t3.")
-        assert.strictEqual(s.model.panes["t1"]?.selected, "t:t4")
+        assert.strictEqual(s.model.panes["t1"]?.selected, "t:t2")
         assert.isFalse(shownWorld(s.model).terminals.some((one) => one.address === "t3"))
         s.resolve(SavePane, Component.noop)
         s.send(AppMessage.ClickedUndo())
@@ -1102,15 +1104,15 @@ describe("the app", () => {
     it.effect("a tab dragged onto another moves before or after it, and its order is kept", () =>
       Effect.gen(function* () {
         const s = yield* opened()
-        s.send(AppMessage.DraggedPaneTab({ page: "t1", onto: "t:t2", after: false }))
-        assert.deepStrictEqual(s.model.tabDrop, { page: "t1", onto: "t:t2", after: false })
-        s.send(AppMessage.DroppedPaneTab({ page: "t1", tab: "t:t4", onto: "t:t2", after: false }))
+        s.send(AppMessage.DraggedPaneTab({ page: "t1", onto: "t:t4", after: false }))
+        assert.deepStrictEqual(s.model.tabDrop, { page: "t1", onto: "t:t4", after: false })
+        s.send(AppMessage.DroppedPaneTab({ page: "t1", tab: "t:t2", onto: "t:t4", after: false }))
         assert.strictEqual(s.model.tabDrop, null)
-        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "t:t4", "t:t2", "t:t3"])
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["t:t2", "t:t4", "t:t3", "files"])
         const save = s.pending.find((run) => run.command.name === SavePane.name)!
         assert.deepStrictEqual(save.command.args, {
           page: "t1",
-          change: { tabs: ["files", "t:t4", "t:t2", "t:t3"] },
+          change: { tabs: ["t:t2", "t:t4", "t:t3", "files"] },
         })
         s.resolve(SavePane, Component.noop)
         // Dropped on itself: nothing moves, nothing is saved.
@@ -1124,7 +1126,7 @@ describe("the app", () => {
         const s = yield* opened()
         s.send(AppMessage.ToggledPane({ page: "t1" }))
         assert.strictEqual(s.model.panes["t1"]?.hidden, true)
-        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "t:t2", "t:t3", "t:t4"])
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["t:t4", "t:t3", "t:t2", "files"])
         assert.deepStrictEqual(s.model.held, {})
         s.resolve(SavePane, Component.noop)
         s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1"), ...kids, kid("t6", 6)) }))
@@ -1163,17 +1165,21 @@ describe("the app", () => {
       }),
     )
 
-    it.effect("its Files never close: a close of their tab does nothing", () =>
+    it.effect("its Files close, and opening them again brings them in at the far left", () =>
       Effect.gen(function* () {
         const s = yield* opened()
         s.send(AppMessage.OpenedPaneView({ page: "t1", view: "files" }))
-        assert.strictEqual(s.model.panes["t1"]?.selected, "files")
         s.resolve(SavePane, Component.noop)
-        s.send(AppMessage.ClosedPaneTab({ page: "t1", tab: "files" }))
-        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "t:t2", "t:t3", "t:t4"])
-        assert.strictEqual(s.model.panes["t1"]?.selected, "files")
+        s.send(AppMessage.ClosedPaneTab({ page: "t1", tab: "files" })).keepPending(SavePane)
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["t:t4", "t:t3", "t:t2"])
+        assert.strictEqual(s.model.panes["t1"]?.filesClosed, true)
         assert.deepStrictEqual(s.model.held, {})
-        assert.isFalse(s.pending.some((run) => run.command.name === SavePane.name))
+        s.resolve(SavePane, Component.noop)
+        s.send(AppMessage.ChoseMenu({ target: "pane-add:t1", id: "files" }))
+        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "t:t4", "t:t3", "t:t2"])
+        assert.strictEqual(s.model.panes["t1"]?.selected, "files")
+        assert.strictEqual(s.model.panes["t1"]?.filesClosed, false)
+        s.resolve(SavePane, Component.noop)
       }),
     )
 

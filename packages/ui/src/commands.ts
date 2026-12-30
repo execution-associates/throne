@@ -1194,6 +1194,7 @@ export const SavePane = Command.make(
         selected: Schema.optionalKey(Schema.NullOr(Schema.String)),
         hidden: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
         filesView: Schema.optionalKey(Schema.NullOr(Schema.Literals(["tree", "changes"]))),
+        filesClosed: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
         /** The file its Files show; null when they are back on the tree. */
         file: Schema.optionalKey(
           Schema.NullOr(Schema.Struct({ path: Schema.String, line: Schema.NullOr(Schema.Number) })),
