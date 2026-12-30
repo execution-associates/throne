@@ -49,6 +49,14 @@ const nobody = (what: string) => async () => {
 
 /** The longest a webhook's caller waits for its job's check, an isolate that has to be loaded included. */
 const checkWaitMs = 5000
+/** What a job's `agent()` asks of the agents here; create_agent says what each means. */
+export interface StartAsked {
+  readonly prompt: string
+  readonly title: string
+  readonly model?: string
+  readonly effort?: string
+  readonly archiveWhenFinished?: boolean
+}
 export interface JobsDeps {
   readonly db: Db
   readonly sealer: Seal
@@ -68,7 +76,7 @@ export interface JobsDeps {
   readonly bots: () => CloudBots
   /** The agents here (agents/agents.ts), as a script starts and waits for them. */
   readonly createAgent: (
-    asked: { prompt: string; title: string },
+    asked: StartAsked,
     run: string,
   ) => Promise<{ address: string }>
   /** A run begins, for whoever counts what led to it. */

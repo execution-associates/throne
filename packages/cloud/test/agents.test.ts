@@ -432,7 +432,7 @@ test("a job starts an agent, waits for it, and one that stops working starts a j
     code: `import { Effect } from "effect"
 import { Script, agent } from "throne"
 export default Script.make("hands", { run: Effect.fn(function* () {
-  const swept = yield* agent({ repo: "scratch", prompt: "sweep the deck", title: "Sweeper" })
+  const swept = yield* agent({ repo: "scratch", prompt: "sweep the deck", title: "Sweeper", model: "model-small" })
   return { address: swept.address }
 }) })`,
   })
@@ -454,6 +454,10 @@ export default Script.make("after", { run: Effect.fn(function* (input: any) { re
   })
   expect(ended.run.error ?? "").toBe("")
   await until(async () => (await ann.ask("GET", "/api/runs?job=after")).body.runs.length === 1)
+  // On the model the job chose.
+  const { address } = ended.run.output
+  await until(async () => meter.spent.some((one) => one.agent === address))
+  expect(meter.spent.find((one) => one.agent === address)).toMatchObject({ model: "model-small" })
 }, 60_000)
 
 // ---- what is paid for ---------------------------------------------------------------------------
