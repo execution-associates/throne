@@ -74,7 +74,7 @@ A starved titan fails the suite with timeouts, in tests the change never touched
 ```bash
 git push -u origin "$feature"
 gh pr create --base main --head "$feature" --title "<one line>" --body "<what changed>"   # or the one already open
-gh pr checks "$feature" --watch --fail-fast   # in the background, about 15 minutes
+gh pr checks "$feature" --watch --fail-fast   # in the background, about 15 minutes; "no checks reported" right after a push: wait a minute
 bun run verify --from-ci                      # stamps this tree, so step 5 builds without the suite
 ```
 

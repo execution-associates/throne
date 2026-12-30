@@ -29,23 +29,31 @@ import {
 const fromCi = () => {
   if (tree() === undefined) fail("verify: --from-ci needs everything committed")
   const run = (command: Array<string>) => attempt(command, { cwd: root })
-  // A pull request's run judges the branch merged with main: that is HEAD's tree only
-  // while HEAD holds all of main.
+  // What is stamped is what was here when the check began, never an edit made while it ran.
+  const judged = content()
+  const head = run(["git", "rev-parse", "HEAD"])!
+  // A pull request's run judges the branch merged with its base: that is HEAD's tree only
+  // while the base is main and HEAD holds all of it.
   if (
     run(["git", "fetch", "-q", "origin", "main"]) === undefined ||
-    run(["git", "merge-base", "--is-ancestor", "origin/main", "HEAD"]) === undefined
+    run(["git", "merge-base", "--is-ancestor", "origin/main", head]) === undefined
   )
     fail("verify: merge origin/main first, then let ci run again")
-  const head = run(["git", "rev-parse", "HEAD"])!
-  const found = run(
-    ["gh", "run", "list", "--workflow", "ci.yml", "--commit", head, "--json", "conclusion"].concat([
+  if (run(["gh", "pr", "view", "--json", "baseRefName", "--jq", ".baseRefName"]) !== "main")
+    fail("verify: --from-ci needs this branch's pull request into main")
+  // The newest run of it alone: an older pass says nothing once it has run again.
+  const newest = run(
+    ["gh", "run", "list", "--workflow", "ci.yml", "--commit", head, "--limit", "1"].concat([
+      "--json",
+      "conclusion",
       "--jq",
-      '[.[] | select(.conclusion == "success")] | length',
+      ".[0].conclusion",
     ]),
   )
-  if (!Number(found)) fail(`verify: no passed ci run of ${head}`)
-  writeFileSync(stampPath(), `${content()}\n`)
-  console.log(`verified: ${content()} (ci passed on ${head})`)
+  if (newest !== "success") fail(`verify: ci has not passed on ${head}`)
+  if (content() !== judged) fail("verify: files changed meanwhile: not verified")
+  writeFileSync(stampPath(), `${judged}\n`)
+  console.log(`verified: ${judged} (ci passed on ${head})`)
   return 0
 }
 
