@@ -1429,8 +1429,10 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     )
     bots.gatewayProblems.delete(name)
     // Its channel is now throne's own.
-    const spec = await bots.spec(name)
-    const saved = await bots.save({ ...spec, channel: connected.chat ? chatServer : spec.channel })
+    const saved = await deps.store.tx(async () => {
+      const spec = await bots.spec(name)
+      return bots.save({ ...spec, channel: connected.chat ? chatServer : spec.channel })
+    })
     return { bot: saved, connected }
   }
 
@@ -1467,8 +1469,10 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
   }
   type BotInput = Partial<BotSpec> & { name: string }
 
-  /** Saves settings over what is stored. */
-  const saveBot = async (input: BotInput, merge: boolean): Promise<BotSpec> => {
+  /** Saves settings over what is stored, as that is just then: somebody else may change another. */
+  const saveBot = (input: BotInput, merge: boolean): Promise<BotSpec> =>
+    deps.store.tx(() => savedBot(input, merge))
+  const savedBot = async (input: BotInput, merge: boolean): Promise<BotSpec> => {
     const known = (await bots.list()).find((one) => one.name === input.name)
     const defined = Object.fromEntries(
       Object.entries(input).filter(([, value]) => value !== undefined),

@@ -403,6 +403,19 @@ test("a bot's tools are the agent tools and itself", async () => {
   const folder = await mkdtemp(join(tmpdir(), "throne-bot-tools-"))
   await tool("create_bot", { name: "jess", folder, autostart: false })
   await tool("create_bot", { name: "other", folder, autostart: false })
+  // Two who change it at once both have what they changed.
+  await Promise.all([
+    tool("update_bot", { name: "jess", model: "opus" }),
+    tool("update_bot", { name: "jess", args: ["--effort", "high"] }),
+    tool("update_bot", { name: "jess", ownMcpOnly: false }),
+    tool("update_bot", { name: "jess", channels: ["mail"] }),
+  ])
+  expect((await tool("get_bot", { name: "jess" })).json().bot).toMatchObject({
+    model: "opus",
+    args: ["--effort", "high"],
+    ownMcpOnly: false,
+    channels: ["mail"],
+  })
   const tools = botTools(actions, "jess")
   expect(tools.map((one) => one.name).toSorted()).toEqual(
     [

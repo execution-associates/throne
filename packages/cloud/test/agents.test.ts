@@ -348,6 +348,24 @@ test("a hostile page's words are read, and allow nothing", async () => {
   expect(text.split("only a public http or https address can be read")).toHaveLength(3)
   expect(await docs(ann)).toBe(before)
   expect((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools).toEqual([])
+
+  // Two pages that read the same: each turns one on, and one of them the asking.
+  const press = (to: object) => ann.ask("PUT", "/api/agents/allowed-tools", to)
+  await Promise.all([
+    press({ was: [], tools: ["create_doc"] }),
+    press({ was: [], tools: ["update_doc"] }),
+    press({ ask: true }),
+  ])
+  const { body } = await ann.ask("GET", "/api/agents/allowed-tools")
+  expect([body.ask, body.tools.toSorted()]).toEqual([true, ["create_doc", "update_doc"]])
+  // Each takes back its own alone, and what it hadn't seen stays.
+  await press({ was: ["create_doc"], tools: [] })
+  await press({ ask: false })
+  expect((await ann.ask("GET", "/api/agents/allowed-tools")).body).toMatchObject({
+    ask: false,
+    tools: ["update_doc"],
+  })
+  await press({ tools: [] })
 }, 60_000)
 
 test("an address that the agent makes up is asked about, as it can carry out what was read", async () => {
