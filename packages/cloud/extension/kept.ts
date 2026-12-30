@@ -69,6 +69,22 @@ export async function tidy(): Promise<void> {
     if (!kept.has(one)) await chrome.permissions.remove({ origins: [one] }).catch(() => false)
 }
 
+/** While this extension gives sites back itself: what Chrome then says it lost is no word of the person's. */
+const ownMs = 10_000
+/** The list holds again: Chrome lets go of every other site. */
+export async function listedOnly(): Promise<void> {
+  await chrome.storage.session.set({ giving: Date.now() })
+  try {
+    await change({ limited: true })
+    await tidy()
+    // Chrome takes back what the list has, too. It was given once: nobody is asked again.
+    const origins = Object.keys((await settings()).sites).flatMap(hostsOf)
+    if (origins.length > 0) await chrome.permissions.request({ origins }).catch(() => false)
+  } finally {
+    await chrome.storage.session.remove("giving")
+  }
+}
+
 /** Hosts that go with Throne's and may not speak to this extension: where one signs in, and the like. */
 declare const NEVER: ReadonlyArray<string>
 /** The hosts that no agent gets to, whatever the list says and whether it is limited. */
@@ -80,6 +96,8 @@ export const own = (): ReadonlyArray<string> => [
 ]
 /** Chrome itself took something back, in its own settings: the list says so. */
 export async function lost(): Promise<void> {
+  while (Date.now() - (await forNow("giving", 0)) < ownMs)
+    await new Promise((done) => setTimeout(done, 100))
   const { limited, sites, alone } = await settings()
   const has = async (origins: string[]) => chrome.permissions.contains({ origins })
   const gone: string[] = []

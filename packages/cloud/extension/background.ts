@@ -298,12 +298,20 @@ async function place(of: Turn, fresh = false): Promise<Place> {
       `${site} is at an address at home or at work, and is not for agents. Where this Chrome goes through a proxy or a company's network every site can look like that: tell the person so if it is a public one.`,
     )
   }
+  if (net === undefined && !(await loaded(tab.id!))) throw new No(notOpen)
   if (net === undefined)
     throw new No(
       `Chrome doesn't say which address ${site} came from, so it can't be told from one at home or at work, and you see nothing of it. ${fresh ? "A proxy or a VPN can be the cause: tell the person so." : "Open it with browser_open to have it anew."}`,
     )
   return { id: tab.id!, origin: url.origin, site, reach }
 }
+const notOpen = "The page did not open in the person's Chrome. Look at the address, or try again."
+/** Whether a page stands there, and not Chrome's own that says why there is none. */
+const loaded = (id: number) =>
+  chrome.scripting
+    .executeScript({ target: { tabId: id }, func: () => true })
+    .then(() => true)
+    .catch(() => false)
 /** The same page still, where the agent may still act, right before it does. */
 async function again(of: Turn, at: Place): Promise<Place> {
   const now = await place(of)
@@ -322,7 +330,7 @@ async function hand<K extends keyof Hands>(
   await chrome.scripting.executeScript({ target, files: ["hands.js"] }).catch((error: unknown) => {
     // Chrome's own page stands there, as where a site did not answer.
     console.warn("no hands there:", error)
-    throw new No("The page did not open in the person's Chrome. Look at the address, or try again.")
+    throw new No(notOpen)
   })
   const [done] = await chrome.scripting.executeScript({
     target,
@@ -486,7 +494,7 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
       fresh = true
     } else if (at.reach === "read" && alone && now.sites[at.site] === "act")
       return {
-        says: `You may only read ${at.site} now, as neither the person nor their answer began what you are at. Tell them with ask_user what you would do there, and end your turn.`,
+        says: `You may only read ${at.site} now, as neither the person's word nor an answer of theirs lets you act there in what you are at. Tell them with ask_user what you would do there, and end your turn.`,
       }
     else if (at.reach === "read")
       return {

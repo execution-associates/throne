@@ -1,6 +1,6 @@
 // The extension's own window: what agents may do in this browser is said here, and nowhere else.
-import { change, forNow, grant, log, own, settings, tidy } from "./kept.ts"
-import { careful, hostsOf, never, type Reach, siteOf, typedSite } from "./rules.ts"
+import { change, forNow, grant, listedOnly, log, own, settings, tidy } from "./kept.ts"
+import { careful, never, type Reach, siteOf, typedSite } from "./rules.ts"
 
 const at = <A extends HTMLElement>(id: string) => document.getElementById(id) as A
 /** By the person's own hand alone. */
@@ -179,11 +179,7 @@ at("limited").addEventListener("click", (event) => {
   if (!event.isTrusted) return
   void (async () => {
     if (at<HTMLInputElement>("limited").checked) {
-      await change({ limited: true })
-      await tidy()
-      // Chrome may have taken back what the list has, too. It was given once: nobody is asked again.
-      const origins = Object.keys((await settings()).sites).flatMap(hostsOf)
-      if (origins.length > 0) await chrome.permissions.request({ origins }).catch(() => false)
+      await listedOnly()
     } else await grant({ any: true })
     await draw()
   })()

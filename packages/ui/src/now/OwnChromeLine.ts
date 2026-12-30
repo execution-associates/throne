@@ -51,7 +51,7 @@ const Line = (
 ): View.Content<AppMessage, never> =>
   h.label
     .key("own-chrome-line")
-    .class("own-chrome-line flex items-start gap-2 text-13 text-strong")
+    .class("own-chrome-line flex items-start gap-2 pb-2 text-13 text-strong")
     .children(
       h.input
         .attr("type", "checkbox")

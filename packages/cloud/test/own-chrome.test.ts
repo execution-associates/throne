@@ -449,7 +449,7 @@ test("at what the person didn't begin an agent only reads, on listed sites, unle
     text(
       await says({ do: "type", ref: refOf(got, "How many"), text: "2", enter: true, alone: true }),
     ),
-  ).toContain("neither the person nor their answer began")
+  ).toContain("neither the person's word nor an answer")
   // One that doesn't say is taken for that.
   expect(text(await says({ do: "press", ref: refOf(got, "Order"), alone: undefined }))).toContain(
     "only read",

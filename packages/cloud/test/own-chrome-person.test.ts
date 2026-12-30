@@ -91,7 +91,7 @@ beforeAll(async () => {
       "--window-position=0,0",
       "--unsafely-treat-insecure-origin-as-secure=http://apart.example.org",
       "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode,HttpsFirstBalancedModeAutoEnable",
-      `--host-resolver-rules=MAP router.example.org ${home}:${router.port}, MAP *.example.org ${played}:${sites.port}`,
+      `--host-resolver-rules=MAP gone.example.org ${played}:1, MAP router.example.org ${home}:${router.port}, MAP *.example.org ${played}:${sites.port}`,
     ],
   })
   throne = await browser.newPage()
@@ -183,7 +183,11 @@ test("an address at home is none for an agent, from the first site on that Chrom
   })
 }, 60_000)
 
-test("nor as its worker was ended in between", async () => {
+test("a site that doesn't answer is told as that, and not as one whose address isn't known", async () => {
+  expect(await opens("http://gone.example.org")).toContain("did not open in the person's Chrome")
+}, 60_000)
+
+test("an address at home is none either once its worker was ended in between", async () => {
   const worker = async () =>
     (await browser.waitForTarget(
       (one) => one.type() === "service_worker" && one.url().includes(extensionId),
@@ -245,6 +249,39 @@ test("a tab that the person gives keeps what they wrote, and goes to nobody's er
   expect(text(await says({ do: "read", alone: true }, "t7"))).toContain("no tab for you")
   expect(text(await says({ do: "read" }, "t7"))).toContain("doesn't say which address")
   expect(await page.$eval("textarea", (one) => one.value)).toBe("half a letter")
+  await page.close()
+}, 60_000)
+
+test("the limit taken off and set again leaves the list as it was", async () => {
+  const sites = () =>
+    inside(async () => {
+      const { storage, permissions } = (globalThis as any).chrome
+      const { settings } = await storage.local.get("settings")
+      const has = (one: string) => permissions.contains({ origins: [`http://${one}/*`] })
+      const all = await Promise.all(
+        Object.keys(settings.sites).map(async (one) => [one, await has(one)]),
+      )
+      return { limited: settings.limited as boolean, sites: Object.fromEntries(all) }
+    })
+  const before = await sites()
+  expect(Object.values(before.sites)).not.toContain(false)
+  const page = await browser.newPage()
+  await page.goto(`chrome-extension://${extensionId}/popup.html`)
+  await page.waitForFunction(() => document.querySelector("#state")?.textContent !== "")
+  await page.bringToFront()
+  await page.click("#limited")
+  await Bun.sleep(1500)
+  await xdo("key", "Tab", "Return")
+  await Bun.sleep(700)
+  expect((await sites()).limited).toBe(false)
+  // Right after Chrome's yes an address at home is none, as well.
+  expect(text(await says({ do: "open", url: "http://router.example.org" }, "t4"))).toContain(
+    "at home or at work",
+  )
+  await page.bringToFront()
+  await page.click("#limited")
+  await Bun.sleep(1500)
+  expect(await sites()).toEqual(before)
   await page.close()
 }, 60_000)
 
