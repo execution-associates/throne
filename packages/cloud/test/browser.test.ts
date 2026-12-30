@@ -281,7 +281,8 @@ const site = Bun.serve<Peer>({
   },
 })
 
-const idle = 8000
+// One test waits for it; the others are not to come to it on a full computer.
+const idle = 20_000
 useMachines({
   ...vars,
   SITE: `http://site.example.org`,

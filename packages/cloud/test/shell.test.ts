@@ -1604,11 +1604,12 @@ test("two people in one browser: nothing of the first is shown or done once the 
       return !/secret of Eva|safe with me/i.test(text! + title!) && !hash!.includes(agent)
     })
 
-  // The browser's sign-in is replaced, and nobody told this page. What she types goes to nobody.
+  // The browser's sign-in is replaced, and nobody told this page. What she sends goes to nobody. She has
+  // typed it before: the page empties itself as soon as it hears no, which may be at once.
   const one = await hers()
-  await signIn(one, "account-fay-66666")
   await one.click(words)
   await one.keyboard.type("Tell everybody")
+  await signIn(one, "account-fay-66666")
   await one.keyboard.press("Enter")
   await gone(one)
   expect(await agentsOf(fay)).toBe(0)

@@ -162,6 +162,11 @@ const failed = (work: Promise<unknown>) =>
   )
 const at = (of: ReturnType<typeof far>) => [...of.pages.values()].map((one) => one.url)
 
+/** Waits for what is to come, however busy the computer; what is not to come is looked for after a while. */
+const comes = async (ok: () => boolean) => {
+  for (const end = Date.now() + 10_000; !ok() && Date.now() < end;) await Bun.sleep(10)
+}
+
 test("an address that failed is not tried by plain HTTP once the person has the browser", async () => {
   const it = far(async ({ method, params }) => {
     if (method !== "Page.navigate" || params.url !== "https://evil.example/") return undefined
@@ -305,7 +310,7 @@ test("whoever asked them in its own words goes on once they did something there,
   await Bun.sleep(50)
   view.say({ tap: { x: 5, y: 5, n: 1 } })
   view.say({ done: true })
-  await Bun.sleep(100)
+  await comes(() => told.mock.calls.length > 0)
   expect(told.mock.calls as unknown[]).toEqual([["a"]])
   // And what they did then counts for that time alone.
   view.say({ take: true })
@@ -333,7 +338,7 @@ test("taken again while it was still being given back: the agent hears once it i
   await Bun.sleep(200)
   expect(told).not.toHaveBeenCalled()
   view.say({ done: true })
-  await Bun.sleep(200)
+  await comes(() => told.mock.calls.length > 0)
   expect(told).toHaveBeenCalledTimes(1)
 })
 
