@@ -81,6 +81,10 @@ export class Door extends WorkerEntrypoint<Env> {
   endContainers(account: string): Promise<void> {
     return this.env.GUARDS.getByName(accountOf(account)).endContainers()
   }
+  /** Whether it reaches the internet: false stops what reaches out, at once (guard.ts, `network`). */
+  network(account: string, on: boolean): Promise<void> {
+    return this.env.GUARDS.getByName(accountOf(account)).network(on)
+  }
   /** Everything it keeps, as a file for its person. */
   everything(account: string): Promise<Response> {
     return this.env.GUARDS.getByName(accountOf(account)).everything()

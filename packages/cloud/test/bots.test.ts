@@ -1,10 +1,21 @@
 // Bots on the cloud machine and their chat: made, written to, answering, remembering, stopped and gone,
 // by the same HTTP and MCP as on any throne, on Cloudflare's own runtime.
 import { expect, test } from "bun:test"
-import { fleet, send, tool, until } from "./agent.ts"
+import {
+  allow,
+  fleet,
+  said,
+  send,
+  stands,
+  start as startAgent,
+  tool,
+  until,
+  uses,
+} from "./agent.ts"
 import { chat, heard, lineOf, make, plays, reply, say } from "./bot.ts"
 import { requests, script, textOf, vars } from "./outside.ts"
-import { alarms, as, cut, onDisk, start, useMachines } from "./running.ts"
+import { alarms, as, cut, hosts, onDisk, start, useMachines } from "./running.ts"
+import { appToolName } from "../src/apps/tools.ts"
 
 useMachines({
   ...vars,
@@ -356,4 +367,94 @@ test("a bot that nobody writes to costs nothing: no alarm is set for it", async 
   const before = requests.length
   await Bun.sleep(3000)
   expect(requests.length).toBe(before)
+}, 90_000)
+
+/** An MCP server with one tool, `name`, which counts how often it is called. */
+const app = (name: string, called: string[]) => async (request: Request) => {
+  if (request.method !== "POST") return new Response(null, { status: 405 })
+  const { id, method } = (await request.json()) as { id?: number; method: string }
+  if (id === undefined) return new Response(null, { status: 202 })
+  if (method === "tools/call") called.push(name)
+  return Response.json({
+    jsonrpc: "2.0",
+    id,
+    result:
+      method === "initialize"
+        ? {
+            protocolVersion: "2025-06-18",
+            capabilities: { tools: {} },
+            serverInfo: { name, version: "1" },
+          }
+        : method === "tools/list"
+          ? { tools: [{ name, inputSchema: { type: "object" } }] }
+          : { content: [{ type: "text", text: `${name} done` }] },
+  })
+}
+
+test("a bot has the apps that it was granted and no other, and so has an agent", async () => {
+  const cy = as("account-cy-33", true)
+  const called: string[] = []
+  for (const [id, tool] of [
+    ["tides", "double"],
+    ["moon", "phase"],
+  ] as const) {
+    hosts.set(`${id}.example`, app(tool, called))
+    const saved = await cy.ask("PUT", `/api/gateway/servers/${id}`, {
+      name: id,
+      description: "",
+      url: `https://${id}.example/mcp`,
+      enabled: true,
+      auth: "none",
+      mode: "shared",
+    })
+    expect(saved.status).toBe(200)
+  }
+  // Their lists are read once, as the person looking at them has them read.
+  for (const id of ["tides", "moon"]) await tool(cy, "list_gateway_tools", { id })
+  const [double, phase] = [appToolName("tides", "double"), appToolName("moon", "phase")]
+  const both = [uses(double, {}), uses(phase, {})]
+  await allow(cy, [double, phase])
+  const agent = await startAgent(cy, "nothing yet")
+  await stands(cy, agent, "done")
+  await make(cy, "harbor")
+  for (const [principal, target] of [
+    ["bot:harbor", "moon"],
+    [`agent:${agent}`, "tides"],
+  ]) {
+    const granted = await cy.ask("PUT", "/api/gateway/grants", {
+      principal,
+      kind: "server",
+      target,
+      tools: null,
+    })
+    expect(granted.status).toBe(200)
+  }
+  // Both look for the apps' tools by their words, and then call both.
+  const look = uses("find_tools", { words: "double phase" })
+  const offered = (word: string) =>
+    requests
+      .findLast(
+        (one) =>
+          textOf(one).includes(word) && one.body.tools?.some((of) => of.name === "read_file"),
+      )!
+      .body.tools.map((one) => one.name)
+  plays(
+    "try-them",
+    () => look,
+    () => both[0]!,
+    () => both[1]!,
+    (asked) => reply(asked, "Tried."),
+  )
+  await say(cy, "harbor", "try-them")
+  await heard(cy, "harbor", "Tried.")
+  expect(offered("try-them")).toContain(phase)
+  expect(offered("try-them")).not.toContain(double)
+  expect(called).toEqual(["phase"])
+  called.length = 0
+  script("who-may", [look, both[0]!, both[1]!, "Tried."])
+  await send(cy, agent, "who-may")
+  await until(async () => (await said(cy, agent)).includes("Tried."))
+  expect(offered("who-may")).toContain(double)
+  expect(offered("who-may")).not.toContain(phase)
+  expect(called).toEqual(["double"])
 }, 90_000)

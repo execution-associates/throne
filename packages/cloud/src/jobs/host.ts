@@ -9,9 +9,9 @@ import type { Definition } from "../../../server/src/gateway/codemode-messages.t
 import type { CodeCalls } from "../apps/code.ts"
 import type { Env, Guard } from "../guard.ts"
 import kitText from "../job-kit.ts"
-import { isHookOf } from "../address.ts"
+import { isAnyHook, isHookOf, ownFrame } from "../address.ts"
 import { type Most, mostOf, type Refusal, type Seen } from "../limits.ts"
-import { isPublic } from "../public.ts"
+import { among, isPublic, isPushService, ownHosts, publicPage, unnamed } from "../public.ts"
 import { foreign } from "../settings.ts"
 import { type CheckCall, checkMs } from "../../../server/src/jobs/hook-check.ts"
 import type { Modules } from "./modules.ts"
@@ -143,8 +143,16 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
     return mostOf(this.env, this.ctx.props.machine)
   }
   /** Why a run may not begin (`begins`), or go on, now; null when it may. */
-  async mayRun(run: string, begins: boolean): Promise<Refusal | null> {
-    return this.guard.mayRun(run, begins)
+  async mayRun(run: string, begins: boolean, code?: string): Promise<Refusal | null> {
+    return this.guard.mayRun(run, begins, code === undefined ? undefined : this.scriptName(code))
+  }
+  /** What the isolate of a revision's code is called (`script`). */
+  private scriptName(id: string): string {
+    return `job:${this.ctx.props.machine}:${id}:${version}:${this.most().requests}`
+  }
+  /** For how many seconds a webhook that was just refused is to be left alone; null when no limit did it. */
+  async hookRetry(status: number): Promise<number | null> {
+    return this.guard.hookRetry(status)
   }
   /** Why no run could begin, or nothing compute, now. */
   async may(kind: "run" | "compute"): Promise<Refusal | null> {
@@ -293,18 +301,19 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
     const { machine } = props
     // What it is loaded with is part of its name.
     const subRequests = this.most().requests
-    const isolate = `job:${machine}:${id}:${version}:${subRequests}`
-    const script = this.env.LOADER.get(isolate, async () => ({
-      ...foreign,
-      mainModule: "main.js",
-      modules: whole(await code()),
-      env: {},
-      globalOutbound: exports.Net({ props: { script: machine } }),
-      // Said, so that a script that never stops computing is ended whatever the default is.
-      limits: { cpuMs: partMs, subRequests },
-      tails: [exports.Measured({ props: { machine, isolate } })],
-    })).getEntrypoint() as Script
-    return counted(this.env.GUARDS, machine, { isolate, most: partMs, asks }, () => use(script))
+    const isolate = this.scriptName(id)
+    const load = () =>
+      this.env.LOADER.get(isolate, async () => ({
+        ...foreign,
+        mainModule: "main.js",
+        modules: whole(await code()),
+        env: {},
+        globalOutbound: exports.Net({ props: { script: machine } }),
+        // Said, so that a script that never stops computing is ended whatever the default is.
+        limits: { cpuMs: partMs, subRequests },
+        tails: [exports.Measured({ props: { machine, isolate } })],
+      })).getEntrypoint() as Script
+    return counted(this.env.GUARDS, machine, { isolate, most: partMs, asks }, () => use(load()))
   }
 
   /**
@@ -338,17 +347,18 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   ): Promise<string> {
     const { machine } = this.ctx.props
     const isolate = `check:${known ? "known" : "new"}:${machine}:${id}:${version}`
-    const checks = this.env.LOADER.get(isolate, async () => ({
-      ...foreign,
-      mainModule: "main.js",
-      modules: ofCheck(await code()),
-      env: {},
-      globalOutbound: null,
-      limits: { cpuMs: checkMs, subRequests: 1 },
-      tails: [this.ctx.exports.Measured({ props: { machine, isolate } })],
-    })).getEntrypoint() as unknown as { check(call: Omit<CheckCall, "code">): Promise<string> }
+    const load = () =>
+      this.env.LOADER.get(isolate, async () => ({
+        ...foreign,
+        mainModule: "main.js",
+        modules: ofCheck(await code()),
+        env: {},
+        globalOutbound: null,
+        limits: { cpuMs: checkMs, subRequests: 1 },
+        tails: [this.ctx.exports.Measured({ props: { machine, isolate } })],
+      })).getEntrypoint() as unknown as { check(call: Omit<CheckCall, "code">): Promise<string> }
     return counted(this.env.GUARDS, machine, { isolate, most: checkMs, asks: true }, () =>
-      checks.check(call),
+      load().check(call),
     )
   }
 
@@ -357,19 +367,20 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
     const { machine } = this.ctx.props
     const name = `schema:${machine}:${version}`
     // One for all of a machine's checks: nothing of one stays for the next, and each has the limit.
-    const isolate = this.env.LOADER.get(name, () => ({
-      ...foreign,
-      mainModule: "main.js",
-      modules: withKit({ "main.js": { js: `export { default } from "./kit/schema.js"\n` } }, [
-        "schema.js",
-      ]),
-      env: {},
-      globalOutbound: null,
-      limits: { cpuMs: schemaMs, subRequests: 1 },
-      tails: [this.ctx.exports.Measured({ props: { machine, isolate: name } })],
-    })).getEntrypoint() as { check(request: string): Promise<boolean> }
+    const load = () =>
+      this.env.LOADER.get(name, () => ({
+        ...foreign,
+        mainModule: "main.js",
+        modules: withKit({ "main.js": { js: `export { default } from "./kit/schema.js"\n` } }, [
+          "schema.js",
+        ]),
+        env: {},
+        globalOutbound: null,
+        limits: { cpuMs: schemaMs, subRequests: 1 },
+        tails: [this.ctx.exports.Measured({ props: { machine, isolate: name } })],
+      })).getEntrypoint() as { check(request: string): Promise<boolean> }
     return counted(this.env.GUARDS, machine, { isolate: name, most: schemaMs, asks: true }, () =>
-      isolate.check(request),
+      load().check(request),
     )
   }
 
@@ -385,23 +396,24 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   ): Promise<string> {
     const { machine } = this.ctx.props
     const name = `code:${machine}:${crypto.randomUUID()}`
-    const isolate = this.env.LOADER.get(name, () => ({
-      compatibilityDate: "2026-12-17",
-      compatibilityFlags: ["disable_ctx_exports"],
-      mainModule: "main.js",
-      modules: withKit(
-        {
-          "main.js": {
-            js: `import { codeWorker } from "./kit/code.js"\nexport default codeWorker(async (codemode, console) => {\n${body}\n})\n`,
+    const load = () =>
+      this.env.LOADER.get(name, () => ({
+        compatibilityDate: "2026-12-17",
+        compatibilityFlags: ["disable_ctx_exports"],
+        mainModule: "main.js",
+        modules: withKit(
+          {
+            "main.js": {
+              js: `import { codeWorker } from "./kit/code.js"\nexport default codeWorker(async (codemode, console) => {\n${body}\n})\n`,
+            },
           },
-        },
-        ["code.js"],
-      ),
-      env: {},
-      globalOutbound: null,
-      limits: { cpuMs: codeMs, subRequests: 50 },
-      tails: [this.ctx.exports.Measured({ props: { machine, isolate: name } })],
-    })).getEntrypoint() as { run(...given: unknown[]): Promise<string> }
+          ["code.js"],
+        ),
+        env: {},
+        globalOutbound: null,
+        limits: { cpuMs: codeMs, subRequests: 50 },
+        tails: [this.ctx.exports.Measured({ props: { machine, isolate: name } })],
+      })).getEntrypoint() as { run(...given: unknown[]): Promise<string> }
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       // As this call is answered, Cloudflare ends whatever of it still goes on.
@@ -411,7 +423,7 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
         { isolate: name, most: codeMs, asks: true },
         () =>
           Promise.race([
-            isolate.run(tools, calls),
+            load().run(tools, calls),
             new Promise<never>((_, no) => {
               timer = setTimeout(() => no(new Error("Sandbox timeout")), timeoutMs)
             }),
@@ -424,35 +436,56 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
 }
 
 /**
- * All the network a machine and its scripts have. A place that a site sends them on to is asked for
- * anew, and is looked at as the first was. Nothing is kept in Cloudflare's cache, which is one for
- * every account here, whatever a script asks for in its request (`cf`).
+ * All the network a machine and its scripts have, and every request is counted by the guard, which may
+ * refuse it (`reaches`). A place that a site sends them on to is asked for anew, and is looked at and
+ * counted as the first was. Nothing is kept in Cloudflare's cache, which is one for every account
+ * here, whatever a script asks for in its request (`cf`).
  *
- * `script`: the machine whose script or program this is for. It reaches no webhook of its own machine:
- * what it started there would be nobody's doing, however many led to it (agents.ts, `runDepth`).
+ * `machine`: whose request it is. `script`: the same, where a script or program asks. It reaches no
+ * webhook of its own machine: what it started there would be nobody's doing, however many led to it
+ * (agents.ts, `runDepth`). Of the hosts of whoever runs the cloud, nothing of a machine's reaches more
+ * than what is there for anybody: machines' webhooks, the files of its own pages and the public pages.
  *
  * `deployed`: only for what the deployment itself names, its models, which it may have beside it.
+ * Those are neither counted nor changed.
  */
 export class Net extends WorkerEntrypoint<
   Env,
-  { readonly deployed?: true; readonly script?: string }
+  { readonly deployed?: true; readonly machine?: string; readonly script?: string }
 > {
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url)
-    const { script } = this.ctx.props
+    const { deployed, script, machine = script } = this.ctx.props
+    const no = (why: string, status = 403) =>
+      new Response(`throne: ${why}`, { status, headers: { "x-throne-refused": "1" } })
     if (script !== undefined && isHookOf(script, url))
-      return new Response(
-        "throne: a script calls no webhook of its own throne. Start the job with start or call, or push to it with push.",
-        { status: 403 },
+      return no(
+        "a script calls no webhook of its own throne. Start the job with start or call, or push to it with push.",
       )
-    if (!this.ctx.props.deployed && !isPublic(url))
-      return new Response(`throne: the cloud reaches public addresses only, not ${url.host}`, {
-        status: 403,
-      })
+    if (
+      machine !== undefined &&
+      among(url.hostname, ownHosts(this.env)) &&
+      !isAnyHook(url) &&
+      ownFrame(url.pathname, machine) === undefined &&
+      !(/^(GET|HEAD)$/.test(request.method) && publicPage(url, this.env.OWN_PUBLIC))
+    )
+      return no(
+        "that address of the cloud's own is not reached from here: only webhooks, public pages and your own pages are",
+      )
+    if (!deployed) {
+      if (!isPublic(url)) return no(`the cloud reaches public addresses only, not ${url.host}`)
+      // Without one there is nobody to count it: nothing of the cloud's asks so.
+      if (machine === undefined) return no("this request is nobody's")
+      const { GUARDS } = this.env
+      // Word to the person's own devices, which no script sends.
+      const person = script === undefined && isPushService(url.hostname)
+      const refused = await GUARDS.get(GUARDS.idFromString(machine)).reaches(person)
+      if (refused) return no(refused, 429)
+    }
     const { method, headers, body, signal } = request
     return this.out(url, {
       method,
-      headers,
+      headers: deployed ? headers : unnamed(headers),
       body,
       signal,
       redirect: "manual",

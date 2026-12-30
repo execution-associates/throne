@@ -71,6 +71,8 @@ interface State {
 export class Box extends DurableObject<Env> {
   /** The turns that were ended, also before their program was started. */
   private readonly killed = new Set<string>()
+  /** The hosts that the run has asked: in memory alone, never written, logged or told. */
+  private readonly hosts = new Set<string>()
   /** How many ask it for something now. */
   private busy = 0
   private begins = false
@@ -297,10 +299,14 @@ export class Box extends DurableObject<Env> {
   /**
    * Counts so many requests and bytes, of the whole run; bytes that were counted ahead may be given back.
    * "spent" once that is more than it may: then nothing is written down any more, and the container ends.
+   * "hosts" for one host more than it may ask, which is refused and no more.
    */
-  asked(requests: number, carried: number): "fine" | "spent" | "over" {
+  asked(requests: number, carried: number, host?: string): "fine" | "spent" | "over" | "hosts" {
     const { state } = this
     if (!state || state.over) return "over"
+    const another = host !== undefined && !this.hosts.has(host)
+    if (another && this.hosts.size >= (state.terms.hosts ?? Infinity)) return "hosts"
+    if (another) this.hosts.add(host)
     const had = this.kv.get<{ requests: number; bytes: number }>("asked") ?? {
       requests: 0,
       bytes: 0,
@@ -332,6 +338,7 @@ export class Box extends DurableObject<Env> {
       if (this.state) await this.finish(why)
       else if (this.container.running) await this.destroyed()
       this.killed.clear()
+      if (whole) this.hosts.clear()
       await this.ctx.storage.deleteAlarm()
       if (whole) return void (await this.ctx.storage.deleteAll())
       const kept = Array.from(this.kv.list({ prefix: "program:" }), ([name]) => name)

@@ -33,7 +33,7 @@ import { writing } from "../db/room.ts"
 import { speaker } from "../agents/who.ts"
 import { agentJobs, type Most, type Refusal } from "../limits.ts"
 import { type Here, openPath } from "../address.ts"
-import { checkIn, hosted, type Ready, refused, runOn, judgedBy } from "./build.ts"
+import { checkIn, hosted, idOfRevision, type Ready, refused, runOn, judgedBy } from "./build.ts"
 import type { Decided, Questions } from "../../../server/src/decisions/model.ts"
 import type { Decision } from "../../../server/src/decisions/rules.ts"
 import { Flows } from "./flows.ts"
@@ -262,7 +262,7 @@ export class Jobs {
       may: async (run, begins) =>
         this.noRoom() ??
         (begins && (await this.runsPrograms(run)) ? await this.mayBox() : null) ??
-        (await deps.host.mayRun(run, begins)),
+        (await deps.host.mayRun(run, begins, await this.codeOf(run))),
       mayBox: () => this.mayBox(),
       mayBegin: async () => this.noRoom() ?? (await deps.host.may("run")),
       mayCompute: async () => this.noRoom() ?? (await deps.host.may("compute")),
@@ -456,6 +456,13 @@ export class Jobs {
   private async mayBox(): Promise<Refusal | null> {
     const no = await this.deps.host.mayBox().catch(() => null)
     return no !== null && no.until !== null ? no : null
+  }
+  /** What a run's script is loaded under, so that one that was loaded today goes on (limits.ts). */
+  private async codeOf(id: string): Promise<string | undefined> {
+    const run = await this.store.run(id)
+    if (!run) return undefined
+    const spec = await this.store.specAt(run.job_id, run.revision)
+    return spec.bot ? undefined : idOfRevision(run.job_id, run.revision, spec)
   }
   private noRoom(): Refusal | null {
     const why = this.deps.full()

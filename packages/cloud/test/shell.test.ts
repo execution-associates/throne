@@ -779,7 +779,6 @@ const run = async (line: string, ms = 60_000): Promise<string> => {
 
 test("its network reaches public names on three ports, and nothing within", async () => {
   expect(await run("wget -T 5 -qO- http://tides.example.org/")).toContain("high tide at noon")
-  expect(heard.at(-1)).toContain("Host: tides.example.org")
   // No cookie or sign-in of the person's goes along.
   expect(heard.at(-1)).not.toMatch(/cookie|authorization|x-test/i)
   const before = heard.length

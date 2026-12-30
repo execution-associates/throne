@@ -157,6 +157,9 @@ const sites = Bun.serve({
 
 const far = new Map<string, { run: Bun.Subprocess; at: string; folder: string }>()
 let refuses = false
+/** The browsers that were asked to close, and whether that fails just now. */
+const closes: string[] = []
+let deaf = false
 const stop = async (id: string) => {
   const one = far.get(id)
   if (!one) return
@@ -171,7 +174,11 @@ const run = Bun.serve({
   idleTimeout: 60,
   async fetch(request) {
     const [, what, id = ""] = new URL(request.url).pathname.split("/")
-    if (what === "close") return (await stop(id), new Response("closed"))
+    if (what === "close") {
+      closes.push(id)
+      if (deaf) return new Response("not now", { status: 500 })
+      return (await stop(id), new Response("closed"))
+    }
     if (what === "where") {
       const one = far.get(id)
       return one ? new Response(one.at) : new Response("gone", { status: 404 })
@@ -1016,8 +1023,17 @@ test("its hours are told to the deployment, and end with the machine", async () 
   await until(async () => far.size === 1)
   const ends = (what: string) =>
     fetch(base, { headers: { "x-test-account": whose, "x-test-does": what } })
-  await ends("rest")
-  expect(far.size).toBe(0)
+  // One that will not close fails the stop, and is asked again until it does.
+  const [open_] = far.keys()
+  deaf = true
+  expect((await ends("rest")).status).toBe(500)
+  const asked = () => closes.filter((id) => id === open_).length
+  const before = asked()
+  await until(async () => asked() > before, 30_000)
+  deaf = false
+  const then = asked()
+  await until(async () => asked() > then, 30_000)
+  await until(async () => far.size === 0)
   await ends("go")
   await ends("forget")
   const left = JSON.stringify(onDisk("_cf_KV"), (_, value) =>

@@ -62,6 +62,27 @@ const plainly = (error: unknown): string =>
     .replace(/^Failed to start Worker:\s*(Uncaught )?/, "")
     .replaceAll("file:///bundle/job/", "")
 
+const codeId = (job: string, modules: Ready["modules"]) =>
+  `${job}:${createHash("sha256").update(JSON.stringify(modules)).digest("hex").slice(0, 32)}`
+const ids = new Map<string, string>()
+/**
+ * What a revision's script is loaded under, without loading it (host.ts counts by it); undefined where
+ * it can't be made out, and building it says why.
+ */
+export const idOfRevision = (job: string, revision: number, spec: JobSpec): string | undefined => {
+  const key = `${job}:${revision}`
+  let id = ids.get(key)
+  if (id !== undefined) return id
+  try {
+    id = codeId(job, modulesOf(spec))
+  } catch {
+    return undefined
+  }
+  ids.set(key, id)
+  if (ids.size > most) ids.delete(ids.keys().next().value!)
+  return id
+}
+
 /** Makes `dir` hold the revision: read, and loaded once for its contract, with nothing to call. */
 export async function buildRevision(dir: string, spec: JobSpec): Promise<Build> {
   const at = Date.now()
@@ -72,8 +93,7 @@ export async function buildRevision(dir: string, spec: JobSpec): Promise<Build> 
   try {
     const modules = modulesOf(spec)
     const job = /^r\d+$/.test(basename(dir)) ? basename(dirname(dir)) : "check"
-    const code = createHash("sha256").update(JSON.stringify(modules)).digest("hex").slice(0, 32)
-    one = { id: `${job}:${code}`, modules }
+    one = { id: codeId(job, modules), modules }
   } catch (error) {
     return no(plainly(error))
   }
@@ -119,8 +139,7 @@ export const checkIn = (job: string, revision: number, spec: JobSpec): Ready | u
     files: Object.fromEntries(files.map((one) => [one, spec.files![one]!])),
   })
   const { "job/main.ts": _, ...modules } = all
-  const code = createHash("sha256").update(JSON.stringify(modules)).digest("hex").slice(0, 32)
-  const made = { id: `${job}:${code}`, modules }
+  const made = { id: codeId(job, modules), modules }
   checks.set(key, made)
   if (checks.size > most) checks.delete(checks.keys().next().value!)
   return made

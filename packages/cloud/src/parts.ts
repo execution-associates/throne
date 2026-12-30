@@ -221,10 +221,15 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     mayTurn: () => deps.host.mayTurn(),
     mayDecide: () => deps.host.mayDecide(),
     crowded: () => hold(deps.host.atLimit("agents_at_once").catch(() => undefined)),
-    apps: (address) =>
+    // A bot's are those that are granted to it by its name, as everywhere (apps/secrets.ts, `asAgent`).
+    apps: (address, bot) =>
       appTools(apps.gateway, {
         ...owner,
-        ...(address === "" ? {} : { principal: `agent:${address}` }),
+        ...(bot !== undefined
+          ? { principal: `bot:${bot}` }
+          : address === ""
+            ? {}
+            : { principal: `agent:${address}` }),
       }),
     filed: (...ask) => hold(jobs().changing(() => notices.asked(...ask))),
     forgetPage: pages.forget,

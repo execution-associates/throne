@@ -14,6 +14,7 @@ import { AppMessage } from "../messages.ts"
 import { buttonClass, HeaderMenuButton } from "../ui/Button.ts"
 import { Modal } from "../ui/Modal.ts"
 import { Segmented } from "../ui/Segmented.ts"
+import { cx } from "../ui/cx.ts"
 import { Tide } from "../spindrift/Tide.ts"
 
 /** How long the pointer rests on the button before the peek shows. */
@@ -29,38 +30,49 @@ export const peekLanding = (target: string): string => `peek:${target}`
  * A row's peek button, in the place and at the size of a list's ⋯. It is a link to
  * the row's page, so that a click for a new tab or window works on it too.
  */
-export const PeekButton = (h: Html.H<AppMessage>, title: string, target: string, href: string) =>
-  h.a
-    .class(
-      "row-peek inline-grid h-6 w-8 flex-none cursor-pointer place-items-center rounded-input text-muted",
-      "hover:bg-hover hover:text-strong focus-visible:text-strong",
-    )
-    .attr("href", href)
-    .attr("role", "button")
-    // The link's own drag would take the press from a pinned row's.
-    .attr("draggable", "false")
-    .attr("aria-label", `Peek at ${title}`)
-    .attr("aria-haspopup", "dialog")
-    .attr("data-peek", target)
-    // A finger has no hover: its tap is the click.
-    .on("pointerenter", ({ pointerType }) =>
-      pointerType === "touch" ? undefined : AppMessage.EnteredPeek({ target }),
-    )
-    .on(
-      "click",
-      ({ pointerType, alt, ctrl, meta, shift }) =>
-        alt || ctrl || meta || shift
-          ? undefined
-          : pointerType === "touch" || pointerType === ""
-            ? AppMessage.KeptPeek({ target })
-            : AppMessage.LeftForPeeked({ target }),
-      { preventDefault: true },
-    )
-    // Enter clicks a link; Space, which a button takes too, does not.
-    .on("keydown", ({ key }) => (key === " " ? AppMessage.KeptPeek({ target }) : undefined), {
-      preventDefault: true,
-    })
-    .children(Icon(h, "eye"))
+export const PeekButton = (
+  h: Html.H<AppMessage>,
+  title: string,
+  target: string,
+  href: string,
+  /** The folded rail's menu it is in. */
+  from?: string,
+) => {
+  const at = from === undefined ? { target } : { target, from }
+  return (
+    h.a
+      .class(
+        "row-peek inline-grid h-6 w-8 flex-none cursor-pointer place-items-center rounded-input text-muted",
+        "hover:bg-hover hover:text-strong focus-visible:text-strong",
+      )
+      .attr("href", href)
+      .attr("role", "button")
+      // The link's own drag would take the press from a pinned row's.
+      .attr("draggable", "false")
+      .attr("aria-label", `Peek at ${title}`)
+      .attr("aria-haspopup", "dialog")
+      .attr("data-peek", target)
+      // A finger has no hover: its tap is the click.
+      .on("pointerenter", ({ pointerType }) =>
+        pointerType === "touch" ? undefined : AppMessage.EnteredPeek(at),
+      )
+      .on(
+        "click",
+        ({ pointerType, alt, ctrl, meta, shift }) =>
+          alt || ctrl || meta || shift
+            ? undefined
+            : pointerType === "touch" || pointerType === ""
+              ? AppMessage.KeptPeek(at)
+              : AppMessage.LeftForPeeked({ target }),
+        { preventDefault: true },
+      )
+      // Enter clicks a link; Space, which a button takes too, does not.
+      .on("keydown", ({ key }) => (key === " " ? AppMessage.KeptPeek(at) : undefined), {
+        preventDefault: true,
+      })
+      .children(Icon(h, "eye"))
+  )
+}
 
 /** How long the pointer has to get from the button to the peek, or back, before the peek goes. */
 const crossingMs = 300
@@ -72,14 +84,23 @@ const crossingMs = 300
  * watched, not the button: a row that moves or goes as its list changes never
  * says it was left.
  */
-export const leftPeek = (target: string, shown: boolean) =>
+export const leftPeek = (target: string, shown: boolean, from?: string) =>
   Stream.callback<ReturnType<typeof AppMessage.LeftPeek>>(
     Effect.fnUntraced(function* (left) {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           let going: ReturnType<typeof setTimeout> | undefined
           let onto: string | null = null
-          const say = () => Queue.offerUnsafe(left, AppMessage.LeftPeek({ target, onto }))
+          /** The folded rail's menu that button is in. */
+          let menu: string | undefined
+          // A peek from a folded rail's menu stays while the pointer is anywhere in that menu.
+          const holding =
+            from === undefined ? ".peek" : `.peek, .strip-menu-popup[data-section="${from}"]`
+          const say = () =>
+            Queue.offerUnsafe(
+              left,
+              AppMessage.LeftPeek({ target, onto, ...(menu === undefined ? {} : { from: menu }) }),
+            )
           const off = () => {
             if (!shown) say()
             else going ??= setTimeout(say, crossingMs)
@@ -89,16 +110,22 @@ export const leftPeek = (target: string, shown: boolean) =>
             const button = at?.closest("[data-peek]")?.getAttribute("data-peek") ?? null
             // The row of the page on screen has no button: its click took it from under the pointer.
             const row = at?.closest("[data-peeked]")?.getAttribute("data-peeked")
-            if (button === target || row === target || (shown && at?.closest(".peek"))) {
+            const held = shown && (button === null || button === target) && at?.closest(holding)
+            if (button === target || row === target || held) {
               clearTimeout(going)
               going = undefined
               return
             }
             onto = button
+            menu =
+              button === null
+                ? undefined
+                : (at?.closest(".strip-menu-popup")?.getAttribute("data-section") ?? undefined)
             off()
           }
           const out = () => {
             onto = null
+            menu = undefined
             off()
           }
           document.addEventListener("pointermove", moved, { capture: true, passive: true })
@@ -118,8 +145,8 @@ export const leftPeek = (target: string, shown: boolean) =>
 
 /** What Escape closes before the peek it is over or in: a menu, a picker, a dialog, or the @ list of the box being typed in. */
 const above = (): boolean =>
-  document.querySelector(".menu, .picker-popup, .modal-popup:not(.peek)") !== null ||
-  document.activeElement?.matches('[aria-activedescendant^="mentions-"]') === true
+  document.querySelector(".menu:not(.strip-menu-popup), .picker-popup, .modal-popup:not(.peek)") !==
+    null || document.activeElement?.matches('[aria-activedescendant^="mentions-"]') === true
 
 /**
  * Escape, wherever the keys are: taken before the chat or terminal that has them, in the
@@ -204,7 +231,10 @@ export const PeekView = (
     passive: !kept && peek?.held !== true,
     // The keys go where the click that kept it went (FocusLanding for its button's).
     initialFocus: false,
-    popupClass: "peek flex flex-col overflow-hidden",
+    popupClass: cx(
+      "peek flex flex-col overflow-hidden",
+      peek?.from !== undefined && "peek-beside-menu",
+    ),
     content: (dialog) => {
       if (peek === null || shown === undefined) return []
       const link = h.a

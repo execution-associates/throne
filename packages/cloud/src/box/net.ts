@@ -115,16 +115,31 @@ export class BoxNet extends WorkerEntrypoint<
   Env,
   { readonly box: string; readonly script: string }
 > {
-  private async counted(requests: number, bytes: number): Promise<boolean> {
+  /** The machine whose run it is, which counts what goes out by the day. */
+  private guard() {
+    const { GUARDS } = this.env
+    return GUARDS.get(GUARDS.idFromString(this.ctx.props.script))
+  }
+  /**
+   * Counts it for the run, and bytes for the machine's day too. Why not, where it may not; bytes that
+   * were counted ahead are given back.
+   */
+  private async counted(requests: number, bytes: number, host?: string): Promise<string | null> {
     const { BOXES } = this.env
     const { box } = this.ctx.props
-    if (Date.now() - (spent.get(box) ?? 0) < spentMs) return false
-    const how = await BOXES!.get(BOXES!.idFromString(box)).asked(requests, bytes)
+    if (bytes < 0) await this.guard().carried(bytes)
+    const tooMuch = "the programs of this run have asked as much of the web as they may"
+    if (Date.now() - (spent.get(box) ?? 0) < spentMs) return tooMuch
+    const how = await BOXES!.get(BOXES!.idFromString(box)).asked(requests, bytes, host)
     if (how === "spent") {
       if (spent.size > 1000) spent.clear()
       spent.set(box, Date.now())
     }
-    return how === "fine"
+    if (how === "hosts") return "the programs of this run have asked as many hosts as they may"
+    if (how !== "fine") return tooMuch
+    if (bytes > 0 && !(await this.guard().carried(bytes)))
+      return "the programs of this throne have carried as much of the web today as they may"
+    return null
   }
   /**
    * A turn among the container's own requests; what it answers gives it back, once. "full" where as many
@@ -171,8 +186,12 @@ export class BoxNet extends WorkerEntrypoint<
   }
   override async fetch(request: Request): Promise<Response> {
     // Counted before it waits, so that what waits is of what its run may ask.
-    if (!(await this.counted(1, 0)))
-      return no(429, "the programs of this run have asked as much of the web as they may")
+    const host = new URL(request.url).hostname.replace(/\.$/, "").toLowerCase()
+    const refused =
+      (await this.counted(1, 0, host)) ??
+      // Of the machine's day, whatever it goes out by, and none once its way out is switched off.
+      (await this.guard().programReaches())
+    if (refused !== null) return no(429, refused)
     const back = await this.turn(request.signal)
     if (back === "full") return no(429, "too many requests of this run wait at once: ask fewer")
     if (back === "no") return no(429, "it waited too long for its turn, or was given up")
@@ -300,7 +319,7 @@ export class BoxNet extends WorkerEntrypoint<
         const more = Math.max(next, -left)
         next = Math.min(Math.max(next, firstBytes) * 2, mostBytes)
         left += more
-        if (!(await this.counted(0, more))) throw new Error("that is too much")
+        if ((await this.counted(0, more)) !== null) throw new Error("that is too much")
       }
       await inTime(writer.write(piece), takenMs)
     }

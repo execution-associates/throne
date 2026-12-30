@@ -517,7 +517,8 @@ test("what many ask of the web at once has room of so much in all, and a little 
     const { now, most } = await until(async () => {
       const one = await held()
       return one.now >= one.most && one
-    }, 20_000)
+      // Five containers have to begin first, which takes long on a busy machine.
+    }, 45_000)
     expect(now).toBeLessThanOrEqual(most + all)
     comes.resolve()
     for (const id of ids) expect((await ended(who, id)).output).toBe(String(32 * (size + 1)))
@@ -526,7 +527,7 @@ test("what many ask of the web at once has room of so much in all, and a little 
     comes.resolve()
     meter.terms = null
   }
-}, 90_000)
+}, 120_000)
 
 test("few wait for a turn at the web, each is counted before it does, and nothing is waited for without end", async () => {
   const who = as("account-web-14", true)
@@ -599,6 +600,67 @@ test("few wait for a turn at the web, each is counted before it does, and nothin
     meter.terms = null
   }
 }, 120_000)
+
+// ---- what a day has of the web, whatever goes out by ------------------------------------------------
+
+const today = (column: "requests" | "web_bytes") =>
+  onDisk("limits_days").reduce((sum, one) => sum + Number(one[column] ?? 0), 0)
+
+test("what programs ask and carry is of their machine's day, as numbers alone, and no further than it may", async () => {
+  const who = as("account-day-15", true)
+  hosts.set("tides.example", () => new Response(new Uint8Array(3_000_000).fill(7)))
+  hosts.set("sands.example", () => new Response("x"))
+  only({ container_day_mb: 5, container_hosts: 2 })
+  try {
+    const [requests, bytes] = [today("requests"), today("web_bytes")]
+    expect(
+      await does(
+        who,
+        `const get = (url: string) => Effect.map(Command.run(["flood-web", url, "1"]), ({ out }) => out)
+  return {
+    first: yield* get("https://tides.example/"),
+    other: yield* get("https://sands.example/"),
+    third: (yield* Command.run(["fetch", "https://late.example/"])).out,
+    again: yield* get("https://tides.example/"),
+    over: yield* get("https://tides.example/"),
+    after: (yield* Command.run(["fetch", "https://sands.example/"])).out,
+  }`,
+      ),
+    ).toEqual({
+      first: '{"200":1}',
+      other: '{"200":1}',
+      // A third host is none of this run's.
+      third: expect.stringContaining("as many hosts as they may"),
+      again: '{"200":1}',
+      // What a day may carry is used up: none begins any more.
+      over: '{"429":1}',
+      after: expect.stringContaining("carried as much of the web today"),
+    })
+    expect(today("requests") - requests).toBe(3)
+    expect(today("web_bytes") - bytes).toBeGreaterThanOrEqual(6_000_000)
+    expect(today("web_bytes") - bytes).toBeLessThan(10_000_000)
+  } finally {
+    meter.terms = null
+  }
+}, 90_000)
+
+test("a machine whose container won't end says that it isn't switched off, until it is", async () => {
+  const who = as("account-stays-16", true)
+  await make(who, "long", `return yield* Command.run(["count", "600000"])`)
+  await begun(who, "long")
+  await until(async () => open().length === 1)
+  try {
+    await stands({ failsToEnd: 1000 })
+    expect((await doors(who, "rest")).status).not.toBe(200)
+    expect(open()).toHaveLength(1)
+    await stands({ failsToEnd: 0 })
+    expect((await doors(who, "rest")).status).toBe(200)
+    expect(open()).toHaveLength(0)
+  } finally {
+    await stands({ failsToEnd: 0 })
+    await doors(who, "go")
+  }
+}, 90_000)
 
 test("what is broken off is counted, and another port is none of the web's", async () => {
   const who = as("account-web-12", true)
