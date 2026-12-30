@@ -1913,6 +1913,8 @@ for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-
 
 test("a copy of the database never refreshes the sign-in it holds", async () => {
   const { gateway, fake, save, registry, db } = await world()
+  // Its syncs end by what they find: on a busy machine, half a second would end them first.
+  registry.options.syncMs = 10_000
   // A sign-in asks for a sync in the background a moment later, which would
   // refresh this one-second token before the database is made a copy's.
   gateway.warm = async () => {}
