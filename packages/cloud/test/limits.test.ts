@@ -12,6 +12,7 @@ import {
   base,
   everyRow,
   printed,
+  sockets,
   changeWith,
   cut,
   deploy,
@@ -1123,6 +1124,15 @@ test("so many requests go out in a day; what is due then waits, and a webhook sa
   const { webhook } = JSON.parse(
     (await lee.tool("add_trigger", { job: "trawl", kind: "webhook" })).text,
   )
+  // One that is under way as the day's requests are used up.
+  await make(
+    lee,
+    "later",
+    `yield* sleep("3 seconds")
+     return yield* Effect.promise(() => fetch("https://reef.example/").then((one) => one.status))`,
+  )
+  await run(lee, "later")
+  await all(lee, "later", "waiting", 1)
   const { id } = await run(lee, "trawl")
   await all(lee, "trawl", "succeeded", 1)
   const { output } = (await lee.ask("GET", `/api/runs/${id}`)).body
@@ -1132,6 +1142,9 @@ test("so many requests go out in a day; what is due then waits, and a webhook sa
   expect(output.filter((one: string) => one === `429 throne: ${sentence}`)).toHaveLength(7)
   expect(came).toBe(5)
   await until(async () => (await alerts(lee)).includes(sentence))
+  // What is due waits, and doesn't begin to fail.
+  await until(async () => onDisk("job_flows").some((one) => one.held_for === "requests_day"))
+  expect((await runs(lee, "later")).filter((one) => one.status === "failed")).toEqual([])
   const knocked = await fetch(`${base}${webhook.path}`, {
     method: "POST",
     headers: { authorization: `Bearer ${webhook.key}` },
@@ -1265,4 +1278,49 @@ test("switched off, whole or its way out alone, what runs reaches nobody from th
     expect(came).toBe(then)
     expect((await does(whose, on)).status).toBe(200)
   }
+}, 60_000)
+
+test("a socket that a script has open ends with its way out, and so does what is streamed to it", async () => {
+  await again({})
+  const rex = as("account-rex-107", true)
+  const wire = { words: 0, open: false }
+  sockets.set("wire.example", wire)
+  let streaming = false
+  let ended = false
+  hosts.set("tap.example", (request) => {
+    streaming = true
+    request.signal.addEventListener("abort", () => (ended = true))
+    return new Response(
+      new ReadableStream({
+        async pull(into) {
+          await Bun.sleep(100)
+          into.enqueue(new TextEncoder().encode("x"))
+        },
+        cancel: () => void (ended = true),
+      }),
+    )
+  })
+  await make(
+    rex,
+    "line",
+    `return yield* Effect.promise(async () => {
+      const got: any = await fetch("https://wire.example/", { headers: { upgrade: "websocket" } })
+      got.webSocket.accept()
+      const tap = await fetch("https://tap.example/")
+      void tap.text().catch(() => undefined)
+      for (let n = 0; n < 300; n++) {
+        got.webSocket.send("word")
+        await new Promise((done) => setTimeout(done, 100))
+      }
+    })`,
+  )
+  await run(rex, "line")
+  await until(async () => wire.words > 3 && streaming)
+  expect((await does("account-rex-107", "net-off")).status).toBe(200)
+  await until(async () => !wire.open && ended, 5000).catch(() => {
+    throw new Error(`socket open: ${wire.open}, stream ended: ${ended}, words ${wire.words}`)
+  })
+  const words = wire.words
+  await Bun.sleep(1000)
+  expect(wire.words).toBe(words)
 }, 60_000)

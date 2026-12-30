@@ -7,7 +7,7 @@ import { join } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer-core"
 import { said, stands, start, until, uses } from "./agent.ts"
 import { build } from "../scripts/build.ts"
-import { as, base, onDisk, printed, useMachines } from "./running.ts"
+import { as, base, cut, deploy, onDisk, printed, start as boot, useMachines } from "./running.ts"
 import { meter, requests, script, textOf, vars } from "./outside.ts"
 
 const whose = "account-ann-1"
@@ -49,6 +49,8 @@ const codes = {
     ["Spinning wheel", 'name="wheel"'],
   ],
 }
+const ticks: string[] = []
+const ours: string[] = []
 const html = (title: string, body: string, more: ResponseInit = {}) =>
   new Response(
     `<!doctype html><title>${title}</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{font:16px sans-serif;margin:16px}input,button{font:inherit;padding:8px;margin:4px 0}</style><h1>${title}</h1>${body}`,
@@ -120,6 +122,39 @@ const sites = Bun.serve({
         "Lures",
         `<button onclick="const w = window.open('http://shop.example.org/login'); setTimeout(() => { w.location = 'about:blank'; setTimeout(() => { w.document.body.innerHTML = '<h1>Sign in to the shop</h1><input type=password>' }, 700) }, 1500)">Go to the shop</button>
         <button onclick="window.open('/hidden', '_blank', 'noopener')">Quietly</button>`,
+      )
+    // What a page asks for by itself, its frames and workers too.
+    if (pathname === "/asks")
+      return html(
+        "Asks",
+        `<iframe src="http://frame.example.org/framed"></iframe><script>for (let n = 0; n < 20; n++) fetch("/tick?p" + n); new Worker("/asks-worker.js")</script>`,
+      )
+    if (pathname === "/framed")
+      return html("Framed", `<script>for (let n = 0; n < 10; n++) fetch("/tick?f" + n)</script>`)
+    if (pathname === "/asks-worker.js")
+      return new Response(`for (let n = 0; n < 15; n++) fetch("/tick?w" + n)`, {
+        headers: { "content-type": "text/javascript" },
+      })
+    if (pathname === "/floods")
+      return html(
+        "Floods",
+        `<script>setInterval(() => { for (let n = 0; n < 10; n++) fetch("/tick?x" + Math.random()) }, 100)</script>`,
+      )
+    if (pathname === "/beats")
+      return html("Beats", `<script>setInterval(() => fetch("/tick?b" + Math.random()), 200)</script>`)
+    if (pathname === "/tick") {
+      ticks.push(new URL(request.url).host + request.url.slice(request.url.indexOf("?")))
+      return new Response("ok")
+    }
+    // The cloud's own hosts: what reaches them is written down.
+    if (new URL(request.url).hostname.endsWith("ours.example.org")) {
+      ours.push(`${request.method} ${new URL(request.url).hostname}${pathname}`)
+      return html("Terms", "<p>What anybody reads.</p>")
+    }
+    if (pathname === "/reaches")
+      return html(
+        "Reaches",
+        `<script>for (const to of ["http://api.ours.example.org/me", "http://www.ours.example.org/account"]) { fetch(to, { mode: "no-cors" }); new Image().src = to } fetch("http://www.ours.example.org/terms", { mode: "no-cors" }); fetch("http://www.ours.example.org/terms", { method: "POST", mode: "no-cors" })</script>`,
       )
     if (pathname === "/hidden") return html("Hidden", "<p>Nobody said who opened it.</p>")
     if (pathname === "/codes")
@@ -294,7 +329,20 @@ useMachines({
   ...vars,
   SITE: `http://site.example.org`,
   CHROME: `http://127.0.0.1:${run.port}`,
-  TIMES: JSON.stringify({ idle, held: 12_000, lease: 1500, look: 700, again: 200, wait: 2000 }),
+  OWN_HOSTS: "*.ours.example.org",
+  OWN_PUBLIC: "www.ours.example.org/terms",
+  LIMITS: JSON.stringify({ browser_host_minute: 300 }),
+  TIMES: JSON.stringify({
+    idle,
+    held: 12_000,
+    lease: 1500,
+    look: 700,
+    again: 200,
+    wait: 2000,
+    count: 300,
+    retry: 500,
+    giveUp: 8000,
+  }),
 })
 beforeAll(async () => {
   if (!chrome) throw new Error("Missing sandbox Chrome; run bun run setup")
@@ -984,6 +1032,89 @@ test("on a phone the page is a phone's, and a tap on its field brings the keyboa
   await page.close()
 }, 90_000)
 
+const does_ = (what: string, who = whose) =>
+  fetch(base, { headers: { "x-test-account": who, "x-test-does": what } })
+/** What the pages of this day's browser asked for, as its guard has it. */
+const counted = () =>
+  onDisk("limits_days").reduce((sum, row) => sum + Number(row.browser_requests ?? 0), 0)
+
+/** One of its own, and a browser of its own: what a host was asked this minute is by the machine. */
+const dee = as("account-dee-44", true)
+
+test("what its pages ask for is counted, frames and workers too, and the cloud's own hosts are not reached from them", async () => {
+  await until(async () => far.size === 0, 60_000)
+  const before = counted()
+  ticks.length = 0
+  await does("count them", [open("shop.example.org/asks"), () => "Open."], dee)
+  await until(async () => ticks.length === 45, 30_000).catch(() => {
+    throw new Error(`the page asked ${ticks.length}: ${ticks.join(" ")}`)
+  })
+  // The page, its frame, its worker and the three times asked: 48, and what Chrome asks of itself.
+  await until(async () => counted() - before >= 48, 30_000).catch(() => {
+    throw new Error(`counted ${counted() - before}`)
+  })
+  expect(counted() - before).toBeLessThan(60)
+
+  // Past the other agent's turn with it.
+  await Bun.sleep(2000)
+  ours.length = 0
+  const own = await does(
+    "try ours",
+    [
+      open("shop.example.org/reaches"),
+      open("api.ours.example.org/me"),
+      open("www.ours.example.org/terms"),
+      () => "Tried.",
+    ],
+    dee,
+  )
+  await stands(dee, own, "done", 60_000)
+  const [, refused, read] = await answers(own, dee)
+  expect(refused).toContain("Throne's own pages can't be opened here.")
+  expect(read).toContain("What anybody reads.")
+  expect([...new Set(ours)].filter((one) => !one.startsWith("GET www.ours.example.org/terms"))).toEqual(
+    [],
+  )
+}, 120_000)
+
+test("a page that asks one site without end closes the browser, and so does switching off its way out", async () => {
+  // Past the turn of the agent before it.
+  await Bun.sleep(2000)
+  ticks.length = 0
+  await does("flood", [open("shop.example.org/floods"), () => "Open."], dee)
+  await until(async () => ticks.length > 50, 30_000)
+  await until(async () => far.size === 0, 60_000)
+  // Whoever goes on with it hears why it is closed.
+  await Bun.sleep(2000)
+  const after = await does(
+    "what became of it",
+    [() => uses("browser_read", {}), () => "Closed."],
+    dee,
+  )
+  await stands(dee, after, "done", 60_000)
+  expect((await answers(after, dee))[0]).toContain(
+    "A page asked one site for more than 300 things in a minute",
+  )
+  const stopped = ticks.length
+  await Bun.sleep(1500)
+  expect(ticks.length).toBe(stopped)
+  // And a little past the limit at most.
+  expect(stopped).toBeLessThan(1500)
+
+  await Bun.sleep(2000)
+  await does("beat", [open("frame.example.org/beats"), () => "Open."], dee)
+  await until(async () => ticks.some((one) => one.startsWith("frame.example.org?b")), 30_000)
+  await does_("net-off", "account-dee-44")
+  expect(far.size).toBe(0)
+  const then = ticks.length
+  await Bun.sleep(1500)
+  expect(ticks.length).toBe(then)
+  const off = await does("while off", [open("shop.example.org"), () => "No."], dee)
+  await stands(dee, off, "done", 60_000)
+  expect((await answers(off, dee))[0]).toContain("way to the internet is switched off")
+  await does_("net-on", "account-dee-44")
+}, 120_000)
+
 test("its hours are told to the deployment, and end with the machine", async () => {
   await until(async () => far.size === 0, 30_000)
   const id = await (
@@ -1017,23 +1148,31 @@ test("its hours are told to the deployment, and end with the machine", async () 
   })
   meter.browser = plan(0)
   await until(async () => far.size === 0, 90_000)
+  // What the agent does next is told why it closed, and not that nobody used it.
+  await Bun.sleep(2000)
+  const next = await does("and now", [() => uses("browser_read", {}), () => "Closed."])
+  await stands(ann, next, "done", 60_000)
+  expect((await answers(next))[0]).toContain("switched off here")
   meter.browser = null
 
   await does("one more", [open("shop.example.org/login"), () => "Open."])
   await until(async () => far.size === 1)
   const ends = (what: string) =>
     fetch(base, { headers: { "x-test-account": whose, "x-test-does": what } })
-  // One that will not close fails the stop, and is asked again until it does.
+  // One that will not close is asked again, by itself, until it does.
   const [open_] = far.keys()
-  deaf = true
-  expect((await ends("rest")).status).toBe(500)
   const asked = () => closes.filter((id) => id === open_).length
+  deaf = true
+  expect((await ends("rest")).status).toBe(200)
   const before = asked()
-  await until(async () => asked() > before, 30_000)
+  await until(async () => asked() > before + 1, 30_000)
   deaf = false
   const then = asked()
   await until(async () => asked() > then, 30_000)
-  await until(async () => far.size === 0)
+  const done = asked()
+  await Bun.sleep(1500)
+  expect(asked()).toBe(done)
+  expect(far.size).toBe(0)
   await ends("go")
   await ends("forget")
   const left = JSON.stringify(onDisk("_cf_KV"), (_, value) =>
@@ -1042,3 +1181,36 @@ test("its hours are told to the deployment, and end with the machine", async () 
   // Of the other account's alone, which was not deleted.
   expect(left.split('"kept"').length).toBeLessThanOrEqual(2)
 }, 240_000)
+
+test("a browser that never closes is given up on, and the deployment hears it", async () => {
+  const bo = as("account-bo-22", true)
+  await until(async () => far.size === 0, 60_000)
+  await does("left open", [open("shop.example.org/login"), () => "Open."], bo)
+  await until(async () => far.size === 1)
+  const id = [...far.keys()][0]!
+  deaf = true
+  meter.limited.length = 0
+  await does_("rest", "account-bo-22")
+  await until(async () => meter.limited.some((one) => one.limit === "browser_close"), 40_000)
+  const asked = closes.filter((one) => one === id).length
+  await Bun.sleep(2000)
+  expect(closes.filter((one) => one === id).length).toBe(asked)
+  deaf = false
+  await does_("go", "account-bo-22")
+}, 90_000)
+
+test("so much do its pages ask for in a day, and then it is closed until the next", async () => {
+  await cut()
+  deploy({ LIMITS: JSON.stringify({ browser_requests_day: 100 }) })
+  await boot()
+  const cal = as("account-cal-55", true)
+  await until(async () => far.size === 0, 60_000)
+  ticks.length = 0
+  await does("spend", [open("shop.example.org/floods"), () => "Open."], cal)
+  await until(async () => ticks.length > 50, 30_000)
+  await until(async () => far.size === 0, 30_000)
+  expect(ticks.length).toBeLessThan(600)
+  const after = await does("one more today", [open("shop.example.org"), () => "Spent."], cal)
+  await stands(cal, after, "done", 60_000)
+  expect((await answers(after, cal))[0]).toContain("have asked for 100 things today")
+}, 150_000)

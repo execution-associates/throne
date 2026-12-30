@@ -893,6 +893,20 @@ const relay = async (of?: string, reads = true) => {
 }
 const [blocked, throttled] = [0x48, 0x49]
 
+test("with its way to the internet switched off the shell reaches nothing, and again once it is on", async () => {
+  const does = (what: string) =>
+    fetch(base, { headers: { "x-test-account": whose, "x-test-does": what } })
+  const fetches = "wget -T 5 -qO- http://tides.example.org/ && echo REACHED"
+  expect((await does("net-off")).status).toBe(200)
+  const before = heard.length
+  // Its page opens its socket again, and the shell is there: only its way out isn't.
+  const off = await until(() => run(fetches).catch(() => undefined), startMs)
+  expect(off).not.toContain("REACHED")
+  expect(heard.length).toBe(before)
+  await does("net-on")
+  await until(async () => (await run(fetches)).includes("REACHED"), startMs)
+}, 240_000)
+
 test("npm's registry is read by the browser itself, as nobody, and by its plain address alone", async () => {
   expect(await run("cat ~/.npmrc ~/.yarnrc.yml")).toContain("registry=http://registry.npmjs.org/")
   const before = heard.length
