@@ -1230,6 +1230,7 @@ const StripWork = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     label: rowTitleOf(one),
     mark,
     here: place.kind === "agent" && place.id === idOf(one),
+    peek: `agent:${idOf(one)}`,
   })
   const agents = runningAgents(model.world).map((one) => terminal(one, markOf(one, model.seen)))
   const plain = shells(model.world).map((one) => terminal(one, "terminal"))
@@ -1239,6 +1240,7 @@ const StripWork = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     label: bot.name,
     mark: botState(model.world, bot),
     here: place.kind === "bot" && place.name === bot.name,
+    peek: `bot:${bot.name}`,
   }))
   const asking = (items: ReadonlyArray<{ readonly mark: MarkKind }>) =>
     items.some((item) => item.mark === "needs-you") ? ("needs-you" as const) : undefined

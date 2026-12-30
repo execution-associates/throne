@@ -344,6 +344,11 @@
   min-height: 160px;
 }
 
+/* The folded rail's lists: capped, so a peek can stand beside them. */
+@utility w-strip-menu {
+  width: 18rem;
+}
+
 @utility min-w-menu {
   min-width: 11rem;
 }
@@ -1541,6 +1546,10 @@ select.caret {
 @media (width >= 860px) {
   .modal-viewport:has(> .peek) {
     padding-left: calc(var(--rail) + 1rem);
+  }
+  /* From the folded rail: right of its menu (the strip, the gap and the menu's 18rem). */
+  .modal-viewport:has(> .peek-beside-menu) {
+    padding-left: 22.5rem;
   }
 }
 /* A reply box grows with what is written in it, to 40% of the screen, then scrolls. */
