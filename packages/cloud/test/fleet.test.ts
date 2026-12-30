@@ -91,4 +91,9 @@ test("a stream that never has news asks nothing of the machine", async () => {
   await Bun.sleep(200)
   expect(socket.readyState).toBe(WebSocket.OPEN)
   socket.close()
+  // A machine's page has its streams over one socket: here there is none, and each is its own.
+  const live = new WebSocket(`${base.replace("http", "ws")}/ws/live`, {
+    headers: { "x-test-account": "account-nobody-1", "x-test-person": "1" },
+  } as never)
+  await until(() => live.readyState === WebSocket.CLOSED)
 })

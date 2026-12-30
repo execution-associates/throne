@@ -2682,6 +2682,15 @@ when Claude drives the page. A page reloaded as it
 sends may say one twice: the same `at` and `window` are the same opening. A control is named by its tags and hook classes, a key
 only when a shortcut took it: never a title, a field's text or what was typed.
 
+A page listens to four streams: the fleet, what agents open, the themes folder and the chat. Over
+HTTP/1.1 a browser has six connections to a site, for all of its tabs, and each stream would hold
+one, so there they go over one socket, `/ws/live` (`live-socket.ts`; in the page `shell/live.ts`,
+which stands in for `EventSource`). The page asks for a stream by its name, never by a path, and the
+server passes on what its own route answers, to the caller of the socket. It opens for throne's own
+page alone: the guard's checks, and an `Origin`, which a browser always sends (`listener-entry.ts`).
+A page that leaves 8 MB unread is let go, and opens it anew. Over HTTP/2 and 3, and where no socket
+gets through, each stream is the browser's own; the link and the cloud have ways of their own.
+
 ### Sending a secret to a host
 
 An agent or bot calls a third-party API without the key reaching its model,
