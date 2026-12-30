@@ -63,7 +63,6 @@ test("what is in no list, or one person's own, is the owner's alone; all else is
   expect(await runAction(asked("brand_new"), {})).toBe("done")
   await fromDoor(ann, async () => {
     await expect(runAction(asked("brand_new"), {})).rejects.toThrow("Only the owner")
-    await expect(runAction(asked("get_quiet_hours"), {})).rejects.toThrow("Only the owner")
     expect(await runAction(asked("list_docs"), {})).toBe("done")
     expect(refusedHere(socketsHere, "/ws/brand-new")).toBeDefined()
   })
@@ -73,7 +72,7 @@ test("a route is asked for whoever the door says, however many ask at once, and 
   const handle = httpHandler([
     route("/api/fleet", async () => {
       await Bun.sleep(2)
-      return Response.json(refusedHere(actionsHere, "get_quiet_hours") ?? "owner")
+      return Response.json(refusedHere(actionsHere, "brand_new") ?? "owner")
     }),
     route("/api/draft", () => Response.json("draft")),
   ])

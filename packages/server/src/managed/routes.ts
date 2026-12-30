@@ -275,6 +275,8 @@ export const linkAccess: Readonly<Record<string, LinkAccess>> = {
   share: "trust",
   unshare: "trust",
   list_shares: "trust",
+  get_quiet_hours: open,
+  set_quiet_hours: open,
   add_push_device: "guests",
   add_push_iphone: "guests",
   remove_push_device: "guests",

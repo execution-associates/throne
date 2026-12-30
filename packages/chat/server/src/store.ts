@@ -810,7 +810,7 @@ export class Store {
     return await this.botInfos(personId)
   }
 
-  private async personSettings(personId: string): Promise<PersonSettings> {
+  async personSettings(personId: string): Promise<PersonSettings> {
     const p = await this.db.get<{
       time_zone: string | null
       quiet_start: number | null

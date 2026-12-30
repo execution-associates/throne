@@ -8,7 +8,7 @@
 import { atTheDoor } from "./people.ts"
 
 export type Whose = "everybody" | "later"
-const words = (text: string) => text.trim().split(/\s+/)
+const words = (text: string) => text.split(/\s+/).filter(Boolean)
 const table = (lists: Readonly<Record<Whose, ReadonlyArray<string>>>) =>
   new Map(
     (["everybody", "later"] as const).flatMap((whose) =>
@@ -72,11 +72,9 @@ export const actionsHere = table({
   wait_agent watch_pipeline whoami write_file
   get_appearance update_appearance report_scheme report_modal get_ui_state update_ui_state list_seen mark_seen list_pins
   pin_agent pin_bot reorder_pins get_push set_push_kinds add_push_device add_push_iphone remove_push_device test_push_device
-  send_bot read_bot_chat answer_bot
+  send_bot read_bot_chat answer_bot get_quiet_hours set_quiet_hours
 `),
-  later: words(`
-  get_quiet_hours set_quiet_hours
-`),
+  later: words(``),
 })
 
 /**

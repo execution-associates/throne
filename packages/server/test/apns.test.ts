@@ -11,7 +11,7 @@ import { settingsActions } from "../src/api-settings.ts"
 import { Chat } from "../src/chat.ts"
 import { Access } from "../src/cloudflare.ts"
 import { Projects } from "../src/projects.ts"
-import { AdminPush } from "../src/push.ts"
+import { AdminPush, PushGate } from "../src/push.ts"
 import { decide } from "../src/managed/routes.ts"
 import { fromDoor } from "../src/people.ts"
 import { memoryStore } from "../src/store.ts"
@@ -356,4 +356,39 @@ test("over the link a guest adds and removes devices of their own, no one else's
   expect((await push.devices()).map((one) => one.name)).toEqual(["owner's"])
   await chat.removePerson(ann.id)
   expect(await db.all("SELECT 1 FROM chat_push_subscriptions")).toHaveLength(1)
+})
+
+test("quiet hours are each person's own, and hold what is told about their agents until they end", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "throne-apns-"))
+  const db = await memoryStore()
+  const chat = new Chat({ db, dataDir: dir, runnerTickMs: 0 })
+  made.push({ chat, dir, db })
+  const ann = { id: "a".repeat(20), name: "Ann", owner: false }
+  const owner = { id: "owner", name: "", owner: true }
+  const push = new AdminPush(chat, () => [owner, ann])
+  const noon = Date.parse("2026-06-01T12:00:00Z")
+  const hours = { from: "11:00", to: "13:00", zone: "UTC" }
+  await fromDoor(ann, () => push.setQuiet(hours))
+  expect(await push.quiet()).toBeNull()
+  expect(await fromDoor(ann, () => push.quiet())).toEqual(hours)
+  expect(await push.tellAt(owner, noon)).toBe(noon)
+  expect(await push.tellAt(ann, noon)).toBe(Date.parse("2026-06-01T13:00:00Z"))
+
+  // The gate waits it out, and then looks in the Inbox once more.
+  const told: string[] = []
+  let quietUntil = Date.now() + 120
+  const gate = new PushGate({
+    inbox: () => [{ kind: "ask", ask: { id: "a1" }, at: 0 } as never],
+    send: async (_kind, notice) => told.push(notice.tag),
+    close: async () => 0,
+    sent: { change: async (change) => change({}) },
+    settleMs: 10,
+    tellAt: async () => quietUntil,
+  })
+  await gate.offer("agent_question", { title: "t", body: "b", tag: "ask:a1", url: "/" })
+  await Bun.sleep(60)
+  expect(told).toEqual([])
+  await Bun.sleep(150)
+  expect(told).toEqual(["ask:a1"])
+  quietUntil = 0
 })

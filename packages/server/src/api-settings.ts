@@ -991,6 +991,29 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
 
     // ---- notifications ------------------------------------------------------------
     action({
+      name: "get_quiet_hours",
+      description:
+        "The hours in which this throne notifies you of nothing: from and to as HH:MM in a time zone; null when there are none. Each person's own. What comes meanwhile is told as they end, if it still waits in the Inbox.",
+      method: "GET",
+      path: "push/quiet",
+      run: async () => ({ quiet: await push().quiet() }),
+    }),
+    action({
+      name: "set_quiet_hours",
+      description:
+        "Set the hours in which this throne notifies you of nothing: quiet as {from, to, zone}, such as 22:00, 07:00 and America/Los_Angeles; null for none. Each person's own.",
+      method: "PUT",
+      path: "push/quiet",
+      input: S.Struct({
+        quiet: S.NullOr(S.Struct({ from: S.String, to: S.String, zone: S.String })),
+      }),
+      run: ({ quiet }) =>
+        refusing(async () => {
+          await push().setQuiet(quiet)
+          return { quiet }
+        }),
+    }),
+    action({
       name: "get_push",
       description:
         "The admin's Web Push: this throne's public key, and each device that takes notifications with the kinds it chose (agent_question, agent_permission, bot_ask, bot_down, bot_recovered, agent_notify). Only what is in the Inbox is pushed, and it is closed on the device when it leaves.",

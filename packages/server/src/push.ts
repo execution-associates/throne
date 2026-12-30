@@ -107,6 +107,25 @@ export class AdminPush {
     return AdminPush.kindsIn(await this.allKinds(), deviceId)
   }
 
+  /** The hours in which whoever is at the door is told nothing; null for none. */
+  async quiet(): Promise<{ from: string; to: string; zone: string } | null> {
+    const settings = await this.chat.store.personSettings(await this.personOf(atTheDoor()))
+    const { quiet_hours: hours, time_zone: zone } = settings
+    return hours && zone ? { from: hours.start, to: hours.end, zone } : null
+  }
+
+  async setQuiet(quiet: { from: string; to: string; zone: string } | null): Promise<void> {
+    await this.chat.store.updateSettings(await this.personOf(atTheDoor()), {
+      time_zone: quiet?.zone ?? null,
+      quiet_hours: quiet ? { start: quiet.from, end: quiet.to } : null,
+    })
+  }
+
+  /** When that one may be told what there is to tell now: at once, or as their quiet hours end. */
+  async tellAt(who: Person, now: number): Promise<number> {
+    return this.chat.store.quietUntil(await this.personOf(who), now)
+  }
+
   /** Their devices with a push subscription, oldest first. */
   async devices(): Promise<ReadonlyArray<PushDevice>> {
     const person = await this.personOf(atTheDoor())
@@ -407,6 +426,8 @@ export interface GateDeps {
   readonly send: (kind: PushKind, notice: Notice) => Promise<number>
   readonly close: (tags: ReadonlyArray<string>) => Promise<number>
   readonly sent: SentTags
+  /** When whom this tag is for may be told: later than now in their quiet hours. */
+  readonly tellAt?: (tag: string, now: number) => Promise<number>
   /** How long an agent's dialog must stay in the Inbox before it is pushed. */
   readonly settleMs?: number
   readonly log?: (line: string) => void
@@ -446,14 +467,24 @@ export class PushGate {
   /** Sends a notice once its tag has stayed in the Inbox for the settle time. */
   async offer(kind: PushKind, notice: Notice): Promise<void> {
     if (!(await this.present(notice.tag))) return
+    this.later(kind, notice, this.deps.settleMs ?? 6000)
+  }
+
+  private later(kind: PushKind, notice: Notice, wait: number): void {
     const before = this.waiting.get(notice.tag)
     if (before) clearTimeout(before)
     this.waiting.set(
       notice.tag,
       setTimeout(() => {
         this.waiting.delete(notice.tag)
-        void this.send(kind, notice).catch(() => 0)
-      }, this.deps.settleMs ?? 6000),
+        void (async () => {
+          // Their quiet hours hold it; it is told as they end, if it still waits.
+          const now = Date.now()
+          const at = (await this.deps.tellAt?.(notice.tag, now)) ?? now
+          if (at > now) this.later(kind, notice, at - now)
+          else await this.send(kind, notice)
+        })().catch(() => undefined)
+      }, wait),
     )
   }
 

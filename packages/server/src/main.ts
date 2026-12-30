@@ -2393,6 +2393,7 @@ pushGate = new PushGate({
   inbox: serverInbox,
   send: async (kind, notice) => adminPush.send(kind, notice, undefined, await toldOf(notice.tag)),
   close: (tags) => adminPush.close(tags),
+  tellAt: async (tag, now) => adminPush.tellAt(await toldOf(tag), now),
   sent: sentTags(store),
   log: (line) => console.log(line),
 })

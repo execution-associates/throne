@@ -2348,7 +2348,8 @@ nothing for whoever was taken off meanwhile.
 
 **Each person's own** are pins, read marks, appearance, what was open last (the
 panes, with the pages agents opened, are the machine's), push devices and their
-kinds, and the thread with each bot. The owner's are kept where they always were;
+kinds, quiet hours (`get_quiet_hours`, `set_quiet_hours`; what an agent has to
+tell waits them out), and the thread with each bot. The owner's are kept where they always were;
 another's under `ownKey`, or under a chat person of theirs (`Chat.personFor`). A
 push about an agent goes to whom it works for, about a bot's trouble or throne's
 own to the owner, and a bot's question to the person whose thread it is in.

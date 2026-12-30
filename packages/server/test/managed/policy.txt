@@ -506,6 +506,8 @@
 /api/push/devices/:id DELETE refused: trust, open to guests
 /api/push/devices/:id PUT refused: setup
 /api/push/devices/:id/test POST refused: trust
+/api/push/quiet GET open
+/api/push/quiet PUT open
 /api/pushes GET refused: trust
 /api/pushes POST refused: secret
 /api/pushes/routes/:id DELETE refused: trust
