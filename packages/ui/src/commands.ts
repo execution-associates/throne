@@ -1130,6 +1130,7 @@ export const agentOrderKey = "throne.agent-order"
 const UiState = Schema.Struct({
   folded: Schema.Record(Schema.String, Schema.Boolean),
   agentOrder: Schema.optionalKey(Schema.Literals(["priority", "grouped"])),
+  railFolded: Schema.optionalKey(Schema.Boolean),
   agentView: Schema.optionalKey(
     Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),
   ),
@@ -1149,6 +1150,7 @@ export const LoadUiState = Command.make("app/LoadUiState", {}, () =>
       return AppMessage.LoadedUiState({
         folded: state.folded,
         agentOrder: state.agentOrder ?? null,
+        railFolded: state.railFolded ?? false,
         agentView: state.agentView ?? {},
         ...(state.newAgentView ? { newAgentView: state.newAgentView } : {}),
         ...(state.panes ? { panes: state.panes } : {}),
@@ -1174,6 +1176,19 @@ export const SaveUiState = Command.make(
       const answer = await request("PATCH", "/api/ui-state", change)
       return answer.ok
         ? Component.noop
+        : AppMessage.Noticed({ text: `The sidebar's state was not kept: ${answer.reason}` })
+    }),
+)
+
+/** Keeps whether the sidebar is folded, for every tab and device. */
+export const SaveRail = Command.make(
+  "app/SaveRail",
+  { args: { folded: Schema.Boolean } },
+  ({ folded }) =>
+    Effect.promise(async () => {
+      const answer = await request("PATCH", "/api/ui-state", { railFolded: folded })
+      return answer.ok
+        ? AppMessage.SavedRail()
         : AppMessage.Noticed({ text: `The sidebar's state was not kept: ${answer.reason}` })
     }),
 )

@@ -242,6 +242,27 @@ export async function run(s: System) {
   await page.goto(`${base}/now`)
   await press(".rail-toggle")
   await page.waitForSelector(".rail-strip")
+  // The fold is throne's: a page read afresh comes up folded.
+  await s.until(
+    async () => (await s.api<{ railFolded?: boolean }>("ui-state")).railFolded,
+    "the fold kept",
+  )
+  await page.reload()
+  await page.waitForSelector(".rail-strip")
+  await page.hover('.strip-menu[data-section="agents"]')
+  // A row's eye peeks from the menu, which stays open with the peek to its right.
+  const eye = `.strip-menu-popup .row-peek[href="/agent/${address}"]`
+  await page.waitForSelector(eye, { visible: true })
+  await page.hover(eye)
+  await page.waitForSelector(".peek .peek-body", { visible: true })
+  await Bun.sleep(600)
+  const [menuRight, peekLeft] = await page.evaluate(() => [
+    document.querySelector(".strip-menu-popup")!.getBoundingClientRect().right,
+    document.querySelector(".peek")!.getBoundingClientRect().left,
+  ])
+  assert.ok(peekLeft! >= menuRight!, `the peek (${peekLeft}) is beside the menu (${menuRight})`)
+  await page.mouse.move(1000, 5)
+  await page.waitForFunction(() => !document.querySelector(".peek"))
   await page.hover('.strip-menu[data-section="agents"]')
   const row = await page.waitForSelector(`.menu a[href="/agent/${address}"]`, { visible: true })
   await row!.click()

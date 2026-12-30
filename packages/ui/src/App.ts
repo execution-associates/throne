@@ -116,6 +116,7 @@ import {
   StartTerminal,
   TrustFolder,
   agentOrderKey,
+  SaveRail,
   LoadRemote,
   LoadRemotes,
   LoadSdkStream,
@@ -1340,6 +1341,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   now,
   narrow: false,
   railOpen: true,
+  railSaving: false,
   beforeSettings: null,
   beforeLibrary: null,
   jobTabs: {},
@@ -1861,10 +1863,10 @@ export const App = Html.component({
     }
 
     /** Puts a peek on screen. One that is kept counts at once as having looked at its agent. */
-    const showPeek = (stage: "shown" | "kept", target: string) => {
+    const showPeek = (stage: "shown" | "kept", target: string, from = model.peek?.from) => {
       const next: AppModel = {
         ...model,
-        peek: { target, stage },
+        peek: { target, stage, ...(from === undefined ? {} : { from }) },
         peekSaw: model.peek === null ? {} : model.peekSaw,
         menu: null,
       }
@@ -2525,9 +2527,17 @@ export const App = Html.component({
         const back = world.usageAvailable === "absent" ? seen : seen.run(LoadUsage.make())
         return world.chat === "absent" ? back : back.run(LoadAsks.make({ rev }))
       }
+      case "SavedRail":
+        return $.set({ ...model, railSaving: false })
       case "ToggledRail": {
         // An open menu or tip goes with the sidebar it was on.
-        const step = $.set({ ...model, railOpen: !model.railOpen, tip: null })
+        const step = $.set({
+          ...model,
+          railOpen: !model.railOpen,
+          railSaving: true,
+          tip: null,
+          peek: leavePeek(model.peek),
+        }).run(SaveRail.make({ folded: model.railOpen }))
         return model.narrow
           ? step
           : step.viewTransition([model.railOpen ? "rail-close" : "rail-open"])
@@ -2622,7 +2632,11 @@ export const App = Html.component({
           ? model
           : $.set({
               ...model,
-              peek: { target: message.target, stage: "waiting" },
+              peek: {
+                target: message.target,
+                stage: "waiting",
+                ...(message.from === undefined ? {} : { from: message.from }),
+              },
               peekSaw: model.peek === null ? {} : model.peekSaw,
             })
       case "RestedOnPeek":
@@ -2635,7 +2649,7 @@ export const App = Html.component({
               ...model,
               peek:
                 message.onto !== null
-                  ? { target: message.onto, stage: "waiting" }
+                  ? { ...model.peek, target: message.onto, stage: "waiting", held: false }
                   : leavePeek(model.peek),
             })
           : model
@@ -2655,11 +2669,12 @@ export const App = Html.component({
         return $.set({ ...model, menu: { target, x, y, n, keys }, menus: n })
       }
       case "KeptPeek": {
-        const kept = showPeek("kept", message.target)
+        const kept = showPeek("kept", message.target, message.from)
         return kept.run(FocusLanding.make({ key: peekLanding(message.target), pane: null }))
       }
       case "LeftForPeeked": {
         const { target } = message
+        const tip = model.tip?.startsWith("strip:") === true ? null : model.tip
         // Put away until the pointer has left the button, which it is still on: neither this
         // peek nor another row's shows under it before that. One not on screen has no way out.
         const peek: AppModel["peek"] =
@@ -2669,13 +2684,13 @@ export const App = Html.component({
         const open = (step: ReturnType<typeof $.set>, route: AppRoute) =>
           AppRoute.print(route) === AppRoute.print(model.route) ? step : step.run(go(route))
         if (target.startsWith("bot:"))
-          return open($.set({ ...model, peek }), botRoute(target.slice("bot:".length)))
+          return open($.set({ ...model, peek, tip }), botRoute(target.slice("bot:".length)))
         const terminal = agentById(world, target.slice("agent:".length))
-        if (terminal === undefined) return $.set({ ...model, peek })
+        if (terminal === undefined) return $.set({ ...model, peek, tip })
         const host = splitHost(model, terminal)
         return host === undefined
-          ? open($.set({ ...model, peek }), agentRoute(idOf(terminal)))
-          : open(openChild({ ...model, peek }, host, terminal.address), agentRoute(idOf(host)))
+          ? open($.set({ ...model, peek, tip }), agentRoute(idOf(terminal)))
+          : open(openChild({ ...model, peek, tip }, host, terminal.address), agentRoute(idOf(host)))
       }
       case "SawPeeked": {
         const terminal = model.peek?.target === message.target ? peekUnread(model) : undefined
@@ -3684,6 +3699,9 @@ export const App = Html.component({
           minimizedAsks: { ...message.minimizedAsks, ...minimizing },
           folded: message.folded,
           agentOrder: message.agentOrder ?? "priority",
+          // A fold made here and not yet kept stays as it was made.
+          railOpen:
+            model.railSaving || several(model) ? model.railOpen : message.railFolded !== true,
           agentView: { ...message.agentView, ...saving },
           newAgentView: message.newAgentView ?? "chat",
           panes,
@@ -5871,7 +5889,7 @@ export const App = Html.component({
       Subscription.make(
         `peek-left-${model.peek.stage === "shown" ? "shown" : "button"}`,
         model.peek.target,
-        (target) => leftPeek(target, model.peek?.stage === "shown"),
+        (target) => leftPeek(target, model.peek?.stage === "shown", model.peek?.from),
       ),
     peekOpen(model.peek) && Subscription.make("peek-escape", model.peek.target, () => escapedPeek),
     // A finished turn it has shown for a few seconds is seen; one that ends meanwhile has its own.
