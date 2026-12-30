@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./former-name": "./src/former-name.ts"
+    "./former-name": "./src/former-name.ts",
+    "./since-read": "./src/since-read.ts"
   },
   "scripts": {
     "check": "tsc -p ."

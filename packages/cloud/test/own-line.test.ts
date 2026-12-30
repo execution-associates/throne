@@ -14,7 +14,11 @@ const ann = as(whose, true)
 const asked: Array<Record<string, any>> = []
 /** Answers in the extension's place, each page with three numbers; nothing at all while it is undefined. */
 let answer: ((of: Record<string, any>) => object) | undefined = ({ from }) => ({
-  value: { says: "shop.example.org in the person's own Chrome.", page: "Hello, Ann.", next: from + 3 },
+  value: {
+    says: "shop.example.org in the person's own Chrome.",
+    page: "Hello, Ann.",
+    next: from + 3,
+  },
 })
 let page: WebSocket
 /** Which page each thing was asked of. */

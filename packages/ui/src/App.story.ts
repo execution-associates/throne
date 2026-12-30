@@ -30,6 +30,7 @@ import {
   MarkSeen,
   ParkTerminal,
   RenderTexture,
+  SaveAppearance,
   RenameTerminal,
   ReopenAskNow,
   StartAgent,
@@ -76,6 +77,10 @@ const story = (
   route: AppRoute = nowRoute,
   seen: Record<string, number> = {},
   agentView: Record<string, "chat" | "terminal"> = {},
+  /** False: what throne keeps of the appearance is still on its way. */
+  looks = true,
+  /** False: so is the sidebar's state. */
+  sidebar = true,
 ) =>
   Effect.map(Story.make(App, { route, now: 0 }), (s) => {
     s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen }))
@@ -83,15 +88,18 @@ const story = (
       .resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
       .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
       .resolve(LoadProjects, AppMessage.LoadedProjects({ projects: [] }))
-      .resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null, agentView }))
       .resolve(LoadModels, Component.noop)
       .resolve(LoadProviders, Component.noop)
       .resolve(LoadMachines, AppMessage.LoadedMachines({ machines: [] }))
       .resolve(LoadUsage, AppMessage.LostUsage({ absent: true }))
       .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
-      .resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
       .resolve(LoadJobRuns, AppMessage.LoadedJobRuns({ live: [], failed: 0 }))
       .resolve(LoadSetupNeed, Component.noop)
+    if (looks) s.resolve(LoadAppearance, AppMessage.LostAppearance({ absent: true }))
+    else s.keepPending(LoadAppearance)
+    if (sidebar)
+      s.resolve(LoadUiState, AppMessage.LoadedUiState({ folded: {}, agentOrder: null, agentView }))
+    else s.keepPending(LoadUiState)
     if (s.pending.some((run) => run.command.name === RenderTexture.name))
       s.resolve(RenderTexture, Component.noop)
     return s
@@ -2143,6 +2151,108 @@ describe("the app", () => {
       s.resolve(RenderTexture, AppMessage.TexturesDrawn({ key, grain: "" }))
       assert.strictEqual(s.model.fx.key, "")
       assert.isFalse(s.pending.some((one) => one.command.name === RenderTexture.name))
+    }),
+  )
+
+  it.effect("the sidebar folded and put in order before its state is read stays so", () =>
+    Effect.gen(function* () {
+      const s = yield* story(undefined, undefined, undefined, undefined, false)
+      s.send(AppMessage.ToggledRailSection({ section: "bots" })).keepPending(LoadUiState)
+      s.resolve(SaveUiState, Component.noop)
+      s.send(AppMessage.ToggledAgentOrder()).keepPending(LoadUiState)
+      s.resolve(SaveUiState, Component.noop)
+      // Asked for before either was kept.
+      const old = AppMessage.LoadedUiState({ folded: { done: true }, agentOrder: "priority" })
+      s.resolve(LoadUiState, old)
+      assert.deepStrictEqual(s.model.folded, { done: true, bots: true })
+      assert.strictEqual(s.model.agentOrder, "grouped")
+    }),
+  )
+
+  // What throne keeps, as another screen left it.
+  const kept = {
+    mode: "dark" as const,
+    light: "intro",
+    dark: "outro",
+    prefs: {},
+    text: { terminal: { size: 15 } },
+  }
+  const loaded = AppMessage.LoadedAppearance({
+    appearance: kept,
+    themes: [],
+    themesDir: "~/.config/throne/themes",
+    themeProblems: [],
+  })
+  const drawn = (s: AppStory) => {
+    if (s.pending.some((run) => run.command.name === RenderTexture.name))
+      s.resolve(RenderTexture, Component.noop)
+  }
+  const saves = (s: AppStory) =>
+    s.pending
+      .filter((run) => /SaveAppearance/.test(run.command.name))
+      .map((run) => run.command.args as { appearance: object; from: object })
+
+  it.effect("what is pressed before the appearance is read holds, and is saved once it is", () =>
+    Effect.gen(function* () {
+      const s = yield* story(undefined, undefined, undefined, false)
+      s.send(AppMessage.ToggledExaMark())
+      drawn(s)
+      s.send(AppMessage.ChangedText({ part: "chat", key: "size", value: 16 }))
+      drawn(s)
+      assert.deepStrictEqual(saves(s), [])
+      s.resolve(LoadAppearance, loaded)
+      drawn(s)
+      const both = {
+        ...kept,
+        text: { terminal: { size: 15 }, chat: { size: 16 } },
+        exaMark: false,
+      }
+      assert.deepStrictEqual(s.model.appearance, both)
+      assert.deepStrictEqual(
+        saves(s).map(({ appearance, from }) => [appearance, from]),
+        [[both, kept]],
+      )
+      s.resolve(SaveAppearance, AppMessage.SavedAppearance({ sent: both, appearance: both }))
+      assert.strictEqual(s.model.appearance.exaMark, false)
+    }),
+  )
+  it.effect("with nothing pressed, reading it saves nothing", () =>
+    Effect.gen(function* () {
+      const s = yield* story(undefined, undefined, undefined, false)
+      s.resolve(LoadAppearance, loaded)
+      drawn(s)
+      assert.deepStrictEqual(s.model.appearance, kept)
+      assert.deepStrictEqual(saves(s), [])
+    }),
+  )
+  it.effect("an appearance that couldn't be read is read again, and what was pressed is kept", () =>
+    Effect.gen(function* () {
+      const s = yield* story(undefined, undefined, undefined, false)
+      s.resolve(LoadAppearance, AppMessage.LostAppearance({ absent: false }))
+      drawn(s)
+      s.send(AppMessage.ToggledExaMark())
+      drawn(s)
+      // A second tick asks for no other while that one is on its way.
+      for (const _ of [1, 2]) {
+        s.send(AppMessage.TickedReads())
+        s.keepPending(LoadAppearance)
+        s.resolve(LoadSeen, AppMessage.LoadedSeen({ marks: 0, seen: {} }))
+          .resolve(LoadBots, AppMessage.LoadedBots({ bots: [] }))
+          .resolve(LoadParked, AppMessage.LoadedParked({ parked: [] }))
+          .resolve(LoadMeeting, AppMessage.LostMeeting({ absent: true }))
+      }
+      assert.lengthOf(
+        s.pending.filter((run) => run.command.name === LoadAppearance.name),
+        1,
+      )
+      s.resolve(LoadAppearance, loaded)
+      drawn(s)
+      assert.strictEqual(s.model.appearance.exaMark, false)
+      assert.lengthOf(saves(s), 1)
+      s.resolve(
+        SaveAppearance,
+        AppMessage.SavedAppearance({ sent: s.model.appearance, appearance: s.model.appearance }),
+      )
     }),
   )
 

@@ -29,6 +29,7 @@ import {
   themeJsonSchema,
   themeSchemaPath,
 } from "@throne/protocol"
+import { changed, same } from "@throne/protocol/since-read"
 import { Effect, Equal, type Option, Queue, Schedule, Schema, Stream } from "effect"
 import { heardNews, readNow } from "./domain/news.ts"
 import { closeGoneNotifications } from "./domain/notify.ts"
@@ -1433,6 +1434,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   tabDrop: null,
   appearance: defaultAppearance,
   appearanceStored: "unknown",
+  appearanceBefore: defaultAppearance,
   systemDark: true,
   customThemes: [],
   themesDir: "~/.config/throne/themes",
@@ -3194,7 +3196,10 @@ export const App = Html.component({
         })
       case "TickedReads": {
         const rev = world.askRev + 1
-        const reads = $.set(withWorld({ askRev: rev }))
+        const next = withWorld({ askRev: rev })
+        const reads = $.set(
+          model.appearanceStored === "lost" ? { ...next, appearanceStored: "unknown" } : next,
+        )
           .run(LoadSeen.make({ marks: model.marks, pinRev: model.pinRev }))
           .run(LoadBots.make())
           .run(LoadParked.make())
@@ -3202,7 +3207,8 @@ export const App = Html.component({
         const usage = world.usageAvailable === "absent" ? asks : asks.run(LoadUsage.make())
         // Asked even with none set up, so one set up on another device shows here too; the
         // server reads the calendar at most once a minute, and answers none at once.
-        return usage.run(LoadMeeting.make())
+        const all = usage.run(LoadMeeting.make())
+        return model.appearanceStored === "lost" ? all.run(LoadAppearance.make()) : all
       }
       // An answer asked for before a mark landed may not hold it; the next one will.
       case "LoadedSeen": {
@@ -3316,17 +3322,34 @@ export const App = Html.component({
         return arrive(next, freshAsks(world.asks, next.world.asks))
       }
       case "LoadedAppearance": {
+        const themes = message.themes.filter(
+          (theme) => !builtInThemes.some((one) => one.id === theme.id),
+        )
+        // What was pressed before this came holds, and is kept now that there is something to change.
+        const made = model.customThemes.filter((one) => !themes.some(({ id }) => id === one.id))
+        const appearance = changed(
+          model.appearanceBefore,
+          model.appearance,
+          message.appearance,
+        ) as AppModel["appearance"]
         const next: AppModel = {
           ...model,
-          appearance: message.appearance,
-          customThemes: message.themes.filter(
-            (theme) => !builtInThemes.some((one) => one.id === theme.id),
-          ),
+          appearance,
+          appearanceBefore: appearance,
+          customThemes: model.appearanceStored === "present" ? themes : [...themes, ...made],
           themesDir: message.themesDir,
           themeProblems: message.themeProblems,
           appearanceStored: "present",
         }
-        return refreshTheme(next)
+        const drawn = refreshTheme(next)
+        if (same(appearance, message.appearance) && next.customThemes.length === themes.length)
+          return drawn
+        const save = { appearance, from: message.appearance, themes: next.customThemes }
+        return drawn.run(
+          appearance.codexUsage === message.appearance.codexUsage
+            ? SaveAppearance.make(save)
+            : SaveAppearanceThenUsage.make(save),
+        )
       }
       // With what another screen chose since this page read it. Not while there is a newer change
       // here: that one's answer has both.
@@ -3336,7 +3359,7 @@ export const App = Html.component({
           ? refreshTheme({ ...model, appearance: message.appearance })
           : model
       case "LostAppearance": {
-        const next = message.absent ? { ...model, appearanceStored: "absent" as const } : model
+        const next: AppModel = { ...model, appearanceStored: message.absent ? "absent" : "lost" }
         const draw = retexture(next)
         return draw ? $.set(next).run(draw) : $.set(next)
       }
@@ -3653,7 +3676,18 @@ export const App = Html.component({
           : keptPanes(message.panes ?? {}, model.panes)
         const empty = Object.keys(message.folded).length === 0 && message.agentOrder === null
         const kept = remembered(agentOrderKey)
-        if (!model.uiStateRead && empty && (kept === "grouped" || kept === "priority")) {
+        // What was pressed before the first of these came, and is being kept: nothing is folded until then,
+        // and the order is the first one.
+        const pressed = !model.uiStateRead && {
+          folded: model.folded,
+          order: model.agentOrder === "priority" ? null : model.agentOrder,
+        }
+        if (
+          pressed &&
+          pressed.order === null &&
+          empty &&
+          (kept === "grouped" || kept === "priority")
+        ) {
           return $.set({ ...model, panes, uiStateRead: true, agentOrder: kept }).run(
             SaveUiState.make({ agentOrder: kept }),
           )
@@ -3675,8 +3709,8 @@ export const App = Html.component({
           ...model,
           uiStateRead: true,
           minimizedAsks: { ...message.minimizedAsks, ...minimizing },
-          folded: message.folded,
-          agentOrder: message.agentOrder ?? "priority",
+          folded: pressed ? { ...message.folded, ...pressed.folded } : message.folded,
+          agentOrder: (pressed && pressed.order) || (message.agentOrder ?? "priority"),
           agentView: { ...message.agentView, ...saving },
           newAgentView: message.newAgentView ?? "chat",
           panes,

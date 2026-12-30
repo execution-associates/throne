@@ -414,7 +414,7 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
   const of: Turn = { agent, alone, machine: asked.machine, number: turn }
   await still(of)
   const says = (site: string, what: string) => note({ at: Date.now(), agent: title, site, what })
-  const seen = async (did: string, fresh = false): Promise<Answer> => {
+  const seen = async (did: string, fresh = false): Promise<Answer & { next?: number }> => {
     const at = await place(of, fresh)
     await frame(at, title, did)
     const { text, next } = await hand(at, "read", true, Number(asked.from) || 1)

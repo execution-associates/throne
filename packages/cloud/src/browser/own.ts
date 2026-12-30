@@ -152,8 +152,7 @@ export class Own {
     try {
       const from = await this.deps.next()
       const what = JSON.stringify({ id, asked: { ...asked, agent, title, from } })
-      if (!(await this.deps.say(page, what)))
-        throw new Error(missing)
+      if (!(await this.deps.say(page, what))) throw new Error(missing)
       const got = await answer.promise
       const next = Number((got as { next?: unknown } | null)?.next)
       if (Number.isSafeInteger(next) && next > from) await this.deps.take(next)

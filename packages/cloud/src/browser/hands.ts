@@ -14,8 +14,12 @@ export interface What {
   readonly at: string
 }
 export interface Hands {
-  /** `theirs`: the person wrote on this page. What stands in a field now and wasn't known before is not told. */
-  read(theirs: boolean): { at: string; text: string }
+  /**
+   * `theirs`: the person wrote on this page. What stands in a field now and wasn't known before is not told.
+   * What is new gets numbers from `from` on, and `next` is the first that nothing has yet: no two pages have
+   * the same, or a number from one that is gone would press something else on the next.
+   */
+  read(theirs: boolean, from: number): { at: string; text: string; next: number }
   /** What stands in this field, or in all of them, is the agent's or the site's. */
   know(ref?: number): void
   ready(): boolean
@@ -198,8 +202,9 @@ export function hands(): Hands {
     return `[${ref}] button "${name}"${(kind === "BUTTON" || kind === "INPUT") && input.disabled ? " (off)" : ""}`
   }
   const most = 24_000
-  const read = (theirs: boolean) => {
+  const read = (theirs: boolean, from: number) => {
     hides = theirs
+    next = Math.max(next, from)
     const out: string[] = []
     let row = ""
     let size = 0
@@ -257,6 +262,7 @@ export function hands(): Hands {
     const more = over() ? "\n(There is more. This is the first part of it.)" : ""
     return {
       at: location.href,
+      next,
       text: `${tidy(document.title)}\n${location.origin}${location.pathname}\n\n${out.join("\n").slice(0, most * 2)}${more}`,
     }
   }
