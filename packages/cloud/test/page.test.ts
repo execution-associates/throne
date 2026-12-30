@@ -359,8 +359,9 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
     200,
   )
   await press("Add provider")
-  await shows(page, "2 of 2 on")
+  await shows(page, "Saved reef")
   expect(await names()).toEqual(["reef", "tide"])
+  await shows(page, "2 of 2 on")
   await shows(page, "https://models.example/v1")
   if (shots) await page.screenshot({ path: `${shots}/provider-added.png` })
   expect(await page.content()).not.toContain(key)
@@ -399,7 +400,8 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
   await page.waitForSelector(mark)
   const was = await looks()
   await ann.ask("PUT", "/api/appearance", { appearance: { ...was, mode: "dark" }, was, themes: [] })
-  await page.click(mark)
+  // Pressed once it is on screen for good: the list is drawn anew as the page has read what it shows.
+  await until(() => page.click(mark).then(() => true))
   await until(async () => (await looks()).exaMark === false)
   expect(await looks()).toMatchObject({ mode: "dark", exaMark: false })
   // And this page is dark now as well.
