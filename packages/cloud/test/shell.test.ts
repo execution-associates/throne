@@ -349,9 +349,24 @@ let address = ""
 /** The agent that it was opened by, and the tab of the browser that has the shell. */
 let parent = ""
 let desk: Page
-/** Each begins with the first terminal alone, on a page that answers, however the one before it ended. */
+/** The last ones are of other people's shells and other pages, and hers is closed for them. */
+let hers = true
+/**
+ * However the one before it ended, each begins with Ann signed in, and with her first terminal alone on
+ * a page that answers; the last ones with no page at all.
+ */
 beforeEach(async () => {
   if (!address || !desk) return
+  await browser.setCookie({ name: "as", value: whose, domain: "127.0.0.1", path: "/" })
+  // What a page before it left open would hold the disk.
+  const others = async (kept?: Page) => {
+    for (const one of await browser.pages())
+      if (one !== kept && one.url() !== "about:blank") await one.close().catch(() => undefined)
+  }
+  if (!hers) {
+    await others()
+    return until(async () => (await terminals()).length === 0)
+  }
   const answers = desk.isClosed()
     ? false
     : await Promise.race([
@@ -359,10 +374,10 @@ beforeEach(async () => {
         Bun.sleep(5000).then(() => false),
       ])
   if (!answers) {
-    void desk.close().catch(() => undefined)
+    await others()
     desk = await opened(`/agent/${parent}`)
     await shows(desk, /⇒/)
-  }
+  } else await others(desk)
   for (const one of await terminals())
     if (one.address !== address)
       await ann.tool("close_terminal", { address: one.address }).catch(() => undefined)
@@ -1307,6 +1322,7 @@ test("the person opens one of their own, and closes it", async () => {
 }, 240_000)
 
 test("a browser that can't run it says so in one sentence, and the agent does nothing else instead", async () => {
+  hers = false
   await desk.close()
   await until(async () => (await terminals()).length === 0)
   const old = await browser.newPage()
