@@ -12,7 +12,11 @@ const persons: Record<string, string> = {
   "POST permission": "answer_permission",
   "POST dialog-key": "press_dialog_key",
   "PUT agents/allowed-tools": "set_allowed_tools",
-  "PUT agents/model-key": "set_model_key",
+  "PUT providers": "update_providers",
+  "POST providers/probe": "probe_provider_models",
+  "POST providers/:name/refresh": "refresh_provider_models",
+  "POST providers/available": "set_model_available",
+  "PUT fallbacks": "set_fallbacks",
   "POST bots/:name/answer": "answer_bot",
   "POST chat/asks/:ask/answer": "chat_ask_answer",
   "POST chat/asks/:ask/drop": "chat_ask_drop",
@@ -131,7 +135,7 @@ test("what answers for the person is offered to nobody else, and refused to who 
   await until(async () => (await fleet(ann)).some((one) => one.labels["throne.bot"] === "clerk"))
   const names = (await program.rpc("tools/list", {})).result.tools.map((one: any) => one.name)
   // Whatever is called so answers, allows or keeps for the person, also what comes to be one day.
-  const like = /^(?:answer|allow|approve|press)_|_(?:answer|drop|reopen|allowed_tools|model_key)$/
+  const like = /^(?:answer|allow|approve|press)_|_(?:answer|drop|reopen|allowed_tools)$/
   expect(names.filter((one: string) => like.test(one) && !one.startsWith("get_"))).toEqual([])
   for (const tool of Object.values(persons)) {
     expect(names).not.toContain(tool)

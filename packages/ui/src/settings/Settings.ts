@@ -1,7 +1,7 @@
 import { Icon } from "../icons.ts"
 import type { Html } from "effect/ui/html"
 import { machineOf, ownAgents, isTerminal } from "../domain/fleet.ts"
-import { agentsInTerminals } from "../machines/machines.ts"
+import { agentsInTerminals, noMachine } from "../machines/machines.ts"
 import { GatewaySection } from "../gateway/GatewaySection.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
@@ -18,7 +18,6 @@ import { CloudflarePanel } from "./CloudflarePanel.ts"
 import { LinkedVaultsPanel } from "./LinkedVaultsPanel.ts"
 import { MachinesSection } from "./MachinesSection.ts"
 import { DecisionModelsPanel } from "./DecisionModelsPanel.ts"
-import { ModelKeyPanel } from "./ModelKeyPanel.ts"
 import { ModelsSection } from "./ModelsSection.ts"
 import { LogPanel, LogRow } from "./LogPanel.ts"
 import { MachinesPanel } from "./MachinesPanel.ts"
@@ -80,7 +79,6 @@ const Section = (
     case "models":
       return SettingList(
         h,
-        hasRow("models", "model-key") && ModelKeyPanel(h, { props: { open }, onEmit }),
         ModelsSection(h, {
           props: {
             open,
@@ -219,7 +217,11 @@ export const SettingsView = (
                   : [
                       Back(h, settingsRoute(), "Settings", true),
                       h.h2.class("mb-3 text-16 font-medium text-strong").children(sectionLabel(at)),
-                      h.div.key(at).children(Section(h, model, at, row)),
+                      // What there is to set is known with the fleet (machines.ts): in the cloud it is
+                      // drawn anew then.
+                      h.div
+                        .key(noMachine() ? `${at} cloud` : at)
+                        .children(Section(h, model, at, row)),
                     ],
               ),
           ),

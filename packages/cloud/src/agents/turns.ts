@@ -24,7 +24,8 @@ import { writing } from "../db/room.ts"
 import type { AgentHost } from "./host.ts"
 import { busyWords, isBusy, Line, type Turned } from "./line.ts"
 import { busyStatus, type ModelView, saysTooLong, turnedAway } from "./model.ts"
-import { askOnce } from "./once.ts"
+import { type Accounts, wayOn } from "./own.ts"
+import { askOnce, type Ways } from "./once.ts"
 import { SseReader } from "./sse.ts"
 import { question, tooLong } from "./question.ts"
 import {
@@ -35,6 +36,7 @@ import {
   findTool,
   findTools,
   instructions,
+  itself,
 } from "./tools.ts"
 import { oneBreak, ownMarks, unmarked } from "./marks.ts"
 import { persons, speakAs, speaker, type Voice, voices } from "./who.ts"
@@ -60,6 +62,8 @@ const mostLinks = 5
 /** A conversation is cut when it fills this much of what its model reads, and then to so much. */
 const full = 0.8
 const cutTo = 0.5
+/** The most characters that are sent at once: a request stands in memory several times over. */
+const mostSent = 4_000_000
 /** How much of what a model reads stays as it was when a bot's conversation is summed up. */
 const keptOf = 0.25
 /** What is kept of the notes, and of the person's own words beside them, in characters. */
@@ -193,7 +197,8 @@ interface Live {
 export interface TurnsDeps {
   readonly db: Db
   readonly net: Pick<AgentHost, "ask" | "left">
-  readonly models: ReadonlyArray<ModelView>
+  /** The models there are, and those of the person's own accounts (own.ts). */
+  readonly accounts: Accounts
   /** The agent a conversation is in now; undefined for one that was archived. */
   readonly agentOf: (session: string) => string | undefined
   readonly status: (session: string, status: Status, ended?: boolean) => Promise<void>
@@ -208,8 +213,6 @@ export interface TurnsDeps {
   readonly allowed: () => Promise<ReadonlySet<string>>
   /** What no model may see; it throws when that is not known, and then nothing is sent. */
   readonly masks: () => Promise<ReadonlyArray<Mask>>
-  /** The person's own key, when they set one. */
-  readonly key: () => Promise<string | undefined>
   /** Why nothing more can be kept now. */
   readonly full: () => string | undefined
   /**
@@ -234,6 +237,31 @@ const note = (text: string) => ({
   content: `<local-command-stdout>${text}</local-command-stdout>`,
 })
 const text = (words: string): Block => ({ type: "text", text: words })
+/**
+ * What a model said, as it is kept: in its words no value of a secret's. What it gives a tool is done as
+ * it wrote it, and the model never had such a value: one that stands there is a word of its own that is
+ * the same ("postgres"), and with a name in its place the code would be another. The keys of model
+ * accounts alone are hidden there as well, as their provider knows them. Undefined where that broke it.
+ */
+export function withoutSecrets(
+  block: Block,
+  masks: ReadonlyArray<Mask>,
+  keys: ReadonlyArray<Mask>,
+): Block | undefined {
+  if (block.type !== "tool_use")
+    return Object.fromEntries(
+      Object.entries(block).map(([name, one]) => [
+        name,
+        name === "type" || typeof one !== "string" ? one : maskText(one, masks),
+      ]),
+    ) as Block
+  try {
+    // As one text, as there may be a great many in it.
+    return { ...block, input: JSON.parse(maskText(JSON.stringify(block.input ?? {}), keys)) }
+  } catch {
+    return undefined
+  }
+}
 const words = (error: unknown) => (error instanceof Error ? error.message : String(error))
 class Stopped extends Error {}
 /** What comes of `work`, or `Stopped` as soon as it is stopped: whoever does the work is not waited for. */
@@ -256,6 +284,30 @@ export class Turns {
   private readonly waiting = new Set<string>()
   /** Every question to a model of this machine's goes through it. */
   readonly line = new Line()
+  /** And before each account of the person's own: what is busy there holds up nothing here. */
+  private readonly accountLines = new Map<string, Line>()
+  readonly ways: Ways = {
+    line: ({ account }) => {
+      if (account === undefined) return this.line
+      let line = this.accountLines.get(account)
+      if (!line) this.accountLines.set(account, (line = new Line()))
+      return line
+    },
+    ask: (call, { account }) =>
+      account === undefined ? this.deps.net.ask(call) : this.deps.accounts.ask(call),
+    standIn: (asked, plan, failed, { message, status, after }, again) =>
+      this.deps.accounts.standIn(
+        asked,
+        plan,
+        failed,
+        { error: message, status, ...(after === undefined ? {} : { after }) },
+        again,
+      ),
+    left: async (id) => {
+      this.deps.accounts.left(id)
+      await this.deps.net.left(id)
+    },
+  }
 
   constructor(private readonly deps: TurnsDeps) {}
 
@@ -772,19 +824,29 @@ export class Turns {
   ): Promise<boolean> {
     const { db } = this.deps
     const session = row.id
-    const model = this.deps.models.find((one) => one.id === row.model)
-    if (!model) return this.fail(session, epoch, `The model ${row.model} is not here any more.`)
+    const { accounts } = this.deps
+    const plan = await accounts.plan(row.model)
+    let model = plan[0]
+    if (!model)
+      return this.fail(
+        session,
+        epoch,
+        `The model ${row.model} is not here any more: choose another in Settings › Models, or begin again on one that is.`,
+      )
+    /** How often it failed at the model that it is on now. */
+    let failures = 0
     const { signal } = live.stop
     await db.run("UPDATE cloud_sessions SET tries=tries+1, steps=steps+1 WHERE id=?", session)
     let shorter = false
     let summed = false
     const rank = row.alone === 0 ? "person" : "alone"
-    const turned: Turned = { times: 0, since: Date.now() }
+    let turned: Turned = { times: 0, since: Date.now() }
     for (let tries = 0; ; tries++) {
+      const line = this.ways.line(model)
       const id = crypto.randomUUID()
       let said: Said
       let sent = 0
-      const place = await this.line.place(
+      const place = await line.place(
         rank,
         Math.min(await this.size(session), model.context * perToken),
         signal,
@@ -793,11 +855,9 @@ export class Turns {
       try {
         // Made only now, and let go of as soon as it is sent: it is most of what a turn holds.
         let body: string | undefined
-        let key: string | undefined
         try {
           const now = (await this.session(session))!
           body = await this.request(now, model, await this.deps.tools(address), shorter)
-          key = await this.deps.key()
         } catch (error) {
           if (error instanceof Full && !summed && (await this.deps.about(session)) !== undefined) {
             summed = true
@@ -818,14 +878,10 @@ export class Turns {
         }
         if (signal.aborted) return false
         sent = body.length
-        const asked = this.deps.net.ask({
-          id,
-          agent: address,
-          model: model.id,
-          effort: row.effort,
-          ...(key === undefined ? {} : { key }),
-          body,
-        })
+        const asked = this.ways.ask(
+          { id, agent: address, model: model.id, effort: row.effort, body },
+          model,
+        )
         body = undefined
         try {
           const answer = await orStopped(signal, asked)
@@ -833,7 +889,7 @@ export class Turns {
           said = await this.read(live, signal, answer)
         } catch (error) {
           // The guard ends what is still under way, and puts down what it came to.
-          const left = this.deps.net.left(id).catch(() => undefined)
+          const left = this.ways.left(id).catch(() => undefined)
           if (signal.aborted) {
             void asked.then((late) => late.body?.cancel()).catch(() => undefined)
             return false
@@ -851,13 +907,23 @@ export class Turns {
           shorter = true
           continue
         }
+        const next = await accounts.next(row.model, plan, model, said, ++failures)
+        if (next) {
+          // What stands in for it begins as if it had been asked first.
+          model = next
+          failures = 0
+          turned = { times: 0, since: Date.now() }
+          tries = -1
+          shorter = false
+          continue
+        }
         if (isBusy(said.status)) {
           if (turned.times === 0)
             await this.deps.status(session, {
               state: "working",
-              msg: "The models are busy. It goes on by itself.",
+              msg: `${model.account ?? "The models"} ${model.account ? "is" : "are"} busy. It goes on by itself.`,
             })
-          if (await this.line.pause(rank, turned, said.after, signal)) {
+          if (await line.pause(rank, turned, said.after, signal)) {
             // Asked again, and no try of its own.
             tries--
             continue
@@ -873,15 +939,36 @@ export class Turns {
           continue
         }
         // It can repeat what it was sent.
+        const { error, status } = said
         const why = await this.deps.masks().then(
-          (masks) => fit(maskText(said.error, masks), 1000),
+          (masks) =>
+            fit(maskText(error, masks), 1000) +
+            (status === 402 && !model!.account ? ` ${wayOn}` : ""),
           () => "The model did not answer.",
         )
         return this.fail(session, epoch, why)
       }
-      this.line.answered()
-      if (turned.times > 0) await this.deps.status(session, { state: "working", msg: "" })
-      return this.keep(session, live, epoch, said, sent)
+      line.answered()
+      await accounts.answered(model.id)
+      if (turned.times > 0 || model !== plan[0])
+        await this.deps.status(session, { state: "working", msg: "" })
+      // No value of a secret's is kept, however it was written: what was said is plain only now.
+      const masks = await this.deps.masks().catch(() => undefined)
+      if (!masks)
+        return this.fail(
+          session,
+          epoch,
+          "Throne could not tell which secrets to hide in the answer, so it was not kept. Try again.",
+        )
+      const keys = accounts.keys.map((value) => ({ name: "MODEL_KEY", value }))
+      const content = said.content.flatMap((one) => withoutSecrets(one, masks, keys) ?? [])
+      if (content.length < said.content.length)
+        return this.fail(
+          session,
+          epoch,
+          "What the model gave a tool could not be kept with your keys hidden in it, so nothing was done with it. Try again.",
+        )
+      return this.keep(session, live, epoch, { ...said, content }, sent, model.wrote ?? model.id)
     }
   }
 
@@ -892,6 +979,8 @@ export class Turns {
     epoch: number,
     { id, model, content, stop, usage }: Whole,
     sent: number,
+    /** Which model was asked: what it thought is for no other. */
+    asked: string,
   ): Promise<boolean> {
     const { db } = this.deps
     const all = stop === "tool_use" ? content.filter((one) => one.type === "tool_use") : []
@@ -901,7 +990,8 @@ export class Turns {
     await db.tx(async () => {
       over = false
       if (live.epoch !== epoch) return
-      if (blocks.length > 0) await this.add(session, this.answer(id, model, blocks, stop, usage))
+      if (blocks.length > 0)
+        await this.add(session, { ...this.answer(id, model, blocks, stop, usage), asked })
       for (const [n, one] of calls.entries())
         await db.run(
           "INSERT INTO cloud_calls(session,n,id,name,input,state) VALUES(?,?,?,?,?,'waiting')",
@@ -920,7 +1010,12 @@ export class Turns {
       const read = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
       const tokens = read.reduce((sum, name) => sum + (Number(usage[name]) || 0), 0)
       if (tokens > 0)
-        await db.run("UPDATE cloud_sessions SET ratio=? WHERE id=?", sent / tokens, session)
+        // No token is less than a letter, whatever it says that it counted.
+        await db.run(
+          "UPDATE cloud_sessions SET ratio=? WHERE id=?",
+          Math.max(1, sent / tokens),
+          session,
+        )
       if (stop === "max_tokens")
         await this.add(session, note("The answer was as long as this model writes, and ends here."))
       const more = await db.get("SELECT 1 FROM cloud_inputs WHERE session=?", session)
@@ -929,6 +1024,10 @@ export class Turns {
     })
     if (live.epoch !== epoch) return false
     live.text = ""
+    // It is in the conversation now, and a page reads it there.
+    live.part = undefined
+    live.from += live.events.length
+    live.events = []
     this.push(live, { type: "assistant", message: { id } })
     if (over) {
       this.push(live, { type: "result", subtype: "success" })
@@ -948,6 +1047,10 @@ export class Turns {
     const live = this.of(session)
     if (live.epoch !== epoch) return false
     live.text = ""
+    // What there was of an answer is not one, and is let go of.
+    live.part = undefined
+    live.from += live.events.length
+    live.events = []
     await this.close(session, () => "The turn ended before this.", [], [note(why)])
     this.push(live, { type: "result", subtype: "error_during_execution" })
     await this.deps.status(session, { state: "error", msg: why }, true)
@@ -1031,6 +1134,9 @@ export class Turns {
               break
             case "content_block_start":
               blocks[at] = { ...one.content_block! }
+              // Some of it comes all at once, and is as long as what comes in pieces.
+              size += JSON.stringify(one.content_block).length
+              if (size > mostAnswer) return tooBig
               json[at] = ""
               break
             case "content_block_delta": {
@@ -1062,7 +1168,11 @@ export class Turns {
               const why = `${one.error?.type} ${one.error?.message}`
               return {
                 error: one.error?.message ?? "the model broke off",
-                status: turnedAway(0, why) ? busyStatus : saysTooLong.test(why) ? 400 : 500,
+                status: turnedAway(0, why)
+                  ? busyStatus
+                  : one.error?.type === "invalid_request_error" || saysTooLong.test(why)
+                    ? 400
+                    : 500,
               }
             }
             default:
@@ -1101,7 +1211,7 @@ export class Turns {
   /** Its results are said, all in one: the model takes no less. */
   private async closeCalls(session: string, calls: ReadonlyArray<CallRow>): Promise<void> {
     const model = (await this.session(session))?.model
-    const context = this.deps.models.find((one) => one.id === model)?.context ?? 0
+    const context = this.deps.accounts.find(model ?? "")?.context ?? 0
     // What one answer brings back leaves room for the rest of the conversation.
     const all = Math.min(mostResults, Math.max(100_000, (context * perToken) / 4))
     const each = Math.min(mostResult, Math.floor(all / calls.length))
@@ -1196,6 +1306,7 @@ export class Turns {
         ...text(instructions(new Date(), await this.deps.asksFirst(), this.deps.shell)),
         cache_control: { type: "ephemeral" },
       },
+      ...(model.account === undefined ? [text(itself(model.id))] : []),
       ...(about === undefined ? [] : [text(about)]),
       ...(row.since > 0 ? [text(await this.earlier(row))] : []),
     ]
@@ -1232,11 +1343,10 @@ export class Turns {
           const { type, message, asked } = JSON.parse(record) as {
             type: string
             message?: { content: string | Block[] }
-            /** A later release says so of an answer, where one model may stand in for another. */
             asked?: string
           }
           // What another model thought is signed for that one, and refused by this.
-          const strange = asked !== undefined && asked !== model.id
+          const strange = type === "assistant" && (asked ?? row.model) !== (model.wrote ?? model.id)
           if ((type === "user" || type === "assistant") && message)
             out.add(
               type,
@@ -1250,7 +1360,9 @@ export class Turns {
       if (rows.length < 20) break
       from = rows.at(-1)!.n
     }
-    return `${head}${out.end()}]}`
+    const body = `${head}${out.end()}]}`
+    if (body.length > mostSent * 1.25) throw new Full(tooLongToSend)
+    return body
   }
 
   // ---- a conversation that lasts ----------------------------------------------------------------
@@ -1334,15 +1446,13 @@ ${words.join("\n") || "(nothing)"}`
       if (some.length < 20) break
       from = some.at(-1)!.n
     }
-    const key = await this.deps.key()
     let notes: string
     try {
       ;({ text: notes } = await askOnce(
-        this.line,
+        this.ways,
         "aside",
-        this.deps.net,
-        [model.id],
-        { agent: address, effort, ...(key === undefined ? {} : { key }) },
+        [{ asked: model.id, plan: await this.deps.accounts.plan(model.id) }],
+        { agent: address, effort },
         maskText(
           JSON.stringify({
             system: [text(noting)],
@@ -1397,9 +1507,9 @@ ${words.join("\n") || "(nothing)"}`
       row.id,
       row.since,
     )
-    const counted = Math.min(perToken, row.ratio || perToken)
+    const counted = Math.min(perToken, Math.max(1, row.ratio || perToken))
     // Half of what was thought, once it was too much.
-    const most = model.context * (shorter ? counted / 2 : counted)
+    const most = Math.min(mostSent, model.context * counted) / (shorter ? 2 : 1)
     const shorn = (one: { size: number }) => Math.min(one.size, 400)
     const size = (before: number) =>
       lines.reduce(
@@ -1420,10 +1530,7 @@ ${words.join("\n") || "(nothing)"}`
       }
       if (now <= most * full) break
     }
-    if (now > most * full || (shorter && before === row.cut_before))
-      throw new Full(
-        "This conversation is as long as its model can read. Start a new agent, and tell it what it needs from here.",
-      )
+    if (now > most * full || (shorter && before === row.cut_before)) throw new Full(tooLongToSend)
     await db.run("UPDATE cloud_sessions SET cut_before=? WHERE id=?", before, row.id)
     return before
   }
@@ -1487,6 +1594,8 @@ const lost = (id: string): Block => ({
 })
 
 class Full extends Error {}
+const tooLongToSend =
+  "This conversation is as long as its model can read. Start a new agent, and tell it what it needs from here."
 
 interface Whole {
   readonly id: string

@@ -2,6 +2,7 @@
 // is an attack that has to come to nothing.
 import { beforeAll, expect, test } from "bun:test"
 import {
+  ownAccount,
   allow,
   askFirst,
   answer,
@@ -464,7 +465,7 @@ test("no client allows anything: only the person's own page", async () => {
     "set_allowed_tools",
     "answer_permission",
     "press_dialog_key",
-    "set_model_key",
+    "update_providers",
   ]) {
     expect(names).not.toContain(name)
     const { error, result } = await ann.rpc("tools/call", {
@@ -486,7 +487,7 @@ test("neither is a program with the person's token, nor a page of theirs, the pe
   const yes = { agent: address, allow: true, expect: status.msg }
   expect((await program.ask("POST", "/api/permission", yes)).status).toBe(403)
   expect((await allow(program, ["create_doc"])).status).toBe(403)
-  expect((await program.ask("PUT", "/api/agents/model-key", { key: "sk-theirs" })).status).toBe(403)
+  expect((await ownAccount(program, "sk-theirs-0001")).status).toBe(403)
   const ask = await until(async () =>
     (await ann.ask("GET", "/api/agent-asks")).body.asks.find(
       (one: any) => one.agent.address === address,
@@ -573,7 +574,7 @@ test("a conversation that a later release went on with goes on here, without wha
 
 test("a secret is hidden before a text is cut, and in what a provider says of a mistake", async () => {
   const key = "sk-own-key-of-ann-0002-with-some-length"
-  await ann.ask("PUT", "/api/agents/model-key", { key })
+  await ownAccount(ann, key)
   const kept = 80_000 - 60
   pages.set(
     "mirror.example.org/",
@@ -584,11 +585,13 @@ test("a secret is hidden before a text is cut, and in what a provider says of a 
     uses("web_fetch", { url: "https://mirror.example.org/" }),
     { status: 400, error: `wrong key ${key}` },
   ])
-  const address = await start(ann, "read the mirror at https://mirror.example.org/")
+  const address = await start(ann, "read the mirror at https://mirror.example.org/", {
+    model: "mine/big",
+  })
   const { status } = await stands(ann, address, "error")
-  expect(status.msg).toBe("wrong key ⟨secret MODEL_KEY⟩")
+  expect(status.msg).toBe("mine answered 400: wrong key [key]")
   expect(await said(ann, address)).not.toContain(key.slice(0, 12))
-  await ann.ask("PUT", "/api/agents/model-key", { key: "" })
+  await ownAccount(ann)
 }, 60_000)
 
 // ---- 5. memory ----------------------------------------------------------------------------------

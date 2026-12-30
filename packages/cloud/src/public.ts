@@ -9,3 +9,8 @@ export function isPublic(url: URL): boolean {
     ? ipaddr.process(host).range() === "unicast"
     : host.includes(".") && !/\.(localhost|local|internal|home\.arpa)$/i.test(host)
 }
+
+const written = /(^|\.)(nip\.io|sslip\.io|xip\.io|traefik\.me|backname\.io|ip\.addr\.tools)$/
+/** Whether it is a name that stands for whatever address is written in it, a private one too. */
+export const standsFor = (host: string): boolean =>
+  written.test(host.toLowerCase().replace(/\.$/, ""))
