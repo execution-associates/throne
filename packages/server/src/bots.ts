@@ -74,6 +74,8 @@ export type Environment = Pick<
 
 /** What the supervisor needs from herdr-core, so tests can stand in for it. */
 export interface Core {
+  /** One was made: it works for whoever made it (people.ts). */
+  readonly made?: (name: string) => Promise<void>
   readonly connected: () => boolean
   readonly fleet: () => Fleet
   readonly run: (params: Record<string, unknown>) => Promise<{ address?: string }>
@@ -505,7 +507,10 @@ export class Bots {
       this.now(),
       harness,
     )
-    if (!this.known.includes(name)) this.known = [...this.known, name].toSorted()
+    if (!this.known.includes(name)) {
+      this.known = [...this.known, name].toSorted()
+      await this.core.made?.(name)
+    }
     return specOf(await this.row(name))
   }
 

@@ -246,8 +246,12 @@ export class JobStore {
     private readonly now: () => number = Date.now,
     /** Seals an HMAC webhook's secret, which must be read back to check a signature. */
     private readonly sealer?: Seal,
-    /** The shortest time between two firings of a schedule, where there is one. */
-    private readonly limits: { readonly leastSeconds?: number } = {},
+    private readonly limits: {
+      /** The shortest time between two firings of a schedule, where there is one. */
+      readonly leastSeconds?: number
+      /** A job was made: it works for whoever made it (people.ts). */
+      readonly made?: (id: string) => Promise<void>
+    } = {},
   ) {}
 
   /** Refuses a schedule that fires more often than it may. */
@@ -290,7 +294,7 @@ export class JobStore {
     const spec = this.checked(input.spec)
     const id = `job_${randomUUID().replace(/-/g, "").slice(0, 16)}`
     const at = this.now()
-    return this.db.tx(async () => {
+    const made = await this.db.tx(async () => {
       if (await this.db.get("SELECT 1 FROM jobs WHERE name = ?", name)) {
         throw new JobError(`a job is already named ${name}`, 409)
       }
@@ -315,6 +319,8 @@ export class JobStore {
       )
       return (await this.get(id))!
     })
+    await this.limits.made?.(id)
+    return made
   }
 
   private checked(spec: JobSpec): JobSpec {

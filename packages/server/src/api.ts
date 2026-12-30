@@ -227,6 +227,8 @@ export interface ApiDeps {
   readonly channelConfirm?: { tries?: number; every?: number }
   /** Starts a program in a new terminal, from the person's login shell. */
   readonly runProgram: (params: Record<string, unknown>) => Promise<{ address?: string }>
+  /** Runs what goes on with an agent as whom that works for (people.ts): it is no other's for being started again. */
+  readonly asAgent?: <A>(address: string, work: () => A) => A
   /** The bundled mod as seen by Claude Code on its machine, or null to omit it. */
   readonly agentMod?: SessionMod
   /**
@@ -1565,7 +1567,11 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
    * machine, labels, model and flags. The old terminal is removed once the new
    * one is there. Answers its address.
    */
-  const relaunch = async (
+  const relaunch: typeof relaunched = (found, ...how) =>
+    deps.asAgent
+      ? deps.asAgent(found.address, () => relaunched(found, ...how))
+      : relaunched(found, ...how)
+  const relaunched = async (
     found: Terminal,
     session: Awaited<ReturnType<typeof sessionOfAgent>>,
     /** Run once everything is ready, just before the launch: what fails earlier changes nothing. */
@@ -2896,6 +2902,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
                 owner: callerOwner(gatewayContext.getStore(), fleet().terminals),
               })
             : undefined
+        await deps.terminals.wrote?.(found.address)
         const sent = await call<{ status?: string }>("terminal.send", {
           terminal: found.address,
           text: `${header}${message}${opened ? `\n${replyFooter(opened.token, deps.here === undefined)}` : ""}`,

@@ -59,6 +59,8 @@ export interface RunControl {
 export interface RunnerDeps {
   readonly store: JobStore
   readonly secrets: Pick<AgentSecrets, "values">
+  /** Runs what a job does as whom it works for (people.ts). */
+  readonly asJob?: <A>(job: string, work: () => A) => A
   /** Where revisions' folders are kept: <root>/<job>/r<revision>. */
   readonly root: string
   /** The local listener, which the SDK calls, once it listens. */
@@ -198,6 +200,7 @@ const retryIdOf = (run: string) => `run_${sha(`retry:${run}`).slice(0, 20)}`
 /** A part going now: its run, the secret values it was handed, how its script ended. */
 export interface Part {
   readonly run: string
+  readonly job: string
   readonly values: ReadonlyArray<string>
   output?: unknown
   error?: string
@@ -784,14 +787,22 @@ export class JobRunner implements JobWorkService {
     return false
   }
 
+  private as<A>(job: string, work: () => A): A {
+    return this.deps.asJob ? this.deps.asJob(job, work) : work()
+  }
+
   private async runPart(runId: string, n: number): Promise<PartEnd> {
-    const store = this.deps.store
-    const run = await store.run(runId)
+    const run = await this.deps.store.run(runId)
     if (!run) return { kind: "failed", error: `no run ${runId}` }
+    return this.as(run.job_id, () => this.runPartOf(run, n))
+  }
+  private async runPartOf(run: RunSummary, n: number): Promise<PartEnd> {
+    const store = this.deps.store
+    const runId = run.id
     if (run.ended_at !== null) return { kind: "failed", error: `run ${run.n} ${run.status}` }
     const job = await store.must(run.job_id)
     const spec = await store.specAt(job.id, run.revision)
-    if (spec.bot) return await this.firePart(runId)
+    if (spec.bot) return await this.firePart(runId, job.id)
     const dir = join(this.deps.root, job.id, `r${run.revision}`)
     const script = await this.script(run, job, spec, dir, n)
     if ("error" in script) return { kind: "failed", error: script.error }
@@ -863,7 +874,7 @@ export class JobRunner implements JobWorkService {
     const values = Object.values(env)
     const token = `ljt_${randomBytes(24).toString("base64url")}`
     const runId = run.id
-    const part: Part = { run: runId, values }
+    const part: Part = { run: runId, job: job.id, values }
     this.parts.set(sha(token), part)
     await store.markRun(runId, "running")
     const proc = startScript(dir, {
@@ -950,10 +961,10 @@ export class JobRunner implements JobWorkService {
    * A bot job's part: its bot fired, and a watch's command waited for. The
    * steps and their names are `fireBot`'s (sdk/core.ts): keep the two alike.
    */
-  private async firePart(runId: string): Promise<PartEnd> {
+  private async firePart(runId: string, job: string): Promise<PartEnd> {
     const { store, botJobs } = this.deps
     if (!botJobs) return { kind: "failed", error: "bots' jobs cannot be fired yet" }
-    const part: Part = { run: runId, values: [] }
+    const part: Part = { run: runId, job, values: [] }
     const step = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
       const begun = (await this.sdkCall(part, "step/begin", { key })) as {
         done: boolean
@@ -1053,7 +1064,7 @@ export class JobRunner implements JobWorkService {
     if (body.run !== part.run)
       return Response.json({ error: "not this part's run" }, { status: 403 })
     try {
-      return Response.json(await this.sdkCall(part, op, body))
+      return Response.json(await this.as(part.job, () => this.sdkCall(part, op, body)))
     } catch (error) {
       const status = error instanceof JobError ? error.status : 500
       return Response.json(

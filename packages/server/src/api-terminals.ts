@@ -37,6 +37,8 @@ import { machineOf, projectSlug, type Session, type Transcripts } from "./transc
 import type { TapReader } from "./tap-client.ts"
 
 export interface TerminalDeps {
+  /** Somebody wrote to it: from now on it works for them (people.ts), where that is a person's own word. */
+  readonly wrote?: (address: string) => Promise<void>
   readonly fleet: () => Fleet
   readonly call: <T>(method: string, params: Record<string, unknown>) => Promise<T>
   readonly runProgram: (params: Record<string, unknown>) => Promise<{ address?: string }>
@@ -514,6 +516,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
         if (text.trim() === "") throw new ActionError("text is required")
         const found = find(address) ?? (await currentTerminal(call, address))
         if (!found?.live) throw new ActionError("no such terminal", 404)
+        await deps.wrote?.(address)
         // An Agent SDK agent takes a follow-up on its runner's socket, even mid-turn.
         const sdkId = found.labels["throne.sdk"]
         if (sdkId) {
@@ -571,6 +574,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
         // idle would take it: send_terminal, which its own queue takes mid-turn.
         if (address.includes("/"))
           throw new ActionError("send it: an agent on another machine takes it mid-turn", 409)
+        await deps.wrote?.(address)
         return { ok: true, queued: await deps.queue.add(address, text) }
       },
     }),
