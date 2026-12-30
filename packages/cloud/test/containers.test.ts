@@ -479,6 +479,54 @@ test("past what it may ask of the web nothing more is counted, the container end
   }
 }, 120_000)
 
+test("what many ask of the web at once has room of so much in all, and a little for each; all of it comes whole", async () => {
+  const who = as("account-web-13", true)
+  const size = 300_000
+  // Answers that begin, and say no more until the test has looked.
+  const comes = Promise.withResolvers<void>()
+  hosts.set(
+    "slow.example",
+    () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          async start(to) {
+            to.enqueue(new Uint8Array(1).fill(7))
+            await comes.promise
+            to.enqueue(new Uint8Array(size).fill(7))
+            to.close()
+          },
+        }),
+      ),
+  )
+  only({})
+  try {
+    await make(
+      who,
+      "reads",
+      `return (yield* Command.run(["many", "https://slow.example/", "32"])).out`,
+    )
+    const ids = await Promise.all(Array.from({ length: 5 }, () => begun(who, "reads")))
+    const held = async () =>
+      (await (await ann.get("/", { headers: { "x-test-held": "1" } })).json()) as {
+        now: number
+        most: number
+      }
+    // 5 containers of 32 each are under way: the room is used up, and no more than a little past it.
+    const all = 160 * 4096
+    const { now, most } = await until(async () => {
+      const one = await held()
+      return one.now >= one.most && one
+    }, 20_000)
+    expect(now).toBeLessThanOrEqual(most + all)
+    comes.resolve()
+    for (const id of ids) expect((await ended(who, id)).output).toBe(String(32 * (size + 1)))
+    await until(async () => (await held()).now === 0, 10_000)
+  } finally {
+    comes.resolve()
+    meter.terms = null
+  }
+}, 90_000)
+
 test("what is broken off is counted, and another port is none of the web's", async () => {
   const who = as("account-web-12", true)
   hosts.set("tides.example", () => new Response(new Uint8Array(3_000_000)))

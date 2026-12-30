@@ -216,6 +216,18 @@ class Stand implements Container {
         await wait(20_000)
         return 0
       }
+      case "many": {
+        // Asks for so many at once, and says how much came of all of them, byte by byte.
+        const each = await Promise.all(
+          Array.from({ length: Number(second) }, async () => {
+            const got = await this.net!.fetch(new Request(first))
+            const all = new Uint8Array(await got.arrayBuffer())
+            return all.every((byte) => byte === 7) ? all.length : -1
+          }),
+        )
+        to.out += each.reduce((sum, one) => sum + one, 0)
+        return 0
+      }
       case "break": {
         // Asks for something large, and leaves after the first of it.
         const from = (await this.net!.fetch(new Request(first))).body!.getReader()

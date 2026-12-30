@@ -118,8 +118,9 @@ granted to each caller.
     Many accounts' containers may be looked after in one isolate, which has 128 MB. So what one says or is
     given passes `Box` as a stream and is read in the machine's own isolate alone (`box/hearing.ts`), by
     the piece: the rest stays in the container until it is asked for. Of its web, which is counted in the
-    shared one, a piece at a time is held for each request, and all together no more than `held.most`
-    (`box/net.ts`); past that the next piece waits.
+    shared one, each way of each request under way reads into room of its own, which is memory from
+    before anything comes: large rooms while all of them together stay under `held.most`, past that a
+    small one each, so that none waits for another (`box/net.ts`).
     How long, how many and how large is in `LIMITS` (`container_…`), or by account from `METER`'s
     `containers({machine})`, which answers and holds as `browser({machine})` below does; `contained({machine, id, since,
     seconds, size})` tells it how long each was there. `Door.endContainers(account)` ends those that run.

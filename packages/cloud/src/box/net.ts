@@ -10,8 +10,12 @@ import { isPublic } from "../public.ts"
 import ipaddr from "ipaddr.js"
 
 const no = (status: number, why: string) => new Response(`throne: ${why}\n`, { status })
-/** A piece of a stream at the most, where the stream lets that be said: not the few kilobytes that one comes in else. */
-const pieceBytes = 64 << 10
+/**
+ * How much room a piece of a stream is read into, where the stream lets that be said (else it comes in a
+ * few kilobytes). The room is memory from before the first byte is there, however few then come.
+ */
+const largePiece = 64 << 10
+const smallPiece = 4 << 10
 function byPieces(body: ReadableStream<Uint8Array>) {
   let own: ReadableStreamBYOBReader | undefined
   try {
@@ -22,8 +26,8 @@ function byPieces(body: ReadableStream<Uint8Array>) {
   if (own) {
     const reader = own
     return {
-      read: async () => {
-        const { done, value } = await reader.read(new Uint8Array(pieceBytes))
+      read: async (room: number) => {
+        const { done, value } = await reader.read(new Uint8Array(room))
         return done ? undefined : (value as Uint8Array)
       },
       cancel: (why: unknown) => reader.cancel(why),
@@ -31,7 +35,7 @@ function byPieces(body: ReadableStream<Uint8Array>) {
   }
   const reader = body.getReader()
   return {
-    read: async () => {
+    read: async (_room: number) => {
       const { done, value } = await reader.read()
       return done ? undefined : value
     },
@@ -51,17 +55,18 @@ const publicly = (one: string) => ipaddr.isValid(one) && ipaddr.process(one).ran
 const firstBytes = 64 << 10
 const mostBytes = 4 << 20
 /**
- * What of all containers' web is held in this isolate, which many accounts' may be in: one piece for each
- * way of each request, while it is counted. Past `most` the next piece waits, which has its sender wait.
+ * What of all containers' web is held in this isolate, which many accounts' may be in: the room that each
+ * way of each request under way reads into, from before the read until the piece has passed. Each has at
+ * least a small one, so that none waits for another; a large one only while all together stay under
+ * `most`. So it is `most`, and `smallPiece` for each way under way, however many accounts' there are.
  */
-export const held = { now: 0, top: 0, most: 16 << 20 }
+export const held = { now: 0, top: 0, most: 8 << 20 }
 /**
  * Looks again by the clock: a request that waits for what another one does is ended by the runtime as one
  * that hangs, for it has nothing of its own under way.
  */
 const again = () => new Promise<void>((done) => setTimeout(done, 20 + Math.random() * 60))
-const take = async (bytes: number) => {
-  while (held.now > 0 && held.now + bytes > held.most) await again()
+const hold = (bytes: number) => {
   held.now += bytes
   held.top = Math.max(held.top, held.now)
 }
@@ -146,7 +151,9 @@ export class BoxNet extends WorkerEntrypoint<
         method,
         headers,
         body:
-          request.body === null ? null : this.counting(request.body, headers.get("content-length")),
+          request.body === null
+            ? null
+            : this.counting(request.body, headers.get("content-length"), signal),
         signal,
         redirect: "manual",
         cache: "no-store",
@@ -155,7 +162,7 @@ export class BoxNet extends WorkerEntrypoint<
       return answer.body === null
         ? answer
         : new Response(
-            this.counting(answer.body, answer.headers.get("content-length"), streams()),
+            this.counting(answer.body, answer.headers.get("content-length"), signal, streams()),
             answer,
           )
     } catch {
@@ -210,6 +217,7 @@ export class BoxNet extends WorkerEntrypoint<
   private counting(
     body: ReadableStream<Uint8Array>,
     comes: string | null,
+    signal: AbortSignal,
     over: () => void = () => {},
   ): ReadableStream<Uint8Array> {
     const said = Number(comes ?? "")
@@ -219,31 +227,41 @@ export class BoxNet extends WorkerEntrypoint<
     const { read, cancel } = byPieces(body)
     const writer = writable.getWriter()
     const pass = async (piece: Uint8Array) => {
-      await take(piece.length)
-      try {
-        left -= piece.length
-        if (left < 0) {
-          const more = Math.max(next, -left)
-          next = Math.min(Math.max(next, firstBytes) * 2, mostBytes)
-          left += more
-          if (!(await this.counted(0, more))) throw new Error("that is too much")
-        }
-        await inTime(writer.write(piece), takenMs)
-      } finally {
-        held.now -= piece.length
+      left -= piece.length
+      if (left < 0) {
+        const more = Math.max(next, -left)
+        next = Math.min(Math.max(next, firstBytes) * 2, mostBytes)
+        left += more
+        if (!(await this.counted(0, more))) throw new Error("that is too much")
       }
+      await inTime(writer.write(piece), takenMs)
     }
+    // One that was given up is read no further, so that what it holds is let go.
+    const gone = () => void cancel(signal.reason).catch(() => undefined)
+    signal.addEventListener("abort", gone)
     const all = async () => {
       try {
         for (;;) {
-          const piece = await read()
-          if (!piece) break
-          await pass(piece)
+          let room = held.now + largePiece <= held.most ? largePiece : smallPiece
+          hold(room)
+          try {
+            const piece = await read(room)
+            if (!piece) break
+            // One that came in pieces of its own may be larger.
+            if (piece.length > room) {
+              hold(piece.length - room)
+              room = piece.length
+            }
+            await pass(piece)
+          } finally {
+            held.now -= room
+          }
         }
         await writer.close()
       } catch (error) {
         await Promise.allSettled([cancel(error), writer.abort(error)])
       } finally {
+        signal.removeEventListener("abort", gone)
         over()
         if (left > 0) await this.counted(0, -left).catch(() => undefined)
       }
