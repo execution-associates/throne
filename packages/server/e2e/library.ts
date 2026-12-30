@@ -95,7 +95,10 @@ export async function run(s: System) {
   await page.mouse.down()
   await page.mouse.move(from.x, from.y + 8, { steps: 3 })
   await page.mouse.move(to.x, to.y + to.height / 2 - 2, { steps: 6 })
-  // No row lights under the pointer on the way.
+  // No row lights under the pointer on the way, and no words are selected, past the list either.
+  await page.mouse.move(to.x + 400, to.y + 60, { steps: 4 })
+  await page.mouse.move(to.x, to.y + to.height / 2 - 2, { steps: 4 })
+  assert.equal(await page.evaluate(() => getSelection()?.toString() ?? ""), "")
   assert.equal(await page.$(".rail .row:hover"), null)
   await page.mouse.up()
   await sidebar("Tide map", "Winter plan")

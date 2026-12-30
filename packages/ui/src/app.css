@@ -766,6 +766,14 @@ select.caret {
     cursor: grabbing;
   }
 
+  /* A drag that starts on a row selects no words: not the rows nested in the list,
+     nor the page beside it once the pointer is there. */
+  .rail,
+  html:has(.rail[data-dragging]) body {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
   .rail[data-dragging] .row {
     pointer-events: none;
   }
