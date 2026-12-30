@@ -25,11 +25,10 @@ export { Host, Measured, Net } from "./jobs/host.ts"
 const missing = () => new Response("not found", { status: 404 })
 
 /**
- * Nothing yet: classes of later releases, by their names, for agents' browsers and for the containers
- * that jobs' programs run in. Cloudflare takes no Worker without a class that objects of its were made
- * of, so with them one can go back from such a release to this one.
+ * Nothing yet: the class of a later release, by its name, for the containers that jobs' programs run in.
+ * Cloudflare takes no Worker without a class that objects of its were made of, so with it one can go
+ * back from such a release to this one.
  */
-export class Browser extends DurableObject<Env> {}
 export class Box extends DurableObject<Env> {}
 
 export class Door extends WorkerEntrypoint<Env> {
