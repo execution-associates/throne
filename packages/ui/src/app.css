@@ -760,6 +760,16 @@ select.caret {
     }
   }
 
+  /* A pinned row being dragged: the rows under the pointer neither light nor show
+     their buttons; the list itself still hears where the pointer is. */
+  .rail[data-dragging] {
+    cursor: grabbing;
+  }
+
+  .rail[data-dragging] .row {
+    pointer-events: none;
+  }
+
   /* The gateway's servers: one line each, their columns shared down the list
      (name and what it needs; from 720px the id, host, auth, tools and sync). */
   .gw-rows {

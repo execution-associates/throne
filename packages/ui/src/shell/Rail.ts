@@ -1143,65 +1143,69 @@ const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
 
 export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const all = together(model)
-  return h.nav
-    .class(
-      "rail ground relative isolate flex h-full w-rail flex-none flex-col border-r border-line bg-plate-deep max-md:hidden",
-    )
-    .attr("aria-label", "Throne")
-    .attr("data-front", model.world.front?.id)
-    .children(
-      SideWater(h),
-      h.div.class("rail-band flex flex-none flex-col bg-plate-deep").children(
-        h.div.class("rail-top flex h-bar items-center gap-2 pl-4 pr-2").children(
-          // The wordmark is Now's link, throne's home.
-          h.a
-            .class(
-              "wordmark rail-now font-display text-18 font-bold uppercase tracking-label text-strong no-underline",
-            )
-            .attr("href", href(nowRoute))
-            .attr("aria-label", "Now")
-            .attr("title", withKey("Now", "now"))
-            .attr("aria-keyshortcuts", ariaKeys("now"))
-            .attr("aria-current", place.kind === "now" ? "page" : undefined)
-            .children("Throne"),
-          InboxButton(h, model),
+  return (
+    h.nav
+      .class(
+        "rail ground relative isolate flex h-full w-rail flex-none flex-col border-r border-line bg-plate-deep max-md:hidden",
+      )
+      .attr("aria-label", "Throne")
+      .attr("data-front", model.world.front?.id)
+      // While a pinned row is dragged no row it passes over lights (app.css).
+      .attr("data-dragging", model.pinDrag?.active === true ? "" : undefined)
+      .children(
+        SideWater(h),
+        h.div.class("rail-band flex flex-none flex-col bg-plate-deep").children(
+          h.div.class("rail-top flex h-bar items-center gap-2 pl-4 pr-2").children(
+            // The wordmark is Now's link, throne's home.
+            h.a
+              .class(
+                "wordmark rail-now font-display text-18 font-bold uppercase tracking-label text-strong no-underline",
+              )
+              .attr("href", href(nowRoute))
+              .attr("aria-label", "Now")
+              .attr("title", withKey("Now", "now"))
+              .attr("aria-keyshortcuts", ariaKeys("now"))
+              .attr("aria-current", place.kind === "now" ? "page" : undefined)
+              .children("Throne"),
+            InboxButton(h, model),
+          ),
+          Places(h, model, place),
         ),
-        Places(h, model, place),
-      ),
-      h.div
-        .class("rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden")
-        .children(
-          ...WorkSections(h, all, place),
-          MachineNotes(h, model),
-          (all.jobRuns?.live.length ?? 0) > 0 &&
-            railSection(
-              h,
-              all,
-              "Running",
-              SectionHead(h, all, "running", "Running", all.jobRuns?.live.length ?? 0),
-              RunningRows(h, all, place),
-            ),
-          doneItems(all.world).length > 0 &&
-            railSection(
-              h,
-              all,
-              "Done",
-              SectionHead(h, all, "done", "Done", doneItems(all.world).length),
-              DoneRows(h, all, "rail", place),
-              true,
-            ),
-        ),
-      h.div
-        .class("rail-foot flex h-footer flex-none items-center gap-2 bg-plate-deep px-2")
-        .children(
-          // The rail's fold, first in its foot; folded, it is the strip's last icon.
-          RailToggle(h, true),
-          SettingsLink(h, model, place),
-          h.span.class("flex-1").attr("aria-hidden", "true"),
-          JumpButton(h, model),
-          NewMenuButton(h, model.tip, "rail"),
-        ),
-    )
+        h.div
+          .class("rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden")
+          .children(
+            ...WorkSections(h, all, place),
+            MachineNotes(h, model),
+            (all.jobRuns?.live.length ?? 0) > 0 &&
+              railSection(
+                h,
+                all,
+                "Running",
+                SectionHead(h, all, "running", "Running", all.jobRuns?.live.length ?? 0),
+                RunningRows(h, all, place),
+              ),
+            doneItems(all.world).length > 0 &&
+              railSection(
+                h,
+                all,
+                "Done",
+                SectionHead(h, all, "done", "Done", doneItems(all.world).length),
+                DoneRows(h, all, "rail", place),
+                true,
+              ),
+          ),
+        h.div
+          .class("rail-foot flex h-footer flex-none items-center gap-2 bg-plate-deep px-2")
+          .children(
+            // The rail's fold, first in its foot; folded, it is the strip's last icon.
+            RailToggle(h, true),
+            SettingsLink(h, model, place),
+            h.span.class("flex-1").attr("aria-hidden", "true"),
+            JumpButton(h, model),
+            NewMenuButton(h, model.tip, "rail"),
+          ),
+      )
+  )
 }
 
 /** The keyboard shortcuts, beside the appearance in the rail's foot; ? and ⌘? open them too. */
