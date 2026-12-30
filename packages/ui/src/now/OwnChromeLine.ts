@@ -18,6 +18,7 @@ import type { AppModel } from "../model.ts"
 
 /** The machine's word for it (cloud/src/agents/agents.ts). */
 const othersLabel = "throne.browser.others"
+const chatTick = (terminal: Terminal) => `chat:${terminal.address}`
 export const opensChrome = (terminal: Terminal | undefined): boolean =>
   terminal?.labels[othersLabel] !== undefined
 
@@ -32,16 +33,45 @@ const ofCloud = (ask: Ask): boolean => {
   return machine === undefined ? noMachine() : machine.startsWith("c_")
 }
 
-/** What the tick stands for: a chat by its agent's id, or a question by the first of its card. */
-export const chatTick = (id: string) => `chat:${id}`
+/** What the tick under a question stands for: its card, by the first of its questions. */
 const askTick = (asks: ReadonlyArray<Ask>, ask: Ask) =>
   `ask:${groupMembers(asks, ask)[0]?.id ?? ask.id}`
 
-/** Whether what is sent now says that it lets the agent act: the line stands there, with its tick. */
-export const letsByChat = (model: AppModel, terminal: Terminal, id: string): boolean =>
-  opensChrome(terminal) && model.chromeOff[chatTick(id)] !== true
-export const letsByAnswer = (model: AppModel, asks: ReadonlyArray<Ask>, ask: Ask): boolean =>
-  opensChrome(askerIn(model, ask)) && model.chromeOff[askTick(asks, ask)] !== true
+/**
+ * What the send of a chat's box says of the person's own Chrome: nothing without the line, else whether
+ * the tick is on.
+ */
+export const letsByChat = (model: AppModel, terminal: Terminal): boolean | undefined =>
+  opensChrome(terminal) ? model.chromeOff[chatTick(terminal)] !== true : undefined
+
+/**
+ * The same of an answer: `option` is the one that is pressed, null for the person's own words, and left
+ * out for a whole card of several. Only an option that the machine marks says yes, so that no press
+ * grants what its button doesn't show. Where the asker can't be seen it is a no, as the card says.
+ */
+export const letsByAnswer = (
+  model: AppModel,
+  asks: ReadonlyArray<Ask>,
+  ask: Ask,
+  option?: string | null,
+): boolean | undefined => {
+  if (!ofCloud(ask)) return undefined
+  const asker = askerIn(model, ask)
+  if (asker === undefined) return false
+  if (!opensChrome(asker)) return undefined
+  if (model.chromeOff[askTick(asks, ask)] === true) return false
+  if (option === undefined || ask.options.length === 0) return true
+  return ask.options.some((one) => one.id === option && one.grants === true)
+}
+
+/** What an option's button says beside its own words, while pressing it lets the agent act there. */
+export const alsoActs = (
+  model: AppModel,
+  asks: ReadonlyArray<Ask>,
+  ask: Ask,
+  option: string,
+): string | undefined =>
+  letsByAnswer(model, asks, ask, option) === true ? "also acts in my Chrome" : undefined
 
 const Line = (
   h: Html.H<AppMessage>,
@@ -61,17 +91,12 @@ const Line = (
       h.span.children(words),
     )
 
-export const OwnChromeChatLine = (
-  h: Html.H<AppMessage>,
-  model: AppModel,
-  terminal: Terminal,
-  id: string,
-) =>
+export const OwnChromeChatLine = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal) =>
   opensChrome(terminal) &&
   Line(
     h,
-    letsByChat(model, terminal, id),
-    chatTick(id),
+    letsByChat(model, terminal) === true,
+    chatTick(terminal),
     "This also lets it act in my own Chrome, on the sites I allowed there. Somebody else has written to it meanwhile.",
   )
 
@@ -91,13 +116,16 @@ export const OwnChromeAskLine = (
       .children(
         "Its agent can't be seen here just now. Your answer doesn't let it act in your own Chrome.",
       )
+  const words = groupMembers(asks, ask).every((one) => one.options.length === 0)
   return (
     opensChrome(asker) &&
     Line(
       h,
-      letsByAnswer(model, asks, ask),
+      letsByAnswer(model, asks, ask) === true,
       askTick(asks, ask),
-      "If I say yes, it may also act in my own Chrome, on the sites I allowed there.",
+      words
+        ? "My answer also lets it act in my own Chrome, on the sites I allowed there."
+        : "An answer marked “also acts in my Chrome” lets it act in my own Chrome, on the sites I allowed there.",
     )
   )
 }

@@ -443,7 +443,7 @@ const queueChat = async (
   restore: string,
   by: Steady = steady(),
 ) => {
-  const done = await client.queueToTerminal(terminal, text, by, from.lets === true)
+  const done = await client.queueToTerminal(terminal, text, by, from.lets)
   return done.ok ? accepted(from, by) : refused(from, restore, `Not queued: ${done.reason}`, by)
 }
 
@@ -469,7 +469,7 @@ export const SendToTerminal = Command.make(
         if (!latest.ok || latest.value.cursor !== after)
           return queueChat(terminal, text, from, restore, by)
       }
-      const done = await client.sendToTerminal(terminal, text, chat !== null, by, lets === true)
+      const done = await client.sendToTerminal(terminal, text, chat !== null, by, lets)
       if (done.ok) {
         // Typed, but the Enter did not start a turn: the words sit in its prompt
         // unsent, and only its terminal shows them. Say so.
@@ -962,7 +962,7 @@ export const AnswerAsk = Command.make(
       const read = await client.answerAsk(
         id,
         choice !== null ? { choice } : { other: other ?? "" },
-        lets === true,
+        lets,
       )
       return read.ok
         ? AppMessage.SettledAsk({ ask: read.value })
@@ -993,7 +993,7 @@ export const AnswerAsks = Command.make(
             ? { ask: one.ask, choice: one.choice }
             : { ask: one.ask, other: one.other ?? "" },
         ),
-        lets === true,
+        lets,
       )
       return read.ok
         ? AppMessage.SettledAsks({ asks: read.value })

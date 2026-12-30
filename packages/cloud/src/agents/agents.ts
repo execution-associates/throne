@@ -593,8 +593,9 @@ export class Agents {
    * throne's own page. Whoever serves the machine has to know that; where it can tell a token's
    * request from a page's, it says so here, and everything that is only theirs follows from it.
    */
-  said<A>(person: boolean, work: () => A, lets = false): A {
-    return speakAs({ by: person ? "person" : "other", ...(person && lets ? { lets } : {}) }, work)
+  said<A>(person: boolean, work: () => A, lets?: boolean): A {
+    const said = person && lets !== undefined ? { lets } : {}
+    return speakAs({ by: person ? "person" : "other", ...said }, work)
   }
 
   /** Starts one for a job's run. */
@@ -712,7 +713,7 @@ export class Agents {
         await this.ownAsks.answers(
           ask,
           typeof choice === "string" ? choice : undefined,
-          speaker().lets === true,
+          speaker().lets,
         )
   }
   /** The page is told whether anybody else's words are among what an agent was told. */

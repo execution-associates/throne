@@ -224,10 +224,11 @@ export class Machine extends DurableObject<Env> {
         const no = method !== "GET" && brings.test(entry.url.pathname) && this.full()
         if (no) return Response.json({ error: no }, { status: 507 })
         // Whose word it is decides what it allows: a token's request, a page's and /mcp's are not theirs.
+        const lets = entry.url.searchParams.get(letsMark)
         const answer = await agents.said(
           entry.person === true && entry.url.pathname.startsWith("/api/"),
           () => answered(entry),
-          entry.url.searchParams.get(letsMark) === "1",
+          lets === "1" ? true : lets === "0" ? false : undefined,
         )
         if (entry.request.method !== "GET" && !silent.test(entry.url.pathname)) agents.moved()
         return answer

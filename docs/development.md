@@ -270,12 +270,15 @@ granted to each caller.
     - At what neither the person nor their answer began (a message to a bot, a mail, a job, another
       agent) an agent only reads, on listed sites, and asks for none. The machine says whose word it is
       (`Turns.byPerson`), and what isn't said counts as nobody's. A site can say "Also without you".
-    - An answer of the person's counts as their word where they pressed an option that doesn't decline
-      (the agent marks those that do with `declines`, and Throne knows the usual words for it); one in
-      their own words lets nothing where there were options. Once somebody else has said something to the
-      agent (`cloud_sessions.clean`), the person's word is not enough by itself, as it may stand on what
-      that one said: the page then says that their message or answer also lets the agent act there, with a
-      tick, and sends that along (`?own_chrome=1`). What doesn't send it lets it only read. Nothing of it
+    - An answer of the person's counts as their word where they pressed an option that the machine marked
+      as granting (`grants`, kept with the option), and the page says so on the button while the tick is
+      on ("also acts in my Chrome"), whatever its words or language. One that the agent marks with
+      `declines` never grants; the usual words for no, lookalike letters too, are only a second net. An
+      answer in their own words lets nothing where there were options. Once somebody else has said
+      something to the agent (`cloud_sessions.clean`), the person's word is not enough by itself, as it
+      may stand on what that one said: the page then says that their message or answer also lets the
+      agent act there, with a tick, and sends along what the tick says (`?own_chrome=1` or `0`). A `0`
+      holds in any turn; what says nothing then lets it only read. Nothing of it
       is kept beforehand, and what isn't written down is a no (`browser/own-asks.ts`,
       `ui/src/now/OwnChromeLine.ts`, `Turns.say`).
     - Press and type go to the page of Throne that answered this agent's last look, as the numbers are of

@@ -494,6 +494,9 @@ const chatTerminal = (world: AppModel["world"], id: string): Terminal | undefine
   agentById(world, id) ??
   world.terminals.find((one) => one.live && botOf(one) !== null && idOf(one) === id)
 
+/** What a send says of the person's own Chrome, or nothing. */
+const ofLets = (lets: boolean | undefined) => (lets === undefined ? {} : { lets })
+
 /** Only a send that relies on the last transcript read needs to recheck its cursor. */
 const chatCommand = (
   world: AppModel["world"],
@@ -502,10 +505,10 @@ const chatCommand = (
   chat: string | null,
   restore: string,
   owner?: string,
-  lets = false,
+  lets?: boolean,
 ) => {
   const args = {
-    ...(lets ? { lets } : {}),
+    ...ofLets(lets),
     terminal: terminal.address,
     text,
     chat,
@@ -2054,7 +2057,7 @@ export const App = Html.component({
           id: askId,
           choice,
           other,
-          ...(letsByAnswer(model, everyAsk(world), ask) ? { lets: true } : {}),
+          ...ofLets(letsByAnswer(model, everyAsk(world), ask, choice)),
         }),
       )
     }
@@ -2130,7 +2133,7 @@ export const App = Html.component({
       ).run(
         AnswerAsks.make({
           answers,
-          ...(letsByAnswer(model, everyAsk(world), lead) ? { lets: true } : {}),
+          ...ofLets(letsByAnswer(model, everyAsk(world), lead)),
         }),
       )
     }
@@ -4318,7 +4321,7 @@ export const App = Html.component({
         const terminal = chatTerminal(world, message.id)
         if (!terminal || text === "") return model
         const owner = model.wordsOf[message.id]
-        const lets = letsByChat(model, terminal, message.id)
+        const lets = letsByChat(model, terminal)
         return $.set({
           ...sent,
           chatSending: {
@@ -4334,7 +4337,7 @@ export const App = Html.component({
                 text,
                 chat: message.id,
                 ...(owner === undefined ? {} : { owner }),
-                ...(lets ? { lets } : {}),
+                ...ofLets(lets),
                 restore: typed,
               })
             : chatCommand(world, terminal, text, message.id, typed, owner, lets),

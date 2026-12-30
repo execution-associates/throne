@@ -51,6 +51,7 @@ afterAll(() => page?.close())
 const others = async (agent: string) =>
   (await fleet(ann)).find((one) => one.address === agent)?.labels["throne.browser.others"] === "1"
 const lets = "?own_chrome=1"
+const refuses = "?own_chrome=0"
 const opens = () => uses("browser_open", { url: "http://shop.example.org", own: true })
 
 test("the extension hears whether it is the person's word that an agent goes on", async () => {
@@ -91,6 +92,11 @@ test("the extension hears whether it is the person's word that an agent goes on"
   await ann.ask("POST", `/api/terminals/${agent}/send`, { text: "and once more" })
   await until(async () => (await said(ann, agent)).includes("Once more."))
   expect(asked.at(-1)).toMatchObject({ do: "open", alone: false })
+  // A tick that they took away holds, though nobody else has spoken.
+  script("only look", [opens(), "Only looked."])
+  await ann.ask("POST", `/api/terminals/${agent}/send${refuses}`, { text: "only look" })
+  await until(async () => (await said(ann, agent)).includes("Only looked."))
+  expect(asked.at(-1)).toMatchObject({ do: "open", alone: true })
 
   // One that another began has nobody's word but that one's.
   script("a child looks", [opens(), "The child looked."])
@@ -134,6 +140,8 @@ test("an answer lets it act there only by an option that doesn't decline, with t
   }
   // In the person's own turn a yes is one, and what turns it down is none, whatever goes with it.
   expect(await alone("person", { choice: "yes" })).toBe(false)
+  // Where the page says that it doesn't, that holds, in their own turn too.
+  expect(await alone("person", { choice: "yes" }, refuses)).toBe(true)
   for (const answer of [{ choice: "b" }, { choice: "c" }, { choice: "d" }, { other: "Yes" }])
     expect([answer, await alone("person", answer, lets)]).toEqual([answer, true])
   // At somebody else's, only with the tick: what doesn't say anything of it says no.
@@ -186,6 +194,7 @@ test("a bot's question is judged the same way", async () => {
     return asked.at(-1)!.alone as boolean
   }
   expect(await alone("a")).toBe(false)
+  expect(await alone("a", refuses)).toBe(true)
   for (const choice of ["b", "c"])
     expect([choice, await alone(choice, lets)]).toEqual([choice, true])
   // Somebody else has said something to it.
@@ -227,7 +236,35 @@ test("what turns something down is known by its words too", () => {
     "The first",
   ])
     expect([one, declines(one)]).toEqual([one, false])
+  // Letters of other alphabets that read as these, and what can't be seen between them.
+  for (const one of ["N\u043e", "\u0421ancel", "St\u043ep", "N\u200bo"])
+    expect([one, declines(one)]).toEqual([one, true])
 })
+
+test("each option of a question says whether it lets the agent act there", async () => {
+  script("which may", [
+    uses("ask_user", {
+      question: "Which may?",
+      options: [
+        { id: "yes", label: "Evet" },
+        { id: "other", label: "Hay\u0131r", declines: true },
+        { id: "no", label: "No", grants: true },
+      ],
+    }),
+    "I asked.",
+  ])
+  const agent = await start(ann, "which may")
+  await stands(ann, agent, "done")
+  const found = (await ann.ask("GET", "/api/agent-asks")).body.asks.find(
+    (one: any) => one.question === "Which may?",
+  )
+  expect(found.options.map((one: any) => [one.id, one.grants])).toEqual([
+    ["yes", true],
+    ["other", false],
+    ["no", false],
+  ])
+  await ann.ask("POST", `/api/agent-asks/${found.id}/drop`)
+}, 60_000)
 
 test("a press goes to the Chrome where its number was read, or nowhere", async () => {
   const other = await opensPage()

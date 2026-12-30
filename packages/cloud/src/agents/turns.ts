@@ -397,7 +397,7 @@ export class Turns {
       // anything since the last one that let it, or where the page told them what it opens (`lets`).
       const lets =
         by === "person"
-          ? speaker().lets === true || row.clean === 1
+          ? (speaker().lets ?? row.clean === 1)
           : by === "answer" && (await this.deps.answers(said, row.clean === 1))
       // What throne says of a question by itself is nobody's word: that it was dismissed, or ran out.
       const quiet = same || voice === "throne" || (own && said.startsWith("[throne inbox] "))

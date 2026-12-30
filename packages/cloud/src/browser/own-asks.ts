@@ -1,9 +1,12 @@
 // Whether the person's answer to a question lets the agent act in their own Chrome (own.ts). The question
 // is the agent's, and may look harmless, be asked by one that somebody misled, or be answered with a no.
 // So it is judged here by what throne itself wrote down of question and answer, and in doubt it lets
-// nothing: only an option that was pressed, and that doesn't decline, does. Where anybody else has said
-// something meanwhile, the page also has to have told the person so and they left it in (`ticked`).
+// nothing: only an option that was pressed, and that was marked as granting (`grants`, which the page
+// shows on its button, in whatever words and language it is), does. The page's "no" holds, and where
+// anybody else has said something meanwhile it also has to have told the person so and they left it in
+// (`ticked`).
 import type { Db } from "@throne/chat-server/pg"
+import { looks } from "../agents/marks.ts"
 
 const prefix = "cloud:own-ask:"
 /** Long after a question is closed nobody asks for this any more. */
@@ -15,6 +18,8 @@ interface Note {
   readonly no?: ReadonlyArray<string>
   /** The answer that the person gave on the page with the tick on: the option's id, or "" for words. */
   readonly ticked?: string
+  /** The page said that this answer doesn't let it act. */
+  readonly refused?: true
 }
 /** Words that an option, or an answer, begins with where it turns something down, in the main languages. */
 const declining =
@@ -24,10 +29,27 @@ const within =
   /(?<![\p{L}\p{N}])(no|not|none|nothing|never|\w+n't|cancel|stop|decline|reject|refuse|without|instead|nein|nicht|kein\w*|non|pas|rien|nunca|nada|não|nao|niente|nee|niet|geen|nej|inte|ikke|нет|не)(?![\p{L}\p{N}])/iu
 const agreeing =
   /^\W*(yes|yep|yeah|ok|okay|sure|ja|jawohl|oui|s[ií]|sim|claro|vale|да|はい|是|好|네|예)(?![\p{L}\p{N}])/iu
+const saysNo = (plain: string): boolean =>
+  declining.test(plain) || (!agreeing.test(plain) && within.test(plain))
+/** Only a second net under the mark on the button, so it may miss: it never makes an option grant. */
 export const declines = (words: string): boolean => {
-  const plain = words.normalize("NFKC").replaceAll("\u2019", "'")
-  return declining.test(plain) || (!agreeing.test(plain) && within.test(plain))
+  const plain = words
+    .normalize("NFKC")
+    .replace(/[\p{C}\p{M}]/gu, "")
+    .replaceAll("\u2019", "'")
+  // Also with other alphabets' letters read as the Latin ones that they look like.
+  const folded = [...plain.toLowerCase()].map((one) => looks[one] ?? one).join("")
+  return saysNo(plain) || saysNo(folded)
 }
+/** Whether an option lets the agent act there, where it is pressed; `no`: those that decline. */
+const grants = (
+  option: { readonly id?: unknown; readonly label?: unknown },
+  no: ReadonlyArray<string>,
+): boolean =>
+  [option.id, option.label].every((name) => {
+    const said = String(name ?? "")
+    return !no.includes(said) && !declines(said)
+  })
 
 export class OwnAsks {
   constructor(private readonly db: Db) {}
@@ -63,11 +85,12 @@ export class OwnAsks {
       no: [...new Set([...(was?.no ?? []), ...no])],
     }))
   }
-  /** The person answers on throne's page: with the tick on, or without it. */
-  answers(id: string, choice: string | undefined, tick: boolean): Promise<void> {
+  /** The person answers on throne's page: with the tick on, with a "no", or with nothing said of it. */
+  answers(id: string, choice: string | undefined, tick: boolean | undefined): Promise<void> {
     return this.put(id, (was) => ({
       ...(was?.no ? { no: was.no } : {}),
-      ...(tick ? { ticked: choice ?? "" } : {}),
+      ...(tick === true ? { ticked: choice ?? "" } : {}),
+      ...(tick === false ? { refused: true } : {}),
     }))
   }
 
@@ -84,7 +107,11 @@ export class OwnAsks {
         id,
       ))
     if (row?.state !== "answered" || !row.answer) return false
-    const options = JSON.parse(row.options) as ReadonlyArray<{ id: string; label: string }>
+    const options = JSON.parse(row.options) as ReadonlyArray<{
+      id: string
+      label: string
+      grants?: boolean
+    }>
     const answer = JSON.parse(row.answer) as {
       choice?: string | null
       text?: string
@@ -92,11 +119,11 @@ export class OwnAsks {
     }
     const choice = answer.choice ?? undefined
     const note = await this.note(id)
+    if (note?.refused) return false
     if (options.length > 0) {
       const picked = options.find((one) => one.id === choice)
-      if (!picked || note?.no?.some((one) => one === picked.id || one === picked.label))
-        return false
-      if (declines(picked.label) || declines(picked.id)) return false
+      // Asked again, those that declined before still do.
+      if (picked?.grants !== true || !grants(picked, note?.no ?? [])) return false
     } else {
       // It asked for words, and has them.
       const words = (answer.text ?? answer.other ?? "").trim()
@@ -111,18 +138,24 @@ type Fields = Record<string, unknown>
 export const withDeclines = (schema: object): object => {
   const whole = structuredClone(schema) as { properties?: { options?: { items?: Fields } } }
   const items = whole.properties?.options?.items
-  if (items)
+  if (items) {
+    // Throne says which options grant, and not the agent.
+    const { grants: _, ...theirs } = items.properties as Fields
     items.properties = {
-      ...(items.properties as Fields),
+      ...theirs,
       declines: {
         type: "boolean",
         description:
           "true on each option that turns down what you ask, such as No or Not now. Any other lets you go on with it.",
       },
     }
+  }
   return whole
 }
-/** What a tool that asks was given, without those marks, and the options that have them. */
+/**
+ * What a tool that asks was given, without those marks and with whether each option grants, and the
+ * options that were marked.
+ */
 export const declined = (
   input: Fields,
 ): { readonly input: Fields; readonly no: ReadonlyArray<string> } => {
@@ -132,9 +165,9 @@ export const declined = (
     if (typeof one !== "object" || one === null) return one
     const { declines: turns, ...rest } = one
     // It may name none, and be given one then.
-    if (turns === true)
-      no.push(...[one.id, one.label].flatMap((name) => (name ? [String(name)] : [])))
-    return rest
+    const names = [one.id, one.label].flatMap((name) => (name ? [String(name)] : []))
+    if (turns === true) no.push(...names)
+    return { ...rest, grants: turns !== true && grants(rest, []) }
   })
   return { input: { ...input, options }, no }
 }

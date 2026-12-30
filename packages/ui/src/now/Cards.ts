@@ -1,4 +1,4 @@
-import { OwnChromeAskLine } from "./OwnChromeLine.ts"
+import { alsoActs, OwnChromeAskLine } from "./OwnChromeLine.ts"
 import { Html } from "effect/ui/html"
 import type { View } from "effect/ui"
 import type { Bot, Terminal } from "@throne/protocol"
@@ -195,6 +195,8 @@ const Chip = (
     primary?: boolean
     pressed?: boolean
     link?: ReturnType<typeof optionLink>
+    /** What pressing it does beside what its words say. */
+    also?: string | undefined
   },
 ) =>
   (options.link
@@ -232,6 +234,9 @@ const Chip = (
         ? h.span
             .class("chip-to font-mono text-11 wrap-anywhere opacity-75")
             .children(options.link.to)
+        : false,
+      options.also
+        ? h.span.class("chip-also flex-none text-11 opacity-75").children(`· ${options.also}`)
         : false,
     )
 
@@ -541,6 +546,7 @@ const DialogQuestions = (
                 Chip(h, {
                   label: option.label,
                   message: AppMessage.PickedAskOption({ ask: ask.id, option: option.id }),
+                  also: alsoActs(model, everyAsk(model.world), ask, option.id),
                   pressed: picked === option.id,
                   ...(index < 9 && next === ask ? { key: String(index + 1) } : {}),
                   live: options.focused && next === ask,
@@ -749,6 +755,7 @@ export const AskCard = (
             return Chip(h, {
               label: option.label,
               message: AppMessage.AnsweredAsk({ ask: ask.id, option: option.id }),
+              also: alsoActs(model, everyAsk(model.world), ask, option.id),
               primary: index === 0,
               ...(key ? { key } : {}),
               live: focused,

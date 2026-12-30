@@ -357,8 +357,12 @@ export const loadOlderTranscript = (address: string, before: string) =>
     }/transcript?before=${encodeURIComponent(before)}`,
   )
 
-/** That it also lets the agent act in the person's own Chrome (now/OwnChromeLine.ts; the cloud's who.ts). */
-const letsIn = (lets: boolean) => (lets ? "?own_chrome=1" : "")
+/**
+ * Whether it also lets the agent act in the person's own Chrome (now/OwnChromeLine.ts; the cloud's
+ * who.ts): nothing is said where the page showed them nothing of it.
+ */
+const letsIn = (lets: boolean | undefined) =>
+  lets === undefined ? "" : `?own_chrome=${lets ? 1 : 0}`
 /**
  * OWED: `POST /api/terminals/<address>/send {text}` types a message into the
  * session: a bracketed paste of the text, then Enter, as today's throne's
@@ -369,7 +373,7 @@ export const sendToTerminal = (
   text: string,
   fromChat: boolean,
   by?: Steady,
-  lets = false,
+  lets?: boolean,
 ) =>
   done(
     "POST",
@@ -379,7 +383,7 @@ export const sendToTerminal = (
   )
 
 /** Holds a message for a working agent: it takes it at its next step or once idle (server chat-queue.ts). */
-export const queueToTerminal = (address: string, text: string, by?: Steady, lets = false) =>
+export const queueToTerminal = (address: string, text: string, by?: Steady, lets?: boolean) =>
   done("POST", `/api/terminals/${encodeURIComponent(address)}/queue${letsIn(lets)}`, { text }, by)
 
 /** Takes a queued message back before the agent has it: its text, or refused (409) when the agent already took it. */
@@ -590,13 +594,13 @@ const askOf = Schema.decodeUnknownSync(Schema.Struct({ ask: Ask }))
 export const answerAsk = (
   id: string,
   answer: { choice: string } | { other: string },
-  lets = false,
+  lets?: boolean,
 ) => read((body) => askOf(body).ask)("POST", `${askPath(id)}/answer${letsIn(lets)}`, answer, true)
 const groupAsksOf = Schema.decodeUnknownSync(Schema.Struct({ asks: Schema.Array(Ask) }))
 /** Every question of an agent's dialog of several at once: throne answers all of them or none. */
 export const answerAsks = (
   answers: ReadonlyArray<{ ask: string; choice: string } | { ask: string; other: string }>,
-  lets = false,
+  lets?: boolean,
 ) =>
   read((body) => groupAsksOf(body).asks)(
     "POST",

@@ -2185,7 +2185,7 @@ export const ChatView = (
               onHighlight: (index) => AppMessage.HighlightedMention({ index }),
               onPick: (mention) => AppMessage.PickedMention({ id, mention }),
             }),
-          OwnChromeChatLine(h, model, terminal, id),
+          OwnChromeChatLine(h, model, terminal),
           files.length > 0 && ChatFiles(h, id, terminal.address, files),
           // What is queued for the agent and not yet taken: each can be pulled
           // back into the box to edit, or removed, until the agent's next step.

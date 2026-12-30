@@ -1421,7 +1421,8 @@ describe("where somebody else has said something to an agent", () => {
         else s.expect(tick).toBeAbsent()
         s.type(HtmlLocator.role("textbox", { name: "Message Login fix" }), "Go on")
         s.click(button("Send")).expectHas(SendToTerminal)
-        assert.isUndefined(lets(s))
+        // A tick that was taken away is said; where there is no line, nothing is.
+        assert.strictEqual(lets(s), labels === others ? false : undefined)
         s.resolve(SendToTerminal, Component.noop)
       }
     }),
@@ -1433,6 +1434,11 @@ describe("where somebody else has said something to an agent", () => {
     ask(at(`a${n}`), n, {
       bot: "",
       agent: { address: at("t1"), title: "Lamps", source: "tool" },
+      // As the machine in the cloud marks them.
+      options: [
+        { id: "yes", label: "Yes", grants: true },
+        { id: "no", label: "No", grants: false },
+      ],
       ...more,
     })
   const settled = (n: number) => AppMessage.SettledAsk({ ask: { ...asked(n), state: "answered" } })
@@ -1455,7 +1461,7 @@ describe("where somebody else has said something to an agent", () => {
       s.resolve(AnswerAsk, settled(1)).expectMount(NowCarousel({ index: 0 }))
       const without = yield* cards([asked(1)], lamps)
       without.click(tick).click(button(/Yes/)).expectHas(AnswerAsk)
-      assert.isUndefined(lets(without))
+      assert.isFalse(lets(without))
       without.resolve(AnswerAsk, settled(1)).expectMount(NowCarousel({ index: 0 }))
     }),
   )
@@ -1468,7 +1474,7 @@ describe("where somebody else has said something to an agent", () => {
         s.fireDocument("keydown", { key: "1" })
         s.fireDocument("keydown", { key: "1" })
         s.click(button("Submit 2 answers to Lamps")).expectHas(AnswerAsks)
-        assert.strictEqual(lets(s), on ? true : undefined)
+        assert.strictEqual(lets(s), on)
         s.resolve(
           AnswerAsks,
           AppMessage.SettledAsks({ asks: both.map((one) => ({ ...one, state: "answered" })) }),
@@ -1482,8 +1488,31 @@ describe("where somebody else has said something to an agent", () => {
       s.expect(tick).toBeAbsent()
       s.expect(withClass("own-chrome-line")).toHaveText(/doesn't let it act in your own Chrome/)
       s.click(button(/Yes/)).expectHas(AnswerAsk)
-      assert.isUndefined(lets(s))
+      assert.isFalse(lets(s))
       s.resolve(AnswerAsk, settled(1)).expectMount(NowCarousel({ index: 0 }))
+    }),
+  )
+  it.effect("the buttons that let it act say so, and no other press does", () =>
+    Effect.gen(function* () {
+      const options = [
+        { id: "a", label: "Evet", grants: true },
+        { id: "b", label: "No" },
+      ]
+      for (const [name, grants] of [
+        [/Evet.*also acts in my Chrome/, true],
+        [/No/, false],
+      ] as const) {
+        const s = yield* cards([asked(1, { options })], lamps)
+        s.expect(button(/No.*also acts/)).toBeAbsent()
+        s.click(button(name)).expectHas(AnswerAsk)
+        assert.strictEqual(lets(s), grants)
+        s.resolve(AnswerAsk, settled(1)).expectMount(NowCarousel({ index: 0 }))
+      }
+      const off = yield* cards([asked(1, { options })], lamps)
+      off
+        .click(tick)
+        .expect(button(/also acts/))
+        .toBeAbsent()
     }),
   )
 })
