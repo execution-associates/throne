@@ -1307,6 +1307,8 @@ async function repositories(s: System) {
 import { agent, Script } from "throne"
 export default Script.make("chooser", {
   run: Effect.fn(function* () {
+    // One that chooses none of them starts as before.
+    yield* agent({ repo: "scratch", prompt: "Plain" })
     const { address } = yield* agent({ repo: "scratch", prompt: "Which flags?", model: "sonnet", effort: "low", archiveWhenFinished: true })
     return { address }
   }),
