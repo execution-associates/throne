@@ -5,7 +5,7 @@
 // processors and shared memory would ask for it, and it would cost the page its sign-in windows and
 // the frames of agents' pages.
 import { Hc } from "./hc.ts"
-import { cannot, unreadable } from "./says.ts"
+import { cannot, unopened, unreadable } from "./says.ts"
 import type { Asked, Begin, Heard } from "./worker.ts"
 
 export interface Linux {
@@ -37,6 +37,7 @@ export async function startLinux(options: Begin): Promise<Linux> {
     if ("begun" in data) begun.resolve()
     else if ("cannot" in data) begun.reject(new Error(cannot))
     else if ("unreadable" in data) begun.reject(new Error(unreadable))
+    else if ("unopened" in data) begun.reject(new Error(unopened))
     else if ("failed" in data) begun.reject(new Error(data.failed))
     else if ("over" in data) over.resolve(data.over)
     else {

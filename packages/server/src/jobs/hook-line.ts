@@ -2,7 +2,9 @@
 // what is scarce is the time that it computes. So there is one rule, and no count of requests: what checks
 // come to that begin no run may take a tenth of the time, and the turn goes to the network whose own have
 // cost least. A service that was never refused is before everybody who was, however many they are, and one
-// that is let in has its time back.
+// that is let in has its time back. Who was let in lately waits for nobody's time to come back: that was
+// used up by others. Refused, or sent twice as services do, they wait like everybody until as much time has
+// passed as failed checks need for that.
 
 /** What failed checks of one webhook may take: `perSecond` of each second's milliseconds, `burst` at once. */
 const share = { perSecond: 100, burst: 2000 } as const
@@ -48,7 +50,7 @@ export class Line {
 
   /** `known`: somebody was let in from there lately. Undefined: there is no room. */
   enter(network: string, known: boolean): Place | undefined {
-    if (known && this.cost(network) === 0) this.owes.set(network, { ms: -1, at: this.now() })
+    if (known && this.paid(network)) this.owes.set(network, { ms: -1, at: this.now() })
     const own = [...this.here].filter((one) => one.network === network)
     // Nobody says from where they are: they are not one caller.
     if (network !== "" && own.length >= places.network) return undefined
@@ -96,6 +98,11 @@ export class Line {
     }
   }
 
+  /** Whether time enough has passed for what a network's checks cost. Only of one that is known: strangers are many. */
+  private paid(network: string): boolean {
+    const one = this.owes.get(network)
+    return !one || one.ms <= ((this.now() - one.at) / 1000) * share.perSecond
+  }
   private cost(network: string): number {
     const one = this.owes.get(network)
     if (!one) return 0
@@ -126,7 +133,7 @@ export class Line {
     for (const one of this.here)
       if (one.turn && (!first || this.cost(one.network) < this.cost(first.network))) first = one
     if (!first) return
-    if (this.left <= 0) {
+    if (this.left <= 0 && this.cost(first.network) >= 0) {
       clearTimeout(this.timer)
       this.timer = setTimeout(() => this.next(), (-this.left / share.perSecond) * 1000 + 10)
       return

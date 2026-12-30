@@ -1,6 +1,6 @@
 // The way to throne of a page's shell, by a clock of the test's own (what runs there is tested in a real
 // browser, packages/cloud/test/shell.test.ts).
-import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest"
 import { Pace } from "./pace.ts"
 
 class Socket extends EventTarget {
@@ -39,6 +39,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 const minute = 60_000
+// The first of these loads much of the page, which takes its time on a busy computer.
+beforeAll(async () => {
+  await import("../machines/machines.ts")
+  await import("./shell.ts")
+}, 60_000)
 
 test("a page's way to throne is opened anew every nine minutes, and until that comes about", async () => {
   const { setSaid } = await import("../machines/machines.ts")
@@ -145,7 +150,9 @@ test("terminals that were there are there again, however often their Linux did n
   // The page says why, once it is no matter of a moment, until it is there.
   expect(said).toEqual([
     undefined,
-    expect.stringMatching(/^The shell didn't start: the shell has stopped\. Your files are safe/),
+    expect.stringMatching(
+      /^The shell didn't start: the shell has stopped\. It is tried again by itself\./,
+    ),
     undefined,
   ])
   // It stops by itself, and is begun once more.

@@ -654,8 +654,6 @@ export async function run(s: System) {
     state: "dismissed",
     settled_by: "person",
   })
-  const lines = await askEvents(s.home)
-  assert.equal(new Set(lines.map((one) => one.event_id)).size, lines.length)
 
   // Each change also started the ask watcher once, with the change as its input.
   type Seen = {
@@ -664,17 +662,21 @@ export async function run(s: System) {
     source: string
     ask: { question: string; answer?: unknown }
   }
+  // What is asked meanwhile is another change: both are counted until they agree.
+  let lines = await askEvents(s.home)
   const watched = await s.until(async () => {
     const { runs } = await s.tool<{ runs: Array<{ id: string; status: string }> }>("list_runs", {
       job: "ask watcher",
     })
-    if (runs.length < lines.length || runs.some((one) => one.status !== "succeeded"))
+    lines = await askEvents(s.home)
+    if (runs.length !== lines.length || runs.some((one) => one.status !== "succeeded"))
       return undefined
     return Promise.all(
       runs.map(async (one) => (await s.tool<{ output: Seen }>("get_run", { run: one.id })).output),
     )
   }, "a watcher run for every ask change")
   assert.equal(watched.length, lines.length)
+  assert.equal(new Set(lines.map((one) => one.event_id)).size, lines.length)
   const change = (id: string, kind: string) =>
     watched.find((one) => one.ask_id === id && one.kind === kind)
   expect(change(pushed.id, "raised")).toMatchObject({

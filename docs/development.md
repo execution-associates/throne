@@ -194,6 +194,12 @@ granted to each caller.
     opens, and the page keeps it nowhere: after a sign-out nobody reads the disk,
     and it is there again when its person comes back. A disk that can't be read
     is left as it is: New terminal says so, and offers to delete it.
+    What was written in the last moment before a page is closed may be missing. A page goes without a
+    word, so Linux writes down what it holds about ten times a second (`writesDown`, `worker.ts`), and
+    before what changed something is answered. The disk's first block says that ext4 is to put what is
+    in a file into its journal beside its name (`journalled`, `disk.ts`; `test/disk.test.ts` ends the
+    page again and again): as ext4 is by itself, a file just saved could be there by its name alone,
+    and the old one gone.
     The worker of a page that has gone may hold its files a moment longer than the page held the
     lock, so they are waited for. A Linux that didn't start is tried again while its terminals are
     wanted, and the page says why they aren't there (`hearTrouble`, `ui/src/shell/toasts.ts`).
