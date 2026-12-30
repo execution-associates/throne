@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import type { ChatEvent } from "./transcript.ts"
 import {
+  leadsTo,
+  runningStep,
   commandHead,
   countsOf,
   partialInput,
@@ -108,6 +110,35 @@ describe("a session as turns", () => {
 })
 
 describe("a tool call as a row", () => {
+  it("leads to what the last turn opened or used, by what was done and not by what was said", () => {
+    const user = { kind: "user", text: "go" } as const
+    const said = { kind: "text", text: "Open the browser" } as const
+    expect(leadsTo([user, said])).toBeUndefined()
+    expect(leadsTo([user, tool("browser_open", { url: "a.example" }), said])).toEqual({
+      to: "browser",
+    })
+    // The last thing, and nothing of a turn before.
+    const page = tool("mcp__throne__open_page", { title: "Lemon & Co", html: "<p>" })
+    expect(leadsTo([user, tool("browser_read", {}), page, said])).toEqual({
+      to: "page",
+      title: "Lemon & Co",
+    })
+    expect(leadsTo([user, page, said, user, said])).toBeUndefined()
+    const opened = { ...tool("start_terminal", {}), output: '{\n  "address": "browser-mac/t2"\n}' }
+    expect(leadsTo([user, opened])).toEqual({ to: "terminal", address: "browser-mac/t2" })
+    // What failed is nowhere to go to.
+    expect(leadsTo([user, page, { ...tool("browser_open", {}), failed: true }])).toMatchObject({
+      to: "page",
+    })
+  })
+
+  it("names the step that runs, until it is done or something else is said", () => {
+    const step = { kind: "tool", name: "start_terminal", input: "{}" } as const
+    expect(runningStep([step])).toMatchObject({ verb: "Opening", target: "a terminal" })
+    expect(runningStep([{ ...step, done: true, output: "{}" }])).toBeUndefined()
+    expect(runningStep([step, { kind: "text", text: "Well" }])).toBeUndefined()
+  })
+
   it("says what an agent does in its browser and in a shell, and no tool's name", () => {
     const words = (name: string, input: Record<string, unknown>, more = {}) => {
       const { verb, target, context } = toolLabel({ ...tool(name, input), ...more })

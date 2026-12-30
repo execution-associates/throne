@@ -493,6 +493,14 @@ test("an agent works in a tab beside it; the person takes the browser, signs in,
   const bytes = new Uint8Array(await file.arrayBuffer())
   expect(Array.from(bytes.slice(0, 2))).toEqual([0xff, 0xd8])
 
+  // On a phone nothing stands beside the chat: a button under its words leads to the browser.
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true })
+  await press(page, "Agent")
+  await press(page, "Open the browser")
+  await until(() =>
+    page.evaluate(() => document.querySelector(".browser-picture")?.checkVisibility() === true),
+  )
+
   // What they typed went to the page alone.
   const everything = JSON.stringify([all, requests, onDisk("cloud_steps"), onDisk("_cf_KV")])
   expect(everything).not.toContain("s3cret-Pa55")

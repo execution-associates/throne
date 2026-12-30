@@ -467,3 +467,40 @@ export const workLine = (turn: Turn, live: boolean, now?: number): string => {
     counts.length > 0 ? counts.join(", ") : steps > 0 ? plural(steps, "step", "steps") : ""
   return tail ? `${head} · ${tail}` : head
 }
+
+/** Where the last turn leads: what the agent opened or used last, for the person to go to. */
+export type LeadsTo =
+  | { readonly to: "browser" }
+  | { readonly to: "page"; readonly title: string }
+  | { readonly to: "terminal"; readonly address: string | undefined }
+
+/** By what the agent did and never by its words, which a page that it read may have given it. */
+export const leadsTo = (events: ReadonlyArray<ChatEvent>): LeadsTo | undefined => {
+  for (const event of events.toReversed()) {
+    if (event.kind === "user") return undefined
+    if (event.kind !== "tool" || toolLabel(event).failed) continue
+    const name = (event.name ?? "").replace(/^mcp__.*__/, "")
+    const input = parse(event.input)
+    if (/^browser_(open|read|press|type|picture)$/.test(name)) return { to: "browser" }
+    if (name === "open_page" && text(input.title) !== "")
+      return { to: "page", title: text(input.title).trim() }
+    if (/^(start|send|read|interrupt)_terminal(_keys)?$/.test(name))
+      return {
+        to: "terminal",
+        // One that it opened is named in what it was answered.
+        address:
+          text(input.address) ||
+          /"address":\s*"([^"]+)"/.exec(event.output ?? "")?.[1] ||
+          undefined,
+      }
+  }
+  return undefined
+}
+
+/** The step that runs now, as its row says it; undefined between two, and once it writes. */
+export const runningStep = (events: ReadonlyArray<ChatEvent>): ToolLabel | undefined => {
+  const last = events.at(-1)
+  if (last?.kind !== "tool") return undefined
+  const label = toolLabel(last)
+  return label.running ? label : undefined
+}
