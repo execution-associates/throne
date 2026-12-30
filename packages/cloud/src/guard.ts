@@ -188,7 +188,11 @@ export class Guard extends DurableObject<Env> {
   /** Something computes in an isolate of the machine's: answers why it may not, where it is asked. */
   computes(id: string, isolate: string, most: number, ask: boolean): Refusal | null {
     if (this.no()) return { limit: "cpu_minutes", why: "this machine is switched off", until: null }
-    const no = ask ? this.limits.may("compute") : null
+    const no = !ask
+      ? null
+      : isolate.startsWith("check:")
+        ? this.limits.check(isolate)
+        : this.limits.may("compute")
     if (!no) this.limits.begins(id, isolate, most)
     return no
   }

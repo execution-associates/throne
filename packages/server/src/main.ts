@@ -31,7 +31,16 @@ import { inboxTools } from "./inbox-tools.ts"
 import { JobAlerts } from "./jobs/alerts.ts"
 import { jobActions } from "./jobs/api.ts"
 import { JobClock } from "./jobs/clock.ts"
-import { HookLimiter, type HookDeps, serveBotJobHook, serveJobHook } from "./jobs/hook.ts"
+import { runCheck } from "./jobs/checks.ts"
+import {
+  fromOutside,
+  HookChecks,
+  takesGet,
+  HookLimiter,
+  type HookDeps,
+  serveBotJobHook,
+  serveJobHook,
+} from "./jobs/hook.ts"
 import { botJobActions } from "./jobs/bot-api.ts"
 import { BotTargets, migrateBotJobs } from "./jobs/bot-target.ts"
 import { JobRunner, notStarted } from "./jobs/runner.ts"
@@ -977,6 +986,11 @@ const pushStore = new PushStore(
 )
 const pushLimiter = new HookLimiter()
 const decideLimiter = new HookLimiter({ perMinute: 120, burst: 60 })
+/** Where a path of throne's is reached from outside this machine. */
+const outside = (path: string): string =>
+  process.env.THRONE_PUBLIC_HOSTNAME
+    ? `https://${process.env.THRONE_PUBLIC_HOSTNAME}${path}`
+    : `http://127.0.0.1:${server.port}${path}`
 const pushDoor = new HookLimiter({ perMinute: 600, burst: 100 })
 const pushHook = (request: Request, id: string) =>
   servePushHook(request, id, { store: pushStore, limiter: pushLimiter, door: pushDoor })
@@ -1093,6 +1107,10 @@ const hookDeps: HookDeps = {
   store: jobStore,
   runner: jobRunner,
   limiter: new HookLimiter(),
+  checks: new HookChecks({
+    run: (call, { trigger }) => runCheck(call, trigger),
+    secrets: (names, by) => agentSecrets.values(names, false, by),
+  }),
   started: async ({ trigger, run_id, input, delivery }) =>
     eventLog.later({
       kind: "push",
@@ -1885,6 +1903,15 @@ eventRuntime.push = async (id, item) => {
 gateway.log = eventLog
 if (runsLoops) {
   startEventDelivery(eventRuntime)
+  const began = Date.now()
+  void jobRunner
+    .ready(5 * 60_000)
+    .then((ready) => (ready ? jobRunner.launchLeft(began) : undefined))
+    .catch((error: unknown) => console.log(`jobs: runs left queued were not launched: ${error}`))
+  // A stranger's request waits for no build (jobs/runner.ts, `checkCode`).
+  void jobRunner
+    .readyChecks()
+    .catch((error: unknown) => console.log(`jobs: webhooks' checks were not made ready: ${error}`))
   const trouble = new PushTrouble(pushStore, {
     raise: async (ask) => {
       const made = await agentAsks.create(throneAsker, { ...ask, alert: true })
@@ -2048,10 +2075,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
         ),
     },
     poke: () => void pushDelivery.tick().catch(() => undefined),
-    url: (path) =>
-      process.env.THRONE_PUBLIC_HOSTNAME
-        ? `https://${process.env.THRONE_PUBLIC_HOSTNAME}${path}`
-        : `http://127.0.0.1:${server.port}${path}`,
+    url: outside,
   }),
   ...policyActions(eventRuntime),
   ...managedActions(eventRuntime),
@@ -2059,6 +2083,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
   ...setupActions(machineSetup),
   ...jobActions({
     store: jobStore,
+    url: outside,
     runner: jobRunner,
     services,
     pipelines,
@@ -2680,7 +2705,7 @@ function routesFor(role: Role) {
       route("/hooks/jobs/*", (entry) => {
         const hook = jobHookPath.exec(entry.url.pathname)
         return hook
-          ? serveJobHook(entry.request, hook[1]!, hookDeps)
+          ? serveJobHook(entry.request, hook[1]!, hookDeps, { from: fromOutside(entry.request) })
           : new Response("not found", { status: 404 })
       }),
     )
@@ -2899,6 +2924,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         health,
         registry: gateway.registry,
         verify: (token) => access.verify(token),
+        takesGet: (trigger) => takesGet(trigger, jobStore),
       })
       if (entry instanceof Response) return entry
       const upgrade = (data: Socket) =>

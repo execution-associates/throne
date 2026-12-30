@@ -707,12 +707,16 @@ test("one agent's send held up (a person's draft) holds up no other agent's", as
   const draft = new Promise<void>((resolve) => {
     release = resolve
   })
+  const typing = Promise.withResolvers<void>()
   const pusher = new AskDelivery({
     asks,
     terminals: () => world.terminals,
     session: async (address) => world.sessions[address],
     send: async (address, text) => {
-      if (address === "t7") await draft
+      if (address === "t7") {
+        typing.resolve()
+        await draft
+      }
       world.sent.push({ address, text })
     },
     now: () => now.ms,
@@ -722,6 +726,8 @@ test("one agent's send held up (a person's draft) holds up no other agent's", as
   const second = await ask()
   await asks.answer(first, { choice: "yes" })
   const slow = pusher.pass()
+  // Its line is held up from here. A pass that began before this one had it would take it, and wait too.
+  await typing.promise
   // t7's second answer comes while its first is still going in: it waits its turn.
   await asks.answer(second, { choice: "no" })
   const other = await ask({ address: "t8", title: "Other", session: OTHER })

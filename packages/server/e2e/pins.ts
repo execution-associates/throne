@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { expect } from "bun:test"
 import { mkdir, rename, writeFile } from "node:fs/promises"
+import type { Page } from "puppeteer-core"
 import { chooseItem, chooseMenu, installCli, type System } from "./system.ts"
 
 type Pins = { pins: string[] }
@@ -172,6 +173,45 @@ export async function run(s: System) {
 }
 
 /**
+ * Slides onto a row and on to its peek button, and stays there until its peek shows. A hand does it
+ * again when nothing comes: a row may move from under it as the list changes, and what is under it then
+ * is another one.
+ */
+async function slide(page: Page, row: string, button: string, title: string) {
+  for (let tries = 1; ; tries++) {
+    await page.hover(row)
+    const box = (await (await page.waitForSelector(button))!.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 })
+    const came = await page
+      .waitForFunction(
+        (title) =>
+          document.querySelector(".peek:not([data-ending-style]) .peek-title")?.textContent ===
+          title,
+        { timeout: 5000 },
+        title,
+      )
+      .catch(() => undefined)
+    if (came) return
+    // What is there instead: this has failed where nobody was looking.
+    const instead = await page.evaluate(
+      (x, y) => ({
+        page: location.pathname,
+        under: document
+          .elementsFromPoint(x, y)
+          .slice(0, 3)
+          .map((one) => one.outerHTML.slice(0, 120)),
+        peek: document.querySelector(".peek")?.outerHTML.slice(0, 200),
+      }),
+      box.x + box.width / 2,
+      box.y + box.height / 2,
+    )
+    console.log(`no peek came from ${button}, try ${tries}: ${JSON.stringify(instead)}`)
+    if (tries === 4) throw new Error(`no peek came from ${button}`)
+    await page.mouse.move(700, 5, { steps: 4 })
+  }
+}
+
+/**
  * A sidebar row's peek: shown after a moment on its button and gone as the pointer leaves both;
  * kept by a click in it, or the keyboard on its button, and answered in. Its title and a click on
  * its button go to the agent's page, and a finished turn it has shown for a while is seen.
@@ -181,11 +221,9 @@ async function peek(s: System, address: string) {
   await page.goto(`${s.base}/now`)
   const at = page.url()
   const button = '[aria-label="Peek at Reef survey"]'
-  let row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
-  const rest = async () => {
-    await row!.hover()
-    await page.hover(button)
-  }
+  const row = '[aria-label="Pinned"] a[title="Reef survey"]'
+  await page.waitForSelector(row)
+  const rest = () => slide(page, row, button, "Reef survey")
   const remembered = () =>
     page.waitForFunction(() =>
       document.querySelector<HTMLElement>(".peek")?.innerText.includes("Chart the reef"),
@@ -294,8 +332,8 @@ async function peek(s: System, address: string) {
   // A kept one switches between its Chat and its Terminal, in place.
   await press()
   await page.waitForSelector(".peek textarea.compose-field")
-  // A window that is still opening lets a press through to what is under it. Once the switch has
-  // taken it, it holds: from here nothing is pressed again.
+  await settled()
+  // Once the switch has taken a press, it holds: from here nothing is pressed again.
   const terminal = '.peek .mode-toggle [aria-label="Terminal"]'
   await s.until(async () => {
     await page.click(terminal)
@@ -334,7 +372,7 @@ async function peek(s: System, address: string) {
   // Its Terminal, at the size its text has on its page.
   await s.api("ui-state", { agentView: { [address]: "terminal" } }, "PATCH")
   await page.reload()
-  row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
+  await page.waitForSelector(row)
   await rest()
   await page.waitForFunction(() =>
     document.querySelector<HTMLElement>(".peek .xterm-rows")?.innerText.includes("reef"),
@@ -372,10 +410,11 @@ async function peek(s: System, address: string) {
       if ((event as KeyboardEvent).key === "Escape") seen.escapes += 1
     })
   })
-  await page.hover('[aria-label="Pinned"] a[title="Reef samples"]')
-  await page.hover('[aria-label="Peek at Reef samples"]')
-  await page.waitForFunction(
-    () => document.querySelector(".peek-title")?.textContent === "Reef samples",
+  await slide(
+    page,
+    '[aria-label="Pinned"] a[title="Reef samples"]',
+    '[aria-label="Peek at Reef samples"]',
+    "Reef samples",
   )
   assert.ok(
     await page.evaluate(() => document.activeElement?.matches(".main .xterm-helper-textarea")),
@@ -384,7 +423,7 @@ async function peek(s: System, address: string) {
   await gone()
   assert.equal(await page.evaluate(() => (window as unknown as { escapes: number }).escapes), 0)
   await page.goto(at)
-  row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
+  await page.waitForSelector(row)
 
   // A finished turn is seen once its peek has shown it for a few seconds, and not at a glance.
   const mark = () =>
@@ -393,10 +432,25 @@ async function peek(s: System, address: string) {
     )
   await s.tool("send_agent", { agent: address, message: "FINISH: sounding" })
   await s.until(async () => (await mark()) === "done", "its row's check")
+  // By the page's own clock, from when the peek shows to when the check goes.
+  await page.evaluate((of) => {
+    const seen = window as unknown as { shown?: number; seen?: number }
+    delete seen.shown
+    const look = new MutationObserver(() => {
+      if (document.querySelector(".peek") !== null) seen.shown ??= performance.now()
+      if (document.querySelector(of)?.getAttribute("data-kind") !== "quiet") return
+      seen.seen = performance.now()
+      look.disconnect()
+    })
+    look.observe(document.body, { childList: true, subtree: true, attributes: true })
+  }, '[aria-label="Pinned"] li.row:has(a[title="Reef survey"]) .mark')
   await rest()
-  await page.waitForSelector(".peek")
-  assert.equal(await mark(), "done", "a glance is not a look")
   await s.until(async () => (await mark()) === "quiet", "its check gone, the peek still open")
+  const looked = await page.evaluate(() => {
+    const seen = window as unknown as { shown: number; seen: number }
+    return seen.seen - seen.shown
+  })
+  assert.ok(looked >= 2500, `a glance is not a look: it was seen after ${looked} ms`)
   assert.ok(await page.$(".peek:not([aria-modal])"), "seen without a click")
 
   // A click on its button is one on its row: the peek goes and the agent's page opens.
@@ -415,7 +469,7 @@ async function peek(s: System, address: string) {
 
   // Archived from the ☰ of a peek only looked at: it goes too, and Undo brings its row back.
   await page.goto(at)
-  row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
+  await page.waitForSelector(row)
   await rest()
   await page.waitForSelector(".peek:not([aria-modal])")
   await settled()
@@ -472,10 +526,7 @@ async function peekInOrder(s: System, [first, second]: readonly [string, string]
     ])
   }
   const button = `${list} [aria-label="Peek at Reef samples"]`
-  const rest = async () => {
-    await page.hover(`${list} a[title="Reef samples"]`)
-    await page.hover(button)
-  }
+  const rest = () => slide(page, `${list} a[title="Reef samples"]`, button, "Reef samples")
   const still = [
     ["Reef samples", "quiet"],
     ["Tide log", "done"],

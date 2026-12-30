@@ -60,6 +60,45 @@ test("a job's webhook enters the Access listener without an assertion, not neigh
   }
 })
 
+test("a GET enters for a job's webhook whose own check takes it, and any other is what no webhook is", async () => {
+  const takes = "trg_65bfdd06705f4f4b"
+  const asked: string[] = []
+  const get = async (path: string, method = "GET", role: "access" | "bots" = "access") => {
+    const url = new URL(`https://throne.example${path}`)
+    const got = await listenerEntry(
+      new Request(url, { method, headers: { host: url.host } }),
+      url,
+      role,
+      {
+        health,
+        verify: async () => undefined,
+        takesGet: async (trigger) => (asked.push(trigger), trigger === takes),
+      },
+    )
+    return got instanceof Response
+      ? [got.status, await got.text(), [...got.headers].toSorted()]
+      : got
+  }
+  expect(await get(`/hooks/jobs/${takes}?hub.challenge=1`)).toEqual({ caller: undefined })
+  expect(await get(`/hooks/jobs/${takes}`, "HEAD")).toEqual({ caller: undefined })
+  // One that has no such check, and one that isn't there, are the same as an address that is none.
+  const none = await get("/hooks/jobs/abc")
+  expect(none).toEqual([403, "forbidden", []])
+  expect(await get("/hooks/jobs/trg_0000000000000000")).toEqual(none)
+  expect(asked).toEqual([takes, takes, "trg_0000000000000000"])
+  for (const path of [
+    `/hooks/jobs/${takes}/`,
+    `/hooks/jobs/${takes}/x`,
+    `/hooks/in/${takes}`,
+    `/hooks/bots/${takes}/x`,
+    `/api/jobs/${takes}`,
+  ])
+    expect([path, await get(path)]).toEqual([path, none])
+  for (const method of ["PUT", "DELETE", "OPTIONS", "PATCH"])
+    expect([method, await get(`/hooks/jobs/${takes}`, method)]).toEqual([method, none])
+  expect(asked).toHaveLength(3)
+})
+
 test("a page's file enters on its token, naming a caller only when Access's cookie proves one", async () => {
   const person = { email: "person@example.test", commonName: "" }
   const enterPage = (cookie?: string, live = true) => {

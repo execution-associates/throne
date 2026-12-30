@@ -18,10 +18,20 @@ import type { PushItem } from "../push/model.ts"
 import { createHash, randomBytes } from "node:crypto"
 import { join } from "node:path"
 import type { AgentSecrets } from "../agent-secrets.ts"
-import { type Build, buildRevision, built, copyBuild, dropBuild, refreshSdk } from "./build.ts"
+import {
+  type Build,
+  buildRevision,
+  built,
+  checkOf,
+  copyBuild,
+  dropBuild,
+  refreshSdk,
+} from "./build.ts"
+import { checkFile } from "./hook-check.ts"
 import { type ScriptProcess, startScript } from "./process.ts"
 import { retryDelaySeconds, secretsOf, hooksOf, type JobSpec } from "./spec.ts"
 import {
+  type Claims,
   JobError,
   type Job,
   type JobStore,
@@ -286,6 +296,8 @@ export class JobRunner implements JobWorkService {
       input?: unknown
       id?: string
       parent_id?: string
+      /** The delivery that a webhook begins it for: noted with the run's row, or not at all. */
+      claims?: Claims
     },
   ): Promise<RunSummary> {
     if (!this.control) throw new JobError("jobs are not running on this throne (DBOS is down)", 503)
@@ -334,9 +346,37 @@ export class JobRunner implements JobWorkService {
       ...(how.parent_id === undefined ? {} : { parent_id: how.parent_id }),
       input,
       oneAtATime: settings.one_at_a_time === true,
+      ...(how.claims === undefined ? {} : { claims: how.claims }),
     })
-    await this.launch(id, job, job.revision, how.trigger_kind, input, how.trigger_id)
+    try {
+      await this.launch(id, job, job.revision, how.trigger_kind, input, how.trigger_id)
+    } catch (error) {
+      // Its row was made, and the delivery noted with it. As nothing began, the sender's next try is no replay.
+      for (const one of how.claims?.ids ?? [])
+        await this.deps.store.releaseDelivery(how.claims!.trigger, one)
+      throw error
+    }
     return (await this.deps.store.run(id))!
+  }
+
+  /**
+   * Launches what webhooks began before throne stopped: their senders heard that it was taken. One that is
+   * going already is the same run to DBOS.
+   */
+  async launchLeft(before: number): Promise<void> {
+    for (const run of await this.deps.store.leftQueued(before)) {
+      const job = await this.deps.store.get(run.job_id)
+      if (!job) continue
+      const input = await this.deps.store.runInput(run.id)
+      await this.launch(
+        run.id,
+        job,
+        run.revision,
+        run.trigger_kind,
+        input,
+        run.trigger_id ?? undefined,
+      ).catch((error: unknown) => this.deps.log?.(`jobs: run ${run.id} was not launched: ${error}`))
+    }
   }
 
   private async launch(
@@ -540,6 +580,40 @@ export class JobRunner implements JobWorkService {
       await this.deps.store.setBuild(jobId, revision, build)
       return build
     })
+  }
+
+  /**
+   * A job's own check of who calls its webhook, as its revision was built. It is a stranger who asks, so
+   * nothing is built for it: that is done as the job is saved, and as throne starts (`readyChecks`).
+   */
+  async checkCode(job: Job): Promise<string | undefined> {
+    return job.spec.files?.[checkFile] === undefined
+      ? undefined
+      : checkOf(join(this.deps.root, job.id, `r${job.revision}`))
+  }
+  /** Builds the jobs whose check of who calls isn't there: an earlier throne made none, or the folder went. */
+  async readyChecks(): Promise<void> {
+    for (const job of await this.deps.store.list()) {
+      if (!job.triggers.some((one) => (one.config as { check?: boolean }).check === true)) continue
+      if ((await this.checkCode(job)) !== undefined) continue
+      const build = await this.build(job.id, job.revision)
+      if (!build.ok) this.deps.log?.(`jobs: ${job.name}'s webhook.ts is not ready: ${build.error}`)
+    }
+  }
+
+  /** How a run ended, if it does within `ms`. */
+  async outcome(
+    run: string,
+    ms: number,
+  ): Promise<{ readonly status: RunSummary["status"]; readonly output: unknown } | undefined> {
+    for (const until = Date.now() + ms; ;) {
+      const row = await this.deps.store.run(run)
+      if (row && row.ended_at !== null)
+        return { status: row.status, output: await this.deps.store.runOutput(run) }
+      const left = until - Date.now()
+      if (left <= 0) return undefined
+      await new Promise((done) => setTimeout(done, Math.min(50, left)))
+    }
   }
 
   /** Builds a spec to see whether it would, keeping nothing. */

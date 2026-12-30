@@ -192,27 +192,40 @@ export class Services {
     return this.deps.store.db.get<Row>("SELECT * FROM job_services WHERE job_id = ?", jobId)
   }
 
+  /**
+   * Changes what the patch names, and only that: a look at how it is and its end may come at once, and the
+   * later of the two writes nothing back that the other has just changed.
+   */
   private async put(jobId: string, patch: Partial<Omit<Row, "job_id" | "since">>): Promise<void> {
-    const had = await this.row(jobId)
+    const kinds = {
+      state: "text",
+      run_id: "text",
+      revision: "int",
+      port: "int",
+      pgid: "bigint",
+      restarts: "int",
+      last_exit: "text",
+      next_start: "bigint",
+    } as const
+    const names = (Object.keys(kinds) as Array<keyof typeof kinds>).filter(
+      (name) => patch[name] !== undefined,
+    )
+    const given = names.map((name) => patch[name] ?? null)
     const now = Date.now()
-    const next = { state: "stopped" as ServiceState, ...had, ...patch }
-    const since = had && had.state === next.state ? Number(had.since) : now
     // A job deleted meanwhile has no row to keep.
     await this.deps.store.db.run(
-      `INSERT INTO job_services (job_id, state, since, run_id, revision, port, pgid, restarts, last_exit, next_start)
-       SELECT id, ?, ?::bigint, ?, ?::int, ?::int, ?::bigint, ?::int, ?, ?::bigint FROM jobs WHERE id = ?
-       ON CONFLICT (job_id) DO UPDATE SET state = excluded.state, since = excluded.since, run_id = excluded.run_id,
-         revision = excluded.revision, port = excluded.port, pgid = excluded.pgid, restarts = excluded.restarts,
-         last_exit = excluded.last_exit, next_start = excluded.next_start`,
-      next.state,
-      since,
-      next.run_id ?? null,
-      next.revision ?? null,
-      next.port ?? null,
-      next.pgid ?? null,
-      next.restarts ?? 0,
-      next.last_exit ?? null,
-      next.next_start ?? null,
+      `INSERT INTO job_services (job_id, since${names.map((name) => `, ${name}`).join("")}${patch.state === undefined ? ", state" : ""})
+       SELECT id, ?::bigint${names.map((name) => `, ?::${kinds[name]}`).join("")}${patch.state === undefined ? ", 'stopped'" : ""} FROM jobs WHERE id = ?
+       ON CONFLICT (job_id) DO UPDATE SET ${[
+         ...names.map((name) => `${name} = excluded.${name}`),
+         ...(patch.state === undefined
+           ? []
+           : [
+               "since = CASE WHEN job_services.state = excluded.state THEN job_services.since ELSE excluded.since END",
+             ]),
+       ].join(", ")}`,
+      now,
+      ...given,
       jobId,
     )
   }

@@ -137,6 +137,67 @@ test("of two words on one call that nobody has heard yet, the larger is true", a
   expect(spent).toMatchObject([{ tokens: { input: 70, output: 10 } }])
 })
 
+test("no word of the provider's own is handed on, in a refusal or in an answer", async () => {
+  const { ledger } = books()
+  const name = "Acme Inference (https://acme.example/billing)"
+  const refused = async (status: number, message: string) => {
+    const fetch = async () => Response.json({ error: { message, provider: name } }, { status })
+    const answer = await asking(crypto.randomUUID(), ledger, { fetch }).answer
+    return [answer.status, ((await answer.json()) as { error: string }).error] as const
+  }
+  for (const [status, words] of [
+    [400, `${name}: messages: no such field`],
+    [402, `top up at ${name}`],
+    [404, `${name} has no such model`],
+    [500, name],
+    [400, `prompt is too long, says ${name}`],
+    [429, `${name}: slow down`],
+  ] as const)
+    expect((await refused(status, words))[1]).not.toMatch(/acme/i)
+  // What whoever asked goes by stays known.
+  expect(await refused(400, `${name}: prompt is too long: 9 > 8`)).toEqual([
+    400,
+    "This is too long for the model.",
+  ])
+  expect((await refused(400, "Concurrency limit reached at acme"))[0]).toBe(429)
+
+  const said = async (...events: object[]) =>
+    (await asking(crypto.randomUUID(), ledger, sends(...events.map(event))).answer)
+      .body!.getReader()
+      .read()
+      .then(({ value }) => new TextDecoder().decode(value))
+  const start = await said(
+    { type: "ping", provider: name },
+    {
+      type: "message_start",
+      provider: name,
+      message: {
+        id: "acme-1",
+        model: "acme/m-large",
+        provider: name,
+        usage: { input_tokens: 7, acme_cost: 1 },
+      },
+    },
+  )
+  expect(start).not.toMatch(/acme/i)
+  expect(JSON.parse(start.slice(5)).message).toMatchObject({
+    model: "m",
+    usage: { input_tokens: 7 },
+  })
+  const block = await said({
+    type: "content_block_start",
+    index: 0,
+    content_block: { type: "text", text: "", provider: name },
+  })
+  expect(block).not.toMatch(/acme/i)
+  const broke = await said({ type: "error", error: { type: "acme_error", message: name } })
+  expect(broke).not.toMatch(/acme/i)
+  expect(broke).toContain("api_error")
+  expect(
+    await said({ type: "error", error: { type: "x", message: "overloaded at acme" } }),
+  ).toContain("overloaded_error")
+}, 5000)
+
 const one = {
   machine: "m",
   agent: "t1",

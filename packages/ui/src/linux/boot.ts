@@ -57,10 +57,14 @@ export async function startLinux(options: Begin): Promise<Linux> {
   void over.promise.then(() => begun.reject(new Error("Linux has stopped.")))
   let alive = false
   const settle = () =>
-    new Promise<void>((done) => {
-      settling.set(++settles, done)
-      ask({ settle: settles })
-    })
+    Promise.race([
+      new Promise<void>((done) => {
+        settling.set(++settles, done)
+        ask({ settle: settles })
+      }),
+      // One that has stopped says nothing more, and whoever waits has an answer to give.
+      over.promise,
+    ])
   ask({ begin: { ...options, files: new URL(options.files, location.href).href } })
   const late = setTimeout(() => begun.reject(new Error("it took too long")), beginMs)
   try {
