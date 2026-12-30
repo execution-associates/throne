@@ -229,6 +229,8 @@ document.querySelector("button").onclick = () => throne.emit("sail", { ship: "Ve
     assert.ok(cloud.touches > 0, "the site hears that somebody is there")
     await press(page, "Lock now")
     await shows(page, "Locked")
+    // The page says so at once, and the site hears of it then.
+    await s.until(async () => cloud.locks > 0, "the site to hear that it is locked")
     assert.equal(cloud.locks, 1)
     // The page made anew is as locked.
     await page.goto(`${site}/open/`)

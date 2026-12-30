@@ -232,6 +232,8 @@ test("those who are refused, however many call, keep out nobody else", async () 
     expect((await heron.send(heronUrl, JSON.stringify({ id, text: "still here" }))).status).toBe(
       202,
     )
+    // A service gives up after some seconds (patienceMs), and its run is begun in that time as well. It
+    // waits for none of the others: a quarter of a second, as without them.
     expect(performance.now() - began).toBeLessThan(4000)
   }
   await Promise.all(all)
