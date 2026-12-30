@@ -144,6 +144,7 @@ export class Chat {
       const has = new Set(
         overview.grants.filter((one) => one.person_id === id).map((one) => one.bot),
       )
+      await this.put(`direct:${id}`, "1")
       for (const bot of overview.bots)
         if (!has.has(bot.name)) await store.grant(id, bot.name, false)
       return id
@@ -157,6 +158,7 @@ export class Chat {
   async removePerson(id: string): Promise<void> {
     const person = await this.store.setting(`person:${id}`)
     if (!person) return
+    await this.put(`direct:${person}`, "")
     const owner = await this.adminPersonId()
     const { grants } = await this.store.overview()
     for (const { bot, person_id } of grants) {

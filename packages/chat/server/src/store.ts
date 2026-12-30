@@ -209,6 +209,7 @@ const RESERVED_META = new Set([
   "person",
   "person_id",
   "is_owner",
+  "may_direct",
   "message_id",
   "sent_at",
   "reply_token",
@@ -1463,6 +1464,10 @@ export class Store {
       person_id: e.person_id,
       person: cleanAttr(personName),
       is_owner: isOwner ? "true" : "false",
+      // Somebody the machine's owner let in to use it as their own: said of them, never as is_owner.
+      ...(!isOwner && (await this.setting(`direct:${e.person_id}`)) === "1"
+        ? { may_direct: "true" }
+        : {}),
     }
     if (e.kind === "message") {
       if (!e.message_id) return null

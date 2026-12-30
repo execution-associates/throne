@@ -232,3 +232,30 @@ test("somebody removed talks to no bot from now on, and a bot's open question to
     200,
   )
 })
+
+test("a bot is told that somebody let in may direct it, under their own name and never as its owner", async () => {
+  const { chat } = await throne()
+  await chat.inbox("jess")
+  const ann = { id: "a".repeat(20), name: "Ann", owner: false }
+  const say = (text: string) => call(chat, "POST", "/bots/jess/messages", { text, client_id: text })
+  const next = async () => {
+    const bot = await chat.store.botByName("jess")
+    const event = (await chat.store.claim(bot.id, "one"))!
+    await chat.store.ack(bot.id, [event.id])
+    return event.meta
+  }
+  await say("mine")
+  const owners = await next()
+  expect([owners.is_owner, owners.may_direct]).toEqual(["true", undefined])
+  await fromDoor(ann, () => say("hers"))
+  expect(await next()).toMatchObject({ person: "Ann", is_owner: "false", may_direct: "true" })
+  // Somebody the bot's owner merely lets talk to it has no such mark, and none is kept once removed.
+  const other = await chat.store.addPerson("Bo")
+  await chat.store.grant(other.id, "jess", false)
+  const device = await chat.store.addDevice(other.id, "his")
+  await chat.store.sendMessage({ personId: other.id, deviceId: device.id }, "jess", "his", "his")
+  expect((await next()).may_direct).toBeUndefined()
+  const hers = await chat.personFor(ann)
+  await chat.removePerson(ann.id)
+  expect(await chat.store.setting(`direct:${hers}`)).toBe("")
+})

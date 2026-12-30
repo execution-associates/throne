@@ -2359,7 +2359,10 @@ sent or queued, a first prompt, words typed into an ask or a dialog), so that no
 line of it reads as anybody else's. One line that is a command of the session's
 stays as it is. A program's `from` is never a person's name. Names are one each
 on a machine and `Owner` is the owner's; letter case, spaces and look-alike
-letters make no other name. A bot is told who writes by the chat's own mark. Keys
+letters make no other name. A bot is told who writes by the chat's own mark,
+which says of a guest `may_direct="true"` beside `is_owner="false"`: they direct
+it as its owner does, but for letting others in or out and the machine's Access
+and link settings. The bot holds to that by its instructions. Keys
 typed into a terminal, and what a shared page sends an agent, carry no name.
 
 A guest adds and removes push devices of their own over the link
