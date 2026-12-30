@@ -144,7 +144,8 @@ if (site !== undefined) {
   pressed("add-read", put(site, "read"))
   pressed("add-act", put(site, "act"))
 }
-at("limited").addEventListener("change", (event) => {
+// By its click: the change that follows is trusted whoever made that.
+at("limited").addEventListener("click", (event) => {
   if (event.isTrusted) void change({ limited: at<HTMLInputElement>("limited").checked }).then(draw)
 })
 at<HTMLFormElement>("add").addEventListener("submit", (event) => {

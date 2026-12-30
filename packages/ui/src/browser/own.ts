@@ -37,6 +37,7 @@ const ask = (message: object, ms: number): Promise<unknown> =>
   new Promise((done) => {
     const late = setTimeout(() => done(undefined), ms)
     try {
+      if (!runtime()?.sendMessage) throw new Error("no extension")
       runtime()?.sendMessage(about!.id, message, (answer) => {
         clearTimeout(late)
         // Read, or Chrome writes to the console that nobody did.
@@ -105,7 +106,30 @@ function connect(wait = 1000): void {
 async function begin(): Promise<void> {
   const answer = await fetch("/api/own-chrome", { cache: "no-store" }).catch(() => undefined)
   if (!answer) return
-  about = answer.ok ? ((await answer.json()) as About) : undefined
+  if (!answer.ok) return void (about = undefined)
+  const its = (await answer.json()) as Omit<About, "account">
+  // The extension's window names whose agents they are. A site that says no name has one account.
+  const { user } = (await fetch("/api/me", { cache: "no-store" })
+    .then((one) => (one.ok ? one.json() : {}))
+    .catch(() => ({}))) as { user?: { email?: string } | null }
+  about = { ...its, account: user?.email ?? "this throne" }
+}
+
+/** How it stands in this browser, for Settings to show: `missing` is where no extension answers. */
+export type Stands = "missing" | "unconnected" | "off" | "on"
+export interface Own {
+  readonly stands: Stands
+  /** Where the extension is had. */
+  readonly get: string
+}
+export async function ownChrome(): Promise<Own | null> {
+  if (!about) await begin()
+  if (!about) return null
+  const get = `https://chromewebstore.google.com/detail/${about.id}`
+  const got = (await ask({ do: "hello", ...whose() }, 3000)) as { value?: State } | undefined
+  if (!got?.value) return { stands: "missing", get }
+  const { connected, on } = got.value
+  return { stands: !connected ? "unconnected" : on ? "on" : "off", get }
 }
 
 /** Offers this Chrome to the throne in front, where that has a use for one. Asked again, it does nothing. */

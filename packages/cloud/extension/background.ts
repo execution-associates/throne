@@ -3,6 +3,7 @@
 // is in rules.ts, and is looked at right before each step: on at all, a tab of the group "Throne", a
 // site of the person's list. The page is done to by hands.ts, which types no password, code or card
 // number and gives no file.
+import type { Answer } from "../src/browser/browser.ts"
 import type { Hands, What } from "../src/browser/hands.ts"
 import { type Did, forNow, log, own, settings } from "./kept.ts"
 import { careful, never, type Reach, reachOf, type Settings, siteOf } from "./rules.ts"
@@ -191,7 +192,11 @@ async function hand<K extends keyof Hands>(
   ...args: Parameters<Hands[K]>
 ): Promise<ReturnType<Hands[K]>> {
   const target = { tabId: id }
-  await chrome.scripting.executeScript({ target, files: ["hands.js"] })
+  await chrome.scripting.executeScript({ target, files: ["hands.js"] }).catch((error: unknown) => {
+    // Chrome's own page stands there, as where a site did not answer.
+    console.warn("no hands there:", error)
+    throw new No("The page did not open in the person's Chrome. Look at the address, or try again.")
+  })
   const [done] = await chrome.scripting.executeScript({
     target,
     func: (called: string, given: unknown[], at: string) =>
@@ -266,7 +271,9 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
     const mine = now.machine === asked.machine
     // Somebody has to say yes to an account first, in the extension's own window.
     if (!mine)
-      await session.set({ offer: { machine: asked.machine, account: asked.account, from } })
+      await session.set({
+        offer: { machine: asked.machine, account: String(asked.account).slice(0, 100), from },
+      })
     return { version: chrome.runtime.getManifest().version, connected: mine, on: mine && now.on }
   }
   const { agent } = asked
@@ -274,12 +281,13 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
   const of: Turn = { agent, machine: asked.machine, number: turn }
   await still(of)
   const says = (site: string, what: string) => note({ at: Date.now(), agent: title, site, what })
-  const seen = async (did: string): Promise<string> => {
+  const seen = async (did: string): Promise<Answer> => {
     const at = await place(of)
     await frame(at, title, did)
     const { text } = await hand(at, "read", true)
     await still(of)
-    return `${at.site} in the person's own Chrome, ${at.reach === "read" ? "where you may only read" : "signed in as they are there"}.\n\n${text}`
+    const how = at.reach === "read" ? "where you may only read" : "signed in as they are there"
+    return { says: `${at.site} in the person's own Chrome, ${how}.`, page: text }
   }
   acting.add(agent)
   try {
@@ -342,18 +350,22 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
     }
     const at = await place(of)
     const what = (await hand(at, "what", asked.ref)) as What | null
-    if (!what) return "That isn't on the page any more. Read it again."
-    if (what.theirs === "file") return `Only the person gives files. ${theirs}`
+    if (!what) return { says: "That isn't on the page any more. Read it again." }
+    if (what.theirs === "file") return { says: `Only the person gives files. ${theirs}` }
     if (asked.do === "press" && at.reach === "read") {
       // A link to another page of the site is reading on; what a press would do beside is not done.
       const to = URL.parse((await hand(at, "leads", asked.ref)) ?? "")
       if (!to || to.origin !== at.origin)
-        return `The person lets you only read ${at.site}: you can follow its links to its own pages, and press or type nothing.`
+        return {
+          says: `The person lets you only read ${at.site}: you can follow its links to its own pages, and press or type nothing.`,
+        }
       await still(of)
       await chrome.tabs.update(at.id, { url: to.href })
       void says(at.site, `followed "${what.label.slice(0, 80)}"`)
     } else if (at.reach === "read")
-      return `The person lets you only read ${at.site}. Tell them so in one sentence if more is needed: they can change that in Throne's extension.`
+      return {
+        says: `The person lets you only read ${at.site}. Tell them so in one sentence if more is needed: they can change that in Throne's extension.`,
+      }
     else if (asked.do === "press") {
       await frame(at, title, `presses "${what.label.slice(0, 60)}"`)
       await still(of)
@@ -361,7 +373,7 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
       await hand(await place(of), "press", asked.ref)
     } else {
       if (what.theirs === "secret")
-        return `Only the person types passwords, codes and card numbers. ${theirs}`
+        return { says: `Only the person types passwords, codes and card numbers. ${theirs}` }
       await frame(at, title, `types into "${what.label.slice(0, 60)}"`)
       await still(of)
       void says(at.site, `typed "${asked.text.slice(0, 80)}" into "${what.label.slice(0, 60)}"`)
@@ -370,7 +382,7 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
         what.takes === "choice"
           ? await hand(there, "choose", asked.ref, asked.text)
           : await hand(there, "write", asked.ref, asked.text)
-      if (!did) return "That could not be typed there."
+      if (!did) return { says: "That could not be typed there." }
       if (asked.enter) {
         await still(of)
         await hand(await place(of), "enter", asked.ref)

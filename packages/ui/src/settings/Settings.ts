@@ -26,6 +26,8 @@ import { ExportDocsPanel } from "./ExportDocsPanel.ts"
 import { NotificationsSection } from "./NotificationsSection.ts"
 import { hasRow, sectionLabel, type SettingsRow, settingsRowOf } from "./rows.ts"
 import { LinkPanel } from "./LinkPanel.ts"
+import { OwnChromePanel } from "./OwnChromePanel.ts"
+import { says } from "../machines/machines.ts"
 import { linked } from "../linked/marker.ts"
 import { ServerPanel } from "./ServerPanel.ts"
 import { SettingList } from "./Setting.ts"
@@ -106,6 +108,7 @@ const Section = (
       return SettingList(
         h,
         linked() && LinkPanel(h, { props: {} }),
+        says("GET own-chrome") && OwnChromePanel(h, { props: {} }),
         ConnectionPages(h, { props: {} }),
         LinkedVaultsPanel(h, { props: { open }, onEmit }),
         CalendarPanel(h, { props: { open, now: model.now }, onEmit }),

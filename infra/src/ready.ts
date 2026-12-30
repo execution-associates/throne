@@ -27,6 +27,9 @@ const LAYOUT = `
   ${SUDO}
   ls -d ~/browsers/chrome-headless-shell/*/chrome-headless-shell-linux64 >/dev/null 2>&1 ||
     (cd ~ && bunx @puppeteer/browsers install chrome-headless-shell@stable --path ~/browsers >/dev/null)
+  # Whole, as an extension needs it.
+  ls -d ~/browsers/chrome/*/chrome-linux64 >/dev/null 2>&1 ||
+    (cd ~ && bunx @puppeteer/browsers install chrome@stable --path ~/browsers >/dev/null)
   dpkg -s libnss3 libgbm1 libxkbcommon0 >/dev/null 2>&1 || {
     $S apt-get update -qq >/dev/null
     $S env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libnspr4 libnss3 libatk1.0-0t64 \\
