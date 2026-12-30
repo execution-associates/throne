@@ -1161,31 +1161,45 @@ export class Limits {
     const no = await this.noRoomFor(box)
     if (no === null) return { ...box, ...rest }
     this.boxEnded(box.id, 0)
-    return { limit: "container_minutes", why: no, until: null }
+    return { limit: "container_minutes", until: null, ...no }
   }
   /**
-   * Why the deployment has no room for one of this machine's now, as it says it. One that can't be asked
-   * holds nothing up: what a machine may of its own still binds it.
+   * Why the deployment has no room for one of this machine's now, as it says it. Where it can't be asked,
+   * one whose terms say that the deployment holds room for them (`container_room`) does not begin, and is
+   * asked for again as one that waits for a place (`soon`); any other begins.
    */
   private async noRoomFor(box: {
     id: string
     until: number
     size: number
-  }): Promise<string | null> {
+  }): Promise<{ why: string; soon?: true } | null> {
     const meter = this.env.METER as Reports | undefined
     if (!meter) return null
     const { id, size } = box
     const seconds = Math.max(1, Math.ceil((box.until - this.now()) / 1000))
     try {
       const { machine } = this
-      return await inTime(
+      const why = await inTime(
         Promise.resolve(meter.containing!({ machine, id, seconds, size })),
         10_000,
       )
+      return why === null ? null : { why }
     } catch (error) {
-      if (!/does not implement|is not a function/.test(String(error)))
-        console.error("the meter did not say whether there is room for a container:", String(error))
-      return null
+      if (/does not implement|is not a function/.test(String(error))) return null
+      console.error("the meter did not say whether there is room for a container:", String(error))
+      const [had] = this.storage.sql
+        .exec<{ own: string }>("SELECT own FROM limits_terms WHERE what='containers'")
+        .toArray()
+      if (
+        !had ||
+        (JSON.parse(had.own) as { limits?: { container_room?: number } } | null)?.limits
+          ?.container_room !== 1
+      )
+        return null
+      return {
+        why: "Throne could not ask whether there is room for free programs right now. Try again in a few minutes.",
+        soon: true,
+      }
     }
   }
   /** It is over, since `at`, or never began. Said twice, the first is true. */

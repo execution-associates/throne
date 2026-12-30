@@ -54,6 +54,9 @@ export const meter = {
   contained: [] as Contained[],
   /** Why the deployment has no room for a container, or null. */
   room: null as string | null,
+  /** Whether that can't be asked, and how often it was. */
+  roomDown: false,
+  rooms: 0,
   /** How long it takes to say it: what it says is from before. */
   slow: 0,
   /** How often it was asked for that. */
@@ -221,8 +224,11 @@ const server = Bun.serve({
           const all = ({ tokens }: Spent) => Object.values(tokens).reduce((sum, n) => sum + n, 0)
           if (all(told) > all(meter.spent[at]!)) meter.spent[at] = told
         }
-      } else if (url.pathname.endsWith("containing")) return Response.json(meter.room)
-      else if (url.pathname.endsWith("limited")) meter.limited.push(body as never)
+      } else if (url.pathname.endsWith("containing")) {
+        meter.rooms++
+        if (meter.roomDown) return new Response("down", { status: 503 })
+        return Response.json(meter.room)
+      } else if (url.pathname.endsWith("limited")) meter.limited.push(body as never)
       else if (url.pathname.endsWith("contained")) meter.contained.push(body as never)
       else if (url.pathname.endsWith("containers")) {
         const said = JSON.stringify(meter.terms)

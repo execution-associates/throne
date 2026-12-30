@@ -131,7 +131,8 @@ granted to each caller.
     `container_hosts` different hosts at most, remembered in memory alone.
     How long, how many and how large is in `LIMITS` (`container_…`), or by account from `METER`'s
     `containers({machine})`, which answers and holds as `browser({machine})` below does; `containing({machine, id, seconds, size})` is asked before each begins and answers null or why
-    not, in words for the person; `contained({machine, id, since,
+    not, in words for the person; where it can't be asked, a machine whose terms have `container_room` waits and asks again, any
+    other begins; `contained({machine, id, since,
     seconds, size})` tells it how long each was there. `Door.endContainers(account)` ends those that run.
     The class's container application outlives its Worker: whoever deploys has to delete it, and only once
     `endContainers` was asked of every machine and answered, as deleting it ends no container that runs.

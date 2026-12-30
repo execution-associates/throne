@@ -660,6 +660,31 @@ test("where the deployment has no room, no container begins, and the person hear
   }
 }, 90_000)
 
+test("where room can't be asked for, a free one waits and is tried again by itself, and a plan's begins", async () => {
+  const free = as("account-free-18", true)
+  const paid = as("account-paid-19", true)
+  for (const who of [free, paid])
+    await make(who, "low", `return (yield* Command.run(["echo", "low"])).out`)
+  meter.roomDown = true
+  try {
+    // A plan's terms say nothing of room.
+    only({})
+    expect((await ended(paid, await begun(paid, "low"))).output).toBe("low\n")
+    // Free ones say that the deployment holds room for them.
+    only({ container_room: 1 })
+    const asked = meter.rooms
+    const id = await begun(free, "low")
+    await until(async () => meter.rooms > asked + 2)
+    expect((await seen(free, id)).run.ended_at).toBeNull()
+    expect(open()).toHaveLength(0)
+    meter.roomDown = false
+    expect((await ended(free, id)).output).toBe("low\n")
+  } finally {
+    meter.roomDown = false
+    meter.terms = null
+  }
+}, 120_000)
+
 test("a machine whose container won't end says that it isn't switched off, until it is", async () => {
   const who = as("account-stays-16", true)
   await make(who, "long", `return yield* Command.run(["count", "600000"])`)
