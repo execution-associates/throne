@@ -105,7 +105,7 @@ const alike: Readonly<Record<string, string>> = {
   "0": "o",
 }
 /** What two names that read as one have the same: no case, space, mark or look-alike tells them apart. */
-const readsAs = (name: string): string =>
+export const readsAs = (name: string): string =>
   [
     ...name
       .normalize("NFKD")

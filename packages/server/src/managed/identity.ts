@@ -54,6 +54,23 @@ export interface Device {
    */
   readonly first?: { readonly hash: string; readonly at: number }
 }
+export interface Invitation {
+  readonly id: string
+  /** Whom the owner says it is for, as the others will read them. */
+  readonly name: string
+  /** What its link carries, base64url: proved by whoever opens it, over their own channel. */
+  readonly secret: string
+  readonly until: number
+}
+export interface Waiting {
+  readonly id: string
+  readonly name: string
+  readonly key: string
+  readonly passkey: Passkey
+  /** The six words both screens show. */
+  readonly words: ReadonlyArray<string>
+  readonly at: number
+}
 export interface Identity {
   readonly version: 1
   /** The relay's site: https, or http on this machine. */
@@ -67,6 +84,11 @@ export interface Identity {
   readonly devices: ReadonlyArray<Device>
   /** Who is let in beside the owner. */
   readonly people?: ReadonlyArray<{ readonly id: string; readonly name: string }>
+  /** Whether anybody else may be invited (guests.ts); off unless the machine's shell turned it on. */
+  readonly sharing?: boolean
+  readonly invitations?: ReadonlyArray<Invitation>
+  /** Who opened an invitation and waits for the owner's yes: nothing is open to them. */
+  readonly waiting?: ReadonlyArray<Waiting>
   /** Browsers and assistants are refused, whatever let them in (`throne devices apps-only on`). */
   readonly appsOnly?: boolean
   /**
@@ -91,30 +113,40 @@ interface Guests {
   readonly of: string
   readonly people: NonNullable<Identity["people"]>
   readonly devices: ReadonlyArray<Device>
+  readonly sharing?: boolean | undefined
+  readonly invitations?: Identity["invitations"] | undefined
+  readonly waiting?: Identity["waiting"] | undefined
 }
 
 /** The two files of one identity, as the one that they are read as. */
 const together = (own: Identity, guests: Guests | undefined): Identity => {
-  const { people: _none, ...identity } = own
+  const { people: _none, sharing: _off, invitations: _no, waiting: _nobody, ...identity } = own
   // One that says whose it is has no place in this file, and is never taken for the owner's.
   const devices = identity.devices.filter((one) => one.person === undefined)
   const theirs =
     guests && guests.machine === own.machine && guests.of === tokenHash(own.secret)
       ? guests
       : undefined
-  return theirs
-    ? { ...identity, people: theirs.people, devices: [...devices, ...theirs.devices] }
-    : { ...identity, devices }
+  if (!theirs) return { ...identity, devices }
+  const { people, sharing, invitations, waiting } = theirs
+  return {
+    ...identity,
+    people,
+    devices: [...devices, ...theirs.devices],
+    ...(sharing ? { sharing } : {}),
+    ...(invitations?.length ? { invitations } : {}),
+    ...(waiting?.length ? { waiting } : {}),
+  }
 }
 
 /** What goes into each file: whose a thing is says where it is written. */
 const apart = (identity: Identity): { own: Identity; guests: Guests | undefined } => {
-  const { people = [], devices, ...rest } = identity
+  const { people = [], devices, sharing, invitations = [], waiting = [], ...rest } = identity
   const theirs = devices.filter((one) => one.person !== undefined)
   return {
     own: { ...rest, devices: devices.filter((one) => one.person === undefined) },
     guests:
-      people.length === 0 && theirs.length === 0
+      !sharing && people.length + theirs.length + invitations.length + waiting.length === 0
         ? undefined
         : {
             version: 1,
@@ -122,6 +154,9 @@ const apart = (identity: Identity): { own: Identity; guests: Guests | undefined 
             of: tokenHash(identity.secret),
             people,
             devices: theirs,
+            sharing,
+            invitations,
+            waiting,
           },
   }
 }

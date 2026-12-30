@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto"
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { closed, defaultTimes, type KeyPair, toBase64url, tokenHash } from "@throne/link"
+import { invitationFor, wait } from "./guests.ts"
 import { type Device, type Identity, IdentityFile, isSame, keysOf, whose } from "./identity.ts"
 import { personRule } from "../people.ts"
 import { policyLines } from "./policy.ts"
@@ -267,6 +268,20 @@ export class ManagedLink {
       }
       this.file.admit(identity, identity, device)
       return device
+    },
+    invited: () => {
+      this.look()
+      const now = (this.deps.now ?? Date.now)()
+      return (
+        this.identity?.sharing === true &&
+        (this.identity.invitations ?? []).some((one) => one.until > now)
+      )
+    },
+    invitation: (mac, binding) =>
+      this.identity && invitationFor(this.identity, mac, binding, (this.deps.now ?? Date.now)()),
+    waits: (invitation, asked) => {
+      this.file.change((now) => now && wait(now, invitation, asked, (this.deps.now ?? Date.now)()))
+      this.look()
     },
     invite: (screen, signal) => {
       const { identity, keys } = this

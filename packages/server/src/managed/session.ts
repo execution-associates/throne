@@ -31,6 +31,9 @@ import {
   type TimesTold,
   toBase64url,
   windowBytes,
+  type JoinTold,
+  sixWords,
+  type Passkey,
 } from "@throne/link"
 import type { ThroneAction } from "../actions.ts"
 import type { Registered } from "../http.ts"
@@ -44,6 +47,15 @@ import { type Paired, type PairingScreen, plainName } from "./pairing.ts"
 import { provesPasskey } from "./passkey.ts"
 import { type Decision, decide, linkSocket, type Refusal } from "./routes.ts"
 import type { Span, Tickets } from "./tickets.ts"
+
+/** Whether the handshake's last message says that the app comes with an invitation. */
+const asksToJoin = (message: Uint8Array) => {
+  try {
+    return (JSON.parse(new TextDecoder().decode(message)) as { t?: unknown }).t === "join"
+  } catch {
+    return false
+  }
+}
 
 export interface ManagedDeps {
   /**
@@ -120,6 +132,14 @@ export interface Trust {
   }) => Device
   /** Lets one more in, as `throne join` does, from here; undefined while another is being let in. */
   readonly invite: (screen: PairingScreen, signal: AbortSignal) => Promise<Paired> | undefined
+  /** Whether an invitation could be opened now, and whose this proof of one is. */
+  readonly invited: () => boolean
+  readonly invitation: (mac: string, binding: Uint8Array) => { readonly id: string } | undefined
+  /** Keeps whoever opened one as waiting for the owner; throws where it is gone. */
+  readonly waits: (
+    invitation: string,
+    asked: { key: string; passkey: Passkey; words: ReadonlyArray<string> },
+  ) => void
 }
 
 export interface SessionView {
@@ -210,8 +230,55 @@ export class ManagedSession {
     }
   }
 
+  /** Opening an invitation: nothing of the machine is theirs to ask for. */
+  private joining:
+    | { invitation?: string; challenge?: string; readonly until: number; busy?: boolean }
+    | undefined
+
+  private async join(message: Control) {
+    const asked = this.joining!
+    if (asked.busy) return this.close(closed.refused)
+    if (message.t === "join" && !asked.invitation) {
+      const found = this.trust.invitation(String(message.mac), this.secure!.binding)
+      if (!found) return this.end("revoked")
+      asked.invitation = found.id
+      asked.challenge = newChallenge("join", this.identity.machine, this.secure!.binding)
+      return this.mux!.control({ t: "join-prove", challenge: asked.challenge } satisfies JoinTold)
+    }
+    if (message.t !== "join-proof" || !asked.challenge) return this.close(closed.refused)
+    asked.busy = true
+    const given = (message.passkey ?? {}) as { id?: unknown; publicKey?: unknown }
+    const passkey = { id: String(given.id), publicKey: String(given.publicKey) }
+    const yes =
+      this.now() < asked.until &&
+      (await provesPasskey(message.proof as PasskeyProof, {
+        challenge: asked.challenge,
+        passkey,
+        site: this.identity.site,
+        passkeys: this.identity.passkeys,
+      }))
+    if (this.over) return
+    if (!yes) return this.end("unproved")
+    const appKey = this.secure!.remote
+    try {
+      this.trust.waits(asked.invitation!, {
+        key: toBase64url(appKey),
+        passkey,
+        words: sixWords({
+          machineKey: this.keys.public,
+          appKey,
+          binding: this.secure!.binding,
+        }),
+      })
+    } catch {
+      return this.end("revoked")
+    }
+    this.mux!.control({ t: "waiting" } satisfies JoinTold)
+    this.close(closed.gone)
+  }
+
   private admit(last: Uint8Array) {
-    const { secure } = this.handshake!.finish(last)
+    const { secure, message } = this.handshake!.finish(last)
     const device = this.trust.devices().find((one) => same(fromBase64url(one.key), secure.remote))
     // The key is real and nobody here let it in. It is told so where only its holder can read.
     this.secure = secure
@@ -222,6 +289,10 @@ export class ManagedSession {
       broken: () => this.close(closed.refused),
     })
     const who = device && this.trust.whose(device)
+    if (!device && asksToJoin(message) && this.trust.invited()) {
+      this.joining = { until: this.now() + challengeMs }
+      return
+    }
     if (!device || !who) return this.end("revoked")
     this.who = who
     if (device.kind && this.trust.appsOnly()) return this.end("apps-only")
@@ -354,7 +425,7 @@ export class ManagedSession {
   tick() {
     if (this.over || !this.device) {
       // A channel that has not shown its key by now will not.
-      const until = this.proving?.until ?? this.began + 15_000
+      const until = this.joining?.until ?? this.proving?.until ?? this.began + 15_000
       if (!this.over && this.now() > until) this.close(closed.refused)
       return
     }
@@ -402,6 +473,7 @@ export class ManagedSession {
   }
 
   private control(message: Control) {
+    if (this.joining) return this.follow(this.join(message))
     if (!this.device) return this.follow(this.shown(message))
     // An assistant asks and lets go: nothing else of what a person's page may say is its to say.
     if (this.device.kind === "assistant" && !["request", "close"].includes(message.t))

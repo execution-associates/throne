@@ -1,10 +1,11 @@
 // `throne join`, `throne leave` and `throne devices`: who may open this machine from an app, as
 // decided at this machine's own shell. The only way in there is.
+import { answer, invite, remove } from "./guests.ts"
 import { readFileSync } from "node:fs"
 import { hostname } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
-import { defaultTimes, inFours, readTimes } from "@throne/link"
+import { defaultTimes, inFours, readTimes, toBase64url } from "@throne/link"
 import { stateDir } from "../store.ts"
 import {
   type Device,
@@ -72,6 +73,11 @@ throne devices apps-only on|off   refuse browsers and assistants, or take them a
 throne devices times <idle> <longest>   how long it stays open: 12h 30d, say
 throne devices routes             everything of this throne, and what they may ask of it
 throne leave                      take them all away, and leave the site
+throne people                     who else is let in, invited or waiting
+throne people on|off              let others be invited to this machine, or nobody new
+throne people invite <name>       a link for them, which you send yourself; good for seven days
+throne people yes <id>            let in who waits, once their six words are yours; or no <id>
+throne people remove <name>       take somebody off: all of theirs ends
 
 Taking one off the site is not enough: this machine still knows it until it is removed here.`
 
@@ -84,6 +90,7 @@ export async function runLinkCli(args: ReadonlyArray<string>, dir = join(stateDi
   }
   if (command === "join") return joinSite(file, rest)
   if (command === "leave") return leave(file)
+  if (command === "people") return people(file, rest)
   return devices(file, dir, rest)
 }
 
@@ -246,6 +253,81 @@ function linkNow(dir: string) {
     }
   if (!status?.server || !isRunning(status.server)) return { state: "not running", sessions: [] }
   return { state: status.connected ? "connected" : "not connected", sessions: status.sessions }
+}
+
+/** `throne people`: the machine's shell is one of the two that say who else is let in. */
+async function people(file: IdentityFile, [verb, ...rest]: ReadonlyArray<string>) {
+  const given = rest.join(" ").trim()
+  const kept = file.read()
+  if (!kept) {
+    console.error("throne: join a site first: throne join")
+    return 1
+  }
+  /** Changes what is there as it is now, or leaves it and says why. */
+  const change = (next: (now: Identity) => Identity) => {
+    try {
+      file.change((now) => now && next(now))
+      return 0
+    } catch (error) {
+      if (!(error instanceof IdentityError)) throw error
+      console.error(`throne: ${error.message}`)
+      return 1
+    }
+  }
+  if (verb === "on" || verb === "off") {
+    const code = change((now) => ({ ...now, sharing: verb === "on" }))
+    if (code === 0)
+      say(
+        verb === "on"
+          ? "Others can be invited: throne people invite <name>. Whoever you let in can do here what you can, also change this list from a terminal."
+          : "Nobody new can be invited or let in. Those who are in stay until you remove them.",
+      )
+    return code
+  }
+  if (verb === "invite" && given !== "") {
+    let secret = ""
+    const code = change((now) => {
+      const made = invite(now, plainName(given))
+      secret = made.secret
+      return made.identity
+    })
+    if (code !== 0) return code
+    const carried = { m: kept.machine, k: toBase64url(keysOf(kept).public), s: secret }
+    say("Send this link yourself, by something you trust. It is shown once:")
+    say(`${kept.site}/open/#join=${Buffer.from(JSON.stringify(carried)).toString("base64url")}`)
+    return 0
+  }
+  if ((verb === "yes" || verb === "no") && given !== "") {
+    const found = kept.waiting?.find((one) => one.id === given)
+    if (verb === "yes" && found) {
+      say(`${found.name}'s browser shows these six words. Ask them by phone or in person.`)
+      say(`  ${found.words.join("  ")}`)
+      const person = answers()
+      try {
+        const typed = await person.ask("Do all six match? Then they can do what you can. [y/N] ")
+        if (!/^y(?:es)?$/i.test(typed.trim())) {
+          say("Nothing was changed.")
+          return 1
+        }
+      } finally {
+        person.close()
+      }
+    }
+    return change((now) => answer(now, given, verb === "yes"))
+  }
+  if (verb === "remove" && given !== "") return change((now) => remove(now, given))
+  if (verb !== undefined) {
+    console.error(usage)
+    return 2
+  }
+  say(kept.sharing ? "Sharing is on." : "Sharing is off: throne people on turns it on.")
+  for (const one of kept.people ?? []) say(`${one.name}  let in`)
+  for (const one of kept.waiting ?? [])
+    say(`${one.name}  waits for your yes: throne people yes ${one.id}`)
+  for (const one of kept.invitations ?? [])
+    if (one.until > Date.now())
+      say(`${one.name}  invited until ${new Date(one.until).toISOString().slice(0, 10)}`)
+  return 0
 }
 
 /** Whose a device is, where it is not the owner's. */

@@ -3,7 +3,7 @@
 // channel, not for another act, and not twice, since each has 32 fresh bytes of the machine's.
 import { fields, hash, randomBytes, toBase64url, utf8 } from "./bytes.ts"
 
-export type Purpose = "pair" | "open" | "let-in" | "assistant" | "times"
+export type Purpose = "pair" | "open" | "let-in" | "assistant" | "times" | "join"
 
 export const newChallenge = (
   purpose: Purpose,

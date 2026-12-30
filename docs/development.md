@@ -2371,6 +2371,18 @@ A guest adds and removes push devices of their own over the link
 the machine or through Access, as before. `e2e/people.ts` has a second person
 with all of throne behind them.
 
+**Inviting** (`managed/guests.ts`) is off until the machine's own shell says
+`throne people on`, and so far it is done there alone. `throne people invite
+<name>` prints a link, once, which the owner sends themselves. What stands behind
+its `#` is the machine's id and key and a secret: whoever opens it sends
+`{t:"join"}` with the handshake, proves the secret by an HMAC over that channel
+and shows a passkey (`JoinSaid`, `packages/link/src/talk.ts`). They then wait, with
+nothing open. `throne people yes <id>` shows the six words that their screen
+shows, and lets them in. A name is the owner's choice; a machine takes four
+others; an invitation runs seven days and is spent once. The page that opens such
+a link, Settings › People, the owner's yes by passkey over the link and the
+site's part are not built.
+
 ## Setting a machine up
 
 A throne nobody has used yet, for agents, bots, terminals, jobs or docs
