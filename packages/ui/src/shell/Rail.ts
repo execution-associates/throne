@@ -17,9 +17,7 @@ import {
   idOf,
   needsCount,
   pinnedApart,
-  pinnedOf,
   botPin,
-  type Pinned,
   statusLine,
   markOf,
   rowTitleOf,
@@ -61,8 +59,8 @@ import { PeekButton } from "./Peek.ts"
 import { StripMenu } from "./StripMenu.ts"
 import { offers } from "../machines/machines.ts"
 import { hasConnections } from "../settings/rows.ts"
-import type { LibraryPin } from "../docs/client.ts"
-import { libraryPinHere, libraryPinKey, libraryPinRoute } from "../docs/pinned.ts"
+import { type LibraryPin, libraryPinKey } from "../docs/client.ts"
+import { libraryPinHere, libraryPinRoute, pinnedRows, type PinnedRow } from "../docs/pinned.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
@@ -640,10 +638,16 @@ export const BotRows = (
 const libraryIcon = (pin: LibraryPin): IconName => (pin.page === undefined ? "docs" : "browser")
 
 /** A doc or page pinned in the Library: its row opens it, its menu unpins it. */
-const LibraryPinRow = (h: Html.H<AppMessage>, model: AppModel, pin: LibraryPin, place: Place) => {
+const LibraryPinRow = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  pin: LibraryPin,
+  place: Place,
+  move: PinRow,
+) => {
   const key = libraryPinKey(pin)
   const here = libraryPinHere(pin, place)
-  return Row(h, {
+  const row = Row(h, {
     key,
     href: href(libraryPinRoute(pin)),
     mark: h.span
@@ -657,11 +661,13 @@ const LibraryPinRow = (h: Html.H<AppMessage>, model: AppModel, pin: LibraryPin, 
         MachineLabel(h, model, pin.page?.replace(/^bot:/, "") ?? pin.id),
       ),
     titleText: pin.title,
-    gutter: true,
+    gutter: { fold: move.grip },
     here,
-    hook: cx("row-library", here && "row-here"),
+    hook: cx("row-library row-pinned", here && "row-here"),
     context: contextOf(`library:${key}`),
+    movable: move.movable,
   })
+  return row.on("pointerdown", move.press)
 }
 
 /**
@@ -670,10 +676,10 @@ const LibraryPinRow = (h: Html.H<AppMessage>, model: AppModel, pin: LibraryPin, 
  * row), kept by throne for every device. Each keeps its own row; an agent names
  * its project, as it has no group here. A row that asks keeps its place, since
  * a list that reorders itself would undo the person's own order. What is pinned
- * in the Library comes after them, in the Library's order.
+ * in the Library is among them, after the rest until it is moved.
  */
 export const PinnedRows = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
-  const items = pinnedOf(model.world, model.pins)
+  const items = pinnedRows(model)
   const drag = model.pinDrag
   const drop =
     drag?.active === true
@@ -699,12 +705,13 @@ export const PinnedRows = (h: Html.H<AppMessage>, model: AppModel, place: Place)
   return List(
     h,
     { hook: "rows", label: "Pinned" },
-    ...items.flatMap((one: Pinned) =>
-      one.kind === "bot"
-        ? BotRow(h, model, one.bot, place, "rail", pinOf(one.key))
-        : AgentRow(h, model, one.terminal, place, "rail", true, pinOf(one.key)),
+    ...items.flatMap((one) =>
+      one.kind === "library"
+        ? LibraryPinRow(h, model, one.pin, place, pinOf(one.key))
+        : one.kind === "bot"
+          ? BotRow(h, model, one.bot, place, "rail", pinOf(one.key))
+          : AgentRow(h, model, one.terminal, place, "rail", true, pinOf(one.key)),
     ),
-    ...model.libraryPins.map((pin) => LibraryPinRow(h, model, pin, place)),
   ).on("pointermove", ({ y }) => (drag !== null ? AppMessage.MovedPinDrag({ y }) : undefined))
 }
 
@@ -1078,7 +1085,7 @@ const railSection = (
 
 /** What is pinned, the agents, the bots and the terminals: of every machine, where there are several. */
 const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
-  const pinned = pinnedOf(model.world, model.pins)
+  const pinned = pinnedRows(model)
   // Each section counts what it lists: what is pinned has left it for Pinned.
   const unpinned = <A>(items: ReadonlyArray<A>, key: (a: A) => string) =>
     items.filter((one) => !model.pins.includes(key(one)))
@@ -1091,10 +1098,10 @@ const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     body: View.Input<AppMessage, never>,
   ) => railSection(h, model, name, head, body)
   return [
-    pinned.length + model.libraryPins.length > 0 &&
+    pinned.length > 0 &&
       section(
         "Pinned",
-        SectionHead(h, model, "pinned", "Pinned", pinned.length + model.libraryPins.length),
+        SectionHead(h, model, "pinned", "Pinned", pinned.length),
         PinnedRows(h, model, place),
       ),
     (running.length > 0 || offers("GET fleet")) &&
@@ -1229,11 +1236,12 @@ const loudMarks: ReadonlyArray<string> = ["needs-you", "working", "starting", "e
 export const StripPin = (
   h: Html.H<AppMessage>,
   model: AppModel,
-  one: Pinned,
+  one: PinnedRow,
   place: Place,
   /** Which strip it sits in: both are drawn at once (CSS shows one), so each tip needs its own id. */
   where: "rail" | "now" = "rail",
 ) => {
+  if (one.kind === "library") return StripLibraryPin(h, model, one.pin, place, where)
   const tip = `${where === "rail" ? "" : `${where}-`}pin:${one.key}`
   const label = one.kind === "bot" ? one.bot.name : rowTitleOf(one.terminal)
   const kind =
@@ -1292,7 +1300,7 @@ export const StripPin = (
 }
 
 /** A doc or page pinned in the Library, in the same strips: its kind's icon on a tile. */
-export const StripLibraryPin = (
+const StripLibraryPin = (
   h: Html.H<AppMessage>,
   model: AppModel,
   pin: LibraryPin,
@@ -1460,7 +1468,7 @@ const StripRule = (h: Html.H<AppMessage>) =>
 export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
   const all = together(model)
-  const pinned = pinnedOf(all.world, all.pins)
+  const pinned = pinnedRows(all)
   return h.nav
     .class(
       "rail-strip ground relative isolate flex h-full flex-none flex-col items-center gap-2 border-r border-line bg-plate-deep p-2 max-md:hidden",
@@ -1471,16 +1479,13 @@ export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) 
       NowLink(h, needs, place.kind === "now"),
       InboxButton(h, model, true),
       StripRule(h),
-      pinned.length + model.libraryPins.length > 0 &&
+      pinned.length > 0 &&
         h.div
           .class(
             "strip-pins flex min-h-0 flex-col items-center gap-1 overflow-y-auto overflow-x-hidden",
           )
           .attr("aria-label", "Pinned")
-          .children(
-            ...pinned.map((one) => StripPin(h, all, one, place)),
-            ...model.libraryPins.map((pin) => StripLibraryPin(h, model, pin, place)),
-          ),
+          .children(...pinned.map((one) => StripPin(h, all, one, place))),
       ...StripWork(h, all, place),
       StripRule(h),
       StripPlaces(h, model, place),

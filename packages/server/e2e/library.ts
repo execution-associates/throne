@@ -81,6 +81,28 @@ export async function run(s: System) {
   await page.goto(`${base}/library`)
   await ordered("Winter plan", "Tide map", "Summer plan")
   await sidebar("Winter plan", "Tide map")
+  // Dragged below the other it stays there, for every device and after a reload.
+  const middle = async (title: string) => {
+    const box = (await (await page.waitForSelector(pinnedRow(title)))!.boundingBox())!
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2, height: box.height }
+  }
+  const from = await middle(doc.title)
+  const to = await middle("Tide map")
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(from.x, from.y + 8, { steps: 3 })
+  await page.mouse.move(to.x, to.y + to.height / 2 - 2, { steps: 6 })
+  await page.mouse.up()
+  await sidebar("Tide map", "Winter plan")
+  await s.until(
+    async () => (await s.api<{ pins: string[] }>("pins")).pins.at(-1) === `doc:${doc.id}`,
+    "the new order to be kept",
+  )
+  assert.equal(new URL(page.url()).pathname, "/library")
+  await page.reload()
+  await sidebar("Tide map", "Winter plan")
+  // The Library keeps its own order.
+  await ordered("Winter plan", "Tide map", "Summer plan")
   await chooseMenu(page, pinnedRow(doc.title), "Unpin", "right")
   await sidebar("Tide map")
   await ordered("Tide map", "Summer plan", "Winter plan")

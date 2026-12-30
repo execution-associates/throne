@@ -141,7 +141,6 @@ import { FIELD_GRAIN, FIELD_SURFACE, PLATE, STRENGTH, SURFACE } from "./domain/c
 import {
   agentById,
   botPin,
-  pinnedOf,
   endedById,
   attention,
   rowTitleOf,
@@ -315,7 +314,7 @@ import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
 import { currentQuestion, cardRefs, waitingKey } from "./now/Cards.ts"
 import { Creator, SaveDraft } from "./now/Creator.ts"
 import { inClaude } from "./embed/marker.ts"
-import { createDoc, docsChanged } from "./docs/client.ts"
+import { createDoc, docsChanged, libraryPinKey } from "./docs/client.ts"
 import { DocPage } from "./docs/DocPage.ts"
 import { FilePage } from "./files/FilePage.ts"
 import { LibraryPage } from "./docs/LibraryPage.ts"
@@ -368,7 +367,7 @@ import {
 } from "./settings/rows.ts"
 import { ConnectionsView } from "./connections/Connections.ts"
 import { watchApps } from "./connections/watch.ts"
-import { libraryPinKey, libraryPinRoute, UnpinLibrary, watchLibraryPins } from "./docs/pinned.ts"
+import { libraryPinRoute, pinnedRows, UnpinLibrary, watchLibraryPins } from "./docs/pinned.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { endPeek, leavePeek, peekEnding, peekOpen, turnPeek } from "./domain/peek.ts"
@@ -1781,8 +1780,7 @@ export const App = Html.component({
     }
     /** The pins on screen, and how a new order of them is kept: the page's, where there are several machines. */
     const shownPins = () => {
-      const all = together(model)
-      return pinnedOf(all.world, all.pins).map((one) => one.key)
+      return pinnedRows(together(model)).map((one) => one.key)
     }
     const orderPins = (base: AppModel, order: ReadonlyArray<string>) =>
       several(base)

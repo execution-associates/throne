@@ -1,4 +1,4 @@
-import { keyOn, onMachine } from "../domain/machineId.ts"
+import { keyOff, keyOn, offMachine, onMachine } from "../domain/machineId.ts"
 import { elsewhere } from "../machines/everywhere.ts"
 import { machines } from "../machines/machines.ts"
 import { mainName } from "../machines/whose.ts"
@@ -200,6 +200,23 @@ export const LibraryPin = Schema.Struct({
   page: Schema.optionalKey(Schema.String),
 })
 export type LibraryPin = typeof LibraryPin.Type
+
+/** Its key among the sidebar's pins, as its machine keeps it (the server's pins.ts). */
+export const libraryPinKey = ({ page, id }: LibraryPin): string => {
+  if (page === undefined) {
+    const { machine, local } = offMachine(id)
+    return machine === undefined ? `doc:${local}` : keyOn(machine, `doc:${local}`)
+  }
+  const { machine, key } = keyOff(page)
+  const own = `page:${key}/${id}`
+  return machine === undefined ? own : keyOn(machine, own)
+}
+
+/** The sidebar's pins with every one of the Library's in them: those never moved come last. */
+export const withLibrary = (
+  pins: ReadonlyArray<string>,
+  library: ReadonlyArray<LibraryPin>,
+): ReadonlyArray<string> => [...new Set([...pins, ...library.map(libraryPinKey)])]
 
 const libraryPath = (page: string, id: string) =>
   `/api/library/pages/${encodeURIComponent(page)}/${encodeURIComponent(id)}`

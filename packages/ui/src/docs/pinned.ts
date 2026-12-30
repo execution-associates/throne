@@ -2,7 +2,9 @@
 // the order they were pinned, as the Library lists them. The Library's pin is the only one there is.
 import { Command, Subscription } from "effect/ui"
 import { Effect, Stream } from "effect"
+import { type Pinned, pinnedOf } from "../domain/fleet.ts"
 import { AppMessage } from "../messages.ts"
+import type { AppModel } from "../model.ts"
 import { docRoute, libraryPageRoute, type AppRoute, type Place } from "../routes.ts"
 import {
   docsChanged,
@@ -14,11 +16,30 @@ import {
   type DocSummary,
   type StoredPage,
   LibraryPin,
+  libraryPinKey,
+  withLibrary,
 } from "./client.ts"
 
-/** One pin's name among all of them, in a menu's target and a row's key. */
-export const libraryPinKey = ({ page, id }: LibraryPin): string =>
-  JSON.stringify([page ?? null, id])
+/** What the sidebar's Pinned lists: a bot, an agent or terminal, or a doc or page of the Library's. */
+export type PinnedRow =
+  | Pinned
+  | { readonly key: string; readonly kind: "library"; readonly pin: LibraryPin }
+
+/** All of them, in the person's one order. */
+export const pinnedRows = ({
+  world,
+  pins,
+  libraryPins,
+}: Pick<AppModel, "world" | "pins" | "libraryPins">): ReadonlyArray<PinnedRow> => {
+  const work = new Map(pinnedOf(world, pins).map((one) => [one.key, one]))
+  const library = new Map(libraryPins.map((pin) => [libraryPinKey(pin), pin]))
+  return withLibrary(pins, libraryPins).flatMap((key): ReadonlyArray<PinnedRow> => {
+    const pin = library.get(key)
+    if (pin) return [{ key, kind: "library", pin }]
+    const one = work.get(key)
+    return one ? [one] : []
+  })
+}
 
 export const libraryPinRoute = ({ page, id }: LibraryPin): AppRoute =>
   page === undefined ? docRoute(id) : libraryPageRoute(page, id)
