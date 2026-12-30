@@ -38,9 +38,9 @@ describe("a pane's side area", () => {
 
   it("keeps a page's tab while the pane keeps that page", () => {
     expect(tabsOf(["a"], ["p:x1", "t:a", "p:gone"], ["files"], ["x1"])).toEqual([
-      "files",
       "p:x1",
       "t:a",
+      "files",
     ])
   })
 

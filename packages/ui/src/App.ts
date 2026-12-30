@@ -724,7 +724,8 @@ const showTab = (
     tabs,
     selected: tab,
     ...extra,
-    ...(tab === "files" && pane?.filesClosed ? { filesClosed: undefined } : {}),
+    // Said outright before throne's state is read, which may hold them closed.
+    ...(tab === "files" && (pane?.filesClosed || !model.uiStateRead) ? { filesClosed: false } : {}),
     // Shown from here on, until the person puts it away: closing a tab never does.
     ...(pane?.hidden === false ? {} : { hidden: false }),
   }
@@ -6865,8 +6866,10 @@ const catchUpPages = (model: AppModel, kept: Readonly<Record<string, PaneKept>> 
     if (!pane.pages) continue
     const known = model.panes[page]?.pages
     let latest: string | undefined
-    for (const id in pane.pages) {
-      const opened = pane.pages[id]!
+    // Oldest first, so the newest ends up at the far left.
+    for (const [id, opened] of Object.entries(pane.pages).toSorted(
+      ([, a], [, b]) => (a.openedAt ?? 0) - (b.openedAt ?? 0),
+    )) {
       if (opened.openedAt === undefined || opened.openedAt <= (known?.[id]?.openedAt ?? -1))
         continue
       const tab = pageTab(id)

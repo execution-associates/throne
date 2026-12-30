@@ -349,6 +349,14 @@ export async function run(s: System) {
   // Its Files close and stay closed over a reload; + brings them back, after the Asks.
   await press('.pane-tab-close[aria-label="Close Files"]')
   await page.waitForSelector('.pane-tablist > [data-tab="files"]', { hidden: true })
+  await s.until(
+    async () =>
+      Object.values(
+        (await s.api<{ panes?: Record<string, { filesClosed?: boolean }> }>("ui-state")).panes ??
+          {},
+      ).some((pane) => pane.filesClosed === true),
+    "throne keeping the Files closed",
+  )
   await page.reload()
   await page.waitForSelector('.pane-add[aria-label="New tab"]', { visible: true })
   assert.equal(await page.$('.pane-tablist > [data-tab="files"]'), null)

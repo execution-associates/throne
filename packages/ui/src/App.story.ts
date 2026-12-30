@@ -1027,20 +1027,22 @@ describe("the app", () => {
       return s
     }
 
-    it.effect("has its children as tabs, newest first and shown, then its Files, until one is picked", () =>
-      Effect.gen(function* () {
-        const s = yield* opened()
-        assert.deepStrictEqual(paneTabs(s.model, "t1"), ["t:t4", "t:t3", "t:t2", "files"])
-        s.send(AppMessage.PickedPaneTab({ page: "t1", tab: "t:t3" }))
-        assert.strictEqual(s.model.panes["t1"]?.selected, "t:t3")
-        const save = s.pending.find((run) => run.command.name === SavePane.name)!
-        assert.deepStrictEqual(save.command.args, { page: "t1", change: { selected: "t:t3" } })
-        s.resolve(SavePane, Component.noop)
-        // The picked terminal takes the keys.
-        const land = s.pending.find((run) => run.command.name === FocusLanding.name)!
-        assert.deepStrictEqual(land.command.args, { key: "t1", pane: "t3" })
-        s.resolve(FocusLanding, Component.noop)
-      }),
+    it.effect(
+      "has its children as tabs, newest first and shown, then its Files, until one is picked",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* opened()
+          assert.deepStrictEqual(paneTabs(s.model, "t1"), ["t:t4", "t:t3", "t:t2", "files"])
+          s.send(AppMessage.PickedPaneTab({ page: "t1", tab: "t:t3" }))
+          assert.strictEqual(s.model.panes["t1"]?.selected, "t:t3")
+          const save = s.pending.find((run) => run.command.name === SavePane.name)!
+          assert.deepStrictEqual(save.command.args, { page: "t1", change: { selected: "t:t3" } })
+          s.resolve(SavePane, Component.noop)
+          // The picked terminal takes the keys.
+          const land = s.pending.find((run) => run.command.name === FocusLanding.name)!
+          assert.deepStrictEqual(land.command.args, { key: "t1", pane: "t3" })
+          s.resolve(FocusLanding, Component.noop)
+        }),
     )
 
     it.effect("a new terminal from the tab bar's + is a tab, shown once throne names it", () =>
@@ -1078,7 +1080,7 @@ describe("the app", () => {
         s.resolve(FocusLanding, Component.noop)
         s.send(AppMessage.ClosedPaneTab({ page: "t1", tab: "t:t3" })).keepPending(Hold)
         assert.strictEqual(s.model.notice?.text, "Closed t3.")
-        assert.strictEqual(s.model.panes["t1"]?.selected, "t:t4")
+        assert.strictEqual(s.model.panes["t1"]?.selected, "t:t2")
         assert.isFalse(shownWorld(s.model).terminals.some((one) => one.address === "t3"))
         s.resolve(SavePane, Component.noop)
         s.send(AppMessage.ClickedUndo())
@@ -1164,7 +1166,7 @@ describe("the app", () => {
         s.send(AppMessage.ChoseMenu({ target: "pane-add:t1", id: "files" }))
         assert.deepStrictEqual(paneTabs(s.model, "t1"), ["files", "t:t4", "t:t3", "t:t2"])
         assert.strictEqual(s.model.panes["t1"]?.selected, "files")
-        assert.strictEqual(s.model.panes["t1"]?.filesClosed, undefined)
+        assert.strictEqual(s.model.panes["t1"]?.filesClosed, false)
         s.resolve(SavePane, Component.noop)
       }),
     )
