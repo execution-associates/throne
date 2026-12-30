@@ -270,8 +270,6 @@ granted to each caller.
     - At what neither the person nor their answer began (a message to a bot, a mail, a job, another
       agent) an agent only reads, on listed sites, and asks for none. The machine says whose word it is
       (`Turns.byPerson`), and what isn't said counts as nobody's. A site can say "Also without you".
-    - On a machine that more than one person uses, nobody's Chrome is used (`OwnLink.shared`): nothing
-      says yet whose a Chrome is, and one person's agent must not act in another's.
     - An answer of the person's counts as their word where they pressed an option that the machine marked
       as granting (`grants`, kept with the option), and the page says so on the button while the tick is
       on ("also acts in my Chrome"), whatever its words or language. One that the agent marks with

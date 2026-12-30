@@ -248,7 +248,6 @@ export class Machine extends DurableObject<Env> {
   /** The person's own Chrome (browser/own.ts). */
   private readonly own = this.env.EXTENSION
     ? new Own({
-        shared: () => this.env.AGENTS.ownShared(),
         page: (wanted) => this.env.AGENTS.ownPage(wanted),
         say: (page, text) => this.env.AGENTS.tellOwn(page, text),
         next: () => this.env.AGENTS.pageNumber(),

@@ -93,9 +93,7 @@ export class Guard extends DurableObject<Env> {
         )
     },
   )
-  private readonly own = new OwnLink(this.ctx, this.ctx.id.toString(), () =>
-    this.ctx.storage.kv.get("people"),
-  )
+  private readonly own = new OwnLink(this.ctx, this.ctx.id.toString())
   private readonly hours = new Hours(this.ctx.storage, this.env, this.ctx.id.toString())
   /** The calls to models under way here, and what ends each. */
   private readonly calls = new Map<string, AbortController>()
@@ -250,9 +248,6 @@ export class Guard extends DurableObject<Env> {
   /** The page in the person's own Chrome that is asked, and a word to it (browser/own.ts). */
   ownPage(wanted?: string): string | null {
     return this.no() ? null : this.own.page(wanted)
-  }
-  ownShared(): boolean {
-    return this.own.shared()
   }
   tellOwn(page: string, text: string): boolean {
     return !this.no() && this.own.say(page, text)

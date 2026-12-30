@@ -130,9 +130,6 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
   async ownPage(wanted?: string): Promise<string | null> {
     return this.guard.ownPage(wanted)
   }
-  async ownShared(): Promise<boolean> {
-    return this.guard.ownShared()
-  }
   async tellOwn(page: string, text: string): Promise<boolean> {
     return this.guard.tellOwn(page, text)
   }
