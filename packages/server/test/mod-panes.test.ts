@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { modFeed, type ModFeedData } from "../src/mod-feed.ts"
 import { ModPaneError, ModPanes } from "../src/mod-panes.ts"
+import { until } from "./until.ts"
 
 const tree = { type: "Box", props: {}, children: [{ type: "Text", props: {}, children: ["hi"] }] }
 
@@ -49,7 +50,7 @@ test("who watches a session is told its drawings, frames and commands, and a cha
   const feed = modFeed(store, async () => ({ id: session }))
   expect(store.watched("s")).toBe(false)
   feed.open(ws)
-  await Bun.sleep(5)
+  await until(() => store.watched("s") && sent.length >= 2)
   expect(store.watched("s")).toBe(true)
   expect(sent.splice(0).map((news) => news.type)).toEqual(["panes", "commands"])
   const image = { type: "Image", props: { key: "clip", source: { png: "iVBORw0KGgo=" } } }

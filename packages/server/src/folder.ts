@@ -4,7 +4,7 @@
 // in a bot's folder (its .mcp.json, its fnox store, the relay) goes
 // through this, so a bot on another machine is a bot like any other.
 import { spawn } from "node:child_process"
-import { chmod, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 export type Call = <T>(method: string, params: Record<string, unknown>) => Promise<T>
@@ -24,6 +24,11 @@ export interface BotFolder {
   read(relative: string): Promise<string | undefined>
   /** Writes a file under the folder whole, through a temporary one, making folders. */
   write(relative: string, data: string | Uint8Array, mode?: number): Promise<void>
+  /**
+   * The same, only while the file still says `was` (undefined: while there is none), looked at right
+   * before the new one takes its place. Whether it did.
+   */
+  swap(relative: string, was: string | undefined, data: string, mode?: number): Promise<boolean>
   /** The names of the folders directly in a folder under it; none when it is missing. */
   folders(relative: string): Promise<ReadonlyArray<string>>
   /** Runs a program there, in the folder: argv as given, stdin when given. */
@@ -33,6 +38,43 @@ export interface BotFolder {
     env?: Record<string, string>,
   ): Promise<Ran>
 }
+
+const turns = new Map<string, Promise<unknown>>()
+/** Does `work` once whatever was begun before for the same thing is over, whatever became of that. */
+export async function inTurn<A>(of: string, work: () => Promise<A>): Promise<A> {
+  const before = turns.get(of)
+  const mine = (async () => {
+    await before?.catch(() => undefined)
+    return work()
+  })()
+  turns.set(of, mine)
+  try {
+    return await mine
+  } finally {
+    if (turns.get(of) === mine) turns.delete(of)
+  }
+}
+
+/**
+ * Changes a file that others write too: another part of throne, the bot itself, Claude Code. `change`
+ * is given what the file says and answers what it is to say, or undefined to leave it. It is asked
+ * again where somebody wrote it meanwhile, so it changes only what is its own.
+ */
+export const editFile = (
+  folder: Pick<BotFolder, "path" | "machine" | "read" | "swap">,
+  relative: string,
+  change: (was: string | undefined) => string | undefined | Promise<string | undefined>,
+  mode?: number,
+): Promise<void> =>
+  inTurn(`${folder.machine ?? ""}:${join(folder.path, relative)}`, async () => {
+    for (let tries = 0; tries < 10; tries++) {
+      const was = await folder.read(relative)
+      const next = await change(was)
+      if (next === undefined || next === was) return
+      if (await folder.swap(relative, was, next, mode)) return
+    }
+    throw new Error(`${relative} is being written by another program all the time: try again`)
+  })
 
 const bytes = (data: string | Uint8Array): Uint8Array =>
   typeof data === "string" ? new TextEncoder().encode(data) : data
@@ -67,18 +109,37 @@ const run = (
 
 /** A folder on this machine. */
 export function localFolder(path: string): BotFolder {
+  const read = (relative: string) => readFile(join(path, relative), "utf8").catch(() => undefined)
+  /** Beside the file, by a name of its own: two at once don't write into one. */
+  const beside = async <A>(
+    relative: string,
+    data: string | Uint8Array,
+    mode: number,
+    take: (temporary: string, file: string) => Promise<A>,
+  ): Promise<A> => {
+    const file = join(path, relative)
+    await mkdir(dirname(file), { recursive: true })
+    const temporary = `${file}.${crypto.randomUUID()}.tmp`
+    try {
+      await writeFile(temporary, bytes(data), { mode })
+      await chmod(temporary, mode)
+      return await take(temporary, file)
+    } finally {
+      // Gone already where it took the file's place. It may hold a token, so none is left behind.
+      await rm(temporary, { force: true })
+    }
+  }
   return {
     path,
     machine: null,
-    read: (relative) => readFile(join(path, relative), "utf8").catch(() => undefined),
-    write: async (relative, data, mode = 0o600) => {
-      const file = join(path, relative)
-      await mkdir(dirname(file), { recursive: true })
-      const temporary = `${file}.${process.pid}.tmp`
-      await writeFile(temporary, bytes(data), { mode })
-      await chmod(temporary, mode)
-      await rename(temporary, file)
-    },
+    read,
+    write: (relative, data, mode = 0o600) => beside(relative, data, mode, rename),
+    swap: (relative, was, data, mode = 0o600) =>
+      beside(relative, data, mode, async (temporary, file) => {
+        if ((await read(relative)) !== was) return false
+        await rename(temporary, file)
+        return true
+      }),
     folders: async (relative) =>
       (await readdir(join(path, relative), { withFileTypes: true }).catch(() => []))
         .filter((entry) => entry.isDirectory())
@@ -96,8 +157,34 @@ const decode = (base64: string | undefined): string =>
   Buffer.from(base64 ?? "", "base64").toString("utf8")
 
 /** Each path is given as an argument, never put into the shell line. */
-const writeLine =
-  'umask 077 && mkdir -p "$(dirname "$1")" && cat > "$1.throne-tmp" && chmod "$2" "$1.throne-tmp" && mv "$1.throne-tmp" "$1"'
+const writeLine = `set -e; umask 077
+mkdir -p "$(dirname "$1")"
+t="$1.throne-tmp.$$"
+trap 'rm -f "$t"' EXIT
+cat > "$t"
+chmod "$2" "$t"
+mv "$t" "$1"`
+/**
+ * What it said (`$3` bytes; none for no file) comes before what it is to say. A Mac's head takes no
+ * 0. 3 is said for one
+ * thing alone: the file says another. Whatever else goes wrong ends it with its own words.
+ */
+const swapLine = `set -e; umask 077
+mkdir -p "$(dirname "$1")"
+t="$1.throne-tmp.$$"
+trap 'rm -f "$t" "$t.all"' EXIT
+cat > "$t.all"
+tail -c "+$(($3 + 1))" "$t.all" > "$t"
+chmod "$2" "$t"
+if [ "$4" = there ]; then
+  [ -e "$1" ] || exit 3
+  was=$({ [ "$3" -eq 0 ] || head -c "$3" "$t.all"; } && echo x)
+  now=$(cat "$1" && echo x)
+  [ "$was" = "$now" ] || exit 3
+else
+  [ ! -e "$1" ] || exit 3
+fi
+mv "$t" "$1"`
 
 /** A folder on another machine, reached through herdr-core. */
 export function remoteFolder(call: Call, machine: string, path: string): BotFolder {
@@ -131,6 +218,28 @@ export function remoteFolder(call: Call, machine: string, path: string): BotFold
           `writing ${at(relative)} on ${machine}: ${ran.stderr.trim() || `exit ${ran.code}`}`,
         )
       }
+    },
+    swap: async (relative, was, data, mode = 0o600) => {
+      const ran = await exec(
+        [
+          "sh",
+          "-c",
+          swapLine,
+          "sh",
+          at(relative),
+          mode.toString(8),
+          String(bytes(was ?? "").length),
+          was === undefined ? "none" : "there",
+        ],
+        `${was ?? ""}${data}`,
+      )
+      if (ran.code === 3) return false
+      if (ran.code !== 0) {
+        throw new Error(
+          `writing ${at(relative)} on ${machine}: ${ran.stderr.trim() || `exit ${ran.code}`}`,
+        )
+      }
+      return true
     },
     folders: async (relative) => {
       const ran = await exec([

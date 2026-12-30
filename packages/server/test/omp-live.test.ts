@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { prepareOmpExtension, readOmp } from "../src/omp-live.ts"
 import { ompToClaude } from "../src/omp-transcript.ts"
 import { Transcripts } from "../src/transcript.ts"
+import { until } from "./until.ts"
 
 test("a local omp Chat can join before JSONL exists, follow a reply once, and switch sessions", async () => {
   const home = await mkdtemp(join(tmpdir(), "omp-live-"))
@@ -157,7 +158,7 @@ test("a local omp agent takes the chat's queue between steps and says when its t
     on.get("agent_end")!({ willContinue: true }, main)
     on.get("agent_end")!({}, main)
     on.get("agent_start")!({}, main)
-    await Bun.sleep(50)
+    await until(() => calls.length >= 4)
     expect(calls.slice(2)).toMatchObject([
       { path: "/api/chat-queue/mine/turn", body: { over: true } },
       { path: "/api/chat-queue/mine/turn", body: { over: false } },

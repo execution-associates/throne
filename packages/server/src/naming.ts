@@ -452,22 +452,25 @@ export class Namer {
       }
       llm = { baseUrl, model, key }
     }
-    const was = await this.settings()
-    const saved: NamingSettings = {
-      llm,
-      fallback: input.fallback,
-      agents: input.agents,
-      terminals: input.terminals,
-      // One that does not say leaves these as they were.
-      readWithDecision: input.readWithDecision ?? was.readWithDecision ?? true,
-      readWithEndpoint: input.readWithEndpoint ?? was.readWithEndpoint ?? true,
-    }
-    await this.deps.store.run(
-      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      namingKey,
-      JSON.stringify(saved),
-    )
-    return saved
+    const { store } = this.deps
+    return store.tx(async () => {
+      const was = await this.settings()
+      const saved: NamingSettings = {
+        llm,
+        fallback: input.fallback,
+        agents: input.agents,
+        terminals: input.terminals,
+        // One that does not say leaves these as they were.
+        readWithDecision: input.readWithDecision ?? was.readWithDecision ?? true,
+        readWithEndpoint: input.readWithEndpoint ?? was.readWithEndpoint ?? true,
+      }
+      await store.run(
+        "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        namingKey,
+        JSON.stringify(saved),
+      )
+      return saved
+    })
   }
 
   /** The endpoint, then `by`, then `local`, as the settings say; the first usable name. */

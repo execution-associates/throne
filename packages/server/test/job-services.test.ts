@@ -501,6 +501,11 @@ export default Service.make("once", { run: Effect.sleep(700) })`,
     service: { restart: "never" },
   })
   await until("its end", async () => (await view("once")).state === "stopped")
+  await until(
+    "its run's end",
+    async () => (await store.runs({ job: "once" }))[0]?.ended_at !== null,
+  )
+  // And it isn't begun again.
   await Bun.sleep(300)
   expect(await store.runs({ job: "once" })).toMatchObject([{ status: "succeeded" }])
 

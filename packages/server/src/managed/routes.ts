@@ -20,6 +20,8 @@ export type Refusal =
   | "updates"
   /** It is an agent's, a mod's or a job's own side of throne, never a page's. */
   | "agents"
+  /** The link carries the same in a way of its own. */
+  | "carried"
   /** Nobody has decided that it belongs on the link. */
   | "undecided"
 
@@ -436,6 +438,8 @@ export const linkSockets: Readonly<Record<string, LinkAccess>> = {
   "/ws/term": open,
   "/ws/mods": open,
   "/ws/docs/:doc": open,
+  // The page's streams all over one socket: over the link each is a channel of its own.
+  "/ws/live": "carried",
 }
 
 /** Whether an address is one of them. */

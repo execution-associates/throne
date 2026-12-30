@@ -2,7 +2,7 @@
 // comes to (turns.ts), and what a pipeline asks of an item (decisions.ts). Counted as any call is.
 import type { Line, Rank, Turned } from "./line.ts"
 import { busyWords, isBusy } from "./line.ts"
-import { busyStatus, type ModelCall, type ModelView, turnedAway } from "./model.ts"
+import { busyStatus, closedStatus, type ModelCall, type ModelView, turnedAway } from "./model.ts"
 import { SseReader } from "./sse.ts"
 import { inTime } from "./time.ts"
 
@@ -84,6 +84,7 @@ export async function askOnce(
           } finally {
             place.leave()
           }
+          if (failed.status === closedStatus && model.account === undefined) throw failed
           if (failed.status === 402 && model.account === undefined) spent = failed
           if (isBusy(failed.status)) busy ??= { line, after: failed.after }
         }

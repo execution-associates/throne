@@ -103,10 +103,12 @@ export const isConflict = (err: unknown): boolean => {
 }
 
 /**
- * How many times a transaction Postgres refused is run, in all. A crowd on
- * one row clears one transaction a round, so a slow machine needs the tail.
+ * How many times a transaction Postgres refused is run at least, and how long
+ * it is tried again. A crowd on one row clears one transaction a round, so a
+ * busy machine needs the time: whoever gives up has lost what it was to keep.
  */
 const ATTEMPTS = 12
+const PATIENCE_MS = 8000
 
 /**
  * A Db on a pool of connections to a Postgres server. Transactions are
@@ -162,11 +164,12 @@ export function poolDb(pool: pg.Pool, onClose: () => Promise<void> = async () =>
     },
     async tx<T>(fn: () => Promise<T>) {
       if (current.getStore()?.live) return fn()
+      const until = Date.now() + PATIENCE_MS
       for (let n = 1; ; n++) {
         try {
           return await attempt(fn)
         } catch (err) {
-          if (n >= ATTEMPTS || !isConflict(err)) throw err
+          if (!isConflict(err) || (n >= ATTEMPTS && Date.now() > until)) throw err
           // Apart, so the transactions that met do not meet again: over a span
           // that doubles, since a crowd too big for one span keeps meeting in it.
           await Bun.sleep(Math.random() * Math.min(5 * 2 ** n, 250))

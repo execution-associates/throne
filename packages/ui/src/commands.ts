@@ -10,7 +10,7 @@ import { askedHere, hearTrouble, offerShell, tryAgain } from "./linux/shell.ts"
 import { readOffers } from "./machines/offers.ts"
 import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
-import { Effect, Queue, Schema, Stream } from "effect"
+import { Effect, Equal, Queue, Schema, Stream } from "effect"
 import { inClaude } from "./embed/marker.ts"
 import {
   pageUrl,
@@ -22,6 +22,8 @@ import {
 } from "./agent/page-bridge.ts"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
+import { liveStream } from "./shell/live.ts"
+import { Saver } from "./domain/saver.ts"
 import { drawGrain } from "./domain/character.ts"
 import { openOptionLink } from "./domain/chat.ts"
 import { loadMentionModels } from "./domain/mentionModels.ts"
@@ -222,6 +224,7 @@ export const LoadAppearance = Command.make("app/LoadAppearance", {}, () =>
     if (!answer.ok) return AppMessage.LostAppearance({ absent: answer.status === 404 })
     try {
       const read = decodeAppearance(answer.body)
+      looks().read(read.appearance)
       return AppMessage.LoadedAppearance({
         appearance: read.appearance,
         themes: (read.themes ?? []).flatMap((raw) => {
@@ -237,25 +240,67 @@ export const LoadAppearance = Command.make("app/LoadAppearance", {}, () =>
   }),
 )
 
-/** Deletes a person's own theme: its file in the themes folder goes. */
+/**
+ * `PUT /api/appearance {appearance, themes, was}`: each theme the page changed is written to its
+ * file. `was` lets throne change what this page did alone, so that what another screen chose stays;
+ * an earlier throne looks at the rest alone.
+ */
+const looksOn = (by: Steady) =>
+  new Saver<Appearance, ReadonlyArray<ThemeDef>>(async (appearance, was, themes) => {
+    const answer = await client.request(
+      "PUT",
+      "/api/appearance",
+      { appearance, was, themes },
+      false,
+      by,
+    )
+    if (!answer.ok) return { ok: false, reason: answer.reason }
+    try {
+      return { ok: true, now: decodeAppearance(answer.body).appearance }
+    } catch {
+      return { ok: true, now: appearance }
+    }
+  }, Equal.equals)
+/** One for each time a machine is in front: what waits as another comes there is still that one's. */
+const savers = new WeakMap<Steady, ReturnType<typeof looksOn>>()
+const looks = () => {
+  const by = steady()
+  let its = savers.get(by)
+  if (!its) savers.set(by, (its = looksOn(by)))
+  return its
+}
+
+/** Deletes a person's own theme: its file in the themes folder goes, after what was saved of it. */
 export const DeleteThemeFile = Command.make(
   "app/DeleteThemeFile",
   { args: { id: Schema.String } },
   ({ id }) =>
     Effect.promise(async () => {
-      const answer = await client.request("DELETE", `/api/themes/${encodeURIComponent(id)}`)
+      const by = steady()
+      const answer = await looks().after(() =>
+        client.request("DELETE", `/api/themes/${encodeURIComponent(id)}`, undefined, false, by),
+      )
       return answer.ok ? Component.noop : message(`Theme not deleted: ${answer.reason}`, true)
     }),
 )
 
-/** `PUT /api/appearance {appearance, themes}`: each theme the page changed is written to its file. */
+const appearanceArgs = {
+  appearance: Appearance,
+  /** What the page showed before this change. */
+  from: Appearance,
+  themes: Schema.Array(ThemeDef),
+}
+
 export const SaveAppearance = Command.make(
   "app/SaveAppearance",
-  { args: { appearance: Appearance, themes: Schema.Array(ThemeDef) } },
-  ({ appearance, themes }) =>
+  { args: appearanceArgs },
+  ({ appearance, from, themes }) =>
     Effect.promise(async () => {
-      const answer = await client.request("PUT", "/api/appearance", { appearance, themes })
-      return answer.ok ? Component.noop : message(`Appearance not saved: ${answer.reason}`, true)
+      const answer = await looks().save(appearance, from, themes)
+      if (answer === undefined) return Component.noop
+      return answer.ok
+        ? AppMessage.SavedAppearance({ sent: appearance, appearance: answer.now })
+        : message(`Appearance not saved: ${answer.reason}`, true)
     }),
 )
 
@@ -265,11 +310,14 @@ export const SaveAppearance = Command.make(
  */
 export const SaveAppearanceThenUsage = Command.make(
   "app/SaveAppearanceThenUsage",
-  { args: { appearance: Appearance, themes: Schema.Array(ThemeDef) } },
-  ({ appearance, themes }) =>
+  { args: appearanceArgs },
+  ({ appearance, from, themes }) =>
     Effect.promise(async () => {
-      const answer = await client.request("PUT", "/api/appearance", { appearance, themes })
-      if (!answer.ok) return message(`Appearance not saved: ${answer.reason}`, true)
+      const its = looks()
+      const answer = await its.save(appearance, from, themes)
+      // A newer one went in its place, and throne has it once that is saved.
+      if (answer === undefined) await its.after(async () => undefined)
+      if (answer?.ok === false) return message(`Appearance not saved: ${answer.reason}`, true)
       const read = await client.loadUsage()
       return read.ok
         ? AppMessage.LoadedUsage({
@@ -355,33 +403,45 @@ export const LoadOlderTranscript = Command.make(
 
 // `chat` names the chat whose box the words came from, and `restore` is what
 // was in it: a send throne refuses puts them back, so nothing typed is lost.
-const ChatOrigin = { chat: Schema.NullOr(Schema.String), restore: Schema.String }
+const ChatOrigin = {
+  chat: Schema.NullOr(Schema.String),
+  /** Whose chat that is (words.ts), should its id be another's by the time this is answered. */
+  owner: Schema.optionalKey(Schema.String),
+  restore: Schema.String,
+}
+interface Origin {
+  readonly chat: string | null
+  readonly owner?: string | undefined
+}
+const nameOf = ({ owner }: Origin) => (owner === undefined ? {} : { owner })
 
 /** The app that sent it is over: what came of it is told to the one that is there now. */
 const isOver = (by: Steady) => by.machine !== undefined && by.over?.() === true
 
-const accepted = (chat: string | null, by: Steady) => {
-  if (chat !== null && isOver(by)) tellOutcome(by.machine!, { id: chat, taken: true })
-  return chat === null ? Component.noop : AppMessage.AcceptedChat({ id: chat })
+const accepted = (from: Origin, by: Steady) => {
+  const { chat } = from
+  if (chat === null) return Component.noop
+  if (isOver(by)) tellOutcome(by.machine!, { id: chat, ...nameOf(from), taken: true })
+  return AppMessage.AcceptedChat({ id: chat, ...nameOf(from) })
 }
 
-const refused = (chat: string | null, restore: string, reason: string, by: Steady) => {
-  if (chat !== null && isOver(by))
-    tellOutcome(by.machine!, { id: chat, taken: false, text: restore, reason })
-  return chat === null
-    ? message(reason, true)
-    : AppMessage.NotSentChat({ id: chat, text: restore, reason })
+const refused = (from: Origin, restore: string, reason: string, by: Steady) => {
+  const { chat } = from
+  if (chat === null) return message(reason, true)
+  const back = { id: chat, ...nameOf(from), text: restore, reason }
+  if (isOver(by)) tellOutcome(by.machine!, { ...back, taken: false })
+  return AppMessage.NotSentChat(back)
 }
 
 const queueChat = async (
   terminal: string,
   text: string,
-  chat: string | null,
+  from: Origin,
   restore: string,
   by: Steady = steady(),
 ) => {
   const done = await client.queueToTerminal(terminal, text, by)
-  return done.ok ? accepted(chat, by) : refused(chat, restore, `Not queued: ${done.reason}`, by)
+  return done.ok ? accepted(from, by) : refused(from, restore, `Not queued: ${done.reason}`, by)
 }
 
 export const SendToTerminal = Command.make(
@@ -394,8 +454,9 @@ export const SendToTerminal = Command.make(
       ...ChatOrigin,
     },
   },
-  ({ terminal, text, chat, restore, after }) =>
+  ({ terminal, text, chat, owner, restore, after }) =>
     Effect.promise(async () => {
+      const from = { chat, owner }
       // The words are for this agent of this machine, whichever is in front by the time they go.
       const by = steady()
       // A new turn can start without changing herdr-core's working status.
@@ -403,7 +464,7 @@ export const SendToTerminal = Command.make(
       if (after !== undefined) {
         const latest = await client.loadTranscript(terminal, after, by)
         if (!latest.ok || latest.value.cursor !== after)
-          return queueChat(terminal, text, chat, restore, by)
+          return queueChat(terminal, text, from, restore, by)
       }
       const done = await client.sendToTerminal(terminal, text, chat !== null, by)
       if (done.ok) {
@@ -412,15 +473,15 @@ export const SendToTerminal = Command.make(
         const started = (done.value as { started?: unknown } | null)?.started
         return started === false
           ? refused(
-              chat,
+              from,
               restore,
               "Not submitted. Check the terminal prompt before trying again.",
               by,
             )
-          : accepted(chat, by)
+          : accepted(from, by)
       }
       return refused(
-        chat,
+        from,
         restore,
         done.absent
           ? "Sending from the chat is not available yet: type it in the terminal."
@@ -433,8 +494,8 @@ export const SendToTerminal = Command.make(
 export const QueueToTerminal = Command.make(
   "app/QueueToTerminal",
   { args: { terminal: Schema.String, text: Schema.String, ...ChatOrigin } },
-  ({ terminal, text, chat, restore }) =>
-    Effect.promise(() => queueChat(terminal, text, chat, restore)),
+  ({ terminal, text, chat, owner, restore }) =>
+    Effect.promise(() => queueChat(terminal, text, { chat, owner }, restore)),
 )
 
 /** Takes a queued message back; Edit puts its text in the chat's box, Remove drops it. */
@@ -443,18 +504,19 @@ export const UnqueueFromTerminal = Command.make(
   {
     args: {
       id: Schema.String,
+      owner: Schema.optionalKey(Schema.String),
       terminal: Schema.String,
       queued: Schema.String,
       edit: Schema.Boolean,
     },
   },
-  ({ id, terminal, queued, edit }) =>
+  ({ id, owner, terminal, queued, edit }) =>
     Effect.promise(async () => {
       const done = await client.unqueueFromTerminal(terminal, queued)
       if (!done.ok) return message(`The agent already has it: ${done.reason}`, true)
       const text = (done.value as { text?: unknown } | null)?.text
       return edit && typeof text === "string"
-        ? AppMessage.UnqueuedChat({ id, text })
+        ? AppMessage.UnqueuedChat({ id, ...(owner === undefined ? {} : { owner }), text })
         : Component.noop
     }),
 )
@@ -1009,8 +1071,17 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
         let can: Promise<ReadonlyArray<string>> | undefined
         let again: ReturnType<typeof setTimeout> | undefined
         let down: ReturnType<typeof setTimeout> | undefined
+        let over = false
+        /** An answer that was too slow, or none, isn't that it can do nothing: it is asked again. */
+        const learn = async (): Promise<ReadonlyArray<string>> => {
+          for (;;) {
+            const all = await readOffers((signal) => fetch("/api/offers", { signal }))
+            if (all.length > 0 || over) return all
+            await new Promise((resolve) => setTimeout(resolve, 2000))
+          }
+        }
         const open = () => {
-          const next = new EventSource("/api/fleet")
+          const next = liveStream("/api/fleet")
           next.onmessage = (event) => {
             clearTimeout(down)
             down = undefined
@@ -1027,14 +1098,13 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
               offerShell()
               offerChrome()
             } else
-              void (can ??= readOffers((signal) => fetch("/api/offers", { signal }))).then(
-                (all) => {
-                  setSaid(all)
-                  Queue.offerUnsafe(changes, fleet)
-                  offerShell()
-                  offerChrome()
-                },
-              )
+              void (can ??= learn()).then((all) => {
+                if (over) return
+                setSaid(all)
+                Queue.offerUnsafe(changes, fleet)
+                offerShell()
+                offerChrome()
+              })
           }
           next.onerror = () => {
             down ??= setTimeout(() => Queue.offerUnsafe(changes, null), fleetGrace)
@@ -1046,6 +1116,7 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
         }
         open()
         return () => {
+          over = true
           clearTimeout(again)
           clearTimeout(down)
           source?.close()
@@ -1230,14 +1301,25 @@ const pageMessage = {
   id: Schema.String,
   data: Schema.Unknown,
   receipt: Schema.String,
+  /** The message itself, whichever of a page's streams it comes by. An earlier throne names none. */
+  message: Schema.optionalKey(Schema.String),
+}
+/** Those that this page has had, the newest last. */
+const delivered = new Set<string>()
+const hadAlready = (message: string | undefined): boolean => {
+  if (message === undefined) return false
+  if (delivered.has(message)) return true
+  delivered.add(message)
+  if (delivered.size > 200) delivered.delete(delivered.values().next().value!)
+  return false
 }
 const decodePageMessage = Schema.decodeUnknownSync(Schema.Struct(pageMessage))
 export const DeliverPageMessage = Command.make(
   "app/DeliverPageMessage",
   { args: pageMessage },
-  ({ page, id, data, receipt }) =>
+  ({ page, id, data, receipt, message }) =>
     Effect.promise(async () => {
-      const frames = sendToPage(page, id, data)
+      const frames = hadAlready(message) ? 0 : sendToPage(page, id, data)
       await request("POST", `${pageUrl(page, id)}/receipt`, { receipt, frames })
       return Component.noop
     }),
@@ -1274,7 +1356,7 @@ export const openFileAsks: Stream.Stream<
         let source: EventSource
         let again: ReturnType<typeof setTimeout> | undefined
         const open = () => {
-          source = new EventSource("/api/files/opened")
+          source = liveStream("/api/files/opened")
           source.onerror = () => {
             // EventSource retries dropped connections, but not a refused stream.
             if (source.readyState === EventSource.CLOSED) again = setTimeout(open, 2000)
@@ -1562,7 +1644,7 @@ export const themeChanges: Stream.Stream<ReturnType<typeof AppMessage.ThemesChan
     Effect.fnUntraced(function* (changes) {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          const source = new EventSource("/api/themes/stream")
+          const source = liveStream("/api/themes/stream")
           source.onmessage = (event) => {
             try {
               const read = JSON.parse(event.data) as {

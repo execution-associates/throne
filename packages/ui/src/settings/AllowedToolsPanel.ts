@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { fieldClass } from "../ui/Field.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Switch } from "../ui/Switch.ts"
-import { AllowedTools, loadAllowedTools, saveAllowedTools } from "./client.ts"
+import { AllowedChange, AllowedTools, loadAllowedTools, saveAllowedTools } from "./client.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { Empty, ErrorLine } from "./parts.ts"
 import { count, OpenRow, Setting, unread } from "./Setting.ts"
@@ -27,7 +27,7 @@ export const LoadAllowedTools = Command.make("settings/LoadAllowedTools", {}, ()
 )
 export const SaveAllowedTools = Command.make(
   "settings/SaveAllowedTools",
-  { args: { ask: Schema.Boolean, tools: Schema.Array(Schema.String) }, mode: "queue" },
+  { args: AllowedChange.fields, mode: "queue" },
   (to) =>
     Effect.promise(async () => {
       const answer = await saveAllowedTools(to)
@@ -71,7 +71,7 @@ export const AllowedToolsPanel = Html.component({
         ? loaded.tools.filter((one) => one !== name)
         : [...loaded.tools, name]
       return $.evolve({ error: null, loaded: { ...loaded, tools } }).run(
-        SaveAllowedTools.make({ ask: loaded.ask, tools }),
+        SaveAllowedTools.make({ tools, was: loaded.tools }),
       )
     },
     Asked: ($) => {
@@ -79,7 +79,7 @@ export const AllowedToolsPanel = Html.component({
       if (loaded === null) return $.model
       const ask = !loaded.ask
       return $.evolve({ error: null, loaded: { ...loaded, ask } }).run(
-        SaveAllowedTools.make({ ask, tools: loaded.tools }),
+        SaveAllowedTools.make({ ask }),
       )
     },
     Saved: ($, to) =>

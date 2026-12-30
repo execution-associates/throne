@@ -119,7 +119,7 @@ export const LinkPanel = Html.component({
           ),
       )
     return h.section
-      .class("mb-4 flex flex-col gap-3 border-b border-line pb-4")
+      .class("flex flex-col gap-3 border-b border-line p-panel")
       .children(
         h.h3
           .class("text-14 font-medium text-strong")

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { memoryStore } from "../src/store.ts"
 import { Commands } from "../src/commands.ts"
 import { handleRpc } from "./mcp-client.ts"
+import { until } from "./until.ts"
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -149,7 +150,7 @@ test("a monitor publishes live output without overlapping, resumes on restart an
   await call("cancel_command", { id })
   await tick()
   for (const pid of second.output.trim().split("\n").map(Number)) {
-    for (let i = 0; i < 100 && running(pid); i++) await Bun.sleep(10)
+    await until(() => !running(pid))
     expect(running(pid)).toBe(false)
   }
   expect(await call("list_commands")).toEqual([])
@@ -211,9 +212,10 @@ test("completion survives a fleet disconnect and a runner restart", async () => 
   await tick()
   expect(cues).toEqual([])
   setAgent(42)
-  await tick()
-  await Bun.sleep(1)
-  await tick()
+  await until(async () => {
+    await tick()
+    return cues.length > 0
+  })
   expect(cues).toEqual([id])
 })
 
@@ -264,6 +266,6 @@ test("the last foreground exit cleans up background children with redirected pip
   const row = await wait(id)
   const pid = Number(row.output)
   expect(pid).toBeGreaterThan(1)
-  for (let i = 0; i < 100 && running(pid); i++) await Bun.sleep(10)
+  await until(() => !running(pid))
   expect(running(pid)).toBe(false)
 })

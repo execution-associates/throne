@@ -11,6 +11,7 @@ import { ActionError, type ThroneAction } from "../../../server/src/actions.ts"
 import type { Seal } from "../../../server/src/agent-secrets.ts"
 import {
   FallbackError,
+  FallbacksMoved,
   FallbackState,
   type FallbackSettings,
   triggerOf,
@@ -24,8 +25,12 @@ import {
   staleMs,
 } from "../../../server/src/llm/model-list.ts"
 import {
+  keptBeside,
   listProviders,
   ProviderError,
+  providersAfter,
+  type ProvidersChange,
+  ProvidersMoved,
   saveProviders,
   setModelAvailable,
   unavailableModels,
@@ -33,7 +38,7 @@ import {
 } from "../../../server/src/llm/providers.ts"
 import { readSecret, writeSecret } from "../../../server/src/secrets.ts"
 import { isPublic, standsFor } from "../public.ts"
-import type { ModelView } from "./model.ts"
+import { closedStatus, type ModelView } from "./model.ts"
 import { isKey, parsedOf, textOf } from "./given.ts"
 import { inTime } from "./time.ts"
 import { askOwn, type Own, type Quirks } from "./own-wire.ts"
@@ -42,7 +47,17 @@ import { askOwn, type Own, type Quirks } from "./own-wire.ts"
 export const included = "included"
 /** What stands where a machine has a key's reference: the key is kept, that of the account named after it. */
 export const keptKey = "secret:KEPT"
-const keptOf = (name: string) => `${keptKey}-${name}`
+/** Which key it is, in a few letters. */
+const whichOf = (key: string | undefined): string =>
+  createHash("sha256")
+    .update(key ?? "")
+    .digest("hex")
+    .slice(0, 8)
+/** With which key it is, in letters that tell nothing of it: a page that typed over another is told. */
+const keptOf = (name: string, which: string | undefined) => `${keptKey}-${name}.${which ?? "none"}`
+/** The account that such a word names. */
+const namedIn = (key: string): string | undefined =>
+  key.startsWith(`${keptKey}-`) ? key.slice(keptKey.length + 1).split(".")[0] : undefined
 const secretOf = (name: string) => `cloud:provider:${name}`
 /** The keys that were used lately: they may stand in a conversation, and open something still. */
 const pastKeys = "cloud:past-provider-keys"
@@ -56,7 +71,7 @@ const mostContext = 1_000_000
 const most = { providers: 20, list: 2_000_000, past: 50 }
 const listMs = 15_000
 
-/** Said where what is included is used up: what lets everything here go on, and where. */
+/** Said where what is included may not be asked: what lets everything here go on, and where. */
 export const wayOn =
   "To go on now, add an account of your own in Settings › Models, and set one of its models under Fallbacks there."
 
@@ -108,15 +123,7 @@ export class Accounts {
     this.secret = [...new Set([...keys, ...(await this.past()).map((one) => one.api_key)])].filter(
       isKey,
     )
-    this.whose = new Map(
-      this.providers.map(({ name }, n) => [
-        name,
-        createHash("sha256")
-          .update(now[n]?.api_key ?? "")
-          .digest("hex")
-          .slice(0, 8),
-      ]),
-    )
+    this.whose = new Map(this.providers.map(({ name }, n) => [name, whichOf(now[n]?.api_key)]))
   }
   /** As the machine starts. */
   async begin(): Promise<void> {
@@ -209,7 +216,7 @@ export class Accounts {
     again = false,
   ): Promise<ModelView | undefined> {
     const next = plan[plan.indexOf(failed) + 1]
-    if (!next) return undefined
+    if (!next || (why.status === closedStatus && failed.account === undefined)) return undefined
     const failure = {
       status: why.status,
       type: "",
@@ -365,48 +372,55 @@ export class Accounts {
   }
   /** The account whose key is meant where one that is kept is. */
   private meant(key: string, otherwise: string): Pick<Provider, "name"> {
-    return { name: key.startsWith(`${keptKey}-`) ? key.slice(keptKey.length + 1) : otherwise }
+    return { name: namedIn(key) ?? otherwise }
   }
-  private async save(given: ReadonlyArray<Provider>): Promise<ReadonlyArray<Provider>> {
-    const { db, sealer } = this.deps
-    const before = new Map(this.providers.map((one) => [one.name, one]))
-    const typed = new Map(
-      given
-        // What the page was shown of the included ones comes back with the rest.
-        .filter((one) => one.api !== "subscription")
-        .map((one) => [one.name, Accounts.typed(one.key)]),
-    )
-    const all = this.fit(given.map((one) => ({ ...one, key: keptKey })))
-    const keys = new Map<string, string>()
-    for (const one of all)
-      keys.set(
-        one.name,
-        typed.get(one.name) ??
-          // A key goes nowhere but where it was given for, and along with an account that is called anew.
-          (await this.keyOf({
-            ...this.meant(given.find(({ name }) => name === one.name)!.key, one.name),
-            baseUrl: one.baseUrl,
-          })),
-      )
+  private async save(change: ProvidersChange): Promise<{
+    readonly providers: ReadonlyArray<Provider>
+    readonly kept?: ReadonlyArray<string>
+  }> {
+    const { db } = this.deps
+    let before: ReadonlyMap<string, Provider> = new Map()
+    let typed: ReadonlyMap<string, string | undefined> = new Map()
+    let all: ReadonlyArray<Provider> = []
+    let beside: ReturnType<typeof keptBeside> = {}
     await db.tx(async () => {
-      const had = await Promise.all([...before.keys()].map((name) => this.kept(name)))
-      const stays = new Set(keys.values())
-      await this.nowPast(
-        had.flatMap((one) => (one && !stays.has(one.api_key) ? [one.api_key] : [])),
-      )
-      await saveProviders(db, all)
-      for (const one of all) {
-        const api_key = keys.get(one.name)!
-        await writeSecret(
-          db,
-          secretOf(one.name),
-          sealer.seal(
-            JSON.stringify({ api_key, origin: new URL(one.baseUrl).origin } satisfies Kept),
-          ),
-        )
+      const now = await listProviders(db)
+      // In the form that they are kept in, but for the key: that is typed, or its word. What the page
+      // was shown of the included ones comes back with the rest.
+      const mine = (list: ReadonlyArray<Provider>) => {
+        const keys = new Map(list.map((one) => [one.name, one.key]))
+        return validateProviders(
+          list.filter((one) => one.api !== "subscription").map((one) => ({ ...one, key: keptKey })),
+        ).map((one) => ({ ...one, key: keys.get(one.name)! }))
       }
-      for (const name of before.keys())
-        if (!all.some((one) => one.name === name)) await writeSecret(db, secretOf(name), "")
+      const sent = mine(change.sent)
+      // A page of an earlier throne that calls one anew sends the new name with the old one's key.
+      const renamed = change.was
+        ? []
+        : sent.flatMap(({ name, key }) => {
+            const old = namedIn(key)
+            const is = (one: Provider) => one.name === old
+            return old !== undefined && old !== name && now.some(is) && !sent.some(is) ? [old] : []
+          })
+      const wanted = {
+        sent,
+        was: change.was && mine(change.was),
+        remove: renamed.length > 0 ? [...(change.remove ?? []), ...renamed] : change.remove,
+      }
+      const given = providersAfter(
+        await Promise.all(
+          now.map(async (one) => ({
+            ...one,
+            key: keptOf(one.name, whichOf((await this.kept(one.name))?.api_key)),
+          })),
+        ),
+        wanted,
+      )
+      beside = keptBeside(wanted, given)
+      before = new Map(now.map((one) => [one.name, one]))
+      typed = new Map(given.map((one) => [one.name, Accounts.typed(one.key)]))
+      all = this.fit(given.map((one) => ({ ...one, key: keptKey })))
+      await this.keep(given, all, before, typed)
     })
     this.quirks.clear()
     await this.load()
@@ -420,7 +434,43 @@ export class Accounts {
       )
         this.deps.hold(this.refresh(one.name).catch(() => undefined))
     }
-    return this.listed()
+    return { providers: await this.listed(), ...beside }
+  }
+  /** The accounts as they are to be, each with its key: in one with what they were worked out from. */
+  private async keep(
+    given: ReadonlyArray<Provider>,
+    all: ReadonlyArray<Provider>,
+    before: ReadonlyMap<string, Provider>,
+    typed: ReadonlyMap<string, string | undefined>,
+  ): Promise<void> {
+    const { db, sealer } = this.deps
+    const keys = new Map<string, string>()
+    for (const one of all)
+      keys.set(
+        one.name,
+        typed.get(one.name) ??
+          // A key goes nowhere but where it was given for, and along with an account that is called anew.
+          (await this.keyOf({
+            ...this.meant(given.find(({ name }) => name === one.name)!.key, one.name),
+            baseUrl: one.baseUrl,
+          })),
+      )
+    const had = await Promise.all([...before.keys()].map((name) => this.kept(name)))
+    const stays = new Set(keys.values())
+    await this.nowPast(had.flatMap((one) => (one && !stays.has(one.api_key) ? [one.api_key] : [])))
+    await saveProviders(db, all)
+    for (const one of all) {
+      const api_key = keys.get(one.name)!
+      await writeSecret(
+        db,
+        secretOf(one.name),
+        sealer.seal(
+          JSON.stringify({ api_key, origin: new URL(one.baseUrl).origin } satisfies Kept),
+        ),
+      )
+    }
+    for (const name of before.keys())
+      if (!all.some((one) => one.name === name)) await writeSecret(db, secretOf(name), "")
   }
   private async refresh(name: string): Promise<Provider> {
     const { db } = this.deps
@@ -436,7 +486,7 @@ export class Accounts {
     const status = await refreshStatus(this.deps.db)
     const own = this.providers.map((provider) => ({
       ...provider,
-      key: keptOf(provider.name),
+      key: keptOf(provider.name, this.whose.get(provider.name)),
       ...(status[provider.name] ? { refreshed: status[provider.name] } : {}),
     }))
     const mine: Provider = {
@@ -475,9 +525,12 @@ export class Accounts {
         await this.stale()
         return { providers: await this.listed() }
       },
-      update_providers: async ({ providers }: { providers: ReadonlyArray<Provider> }) => ({
-        providers: await this.save(providers),
-      }),
+      update_providers: async ({
+        providers,
+        was,
+        remove,
+      }: Omit<ProvidersChange, "sent"> & { providers: ReadonlyArray<Provider> }) =>
+        this.save({ sent: providers, was, remove }),
       probe_provider_models: async (given: {
         baseUrl: string
         api: Provider["api"]
@@ -514,7 +567,11 @@ export class Accounts {
         rests: await this.state.rests(),
         recent: (await this.state.recent()).slice(0, 30),
       }),
-      set_fallbacks: async (settings: FallbackSettings) => writeFallbacks(this.deps.db, settings),
+      set_fallbacks: async ({
+        was,
+        ...settings
+      }: FallbackSettings & { was?: Parameters<typeof writeFallbacks>[2] }) =>
+        writeFallbacks(this.deps.db, settings, was),
     }
     return server.flatMap((one) => {
       const run = own[one.name]
@@ -528,6 +585,11 @@ export class Accounts {
             try {
               return await run(args)
             } catch (error) {
+              // What a page wanted to change is another by now, and it is told how that stands.
+              if (error instanceof ProvidersMoved)
+                throw new ActionError(error.message, 409, undefined, { providers: error.now })
+              if (error instanceof FallbacksMoved)
+                throw new ActionError(error.message, 409, undefined, error.now)
               if (
                 error instanceof ProviderError ||
                 error instanceof ModelListError ||

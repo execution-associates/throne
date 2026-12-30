@@ -33,7 +33,7 @@ describe("Settings › Agents › Ask before acting", () => {
       s.click(HtmlLocator.role("switch", { name: "Ask before acting" })).expectExact(
         SaveAllowedTools,
       )
-      assert.deepStrictEqual(s.pending[0]?.command.args, { ask: true, tools: ["update_doc"] })
+      assert.deepStrictEqual(s.pending[0]?.command.args, { ask: true })
       s.resolve(SaveAllowedTools, M.Saved({ ask: true, tools: ["update_doc"] }))
       s.expect(HtmlLocator.role("switch", { name: /^create_doc/ })).toExist()
     }),
@@ -45,8 +45,8 @@ describe("Settings › Agents › Ask before acting", () => {
       s.expect(Locator.text("On, but for 1 tool")).toExist()
       s.click(HtmlLocator.role("switch", { name: /^create_doc/ })).expectExact(SaveAllowedTools)
       assert.deepStrictEqual(s.pending[0]?.command.args, {
-        ask: true,
         tools: ["update_doc", "create_doc"],
+        was: ["update_doc"],
       })
       s.resolve(SaveAllowedTools, M.Saved({ ask: true, tools: ["update_doc", "create_doc"] }))
       s.expect(Locator.text("On, but for 2 tools")).toExist()

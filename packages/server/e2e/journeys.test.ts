@@ -23,6 +23,7 @@ import { run as setupBrowser } from "./setup-browser.ts"
 import { run as push } from "./push.ts"
 import { run as formerName } from "./former-name.ts"
 import { run as gatewaySignIn } from "./gateway-signin.ts"
+import { run as tabs } from "./tabs.ts"
 
 // Each has a home, database, herdr-core, ports and Chrome of its own (system.ts).
 describe.concurrent("Throne through Chrome and its public listeners", () => {
@@ -153,6 +154,11 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     "calls through the gateway are kept in the log, found, and kept out by its settings",
     () => journey("log", log),
     90_000,
+  )
+  test(
+    "three tabs of one browser each show their agent and hear it, over plain HTTP and a restart",
+    () => journey("tabs", tabs),
+    120_000,
   )
   test("two editors share a document and reload it", () => journey("docs", docs), 90_000)
   test(

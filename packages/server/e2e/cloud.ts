@@ -224,6 +224,17 @@ document.querySelector("button").onclick = () => throne.emit("sail", { ship: "Ve
 
     // Its times are the site's to keep, and Lock now locks all that the page shows.
     await go("#/settings/connections")
+    await page.waitForSelector("[aria-label='Lock when untouched for']")
+    // Its words keep the distance from the frame that every other part's do.
+    const inset = await page.evaluate(() => {
+      const part = document
+        .querySelector("[aria-label='Lock when untouched for']")!
+        .closest("section")!
+      const from = (one: Element) =>
+        one.getBoundingClientRect().left - part.parentElement!.getBoundingClientRect().left
+      return [from(part.querySelector("h3")!), from(document.querySelector(".setting-name")!)]
+    })
+    assert.ok(Math.abs(inset[0]! - inset[1]!) <= 1 && inset[0]! >= 8, `inset ${inset}`)
     await page.select("[aria-label='Lock when untouched for']", String(3_600_000))
     await s.until(async () => cloud.times.idle === 3_600_000, "the site to keep the time")
     assert.ok(cloud.touches > 0, "the site hears that somebody is there")

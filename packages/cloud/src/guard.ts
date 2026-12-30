@@ -261,17 +261,17 @@ export class Guard extends DurableObject<Env> {
     if (request.method !== (forgets ? "POST" : "GET"))
       return Response.json({ error: `${forgets ? "POST" : "GET"} only` }, { status: 405 })
     if (forgets) await browser.forgetSignIns()
-    return Response.json({ ...this.limits.browserToday(), kept: await browser.keeps() })
+    return Response.json({ ...(await this.limits.browserToday()), kept: await browser.keeps() })
   }
   /** Why nobody opens it now, or null. */
-  browses(): string | null {
+  async browses(): Promise<string | null> {
     if (this.no()) return "This machine is switched off."
     return this.limits.browser(0)
   }
   /** It was open for so much longer; answers why it may not go on. */
   async browsed(id: string, ms: number, over: boolean): Promise<string | null> {
     this.hours.add(id, ms, over)
-    const no = this.limits.browser(ms)
+    const no = await this.limits.browser(ms)
     await this.hours.tell()
     return this.no() ? "This machine is switched off." : no
   }

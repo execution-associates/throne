@@ -245,7 +245,8 @@ export class Browser extends DurableObject<Env> {
   /** `rejoins`: only one that is there already, and no new one. */
   private open(rejoins = false): Promise<void> {
     if (this.socket) return Promise.resolve()
-    this.opening ??= (async () => {
+    if (this.opening) return this.opening
+    this.opening = (async () => {
       const no = await this.guard.browses()
       if (no) throw new Error(no)
       const { socket, id, again } = await this.dial(rejoins)
@@ -282,7 +283,12 @@ export class Browser extends DurableObject<Env> {
         if (this.socket) await this.close()
         throw error
       })
-      .finally(() => (this.opening = undefined))
+      .finally(() => {
+        this.opening = undefined
+        this.tell()
+      })
+    // It takes seconds, in which whoever looks would read that it is closed.
+    if (!rejoins) this.tell()
     return this.opening
   }
   private async blank(): Promise<string> {
@@ -1019,6 +1025,7 @@ export class Browser extends DurableObject<Env> {
       const mine = lease?.agent === agent
       this.say(socket, {
         open: mine && this.socket !== undefined,
+        opens: mine && this.opening !== undefined,
         url: mine ? this.address() : "",
         held: mine && held !== undefined,
         other: !mine && this.socket !== undefined,

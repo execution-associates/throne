@@ -10,7 +10,7 @@
 // (`pinnedPushEnv`), and the inherited values are the only ones left. omp
 // reads `.omp/mcp.json` and `.omp/.mcp.json` before `.mcp.json`, first entry
 // wins, so a stale copy there shadows the right one.
-import type { BotFolder } from "./folder.ts"
+import { type BotFolder, editFile } from "./folder.ts"
 import { formerName, presentName } from "@throne/protocol"
 
 /** What throne hands a channel server, and so what no MCP file may pin. */
@@ -75,12 +75,18 @@ export async function unpinPushEnv(
 ): Promise<ReadonlyArray<Unpinned>> {
   const all: Array<Unpinned> = []
   for (const file of mcpFilesOf(harness)) {
-    const text = await folder.read(file).catch(() => undefined)
-    if (text === undefined) continue
-    const next = unpinText(file, text)
-    if (!next) continue
-    await folder.write(file, next.text, 0o600)
-    all.push(...next.taken)
+    let taken: ReadonlyArray<Unpinned> = []
+    await editFile(
+      folder,
+      file,
+      (text) => {
+        const next = text === undefined ? null : unpinText(file, text)
+        taken = next?.taken ?? []
+        return next?.text
+      },
+      0o600,
+    )
+    all.push(...taken)
   }
   return all
 }

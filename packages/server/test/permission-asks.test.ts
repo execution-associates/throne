@@ -10,6 +10,7 @@ import {
   sameDialog,
 } from "../src/permission-asks.ts"
 import { memoryStore } from "../src/store.ts"
+import { until } from "./until.ts"
 
 const dbs: Db[] = []
 afterEach(async () => {
@@ -180,7 +181,7 @@ test("an answer pressed once; one that cannot be pressed is reported once, never
   const [filed] = await w.asks.listOpen()
   expect(filed?.question).toBe("Allow rm -rf build?")
   await w.asks.answer(filed!.id, { choice: "allow" })
-  await Bun.sleep(50)
+  await until(() => w.pressed.length > 0)
   await w.permission.pass()
   await w.permission.pass()
   expect(w.pressed).toEqual(["1"])
@@ -223,7 +224,7 @@ test("a dialog's countdown ticks: still one ask, and its answer is pressed", asy
   // Answered a second later than the fleet last read it.
   now = "8s"
   await w.asks.answer([...filed][0]!, { choice: "deny" })
-  await Bun.sleep(50)
+  await until(() => w.pressed.length > 0)
   await w.permission.pass()
   expect(w.pressed).toEqual(["2"])
 })

@@ -162,6 +162,11 @@ const failed = (work: Promise<unknown>) =>
   )
 const at = (of: ReturnType<typeof far>) => [...of.pages.values()].map((one) => one.url)
 
+/** Waits for what is to come, however busy the computer; what is not to come is looked for after a while. */
+const comes = async (ok: () => boolean) => {
+  for (const end = Date.now() + 10_000; !ok() && Date.now() < end;) await Bun.sleep(10)
+}
+
 test("an address that failed is not tried by plain HTTP once the person has the browser", async () => {
   const it = far(async ({ method, params }) => {
     if (method !== "Page.navigate" || params.url !== "https://evil.example/") return undefined
@@ -305,7 +310,7 @@ test("whoever asked them in its own words goes on once they did something there,
   await Bun.sleep(50)
   view.say({ tap: { x: 5, y: 5, n: 1 } })
   view.say({ done: true })
-  await Bun.sleep(100)
+  await comes(() => told.mock.calls.length > 0)
   expect(told.mock.calls as unknown[]).toEqual([["a"]])
   // And what they did then counts for that time alone.
   view.say({ take: true })
@@ -333,7 +338,7 @@ test("taken again while it was still being given back: the agent hears once it i
   await Bun.sleep(200)
   expect(told).not.toHaveBeenCalled()
   view.say({ done: true })
-  await Bun.sleep(200)
+  await comes(() => told.mock.calls.length > 0)
   expect(told).toHaveBeenCalledTimes(1)
 })
 
@@ -355,6 +360,26 @@ test("the address is only what the browser and the page's frame both say", async
   })
   await Bun.sleep(150)
   expect(url()).toBe("")
+})
+
+test("while it is opening that is said, and not that nobody uses it; also where it can't be had", async () => {
+  const it = far()
+  const eyes = it.looks("a1")
+  const other = it.looks("a2")
+  const ready = Promise.withResolvers<{ sessionId: string }>()
+  it.run.acquire = () => ready.promise
+  const went = it.browser.go("a1", "https://bank.example/")
+  await Bun.sleep(20)
+  expect(eyes.told.at(-1)).toMatchObject({ open: false, opens: true })
+  expect(other.told.at(-1)).toMatchObject({ open: false, opens: false })
+  ready.resolve({ sessionId: "S9" })
+  await went
+  expect(eyes.told.at(-1)).toMatchObject({ open: true, opens: false })
+  const none = far()
+  const sees = none.looks("a1")
+  none.guard.browses = async () => "Not today."
+  await none.browser.go("a1", "https://bank.example/").catch(() => {})
+  expect(sees.told.at(-1)).toMatchObject({ open: false, opens: false })
 })
 
 test("a look that failed is made again, and no hour is counted that nobody saw", async () => {

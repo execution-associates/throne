@@ -50,6 +50,9 @@ export class PageMessages {
 
   async send(page: string, id: string, data: unknown): Promise<number> {
     this.edge?.(page, id)?.send({ type: "send_page", data })
+    // One and the same for every viewer, by its id: a page that has the stream twice for a moment, as it
+    // goes over to its socket (live-socket.ts), gives its frame the message once.
+    const message = crypto.randomUUID()
     const counts = await Promise.all(
       Array.from(
         this.viewers.keys(),
@@ -64,7 +67,7 @@ export class PageMessages {
             const timeout = setTimeout(() => finish(0), 1500)
             this.pending.set(receipt, finish)
             try {
-              send(JSON.stringify({ page, id, data, receipt }))
+              send(JSON.stringify({ page, id, data, receipt, message }))
             } catch {
               finish(0)
             }

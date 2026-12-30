@@ -32,7 +32,10 @@ export async function listenerEntry(
     /** Whether this job's webhook has a check of its own that is asked by GET too (jobs/hook.ts). */
     takesGet?: (trigger: string) => Promise<boolean>
   },
-): Promise<Response | { caller: AccessIdentity | undefined; socket?: DocSocketData }> {
+): Promise<
+  | Response
+  | { caller: AccessIdentity | undefined; socket?: DocSocketData; live?: { until?: number } }
+> {
   const refusal = refuse(request, role === "local", deps.assetTokens)
   if (refusal) return refusal
   let caller: AccessIdentity | undefined
@@ -84,6 +87,18 @@ export async function listenerEntry(
     const doc = /^\/ws\/docs\/([^/]+)$/.exec(url.pathname)?.[1]
     if (role === "bots" || !doc) return new Response("not found", { status: 404 })
     return { caller, socket: { doc, caller: caller?.email || "owner" } }
+  }
+  // The page's streams over one socket (live-socket.ts). Only throne's own page opens it, and a browser
+  // always says whose page asks: `refuse` has held that to this address, and here it has to be said.
+  if (url.pathname === "/ws/live") {
+    if (role === "bots") return new Response("not found", { status: 404 })
+    if (!request.headers.has("origin")) return new Response("cross-site request", { status: 403 })
+    if (role === "local") return { caller, live: {} }
+    // Whoever Access lets in no more loses it: at the end of what it said, or within the hour that the
+    // chat's stream had. Not at once where that ends just now, or a page would open it over and over.
+    const most = Date.now() + 55 * 60_000
+    const until = Math.max(Date.now() + 30_000, Math.min(caller?.until ?? most, most))
+    return { caller, live: { until } }
   }
   return { caller }
 }

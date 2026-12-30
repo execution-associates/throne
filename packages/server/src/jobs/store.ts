@@ -666,15 +666,22 @@ export class JobStore {
 
   /**
    * Changes a trigger. A webhook given another auth kind gets a new key or
-   * secret for it, answered here once; the old one stops working at once.
+   * secret for it, answered here once; the old one stops working at once. What the patch doesn't
+   * name is as it is just then: another may turn it off at the same time.
    */
-  async updateTrigger(
+  updateTrigger(
     id: string,
     patch: {
       enabled?: boolean
       config?: ScheduleConfig | EventConfig | WebhookConfig
       auth?: HookAuth
     },
+  ): Promise<{ trigger: Trigger; key?: string }> {
+    return this.db.tx(() => this.changeTrigger(id, patch))
+  }
+  private async changeTrigger(
+    id: string,
+    patch: NonNullable<Parameters<JobStore["updateTrigger"]>[1]>,
   ): Promise<{ trigger: Trigger; key?: string }> {
     const trigger = await this.trigger(id)
     if (!trigger) throw new JobError(`no trigger ${id}`, 404)
@@ -740,12 +747,14 @@ export class JobStore {
   }
 
   /** A webhook's new key or secret, of the kind it has; the old one stops working at once. */
-  async rotateWebhook(id: string): Promise<{ key: string; auth: HookAuth }> {
-    const trigger = await this.trigger(id)
-    if (!trigger || trigger.kind !== "webhook") throw new JobError(`no webhook ${id}`, 404)
-    if ((trigger.config as WebhookConfig).check === true)
-      throw new JobError("this webhook has no key: its job's own check says who may call", 409)
-    return { key: await this.rekey(trigger, trigger.auth), auth: trigger.auth }
+  rotateWebhook(id: string): Promise<{ key: string; auth: HookAuth }> {
+    return this.db.tx(async () => {
+      const trigger = await this.trigger(id)
+      if (!trigger || trigger.kind !== "webhook") throw new JobError(`no webhook ${id}`, 404)
+      if ((trigger.config as WebhookConfig).check === true)
+        throw new JobError("this webhook has no key: its job's own check says who may call", 409)
+      return { key: await this.rekey(trigger, trigger.auth), auth: trigger.auth }
+    })
   }
 
   /** Gives a webhook a new key of `auth`'s kind: a bearer key hashed, an HMAC secret sealed. */
