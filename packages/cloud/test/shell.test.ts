@@ -1,6 +1,6 @@
 // The shell in the person's browser, in a real Chrome over a cloud machine: an agent and its person
 // are at the same terminals, by throne's own tools and its own terminal face.
-import { afterAll, afterEach, beforeAll, expect, onTestFinished, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, expect, onTestFinished, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -262,10 +262,16 @@ afterAll(async () => {
 
 const ann = as(whose, true)
 const wrong: string[] = []
+/** What the shell wrote to the console, for a failure to show. */
+const lines: string[] = []
 const opened = async (path = "/agents"): Promise<Page> => {
   const page = await browser.newPage()
   page.on("pageerror", (error) => wrong.push(String(error)))
-  if (process.env.SAY) page.on("console", (one) => console.log("page:", one.text().slice(0, 300)))
+  page.on("console", (one) => {
+    const text = one.text().slice(0, 300)
+    if (text.startsWith("shell:")) lines.push(`${new Date().toISOString().slice(14, 23)} ${text}`)
+    if (process.env.SAY) console.log("page:", text)
+  })
   await page.goto(`http://127.0.0.1:${site.port}${path}`)
   return page
 }
@@ -343,6 +349,24 @@ let address = ""
 /** The agent that it was opened by, and the tab of the browser that has the shell. */
 let parent = ""
 let desk: Page
+/** Each begins with the first terminal alone, on a page that answers, however the one before it ended. */
+beforeEach(async () => {
+  if (!address || !desk) return
+  const answers = desk.isClosed()
+    ? false
+    : await Promise.race([
+        desk.evaluate(() => true).catch(() => false),
+        Bun.sleep(5000).then(() => false),
+      ])
+  if (!answers) {
+    void desk.close().catch(() => undefined)
+    desk = await opened(`/agent/${parent}`)
+    await shows(desk, /⇒/)
+  }
+  for (const one of await terminals())
+    if (one.address !== address)
+      await ann.tool("close_terminal", { address: one.address }).catch(() => undefined)
+}, 120_000)
 test("Run that in a shell so I can see it: a terminal opens beside the agent, and it types there", async () => {
   script("Which machine", ["uname -a would say."])
   const page = await opened()
@@ -639,9 +663,18 @@ test("what an agent's tool has answered is there, and a closed terminal stays cl
   await until(async () => (await terminals()).length === 2)
   // As long as it takes to be on the disk itself.
   await Bun.sleep(1000)
-  expect((await ann.tool("close_terminal", { address: closed })).isError).toBe(false)
+  lines.length = 0
+  const began = Date.now()
+  const did = await ann.tool("close_terminal", { address: closed })
+  expect(did.isError).toBe(false)
+  const took = Date.now() - began
   await ended()
-  expect((await terminals()).map((one: any) => one.address)).toEqual([kept.address])
+  const there = (await terminals()).map((one: any) => one.address)
+  if (there.length !== 1)
+    throw new Error(
+      `${closed} was closed in ${took} ms (${did.text}) and is there again:\n${lines.join("\n")}`,
+    )
+  expect(there).toEqual([kept.address])
   for (const n of [1, 2, 3]) {
     does(`note down ${n}`, [
       () => uses("send_terminal", { address: kept.address, text: `echo told-${n} > told` }),
