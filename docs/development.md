@@ -58,10 +58,13 @@ granted to each caller.
     million tokens, and no request is longer than four million characters. The keys, those of before too,
     are taken out of what is kept once it is parsed (`turns.ts`), and out of what a program with a token or
     an MCP client is told (`apps/secrets.ts`). That is a comparison of text: a key in base64, backwards or
-    spread over several parts of an answer is not found. Each account has a line of its own. Where the
+    spread over several parts of an answer is not found. In what a model gives a tool only the keys
+    of model accounts are hidden: it has seen no other secret, and one that stands there is a word of its
+    own. A key that is replaced is hidden for ninety days more. Each account has a line of its own. Where the
     meter refuses (402), what stands in for the model goes on (`usageLimit`), and without that the person
     is told where to set one. What the deployment's own provider says of a mistake stays in the guard,
-    which says it in Throne's words (`model.ts`).
+    which says it in Throne's words (`model.ts`), and so do its models' names, the ids of calls and why an
+    answer stopped; what was kept before that is put right once (`agents/named.ts`).
   - A provider's limit on requests at once is the key's, so all machines share it, and a machine knows of
     no other. At it (429, 503, 529, or words such as "Concurrency limit reached" with any status) a call
     is no answer and is told to `METER` as nothing used, and it is asked again (`agents/line.ts`): after

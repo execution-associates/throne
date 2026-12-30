@@ -32,6 +32,8 @@ export interface Ways {
     plan: ReadonlyArray<ModelView>,
     failed: ModelView,
     why: NoAnswer,
+    /** It is known from before, and was not asked just now. */
+    again: boolean,
   ) => Promise<ModelView | undefined>
 }
 /** A model that is asked, and with it whatever may stand in for it. */
@@ -67,6 +69,7 @@ export async function askOnce(
       for (let model = plan[0]; model;) {
         let failed: NoAnswer | undefined =
           model.account === undefined && spent ? spent : told.get(model.id)
+        const again = failed !== undefined
         if (!failed) {
           const line = ways.line(model)
           const place = await line.place(rank, body.length, stop)
@@ -86,7 +89,7 @@ export async function askOnce(
         }
         told.set(model.id, failed)
         why = failed
-        model = await ways.standIn(first, plan, model, failed)
+        model = await ways.standIn(first, plan, model, failed, again)
       }
     if (!busy) throw spent ?? why
     if (!(await busy.line.pause(rank, turned, busy.after, stop)))

@@ -468,3 +468,63 @@ test("what is held back stays of its own kind, and a tool's call is one of all i
   })
   expect(none.events.at(-2).delta.stop_reason).toBe("end_turn")
 })
+
+test("a tool that is given nothing is used, as each wire says that", async () => {
+  // As Anthropic's own does it: one piece, and nothing in it.
+  const { events } = await ask("anthropic", () =>
+    stream(
+      begin,
+      starts(0, { type: "tool_use", id: "toolu_1", name: "list_docs", input: {} }),
+      more(0, { type: "input_json_delta", partial_json: "" }),
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ),
+  )
+  expect(errorOf(events)).toBeUndefined()
+  expect(joined(events, "partial_json")).toBe("")
+  expect(events.at(-2).delta.stop_reason).toBe("tool_use")
+  const chat = await ask("openai-chat", () =>
+    stream(
+      chunk({
+        tool_calls: [{ index: 0, id: "a", function: { name: "list_docs", arguments: "" } }],
+      }),
+      chunk({}, "tool_calls"),
+      "[DONE]",
+    ),
+  )
+  expect(errorOf(chat.events)).toBeUndefined()
+  expect(chat.events.at(-2).delta.stop_reason).toBe("tool_use")
+})
+
+test("a tool that is given more parts than are taken apart is no broken line, and isn't asked for again", async () => {
+  const piece = `${'"",'.repeat(80_000)}`
+  const { events } = await ask("anthropic", () =>
+    stream(
+      begin,
+      starts(0, { type: "tool_use", id: "a", name: "look", input: {} }),
+      ...['{"at":[', piece, piece, piece, piece, '""]}'].map((partial_json) =>
+        more(0, { type: "input_json_delta", partial_json }),
+      ),
+      ...over,
+    ),
+  )
+  expect(events.at(-1)).toMatchObject({
+    type: "error",
+    error: { type: "invalid_request_error", message: "mine: its answer was too big" },
+  })
+})
+
+test("a word that a server was given for want of a key is no secret", async () => {
+  const answer = await askOwn(
+    { ...own("anthropic"), key: "localhost" },
+    { effort: "", body },
+    {
+      fetch: async () => stream(begin, block, say("It is at localhost."), ...over),
+      stop: new AbortController().signal,
+      quirks: {},
+      waits: short,
+    },
+  )
+  expect(await answer.text()).toContain("localhost.")
+})

@@ -21,7 +21,7 @@ import {
   type StreamEvent,
   toChatRequest,
 } from "../../../server/src/llm/openai.ts"
-import { charsIn, parsedOf, textOf, TooMuch } from "./given.ts"
+import { charsIn, isKey, parsedOf, textOf, TooMuch } from "./given.ts"
 import { busyStatus, turnedAway } from "./model.ts"
 import { Lines } from "./sse.ts"
 import { inTime } from "./time.ts"
@@ -79,7 +79,7 @@ const refusal = (error: string, status: number, after?: string | null) =>
 export async function askOwn(own: Own, call: { effort: string; body: string }, asking: Asking) {
   const { quirks, stop, waits: wait = waits, over = () => undefined } = asking
   const given = JSON.parse(call.body) as Json
-  const hidden = (text: string) => text.replaceAll(own.key, "[key]")
+  const hidden = (text: string) => (isKey(own.key) ? text.replaceAll(own.key, "[key]") : text)
   // What it doesn't take is found out by its own words, once for each.
   for (let tries = 0; ; tries++) {
     let answer: Response
@@ -437,6 +437,8 @@ export async function* sound(
   let called = false
   /** What a tool was given is not JSON: it was cut off in it, or is none. */
   let torn = false
+  /** What a tool was given is more than is taken apart here. */
+  let tooMuch: Error | undefined
   let reason: string | undefined
   let usage: Record<string, number> = {}
   let next = 0
@@ -481,8 +483,15 @@ export async function* sound(
     if (!one) return
     open.delete(at)
     if (one.last) yield* piece(one, one.last, one.without.rest())
-    if (one.type === "tool_use" && one.input.length > 0) {
-      const input = parsedOf(one.input.join(""), hidden)
+    // One that is given nothing is given it as an empty text.
+    const given = one.input.join("")
+    if (one.type === "tool_use" && given.trim() !== "") {
+      let input: unknown
+      try {
+        input = parsedOf(given, hidden)
+      } catch (error) {
+        tooMuch = error as Error
+      }
       if (isObject(input))
         yield* piece(one, ["input_json_delta", "partial_json"], JSON.stringify(input))
       else torn = true
@@ -580,6 +589,10 @@ export async function* sound(
   // What it calls is what it did, whatever it says of it.
   if (called && reason !== "max_tokens") reason = "tool_use"
   else if (!called && reason === "tool_use") reason = "end_turn"
+  if (tooMuch) {
+    yield failed("invalid_request_error", `${own.provider}: ${tooMuch.message}`)
+    return
+  }
   if (torn && reason === "tool_use") {
     yield failed("api_error", `${own.provider}: what it gave a tool was not whole`)
     return

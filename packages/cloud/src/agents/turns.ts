@@ -22,7 +22,6 @@ import { type Mask, maskText } from "../../../server/src/mask.ts"
 import { bytesOf, fit, keptBytes } from "./bytes.ts"
 import { writing } from "../db/room.ts"
 import type { AgentHost } from "./host.ts"
-import { deeply } from "./given.ts"
 import { busyWords, isBusy, Line, type Turned } from "./line.ts"
 import { busyStatus, type ModelView, saysTooLong, turnedAway } from "./model.ts"
 import { type Accounts, wayOn } from "./own.ts"
@@ -237,6 +236,31 @@ const note = (text: string) => ({
   content: `<local-command-stdout>${text}</local-command-stdout>`,
 })
 const text = (words: string): Block => ({ type: "text", text: words })
+/**
+ * What a model said, as it is kept: in its words no value of a secret's. What it gives a tool is done as
+ * it wrote it, and the model never had such a value: one that stands there is a word of its own that is
+ * the same ("postgres"), and with a name in its place the code would be another. The keys of model
+ * accounts alone are hidden there as well, as their provider knows them. Undefined where that broke it.
+ */
+export function withoutSecrets(
+  block: Block,
+  masks: ReadonlyArray<Mask>,
+  keys: ReadonlyArray<Mask>,
+): Block | undefined {
+  if (block.type !== "tool_use")
+    return Object.fromEntries(
+      Object.entries(block).map(([name, one]) => [
+        name,
+        name === "type" || typeof one !== "string" ? one : maskText(one, masks),
+      ]),
+    ) as Block
+  try {
+    // As one text, as there may be a great many in it.
+    return { ...block, input: JSON.parse(maskText(JSON.stringify(block.input ?? {}), keys)) }
+  } catch {
+    return undefined
+  }
+}
 const words = (error: unknown) => (error instanceof Error ? error.message : String(error))
 class Stopped extends Error {}
 /** What comes of `work`, or `Stopped` as soon as it is stopped: whoever does the work is not waited for. */
@@ -270,12 +294,14 @@ export class Turns {
     },
     ask: (call, { account }) =>
       account === undefined ? this.deps.net.ask(call) : this.deps.accounts.ask(call),
-    standIn: (asked, plan, failed, { message, status, after }) =>
-      this.deps.accounts.standIn(asked, plan, failed, {
-        error: message,
-        status,
-        ...(after === undefined ? {} : { after }),
-      }),
+    standIn: (asked, plan, failed, { message, status, after }, again) =>
+      this.deps.accounts.standIn(
+        asked,
+        plan,
+        failed,
+        { error: message, status, ...(after === undefined ? {} : { after }) },
+        again,
+      ),
     left: async (id) => {
       this.deps.accounts.left(id)
       await this.deps.net.left(id)
@@ -933,9 +959,14 @@ export class Turns {
           epoch,
           "Throne could not tell which secrets to hide in the answer, so it was not kept. Try again.",
         )
-      const content = said.content.map(
-        (one) => deeply(one, (from) => maskText(from, masks)) as Block,
-      )
+      const keys = accounts.keys.map((value) => ({ name: "MODEL_KEY", value }))
+      const content = said.content.flatMap((one) => withoutSecrets(one, masks, keys) ?? [])
+      if (content.length < said.content.length)
+        return this.fail(
+          session,
+          epoch,
+          "What the model gave a tool could not be kept with your keys hidden in it, so nothing was done with it. Try again.",
+        )
       return this.keep(session, live, epoch, { ...said, content }, sent, model.wrote ?? model.id)
     }
   }
@@ -992,6 +1023,10 @@ export class Turns {
     })
     if (live.epoch !== epoch) return false
     live.text = ""
+    // It is in the conversation now, and a page reads it there.
+    live.part = undefined
+    live.from += live.events.length
+    live.events = []
     this.push(live, { type: "assistant", message: { id } })
     if (over) {
       this.push(live, { type: "result", subtype: "success" })

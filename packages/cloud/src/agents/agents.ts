@@ -24,6 +24,7 @@ import { asksModel, type Decision, NotNow } from "../../../server/src/decisions/
 import { judge } from "./decisions.ts"
 import { isBusy } from "./line.ts"
 import { Accounts, wayOn } from "./own.ts"
+import { inOurWords } from "./named.ts"
 import { askOnce, NoAnswer } from "./once.ts"
 import { AgentAsks } from "../../../server/src/agent-asks.ts"
 import type { Seal } from "../../../server/src/agent-secrets.ts"
@@ -221,6 +222,8 @@ export class Agents {
       changed: () => agents.moved(),
     })
     await accounts.begin()
+    // Before anything of it is read.
+    await inOurWords(deps.db)
     const core = new Core({
       db: deps.db,
       ...(deps.shell ? { shell: deps.shell } : {}),

@@ -9,6 +9,13 @@ export class TooMuch extends Error {
   }
 }
 
+/**
+ * Whether it is a key at all, that has to be hidden wherever it stands. A server that asks for none is
+ * given a word like "localhost", which others say as well.
+ */
+export const isKey = (key: string): boolean =>
+  key.length >= 20 || (key.length >= 12 && /\d/.test(key) && /[a-z]/i.test(key))
+
 /** The most of what takes room of its own once a text is taken apart: `[{},{},…` is twenty times its size. */
 const mostParts = 300_000
 

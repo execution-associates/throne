@@ -4,6 +4,7 @@
 // typed and not a reference, it is sealed apart from the secrets that agents may read, and it is of the
 // one origin that it was given for. The models that come with Throne are listed first, and by no name of
 // whoever runs them.
+import { createHash } from "node:crypto"
 import type { Db } from "@throne/chat-server/pg"
 import type { Provider } from "@throne/protocol"
 import { ActionError, type ThroneAction } from "../../../server/src/actions.ts"
@@ -33,7 +34,7 @@ import {
 import { readSecret, writeSecret } from "../../../server/src/secrets.ts"
 import { isPublic } from "../public.ts"
 import type { ModelView } from "./model.ts"
-import { parsedOf, textOf } from "./given.ts"
+import { isKey, parsedOf, textOf } from "./given.ts"
 import { inTime } from "./time.ts"
 import { askOwn, type Own, type Quirks } from "./own-wire.ts"
 
@@ -43,8 +44,9 @@ export const included = "included"
 export const keptKey = "secret:KEPT"
 const keptOf = (name: string) => `${keptKey}-${name}`
 const secretOf = (name: string) => `cloud:provider:${name}`
-/** The keys that were used once: they may stand in a conversation, and open something still. */
+/** The keys that were used lately: they may stand in a conversation, and open something still. */
 const pastKeys = "cloud:past-provider-keys"
+const pastMs = 90 * 86_400_000
 /** Where the release before kept the one key that there could be. */
 const formerKey = "cloud:model-key"
 /** What nobody has said of a model: how much it reads. And the most that is believed of one. */
@@ -62,6 +64,10 @@ interface Kept {
   /** By this name an export knows it for a key (export.ts), and its address for none. */
   readonly api_key: string
   readonly origin: string
+}
+interface Past extends Pick<Kept, "api_key"> {
+  /** Since when it is used no more. */
+  readonly at: number
 }
 export interface AccountsDeps {
   readonly db: Db
@@ -88,6 +94,8 @@ export class Accounts {
   private readonly calls = new Map<string, AbortController>()
   private readonly state: FallbackState
   private secret: ReadonlyArray<string> = []
+  /** Which key an account has now, in a few letters that tell nothing of it. */
+  private whose: ReadonlyMap<string, string> = new Map()
 
   constructor(private readonly deps: AccountsDeps) {
     this.state = new FallbackState(deps.db)
@@ -96,9 +104,19 @@ export class Accounts {
     this.providers = await listProviders(this.deps.db)
     this.off = await unavailableModels(this.deps.db)
     const now = await Promise.all(this.providers.map((one) => this.kept(one.name)))
-    this.secret = [
-      ...new Set([...now.flatMap((one) => (one ? [one.api_key] : [])), ...(await this.past())]),
-    ]
+    const keys = now.flatMap((one) => (one ? [one.api_key] : []))
+    this.secret = [...new Set([...keys, ...(await this.past()).map((one) => one.api_key)])].filter(
+      isKey,
+    )
+    this.whose = new Map(
+      this.providers.map(({ name }, n) => [
+        name,
+        createHash("sha256")
+          .update(now[n]?.api_key ?? "")
+          .digest("hex")
+          .slice(0, 8),
+      ]),
+    )
   }
   /** As the machine starts. */
   async begin(): Promise<void> {
@@ -111,19 +129,21 @@ export class Accounts {
       })
     await this.load()
   }
-  private async past(): Promise<ReadonlyArray<string>> {
+  private async past(): Promise<ReadonlyArray<Past>> {
     const sealed = await readSecret(this.deps.db, pastKeys)
     if (sealed === undefined) return []
-    const all = JSON.parse(this.deps.sealer.open(sealed)) as Array<Pick<Kept, "api_key">>
-    return all.map((one) => one.api_key)
+    const all = JSON.parse(this.deps.sealer.open(sealed)) as ReadonlyArray<Past>
+    return all.filter((one) => Date.now() - one.at < pastMs)
   }
   private async nowPast(keys: ReadonlyArray<string>): Promise<void> {
-    if (keys.length === 0) return
-    const all = [...new Set([...keys, ...(await this.past())])].slice(0, most.past)
+    const at = Date.now()
+    const more = keys.filter(isKey).map((api_key) => ({ api_key, at }))
+    if (more.length === 0) return
+    const before = (await this.past()).filter((one) => !keys.includes(one.api_key))
     await writeSecret(
       this.deps.db,
       pastKeys,
-      this.deps.sealer.seal(JSON.stringify(all.map((api_key) => ({ api_key })))),
+      this.deps.sealer.seal(JSON.stringify([...more, ...before].slice(0, most.past))),
     )
   }
 
@@ -142,7 +162,8 @@ export class Accounts {
             context: Math.min(known, this.quirks.get(id)?.context ?? known),
             ...(model.reasoningEfforts?.length ? { efforts: model.reasoningEfforts } : {}),
             account: provider.name,
-            wrote: `${id} ${new URL(provider.baseUrl).origin}`,
+            // What it thought is read by the same model of the same account alone.
+            wrote: `${id} ${new URL(provider.baseUrl).origin} ${this.whose.get(provider.name)}`,
           },
         ]
       }),
@@ -184,6 +205,8 @@ export class Accounts {
     failed: ModelView,
     why: Failed,
     times: number,
+    /** It failed so before, and was not asked again: it rests no longer for it. */
+    again = false,
   ): Promise<ModelView | undefined> {
     const next = plan[plan.indexOf(failed) + 1]
     if (!next) return undefined
@@ -199,6 +222,7 @@ export class Accounts {
     // What may pass is tried again first. A spent account, or a key that is refused, does not.
     const passes = trigger === "rateLimit" || trigger === "overloaded" || trigger === "stalled"
     if (passes && times <= policy.retries) return undefined
+    if (again) return next
     await this.state.rest(this.named(failed.id), trigger, failure, policy)
     if (policy.afterwards === "stay") await this.state.stay(this.named(asked), this.named(next.id))
     await this.state.record({
@@ -215,8 +239,9 @@ export class Accounts {
     plan: ReadonlyArray<ModelView>,
     failed: ModelView,
     why: Failed,
+    again: boolean,
   ): Promise<ModelView | undefined> {
-    return this.next(asked, plan, failed, why, Number.POSITIVE_INFINITY)
+    return this.next(asked, plan, failed, why, Number.POSITIVE_INFINITY, again)
   }
   answered(id: string): Promise<void> {
     return this.state.answered(this.named(id))

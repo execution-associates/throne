@@ -4,6 +4,7 @@ import { Line } from "../src/agents/line.ts"
 import type { ModelView } from "../src/agents/model.ts"
 import { askOnce, type Ways } from "../src/agents/once.ts"
 import { Accounts } from "../src/agents/own.ts"
+import { withoutSecrets } from "../src/agents/turns.ts"
 
 const large: ModelView = { id: "large", context: 1000 }
 const small: ModelView = { id: "small", context: 1000 }
@@ -18,6 +19,8 @@ const no = (status: number) => Response.json({ error: `no: ${status}` }, { statu
 
 const ways = (answers: Record<string, () => Response>, passes = true) => {
   const asked: string[] = []
+  /** What was made to rest for its failure. */
+  const rested: string[] = []
   const line = new Line()
   const all: Ways = {
     line: () => line,
@@ -26,9 +29,12 @@ const ways = (answers: Record<string, () => Response>, passes = true) => {
       return answers[id]!()
     },
     left: async () => undefined,
-    standIn: async (_, plan, failed) => (passes ? plan[plan.indexOf(failed) + 1] : undefined),
+    standIn: async (_, plan, failed, _why, again) => {
+      if (!again) rested.push(failed.id)
+      return passes ? plan[plan.indexOf(failed) + 1] : undefined
+    },
   }
-  return { asked, all }
+  return { asked, rested, all }
 }
 const call = { agent: "decisions", effort: "" }
 
@@ -46,6 +52,19 @@ test("what is used up of Throne's is asked of none of Throne's, and that is what
   await expect(went).rejects.toThrow("no: 402")
   expect(asked).toEqual(["large", "mine/big"])
 })
+
+test("what refused once rests once, however often the account that stands in for it is busy", async () => {
+  let n = 0
+  const { asked, rested, all } = ways({
+    large: () => no(402),
+    "mine/big": () => (n++ < 1 ? no(429) : says("Yes.")),
+  })
+  const plan = [large, mine]
+  const got = await askOnce(all, "aside", [{ asked: "large", plan }], call, "{}")
+  expect(got.model).toBe("mine/big")
+  expect(asked).toEqual(["large", "mine/big", "mine/big"])
+  expect(rested.filter((one) => one === "large")).toHaveLength(1)
+}, 20_000)
 
 test("nothing stands in where the person's fallbacks don't have it so; the deployment's next one is asked", async () => {
   const { asked, all } = ways({ large: () => no(500), small: () => says("Yes.") }, false)
@@ -87,4 +106,28 @@ test("the one key that a release before kept is hidden still, and is of no use a
     expect(all.models).toEqual([])
     expect(secrets.has("cloud:model-key")).toBe(false)
   }
+})
+
+test("a tool is given what the model wrote, but for the keys of model accounts; and it takes no time", () => {
+  const masks = [
+    { name: "DB_USER", value: "postgres" },
+    ...Array.from({ length: 60 }, (_, n) => ({ name: `S${n}`, value: `a-secret-of-theirs-${n}` })),
+  ]
+  const keys = [{ name: "MODEL_KEY", value: "sk-of-their-account-1" }]
+  const use = (input: unknown) => ({ type: "tool_use", id: "a", name: "run_code", input })
+  const code = "connect('postgres://localhost', 'sk-of-their-account-1')"
+  expect(withoutSecrets(use({ code }), masks, keys)).toEqual(
+    use({ code: "connect('postgres://localhost', '⟨secret MODEL_KEY⟩')" }),
+  )
+  expect(withoutSecrets({ type: "text", text: "It is postgres." }, masks, keys)).toEqual({
+    type: "text",
+    text: "It is ⟨secret DB_USER⟩.",
+  })
+  const began = performance.now()
+  withoutSecrets(use({ all: Array.from({ length: 295_000 }, () => "") }), masks, keys)
+  expect(performance.now() - began).toBeLessThan(1000)
+  // One that is broken by it is not used at all.
+  expect(withoutSecrets(use({ n: 123456789012 }), [], [{ name: "K", value: "123456789012" }])).toBe(
+    undefined,
+  )
 })

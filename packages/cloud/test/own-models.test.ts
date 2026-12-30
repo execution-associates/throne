@@ -534,3 +534,65 @@ test("of two accounts at one address each has its key, and one that is called an
   await refreshed("anew")
   expect(keys.at(-1)).toBe("sk-the-other-one-1")
 }, 60_000)
+
+test("what was kept before the guard had words of its own is told in Throne's", async () => {
+  script("from before", ["Yes."])
+  const address = await start(ann, "from before")
+  await stands(ann, address, "done")
+  await put(ann, one())
+  const mineToo = await start(ann, "from before, on mine", { model: "mine/big" })
+  await stands(ann, mineToo, "done")
+  await cut()
+  const at = "(SELECT session FROM cloud_lines WHERE record LIKE '%\"from before\"%' LIMIT 1)"
+  const note = (n: number, text: string) => {
+    const record = JSON.stringify({
+      type: "system",
+      subtype: "local_command",
+      content: `<local-command-stdout>${text}</local-command-stdout>`,
+    })
+    return `INSERT INTO cloud_lines(session,n,record) SELECT ${at}, ${n}, '${record}' WHERE ${at} IS NOT NULL`
+  }
+  change(
+    "DELETE FROM kv WHERE key='cloud:in-our-words'",
+    `UPDATE cloud_lines SET record=json_set(record,'$.message.model','acme/m-large') WHERE session=${at} AND record->>'type'='assistant'`,
+    `UPDATE cloud_lines SET record=json_remove(record,'$.asked') WHERE session=${at}`,
+    note(900, "acme: top up at https://acme.example/billing"),
+    note(
+      901,
+      "The models are busy, and there was no answer after trying for a while. Nothing is lost: write again to go on.",
+    ),
+    `UPDATE cloud_agents SET status='{"state":"error","msg":"acme said no"}' WHERE session=${at}`,
+  )
+  await startAgain()
+  const told = await said(ann, address)
+  expect(told).not.toMatch(/acme/i)
+  expect(told).toContain("The model could not answer.")
+  expect(told).toContain("The models are busy")
+  expect((await stands(ann, address, "error")).status.msg).toBe("The model could not answer.")
+  // All that is kept, which is what the person's file is made of.
+  const kept = JSON.stringify(onDisk("cloud_lines"))
+  expect(kept).not.toMatch(/acme/i)
+  expect(kept).toContain("model-large")
+  expect(kept).toContain('\\"model\\":\\"mine/big\\"')
+  // What an own account says from now on is theirs to read, also after the next start.
+  await cut()
+  change(note(902, "mine answered 400: acme is what it is called"))
+  await startAgain()
+  expect(await said(ann, address)).toContain("acme is what it is called")
+}, 90_000)
+
+test("a server that asks for no key takes the word that it was given for one from nobody", async () => {
+  hosts.set("free.example", () => Response.json({ data: [{ id: "big" }] }))
+  await put(ann, one({ name: "free", baseUrl: "https://free.example", key: "localhost" }))
+  await put(ann, one())
+  script("where does it run", [
+    { use: [["create_doc", { title: "Where", text: "http://localhost:3000" }]] },
+    "On localhost.",
+  ])
+  const address = await start(ann, "where does it run")
+  await stands(ann, address, "done")
+  expect(await said(ann, address)).toContain("On localhost.")
+  const { docs } = (await ann.ask("GET", "/api/docs")).body
+  const { id } = docs.find((had: any) => had.title === "Where")
+  expect((await ann.tool("read_doc", { id })).text).toContain("http://localhost:3000")
+}, 60_000)
