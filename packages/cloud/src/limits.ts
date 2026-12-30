@@ -233,6 +233,16 @@ interface Reports {
   /** What this machine's containers may; null for what `LIMITS` says. */
   containers?(of: { machine: string }): Promise<OwnTerms | null>
   contained?(of: Contained): Promise<void>
+  /**
+   * One is to begin, for so long at the most: why it may not, in whole sentences for the person, or
+   * null. What a deployment holds for it, it gives back when `contained` is told.
+   */
+  containing?(of: {
+    machine: string
+    id: string
+    seconds: number
+    size: number
+  }): Promise<string | null>
 }
 
 /** Whose check an isolate is (jobs/host.ts, `check`); undefined for any other isolate. */
@@ -1148,7 +1158,35 @@ export class Limits {
       box.until,
       box.size,
     )
-    return { ...box, ...rest }
+    const no = await this.noRoomFor(box)
+    if (no === null) return { ...box, ...rest }
+    this.boxEnded(box.id, 0)
+    return { limit: "container_minutes", why: no, until: null }
+  }
+  /**
+   * Why the deployment has no room for one of this machine's now, as it says it. One that can't be asked
+   * holds nothing up: what a machine may of its own still binds it.
+   */
+  private async noRoomFor(box: {
+    id: string
+    until: number
+    size: number
+  }): Promise<string | null> {
+    const meter = this.env.METER as Reports | undefined
+    if (!meter) return null
+    const { id, size } = box
+    const seconds = Math.max(1, Math.ceil((box.until - this.now()) / 1000))
+    try {
+      const { machine } = this
+      return await inTime(
+        Promise.resolve(meter.containing!({ machine, id, seconds, size })),
+        10_000,
+      )
+    } catch (error) {
+      if (!/does not implement|is not a function/.test(String(error)))
+        console.error("the meter did not say whether there is room for a container:", String(error))
+      return null
+    }
   }
   /** It is over, since `at`, or never began. Said twice, the first is true. */
   boxEnded(id: string, at = this.now()): void {

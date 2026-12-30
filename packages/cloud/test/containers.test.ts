@@ -644,6 +644,21 @@ test("what programs ask and carry is of their machine's day, as numbers alone, a
   }
 }, 90_000)
 
+test("where the deployment has no room, no container begins, and the person hears its words", async () => {
+  const who = as("account-full-17", true)
+  meter.room = "As many free programs run at this moment as there is room for."
+  try {
+    expect(await does(who, `return yield* all(Command.run(["echo", "low"]))`)).toMatchObject({
+      failed: expect.stringContaining("as there is room for"),
+    })
+    expect(open()).toHaveLength(0)
+    meter.room = null
+    expect(await does(who, `return (yield* Command.run(["echo", "low"])).out`)).toBe("low\n")
+  } finally {
+    meter.room = null
+  }
+}, 90_000)
+
 test("a machine whose container won't end says that it isn't switched off, until it is", async () => {
   const who = as("account-stays-16", true)
   await make(who, "long", `return yield* Command.run(["count", "600000"])`)

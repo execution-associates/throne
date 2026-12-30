@@ -179,6 +179,9 @@ export class TestMeter extends WorkerEntrypoint<Env> {
   containers(of: object) {
     return this.tell("containers", of)
   }
+  containing(of: object) {
+    return this.tell("containing", of)
+  }
   async contained(of: object) {
     await this.tell("contained", of)
   }
