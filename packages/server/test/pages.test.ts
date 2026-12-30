@@ -147,7 +147,7 @@ test("an opened page brings back a pane put away, and keeps its other tabs", asy
   await open.run({ path: join(dir, "a.html"), terminal: "t1" })
   const pane = (await uiState(store)).panes["agent-one"]
   expect(pane.hidden).toBeUndefined()
-  expect(pane.tabs).toEqual(["files", `p:${pageIdOf(null, join(dir, "a.html"))}`])
+  expect(pane.tabs).toEqual([`p:${pageIdOf(null, join(dir, "a.html"))}`, "files"])
 })
 
 test("open_page needs an agent throne runs", async () => {
