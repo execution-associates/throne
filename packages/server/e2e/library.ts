@@ -76,8 +76,11 @@ export async function run(s: System) {
   await sidebar("Winter plan", "Tide map")
   await page.click(pinnedRow("Tide map"))
   await page.waitForFunction(() => location.pathname.startsWith("/library/page/"))
+  // Shared from its own page, as from its agent's pane; and so is a doc.
+  await page.waitForSelector('.bar-controls button[id^="share-trigger-"]')
   await page.click(pinnedRow("Winter plan"))
   await page.waitForFunction((want) => location.pathname === want, {}, `/library/${doc.id}`)
+  await page.waitForSelector(`.bar-controls button[id="doc-share-${doc.id}"]`)
   await page.goto(`${base}/library`)
   await ordered("Winter plan", "Tide map", "Summer plan")
   await sidebar("Winter plan", "Tide map")
