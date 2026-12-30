@@ -53,6 +53,14 @@ test("what is one person's own is refused to her until it has a place for hers, 
   // Of a socket the same, said before it is one.
   for (const path of ["/ws/shell", "/ws/browser", "/ws/net/"])
     expect((await hers.get(path, { headers: { upgrade: "websocket" } })).status).toBe(403)
+  // A stream that the door answers itself is asked the same, as the socket that it is behind it.
+  const events = { headers: { accept: "text/event-stream" } }
+  const chat = await hers.get("/api/chat/stream", events)
+  await chat.body?.cancel()
+  expect(chat.status).toBe(403)
+  const fleet = await hers.get("/api/fleet", events)
+  await fleet.body?.cancel()
+  expect(fleet.status).toBe(200)
   expect((await hers.tool("get_appearance")).isError).toBe(true)
 }, 60_000)
 

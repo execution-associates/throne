@@ -7,7 +7,7 @@
 import { DurableObject } from "cloudflare:workers"
 import { createHash } from "node:crypto"
 import { personRule } from "../../server/src/people.ts"
-import { socketPath, socketsHere } from "../../server/src/people-routes.ts"
+import { routesHere, socketPath, socketsHere } from "../../server/src/people-routes.ts"
 import { askerOf, personOf, sealingKey } from "./address.ts"
 import { Ledger } from "./agents/ledger.ts"
 import { netOf } from "./shell/relay.ts"
@@ -287,7 +287,10 @@ export class Guard extends DurableObject<Env> {
   /** What Settings shows of it and does with it, for the person's own page alone. */
   private async aboutBrowser(request: Request): Promise<Response | undefined> {
     const url = new URL(request.url)
-    if (!/^\/api\/browser(\/forget)?$/.test(url.pathname)) return undefined
+    if (url.pathname !== "/api/browser" && url.pathname !== "/api/browser/forget") return undefined
+    // Answered before the machine, so no route of its own asks whose it is.
+    if (personOf(url) !== undefined && routesHere.get(url.pathname) !== "everybody")
+      return Response.json({ error: "Only the owner has this so far." }, { status: 403 })
     const { browser } = this
     if (!browser || askerOf(url) !== "person") return new Response("not found", { status: 404 })
     const forgets = url.pathname.endsWith("/forget")

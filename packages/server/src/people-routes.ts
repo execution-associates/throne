@@ -88,7 +88,7 @@ export const routesHere = table({
   /page-files/* /api/agent-asks/* /api/chat-queue/mine/take /api/chat-queue/mine/turn
   /api/terminals/:address/transcript/image /api/parked/:id/transcript/image
   /api/secrets/values /api/secrets/import /api/secrets/links /api/secrets/links/* /api/secrets/login
-  /api/secrets/unmask /api/shares /api/cloudflare
+  /api/secrets/unmask /api/shares /api/cloudflare /api/browser /api/browser/forget
   /hooks/in/* /hooks/in/:source /hooks/jobs/* /hooks/jobs/:trigger /hooks/mcp-events/* /hooks/mcp-events/:route
   /bot-mcp /bot/v1/* /hooks/bots/*
 `),
