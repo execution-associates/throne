@@ -1887,6 +1887,7 @@ export const JobPage = Html.component({
       const path = legacy
         ? (trigger.config as { legacy_path: string }).legacy_path
         : (trigger.path ?? `/hooks/jobs/${trigger.id}`)
+      const checks = (trigger.config as { check?: unknown } | null)?.check === true
       const tested = model.tested?.id === trigger.id ? model.tested : null
       const runs = job.recent.filter((run) => run.trigger_id === trigger.id).slice(0, 3)
       return h.div.class("webhook-card flex min-w-0 flex-col gap-2").children(
@@ -1898,13 +1899,21 @@ export const JobPage = Html.component({
             "click",
             JobPageMessage.ClickedCopy({ text: hookUrl(path) }),
           ),
-          Button(h, {
-            kind: "link",
-            label: auth === "bearer" ? "New key" : "New secret",
-            hook: "webhook-rotate",
-          }).on("click", JobPageMessage.ClickedRotate({ id: trigger.id })),
+          !checks &&
+            Button(h, {
+              kind: "link",
+              label: auth === "bearer" ? "New key" : "New secret",
+              hook: "webhook-rotate",
+            }).on("click", JobPageMessage.ClickedRotate({ id: trigger.id })),
         ),
+        checks &&
+          h.p
+            .class("webhook-check text-12 text-muted")
+            .children(
+              `Its webhook.ts says who may call.${trigger.last_check ? ` Last: ${trigger.last_check.outcome}${trigger.last_check.why ? `, ${trigger.last_check.why}` : ""}.` : ""}`,
+            ),
         !legacy &&
+          !checks &&
           h.div.class("flex min-w-0 flex-wrap items-center gap-2").children(
             Segmented(h, {
               label: "Auth",

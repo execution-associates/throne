@@ -52,7 +52,7 @@ export const everyTime: ReadonlySet<string> = new Set([
 
 /** Answers for the person, or decides what needs their answer: no agent has these. */
 const never = new Set(
-  `answer_permission answer_question answer_questions press_dialog_key
+  `answer_permission answer_bot answer_question answer_questions press_dialog_key
   queue_message unqueue_message set_allowed_tools inbox_answer inbox_drop inbox_reopen
   update_settings set_claude_api set_agent_defaults
   report_modal read_secret update_ui_state report_scheme`.split(/\s+/),

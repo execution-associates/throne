@@ -654,8 +654,6 @@ export async function run(s: System) {
     state: "dismissed",
     settled_by: "person",
   })
-  const lines = await askEvents(s.home)
-  assert.equal(new Set(lines.map((one) => one.event_id)).size, lines.length)
 
   // Each change also started the ask watcher once, with the change as its input.
   type Seen = {
@@ -664,17 +662,21 @@ export async function run(s: System) {
     source: string
     ask: { question: string; answer?: unknown }
   }
+  // What is asked meanwhile is another change: both are counted until they agree.
+  let lines = await askEvents(s.home)
   const watched = await s.until(async () => {
     const { runs } = await s.tool<{ runs: Array<{ id: string; status: string }> }>("list_runs", {
       job: "ask watcher",
     })
-    if (runs.length < lines.length || runs.some((one) => one.status !== "succeeded"))
+    lines = await askEvents(s.home)
+    if (runs.length !== lines.length || runs.some((one) => one.status !== "succeeded"))
       return undefined
     return Promise.all(
       runs.map(async (one) => (await s.tool<{ output: Seen }>("get_run", { run: one.id })).output),
     )
   }, "a watcher run for every ask change")
   assert.equal(watched.length, lines.length)
+  assert.equal(new Set(lines.map((one) => one.event_id)).size, lines.length)
   const change = (id: string, kind: string) =>
     watched.find((one) => one.ask_id === id && one.kind === kind)
   expect(change(pushed.id, "raised")).toMatchObject({
@@ -1255,14 +1257,19 @@ async function repositories(s: System) {
   await page.keyboard.down("Control")
   await page.keyboard.press("a")
   await page.keyboard.up("Control")
-  await page.keyboard.type("@opus")
+  // One it closes with runs it too, and is no part of what the agent is told.
+  await page.keyboard.type("look around @opus")
   await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(opus)')
   await page.keyboard.press("Enter")
-  await page.keyboard.type("look around")
   await page.waitForSelector(
-    "xpath///*[contains(@class,'creator-summary') and contains(.,'Claude Code')]",
+    "xpath///*[contains(@class,'creator-summary') and contains(.,'Claude Code (opus)')]",
   )
-  await page.click('form[aria-label="New agent"] button[type="submit"]:not([disabled])')
+  const [asked] = await Promise.all([
+    page.waitForRequest((one) => one.method() === "POST" && one.url().endsWith("/api/agents")),
+    page.click('form[aria-label="New agent"] button[type="submit"]:not([disabled])'),
+  ])
+  const sent = JSON.parse(asked.postData() ?? "{}") as { model?: string; prompt?: string }
+  assert.deepEqual([sent.model, sent.prompt], ["opus", "look around"])
   await page.waitForFunction(() => location.pathname.startsWith("/agent/"))
   const once = new URL(page.url()).pathname.split("/")[2]!
   const { harness, extraArgs } = await s.api<Kept>("agents/defaults")

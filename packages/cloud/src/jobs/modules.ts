@@ -29,7 +29,12 @@ function found(name: string, from: string, files: Readonly<Record<string, string
     if (file === undefined || name.startsWith("/")) throw no(`there is no file ${name}`)
     return `${up}job/${file}`
   }
-  if (name === "throne" || name === "effect" || /^effect\/[A-Za-z/-]+$/.test(name))
+  if (
+    name === "throne" ||
+    name === "throne/webhook" ||
+    name === "effect" ||
+    /^effect\/[A-Za-z/-]+$/.test(name)
+  )
     return `${up}kit/${name}.js`
   if (/^bun(:|$)/.test(name))
     throw no(`${name} is Bun's, and a job in the cloud does not run on Bun. ${elsewhere}`)

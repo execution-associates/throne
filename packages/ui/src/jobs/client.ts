@@ -53,6 +53,14 @@ export const Trigger = Schema.Struct({
   kind: TriggerKind,
   config: Schema.Unknown,
   auth: Schema.optionalKey(HookAuth),
+  /** What its job's own check last came to (webhook.ts), since throne started. */
+  last_check: Schema.optionalKey(
+    Schema.Struct({
+      at: Schema.Number,
+      outcome: Schema.String,
+      why: Schema.optionalKey(Schema.String),
+    }),
+  ),
   /** A webhook's path, where it is not `/hooks/jobs/<id>`. */
   path: Schema.optionalKey(Schema.String),
   enabled: Schema.Boolean,

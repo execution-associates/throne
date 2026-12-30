@@ -863,3 +863,39 @@ test("without anybody to report to, the log says it, and nothing of what the mac
   expect(line).toContain('"most":0')
   expect(line).not.toContain("mirror")
 }, 60_000)
+
+test("strangers' knocks at jobs' own checks spend a part of their own, and leave each webhook and who is known theirs", () => {
+  const { limits, told, clock } = counting({ cpu_minutes: 1, check_minutes: 0.04 })
+  let n = 0
+  const at = (job: string, who: "new" | "known") => `check:${who}:m1:${job}:code:1`
+  const knock = (job: string, who: "new" | "known", ms: number) => {
+    const isolate = at(job, who)
+    const id = `k${n++}`
+    if (limits.check(isolate)) return false
+    limits.begins(id, isolate, 500)
+    limits.over(id)
+    limits.measured(isolate, ms)
+    return true
+  }
+  const many = (job: string, who: "new" | "known") => {
+    let times = 0
+    while (times < 100 && knock(job, who, 100)) times++
+    return times
+  }
+  // Of 2,400 ms strangers have a quarter at one webhook, and a half at all.
+  expect(many("harbor", "new")).toBe(6)
+  expect(many("reef", "new")).toBe(6)
+  expect(many("tide", "new")).toBe(0)
+  // Who was let in lately goes on at each of them, up to a half of it at one.
+  expect(many("harbor", "known")).toBe(6)
+  expect(knock("reef", "known", 100)).toBe(true)
+  expect(told.map((one) => one.limit)).toEqual(["check_minutes"])
+  expect(told[0]!.why).toContain("webhooks with a key too")
+  // And all else is as if there had been none.
+  limits.begins("run", "job:m1:job", 59_900)
+  limits.over("run")
+  limits.measured("job:m1:job", 59_900)
+  expect(limits.may("compute")).toBeNull()
+  clock.now += 12 * 3600_000
+  expect(limits.check(at("tide", "new"))).toBeNull()
+})

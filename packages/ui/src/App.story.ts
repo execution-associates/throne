@@ -255,53 +255,16 @@ describe("the app", () => {
     }),
   )
 
-  it.effect(
-    "the Inbox opened on an agent's page starts at that agent's ask; with none waiting, at the first",
-    () =>
-      Effect.gen(function* () {
-        const of = (id: string, title: string) =>
-          ask(id, 0, { bot: "", agent: { address: title, title, source: "tool" } })
-        const opened = function* (page: string) {
-          const s = yield* story(agentRoute(page))
-          s.send(
-            AppMessage.ChangedFleet({
-              fleet: fleetOf(working("t1"), working("t2"), working("t3")),
-            }),
-          )
-          for (const one of [MarkSeen, LoadChanges, LoadTranscript])
-            while (s.pending.some((run) => run.command.name === one.name))
-              s.resolve(one, Component.noop)
-          s.send(
-            AppMessage.LoadedAsks({
-              rev: 0,
-              asks: [ask("b1", 0), of("t2a", "t2"), of("t1a", "t1")],
-              now: 0,
-            }),
-          )
-          s.send(AppMessage.OpenedInbox())
-          return s
-        }
-        const asked = yield* opened("t1")
-        const ids = waiting(shownWorld(asked.model)).map((one) =>
-          one.kind === "ask" ? one.ask.id : "",
-        )
-        assert.strictEqual(ids.filter((id) => id !== "").length, 3)
-        assert.strictEqual(ids[asked.model.focusCard], "t1a")
-        const quiet = yield* opened("t3")
-        assert.strictEqual(quiet.model.focusCard, 0)
-      }),
-  )
-
-  it.effect("the Inbox opened on a bot's page starts at that bot's ask", () =>
+  it.effect("the Inbox opens at the newest ask, on the page of a bot with an older one too", () =>
     Effect.gen(function* () {
       const s = yield* story(botRoute("kit", "chat"))
       s.send(
         AppMessage.LoadedAsks({
           rev: 0,
           asks: [
-            ask("o1", 0, { bot: "other" }),
             ask("k1", 0, { bot: "kit" }),
-            ask("t1a", 0, { bot: "", agent: { address: "t1", title: "t1", source: "tool" } }),
+            ask("o1", 240, { bot: "other" }),
+            ask("t1a", 120, { bot: "", agent: { address: "t1", title: "t1", source: "tool" } }),
           ],
           now: 0,
         }),
@@ -309,7 +272,7 @@ describe("the app", () => {
       s.send(AppMessage.OpenedInbox())
       const ids = waiting(shownWorld(s.model)).map((one) => (one.kind === "ask" ? one.ask.id : ""))
       assert.strictEqual(ids.length, 3)
-      assert.strictEqual(ids[s.model.focusCard], "k1")
+      assert.strictEqual(ids[s.model.focusCard], "o1")
     }),
   )
 

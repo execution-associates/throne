@@ -147,11 +147,13 @@ export function openOf(address: string): Open | undefined {
   const url = new URL(address)
   if (url.host !== nobodys || url.protocol !== "https:") return undefined
   const [, path, hooks, sign] = hook.exec(url.pathname) ?? []
+  // A job's own check may be asked by GET (server/src/jobs/hook.ts): its machine says so, and else 405 as here.
+  const gets = path?.startsWith("/hooks/jobs/") ? ["GET", "HEAD"] : []
   if (path && hooks)
     return {
       machine: hooks,
-      url: `https://${askers.nobody}${path}`,
-      method: ["POST"],
+      url: `https://${askers.nobody}${path}${url.search}`,
+      method: ["POST", ...gets],
       frame: false,
       path,
       mark: sign!,

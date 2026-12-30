@@ -27,6 +27,8 @@ interface Sockets {
   getWebSockets(tag: string): WebSocket[]
 }
 
+/** How often the pages of a guard were told of the fleet. */
+const told = new WeakMap<Sockets, number>()
 /** In the guard: a page's socket, told the fleet as it is. */
 export async function joinLive(
   request: Request,
@@ -40,13 +42,22 @@ export async function joinLive(
     return new Response("expected a websocket", { status: 400 })
   const { 0: client, 1: server } = new WebSocketPair()
   held.acceptWebSocket(server, [live])
-  if (live === "fleet") server.send(await fleet())
+  if (live === "fleet") {
+    // One that was told meanwhile may be newer than this or older: then it is asked for again, so that
+    // the last that the page hears is how things stand.
+    for (let n = 0; n < 5; n++) {
+      const was = told.get(held)
+      server.send(await fleet())
+      if (was === told.get(held)) break
+    }
+  }
   // The page reads then what it missed. The machine is not woken for it.
   if (live === "chat") server.send(`event: hello\ndata: {"events_cursor":"0"}\n\n`)
   return new Response(null, { status: 101, webSocket: client })
 }
 /** In the guard: every open page is sent `frame`, an event of its stream. Answers how many there are. */
 export function tellLive(held: Sockets, live: Live, frame: string): number {
+  if (live === "fleet") told.set(held, (told.get(held) ?? 0) + 1)
   const open = held.getWebSockets(live)
   for (const one of open)
     try {

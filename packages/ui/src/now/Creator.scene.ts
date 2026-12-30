@@ -1165,6 +1165,47 @@ describe("a kept draft the form opens differently", () => {
     }),
   )
 
+  it.effect("a model the prompt closes with runs it", () =>
+    Effect.gen(function* () {
+      const s = yield* open()
+      s.resolve(LoadDraft, CreatorMessage.LoadedDraft({ draft: "lint . ^zai/glm-5.4" }))
+      settled(s.resolve(LoadAgentDefaults, CreatorMessage.LoadedDefaults({ defaults })))
+      s.expect(Locator.text("(zai/glm-5.4)", { exact: false })).toExist()
+      create(s)
+      s.emitted(
+        CreatorEvents.Created({
+          kind: "scratch",
+          title: "lint .",
+          prompt: "lint .",
+          project: "scratch",
+          cwd: "lint-0001",
+          branch: null,
+          base: "",
+          worktree: false,
+          repos: [],
+          machine: "devbox",
+          profile: "",
+          command: "",
+          prefix: "",
+          pickedProfile: "",
+          harness: "omp",
+          keepArgs: false,
+          model: "zai/glm-5.4",
+          effort: "",
+          preset: "",
+          planMode: false,
+          archiveWhenFinished: false,
+          autoTitle: null,
+          named: false,
+          extraArgs: "",
+          attachments: [],
+          openAfter: true,
+          updateBase: false,
+        }),
+      )
+    }),
+  )
+
   it.effect("a leading model no list has holds Create, and never runs another in its place", () =>
     Effect.gen(function* () {
       const s = yield* open()

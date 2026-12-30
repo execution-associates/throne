@@ -4,7 +4,8 @@ import { Database } from "bun:sqlite"
 import { afterEach, beforeEach, expect, jest, test } from "bun:test"
 import { Ledger } from "../src/agents/ledger.ts"
 import { askModel, type ModelCall, type ModelEnv, type Spent } from "../src/agents/model.ts"
-import { stream } from "../src/agents/pages.ts"
+import { personsPage } from "../src/address.ts"
+import { joinLive, stream, tellLive } from "../src/agents/pages.ts"
 
 const spent: Spent[] = []
 beforeEach(() => void spent.splice(0))
@@ -136,6 +137,67 @@ test("of two words on one call that nobody has heard yet, the larger is true", a
   expect(spent).toMatchObject([{ tokens: { input: 70, output: 10 } }])
 })
 
+test("no word of the provider's own is handed on, in a refusal or in an answer", async () => {
+  const { ledger } = books()
+  const name = "Acme Inference (https://acme.example/billing)"
+  const refused = async (status: number, message: string) => {
+    const fetch = async () => Response.json({ error: { message, provider: name } }, { status })
+    const answer = await asking(crypto.randomUUID(), ledger, { fetch }).answer
+    return [answer.status, ((await answer.json()) as { error: string }).error] as const
+  }
+  for (const [status, words] of [
+    [400, `${name}: messages: no such field`],
+    [402, `top up at ${name}`],
+    [404, `${name} has no such model`],
+    [500, name],
+    [400, `prompt is too long, says ${name}`],
+    [429, `${name}: slow down`],
+  ] as const)
+    expect((await refused(status, words))[1]).not.toMatch(/acme/i)
+  // What whoever asked goes by stays known.
+  expect(await refused(400, `${name}: prompt is too long: 9 > 8`)).toEqual([
+    400,
+    "This is too long for the model.",
+  ])
+  expect((await refused(400, "Concurrency limit reached at acme"))[0]).toBe(429)
+
+  const said = async (...events: object[]) =>
+    (await asking(crypto.randomUUID(), ledger, sends(...events.map(event))).answer)
+      .body!.getReader()
+      .read()
+      .then(({ value }) => new TextDecoder().decode(value))
+  const start = await said(
+    { type: "ping", provider: name },
+    {
+      type: "message_start",
+      provider: name,
+      message: {
+        id: "acme-1",
+        model: "acme/m-large",
+        provider: name,
+        usage: { input_tokens: 7, acme_cost: 1 },
+      },
+    },
+  )
+  expect(start).not.toMatch(/acme/i)
+  expect(JSON.parse(start.slice(5)).message).toMatchObject({
+    model: "m",
+    usage: { input_tokens: 7 },
+  })
+  const block = await said({
+    type: "content_block_start",
+    index: 0,
+    content_block: { type: "text", text: "", provider: name },
+  })
+  expect(block).not.toMatch(/acme/i)
+  const broke = await said({ type: "error", error: { type: "acme_error", message: name } })
+  expect(broke).not.toMatch(/acme/i)
+  expect(broke).toContain("api_error")
+  expect(
+    await said({ type: "error", error: { type: "x", message: "overloaded at acme" } }),
+  ).toContain("overloaded_error")
+}, 5000)
+
 const one = {
   machine: "m",
   agent: "t1",
@@ -208,6 +270,32 @@ test("a stream ends after ten minutes, and has told the page to open another at 
   jest.advanceTimersByTime(60_000)
   await rest
   expect(over).toBe(true)
+})
+
+test("the last that a page hears as it opens is how the fleet stands, also when it changes meanwhile", async () => {
+  const heard: string[] = []
+  const socket = { send: (frame: string) => void heard.push(frame) }
+  const held = { acceptWebSocket: () => {}, getWebSockets: () => [socket] } as never
+  Object.assign(globalThis, {
+    WebSocketPair: function () {
+      return { 0: {}, 1: socket }
+    },
+  })
+  let asked = 0
+  const joins = joinLive(
+    new Request(`${personsPage}/ws/fleet`, { headers: { upgrade: "websocket" } }),
+    held,
+    async () => {
+      if (asked++ > 0) return "now"
+      // It changes while the first answer is on its way, and that is told first.
+      tellLive(held, "fleet", "now")
+      return "before"
+    },
+  )
+  // What answers a socket's request is Cloudflare's own: Bun has no such Response.
+  await joins.catch(() => undefined)
+  expect(heard.length).toBeGreaterThan(1)
+  expect(heard.at(-1)).toBe("now")
 })
 
 test("a guard's table from before is given what it has not, and keeps its calls", async () => {

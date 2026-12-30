@@ -24,6 +24,18 @@ describe("a pane's side area", () => {
     ])
   })
 
+  it("shows the browser as its agent has one, where the person put it, and after the Asks", () => {
+    expect(tabsOf(["a"], undefined, ["files", "browser"])).toEqual(["files", "browser", "t:a"])
+    const all = ["files", "browser", "asks"] as const
+    expect(tabsOf(["a"], ["t:a", "browser", "files"], all)).toEqual([
+      "asks",
+      "t:a",
+      "browser",
+      "files",
+    ])
+    expect(tabsOf(["a"], ["browser", "files", "t:a"], ["files"])).toEqual(["files", "t:a"])
+  })
+
   it("keeps a page's tab while the pane keeps that page", () => {
     expect(tabsOf(["a"], ["p:x1", "t:a", "p:gone"], ["files"], ["x1"])).toEqual([
       "files",
@@ -41,9 +53,9 @@ describe("a pane's side area", () => {
     expect(tabsOf([], undefined, ["files"])).toEqual(["files"])
   })
 
-  it("has its Asks while any are open: where the person put them, else after the kept tabs", () => {
-    expect(tabsOf(["a"], ["files", "t:a"], ["files", "asks"])).toEqual(["files", "t:a", "asks"])
-    expect(tabsOf(["a"], ["asks", "files", "t:a"], ["files", "asks"])).toEqual([
+  it("has its Asks first while any are open, wherever they were kept", () => {
+    expect(tabsOf(["a"], ["files", "t:a"], ["files", "asks"])).toEqual(["asks", "files", "t:a"])
+    expect(tabsOf(["a"], ["files", "asks", "t:a"], ["files", "asks"])).toEqual([
       "asks",
       "files",
       "t:a",
@@ -54,7 +66,8 @@ describe("a pane's side area", () => {
 
   it("shows its Asks while they are open, then the tab shown before an ask brought them forward", () => {
     const pane = { selected: "asks", back: "files" }
-    expect(shownTab(["files", "t:a", "asks"], pane)).toBe("asks")
+    expect(shownTab(["asks", "files", "t:a"], pane)).toBe("asks")
+    expect(shownTab(["asks", "files", "t:a"], undefined)).toBe("asks")
     expect(shownTab(["files", "t:a"], pane)).toBe("files")
     expect(shownTab(["files", "t:a"], { selected: "asks" })).toBe("t:a")
     expect(shownTab(["files", "t:a"], { selected: "files", back: "t:a" })).toBe("files")
