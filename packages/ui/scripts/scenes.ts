@@ -10,15 +10,7 @@ import { join, resolve } from "node:path"
 import puppeteer, { type Page } from "puppeteer-core"
 import { edits } from "./scenes/edits.ts"
 import { grab } from "./scenes/grab.ts"
-import {
-  assistant,
-  chat,
-  connections,
-  desk,
-  type Frame,
-  now,
-  phone,
-} from "./scenes/world.ts"
+import { assistant, chat, connections, desk, type Frame, now, phone } from "./scenes/world.ts"
 
 const ui = resolve(import.meta.dirname, "..")
 const out = resolve(ui, "../../.dev/scenes")
@@ -127,8 +119,8 @@ const open = async (one: Frame, [width, height]: readonly [number, number], ligh
   await Bun.sleep(700)
   if (one.without !== undefined)
     await page.evaluate((heading) => {
-      for (const one of document.querySelectorAll("h3"))
-        if (one.textContent === heading) one.parentElement!.remove()
+      for (const title of document.querySelectorAll("h3"))
+        if (title.textContent === heading) title.parentElement!.remove()
     }, one.without)
   return page
 }
