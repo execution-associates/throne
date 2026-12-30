@@ -341,7 +341,8 @@ export class Box extends DurableObject<Env> {
       await this.finish("It was ended with its run.")
       this.heard.clear()
       if (waits) {
-        for (const [name] of [...this.kv.list({ prefix: "program:" })]) this.kv.delete(name)
+        const kept = Array.from(this.kv.list({ prefix: "program:" }), ([name]) => name)
+        for (const name of kept) this.kv.delete(name)
         this.kv.delete("state")
       } else await this.ctx.storage.deleteAll()
       await this.ctx.storage.deleteAlarm()

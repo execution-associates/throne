@@ -330,16 +330,14 @@ export const placeOf = (route: AppRoute): Place => {
 /** A route to something of another machine's: that machine, and where it is there. */
 export const onOther = (
   route: AppRoute,
-): { readonly machine: string; readonly to: string } | undefined => {
+): { readonly machine: string; readonly to: string; readonly route: AppRoute } | undefined => {
   const params = (route as { readonly params?: Readonly<Record<string, string>> }).params
   for (const [name, value] of Object.entries(params ?? {})) {
     if (typeof value !== "string") continue
     const { machine, key: local } = keyOff(value)
-    if (machine !== undefined)
-      return {
-        machine,
-        to: href({ ...route, params: { ...params, [name]: local } } as unknown as AppRoute),
-      }
+    if (machine === undefined) continue
+    const there = { ...route, params: { ...params, [name]: local } } as unknown as AppRoute
+    return { machine, to: href(there), route: there }
   }
   return undefined
 }

@@ -19,7 +19,9 @@ export async function jobKit(): Promise<string> {
       bare: join(cloud, "src/jobs/bare.ts"),
       part: join(cloud, "src/jobs/part.ts"),
       code: join(cloud, "src/apps/code.ts"),
+      check: join(cloud, "src/jobs/check.ts"),
       schema: join(cloud, "src/apps/schema.ts"),
+      "throne/webhook": join(server, "src/jobs/sdk/webhook.ts"),
       throne: join(server, "src/jobs/sdk/index.ts"),
       effect: "effect",
     }

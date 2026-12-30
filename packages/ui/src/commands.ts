@@ -5,7 +5,7 @@ import { shownName } from "./domain/machineId.ts"
 import { lookAgain } from "./machines/follow.ts"
 import { tellOutcome } from "./machines/known.ts"
 import { machines, offers, setSaid, type Steady, steady } from "./machines/machines.ts"
-import { askedHere, offerShell } from "./linux/shell.ts"
+import { askedHere, hearTrouble, offerShell, tryAgain } from "./linux/shell.ts"
 import { readOffers } from "./machines/offers.ts"
 import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
@@ -1711,4 +1711,20 @@ export const ThemeMenuChoice = Command.make(
                 ? AppMessage.DeletedTheme({ id })
                 : Component.noop,
     ),
+)
+
+/** Why this browser's own terminals aren't there, as that comes and goes. */
+export const shellTroubles = Stream.callback<AppMessage>((queue) =>
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      hearTrouble((trouble) => Queue.offerUnsafe(queue, AppMessage.HeardShellTrouble({ trouble }))),
+    ),
+    (end) => Effect.sync(end),
+  ),
+)
+export const TryShellAgain = Command.make("shell/TryAgain", {}, () =>
+  Effect.sync(() => {
+    tryAgain()
+    return Component.noop
+  }),
 )

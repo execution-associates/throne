@@ -305,6 +305,7 @@ export class Machine extends DurableObject<Env> {
       host: this.env.HOST,
       programs: this.env.BOXES,
       files: () => this.parts.files,
+      site: this.env.SITE,
       most: this.most,
       full: () => this.full(),
       fullFor: (steps) => this.fullFor(steps),

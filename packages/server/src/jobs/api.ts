@@ -73,14 +73,20 @@ const guarded =
     }
   }
 
+const WebhookConfig = S.Struct({
+  check: optional(S.Boolean),
+  secrets: optional(S.Array(S.String)),
+  get: optional(S.Boolean),
+  answer_seconds: optional(S.Number),
+})
 const scriptHelp =
-  'A job is written with Effect and throne\'s library, main.ts: `import { Effect, Schema } from "effect"; import { Script, Step } from "throne"; export default Script.make("name", { input: Schema.Struct({...}), output: Schema.Struct({...}), run: Effect.fn(function* (input) { const rows = yield* Step.run("read", readRows); return {...} }) })`. input and output are its contract (any JSON when left out): values are checked by them as they come and go, and throne keeps them with the revision. Its types are checked as it is saved, with TypeScript\'s strict rules: a save with a type error is refused, and rejected says where. For a job others name, put `export const resize = Script.define("resize", { input, output })` in a file of its own (parts.ts), give both sides that file, and export default resize.handler((input) => effect); then resize.call(input) runs it and answers what it answered, failing with CallError when it fails, and resize.start(input) does not wait. A change to a contract is saved with everything that uses it: save_jobs. Step.run(name, [{description, retries, backoff, timeout, error, retryWhen, success}], effect) does work once per run and keeps its answer: a replay (after a sleep, a wait, a restart) answers it without running it again, so keep what touches the world in steps, and what is outside them the same on every replay. A step\'s answer is JSON, or give its `success` schema; a step that can fail names how in `error` (a Schema.TaggedError), and that failure is the same after a replay, so catchTag works on it. Step.forEach(items, (item) => effect, {concurrency}) runs steps for each of a list. sleep("2 hours") and waitFor(topic, {schema, timeout}) wait through restarts with the script stopped (send_run_event wakes a waitFor); Effect.sleep and Effect.retry last only while it runs, so they belong inside a step, and sleep, waitFor and call between steps, never in one. A step\'s timeout interrupts its work before the next try, as losing an Effect.race does. secret("NAME") is one its settings name, as a Redacted value; self is this run. Command.run([program, ...args], {cwd, env, stdin, log, files, keep}) runs a program: files are the paths it needs, looked for before it begins, and keep those it leaves; Command.unit("x.service") a systemd user unit, waiting until it ends. tellBot(name, text) messages a bot once; push("NAME", {id, title, from, text, note, data, facts}) sends to a webhook its settings bind as NAME, once; agent({repo, prompt}) starts an agent, whose done({timeout}) waits until it stops working; ask({state, questions}) asks a decision model. Each fails with ThroneError. Give each a short literal description where it takes one: Shape shows it. For a drawing of your own, `import type { Workflow } from "throne"` and `export const workflow = [{id:"read", description:"Read notes"}, {id:"save", description:"Record totals", step:"window"}] satisfies Workflow`: display only, step linking a stage to a step\'s name, next:{"More":"read","Done":"save"} to branch, next:{} to stop. It takes no npm packages but effect, only its own files and the modules Bun and Node come with. It runs on this machine as throne\'s user. A restart of throne never fails a run: the part it cut off runs again when throne starts. A step\'s retries try that step again; settings.retries runs a whole failed run again.'
+  'A job is written with Effect and throne\'s library, main.ts: `import { Effect, Schema } from "effect"; import { Script, Step } from "throne"; export default Script.make("name", { input: Schema.Struct({...}), output: Schema.Struct({...}), run: Effect.fn(function* (input) { const rows = yield* Step.run("read", readRows); return {...} }) })`. input and output are its contract (any JSON when left out): values are checked by them as they come and go, and throne keeps them with the revision. Its types are checked as it is saved, with TypeScript\'s strict rules: a save with a type error is refused, and rejected says where. For a job others name, put `export const resize = Script.define("resize", { input, output })` in a file of its own (parts.ts), give both sides that file, and export default resize.handler((input) => effect); then resize.call(input) runs it and answers what it answered, failing with CallError when it fails, and resize.start(input) does not wait. A change to a contract is saved with everything that uses it: save_jobs. Step.run(name, [{description, retries, backoff, timeout, error, retryWhen, success}], effect) does work once per run and keeps its answer: a replay (after a sleep, a wait, a restart) answers it without running it again, so keep what touches the world in steps, and what is outside them the same on every replay. A step\'s answer is JSON, or give its `success` schema; a step that can fail names how in `error` (a Schema.TaggedError), and that failure is the same after a replay, so catchTag works on it. Step.forEach(items, (item) => effect, {concurrency}) runs steps for each of a list. sleep("2 hours") and waitFor(topic, {schema, timeout}) wait through restarts with the script stopped (send_run_event wakes a waitFor); Effect.sleep and Effect.retry last only while it runs, so they belong inside a step, and sleep, waitFor and call between steps, never in one. A step\'s timeout interrupts its work before the next try, as losing an Effect.race does. secret("NAME") is one its settings name, as a Redacted value; self is this run. Command.run([program, ...args], {cwd, env, stdin, log, files, keep}) runs a program: files are the paths it needs, looked for before it begins, and keep those it leaves; Command.unit("x.service") a systemd user unit, waiting until it ends. tellBot(name, text) messages a bot once; push("NAME", {id, title, from, text, note, data, facts}) sends to a webhook its settings bind as NAME, once; agent({repo, prompt}) starts an agent, whose done({timeout}) waits until it stops working; ask({state, questions}) asks a decision model. Each fails with ThroneError. Give each a short literal description where it takes one: Shape shows it. For a drawing of your own, `import type { Workflow } from "throne"` and `export const workflow = [{id:"read", description:"Read notes"}, {id:"save", description:"Record totals", step:"window"}] satisfies Workflow`: display only, step linking a stage to a step\'s name, next:{"More":"read","Done":"save"} to branch, next:{} to stop. It takes no npm packages but effect, only its own files and the modules Bun and Node come with. It runs on this machine as throne\'s user. A restart of throne never fails a run: the part it cut off runs again when throne starts. A step\'s retries try that step again; settings.retries runs a whole failed run again. A webhook whose callers prove themselves in a way of their own, or first ask something, is checked by a second file, webhook.ts, which runs on each request before a run begins, at once (no async, no network, no log, half a second) and imports only throne/webhook: `import { accept, answer, check, json, refuse, signed } from "throne/webhook"; export default check(({ headers, body, bytes, query, at }, secrets) => { const said = json(body) as { type?: string; challenge?: string; id?: string } | undefined; if (said?.type === "hello") return answer({ body: said.challenge }); const time = headers["x-time"]; return signed({ secret: secrets.NAME!, signature: headers["x-signature"], prefix: "v0=", message: ["v0:", time ?? "", ":", bytes], time }) ? accept(said?.id ? { id: said.id } : {}) : refuse("signature") })`. signed compares an HMAC (algorithm sha256, sha1 or sha512; encoding hex or base64) safely over the parts the service signs, and refuses a time over five minutes off (within: seconds); a request signed so begins one run, sent again or not: where a service signs neither a time nor an id, two deliveries that are alike are one, and last_check says duplicate; accept takes the delivery\'s own id beside that, only one that is itself signed, and input, the run\'s instead of the body; json is the body read, undefined where it is none; refuse answers 401 and answer what it says, and neither begins a run. add_trigger then has {check: true, secrets: ["NAME"]}, of those the settings name; get_job\'s last_check and test_webhook say what it came to.'
 
 const pipelineHelp =
   'Makes it a pipeline, which wires scripts and services together: throne moves items along that wiring and draws it. main.ts: `import { Pipeline } from "throne"; import * as parts from "./parts.ts"; export default Pipeline.make("name", [ ...lines ])`. It only wires, and is read once at each save; its parts are the definitions (Script.define, Service.define) their own jobs are written from, so the types say whether one takes what the one before gives, and a save is refused where it does not or where a job has another contract. Where items come from: Pipeline.from(service, {title}): what it emits, title being what the map calls it; every("5 minutes", script), cron(expr, zone, script), event("ask_changed" | "run_ended" | "agent_idle", match, script): what the script answers, each with an id once (a schedule gives it {due}, an event the event); started(script): what it answers whenever something of its own starts it; webhook(name, schema), an existing one; merge("name", [a, b]). botJob(name) shows a bot\'s job, its bot still in charge. On the way: .to(script, {title, atOnce}) goes on with its answers, a list one by one, null not at all; .where({field, op, value}); .gather({by: "facts.thread", quiet: "30 seconds", most: "5 minutes"}) before a script that takes a list; .decide("name", {rules, otherwise, questions, model, context: text or a script that answers it}) then .on("deliver" | "digest" | "log"); .digest(["06:00"], {zone}); .instructions(text); .expect({within: "10 minutes", every: "1 day"}) alerts when that line is stuck. Where they end: .to(Pipeline.duet(channel)), bot(name), project(name), which read an item\'s text (or note), title and from. A field is a path into the item, checked against its type. For one that is called and answers: `export const grow = Pipeline.define("grow", {input, output})`, and export default grow.wire(({input, answer}) => [input.to(double).to(answer)]); then grow.call(input), run_job, or .to(grow) in another. The jobs and webhooks it names must be there first. A save that takes away a line items still wait on is refused.'
 
 const triggerHelp =
-  'schedule: {cron: "30 7 * * 1-5", time_zone: "America/Los_Angeles"} | {once_at: ISO time} | {every_seconds}; webhook: {} (answers its key or secret once; auth says how callers prove themselves); event: {event: "agent_idle" | "run_ended" | "ask_changed", match?: {repo, title, job, status, kind, source, state, asker, ask_id}}; an ask_changed run\'s input carries the change\'s ask_id, kind (raised, revised, answered, dismissed, reopened, expired, withdrawn), source (agent or bot), state, asker and the whole ask (alert: true on throne\'s own notices, which take no answer)'
+  'schedule: {cron: "30 7 * * 1-5", time_zone: "America/Los_Angeles"} | {once_at: ISO time} | {every_seconds}; webhook: {} (answers its key or secret once; auth says how callers prove themselves), or {check: true, secrets: ["NAME"]} (and get: true if it asks by GET, which the check can only answer) where a service signs in a way of its own or asks something first: the job\'s webhook.ts says who may call (create_job says how to write it) and there is no key; {answer_seconds: 1 to 10} keeps the caller waiting that long for the run\'s answer, {status, headers, body}, and else answers 202; event: {event: "agent_idle" | "run_ended" | "ask_changed", match?: {repo, title, job, status, kind, source, state, asker, ask_id}}; an ask_changed run\'s input carries the change\'s ask_id, kind (raised, revised, answered, dismissed, reopened, expired, withdrawn), source (agent or bot), state, asker and the whole ask (alert: true on throne\'s own notices, which take no answer)'
 
 export function jobActions(deps: {
   readonly store: JobStore
@@ -105,6 +111,8 @@ export function jobActions(deps: {
   readonly hookNames?: (ids: ReadonlyArray<string>) => Promise<ReadonlyMap<string, string>>
   /** A webhook's path, where it is not `/hooks/jobs/<trigger>`. */
   readonly hookPath?: (trigger: string) => string
+  /** The whole address that a path of throne's is reached at from outside. */
+  readonly url?: (path: string) => string
   /** Where jobs run, when it is not a machine: what to know of it, and why a job cannot be there. */
   readonly here?: {
     readonly note: string
@@ -120,11 +128,21 @@ export function jobActions(deps: {
   const answered = (id: string, key: string, auth: HookAuth) => ({
     webhook: { path: deps.hookPath?.(id) ?? `/hooks/jobs/${id}`, key, auth },
   })
-  /** A trigger as it is shown: with its address, where that says more than its id. */
-  const shown = (trigger: Trigger) =>
-    deps.hookPath && trigger.kind === "webhook"
-      ? { ...trigger, path: deps.hookPath(trigger.id) }
-      : trigger
+  /** Where a webhook without a key is, for whoever gives the service its address. */
+  const whole = (id: string) => {
+    const path = deps.hookPath?.(id) ?? `/hooks/jobs/${id}`
+    return { path, ...(deps.url ? { url: deps.url(path) } : {}) }
+  }
+  /** A trigger as it is shown: with its address, where that says more than its id, and what its check last came to. */
+  const shown = (trigger: Trigger) => {
+    if (trigger.kind !== "webhook") return trigger
+    const last = deps.hooks?.checks?.last.get(trigger.id)
+    return {
+      ...trigger,
+      ...(deps.hookPath ? { path: deps.hookPath(trigger.id) } : {}),
+      ...(last === undefined ? {} : { last_check: last }),
+    }
+  }
   /** Refuses what cannot run where jobs run. */
   const allowed = (spec: JobSpec) => {
     const why = deps.here?.refuses(spec)
@@ -874,19 +892,22 @@ export function jobActions(deps: {
         return {
           trigger: shown(made.trigger),
           ...(made.key === undefined ? {} : answered(made.trigger.id, made.key, made.trigger.auth)),
+          ...(kind === "webhook" && made.key === undefined
+            ? { webhook: { ...whole(made.trigger.id), check: true } }
+            : {}),
         }
       }),
     }),
     action({
       name: "update_trigger",
       description:
-        "Turn a trigger on or off, change a schedule's or an event's config, or change a webhook's auth kind: a new kind gets a new key or secret, answered this once, and the old one stops working at once.",
+        "Turn a trigger on or off, change a schedule's or an event's config, or change a webhook's auth kind or its config (check, secrets, get, answer_seconds; {} goes back to a key): a new kind gets a new key or secret, answered this once, and the old one stops working at once.",
       method: "PATCH",
       path: "triggers/:trigger",
       input: S.Struct({
         trigger: S.String,
         enabled: optional(S.Boolean),
-        config: optional(S.Union([ScheduleConfig, EventConfig])),
+        config: optional(S.Union([ScheduleConfig, EventConfig, WebhookConfig])),
         auth: optional(Auth),
       }),
       run: guarded(async ({ trigger, ...patch }) => {
@@ -938,17 +959,28 @@ function testWebhook(store: JobStore, hooks: HookDeps): ThroneAction {
   return action({
     name: "test_webhook",
     description:
-      "Send a webhook trigger a test POST, keyed or signed as its auth kind says, through the webhook's own handler: it starts a run as a caller's would. body: the JSON to send ({test: true, sent_at} when left out). Answers the status and the answer the webhook gave (202 {run_id} when it started a run).",
+      "Send a webhook trigger a test POST, keyed or signed as its auth kind says, through the webhook's own handler: it starts a run as a caller's would. body: the JSON to send ({test: true, sent_at} when left out); text: a body that is no JSON, sent as it stands. One with its job's own check gets the headers given, as its service would send them, and method GET and a query (a=1&b=2) where it takes them, and check says what the check came to. Answers the status and the answer the webhook gave (202 {run_id} when it started a run).",
     method: "POST",
     path: "triggers/:trigger/test",
-    input: S.Struct({ trigger: S.String, body: optional(S.Unknown) }),
-    run: guarded(async ({ trigger, body }) => {
+    input: S.Struct({
+      trigger: S.String,
+      body: optional(S.Unknown),
+      text: optional(S.String),
+      headers: optional(S.Record(S.String, S.String)),
+      method: optional(S.Literals(["POST", "GET"])),
+      query: optional(S.String),
+    }),
+    run: guarded(async ({ trigger, body, text: plain, headers: given, method = "POST", query }) => {
       const found = await store.trigger(trigger)
       if (!found || found.kind !== "webhook") throw new JobError(`no webhook ${trigger}`, 404)
+      const checks = (found.config as { check?: boolean }).check === true
       const bytes = new TextEncoder().encode(
-        JSON.stringify(body ?? { test: true, sent_at: new Date().toISOString() }),
+        plain ?? JSON.stringify(body ?? { test: true, sent_at: new Date().toISOString() }),
       )
-      const headers: Record<string, string> = { "content-type": "application/json" }
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        ...(checks ? given : {}),
+      }
       if (found.auth !== "bearer") {
         const secret = await store.hookSecret(found.id)
         if (secret === undefined) throw new JobError("this webhook's secret cannot be read", 503)
@@ -958,21 +990,22 @@ function testWebhook(store: JobStore, hooks: HookDeps): ThroneAction {
         )
       }
       const answer = await serveJobHook(
-        new Request(`http://throne/hooks/jobs/${found.id}`, {
-          method: "POST",
+        new Request(`http://throne/hooks/jobs/${found.id}${query ? `?${query}` : ""}`, {
+          method,
           headers,
-          body: bytes,
+          ...(method === "POST" ? { body: bytes } : {}),
         }),
         found.id,
         hooks,
-        found.auth === "bearer",
+        { vouched: found.auth === "bearer" },
       )
+      const last = checks ? hooks.checks?.last.get(found.id) : undefined
       const text = await answer.text()
       let response: unknown = text
       try {
         response = JSON.parse(text)
       } catch {}
-      return { status: answer.status, response }
+      return { status: answer.status, response, ...(last === undefined ? {} : { check: last }) }
     }),
   })
 }

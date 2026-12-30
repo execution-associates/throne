@@ -8,6 +8,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import type { Seal } from "../agent-secrets.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
 import type { Build } from "./build.ts"
+import { answerSecondsMost, checkFile, type WebhookConfig } from "./hook-check.ts"
 import {
   checkSpec,
   type EventConfig,
@@ -18,6 +19,15 @@ import {
 } from "./spec.ts"
 
 export type OwnerKind = "person" | "bot" | "agent"
+/** What a webhook's delivery is known by, and for how long it begins no second run. */
+export interface Claims {
+  readonly trigger: string
+  readonly ids: ReadonlyArray<string>
+  readonly keepMs: number
+}
+/** A run was begun for that delivery before. */
+export class Already extends Error {}
+
 export type RunStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled"
 export type StepStatus = "running" | "waiting" | "succeeded" | "failed" | "skipped"
 
@@ -33,7 +43,8 @@ export interface Trigger {
   readonly id: string
   readonly job_id: string
   readonly kind: TriggerKind
-  readonly config: ScheduleConfig | EventConfig | Record<string, never>
+  /** A webhook's says what else there is to it than a key (hook-check.ts). */
+  readonly config: ScheduleConfig | EventConfig | WebhookConfig
   /** A webhook's: how its callers are checked. Every other trigger's is bearer, and means nothing. */
   readonly auth: HookAuth
   readonly enabled: boolean
@@ -565,7 +576,7 @@ export class JobStore {
   async addTrigger(
     ref: string,
     kind: TriggerKind,
-    config: ScheduleConfig | EventConfig | Record<string, never>,
+    config: ScheduleConfig | EventConfig | WebhookConfig,
     auth: HookAuth = "bearer",
   ): Promise<{ trigger: Trigger; key?: string }> {
     const job = await this.must(ref)
@@ -581,8 +592,10 @@ export class JobStore {
     if (kind === "schedule") this.seldom(config as ScheduleConfig)
     if (kind === "schedule" && next === null) throw new JobError("that time has gone by")
     const webhook = kind === "webhook"
-    const key = webhook ? newHookKey(auth) : undefined
-    const sealed = webhook && auth !== "bearer" ? this.sealHook(key!) : undefined
+    const how = webhook ? this.webhookOf(job, config as WebhookConfig) : undefined
+    // With its job's own check it has no key: one that knows nothing of checks lets nobody in by it.
+    const key = webhook && how?.check !== true ? newHookKey(auth) : undefined
+    const sealed = key !== undefined && auth !== "bearer" ? this.sealHook(key) : undefined
     await this.db.tx(async () => {
       await this.db.run(
         `INSERT INTO job_triggers (id, job_id, kind, config, enabled, next_fire, key_hash, auth, created_at)
@@ -590,15 +603,57 @@ export class JobStore {
         id,
         job.id,
         kind,
-        JSON.stringify(webhook ? {} : config),
+        JSON.stringify(how ?? config),
         next,
-        webhook && auth === "bearer" ? hash(key!) : null,
-        webhook ? auth : "bearer",
+        key !== undefined && auth === "bearer" ? hash(key) : null,
+        key !== undefined ? auth : "bearer",
         at,
       )
       if (sealed !== undefined) await writeSecret(this.db, hookSecretName(id), sealed)
     })
     return { trigger: (await this.trigger(id))!, ...(key === undefined ? {} : { key }) }
+  }
+
+  /** A webhook's config, held to what its job has. */
+  private webhookOf(job: Job, given: WebhookConfig): WebhookConfig {
+    const { check, secrets, get, answer_seconds } = given
+    if (get !== undefined && typeof get !== "boolean") throw new JobError("get is true or false")
+    if (get === true && check !== true)
+      throw new JobError("only a job's own check answers a GET: give check: true with get")
+    if (check !== undefined && typeof check !== "boolean")
+      throw new JobError("check is true or false")
+    if (
+      secrets !== undefined &&
+      !(Array.isArray(secrets) && secrets.every((one) => typeof one === "string"))
+    )
+      throw new JobError("secrets is a list of the names that the job's settings have")
+    if ((check === true || answer_seconds !== undefined) && job.spec.bot)
+      throw new JobError("a bot's prompt has no script to check who calls, or to answer them", 422)
+    if (check === true && job.spec.files?.[checkFile] === undefined)
+      throw new JobError(
+        `${job.name} has no ${checkFile}: write its check there first (files: {"${checkFile}": ...})`,
+        422,
+      )
+    if (secrets !== undefined && check !== true)
+      throw new JobError("secrets here are for the check: give check: true with them")
+    const strange = (secrets ?? []).filter((one) => !job.spec.settings?.secrets?.includes(one))
+    if (strange.length > 0)
+      throw new JobError(`${strange.join(", ")}: the job's settings name no such secret`, 422)
+    if (
+      answer_seconds !== undefined &&
+      !(
+        Number.isInteger(answer_seconds) &&
+        answer_seconds >= 1 &&
+        answer_seconds <= answerSecondsMost
+      )
+    )
+      throw new JobError(`answer_seconds is 1 to ${answerSecondsMost}`)
+    return {
+      ...(check === true ? { check } : {}),
+      ...(get === true ? { get } : {}),
+      ...(secrets === undefined || secrets.length === 0 ? {} : { secrets }),
+      ...(answer_seconds === undefined ? {} : { answer_seconds }),
+    }
   }
 
   async trigger(id: string): Promise<Trigger | undefined> {
@@ -615,23 +670,57 @@ export class JobStore {
    */
   async updateTrigger(
     id: string,
-    patch: { enabled?: boolean; config?: ScheduleConfig | EventConfig; auth?: HookAuth },
+    patch: {
+      enabled?: boolean
+      config?: ScheduleConfig | EventConfig | WebhookConfig
+      auth?: HookAuth
+    },
   ): Promise<{ trigger: Trigger; key?: string }> {
     const trigger = await this.trigger(id)
     if (!trigger) throw new JobError(`no trigger ${id}`, 404)
     if (patch.auth !== undefined && trigger.kind !== "webhook") {
       throw new JobError("only a webhook has an auth kind")
     }
-    const config = patch.config ?? trigger.config
+    const webhook = trigger.kind === "webhook"
+    const given = Object.keys(patch.config ?? {})
+    if (
+      !webhook &&
+      patch.config !== undefined &&
+      !given.some((one) => ["cron", "once_at", "every_seconds", "event"].includes(one))
+    )
+      throw new JobError(`that is no config of a trigger of the kind ${trigger.kind}`)
+    const was = trigger.config as WebhookConfig & { legacy_path?: string }
+    const config =
+      webhook && patch.config !== undefined
+        ? {
+            ...this.webhookOf(await this.must(trigger.job_id), patch.config as WebhookConfig),
+            ...(was.legacy_path === undefined ? {} : { legacy_path: was.legacy_path }),
+          }
+        : (patch.config ?? trigger.config)
+    const checks = webhook && (config as WebhookConfig).check === true
+    if (checks && was.legacy_path !== undefined)
+      throw new JobError("a bot job's old address keeps the bearer key its callers send")
+    if (checks && patch.auth !== undefined)
+      throw new JobError("a webhook has its job's own check or a kind of key, not both")
     const enabled = patch.enabled ?? trigger.enabled
     const next =
       trigger.kind === "schedule" && enabled ? nextOf(config as ScheduleConfig, this.now()) : null
     if (trigger.kind === "schedule" && patch.config !== undefined)
       this.seldom(config as ScheduleConfig)
     const key =
-      patch.auth !== undefined && patch.auth !== trigger.auth
-        ? await this.rekey(trigger, patch.auth)
+      !checks &&
+      ((patch.auth !== undefined && patch.auth !== trigger.auth) || (webhook && was.check === true))
+        ? await this.rekey(trigger, patch.auth ?? "bearer")
         : undefined
+    // The key it had opens nothing any more.
+    if (checks && was.check !== true)
+      await this.db.tx(async () => {
+        await this.db.run(
+          "UPDATE job_triggers SET key_hash = NULL, auth = 'bearer' WHERE id = ?",
+          id,
+        )
+        await writeSecret(this.db, hookSecretName(id), "")
+      })
     await this.db.run(
       "UPDATE job_triggers SET config = ?::jsonb, enabled = ?, next_fire = ? WHERE id = ?",
       JSON.stringify(config),
@@ -654,6 +743,8 @@ export class JobStore {
   async rotateWebhook(id: string): Promise<{ key: string; auth: HookAuth }> {
     const trigger = await this.trigger(id)
     if (!trigger || trigger.kind !== "webhook") throw new JobError(`no webhook ${id}`, 404)
+    if ((trigger.config as WebhookConfig).check === true)
+      throw new JobError("this webhook has no key: its job's own check says who may call", 409)
     return { key: await this.rekey(trigger, trigger.auth), auth: trigger.auth }
   }
 
@@ -745,26 +836,49 @@ export class JobStore {
     }
   }
 
-  /**
-   * Notes a delivery's id (Standard Webhooks' webhook-id, GitHub's
-   * X-GitHub-Delivery) for a while; false when that trigger has it already:
-   * a replay.
-   */
-  async claimDelivery(triggerId: string, delivery: string, keepMs: number): Promise<boolean> {
-    const now = this.now()
-    const claimed = await this.db.run(
-      `INSERT INTO job_hook_deliveries (trigger_id, delivery, expires_at) VALUES (?, ?, ?)
-       ON CONFLICT (trigger_id, delivery) DO UPDATE SET expires_at = excluded.expires_at
-       WHERE job_hook_deliveries.expires_at < ?`,
-      triggerId,
-      delivery,
-      now + keepMs,
-      now,
+  /** Whether requests from there were let in lately by this webhook's check. A delivery's id has no space. */
+  async knowsCaller(triggerId: string, from: string): Promise<boolean> {
+    return (
+      (await this.db.get(
+        "SELECT 1 AS n FROM job_hook_deliveries WHERE trigger_id=? AND delivery=? AND expires_at>?",
+        triggerId,
+        `from ${from}`,
+        this.now(),
+      )) !== undefined
     )
-    return claimed.changes === 1
+  }
+  async keepCaller(triggerId: string, from: string, keepMs: number): Promise<void> {
+    await this.db.run(
+      `INSERT INTO job_hook_deliveries (trigger_id, delivery, expires_at) VALUES (?, ?, ?)
+       ON CONFLICT (trigger_id, delivery) DO UPDATE SET expires_at = excluded.expires_at`,
+      triggerId,
+      `from ${from}`,
+      this.now() + keepMs,
+    )
   }
 
-  /** Lets a delivery's id go again: its run did not start, so its sender's retry is no replay. */
+  /**
+   * Notes the ids of a delivery (Standard Webhooks' webhook-id, GitHub's X-GitHub-Delivery, or what a job's
+   * own check knows it by) for a while; Already when that trigger has one of them: a replay. Only in the
+   * transaction that makes the run: what is noted has a run, and what has none can be sent again.
+   */
+  private async claim({ trigger, ids, keepMs }: Claims): Promise<void> {
+    const now = this.now()
+    for (const one of ids) {
+      const claimed = await this.db.run(
+        `INSERT INTO job_hook_deliveries (trigger_id, delivery, expires_at) VALUES (?, ?, ?)
+         ON CONFLICT (trigger_id, delivery) DO UPDATE SET expires_at = excluded.expires_at
+         WHERE job_hook_deliveries.expires_at < ?`,
+        trigger,
+        one,
+        now + keepMs,
+        now,
+      )
+      if (claimed.changes === 0) throw new Already()
+    }
+  }
+
+  /** Nothing begins for that delivery after all: its sender's next try is no replay. */
   async releaseDelivery(triggerId: string, delivery: string): Promise<void> {
     await this.db.run(
       "DELETE FROM job_hook_deliveries WHERE trigger_id = ? AND delivery = ?",
@@ -841,6 +955,8 @@ export class JobStore {
     attempt?: number
     /** Refuse while another run of this job is going. */
     oneAtATime?: boolean
+    /** The delivery that it is begun for. */
+    claims?: Claims
   }): Promise<RunSummary> {
     // One start of a job at a time: its run number, and one_at_a_time's check,
     // would otherwise race between two starts in the same moment.
@@ -850,6 +966,8 @@ export class JobStore {
           "SELECT pg_advisory_xact_lock(hashtextextended(?,0))",
           `job:${input.job.id}`,
         )
+        // Before all else: what was taken once is so also while the job is busy.
+        if (input.claims) await this.claim(input.claims)
         if (input.oneAtATime) {
           const going = await this.db.get<{ n: number }>(
             "SELECT n FROM job_runs WHERE job_id = ? AND ended_at IS NULL AND id <> ? LIMIT 1",
@@ -899,6 +1017,16 @@ export class JobStore {
       if (!next) return this.run(at)
       at = next.id
     }
+  }
+
+  /** Runs that webhooks began and nothing launched: throne stopped between the two. */
+  async leftQueued(before: number): Promise<ReadonlyArray<RunSummary>> {
+    const rows = await this.db.all<Record<string, unknown>>(
+      `SELECT r.*, j.name AS job FROM job_runs r JOIN jobs j ON j.id = r.job_id
+       WHERE r.status = 'queued' AND r.trigger_kind = 'webhook' AND r.started_at < ? ORDER BY r.started_at`,
+      before,
+    )
+    return rows.map(runOf)
   }
 
   async runInput(id: string): Promise<unknown> {

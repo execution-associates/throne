@@ -234,8 +234,8 @@ test("it reaches public names, and neither this throne nor anything private; and
     six: expect.stringMatching(/^403 throne: /),
     link: expect.stringMatching(/^403 throne: /),
     written: expect.stringMatching(/^403 throne: /),
-    // Told where it is sent, and not taken there: what follows it asks here again.
-    on: "302 http://10.0.0.1/",
+    // The program follows where it is sent, and so asks here again.
+    on: "403 throne: the cloud reaches public addresses only, not 10.0.0.1\n",
     own: expect.stringMatching(/^403 throne: /),
   })
 }, 60_000)
@@ -298,6 +298,25 @@ test("what it may comes from the meter, which hears how long each was there; at 
     meter.terms = null
   }
 }, 90_000)
+
+test("what looks at who calls a webhook runs no program, for a stranger's request comes that far", async () => {
+  const before = onDisk("limits_boxes").length
+  const { isError, text } = await ann.tool("create_job", {
+    name: "called",
+    code: script("called", "return 1"),
+    files: {
+      "webhook.ts": `import { Command } from "throne"
+import { check, accept } from "throne/webhook"
+export default check(() => { void Command.run(["echo"]); return accept() })
+`,
+    },
+  })
+  expect({ isError, text }).toMatchObject({
+    isError: true,
+    text: expect.stringContaining("throne/webhook"),
+  })
+  expect(onDisk("limits_boxes")).toHaveLength(before)
+}, 60_000)
 
 test("a machine that is switched off, or deleted, leaves none", async () => {
   const does = (who: Who, what: string) => who.get("/", { headers: { "x-test-does": what } })

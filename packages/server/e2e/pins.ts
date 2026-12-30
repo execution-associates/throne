@@ -191,9 +191,34 @@ async function peek(s: System, address: string) {
       document.querySelector<HTMLElement>(".peek")?.innerText.includes("Chart the reef"),
     )
   const gone = () => page.waitForFunction(() => document.querySelector(".peek") === null)
+  // A hand moves on: a single jump can fall between two looks of a busy page, and then none follows.
+  const leave = async () => {
+    let x = 100
+    await s.until(async () => {
+      await page.mouse.move((x = x === 100 ? 110 : 100), 700, { steps: 3 })
+      return (await page.$(".peek")) === null
+    }, "the peek to go as the pointer leaves it")
+  }
+  // How long after the pointer came it shows, by the page's own clock: this one may be held up.
+  await page.evaluate((of) => {
+    const seen = window as unknown as { entered?: number; shown?: number }
+    document.querySelector(of)!.addEventListener("pointerenter", () => {
+      seen.entered ??= performance.now()
+    })
+    const look = new MutationObserver(() => {
+      if (document.querySelector(".peek") === null) return
+      seen.shown = performance.now()
+      look.disconnect()
+    })
+    look.observe(document.body, { childList: true, subtree: true })
+  }, button)
   await rest()
-  assert.equal(await page.$(".peek"), null, "nothing shows at once")
   await remembered()
+  const waited = await page.evaluate(() => {
+    const seen = window as unknown as { entered: number; shown: number }
+    return seen.shown - seen.entered
+  })
+  assert.ok(waited >= 350, `nothing shows at once: it did after ${waited} ms`)
   assert.equal(await page.$('.peek [aria-label="Tabs"]'), null, "no side area")
   const [box, eye] = await Promise.all(
     [".peek", button].map(async (one) => (await page.$(one))!.boundingBox()),
@@ -203,8 +228,7 @@ async function peek(s: System, address: string) {
   await page.mouse.move(700, 400, { steps: 12 })
   await Bun.sleep(600)
   assert.ok(await page.$(".peek:not([aria-modal])"), "open under the pointer, the page not taken")
-  await page.mouse.move(100, 700)
-  await gone()
+  await leave()
   // A right click on its button opens the row's menu beside it, on the same page, and it stays
   // while the pointer is on the menu; Escape closes the menu alone.
   await rest()
@@ -225,8 +249,7 @@ async function peek(s: System, address: string) {
   await page.keyboard.press("Escape")
   await page.waitForFunction(() => document.querySelector(".menu") === null)
   assert.ok(await page.$(".peek:not([data-ending-style])"), "the menu closes alone")
-  await page.mouse.move(100, 700)
-  await gone()
+  await leave()
   // A click in it keeps it, with the keys where the click was.
   await rest()
   await remembered()
@@ -259,7 +282,13 @@ async function peek(s: System, address: string) {
   // A kept one switches between its Chat and its Terminal, in place.
   await press()
   await page.waitForSelector(".peek textarea.compose-field")
-  await page.click('.peek .mode-toggle [aria-label="Terminal"]')
+  // A window that is still opening lets a press through to what is under it. Once the switch has
+  // taken it, it holds: from here nothing is pressed again.
+  const terminal = '.peek .mode-toggle [aria-label="Terminal"]'
+  await s.until(async () => {
+    await page.click(terminal)
+    return page.$eval(terminal, (one) => one.ariaChecked === "true")
+  }, "the peek's switch to take the press")
   await page.waitForSelector(".peek .xterm-screen")
   await page.click('.peek .mode-toggle [aria-label="Chat"]')
   await page.waitForSelector(".peek textarea.compose-field")
