@@ -108,7 +108,7 @@ test("an account of the person's own is used by who is on it, isn't counted, and
   // Whoever is on none is on the included ones, as before.
   await stands(ann, await start(ann, "anything"), "done")
   expect(requests.at(-1)).toMatchObject({ key: vars.MODEL_KEY, host: "ours.example.org" })
-  for (const table of ["kv", "secrets", "cloud_lines", "log"])
+  for (const table of ["kv", "secrets", "cloud_lines", "log_entries"])
     expect([
       table,
       JSON.stringify(onDisk(table)).split(key).length > (table === "cloud_lines" ? 2 : 1),
