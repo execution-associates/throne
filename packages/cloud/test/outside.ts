@@ -228,7 +228,6 @@ export const vars = {
   OUTSIDE: at,
   MODEL_URL: "https://ours.example.org",
   MODEL_KEY: "the-deployment's-key",
-  OWN_MODEL_URL: "https://own.example.org",
   MODELS: JSON.stringify([
     {
       id: "model-large",

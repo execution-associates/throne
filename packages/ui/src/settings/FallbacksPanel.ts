@@ -2,6 +2,7 @@ import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
+import { noMachine } from "../machines/machines.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
@@ -368,7 +369,12 @@ export const FallbacksPanel = Html.component({
                 (value) => M.PickedStep({ value }),
                 "Add a fallback…",
               ),
-              Hint(h, "Any model in the pool, across providers, the subscription's included."),
+              Hint(
+                h,
+                noMachine()
+                  ? "Any model that is on, of any provider, the included ones too."
+                  : "Any model in the pool, across providers, the subscription's included.",
+              ),
             ),
           ),
           h.div.class("flex flex-wrap gap-2").children(
@@ -417,7 +423,12 @@ export const FallbacksPanel = Html.component({
                 triggerWords[trigger],
               ),
           ),
-          Hint(h, "A context that is too long never falls back: Claude Code compacts instead."),
+          Hint(
+            h,
+            noMachine()
+              ? "A conversation that is too long never falls back: its older part is summed up instead."
+              : "A context that is too long never falls back: Claude Code compacts instead.",
+          ),
         ),
         h.div.class("flex flex-col gap-3").children(
           FormRow(

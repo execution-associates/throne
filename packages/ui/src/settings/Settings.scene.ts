@@ -85,10 +85,6 @@ describe("Settings › the search", () => {
     }
     assert.deepStrictEqual(names(), [])
     assert.deepStrictEqual(names(["GET agents/allowed-tools"]), ["allowed-tools"])
-    assert.deepStrictEqual(names(["GET agents/allowed-tools", "PUT agents/model-key"]), [
-      "allowed-tools",
-      "model-key",
-    ])
   })
 
   it.effect("the arrows and Enter go to a field's row, and mark the field", () =>

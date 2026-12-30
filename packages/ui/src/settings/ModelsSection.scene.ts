@@ -11,6 +11,7 @@ import {
   FallbacksPanelMessage,
   SaveFallbacks,
 } from "./FallbacksPanel.ts"
+import { setSaid } from "../machines/machines.ts"
 import { poolOf } from "./pool.ts"
 import {
   ProbeModels,
@@ -370,5 +371,50 @@ describe("Settings › Models", () => {
         ),
       ).toExist()
     }),
+  )
+})
+
+describe("Settings › Models › Providers in the cloud", () => {
+  it.effect(
+    "the key itself is typed, is never shown again, and stays when it isn't typed anew",
+    () =>
+      Effect.gen(function* () {
+        setSaid(["PUT agents/allowed-tools", "PUT providers", "PUT fallbacks"])
+        yield* Effect.addFinalizer(() => Effect.sync(() => setSaid(undefined)))
+        const mine: Provider = {
+          name: "mine",
+          baseUrl: "https://models.example",
+          api: "anthropic",
+          key: "secret:KEPT",
+          models: [{ id: "big", available: true }],
+        }
+        const included: Provider = {
+          ...claude,
+          name: "included",
+          baseUrl: "",
+          models: [{ id: "model-large", available: true }],
+        }
+        const s = yield* HtmlScene.make(ProvidersPanel, {
+          open: "providers",
+          providers: [included, mine],
+        })
+        s.expect(Locator.text("Comes with Throne")).toExist()
+        s.expect(Locator.text("https://models.example")).toExist()
+        s.click(button("Edit mine"))
+        s.expect(HtmlLocator.label("API key")).toHaveAttribute("type", "password")
+        s.click(button("Save")).expectExact(SaveProviders)
+        const sent = s.pending[0]?.command.args as { providers: ReadonlyArray<Provider> }
+        assert.deepStrictEqual(
+          sent.providers.map((one) => [one.name, one.key]),
+          [["mine", "secret:KEPT"]],
+        )
+        s.resolve(
+          SaveProviders,
+          ProvidersPanelMessage.SucceededSave({ text: "Saved mine" }),
+        ).emitted(
+          SettingsSectionEvents.Changed({ what: "providers" }),
+          SettingsSectionEvents.Noticed({ text: "Saved mine" }),
+        )
+      }),
   )
 })

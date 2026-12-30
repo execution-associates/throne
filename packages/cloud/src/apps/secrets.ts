@@ -120,7 +120,12 @@ export interface SecretsPart {
   readonly routes: ReadonlyArray<ReturnType<typeof route>>
 }
 
-export function cloudSecrets(db: Db, sealer: Seal): SecretsPart {
+export function cloudSecrets(
+  db: Db,
+  sealer: Seal,
+  /** What is hidden like a secret and is none that is listed: the keys of the person's model accounts. */
+  also: () => ReadonlyArray<Mask> = () => [],
+): SecretsPart {
   const elsewhere = async (): Promise<never> => {
     throw new SecretError(vaultsNeedMachine)
   }
@@ -130,8 +135,12 @@ export function cloudSecrets(db: Db, sealer: Seal): SecretsPart {
     status: async () => undefined,
     push: async () => undefined,
   })
-  const cleaner = (): Cleaner => {
+  const known = () => {
     const masks = sync.known()
+    return masks && [...masks, ...also()]
+  }
+  const cleaner = (): Cleaner => {
+    const masks = known()
     if (!masks)
       throw new ActionError("Throne does not know yet which secrets to hide. Try again.", 503)
     const text = (from: string) => maskText(from, masks)
@@ -181,7 +190,7 @@ export function cloudSecrets(db: Db, sealer: Seal): SecretsPart {
   const refused = () => Response.json({ error: vaultsNeedMachine }, { status: 409 })
   return {
     secrets,
-    known: () => sync.known(),
+    known,
     begin: () => sync.read(),
     hidden: (tools) =>
       tools.map((tool) => {

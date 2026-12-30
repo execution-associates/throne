@@ -1,9 +1,8 @@
 // One question to a model and its answer in words, with no tools and nothing kept: what a conversation
 // comes to (turns.ts), and what a pipeline asks of an item (decisions.ts). Counted as any call is.
-import type { AgentHost } from "./host.ts"
 import type { Line, Rank, Turned } from "./line.ts"
 import { busyWords, isBusy } from "./line.ts"
-import { busyStatus, type ModelCall, turnedAway } from "./model.ts"
+import { busyStatus, type ModelCall, type ModelView, turnedAway } from "./model.ts"
 import { SseReader } from "./sse.ts"
 import { inTime } from "./time.ts"
 
@@ -22,53 +21,86 @@ export class NoAnswer extends Error {
   }
 }
 
+/** How models are asked: each account has a line of its own (turns.ts). */
+export interface Ways {
+  readonly line: (model: ModelView) => Line
+  readonly ask: (call: ModelCall, model: ModelView) => Promise<Response>
+  readonly left: (id: string) => Promise<void>
+  /** What stands in for one that failed so, as the person's fallbacks have it (own.ts). */
+  readonly standIn: (
+    asked: string,
+    plan: ReadonlyArray<ModelView>,
+    failed: ModelView,
+    why: NoAnswer,
+    /** It is known from before, and was not asked just now. */
+    again: boolean,
+  ) => Promise<ModelView | undefined>
+}
+/** A model that is asked, and with it whatever may stand in for it. */
+export interface Choice {
+  readonly asked: string
+  readonly plan: ReadonlyArray<ModelView>
+}
+
 /**
- * Asks until there is an answer. Where one of the models is busy, or can't answer, the next is asked at
- * once; with none left the first is asked again after a pause, if any of them was only busy (line.ts).
+ * Asks until there is an answer. Where one can't answer, what stands in for it is asked, and then the
+ * next choice, at once; with none left the first is asked again after a pause, if any of them was only
+ * busy (line.ts).
  */
 export async function askOnce(
-  line: Line,
+  ways: Ways,
   rank: Rank,
-  net: Pick<AgentHost, "ask" | "left">,
   /** The first to answer does, in this order. */
-  models: ReadonlyArray<string>,
+  choices: ReadonlyArray<Choice>,
   call: Omit<ModelCall, "id" | "body" | "model">,
   /** Already with every secret hidden. */
   body: string,
   stop?: AbortSignal,
 ): Promise<{ text: string; model: string }> {
   const turned: Turned = { times: 0, since: Date.now() }
+  /** Nothing more may be spent on what comes with Throne: that is so for all of it, and for no account. */
+  let spent: NoAnswer | undefined
   for (;;) {
-    let after: number | undefined
-    let busy = false
-    let why: unknown
-    for (const model of models) {
-      const place = await line.place(rank, body.length, stop)
-      if (!place) throw new Error("it was stopped")
-      try {
-        const text = await asked(net, { ...call, model }, body, stop, place.light)
-        line.answered()
-        return { text, model }
-      } catch (error) {
-        // What may not be spent is not spent on another either.
-        if (!(error instanceof NoAnswer) || error.status === 402) throw error
-        why = error
-        if (isBusy(error.status)) {
-          busy = true
-          after = error.after
+    let busy: { line: Line; after: number | undefined } | undefined
+    let why: unknown = new NoAnswer("there is no model here to ask", 404)
+    /** One may stand in for several: it is asked once a round. */
+    const told = new Map<string, NoAnswer>()
+    for (const { asked: first, plan } of choices)
+      for (let model = plan[0]; model;) {
+        let failed: NoAnswer | undefined =
+          model.account === undefined && spent ? spent : told.get(model.id)
+        const again = failed !== undefined
+        if (!failed) {
+          const line = ways.line(model)
+          const place = await line.place(rank, body.length, stop)
+          if (!place) throw new Error("it was stopped")
+          try {
+            const text = await asked(ways, model, call, body, stop, place.light)
+            line.answered()
+            return { text, model: model.id }
+          } catch (error) {
+            if (!(error instanceof NoAnswer)) throw error
+            failed = error
+          } finally {
+            place.leave()
+          }
+          if (failed.status === 402 && model.account === undefined) spent = failed
+          if (isBusy(failed.status)) busy ??= { line, after: failed.after }
         }
-      } finally {
-        place.leave()
+        told.set(model.id, failed)
+        why = failed
+        model = await ways.standIn(first, plan, model, failed, again)
       }
-    }
-    if (!busy) throw why
-    if (!(await line.pause(rank, turned, after, stop))) throw new NoAnswer(busyWords, busyStatus)
+    if (!busy) throw spent ?? why
+    if (!(await busy.line.pause(rank, turned, busy.after, stop)))
+      throw new NoAnswer(busyWords, busyStatus)
   }
 }
 
 async function asked(
-  net: Pick<AgentHost, "ask" | "left">,
-  call: Omit<ModelCall, "id" | "body">,
+  ways: Ways,
+  model: ModelView,
+  call: Omit<ModelCall, "id" | "body" | "model">,
   /** Already with every secret hidden. */
   body: string,
   stop: AbortSignal | undefined,
@@ -76,7 +108,7 @@ async function asked(
 ): Promise<string> {
   const id = crypto.randomUUID()
   const read = async (): Promise<string> => {
-    const answer = await net.ask({ id, ...call, body })
+    const answer = await ways.ask({ id, ...call, model: model.id, body }, model)
     if (!answer.ok || !answer.body) {
       const said = (await answer.json().catch(() => undefined)) as { error?: unknown } | undefined
       throw new NoAnswer(
@@ -116,7 +148,7 @@ async function asked(
     return await inTime(read(), mostMs, stop)
   } catch (error) {
     // Whatever is still under way of it is ended, and counted.
-    await net.left(id).catch(() => undefined)
+    await ways.left(id).catch(() => undefined)
     throw error
   }
 }
