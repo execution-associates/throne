@@ -58,6 +58,16 @@ globalThis.__throneCheck = (request, secrets) => __judge(own.default, request, s
 `
 const places = ["", ".ts", ".js", "/index.ts"]
 
+/**
+ * How long this thread has computed. A check is held to that, as in the cloud, and not to the clock: on a
+ * busy computer it waits for its turn, and a service that is right would be refused for it. A check that
+ * the clock is too long for is ended from outside (checks.ts).
+ */
+const computed = (): number => {
+  const { user, system } = process.threadCpuUsage()
+  return (user + system) / 1000
+}
+
 async function judge(call: ToCheck): Promise<string> {
   const { code } = call
   const { files } = JSON.parse(code) as { readonly files: Readonly<Record<string, string>> }
@@ -66,8 +76,8 @@ async function judge(call: ToCheck): Promise<string> {
   try {
     vm.runtime.setMemoryLimit(32 * 1024 * 1024)
     vm.runtime.setMaxStackSize(512 * 1024)
-    const until = performance.now() + checkMs
-    vm.runtime.setInterruptHandler(() => performance.now() >= until)
+    const until = computed() + checkMs
+    vm.runtime.setInterruptHandler(() => computed() >= until)
     vm.newFunction("__throneHmac", (algorithm, encoding, secret, ...parts) => {
       const [kind, as] = [vm.getString(algorithm), vm.getString(encoding)]
       if (!["sha1", "sha256", "sha512"].includes(kind) || !["hex", "base64"].includes(as))
@@ -114,7 +124,7 @@ async function judge(call: ToCheck): Promise<string> {
     )
     if (said.error) {
       const error = thrown(vm, said.error)
-      throw performance.now() >= until ? new Its(`the check took over ${checkMs} ms`) : error
+      throw computed() >= until ? new Its(`the check took over ${checkMs} ms`) : error
     }
     return said.value.consume((one) => vm.getString(one))
   } finally {
@@ -128,8 +138,8 @@ async function judge(call: ToCheck): Promise<string> {
 }
 
 globalThis.addEventListener("message", ({ data }: MessageEvent<ToCheck>) => {
-  const began = performance.now()
-  const ms = () => performance.now() - began
+  const began = computed()
+  const ms = () => computed() - began
   void judge(data).then(
     (said) => postMessage({ id: data.id, said, ms: ms() } satisfies FromCheck),
     (error: unknown) => {

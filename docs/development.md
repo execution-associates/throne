@@ -594,7 +594,9 @@ granted to each caller.
     (`StopHolding`). What is set by hand is never changed (`heard`).
     A model named settles the harness, since each harness's models are its own,
     and the list then holds only that harness's. One the prompt opens with runs
-    the agent; the others are helpers. A repository's name typed and not picked
+    the agent, and so does the only one it names when that closes it, apart from
+    its sentence ("fix the login @sonnet", not "hand it to @sonnet"; `mainModel`);
+    the others are helpers. A repository's name typed and not picked
     holds Create until the person says which, or none, it is.
   - `omp-live.ts`: for local Oh My Pi agents, throne supplies an extension
     with `--extension`, without changing the person's extensions. The agent
@@ -2762,8 +2764,9 @@ there and never closed, which show the folder's tree or, through a switch at
 their top where the folder is a repository, what changed in it (the switch
 carries the count); the agent's child terminals (a shell from the tab bar's +
 or ⌘D, a canvas the agent started; one the agent starts is shown as it
-arrives); and the pages it opened with `open_page`. Tabs drag along their bar
-to reorder. Closing a terminal's tab ends that terminal, with an Undo; closing
+arrives); and the pages it opened with `open_page`. While it has open asks, its Asks come
+first of all, and stay there. The other tabs drag along their bar to reorder.
+The Inbox opens at the newest of everyone's, whatever page is behind it. Closing a terminal's tab ends that terminal, with an Undo; closing
 a page ends nothing. The side area shows while it holds more than its Files,
 until the person chooses: the header's pane button (or ⌘\\) puts it away, its
 tabs kept and its terminals running, or shows it, and that choice is kept. While
