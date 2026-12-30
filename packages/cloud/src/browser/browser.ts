@@ -445,10 +445,14 @@ export class Browser extends DurableObject<Env> {
         tab.context = context
       }
       still()
+      const call = `__throneHands.${name}(${args.map((one) => JSON.stringify(one)).join(",")})`
       const said = await this.send(
         "Runtime.evaluate",
         {
-          expression: `__throneHands.${name}(${args.map((one) => JSON.stringify(one)).join(",")})`,
+          // A world goes by a number, which another page's may have by now. So before a sign-in is in
+          // anybody's hands it is asked which site this is, and no page can change what that answers.
+          expression:
+            name === "keep" ? `location.origin === ${JSON.stringify(args[0])} && ${call}` : call,
           contextId: context,
           returnByValue: true,
           timeout: answerMs - 2000,

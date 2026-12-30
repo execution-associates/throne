@@ -261,6 +261,13 @@ test("the hands are called in their own world alone, also as the page goes on un
   const calls = it.sent.filter(({ params }) => /__throneHands\./.test(params.expression ?? ""))
   expect(calls.length).toBeGreaterThan(1)
   for (const { params } of calls) expect(params.contextId).toBeNumber()
+  // A sign-in is given only once the page itself has said which site it is.
+  const keeps = calls.filter(({ params }) => params.expression.includes(".keep("))
+  expect(keeps.length).toBeGreaterThan(0)
+  for (const { params } of keeps)
+    expect(params.expression).toStartWith(
+      'location.origin === "https://bank.example" && __throneHands',
+    )
 })
 
 test("whoever wrote on a page is not forgotten with the object, and a dead browser is not begun anew by its clock", async () => {
