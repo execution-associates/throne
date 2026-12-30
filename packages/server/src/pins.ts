@@ -16,6 +16,10 @@ export const botPin = (name: string): string => `bot:${name}`
 export const botOfPin = (key: string): string | undefined =>
   key.startsWith("bot:") ? key.slice(4) : undefined
 
+/** The keys of a doc and of a page that are pinned in the Library. */
+export const docPin = (id: string): string => `doc:${id}`
+export const pagePin = (pane: string, id: string): string => `page:${pane}/${id}`
+
 /** Whether a key is a Library pin's place. */
 export const isLibraryPin = (key: string): boolean => /^(doc|page):/.test(key)
 
@@ -68,7 +72,7 @@ export class Pins {
   /** Hands a pin on to another key, in the same place. */
   replace(from: string, to: string): Promise<ReadonlyArray<string>> {
     return this.db.tx(async () =>
-      this.write((await this.all()).map((one) => (one === from ? to : one))),
+      this.write([...new Set((await this.all()).map((one) => (one === from ? to : one)))]),
     )
   }
 

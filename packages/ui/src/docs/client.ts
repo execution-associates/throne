@@ -212,6 +212,45 @@ export const libraryPinKey = ({ page, id }: LibraryPin): string => {
   return machine === undefined ? own : keyOn(machine, own)
 }
 
+/** The same pin as `machine` in front knows it, from how `was` did: the one in front needs no name. */
+export const pinInFront = (
+  pin: LibraryPin,
+  was: string | undefined,
+  machine: string,
+): LibraryPin => {
+  const seen = (
+    name: string,
+    off: (text: string) => { machine: string | undefined; own: string },
+    on: (machine: string, own: string) => string,
+  ) => {
+    const { machine: of = was, own } = off(name)
+    return of === undefined || of === machine ? own : on(of, own)
+  }
+  return pin.page === undefined
+    ? {
+        ...pin,
+        id: seen(
+          pin.id,
+          (text) => {
+            const { machine, local } = offMachine(text)
+            return { machine, own: local }
+          },
+          onMachine,
+        ),
+      }
+    : {
+        ...pin,
+        page: seen(
+          pin.page,
+          (text) => {
+            const { machine, key } = keyOff(text)
+            return { machine, own: key }
+          },
+          keyOn,
+        ),
+      }
+}
+
 /** The sidebar's pins with every one of the Library's in them: those never moved come last. */
 export const withLibrary = (
   pins: ReadonlyArray<string>,

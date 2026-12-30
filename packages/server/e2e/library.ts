@@ -110,6 +110,11 @@ export async function run(s: System) {
   await ordered("Winter plan", "Tide map", "Summer plan")
   await chooseMenu(page, pinnedRow(doc.title), "Unpin", "right")
   await sidebar("Tide map")
+  // Its place went with the pin.
+  await s.until(
+    async () => !(await s.api<{ pins: string[] }>("pins")).pins.includes(`doc:${doc.id}`),
+    "the unpinned doc's place to go",
+  )
   await ordered("Tide map", "Summer plan", "Winter plan")
   await chooseMenu(page, actions("Tide map"), "Remove from Library")
   await ordered("Summer plan", "Winter plan")

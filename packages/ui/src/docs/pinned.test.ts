@@ -1,5 +1,5 @@
 import { expect, test } from "vitest"
-import { libraryPinKey, withLibrary } from "./client.ts"
+import { libraryPinKey, pinInFront, withLibrary } from "./client.ts"
 import { libraryPinsOf } from "./pinned.ts"
 
 test("the Library's pins, docs and pages together, first pinned first", () => {
@@ -55,4 +55,14 @@ test("a pin's key is its machine's own, and one never moved comes after the rest
     "bot:cy",
     "doc:d1",
   ])
+})
+
+test("a pin keeps its machine when another comes to the front", () => {
+  const [was, now] = ["m_firstfirst", "m_otherother"]
+  const own = { page: "bot:ada", id: "p1", title: "" }
+  const away = { ...own, page: `bot:${was}!ada` }
+  expect(pinInFront(own, was, now)).toEqual(away)
+  expect(pinInFront(away, now, was)).toEqual(own)
+  expect(pinInFront({ id: `${now}!d1`, title: "" }, was, now)).toEqual({ id: "d1", title: "" })
+  expect(pinInFront({ id: "m_thirdthird!d1", title: "" }, was, now).id).toBe("m_thirdthird!d1")
 })

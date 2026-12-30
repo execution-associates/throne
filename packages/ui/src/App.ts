@@ -1784,7 +1784,15 @@ export const App = Html.component({
     }
     const orderPins = (base: AppModel, order: ReadonlyArray<string>) =>
       several(base)
-        ? keepPage(base, { pins: order.map((key) => kept(base, key)) })
+        ? keepPage(base, {
+            // One of a machine that is away for now keeps its place after these.
+            pins: [
+              ...new Set([
+                ...order.map((key) => kept(base, key)),
+                ...(base.world.page?.pins ?? []),
+              ]),
+            ],
+          })
         : reorderPins(base, [...order, ...base.pins.filter((one) => !order.includes(one))])
     /** The world's asks once throne learns of `ask`: held while open, kept for Done once settled. */
     const asksWith = (ask: Ask, now: number): Partial<World> => {

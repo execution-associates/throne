@@ -56,3 +56,9 @@ test("what is pinned in the Library takes a place among the pins, and pins nothi
     "bot:ada",
   ])
 })
+
+test("a pin handed on to a key that is there already leaves one of it", async () => {
+  const pins = new Pins(await fresh())
+  for (const key of ["t3", "t4", "t5"]) await pins.set(key, true)
+  expect(await pins.replace("t3", "t5")).toEqual(["t5", "t4"])
+})

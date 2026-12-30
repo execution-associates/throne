@@ -379,6 +379,7 @@ export const ShareDialog = Html.component({
     Subscription.make("share-presence", model.open ? "4 seconds" : "30 seconds", (every) =>
       Stream.tick(every).pipe(
         Stream.drop(1),
+        Stream.filter(() => document.visibilityState !== "hidden"),
         Stream.map(() => M.Refresh()),
       ),
     ),
