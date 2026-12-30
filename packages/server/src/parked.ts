@@ -135,19 +135,15 @@ export class ParkedAgents {
     }
     const slash = terminal.address.indexOf("/")
     const identity = ownerIdentity(terminal)
-    const sharing = await this.db.get(
-      "SELECT 1 FROM shares WHERE owner_ref=? UNION ALL SELECT 1 FROM share_requests WHERE owner_ref=? UNION ALL SELECT 1 FROM page_owners WHERE owner_ref=? LIMIT 1",
-      identity,
-      identity,
-      identity,
-    )
     const row = await this.db.get<Row>(
       `INSERT INTO parked (title, cwd, machine, labels, summary, parked_ms, session, transcript, address, name, gateway, deleted_ms)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
       terminal.name ?? (terminal.title !== "" ? terminal.title : "agent"),
       terminal.cwd,
       slash >= 0 ? terminal.address.slice(0, slash) : null,
-      JSON.stringify(bothLabels(sharing ? { ...labels, "throne.shareOwner": identity } : labels)),
+      // Who it was, whichever terminal it comes back in: its pages and shares are found by it, and
+      // what was typed for it on an open page.
+      JSON.stringify(bothLabels({ ...labels, "throne.shareOwner": identity })),
       terminal.status?.msg ?? null,
       this.now(),
       session?.id ?? null,

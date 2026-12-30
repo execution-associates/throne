@@ -3,15 +3,24 @@
 // an agent gets its name, another machine comes to the front and its agents have short names here. So
 // the page remembers whose each id was, and what was typed goes along to the one they have now. An
 // address, and so an id, is used again: what was typed for the one before is never in the next one's box.
+// A half-given answer is of one question, and goes once the id asks another.
 import type { Terminal } from "@throne/protocol"
 import type { AppModel } from "../model.ts"
-import { botOf, idOf } from "./fleet.ts"
+import { botOf, idOf, questionsOf } from "./fleet.ts"
 import { offMachine, onMachine } from "./machineId.ts"
 import { everyTerminal } from "./others.ts"
 
 type Words = Pick<
   AppModel,
-  "world" | "drafts" | "draftMentions" | "draftFiles" | "chatFiles" | "wordsOf"
+  | "world"
+  | "drafts"
+  | "draftMentions"
+  | "draftFiles"
+  | "chatFiles"
+  | "chatSending"
+  | "wordsOf"
+  | "picks"
+  | "answersOf"
 >
 
 /**
@@ -26,10 +35,13 @@ const ownerOf = (terminal: Terminal): string => {
         JSON.stringify([offMachine(terminal.address).local, terminal.createdMs]))
     : `bot:${offMachine(bot).local}`
 }
-/** Where the words wait whose owner has no terminal now, and whose id is another's by now. */
+/**
+ * Where the words wait whose owner has no terminal now, and whose id is another's by now. It begins
+ * with a word that no other key does: `bot:` would take its machine after it (`keyOn`).
+ */
 const asideOf = (id: string, owner: string): string => {
   const { machine } = offMachine(id)
-  return machine === undefined ? owner : onMachine(machine, owner)
+  return machine === undefined ? `was:${owner}` : onMachine(machine, `was:${owner}`)
 }
 const machineOf = (id: string) => offMachine(id).machine ?? ""
 
@@ -83,12 +95,57 @@ const move = <M extends Words>(model: M, from: string, to: string): M => {
   }
 }
 
+/**
+ * Where what was sent from the box of `id` comes back to, when that was `owner`'s: the same id, or
+ * aside where it is another's by now. `wordsFollow` then puts it where that owner is.
+ */
+export const backTo = <M extends Words>(
+  model: M,
+  id: string,
+  owner: string | undefined,
+): { readonly model: M; readonly id: string } => {
+  if (owner === undefined || model.wordsOf[id] === undefined || model.wordsOf[id] === owner)
+    return { model, id }
+  const aside = asideOf(id, owner)
+  return { model: { ...model, wordsOf: { ...model.wordsOf, [aside]: owner } }, id: aside }
+}
+
+/** The answers begun for a question that the id doesn't ask any more, gone; those of any other stay. */
+const answersFollow = <M extends Words>(model: M): M => {
+  let next = model
+  for (const terminal of everyTerminal(model.world)) {
+    const questions = terminal.live ? questionsOf(terminal) : []
+    // While it asks nothing nobody sees them, and the same question may be back by the next look.
+    if (questions.length === 0) continue
+    const id = idOf(terminal)
+    const asks = JSON.stringify([ownerOf(terminal), questions])
+    const before = next.answersOf[id]
+    if (before === asks) continue
+    const others = <A>(record: Readonly<Record<string, A>>, prefix: string) =>
+      Object.fromEntries(
+        Object.entries(record).filter(
+          ([key]) => !(key.startsWith(prefix) && /^\d+$/.test(key.slice(prefix.length))),
+        ),
+      )
+    next = {
+      ...next,
+      ...(before !== undefined && {
+        drafts: others(next.drafts, `answer:${id}:`),
+        draftFiles: others(next.draftFiles, `answer:${id}:`),
+        picks: others(next.picks, `${id}:`),
+      }),
+      answersOf: { ...next.answersOf, [id]: asks },
+    }
+  }
+  return next
+}
+
 /** `model` with everything typed under the id its agent or bot has now. Said again, it changes nothing. */
 export const wordsFollow = <M extends Words>(model: M): M => {
   const wordsOf: Record<string, string> = { ...model.wordsOf }
   const now = new Map<string, { readonly id: string; readonly createdMs: number }>()
   let more = false
-  let next = model
+  let next = answersFollow(model)
   for (const terminal of everyTerminal(model.world)) {
     if (!terminal.live) continue
     const [id, owner] = [idOf(terminal), ownerOf(terminal)]
@@ -103,6 +160,10 @@ export const wordsFollow = <M extends Words>(model: M): M => {
         if (before !== undefined) {
           const aside = asideOf(one, before)
           next = move(next, one, aside)
+          next = {
+            ...next,
+            chatSending: moved(next.chatSending, one, aside, (_, later) => later),
+          }
           wordsOf[aside] = before
         }
         wordsOf[one] = owner

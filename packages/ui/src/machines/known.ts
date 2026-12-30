@@ -100,12 +100,19 @@ let typed: Readonly<Record<string, string>> = {}
 let typedOf: Pick<AppModel, "draftMentions" | "draftFiles"> = { draftMentions: {}, draftFiles: {} }
 let files: AppModel["chatFiles"] = {}
 let wordsOf: AppModel["wordsOf"] = {}
+let answersOf: AppModel["answersOf"] = {}
 /** And what is on its way, until its machine has said. */
 let sending: AppModel["chatSending"] = {}
 /** What came of a message that was sent before the app that is there now began. */
 export type Outcome =
-  | { readonly id: string; readonly taken: true }
-  | { readonly id: string; readonly taken: false; readonly text: string; readonly reason: string }
+  | { readonly id: string; readonly owner?: string; readonly taken: true }
+  | {
+      readonly id: string
+      readonly owner?: string
+      readonly taken: false
+      readonly text: string
+      readonly reason: string
+    }
 let hearOutcome: ((one: Outcome) => void) | undefined
 let untold: ReadonlyArray<{ readonly machine: string; readonly one: Outcome }> = []
 /** `one` as the app in front knows its agent. */
@@ -207,6 +214,7 @@ export const noteFront = (model: AppModel): void => {
   )
   sending = forPage(front.id, model.chatSending, byAgent)
   wordsOf = forPage(front.id, model.wordsOf, byAgent)
+  answersOf = forPage(front.id, model.answersOf, byAgent)
   carried = {
     appearance: model.appearance,
     customThemes: model.customThemes,
@@ -236,6 +244,7 @@ export const withKnown = (model: AppModel): AppModel => {
     chatFiles: forApp(front.id, files, byAgent),
     chatSending: forApp(front.id, sending, byAgent),
     wordsOf: forApp(front.id, wordsOf, byAgent),
+    answersOf: forApp(front.id, answersOf, byAgent),
     ...(known
       ? {
           seen: known.seen,

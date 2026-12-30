@@ -1,8 +1,8 @@
 import type { Terminal } from "@throne/protocol"
 import { expect, test } from "vitest"
 import { terminalOfBot } from "./fleet.ts"
-import { terminalOn } from "./machineId.ts"
-import { wordsFollow } from "./words.ts"
+import { keyOff, keyOn, terminalOn } from "./machineId.ts"
+import { backTo, wordsFollow } from "./words.ts"
 
 type Page = Parameters<typeof wordsFollow>[0]
 const terminal = (
@@ -33,6 +33,9 @@ const page = (terminals: ReadonlyArray<Terminal>, more: Partial<Page> = {}): Pag
   draftFiles: {},
   chatFiles: {},
   wordsOf: {},
+  chatSending: {},
+  picks: {},
+  answersOf: {},
   ...more,
 })
 const see = (was: Page, terminals: ReadonlyArray<Terminal>) =>
@@ -126,5 +129,80 @@ test("around a bot's restart the words are in the box that shows, the newest one
     const shown = terminalOfBot(both, "harbor")!.address
     expect(shown).toBe("t5")
     expect(see(typed, both).drafts).toEqual({ [`chat:${shown}`]: "how is" })
+  }
+})
+
+test("what waits aside for a bot is that machine's, as another one comes to the front", () => {
+  const file = { key: "f1", name: "map.png", state: "landed" } as never
+  const typed: Page = {
+    ...wordsFollow(page([terminal("t3", null, "harbor")])),
+    chatFiles: { t3: [file] },
+  }
+  const taken = see(typed, [terminal("t3", null, undefined, 2)])
+  // As the page keeps them for the next app, whose machine has a harbor of its own (known.ts).
+  const machine = "m_abcdefgh1"
+  const on = <A>(record: Readonly<Record<string, A>>) =>
+    Object.fromEntries(Object.entries(record).map(([key, one]) => [keyOn(machine, key), one]))
+  const [chatFiles, wordsOf] = [on(taken.chatFiles), on(taken.wordsOf)]
+  for (const key of Object.keys(chatFiles)) expect(keyOff(key).machine).toBe(machine)
+  const next = wordsFollow(page([terminal("t5", null, "harbor")], { chatFiles, wordsOf }))
+  expect(next.chatFiles.t5).toBeUndefined()
+  // And it is there as its own harbor starts.
+  const theirs = terminalOn(machine, terminal("t8", null, "harbor", 3))
+  const back = see(next, [terminal("t5", null, "harbor"), theirs])
+  expect(back.chatFiles).toEqual({ [`${machine}!t8`]: [file] })
+})
+
+test("what is refused or taken back goes to whom it was for, though the id is another's by then", () => {
+  const sent = { text: "to one", files: [], mentions: {} }
+  const first = wordsFollow(page([terminal("t7", null)]))
+  const owner = first.wordsOf.t7
+  const next = see({ ...first, chatSending: { t7: sent } }, [terminal("t7", null, undefined, 2)])
+  // The next one's box isn't waiting for it.
+  expect(next.chatSending.t7).toBeUndefined()
+  const { model, id } = backTo(next, "t7", owner)
+  expect([id === "t7", model.chatSending[id]]).toEqual([false, sent])
+  const put = wordsFollow({ ...model, drafts: { [`chat:${id}`]: "to one" } })
+  expect(put.drafts["chat:t7"]).toBeUndefined()
+  const again = terminal("t9", null, undefined, 3, { "throne.shareOwner": owner! })
+  expect(see(put, [terminal("t7", null, undefined, 2), again]).drafts).toEqual({
+    "chat:t9": "to one",
+  })
+  // While it is still theirs it goes back where it was.
+  expect(backTo(first, "t7", owner).id).toBe("t7")
+})
+
+test("a half-given answer is of one question of one agent, and goes to no other", () => {
+  const asks = (text: string, createdMs = 1) =>
+    ({
+      ...terminal("t7", null, undefined, createdMs),
+      status: {
+        state: "blocked",
+        kind: "question",
+        msg: text,
+        questions: [
+          { header: "One", text, options: ["yes", "no"], multi: false },
+          { header: "Two", text: "And then?", options: [], multi: false },
+        ],
+      },
+    }) as unknown as Terminal
+  const begun: Page = {
+    ...wordsFollow(page([asks("Delete it?")])),
+    drafts: { "answer:t7:1": "then rest", "answer:t77:1": "another's", "ask:a1": "an ask's" },
+    draftFiles: { "answer:t7:1": [] },
+    picks: { "t7:0": ["yes"], "ask:a1": ["no"] },
+  }
+  const kept = {
+    drafts: { "answer:t77:1": "another's", "ask:a1": "an ask's" },
+    picks: { "ask:a1": ["no"] },
+  }
+  // The same one again, and after a moment without: it stays.
+  const same = see(see(begun, [terminal("t7", null)]), [asks("Delete it?")])
+  expect([same.drafts, same.picks]).toEqual([begun.drafts, begun.picks])
+  // Another question of the same agent, or the same question of the next agent there.
+  for (const other of [asks("Publish it?"), asks("Delete it?", 2)]) {
+    const next = see(begun, [other])
+    expect({ drafts: next.drafts, picks: next.picks }).toEqual(kept)
+    expect(next.draftFiles).toEqual({})
   }
 })

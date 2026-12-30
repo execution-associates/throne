@@ -413,10 +413,20 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** A queued message's Edit (back into the box) or Remove, before the agent takes it. */
   ClickedUnqueue: { id: Schema.String, queued: Schema.String, edit: Schema.Boolean },
   /** A queued message taken back for editing: its text goes into the chat's box. */
-  UnqueuedChat: { id: Schema.String, text: Schema.String },
-  AcceptedChat: { id: Schema.String },
+  UnqueuedChat: {
+    id: Schema.String,
+    owner: Schema.optionalKey(Schema.String),
+    text: Schema.String,
+  },
+  AcceptedChat: { id: Schema.String, owner: Schema.optionalKey(Schema.String) },
   /** A chat message throne refused to send or queue: its words go back into the box. */
-  NotSentChat: { id: Schema.String, text: Schema.String, reason: Schema.String },
+  NotSentChat: {
+    id: Schema.String,
+    /** Whose box it was (words.ts): the id may be another's by now. */
+    owner: Schema.optionalKey(Schema.String),
+    text: Schema.String,
+    reason: Schema.String,
+  },
   InterruptedAgent: { id: Schema.String },
   /** A file picked, pasted or dropped into a chat's composer, as its upload goes. */
   ChangedChatFile: { id: Schema.String, file: ChatFile },

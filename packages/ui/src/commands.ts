@@ -401,33 +401,45 @@ export const LoadOlderTranscript = Command.make(
 
 // `chat` names the chat whose box the words came from, and `restore` is what
 // was in it: a send throne refuses puts them back, so nothing typed is lost.
-const ChatOrigin = { chat: Schema.NullOr(Schema.String), restore: Schema.String }
+const ChatOrigin = {
+  chat: Schema.NullOr(Schema.String),
+  /** Whose chat that is (words.ts), should its id be another's by the time this is answered. */
+  owner: Schema.optionalKey(Schema.String),
+  restore: Schema.String,
+}
+interface Origin {
+  readonly chat: string | null
+  readonly owner?: string | undefined
+}
+const nameOf = ({ owner }: Origin) => (owner === undefined ? {} : { owner })
 
 /** The app that sent it is over: what came of it is told to the one that is there now. */
 const isOver = (by: Steady) => by.machine !== undefined && by.over?.() === true
 
-const accepted = (chat: string | null, by: Steady) => {
-  if (chat !== null && isOver(by)) tellOutcome(by.machine!, { id: chat, taken: true })
-  return chat === null ? Component.noop : AppMessage.AcceptedChat({ id: chat })
+const accepted = (from: Origin, by: Steady) => {
+  const { chat } = from
+  if (chat === null) return Component.noop
+  if (isOver(by)) tellOutcome(by.machine!, { id: chat, ...nameOf(from), taken: true })
+  return AppMessage.AcceptedChat({ id: chat, ...nameOf(from) })
 }
 
-const refused = (chat: string | null, restore: string, reason: string, by: Steady) => {
-  if (chat !== null && isOver(by))
-    tellOutcome(by.machine!, { id: chat, taken: false, text: restore, reason })
-  return chat === null
-    ? message(reason, true)
-    : AppMessage.NotSentChat({ id: chat, text: restore, reason })
+const refused = (from: Origin, restore: string, reason: string, by: Steady) => {
+  const { chat } = from
+  if (chat === null) return message(reason, true)
+  const back = { id: chat, ...nameOf(from), text: restore, reason }
+  if (isOver(by)) tellOutcome(by.machine!, { ...back, taken: false })
+  return AppMessage.NotSentChat(back)
 }
 
 const queueChat = async (
   terminal: string,
   text: string,
-  chat: string | null,
+  from: Origin,
   restore: string,
   by: Steady = steady(),
 ) => {
   const done = await client.queueToTerminal(terminal, text, by)
-  return done.ok ? accepted(chat, by) : refused(chat, restore, `Not queued: ${done.reason}`, by)
+  return done.ok ? accepted(from, by) : refused(from, restore, `Not queued: ${done.reason}`, by)
 }
 
 export const SendToTerminal = Command.make(
@@ -440,8 +452,9 @@ export const SendToTerminal = Command.make(
       ...ChatOrigin,
     },
   },
-  ({ terminal, text, chat, restore, after }) =>
+  ({ terminal, text, chat, owner, restore, after }) =>
     Effect.promise(async () => {
+      const from = { chat, owner }
       // The words are for this agent of this machine, whichever is in front by the time they go.
       const by = steady()
       // A new turn can start without changing herdr-core's working status.
@@ -449,7 +462,7 @@ export const SendToTerminal = Command.make(
       if (after !== undefined) {
         const latest = await client.loadTranscript(terminal, after, by)
         if (!latest.ok || latest.value.cursor !== after)
-          return queueChat(terminal, text, chat, restore, by)
+          return queueChat(terminal, text, from, restore, by)
       }
       const done = await client.sendToTerminal(terminal, text, chat !== null, by)
       if (done.ok) {
@@ -458,15 +471,15 @@ export const SendToTerminal = Command.make(
         const started = (done.value as { started?: unknown } | null)?.started
         return started === false
           ? refused(
-              chat,
+              from,
               restore,
               "Not submitted. Check the terminal prompt before trying again.",
               by,
             )
-          : accepted(chat, by)
+          : accepted(from, by)
       }
       return refused(
-        chat,
+        from,
         restore,
         done.absent
           ? "Sending from the chat is not available yet: type it in the terminal."
@@ -479,8 +492,8 @@ export const SendToTerminal = Command.make(
 export const QueueToTerminal = Command.make(
   "app/QueueToTerminal",
   { args: { terminal: Schema.String, text: Schema.String, ...ChatOrigin } },
-  ({ terminal, text, chat, restore }) =>
-    Effect.promise(() => queueChat(terminal, text, chat, restore)),
+  ({ terminal, text, chat, owner, restore }) =>
+    Effect.promise(() => queueChat(terminal, text, { chat, owner }, restore)),
 )
 
 /** Takes a queued message back; Edit puts its text in the chat's box, Remove drops it. */
@@ -489,18 +502,19 @@ export const UnqueueFromTerminal = Command.make(
   {
     args: {
       id: Schema.String,
+      owner: Schema.optionalKey(Schema.String),
       terminal: Schema.String,
       queued: Schema.String,
       edit: Schema.Boolean,
     },
   },
-  ({ id, terminal, queued, edit }) =>
+  ({ id, owner, terminal, queued, edit }) =>
     Effect.promise(async () => {
       const done = await client.unqueueFromTerminal(terminal, queued)
       if (!done.ok) return message(`The agent already has it: ${done.reason}`, true)
       const text = (done.value as { text?: unknown } | null)?.text
       return edit && typeof text === "string"
-        ? AppMessage.UnqueuedChat({ id, text })
+        ? AppMessage.UnqueuedChat({ id, ...(owner === undefined ? {} : { owner }), text })
         : Component.noop
     }),
 )

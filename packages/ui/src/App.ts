@@ -233,7 +233,7 @@ import {
   UnlockMachine,
 } from "./machines/commands.ts"
 import { hasTerminals, machines, offers } from "./machines/machines.ts"
-import { wordsFollow } from "./domain/words.ts"
+import { backTo, wordsFollow } from "./domain/words.ts"
 import { cameForward, noteFront, takeFirst, withKnown } from "./machines/known.ts"
 import { besideChanges, outcomes } from "./machines/watch.ts"
 import {
@@ -499,8 +499,15 @@ const chatCommand = (
   text: string,
   chat: string | null,
   restore: string,
+  owner?: string,
 ) => {
-  const args = { terminal: terminal.address, text, chat, restore }
+  const args = {
+    terminal: terminal.address,
+    text,
+    chat,
+    ...(owner === undefined ? {} : { owner }),
+    restore,
+  }
   if (!shouldQueueChat(terminal)) return SendToTerminal.make(args)
   const transcript = world.transcripts[terminal.address]
   return transcript && !shouldQueueChat(terminal, transcript.records)
@@ -1354,6 +1361,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   pinRev: 0,
   drafts: {},
   wordsOf: {},
+  answersOf: {},
   draftMentions: {},
   mention: null,
   mentionModels: {},
@@ -3736,6 +3744,7 @@ export const App = Html.component({
           ...model,
           picks: clear(model.picks, `${message.id}:`),
           drafts: clear(model.drafts, `answer:${message.id}:`),
+          draftFiles: clear(model.draftFiles, `answer:${message.id}:`),
         }
         return $.set(
           notice(
@@ -4258,6 +4267,7 @@ export const App = Html.component({
         }
         const terminal = chatTerminal(world, message.id)
         if (!terminal || text === "") return model
+        const owner = model.wordsOf[message.id]
         return $.set({
           ...sent,
           chatSending: {
@@ -4272,9 +4282,10 @@ export const App = Html.component({
                 terminal: terminal.address,
                 text,
                 chat: message.id,
+                ...(owner === undefined ? {} : { owner }),
                 restore: typed,
               })
-            : chatCommand(world, terminal, text, message.id, typed),
+            : chatCommand(world, terminal, text, message.id, typed, owner),
         )
       }
       case "LoadedOmpCatalog":
@@ -4302,9 +4313,11 @@ export const App = Html.component({
       case "ClickedUnqueue": {
         const terminal = chatTerminal(world, message.id)
         if (!terminal) return model
+        const owner = model.wordsOf[message.id]
         return $.run(
           UnqueueFromTerminal.make({
             id: message.id,
+            ...(owner === undefined ? {} : { owner }),
             terminal: terminal.address,
             queued: message.queued,
             edit: message.edit,
@@ -4313,26 +4326,31 @@ export const App = Html.component({
       }
       case "UnqueuedChat": {
         // Back in the box, before whatever is being written there now.
-        const key = `chat:${message.id}`
-        const draft = draftOf(model, key)
-        const again = draftAgain(model, chatTerminal(world, message.id), key, message.text)
+        const { model: held, id } = backTo(model, message.id, message.owner)
+        const key = `chat:${id}`
+        const draft = draftOf(held, key)
+        const again = draftAgain(held, chatTerminal(world, id), key, message.text)
         const value = draft.trim() === "" ? again.draft : `${again.draft}\n\n${draft}`
-        return $.set({
-          ...model,
-          drafts: { ...model.drafts, [key]: value },
-          draftMentions: { ...model.draftMentions, [key]: again.mentions },
-        })
+        return $.set(
+          wordsFollow({
+            ...held,
+            drafts: { ...held.drafts, [key]: value },
+            draftMentions: { ...held.draftMentions, [key]: again.mentions },
+          }),
+        )
       }
       case "AcceptedChat": {
-        const { [message.id]: _, ...chatSending } = model.chatSending
+        const { id } = backTo(model, message.id, message.owner)
+        const { [id]: _, ...chatSending } = model.chatSending
         return $.set({ ...model, chatSending })
       }
       case "NotSentChat": {
-        const { [message.id]: pending, ...chatSending } = model.chatSending
+        const { model: held, id } = backTo(model, message.id, message.owner)
+        const { [id]: pending, ...chatSending } = held.chatSending
         // Refused (a dialog open, the agent gone): the words go back in the box,
         // before anything typed since, so they can be sent once it is clear.
-        const key = `chat:${message.id}`
-        const draft = draftOf(model, key)
+        const key = `chat:${id}`
+        const draft = draftOf(held, key)
         const value =
           message.text.trim() === ""
             ? draft
@@ -4341,19 +4359,19 @@ export const App = Html.component({
               : `${message.text}\n\n${draft}`
         return $.set(
           notice(
-            {
-              ...model,
+            wordsFollow({
+              ...held,
               chatSending,
-              drafts: { ...model.drafts, [key]: value },
+              drafts: { ...held.drafts, [key]: value },
               draftMentions: {
-                ...model.draftMentions,
-                [key]: { ...pending?.mentions, ...mentionsOf(model, key) },
+                ...held.draftMentions,
+                [key]: { ...pending?.mentions, ...mentionsOf(held, key) },
               },
               chatFiles: {
-                ...model.chatFiles,
-                [message.id]: [...(pending?.files ?? []), ...(model.chatFiles[message.id] ?? [])],
+                ...held.chatFiles,
+                [id]: [...(pending?.files ?? []), ...(held.chatFiles[id] ?? [])],
               },
-            },
+            }),
             message.reason,
             { error: true },
           ),
@@ -5709,8 +5727,16 @@ export const App = Html.component({
         outcomes.pipe(
           Stream.map((one) =>
             one.taken
-              ? AppMessage.AcceptedChat({ id: one.id })
-              : AppMessage.NotSentChat({ id: one.id, text: one.text, reason: one.reason }),
+              ? AppMessage.AcceptedChat({
+                  id: one.id,
+                  ...(one.owner === undefined ? {} : { owner: one.owner }),
+                })
+              : AppMessage.NotSentChat({
+                  id: one.id,
+                  ...(one.owner === undefined ? {} : { owner: one.owner }),
+                  text: one.text,
+                  reason: one.reason,
+                }),
           ),
         ),
       ),
