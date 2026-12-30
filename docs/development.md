@@ -187,8 +187,12 @@ granted to each caller.
     The key is the guard's, made at random and deleted with the machine. The
     guard says it on `/ws/shell` alone, which only the signed-in person's page
     opens, and the page keeps it nowhere: after a sign-out nobody reads the disk,
-    and it is there again when its person comes back. A disk that can't be read
-    is left as it is: New terminal says so, and offers to delete it.
+    and it is there again when its person comes back. A disk that can't be read,
+    or that Linux can't open, is left as it is: New terminal says so, and offers
+    to delete it. A Linux whose own files are broken (`/bin/sh` is gone) would
+    start with an empty home in memory: what was changed in it but the home
+    folders is put aside on the disk, and it is begun once more (`whole`,
+    `worker.ts`).
     What was written in the last moment before a page is closed may be missing. A page goes without a
     word, so Linux writes down what it holds about ten times a second (`writesDown`, `worker.ts`), and
     before what changed something is answered. The disk's first block says that ext4 is to put what is

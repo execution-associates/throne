@@ -12,6 +12,8 @@ export interface Linux {
   /** Its herdr-core, connected; another one when that one was ended. */
   readonly hc: () => Promise<Hc>
   readonly exited: Promise<string>
+  /** It was broken and is as new, but for the home folder. */
+  readonly mended: boolean
   /** Everything written so far is on the browser's disk after this. */
   readonly settle: () => Promise<unknown>
   /** Ends it as it stands, now: nothing of it is left but its sealed disk. */
@@ -23,7 +25,20 @@ const beginMs = 4 * 60_000
 /** How long a Linux that runs may take to answer. */
 const answerMs = 60_000
 
+/** The disk is free once the worker that had it is gone, which nobody says. */
+const freeMs = 1000
+class Mended extends Error {}
+
 export async function startLinux(options: Begin): Promise<Linux> {
+  try {
+    return await started(options, false)
+  } catch (error) {
+    if (!(error instanceof Mended)) throw error
+    await new Promise((done) => setTimeout(done, freeMs))
+    return started({ ...options, anew: false }, true)
+  }
+}
+async function started(options: Begin, mended: boolean): Promise<Linux> {
   const worker = new Worker(new URL("./worker.ts", import.meta.url), {
     type: "module",
     name: "shell",
@@ -38,6 +53,9 @@ export async function startLinux(options: Begin): Promise<Linux> {
     else if ("cannot" in data) begun.reject(new Error(cannot))
     else if ("unreadable" in data) begun.reject(new Error(unreadable))
     else if ("unopened" in data) begun.reject(new Error(unopened))
+    // Once: one that is broken again at once would go on so.
+    else if ("mended" in data)
+      begun.reject(mended ? new Error("its own files are broken") : new Mended())
     else if ("failed" in data) begun.reject(new Error(data.failed))
     else if ("over" in data) over.resolve(data.over)
     else {
@@ -108,6 +126,7 @@ export async function startLinux(options: Begin): Promise<Linux> {
       return now
     },
     exited,
+    mended,
     settle,
     end: () => over.resolve("ended"),
   }

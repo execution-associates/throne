@@ -14,7 +14,7 @@ let browser: Browser
 const page = `import { startLinux } from ${JSON.stringify(join(linux, "boot.ts"))}
 const key = new Uint8Array(64).map((_, n) => n + 1)
 await new Promise((mine) => void navigator.locks.request("disk", () => (mine(), new Promise(() => {}))))
-const linux = await startLinux({ files: "/shell/1/", disk: "files", key, anew: false, relay: undefined }).catch((error) => {
+const linux = await startLinux({ files: "/shell/1/", disk: "files", key, anew: location.search === "?anew", relay: undefined }).catch((error) => {
   globalThis.failed = error.message
   throw error
 })
@@ -30,6 +30,7 @@ globalThis.run = async (script) => {
   return text
 }
 globalThis.shown = async (terminal) => (await hc.call("terminal.read", { terminal })).text
+globalThis.mended = linux.mended
 globalThis.ready = true
 `
 /** Changes the first block of that disk while no Linux has it: ext4's own, with its sum. */
@@ -286,4 +287,29 @@ test("a first block that is half written is finished; one that is damaged is lef
   await change("damaged")
   await ready(page)
   expect(words(await run(page, "cat ~/before"))).toBe("here")
+  // The person may give it up all the same, and has an empty one.
+  await change("damaged")
+  await page.goto(`http://127.0.0.1:${site.port}/?anew`)
+  await ready(page)
+  expect(words(await run(page, "[ -e ~/before ] || echo gone"))).toBe("gone")
+}, 180_000)
+
+test("a Linux whose own files are broken is as new again, with the home folder as it was", async () => {
+  const page = await opened()
+  await ready(page)
+  await run(page, "echo mine > ~/kept; echo changed | sudo tee /etc/changed")
+  await run(page, "sync; sudo rm -f /bin/sh")
+  await page.reload()
+  await ready(page)
+  const mended = () => page.evaluate(() => (globalThis as any).mended as boolean)
+  expect(await mended()).toBe(true)
+  const looks =
+    "cat ~/kept; [ -e /etc/changed ] && echo there || echo gone; grep upper /run/kw-base"
+  expect(words(await run(page, looks))).toBe("mine gone upper=data")
+  // Nothing was thrown away.
+  expect(words(await run(page, "sudo cat /data/distros/*/set-aside-*/etc/changed"))).toBe("changed")
+  await page.reload()
+  await ready(page)
+  expect(await mended()).toBe(false)
+  expect(words(await run(page, looks))).toBe("mine gone upper=data")
 }, 180_000)
