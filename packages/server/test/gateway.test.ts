@@ -512,6 +512,19 @@ for (const manual of [false, true])
     )
     expect(all).toEqual(Array(5).fill(output))
     expect(fake.state.refreshes).toBe(2)
+    // A slow call has read the sign-in just before a refresh was kept: it uses that one's, and doesn't
+    // spend the old refresh token a second time.
+    const read = registry.secret.bind(registry)
+    const before = await read(keyOf(s, user))
+    fake.state.reject = true
+    expect(await gateway.callTool({ user }, s.id, tool.name, {})).toEqual(output)
+    expect(fake.state.refreshes).toBe(3)
+    let late = 2
+    registry.secret = async (one) => (late-- > 0 ? before : read(one))
+    expect(await gateway.callTool({ user }, s.id, tool.name, {})).toEqual(output)
+    registry.secret = read
+    expect(late).toBeLessThan(0)
+    expect(fake.state.refreshes).toBe(3)
     expect(JSON.stringify(gateway.view(s, user))).not.toContain("private-")
     fake.state.reject = true
     fake.state.transient = true
