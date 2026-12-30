@@ -208,16 +208,20 @@ granted to each caller.
     and never the site's own.
     - The person sees it in the tab Browser beside the agent (`ui/src/agent/Browser.ts`), over
       `/ws/browser`, which the door opens for the person at their own page and for nobody else. The page
-      is drawn from DevTools' pictures, not in a frame. With Take over it is theirs: what the agent had
-      begun ends there, and it gets no word of the page until they give it back. What they type is not
-      kept or logged. An agent that waited is told, by a line that begins `[throne browser]`.
+      is drawn from DevTools' pictures, not in a frame. With Take over it is theirs, at once: each step that touches a page asks whether the turn it was
+      begun in still stands (`Still`), so what the agent had begun ends there, and it gets no word of the
+      page until they give it back. What they type is not kept or logged, and what they left in the
+      fields of a page that they give back is not told. The address shown is what the browser and the
+      page's own frame both say. An agent that waited is told, by a line that begins `[throne browser]`.
     - Sign-ins (cookies, and what sites on screen keep in `localStorage`) are sealed as the browser
       closes, with a key made of `SEALING_KEY` for this machine that the machine itself has not, and
       put back into the next one. They go after 30 days without use, with Forget sign-ins, and with the
-      machine. A sign-in that a site keeps elsewhere, as in IndexedDB, is gone with the browser.
+      machine. A site's are put into that site alone, and none takes the room of the others (`fitting`). A sign-in that a site keeps elsewhere, as in IndexedDB, is gone with the browser.
     - It closes after five minutes without use, ten while its person has it. `browser_minutes` is how
       long it may be open in a day; its person hears at 80 %. 0 in `machines` of `LIMITS` is the switch
       for one machine.
+    - A page that only turns this browser away is told to the agent as that (`wall.ts`): it says that it
+      is Cloudflare's, and some sites let no such one in.
     - What is left open: a page can mislead the agent that reads it, and the agent then acts with the
       sign-ins of this browser. What holds that in is that these are only the ones the person made here,
       that it is seen as it happens, and that one press stops it.
@@ -229,7 +233,10 @@ granted to each caller.
       its largest;
     - Cloudflare asks $0.09 for an hour that a browser is open, after ten hours a month for the
       account, and $2 a month for each beyond ten open at once (the average of each day's most). An
-      hour a day on 30 days is $2.70 a month. An account has a limit of browsers open and begun at once.
+      hour a day on 30 days is $2.70 a month. An account may have so many open (200) and begin so many
+      at a time (10), all its machines together: an agent waits up to 90 seconds for its own;
+    - once the migration has made the class `Browser`, Cloudflare takes no Worker that doesn't export
+      it. A release that names it can be uploaded again; one from before it can not.
   - What the site does for the shell:
     - `bun packages/cloud/scripts/shell.ts <folder>` writes the files to
       `<folder>/1/` (27 MB; a browser loads some 12 of them, packed, once
