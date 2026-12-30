@@ -318,19 +318,25 @@ async function serve(message: { id: string; method: string; params: object }): P
   const { id, method, params } = message
   // Said at once, whatever has to be started: that somebody is here.
   if (method === "shell.ready") return say({ id, result: { can: couldRun() } })
+  let now: Linux | undefined
+  // Whoever hears what came of it takes it for so, also after this page: so it is on the disk first. An
+  // error as well: a terminal that was closed and has gone already is `not_found`, which is as good as
+  // closed to who asked, and would be there again if that were not written down.
+  const kept = async () => {
+    if (!reads.has(method)) await now?.settle()
+  }
   try {
     if (!asked.has(method)) throw new Error("the shell has no such thing")
-    const now = await start()
+    now = await start()
     const hc = await now.hc()
     const result =
       method === "terminal.typed"
         ? await typed((what, of) => hc.call(what, of), params as Parameters<typeof typed>[1])
         : await hc.call(method, params)
-    // Whoever hears that something is done takes it for done, also after this page: so it is on the
-    // disk first.
-    if (!reads.has(method)) await now.settle()
+    await kept()
     say({ id, result })
   } catch (error) {
+    await kept()
     say({
       id,
       error: {
