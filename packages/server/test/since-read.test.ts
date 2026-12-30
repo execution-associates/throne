@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import type { Provider } from "@throne/protocol"
 import { FallbacksMoved, readFallbacks, writeFallbacks } from "../src/llm/fallbacks.ts"
 import { keptBeside, providersAfter, ProvidersMoved } from "../src/llm/providers.ts"
-import { changed } from "../src/since-read.ts"
+import { changed } from "@throne/protocol/since-read"
 import { memoryStore } from "../src/store.ts"
 
 const provider = (name: string, more: Partial<Provider> = {}): Provider => ({

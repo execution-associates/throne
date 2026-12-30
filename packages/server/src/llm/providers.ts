@@ -5,7 +5,7 @@
 // is never stored, logged or returned.
 import type { Db } from "@throne/chat-server/pg"
 import type { Provider, ProviderModel } from "@throne/protocol"
-import { byName, changed, same } from "../since-read.ts"
+import { byName, changed, same } from "@throne/protocol/since-read"
 import { resolveRef } from "../secrets.ts"
 
 export class ProviderError extends Error {}

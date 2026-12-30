@@ -378,7 +378,10 @@ export const AppModel = Schema.Struct({
    */
   appearance: Appearance,
   /** Whether the server stores the appearance: unknown until it answers. */
-  appearanceStored: Schema.Literals(["unknown", "present", "absent"]),
+  /** "lost": it couldn't be read, and is read again (`TickedReads`). */
+  appearanceStored: Schema.Literals(["unknown", "lost", "present", "absent"]),
+  /** What the page showed before it read what throne keeps: what differs from it by then was pressed meanwhile. */
+  appearanceBefore: Appearance,
   /** What the device's own scheme is now. */
   systemDark: Schema.Boolean,
   /** Themes the person imported or duplicated; kept with the appearance. */

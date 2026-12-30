@@ -37,7 +37,8 @@ async function world(codeTimeoutMs = 60000) {
   const gateway = await Gateway.open(db, {
     allowLocalHttp: true,
     origins: () => [local, "https://self.example"],
-    syncMs: 500,
+    // A sync ends by what it finds: on a busy machine, half a second would end it first.
+    syncMs: 5000,
     codeTimeoutMs,
     stateDir: temporary(),
     home: "/state/signed-in",
@@ -512,6 +513,19 @@ for (const manual of [false, true])
     )
     expect(all).toEqual(Array(5).fill(output))
     expect(fake.state.refreshes).toBe(2)
+    // A slow call has read the sign-in just before a refresh was kept: it uses that one's, and doesn't
+    // spend the old refresh token a second time.
+    const read = registry.secret.bind(registry)
+    const before = await read(keyOf(s, user))
+    fake.state.reject = true
+    expect(await gateway.callTool({ user }, s.id, tool.name, {})).toEqual(output)
+    expect(fake.state.refreshes).toBe(3)
+    let late = 2
+    registry.secret = async (one) => (late-- > 0 ? before : read(one))
+    expect(await gateway.callTool({ user }, s.id, tool.name, {})).toEqual(output)
+    registry.secret = read
+    expect(late).toBeLessThan(0)
+    expect(fake.state.refreshes).toBe(3)
     expect(JSON.stringify(gateway.view(s, user))).not.toContain("private-")
     fake.state.reject = true
     fake.state.transient = true
@@ -685,7 +699,7 @@ test("a pending OAuth sign-in outlives a restart and the old five minutes, and a
   const restarted = await Gateway.open(db, {
     allowLocalHttp: true,
     origins: () => [local, "https://self.example"],
-    syncMs: 500,
+    syncMs: 5000,
     codeTimeoutMs: 60000,
     stateDir: temporary(),
     home: "/state/signed-in",
@@ -1900,6 +1914,8 @@ for (const scenario of ["oauth-rejected", "oauth-temporary", "revoked-key", "op-
 
 test("a copy of the database never refreshes the sign-in it holds", async () => {
   const { gateway, fake, save, registry, db } = await world()
+  // Its syncs end by what they find: on a busy machine, half a second would end them first.
+  registry.options.syncMs = 10_000
   // A sign-in asks for a sync in the background a moment later, which would
   // refresh this one-second token before the database is made a copy's.
   gateway.warm = async () => {}

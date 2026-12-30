@@ -87,6 +87,7 @@ type Carried = Pick<
   | "appearance"
   | "customThemes"
   | "appearanceStored"
+  | "appearanceBefore"
   | "systemDark"
   | "narrow"
   | "railOpen"
@@ -219,6 +220,10 @@ export const noteFront = (model: AppModel): void => {
     appearance: model.appearance,
     customThemes: model.customThemes,
     appearanceStored: model.appearanceStored,
+    // What wasn't read is still to be told what was pressed meanwhile: the next machine is.
+    appearanceBefore: /^(unknown|lost)$/.test(model.appearanceStored)
+      ? model.appearanceBefore
+      : model.appearance,
     systemDark: model.systemDark,
     narrow: model.narrow,
     railOpen: model.railOpen,

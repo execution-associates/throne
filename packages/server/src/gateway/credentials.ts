@@ -714,18 +714,25 @@ export class Credentials {
     return { ok: true, id }
   }
   private async oauth(s: GatewayServer, user: string, key: string, raw: string, rejected?: string) {
-    const data: Stored = JSON.parse(raw)
-    const token = data.tokens.access_token
-    if (
+    let data: Stored = JSON.parse(raw)
+    const good = (one: Stored) =>
       rejected
-        ? rejected !== `Bearer ${token}`
-        : data.expires === null || data.expires > Date.now() + 30000
-    )
-      return token
+        ? rejected !== `Bearer ${one.tokens.access_token}`
+        : one.expires === null || one.expires > Date.now() + 30000
+    if (good(data)) return data.tokens.access_token
     const running = this.refreshing.get(key)
     if (running) return running
     const signal = this.generation(key)
     const refresh = async () => {
+      // What was read may be from before a refresh that has just ended: a refresh token is good once,
+      // and a server that sees it again may end the sign-in.
+      const now = await this.registry.secret(key)
+      if (!now) throw new NeedsAuth()
+      if (now !== raw) {
+        raw = now
+        data = JSON.parse(now)
+        if (data.ended === undefined && good(data)) return data.tokens.access_token
+      }
       if (data.ended !== undefined) {
         this.problems.set(key, data.ended)
         throw new NeedsAuth()
