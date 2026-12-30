@@ -2,6 +2,8 @@
 // their page of Throne there, which hears what is asked (the extension is own-chrome.test.ts).
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { fleet, said, stands, start, tool, until, uses } from "./agent.ts"
+import { personsPage } from "../src/address.ts"
+import { Own, OwnLink } from "../src/browser/own.ts"
 import { declines } from "../src/browser/own-asks.ts"
 import { lineOf, make, plays, say } from "./bot.ts"
 import { script, vars } from "./outside.ts"
@@ -361,4 +363,50 @@ test("no picture is made there, and what is asked as the page goes is answered a
   await stands(ann, waits, "done")
   expect(Date.now() - began).toBeLessThan(10_000)
   expect(await said(ann, waits)).toContain("The page of Throne in their Chrome was closed.")
+})
+
+test("on a machine that more than one person uses, no Chrome is anybody's", async () => {
+  // As the guard keeps who is let in beside its owner.
+  let people: unknown
+  const socket = {
+    deserializeAttachment: () => ({ page: "page-of-the-owner", opened: Date.now() }),
+    send: () => undefined,
+  }
+  const link = new OwnLink(
+    { getWebSockets: () => [socket as never], acceptWebSocket: () => undefined },
+    "m",
+    () => people,
+  )
+  const joins = () =>
+    link.join(
+      new Request(`${personsPage}/ws/own-chrome?page=another-page&machine=other`, {
+        headers: { upgrade: "websocket" },
+      }),
+    )
+  for (people of [undefined, { owner: "Ann", others: [] }]) {
+    expect([link.shared(), link.page(), link.say("page-of-the-owner", "x")]).toEqual([
+      false,
+      "page-of-the-owner",
+      true,
+    ])
+    // Refused for the machine that it names, as before.
+    expect(await joins()!.text()).toBe("that is another machine's")
+  }
+  people = { owner: "Ann", others: [{ id: "b".repeat(20), name: "Ben" }] }
+  expect([link.shared(), link.page(), link.say("page-of-the-owner", "x")]).toEqual([
+    true,
+    null,
+    false,
+  ])
+  expect(await joins()!.text()).toContain("More than one person")
+  const own = new Own({
+    shared: async () => link.shared(),
+    page: async () => link.page(),
+    say: async () => true,
+    next: async () => 1,
+    take: async () => {},
+  })
+  await expect(own.ask("t1", "Lamps", { do: "read", alone: false })).rejects.toThrow(
+    "More than one person",
+  )
 })

@@ -25,13 +25,28 @@ interface Held {
 }
 export const tag = "own-chrome"
 
+const several =
+  "More than one person uses this machine, and then agents don't use anybody's own Chrome here. Use your own browser."
+
 /** The guard's end. */
 export class OwnLink {
   constructor(
     private readonly held: Held,
     private readonly machine: string,
+    /** What the guard keeps of who is let in beside the owner: `{others: […]}`. */
+    private readonly people: () => unknown,
   ) {}
+  /**
+   * Whether more than one person uses the machine: then no Chrome is anybody's, as nothing here says
+   * whose it is, and one person's agent must not act in another's.
+   */
+  shared(): boolean {
+    return Boolean(
+      (this.people() as { others?: ReadonlyArray<unknown> } | undefined)?.others?.length,
+    )
+  }
   private fresh(): ReadonlyArray<readonly [WebSocket, Page]> {
+    if (this.shared()) return []
     return this.held
       .getWebSockets(tag)
       .flatMap((socket) => {
@@ -46,6 +61,7 @@ export class OwnLink {
     if (url.pathname !== "/ws/own-chrome" || askerOf(url) !== "person") return undefined
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
       return new Response("expected a websocket", { status: 400 })
+    if (this.shared()) return new Response(several, { status: 409 })
     const page = url.searchParams.get("page") ?? ""
     if (!/^[\w-]{8,64}$/.test(page)) return new Response("which page?", { status: 400 })
     if (url.searchParams.get("machine") !== this.machine)
@@ -116,6 +132,8 @@ export class Own {
   >()
   constructor(
     private readonly deps: {
+      /** Whether more than one person uses the machine (OwnLink). */
+      readonly shared: () => Promise<boolean>
       /** The page that is asked, the newest first; `wanted` alone, where one is named and is there. */
       readonly page: (wanted?: string) => Promise<string | null>
       readonly say: (page: string, text: string) => Promise<boolean>
@@ -133,6 +151,7 @@ export class Own {
     title: string,
     asked: OwnAsked & { readonly alone: boolean },
   ): Promise<unknown> {
+    if (await this.deps.shared()) throw new Error(several)
     const had = this.looked.get(agent)
     const there = had === undefined ? null : await this.deps.page(had)
     // A press goes where what is pressed was read, or nowhere.
