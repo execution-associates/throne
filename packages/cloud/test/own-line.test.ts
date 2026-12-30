@@ -105,6 +105,25 @@ test("an answer to a question asked at what the person didn't begin lets it act 
   expect((await as(whose).ask("POST", "/api/own-chrome/asks", leave)).status).toBe(403)
   expect((await ann.ask("POST", "/api/own-chrome/asks", leave)).body.asks[third]).toBe(false)
   expect(await answers(third)).toBe(true)
+
+  // What several say at once is all kept: a no that is lost would be a yes.
+  script("ask about it", [
+    uses("ask_user", { question: "Shall I?", options: [{ id: "yes", label: "Yes" }] }),
+    "I asked.",
+  ])
+  const many = await Promise.all(
+    Array.from({ length: 6 }, () =>
+      tool(ann, "create_agent", { prompt: "ask about it", scratch: true }),
+    ),
+  )
+  await Promise.all(many.map(({ address }: any) => stands(ann, address, "done")))
+  const ids = (await open()).map((one: any) => one.id as string)
+  expect(ids).toHaveLength(6)
+  expect(await lets()).toMatchObject(Object.fromEntries(ids.map((id: string) => [id, true])))
+  await Promise.all(
+    ids.map((ask: string) => ann.ask("POST", "/api/own-chrome/asks", { ask, lets: false })),
+  )
+  expect(await lets()).toMatchObject(Object.fromEntries(ids.map((id: string) => [id, false])))
 })
 
 test("no picture is made there, and what is asked as the page goes is answered at once", async () => {

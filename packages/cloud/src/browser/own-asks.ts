@@ -13,22 +13,26 @@ export class OwnAsks {
     const row = await this.db.get<{ value: string }>("SELECT value FROM kv WHERE key=?", key)
     return row ? (JSON.parse(row.value) as Record<string, boolean>) : {}
   }
-  private async put(id: string, lets: boolean): Promise<void> {
-    const { [id]: _, ...others } = await this.all()
-    const next = Object.fromEntries([...Object.entries(others), [id, lets] as const].slice(-most))
-    await this.db.run(
-      "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-      key,
-      JSON.stringify(next),
-    )
+  /** In one with what was there: two at once would undo each other, and a no that is lost is a yes. */
+  private put(id: string, lets: boolean, only = false): Promise<void> {
+    return this.db.tx(async () => {
+      const { [id]: had, ...others } = await this.all()
+      if (only && had === undefined) return
+      const next = Object.fromEntries([...Object.entries(others), [id, lets] as const].slice(-most))
+      await this.db.run(
+        "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        key,
+        JSON.stringify(next),
+      )
+    })
   }
   /** One was asked at what the person didn't begin. */
   asked(id: string): Promise<void> {
     return this.put(id, true)
   }
   /** The person leaves it out of their answer, or takes it in again. */
-  async leaves(id: string, lets: boolean): Promise<void> {
-    if (Object.hasOwn(await this.all(), id)) await this.put(id, lets)
+  leaves(id: string, lets: boolean): Promise<void> {
+    return this.put(id, lets, true)
   }
   /** Whether an answer counts for it: the line that throne tells the agent names its question. */
   async lets(line: string): Promise<boolean> {
