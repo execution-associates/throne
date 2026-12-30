@@ -74,7 +74,7 @@ test("a page of an earlier throne loses nothing that it doesn't know, and can't 
   ])
   const refused = () => providersAfter([a, b], { sent: [a] })
   expect(refused).toThrow(ProvidersMoved)
-  expect(refused).toThrow("b stays: this page is of an earlier Throne")
+  expect(refused).toThrow("Nothing was removed: this page is older than your Throne.")
   // By name it goes, a model of it too.
   expect(providersAfter([a, b], { sent: [], remove: ["b"] })).toEqual([a])
   expect(providersAfter([a], { sent: [], remove: ["a/big"] })).toEqual([
@@ -112,7 +112,7 @@ test("two pages change fallbacks at once, and neither undoes the other", async (
   // An earlier page's whole: what it doesn't know stays, and [] takes out.
   await writeFallbacks(db, { policy: now.policy, chains: { "a/new": ["b/one"] } })
   expect(Object.keys((await readFallbacks(db)).chains).sort()).toEqual(["a/new", "a/one", "a/two"])
-  await expect(writeFallbacks(db, { policy: now.policy, chains: {} })).rejects.toThrow("stay")
+  await expect(writeFallbacks(db, { policy: now.policy, chains: {} })).rejects.toThrow("Nothing was removed")
   await writeFallbacks(db, {
     policy: now.policy,
     chains: { "a/new": [], "a/one": [], "a/two": [] },

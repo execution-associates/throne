@@ -253,7 +253,7 @@ export function providersAfter(
   const missing = Object.keys(there).filter((name) => !given[name])
   if (gone.size === 0 && missing.length > 0 && same(all, there))
     throw new ProvidersMoved(
-      `${missing.join(", ")} stays: this page is of an earlier Throne, and can't say whether you took it out. Load the page again, then remove it.`,
+      `Nothing was removed: this page is older than your Throne. Load it again, then remove ${missing.join(", ")} once more.`,
       now,
     )
   return listOf(

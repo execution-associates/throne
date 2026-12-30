@@ -165,7 +165,7 @@ function fallbacksAfter(
   const missing = Object.keys(now.chains).filter((model) => sent.chains[model] === undefined)
   if (missing.length > 0 && same(next, now))
     throw new FallbacksMoved(
-      `The fallbacks of ${missing.join(", ")} stay: this page is of an earlier Throne, and can't say whether you took them out. Load the page again, then remove them.`,
+      `Nothing was removed: this page is older than your Throne. Load it again, then remove the fallbacks of ${missing.join(", ")} once more.`,
       now,
     )
   return next
