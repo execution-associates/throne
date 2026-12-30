@@ -132,6 +132,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** Opens one that waits for the person's passkey. */
   UnlockedMachine: { machine: Schema.String },
   TickedReads: {},
+  CountedApps: { waiting: Schema.Number },
   /** `pins`: what is pinned to the sidebar, when it was read too. */
   LoadedSeen: {
     marks: Schema.Number,

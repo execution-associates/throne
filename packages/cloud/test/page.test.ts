@@ -269,8 +269,8 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
     ["/agents", "Agents"],
     ["/settings/agents/allowed-tools", "create_doc"],
     ["/settings/models/providers", "Add a provider"],
-    ["/settings/connections/secrets", "TIDES_KEY"],
-    ["/settings/connections", "MCP gateway"],
+    ["/connections/secrets", "TIDES_KEY"],
+    ["/connections", "Built into Throne"],
     ["/settings/server", "Export docs"],
   ] as const) {
     for (const [size, width, height] of [

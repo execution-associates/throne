@@ -3,7 +3,7 @@ import { describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { BrowserMessage, BrowserPanel, ForgetSignIns, ReadBrowser } from "./BrowserPanel.ts"
 
-describe("Settings › Connections › Your agents' browser", () => {
+describe("Connections › Your agents' browser", () => {
   it.effect("says how long it was open today, and forgets the sign-ins it keeps", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(BrowserPanel, {})

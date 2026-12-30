@@ -1,3 +1,5 @@
+// Apps: the MCP servers behind throne's gateway. Which one is open is in the URL
+// (/connections/apps/<id>), beside the list where there is room and in its place elsewhere.
 import { inClaude } from "../embed/marker.ts"
 import { Command, Subscription, UiSchema, type View } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
@@ -6,12 +8,16 @@ import { Effect, Schema as S, Stream } from "effect"
 import { agoLong, ago } from "../domain/time.ts"
 import { RowMenu, type MenuItem } from "../shell/Menu.ts"
 import { Mark, type MarkKind } from "../ui.ts"
-import { Button } from "../ui/Button.ts"
+import { Button, ButtonLink } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Modal } from "../ui/Modal.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Loading, Spinner } from "../ui/Loading.ts"
 import { Segmented } from "../ui/Segmented.ts"
+import { BuiltIns } from "../connections/BuiltIns.ts"
+import { needsPerson } from "../connections/watch.ts"
+import { Icon } from "../icons.ts"
+import { connectionsRoute, gatewayRoute, href } from "../routes.ts"
 import { Empty, ErrorLine } from "../settings/parts.ts"
 import {
   Catalog,
@@ -25,11 +31,12 @@ import {
   removeServer,
   saveServer,
 } from "./client.ts"
+import { Principals, reachOf, type Rules, RulesOf } from "./reach.ts"
 import { ServerForm } from "./ServerForm.ts"
 
 const DetailTab = S.Literals(["Tools", "Instructions", "Prompts"])
 export const DetailMessage = UiSchema.TaggedEnum({
-  Loaded: { catalog: Catalog, who: S.String },
+  Loaded: { catalog: Catalog, rules: S.NullOr(RulesOf) },
   Failed: { reason: S.String },
   PickedTab: { tab: DetailTab },
   Filtered: { query: S.String },
@@ -38,34 +45,38 @@ export const DetailMessage = UiSchema.TaggedEnum({
 const D = DetailMessage
 export const Details = Command.make("gateway/Details", { args: { id: S.String } }, ({ id }) =>
   Effect.promise(async () => {
-    const [detail, access] = await Promise.all([getCatalog(id), listGrants()])
+    const [detail, access, policy] = await Promise.all([getCatalog(id), listGrants(), getPolicy()])
     if (!detail.ok) return D.Failed({ reason: detail.reason })
-    const who = access.ok
-      ? access.value.grants
-          .filter((g) => g.kind === "server" && g.target === id)
-          .map((g) => g.principal.replace(/^(bot|agent):/, ""))
-          .join(", ") || "Nobody by name. Everyone whose access is Everything has it."
-      : access.reason
-    return D.Loaded({ catalog: detail.value, who })
+    const rules: Rules | null =
+      access.ok && policy.ok
+        ? {
+            policy: policy.value,
+            custom: access.value.custom ?? [],
+            grants: access.value.grants,
+          }
+        : null
+    return D.Loaded({ catalog: detail.value, rules })
   }),
 )
-const authLabel = (s: GatewayView) =>
+const signIn = (s: GatewayView) =>
   s.auth === "oauth"
-    ? `OAuth · ${s.secretSet ? "signed in" : "not signed in"}`
+    ? s.secretSet
+      ? "An OAuth sign-in, kept by Throne"
+      : "OAuth, not signed in"
     : s.auth === "bearer"
-      ? "Bearer token"
+      ? "A bearer token, kept by Throne"
       : s.auth === "headers"
-        ? "Headers"
-        : "None"
+        ? "Its own headers, kept by Throne"
+        : "Nothing"
 /** A description's first sentence, for the one line a tool gets in the list. */
 const firstLine = (text: string) => text.trim().split(/\n|(?<=[.!?])\s/, 1)[0] ?? ""
-/** One server's facts, then its tools, instructions and prompts, each under its own tab. */
+/** What one app signs in with and who can use it, its tools, instructions and prompts each under a tab, and where it runs. */
 export const ServerDetails = Html.component({
   name: "GatewayServerDetails",
-  props: S.Struct({ server: GatewayView }),
+  props: S.Struct({ server: GatewayView, principals: Principals }),
   model: S.Struct({
     catalog: S.NullOr(Catalog),
-    who: S.String,
+    rules: S.NullOr(RulesOf),
     error: S.String,
     tab: DetailTab,
     query: S.String,
@@ -75,11 +86,11 @@ export const ServerDetails = Html.component({
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ catalog: null, who: "", error: "", tab: "Tools", query: "", open: "" }).run(
+    $.set({ catalog: null, rules: null, error: "", tab: "Tools", query: "", open: "" }).run(
       Details.make({ id: $.props.server.id }),
     ),
   update: {
-    Loaded: ($, { catalog, who }) => $.evolve({ catalog, who }),
+    Loaded: ($, { catalog, rules }) => $.evolve({ catalog, rules }),
     Failed: ($, { reason }) => $.evolve({ error: reason }),
     PickedTab: ($, { tab }) => $.evolve({ tab, query: "", open: "" }),
     Filtered: ($, { query }) => $.evolve({ query }),
@@ -92,24 +103,86 @@ export const ServerDetails = Html.component({
       h.dt.class("text-muted").children(label),
       h.dd.class("min-w-0 wrap-anywhere text-ink").attr("title", title).children(value),
     ]
-    const facts = h.dl
-      .class("gw-facts text-12")
+    const head = (title: string, link?: { readonly to: string; readonly label: string }) =>
+      h.div
+        .class("flex items-center gap-2")
+        .children(
+          h.h4
+            .class("mr-auto text-11 font-medium tracking-wide text-muted uppercase")
+            .children(title),
+          link &&
+            h.a
+              .class("text-12 text-accent no-underline hover:underline")
+              .attr("href", link.to)
+              .children(link.label),
+        )
+    const secrets = s.transport === "stdio" ? (s.secrets ?? []) : []
+    const signsIn = h.section.class("flex min-w-0 flex-col gap-1").children(
+      head("Signs in with"),
+      secrets.length > 0
+        ? h.ul.class("flex flex-col gap-1 text-13").children(
+            secrets.map((name) =>
+              h.li.key(name).children(
+                h.a
+                  .class("font-mono text-accent no-underline wrap-anywhere hover:underline")
+                  .attr("href", href(connectionsRoute("secrets", name)))
+                  .attr("aria-label", `${name}, a secret`)
+                  .children(name),
+              ),
+            ),
+          )
+        : h.p.class("text-13 text-ink").children(signIn(s)),
+    )
+    const whoCan = h.section
+      .class("flex min-w-0 flex-col gap-1")
       .children(
-        s.transport === "stdio"
-          ? fact("Command", [s.command ?? "", ...(s.args ?? [])].join(" "))
-          : fact("URL", s.url),
-        s.transport === "stdio" && fact("Machine", s.host ?? "This machine"),
-        s.transport === "stdio" && !!s.secrets?.length && fact("Secrets", s.secrets.join(", ")),
-        fact("Auth", authLabel(s)),
-        s.lastSync === null
-          ? fact("Synced", "Never")
-          : fact("Synced", agoLong(Date.now(), s.lastSync), new Date(s.lastSync).toLocaleString()),
-        fact("Access", m.who || "…"),
+        head("Who can use it", { to: href(connectionsRoute("access")), label: "Edit access" }),
+        !c
+          ? h.p.class("text-13 text-muted").children(m.error ? "Could not be read." : "…")
+          : m.rules === null
+            ? h.p.class("text-13 text-muted").children("Could not be read.")
+            : h.dl
+                .class("gw-facts text-13")
+                .children(
+                  reachOf(m.rules, s.id, h.props.principals).flatMap(({ who, gets }) => [
+                    h.dt.key(`${who} who`).class("text-ink wrap-anywhere").children(who),
+                    h.dd
+                      .key(`${who} gets`)
+                      .class("min-w-0 text-muted wrap-anywhere")
+                      .children(gets),
+                  ]),
+                ),
+      )
+    const connection = h.details
+      .class("gw-connection text-13")
+      .children(
+        h.summary.class("cursor-pointer text-muted hover:text-strong").children("Connection"),
+        h.dl
+          .class("gw-facts pt-2 text-12")
+          .children(
+            fact("ID", s.id),
+            s.transport === "stdio"
+              ? fact("Command", [s.command ?? "", ...(s.args ?? [])].join(" "))
+              : fact("URL", s.url),
+            s.transport === "stdio" && fact("Machine", s.host ?? "This machine"),
+            s.lastSync === null
+              ? fact("Synced", "Never")
+              : fact(
+                  "Synced",
+                  agoLong(Date.now(), s.lastSync),
+                  new Date(s.lastSync).toLocaleString(),
+                ),
+          ),
       )
     if (!c)
       return h.div
-        .class("flex flex-col gap-3")
-        .children(facts, m.error ? ErrorLine(h, m.error) : Loading(h, "Loading catalog…"))
+        .class("flex flex-col gap-4")
+        .children(
+          signsIn,
+          whoCan,
+          m.error ? ErrorLine(h, m.error) : Loading(h, "Loading its tools…"),
+          connection,
+        )
     const tabs = DetailTab.literals.filter((tab) =>
       tab === "Tools" ? true : tab === "Prompts" ? c.prompts.length > 0 : c.instructions !== "",
     )
@@ -126,7 +199,7 @@ export const ServerDetails = Html.component({
             .value(m.query)
             .on("input", ({ value }) => D.Filtered({ query: value })),
         !shown.length
-          ? Empty(h, items.length ? `No matching ${noun}.` : `This server lists no ${noun}.`)
+          ? Empty(h, items.length ? `No matching ${noun}.` : `This app lists no ${noun}.`)
           : h.ul.class("gw-scroll divide-y divide-line").children(
               shown.map((x) => {
                 const open = m.open === x.name
@@ -158,8 +231,10 @@ export const ServerDetails = Html.component({
             ),
       ]
     }
-    return h.div.class("flex min-w-0 flex-col gap-3").children(
-      facts,
+    return h.div.class("flex min-w-0 flex-col gap-4").children(
+      signsIn,
+      whoCan,
+      tabs.length === 1 && head(`Tools · ${c.tools.length}`),
       tabs.length > 1 &&
         h.div.children(
           Segmented(h, {
@@ -185,12 +260,12 @@ export const ServerDetails = Html.component({
         : tab === "Prompts"
           ? entries("prompts", c.prompts)
           : entries("tools", c.tools),
+      connection,
     )
   },
 })
 const Action = S.Literals(["Connect", "Disconnect", "Refresh", "Remove", "Enable", "Disable"])
 const Operation = { action: Action, server: GatewayView }
-const Scope = S.Literals(["All", "Needs attention", "Disabled"])
 export const ServerMessage = UiSchema.TaggedEnum({
   Loaded: { servers: S.Array(GatewayView) },
   LoadedCallback: { callback: S.String },
@@ -202,8 +277,7 @@ export const ServerMessage = UiSchema.TaggedEnum({
   ClickedStop: {},
   ClickedContinue: {},
   Filtered: { query: S.String },
-  Toggled: { id: S.String },
-  PickedScope: { scope: Scope },
+  ToggledOff: {},
   OpenedMenu: { x: S.Number, y: S.Number },
   ClosedMenu: {},
   PickedMenu: { id: S.String },
@@ -319,7 +393,7 @@ const markOf: Record<GatewayView["status"], MarkKind> = {
 const finished = { queue: [], total: 0, returned: false }
 export const Servers = Html.component({
   name: "GatewayServers",
-  props: S.Struct({}),
+  props: S.Struct({ at: S.NullOr(S.String), principals: Principals }),
   message: M,
   restore: false,
   model: S.Struct({
@@ -328,8 +402,8 @@ export const Servers = Html.component({
     loadError: S.String,
     error: S.String,
     query: S.String,
-    selected: S.String,
-    scope: Scope,
+    /** Whether the ones turned off are listed. */
+    off: S.Boolean,
     menu: S.NullOr(S.Struct({ x: S.Number, y: S.Number })),
     menus: S.Number,
     confirming: S.String,
@@ -350,8 +424,7 @@ export const Servers = Html.component({
       error: "",
       loadError: "",
       query: "",
-      selected: "",
-      scope: "All",
+      off: false,
       menu: null,
       menus: 0,
       confirming: "",
@@ -462,13 +535,11 @@ export const Servers = Html.component({
     },
     Ticked: ($) => $.run(LoadServers.make()),
     Filtered: ($, { query }) => $.evolve({ query }),
-    Toggled: ($, { id }) =>
-      $.evolve({ selected: id === $.model.selected ? "" : id, confirming: "", menu: null }),
-    PickedScope: ($, { scope }) => $.evolve({ scope }),
+    ToggledOff: ($) => $.evolve({ off: (off) => !off }),
     OpenedMenu: ($, { x, y }) => $.evolve({ menu: { x, y }, menus: (n) => n + 1 }),
     ClosedMenu: ($) => $.evolve({ menu: null }),
     PickedMenu: ($, { id }) => {
-      const server = $.model.servers?.find((s) => s.id === $.model.selected)
+      const server = $.model.servers?.find((s) => s.id === $.props.at)
       if (!server || $.model.busy) return $.evolve({ menu: null })
       if (id === "Edit")
         return $.evolve({ menu: null, editing: true, server, confirming: "", error: "" })
@@ -522,13 +593,13 @@ export const Servers = Html.component({
     if (!servers)
       return Panel(
         h,
-        { title: "Servers" },
-        m.loadError ? ErrorLine(h, m.loadError) : Loading(h, "Loading servers…"),
+        { title: "Apps" },
+        m.loadError ? ErrorLine(h, m.loadError) : Loading(h, "Loading apps…"),
       )
     if (m.editing)
       return Panel(
         h,
-        { title: m.server ? `Edit ${m.server.id}` : "Add server" },
+        { title: m.server ? `Edit ${m.server.id}` : "Add app" },
         ServerForm(h, {
           props: { server: m.server, ids: servers.map((s) => s.id), callback: m.callback },
           onEmit: {
@@ -542,40 +613,23 @@ export const Servers = Html.component({
     const now = Date.now()
     const count = (status: GatewayView["status"]) =>
       servers.filter((s) => s.status === status).length
-    const attention = (s: GatewayView) => s.status === "needs_auth" || s.status === "error"
+    const query = m.query.trim().toLowerCase()
+    const found = servers.filter((s) =>
+      `${s.id} ${s.name} ${s.description} ${s.url} ${s.command ?? ""} ${statusLabel(s.status)}`
+        .toLowerCase()
+        .includes(query),
+    )
     const groups = [
-      { title: "Needs attention", scope: "Needs attention", of: attention },
+      { title: "Needs you", servers: found.filter(needsPerson) },
       {
         title: "Connected",
-        scope: "All",
-        of: (s: GatewayView) => s.status === "connected" || s.status === "syncing",
+        servers: found.filter((s) => s.status === "connected" || s.status === "syncing"),
       },
-      { title: "Disabled", scope: "Disabled", of: (s: GatewayView) => s.status === "disabled" },
-    ] as const
-    const query = m.query.trim().toLowerCase()
-    // A scope emptied by a sign-in or an Enable loses its control, so it reads as All.
-    const scope =
-      m.scope === "Needs attention"
-        ? servers.some(attention)
-          ? m.scope
-          : "All"
-        : m.scope === "Disabled" && !count("disabled")
-          ? "All"
-          : m.scope
-    const shown = groups
-      .filter((g) => scope === "All" || scope === g.scope)
-      .map((g) => ({
-        title: g.title,
-        servers: servers.filter(
-          (s) =>
-            g.of(s) &&
-            `${s.id} ${s.name} ${s.url} ${s.command ?? ""} ${statusLabel(s.status)}`
-              .toLowerCase()
-              .includes(query),
-        ),
-      }))
-      .filter((g) => g.servers.length)
-    const selected = servers.find((s) => s.id === m.selected)
+    ].filter((g) => g.servers.length)
+    const off = found.filter((s) => s.status === "disabled")
+    const selected = servers.find((s) => s.id === h.props.at)
+    // A search looks among those turned off too, and one that is open shows in the list.
+    const offOpen = m.off || query !== "" || selected?.status === "disabled"
     const note = (s: GatewayView) =>
       (s.status === "error" || (s.message !== s.status && s.message !== "Credentials required")) &&
       s.message
@@ -612,20 +666,15 @@ export const Servers = Html.component({
         .key(id)
         .class("gw-row")
         .children(
-          h.span
-            .class("flex min-w-0 items-center gap-2")
-            .children(
-              Mark(h, markOf[server.status], false),
-              h.button
-                .class(
-                  "gw-open truncate-1 text-left text-13 font-medium text-strong cursor-pointer",
-                )
-                .attr("type", "button")
-                .attr("aria-label", opens(server))
-                .on("click", M.Toggled({ id }))
-                .children(server.name),
-              m.busy === id && Spinner(h),
-            ),
+          h.span.class("flex min-w-0 items-center gap-2").children(
+            Mark(h, markOf[server.status], false),
+            h.a
+              .class("gw-open truncate-1 text-13 font-medium text-strong no-underline")
+              .attr("href", href(connectionsRoute("apps", id)))
+              .attr("aria-label", opens(server))
+              .children(server.name),
+            m.busy === id && Spinner(h),
+          ),
           h.code.class(wide).children(id),
           h.span
             .class(wide)
@@ -656,15 +705,14 @@ export const Servers = Html.component({
     }
     const sideRow = (server: GatewayView) =>
       h.li.key(server.id).children(
-        h.button
+        h.a
           .class(
-            "gw-side-row flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1 text-left text-13 cursor-pointer",
-            server.id === m.selected ? "bg-here text-strong" : "text-ink hover:text-strong",
+            "gw-side-row flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1 text-13 no-underline",
+            server.id === h.props.at ? "bg-here text-strong" : "text-ink hover:text-strong",
           )
-          .attr("type", "button")
-          .attr("aria-current", server.id === m.selected ? "true" : undefined)
+          .attr("href", href(connectionsRoute("apps", server.id)))
+          .attr("aria-current", server.id === h.props.at ? "true" : undefined)
           .attr("aria-label", opens(server))
-          .on("click", M.Toggled({ id: server.id }))
           .children(
             Mark(h, markOf[server.status], false),
             h.span.class("truncate-1").children(server.name),
@@ -694,10 +742,11 @@ export const Servers = Html.component({
         .attr("aria-label", `${server.name} details`)
         .children(
           h.div.children(
-            Button(h, { kind: "quiet", icon: "left", label: "All servers" }).on(
-              "click",
-              M.Toggled({ id }),
-            ),
+            ButtonLink(h, href(connectionsRoute()), {
+              kind: "quiet",
+              icon: "left",
+              label: "All apps",
+            }),
           ),
           h.div.class("flex flex-wrap items-center gap-x-3 gap-y-2").children(
             h.h3.class("text-16 font-medium text-strong").children(server.name),
@@ -717,7 +766,10 @@ export const Servers = Html.component({
           ),
           server.description && h.p.class("text-13 text-muted").children(server.description),
           note(server) && ErrorLine(h, note(server) || ""),
-          ServerDetails(h, { key: `${id}-${lastSync}`, props: { server } }),
+          ServerDetails(h, {
+            key: `${id}-${lastSync}`,
+            props: { server, principals: h.props.principals },
+          }),
           // A dialog, so the question is where the eye is, not a line far from the menu.
           Modal(h, {
             key: "gateway-remove",
@@ -762,17 +814,20 @@ export const Servers = Html.component({
       [count("needs_auth"), count("needs_auth") === 1 ? "needs sign-in" : "need sign-in"],
       [count("syncing"), "syncing"],
       [count("error"), count("error") === 1 ? "error" : "errors"],
-      [count("disabled"), "disabled"],
+      [count("disabled"), "off"],
     ] as const
-    const scopes = [
-      ["All", 0],
-      ["Needs attention", servers.filter(attention).length],
-      ["Disabled", count("disabled")],
-    ] as const
+    const offHead = h.button
+      .class(
+        "gw-off inline-flex cursor-pointer items-center gap-1 text-11 font-medium tracking-wide text-muted uppercase hover:text-strong",
+      )
+      .attr("type", "button")
+      .attr("aria-expanded", offOpen ? "true" : "false")
+      .on("click", M.ToggledOff())
+      .children(Icon(h, offOpen ? "chevron" : "onward", { small: true }), `Off · ${off.length}`)
     return Panel(
       h,
       {
-        title: "Servers",
+        title: "Apps",
         description: counts
           .filter(([n]) => n)
           .map(([n, word]) => `${n} ${word}`)
@@ -781,7 +836,7 @@ export const Servers = Html.component({
           Button(h, { label: "Refresh all", pending: m.busy === "*" })
             .disabled(locked || !servers.some((s) => s.enabled))
             .on("click", M.ClickedRefreshAll()),
-          Button(h, { kind: "primary", label: "Add server" })
+          Button(h, { kind: "primary", label: "Add app" })
             .disabled(locked)
             .on("click", M.ClickedEdit({ server: null })),
         ],
@@ -801,7 +856,7 @@ export const Servers = Html.component({
               .disabled(!!m.busy)
               .on("click", M.ClickedStop()),
           )
-        : servers.some(needsSignIn) &&
+        : servers.filter(needsSignIn).length > 1 &&
             h.div.children(
               Button(h, { label: "Sign in to all" })
                 .disabled(locked)
@@ -822,43 +877,47 @@ export const Servers = Html.component({
           .children(
             h.input
               .class(fieldClass("max-w-field min-w-0 flex-1"))
-              .attr("placeholder", "Find a server")
-              .attr("aria-label", "Find a server")
+              .attr("placeholder", "Find an app")
+              .attr("aria-label", "Find an app")
               .value(m.query)
               .on("input", ({ value }) => M.Filtered({ query: value })),
-            scopes.some(([label, n]) => label !== "All" && n > 0) &&
-              Segmented(h, {
-                label: "Show",
-                items: scopes.map(([label, n]) => ({
-                  label,
-                  on: scope === label,
-                  message: M.PickedScope({ scope: label }),
-                  count: n,
-                })),
-              }),
           ),
       selected
         ? h.div.class("gw-split flex min-w-0 gap-4").children(
             h.ul
               .class("gw-side flex-none flex-col gap-1 border-r border-line pr-3")
-              .attr("aria-label", "Servers")
+              .attr("aria-label", "Apps")
               .children(
-                shown.length
-                  ? shown.flatMap((g) => g.servers.map(sideRow))
-                  : h.li.class("text-12 text-muted").children("No matching servers."),
+                [...groups.flatMap((g) => g.servers), ...(offOpen ? off : [])].map(sideRow),
+                !found.length && h.li.class("text-12 text-muted").children("No matching apps."),
               ),
             detail(selected),
           )
-        : !shown.length
-          ? Empty(
-              h,
-              servers.length
-                ? "No matching servers."
-                : "Add a server to start sharing tools and prompts.",
-            )
-          : h.ul
+        : h.div.class("min-w-0").children(
+            !servers.length
+              ? Empty(h, "Add an app to start sharing its tools with your agents and bots.")
+              : !found.length && Empty(h, "No matching apps."),
+            h.ul
+              .key("live")
               .class("gw-rows")
-              .children(shown.flatMap((g) => group(g.title, g.servers.map(row)))),
+              .children(
+                groups.flatMap((g) =>
+                  group(`${g.title} · ${g.servers.length}`, g.servers.map(row)),
+                ),
+              ),
+            BuiltIns(h, { key: "built in", props: { query: m.query } }),
+            off.length > 0 && h.div.key("off head").class("pt-4 pb-1").children(offHead),
+            off.length > 0 && offOpen && h.ul.key("off").class("gw-rows").children(off.map(row)),
+          ),
+      !selected &&
+        h.div
+          .class("flex flex-wrap gap-4 border-t border-line pt-3 text-13")
+          .children(
+            h.a
+              .class("text-accent no-underline hover:underline")
+              .attr("href", href(gatewayRoute))
+              .children("Connect a client, and gateway settings"),
+          ),
     )
   },
 })

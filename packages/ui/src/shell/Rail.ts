@@ -52,6 +52,7 @@ import {
   parkedRoute,
   type Place,
   settingsRoute,
+  connectionsRoute,
 } from "../routes.ts"
 import { Mark, type MarkKind, MoreButton, NewMenuButton } from "../ui.ts"
 import { InboxButton } from "./Inbox.ts"
@@ -59,6 +60,7 @@ import { MachineLabel, MachineNotes } from "./Machines.ts"
 import { PeekButton } from "./Peek.ts"
 import { StripMenu } from "./StripMenu.ts"
 import { offers } from "../machines/machines.ts"
+import { hasConnections } from "../settings/rows.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
@@ -867,7 +869,7 @@ export const jobsMark = (model: AppModel): { readonly count: number; readonly fa
 }
 
 /**
- * The places under the wordmark: Now, the Library and Jobs, one row.
+ * The places under the wordmark: Now, the Library, Jobs and Connections, two by two.
  */
 const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const jobs = jobsMark(together(model))
@@ -879,6 +881,8 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     title: string,
     count = 0,
     tone = "text-accent",
+    /** Drawn as a dot, not a figure, with these words for it. */
+    dot?: string,
   ) =>
     h.a
       .class(
@@ -888,15 +892,30 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       )
       .attr("href", to)
       .attr("title", title)
-      .attr("aria-label", count > 0 ? `${label}, ${count} failed or waiting` : label)
+      .attr(
+        "aria-label",
+        dot !== undefined
+          ? `${label}, ${dot}`
+          : count > 0
+            ? `${label}, ${count} failed or waiting`
+            : label,
+      )
       .attr("aria-current", here ? "page" : undefined)
       .children(
         h.span.class("truncate-1").children(label),
-        count > 0 &&
-          h.span.class("rail-place-count font-label text-11 tabular", tone).children(String(count)),
+        dot !== undefined
+          ? h.span.class("rail-place-dot size-mark flex-none rounded-full bg-warn")
+          : count > 0 &&
+              h.span
+                .class("rail-place-count font-label text-11 tabular", tone)
+                .children(String(count)),
       )
   return h.div
-    .class("rail-places flex flex-none items-center gap-1 px-2 pb-2")
+    .class(
+      "rail-places flex-none items-center gap-1 px-2 pb-2",
+      // Four words are wider than the sidebar.
+      hasConnections() ? "grid grid-cols-2" : "flex",
+    )
     .attr("aria-label", "Places")
     .children(
       link("rail-place-now", "Now", href(nowRoute), place.kind === "now", withKey("Now", "now")),
@@ -916,8 +935,22 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         jobs.count,
         jobs.failed ? "text-bad" : "text-warn",
       ),
+      hasConnections() &&
+        link(
+          "rail-connections",
+          "Connections",
+          href(connectionsRoute()),
+          place.kind === "connections",
+          model.appsWaiting > 0 ? `Connections · ${appsNeed(model)}` : "Connections · g c",
+          0,
+          "",
+          model.appsWaiting > 0 ? appsNeed(model) : undefined,
+        ),
     )
 }
+
+/** What the mark on Connections says. */
+const appsNeed = ({ appsWaiting: n }: AppModel) => `${n} ${n === 1 ? "app needs" : "apps need"} you`
 
 /**
  * RUNNING: a row per run going or waiting, its step in place of a project;
@@ -1275,7 +1308,7 @@ const StripWork = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
 }
 
 /**
- * The folded rail's places behind one icon: the Library and Jobs, and the
+ * The folded rail's places behind one icon: the Library, Jobs and Connections, and the
  * runs going or waiting. Its mark is for a failed or waiting run.
  */
 const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
@@ -1300,6 +1333,20 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         ? { count: { n: jobs.count, tone: jobs.failed ? "text-bad" : "text-warn" } }
         : {}),
     },
+    ...(hasConnections()
+      ? [
+          {
+            id: "connections",
+            href: href(connectionsRoute()),
+            label: "Connections",
+            icon: "connections" as const,
+            here: place.kind === "connections",
+            ...(model.appsWaiting > 0
+              ? { count: { n: model.appsWaiting, tone: "text-warn" } }
+              : {}),
+          },
+        ]
+      : []),
   ]
   const running = (together(model).jobRuns?.live ?? []).map((run) => ({
     id: run.id,
@@ -1312,11 +1359,17 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     h,
     model,
     "places",
-    jobs.count > 0 ? `Places, ${jobs.count} failed or waiting` : "Places",
+    [
+      "Places",
+      jobs.count > 0 && `${jobs.count} failed or waiting`,
+      model.appsWaiting > 0 && appsNeed(model),
+    ]
+      .filter(Boolean)
+      .join(", "),
     "more",
     [{ items: places }, { heading: "Running", items: running, scroll: "Nothing running" }],
-    jobs.failed ? "error" : jobs.count > 0 ? "needs-you" : undefined,
-    library || inJobs(place),
+    jobs.failed ? "error" : jobs.count > 0 || model.appsWaiting > 0 ? "needs-you" : undefined,
+    library || inJobs(place) || place.kind === "connections",
   )
 }
 
@@ -1423,7 +1476,14 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
             0,
           ),
           tab(href(jobsRoute()), "Jobs", "jobs", inJobs(place), jobsMark(together(model)).count),
-          tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0),
+          tab(
+            href(settingsRoute()),
+            "Settings",
+            "gear",
+            // Connections is a row of Settings on a phone.
+            place.kind === "settings" || place.kind === "connections",
+            model.appsWaiting,
+          ),
         ),
     )
 }

@@ -433,6 +433,8 @@ export const AppModel = Schema.Struct({
    * failed in the last day. Null until throne has answered.
    */
   jobRuns: Schema.NullOr(Schema.Struct({ live: Schema.Array(RunSummary), failed: Schema.Number })),
+  /** How many apps in Connections need the person: a sign-in, or a look at what failed. */
+  appsWaiting: Schema.Number,
   /** Counts notices and held actions, so each gets a fresh id. */
   made: Schema.Number,
 })

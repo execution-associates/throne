@@ -349,7 +349,10 @@ import {
   type Place,
   placeOf,
   type SettingsSection,
+  type SetUnder,
   settingsRoute,
+  rowRoute,
+  connectionsRoute,
   askRoute,
   chatLinkOf,
   href,
@@ -357,7 +360,14 @@ import {
   docsRoute,
   onOther,
 } from "./routes.ts"
-import { sectionLabel, shown as shownSettings, shownSections } from "./settings/rows.ts"
+import {
+  hasConnections,
+  sectionLabel,
+  shown as shownSettings,
+  shownSections,
+} from "./settings/rows.ts"
+import { ConnectionsView } from "./connections/Connections.ts"
+import { watchApps } from "./connections/watch.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { endPeek, leavePeek, peekEnding, peekOpen, turnPeek } from "./domain/peek.ts"
@@ -789,7 +799,12 @@ const waitingRoute = (one: Waiting): AppRoute =>
 /** The pages of one thing, which is on one machine. The lists hold every machine's. */
 const ofOneThing: ReadonlySet<Place["kind"]> = new Set(["doc", "page", "job", "run"])
 /** The pages that every machine has one of: these lead to another machine's. */
-const ofEachMachine: ReadonlySet<Place["kind"]> = new Set(["jobNew", "log", "settings"])
+const ofEachMachine: ReadonlySet<Place["kind"]> = new Set([
+  "jobNew",
+  "log",
+  "settings",
+  "connections",
+])
 /** The same page of another machine. */
 const sameOn = (route: AppRoute): AppRoute => {
   const { kind } = placeOf(route)
@@ -915,11 +930,18 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       group: "Settings",
     })
   }
+  if (hasConnections())
+    items.push({
+      id: "connections",
+      label: "Connections",
+      hint: "Apps, secrets, access and skills",
+      group: "Settings",
+    })
   for (const row of shownSettings()) {
     items.push({
       id: `settings:${row.section}/${row.id}`,
       label: row.id === "advanced" ? `Advanced: ${row.words.join(", ")}` : row.title,
-      hint: `${sectionLabel(row.section)} settings`,
+      hint: row.section === "connections" ? "Connections" : `${sectionLabel(row.section)} settings`,
       group: "Settings",
     })
   }
@@ -1447,6 +1469,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   themeAgents: {},
   importProblems: [],
   jobRuns: null,
+  appsWaiting: 0,
   made: 0,
 })
 
@@ -2565,10 +2588,16 @@ export const App = Html.component({
               ? $.set(closed).run(go(doneAskRoute(ask.ask)))
               : $.set(closed)
           }
-          case "settings":
+          case "connections":
+            return $.set(closed).run(go(connectionsRoute()))
+          case "settings": {
+            const [under, row] = rest.split("/") as [SetUnder, string?]
             return $.set(closed).run(
-              go(settingsRoute(...(rest.split("/") as [SettingsSection, string?]))),
+              go(
+                row === undefined ? settingsRoute(under as SettingsSection) : rowRoute(under, row),
+              ),
             )
+          }
           case "ask": {
             const ask = everyAsk(world).find((one) => one.id === rest)
             return ask ? land(askRoute(ask)) : $.set(closed)
@@ -3178,6 +3207,10 @@ export const App = Html.component({
           ),
           readAt: {},
         })
+      case "CountedApps":
+        return message.waiting === model.appsWaiting
+          ? model
+          : $.set({ ...model, appsWaiting: message.waiting })
       case "TickedReads": {
         const rev = world.askRev + 1
         const next = withWorld({ askRev: rev })
@@ -5763,6 +5796,12 @@ export const App = Html.component({
           ),
         ),
       ),
+    // The mark on Connections: soon out after the sign-in that clears it, else now and then.
+    model.visible &&
+      hasConnections() &&
+      watchApps(model.appsWaiting > 0 ? "3 seconds" : "30 seconds", (waiting) =>
+        AppMessage.CountedApps({ waiting }),
+      ),
     // So a card dismissed on another device goes away here too.
     model.visible &&
       Subscription.make("reads", readsEvery, (every) =>
@@ -5945,9 +5984,10 @@ export const App = Html.component({
       Subscription.make("record-shortcut", recordingKeys(model)!, (id) => recordShortcut(id)),
     recordingKeys(model) === null &&
       HtmlSubscription.keySequences([
-        // g then a letter: the two places.
+        // g then a letter: the places.
         { keys: ["g", "n"], message: AppMessage.ClickedGo({ route: nowRoute }) },
         { keys: ["g", "l"], message: AppMessage.ClickedGo({ route: docsRoute }) },
+        { keys: ["g", "c"], message: AppMessage.ClickedGo({ route: connectionsRoute() }) },
         { key: "?", message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp() },
         // The ⌘/Ctrl shortcuts, on the person's keys (domain/shortcuts.ts).
         ...shortcutRows(model),
@@ -6286,6 +6326,8 @@ export const App = Html.component({
         }
         case "settings":
           return SettingsView(h, model, place.section, place.row)
+        case "connections":
+          return ConnectionsView(h, model, place)
         case "jobs":
           return JobsIndex(h, {
             key: "jobs",

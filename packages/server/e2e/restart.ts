@@ -120,9 +120,9 @@ export async function run(s: System) {
     }
   }
   assert.ok(alive(firstPid))
-  // An old address of the gateway opens its page under Connections.
+  // An old address of the gateway opens Connections, on its apps.
   await page.goto(`${base}/settings/gateway`)
-  await page.waitForFunction(() => location.pathname === "/settings/connections/gateway")
+  await page.waitForFunction(() => location.pathname === "/connections")
   await page.waitForFunction(() => {
     const text = document.body.innerText
     return text.includes("Stdio fixture") && text.includes("4 tools") && text.includes("stdio")
@@ -162,7 +162,7 @@ export async function run(s: System) {
     args: [join(import.meta.dir, "../test/stdio-server.ts")],
   })
   await page.reload()
-  await (await page.waitForSelector('button[aria-label^="Doomed fixture,"]'))!.click()
+  await (await page.waitForSelector('a[aria-label^="Doomed fixture,"]'))!.click()
   await chooseMenu(page, 'button[aria-label="Actions for doomed"]', "Remove…")
   await page.waitForFunction(() => !document.querySelector(".menu-item"))
   const yes = (await page.waitForSelector(
@@ -179,7 +179,7 @@ export async function run(s: System) {
   )
   await yes.click()
   await page.waitForFunction(() => !document.body.innerText.includes("Doomed fixture"))
-  // A skill in Settings opens on its folder's files, SKILL.md read.
+  // A skill in Connections opens on its folder's files, SKILL.md read.
   const skills = join(s.home, "skills")
   await mkdir(join(skills, "journey"), { recursive: true })
   await writeFile(
@@ -187,8 +187,8 @@ export async function run(s: System) {
     "---\nname: journey\ndescription: A journey skill\n---\nWalk the whole road.\n",
   )
   await s.tool("set_gateway_skill_roots", { roots: [skills] })
-  await page.goto(`${base}/settings/connections/gateway`)
-  await (await page.waitForSelector('xpath///*[normalize-space(.)="Skills"]'))!.click()
+  await page.goto(`${base}/connections`)
+  await (await page.waitForSelector('xpath///a[normalize-space(.)="Skills"]'))!.click()
   await (await page.waitForSelector('xpath///button[@aria-label="journey"]'))!.click()
   await page.waitForFunction(() => document.body.innerText.includes("Walk the whole road."))
   // Its front matter reads as a block, and nothing here edits.
@@ -285,11 +285,12 @@ export async function run(s: System) {
     assert.equal((await fetch(`${s.bots}/api/server-settings`)).status, 404)
   }
   await assertAdmission()
-  // A 1Password vault linked from Settings › Connections: its key served, changed there from throne.
+  // A 1Password vault linked from Connections: its key served, changed there from throne.
   const vaults = await fakeOnePassword(s.home)
   // A reference an earlier import made: linking its item adopts it, same name.
   await s.api("secrets", { name: "STRIPE_KEY", value: "op://v-titan/i-global/STRIPE_KEY" }, "PUT")
-  await page.goto(`${base}/settings/connections/vaults`)
+  await page.goto(`${base}/connections/secrets`)
+  await (await page.waitForSelector('xpath///button[normalize-space(.)="Link a vault"]'))!.click()
   await page.type(await field("Vault"), "titan")
   await page.type(await field("Item"), "titan/global")
   await page.focus('xpath///button[normalize-space(.)="Link" and not(@disabled)]')

@@ -28,12 +28,13 @@ const titan = {
   served: 544,
 }
 
-describe("Settings › Connections › Linked vaults", () => {
+describe("Connections › Secrets", () => {
   it.effect("links one item of a vault as keys, and lists what it serves", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(LinkedVaultsPanel, {})
       s.resolve(LoadSecretLinks, M.Loaded({ loaded: { providers, links: [] } }))
       s.expect(Locator.text("No vault linked.")).toExist()
+      s.click(button("Link a vault"))
       s.expect(button("Link")).toHaveAttribute("disabled", "")
       s.type(field("Vault"), " titan ")
       s.type(field("Item"), "titan/global")

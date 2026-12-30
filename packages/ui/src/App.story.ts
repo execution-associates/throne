@@ -62,6 +62,9 @@ import {
   nowRoute,
   parkedRoute,
   settingsRoute,
+  connectionsRoute,
+  gatewayRoute,
+  builtInRoute,
 } from "./routes.ts"
 
 const fleetOf = (...terminals: Fleet["terminals"]): Fleet => ({
@@ -132,6 +135,12 @@ describe("the app", () => {
         [settingsRoute(), "/settings"],
         [settingsRoute("appearance"), "/settings/appearance"],
         [settingsRoute("agents", "naming"), "/settings/agents/naming"],
+        [connectionsRoute(), "/connections"],
+        [connectionsRoute("access"), "/connections/access"],
+        [connectionsRoute("apps", "exa-mail"), "/connections/apps/exa-mail"],
+        [connectionsRoute("secrets", "FAL_KEY"), "/connections/secrets/FAL_KEY"],
+        [gatewayRoute, "/connections/gateway"],
+        [builtInRoute("calendar"), "/connections/throne/calendar"],
       ] as const
       for (const [route, url] of urls) {
         assert.strictEqual(AppRoute.print(route), url)
@@ -156,10 +165,13 @@ describe("the app", () => {
       for (const [was, now] of [
         ["alerts", "/settings/notifications"],
         ["machines", "/settings/server/machines"],
-        ["gateway", "/settings/connections/gateway"],
-        ["calendar", "/settings/connections/calendar"],
-        ["cloudflare", "/settings/connections/cloudflare"],
-        ["secrets", "/settings/connections/secrets"],
+        ["connections", "/connections"],
+        ["connections/vaults", "/connections/secrets"],
+        ["connections/shares", "/connections/throne/cloudflare"],
+        ["gateway", "/connections"],
+        ["calendar", "/connections/throne/calendar"],
+        ["cloudflare", "/connections/throne/cloudflare"],
+        ["secrets", "/connections/secrets"],
       ] as const) {
         const old = yield* story(parse(`/settings/${was}`))
         assert.strictEqual(follow(old, Router.Replace), now)

@@ -4,7 +4,7 @@
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
-import { href, SettingsSection, settingsRoute } from "../routes.ts"
+import { href, rowRoute, SetUnder } from "../routes.ts"
 import { cx } from "../ui/cx.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { findSettings, type FoundSetting, sectionLabel } from "./rows.ts"
@@ -24,7 +24,7 @@ const M = SettingsFindMessage
 
 /** Where the person chose to go: the shell takes them. */
 export const SettingsFindEvents = UiSchema.TaggedEnum({
-  Went: { section: SettingsSection, row: Schema.String },
+  Went: { section: SetUnder, row: Schema.String },
 })
 
 /**
@@ -62,7 +62,7 @@ export const MarkSetting = Command.make(
     }),
 )
 
-const routeOf = ({ row }: FoundSetting) => settingsRoute(row.section, row.id)
+const routeOf = ({ row }: FoundSetting) => rowRoute(row.section, row.id)
 
 export const SettingsFind = Html.component({
   name: "SettingsFind",

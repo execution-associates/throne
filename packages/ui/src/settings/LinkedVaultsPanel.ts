@@ -5,6 +5,7 @@ import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
+import { Intro } from "../ui/Panel.ts"
 import { Table } from "../ui/Table.ts"
 import {
   type SecretLink,
@@ -33,6 +34,7 @@ export const LinkedVaultsPanelMessage = UiSchema.TaggedEnum({
   SucceededSync: { loaded: SecretLinks },
   ClickedUnlink: { id: Schema.String },
   ClickedKeep: {},
+  ToggledForm: {},
   ConfirmedUnlink: { id: Schema.String },
   SucceededUnlink: { loaded: SecretLinks },
   Failed: { reason: Schema.String },
@@ -126,7 +128,7 @@ const standing = <M>(h: Html.H<M>, link: SecretLink) =>
       : State(h, null, "Not synced yet")
 
 /**
- * Settings › Connections › Linked vaults: a vault outside throne (1Password's)
+ * Connections › Secrets: a vault outside throne (1Password's)
  * that throne serves from and keeps in step with both ways. Synced every few
  * minutes, reading only items that changed; a linked secret changed or
  * removed in throne is changed or removed in the vault. Linking is optional:
@@ -144,6 +146,8 @@ export const LinkedVaultsPanel = Html.component({
     absent: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
     busy: Schema.Boolean,
+    /** Whether the form to link one is open. */
+    linking: Schema.Boolean,
     confirming: Schema.NullOr(Schema.String),
   }),
   message: LinkedVaultsPanelMessage,
@@ -160,6 +164,7 @@ export const LinkedVaultsPanel = Html.component({
       absent: false,
       error: null,
       busy: false,
+      linking: false,
       confirming: null,
     }).run(LoadSecretLinks.make()),
   update: {
@@ -186,7 +191,7 @@ export const LinkedVaultsPanel = Html.component({
       )
     },
     SucceededLink: ($, { loaded, vault }) =>
-      $.evolve({ loaded, busy: false, vault: "", item: "", prefix: "" }).emit(
+      $.evolve({ loaded, busy: false, linking: false, vault: "", item: "", prefix: "" }).emit(
         SettingsSectionEvents.Noticed({ text: `Linked ${vault}.` }),
       ),
     ClickedSync: ($, { id }) =>
@@ -197,6 +202,7 @@ export const LinkedVaultsPanel = Html.component({
       $.evolve({ loaded, busy: false }).emit(SettingsSectionEvents.Noticed({ text: "Synced." })),
     ClickedUnlink: ($, { id }) => $.evolve({ confirming: id }),
     ClickedKeep: ($) => $.evolve({ confirming: null }),
+    ToggledForm: ($) => $.evolve({ linking: (open) => !open, error: null }),
     ConfirmedUnlink: ($, { id }) =>
       $.evolve({ confirming: null, error: null, busy: true }).run(UnlinkVault.make({ id })),
     SucceededUnlink: ($, { loaded }) =>
@@ -217,8 +223,6 @@ export const LinkedVaultsPanel = Html.component({
             : count(model.loaded.links.length, "vault"),
       title: "Linked vaults",
       hook: "linked-vaults",
-      description:
-        "Optional: a 1Password vault throne serves from and keeps in step with, so a key lives in one place. Keys: every field of the vault (or of one item) is a secret named for its label. Logins: every login is one agents read with read_login, its one-time codes computed by throne. Throne lists each vault every few minutes and reads only items that changed. A linked secret changed or removed here is changed or removed in the vault; a new secret is kept in throne.",
     }
     const error = model.error !== null && ErrorLine(h, model.error)
     if (model.absent) return Setting(h, panel, Empty(h, "Not available on this throne."))
@@ -251,7 +255,16 @@ export const LinkedVaultsPanel = Html.component({
       )
     return Setting(
       h,
-      panel,
+      {
+        ...panel,
+        actions: model.linking
+          ? []
+          : [Button(h, { label: "Link a vault" }).on("click", M.ToggledForm())],
+      },
+      Intro(
+        h,
+        "1Password vaults that Throne serves from and keeps in step with: change or remove a linked secret here and it changes in the vault too. Keys are secrets, each named for its field; logins are for read_login, one-time codes included.",
+      ),
       error,
       links.length === 0
         ? Empty(h, "No vault linked.")
@@ -302,39 +315,47 @@ export const LinkedVaultsPanel = Html.component({
               ],
             })),
           }),
-      h.h3.class("text-13 text-strong").children(`Link a ${providers[0]!.label} vault`),
-      Form(
-        h,
-        input("vault", "Vault", "titan", "Its name or id, as the service account sees it."),
-        FormRow(
+      model.linking &&
+        h.h3.class("text-13 text-strong").children(`Link a ${providers[0]!.label} vault`),
+      model.linking &&
+        Form(
           h,
-          { label: "Serve as", for: h.id("linked-mode") },
-          h.select
-            .class(fieldClass("max-w-field"))
-            .id(h.id("linked-mode"))
-            .value(model.mode)
-            .on("change", ({ value }) =>
-              M.PickedMode({ mode: value === "logins" ? "logins" : "keys" }),
-            )
-            .children(
-              h.option.attr("value", "keys").children("Keys: each field a secret"),
-              h.option.attr("value", "logins").children("Logins: usernames, passwords, codes"),
-            ),
+          input("vault", "Vault", "titan", "Its name or id, as the service account sees it."),
+          FormRow(
+            h,
+            { label: "Serve as", for: h.id("linked-mode") },
+            h.select
+              .class(fieldClass("max-w-field"))
+              .id(h.id("linked-mode"))
+              .value(model.mode)
+              .on("change", ({ value }) =>
+                M.PickedMode({ mode: value === "logins" ? "logins" : "keys" }),
+              )
+              .children(
+                h.option.attr("value", "keys").children("Keys: each field a secret"),
+                h.option.attr("value", "logins").children("Logins: usernames, passwords, codes"),
+              ),
+          ),
+          input(
+            "item",
+            "Item",
+            "Optional",
+            "One item only, by its name or id. Empty: the whole vault.",
+          ),
+          model.mode === "keys" &&
+            input("prefix", "Prefix", "Optional", "Put before every name, as in TITAN_STRIPE_KEY."),
         ),
-        input(
-          "item",
-          "Item",
-          "Optional",
-          "One item only, by its name or id. Empty: the whole vault.",
+      model.linking &&
+        h.div.class("flex gap-3").children(
+          Button(h, {
+            kind: "primary",
+            label: model.busy ? "Linking…" : "Link",
+            pending: model.busy,
+          })
+            .attr("disabled", model.vault.trim() === "" || model.busy ? "" : undefined)
+            .on("click", M.Linked()),
+          Button(h, { kind: "quiet", label: "Cancel" }).on("click", M.ToggledForm()),
         ),
-        model.mode === "keys" &&
-          input("prefix", "Prefix", "Optional", "Put before every name, as in TITAN_STRIPE_KEY."),
-      ),
-      h.div.class("flex gap-3").children(
-        Button(h, { kind: "primary", label: model.busy ? "Linking…" : "Link", pending: model.busy })
-          .attr("disabled", model.vault.trim() === "" || model.busy ? "" : undefined)
-          .on("click", M.Linked()),
-      ),
     )
   },
 })
