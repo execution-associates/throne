@@ -136,16 +136,22 @@ export const saysTooLong =
 const inOurWords = (status: number, words: string): { error: string; status: number } =>
   turnedAway(status, words)
     ? { error: "the models are busy", status: busyStatus }
-    : status === 401 || status === 403
-      ? { error: "the model provider did not let Throne in", status: 403 }
-      : saysTooLong.test(words)
-        ? { error: "This is too long for the model.", status: 400 }
-        : status >= 500 || status < 400
-          ? { error: "The model could not answer.", status: status < 400 ? 502 : status }
-          : {
-              error: "The model did not take this. Write to it again, or begin with a new agent.",
-              status,
-            }
+    : // It is the deployment's account that has nothing left, and no matter of the person's.
+      status === 402
+      ? { error: "The model could not answer.", status: 502 }
+      : status === 401 || status === 403
+        ? { error: "the model provider did not let Throne in", status: 403 }
+        : saysTooLong.test(words)
+          ? { error: "This is too long for the model.", status: 400 }
+          : status === 400 && /content[ _-]?filter|safety|refus/i.test(words)
+            ? { error: "The model refused to answer this.", status: 400 }
+            : status >= 500 || status < 400
+              ? { error: "The model could not answer.", status: status < 400 ? 502 : status }
+              : {
+                  error:
+                    "The model did not take this. Write to it again, or begin with a new agent.",
+                  status,
+                }
 
 const tokenKinds = [
   "input_tokens",
@@ -162,6 +168,11 @@ const usageIn = (given: unknown) =>
 const blockFields = "type text thinking signature data id name input partial_json".split(" ")
 const picked = (given: object | undefined, fields: ReadonlyArray<string>) =>
   Object.fromEntries(Object.entries(given ?? {}).filter(([name]) => fields.includes(name)))
+
+const stops = ["end_turn", "max_tokens", "stop_sequence", "tool_use", "pause_turn", "refusal"]
+/** What a tool's call is known by: it is told to nobody what the provider calls it. */
+const callId = (call: string, index: unknown) =>
+  `toolu_${call.replaceAll("-", "")}_${Number(index) || 0}`
 
 /** An event as it is handed on: what the wire has for it, and nothing that a provider adds of its own. */
 function handedOn(raw: unknown, model: string, call: string): object | undefined {
@@ -189,12 +200,15 @@ function handedOn(raw: unknown, model: string, call: string): object | undefined
           usage: usageIn(one.message?.usage),
         },
       }
-    case "content_block_start":
+    case "content_block_start": {
+      const block = picked(one.content_block, blockFields)
       return {
         type: one.type,
         index: one.index,
-        content_block: picked(one.content_block, blockFields),
+        content_block:
+          block.type === "tool_use" ? { ...block, id: callId(call, one.index) } : block,
       }
+    }
     case "content_block_delta":
       return { type: one.type, index: one.index, delta: picked(one.delta, blockFields) }
     case "content_block_stop":
@@ -202,7 +216,13 @@ function handedOn(raw: unknown, model: string, call: string): object | undefined
     case "message_delta":
       return {
         type: one.type,
-        delta: { stop_reason: one.delta?.stop_reason, stop_sequence: one.delta?.stop_sequence },
+        delta: {
+          stop_reason:
+            one.delta?.stop_reason == null
+              ? null
+              : (stops.find((had) => had === one.delta!.stop_reason) ?? "end_turn"),
+          stop_sequence: null,
+        },
         usage: usageIn(one.usage),
       }
     case "message_stop":
