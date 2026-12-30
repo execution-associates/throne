@@ -1,0 +1,399 @@
+// The browser's object over a DevTools of the test's own, for what a real Chrome does only now and then:
+// a page that is another by the next step, one that never answers, an alarm that fails.
+import { expect, mock, test } from "bun:test"
+
+mock.module("cloudflare:workers", () => ({
+  DurableObject: class {
+    constructor(
+      readonly ctx: unknown,
+      readonly env: unknown,
+    ) {}
+  },
+}))
+const { Browser, fitting, times } = await import("../src/browser/browser.ts")
+const { wall } = await import("../src/browser/wall.ts")
+
+interface Message {
+  readonly id: number
+  readonly method: string
+  readonly params: Record<string, any>
+  readonly sessionId?: string
+}
+/** `hook` answers in the place of the browser: a result or an error, or "silent" for nothing at all. */
+function far(hook: (message: Message) => unknown = () => undefined) {
+  const kv = new Map<string, any>()
+  const sent: Message[] = []
+  const counted: Array<readonly [string, number, boolean]> = []
+  const alarm = { at: null as number | null }
+  const pages = new Map([["t0", { url: "about:blank", session: "s0" }]])
+  let made = 0
+  const ears: Record<string, (event: any) => void> = {}
+  const emit = (message: object) => ears.message?.({ data: JSON.stringify(message) })
+  const guard = {
+    browses: async (): Promise<string | null> => null,
+    browsed: async (id: string, ms: number, over: boolean) => (counted.push([id, ms, over]), null),
+    browserBack: async () => {},
+  }
+  const answer = async (message: Message) => {
+    const { id, method, params, sessionId } = message
+    const own = await hook(message)
+    if (own === "silent") return
+    if (own !== undefined) return emit({ id, ...(own as object) })
+    const page = [...pages.values()].find((one) => one.session === sessionId)
+    const say = (result: object = {}) => emit({ id, result })
+    switch (method) {
+      case "Target.getTargets":
+        return say({
+          targetInfos: [...pages].map(([targetId, { url }]) => ({ targetId, type: "page", url })),
+        })
+      case "Target.createTarget":
+        pages.set(`t${++made}`, { url: params.url, session: `s${made}` })
+        return say({ targetId: `t${made}` })
+      case "Target.attachToTarget":
+        return say({ sessionId: pages.get(params.targetId)!.session })
+      case "Target.closeTarget":
+        pages.delete(params.targetId)
+        say()
+        return emit({ method: "Target.targetDestroyed", params: { targetId: params.targetId } })
+      case "Target.getTargetInfo":
+        return say({ targetInfo: { url: pages.get(params.targetId)?.url ?? "" } })
+      case "Page.navigate":
+        say()
+        return goes(sessionId!, params.url)
+      case "Page.getFrameTree":
+        return say({ frameTree: { frame: { id: "f", url: page?.url ?? "" } } })
+      case "Page.createIsolatedWorld":
+        return say({ executionContextId: ++made + 100 })
+      case "Storage.getCookies":
+        return say({ cookies: [] })
+      case "Runtime.evaluate": {
+        const [, hand] = /__throneHands\.(\w+)\(/.exec(params.expression) ?? []
+        const url = page?.url ?? ""
+        const value = {
+          read: { at: url, text: `PAGE ${url}` },
+          kept: { origin: new URL(url || "about:blank").origin, items: [] },
+          fields: [],
+        }[hand ?? ""]
+        return say({ result: { value: value ?? true } })
+      }
+      default:
+        return say()
+    }
+  }
+  /** A page is at another address. */
+  const goes = (session: string, url: string) => {
+    const [targetId, page] = [...pages].find(([, one]) => one.session === session)!
+    page.url = url
+    emit({ method: "Target.targetInfoChanged", params: { targetInfo: { targetId, url } } })
+    emit({
+      method: "Page.frameNavigated",
+      params: { frame: { id: "f", url, securityOrigin: new URL(url).origin } },
+      sessionId: session,
+    })
+    emit({ method: "Page.loadEventFired", params: {}, sessionId: session })
+  }
+  const socket = {
+    accept() {},
+    close() {},
+    addEventListener: (kind: string, hear: (event: any) => void) => (ears[kind] = hear),
+    send: (text: string) => {
+      const message = JSON.parse(text) as Message
+      sent.push(message)
+      setTimeout(() => void answer(message), 1)
+    },
+  }
+  const run = {
+    connectSession: async () => ({ webSocket: { fetch: async () => ({ webSocket: socket }) } }),
+    fetch: async () => ({ webSocket: socket }),
+    /** How many more times there is none. */
+    none: 0,
+    acquire: async () => {
+      if (run.none-- > 0) throw new Error("429")
+      return { sessionId: `S${++made}` }
+    },
+    closeSession: mock(async () => {}),
+  }
+  const views: any[] = []
+  const ctx = {
+    id: { name: "m" },
+    waitUntil() {},
+    getWebSockets: () => views,
+    storage: {
+      kv: {
+        get: (key: string) => structuredClone(kv.get(key)),
+        put: (key: string, value: unknown) => void kv.set(key, value),
+        delete: (key: string) => kv.delete(key),
+      },
+      setAlarm: async (at: number) => void (alarm.at = at),
+      deleteAlarm: async () => void (alarm.at = null),
+      deleteAll: async () => kv.clear(),
+    },
+  }
+  const env = {
+    SITE: "https://throne.example",
+    SEALING_KEY: Buffer.alloc(32, 1).toString("base64"),
+    GUARDS: { idFromString: (id: string) => id, get: () => guard },
+    BROWSER: run,
+  }
+  /** Somebody who looks beside this agent. */
+  const looks = (agent: string) => {
+    let attached: unknown = { agent, sized: 0, size: { w: 800, h: 600, scale: 1, touch: false } }
+    const told: any[] = []
+    const view = {
+      told,
+      closed: 0,
+      send: (what: unknown) => void (typeof what === "string" && told.push(JSON.parse(what))),
+      close: (code: number) => void (view.closed = code),
+      deserializeAttachment: () => attached,
+      serializeAttachment: (value: unknown) => void (attached = value),
+      say: (what: object) => browser.webSocketMessage(view as never, JSON.stringify(what)),
+    }
+    views.push(view)
+    return view
+  }
+  const browser = new Browser(ctx as never, env as never)
+  return { browser, kv, sent, counted, alarm, pages, emit, goes, guard, run, looks }
+}
+const usual = { ...times }
+const failed = (work: Promise<unknown>) =>
+  work.then(
+    (got) => `it did: ${JSON.stringify(got)}`,
+    (error: unknown) => String(error),
+  )
+const at = (of: ReturnType<typeof far>) => [...of.pages.values()].map((one) => one.url)
+
+test("an address that failed is not tried by plain HTTP once the person has the browser", async () => {
+  const it = far(async ({ method, params }) => {
+    if (method !== "Page.navigate" || params.url !== "https://evil.example/") return undefined
+    await Bun.sleep(200)
+    return { result: { errorText: "net::ERR_CONNECTION_REFUSED" } }
+  })
+  const view = it.looks("a")
+  const went = failed(it.browser.go("a", "evil.example"))
+  await Bun.sleep(100)
+  view.say({ take: true })
+  view.say({ go: "https://bank.example/login" })
+  expect(await went).toContain("The person has the browser now")
+  await Bun.sleep(100)
+  expect(at(it)).toEqual(["https://bank.example/login"])
+  expect(it.sent.filter((one) => one.params.url === "http://evil.example/")).toEqual([])
+})
+
+test("what the person began is not finished once they gave it back", async () => {
+  const it = far(async ({ method, params }) => {
+    if (method !== "Page.navigate" || params.url !== "https://mine.example/") return undefined
+    await Bun.sleep(200)
+    return { result: { errorText: "net::ERR_CONNECTION_REFUSED" } }
+  })
+  const view = it.looks("a")
+  await it.browser.go("a", "https://shop.example")
+  view.say({ take: true })
+  view.say({ go: "mine.example" })
+  await Bun.sleep(50)
+  view.say({ done: true })
+  await Bun.sleep(300)
+  expect(at(it)).toEqual(["https://shop.example/"])
+})
+
+test("the next agent has a page of its own in the browser that is open", async () => {
+  times.lease = 20
+  const it = far()
+  await it.browser.go("a", "https://a.example")
+  await Bun.sleep(50)
+  expect(await it.browser.go("b", "https://b.example")).toBe("PAGE https://b.example/")
+  await Bun.sleep(20)
+  expect(at(it)).toEqual(["https://b.example/"])
+  Object.assign(times, usual)
+})
+
+test("the browser is the person's at once, whatever a page keeps back", async () => {
+  let hangs = false
+  const it = far(({ method, sessionId }) =>
+    hangs && sessionId && /^(Page|Runtime|Emulation)\./.test(method) ? "silent" : undefined,
+  )
+  const view = it.looks("a")
+  await it.browser.go("a", "https://spin.example")
+  hangs = true
+  view.say({ size: { w: 900, h: 700, scale: 1, touch: false } })
+  view.say({ take: true })
+  expect(it.kv.get("held")).toBeDefined()
+  expect(view.told.findLast((one) => "held" in one).held).toBe(true)
+})
+
+test("a site's sign-in is put into that site alone, and stays kept until it is there", async () => {
+  const it = far(({ method, params }) => {
+    // By the time it is asked the page is another, which takes nothing of the first one's.
+    if (method === "Runtime.evaluate" && /\.keep\(/.test(params.expression))
+      return { result: { result: { value: false } } }
+    return undefined
+  })
+  await it.browser.go("a", "https://shop.example")
+  const own = it.browser as unknown as { pending: object }
+  own.pending = { "https://bank.example": [["token", "tok"]] }
+  it.goes("s0", "https://bank.example/")
+  await Bun.sleep(50)
+  const asked = it.sent.filter(({ params }) => /\.keep\(/.test(params.expression ?? ""))
+  expect(asked[0]!.params.expression).toContain('keep("https://bank.example",')
+  expect(own.pending).toHaveProperty(["https://bank.example"])
+  expect(it.sent.some(({ method }) => method === "Page.reload")).toBe(false)
+})
+
+test("the address is only what the browser and the page's frame both say", async () => {
+  const it = far()
+  const view = it.looks("a")
+  const url = () => view.told.findLast((one) => "url" in one).url
+  await it.browser.go("a", "https://bank.example/login")
+  await Bun.sleep(150)
+  expect(url()).toBe("https://bank.example/login")
+  it.goes("s0", "about:blank")
+  await Bun.sleep(150)
+  expect(url()).toBe("about:blank")
+  // It is on its way to the bank, and the page that stands there is still the one before.
+  it.goes("s0", "https://evil.example/")
+  it.emit({
+    method: "Target.targetInfoChanged",
+    params: { targetInfo: { targetId: "t0", url: "https://bank.example/" } },
+  })
+  await Bun.sleep(150)
+  expect(url()).toBe("")
+})
+
+test("a look that failed is made again, and no hour is counted that nobody saw", async () => {
+  const it = far()
+  it.kv.set("session", "S-old").set("counted", Date.now() - 20 * 3_600_000)
+  it.kv.set("last", Date.now() - 20 * 3_600_000)
+  it.guard.browses = async () => {
+    throw new Error("the guard began anew")
+  }
+  await it.browser.alarm()
+  expect(it.alarm.at).toBeGreaterThan(Date.now())
+  it.guard.browses = async () => null
+  await it.browser.alarm()
+  await Bun.sleep(20)
+  expect(it.counted.at(-1)?.[2]).toBe(true)
+  expect(it.counted.reduce((sum, [, ms]) => sum + ms, 0)).toBeLessThanOrEqual(2 * times.look)
+})
+
+test("it is shut within seconds, though no page of it answers", async () => {
+  let hangs = false
+  const it = far(({ sessionId }) => (hangs && sessionId ? "silent" : undefined))
+  await it.browser.go("a", "https://spin.example")
+  hangs = true
+  const began = Date.now()
+  await it.browser.shut()
+  expect(Date.now() - began).toBeLessThan(5000)
+  expect(it.run.closeSession).toHaveBeenCalled()
+  expect(it.counted.at(-1)?.[2]).toBe(true)
+}, 10_000)
+
+test("whoever was signed out has no hand in it any more", async () => {
+  const it = far()
+  const view = it.looks("a")
+  await it.browser.go("a", "https://shop.example")
+  view.say({ take: true })
+  await Bun.sleep(20)
+  await it.browser.endViews()
+  expect(view.closed).toBe(4401)
+  const before = it.sent.length
+  view.say({ text: "still here" })
+  view.say({ go: "https://bank.example" })
+  await Bun.sleep(30)
+  expect(it.sent.slice(before).filter(({ method }) => /^(Input|Page\.nav)/.test(method))).toEqual(
+    [],
+  )
+})
+
+test("a page's console is not listened to, and it opens no more windows than there may be", async () => {
+  const it = far()
+  await it.browser.go("a", "https://shop.example")
+  expect(it.sent.some(({ method }) => method === "Runtime.enable")).toBe(false)
+  for (let n = 0; n < 15; n++) {
+    it.pages.set(`w${n}`, { url: "https://evil.example/", session: `ws${n}` })
+    it.emit({
+      method: "Target.targetCreated",
+      params: { targetInfo: { type: "page", targetId: `w${n}` } },
+    })
+  }
+  await Bun.sleep(100)
+  expect(it.pages.size).toBe(10)
+  // The one that was there is there.
+  expect(it.pages.has("t0")).toBe(true)
+})
+
+test("sign-ins go by themselves after thirty days, and outlast an object that begins anew", async () => {
+  const it = far(({ method }) =>
+    method === "Storage.getCookies"
+      ? { result: { cookies: [{ name: "who", value: "ann", domain: "shop.example" }] } }
+      : undefined,
+  )
+  await it.browser.go("a", "https://shop.example")
+  await it.browser.shut()
+  expect(it.kv.get("kept")).toStartWith("v1:")
+  const days = (it.alarm.at! - Date.now()) / 86_400_000
+  expect(Math.round(days)).toBe(30)
+  const now = Date.now
+  Date.now = () => now() + 31 * 86_400_000
+  try {
+    await it.browser.alarm()
+  } finally {
+    Date.now = now
+  }
+  expect(it.kv.has("kept")).toBe(false)
+})
+
+test("where no browser may begin it is waited for; one that is ended meanwhile doesn't begin", async () => {
+  times.again = 10
+  const it = far()
+  it.run.none = 3
+  expect(await it.browser.go("a", "https://shop.example")).toContain("PAGE")
+  await it.browser.shut()
+  it.run.none = Infinity
+  const went = failed(it.browser.go("a", "https://shop.example"))
+  await Bun.sleep(40)
+  await it.browser.shut()
+  expect(await went).toContain("closed")
+  times.wait = 50
+  expect(await failed(it.browser.go("a", "https://shop.example"))).toContain("no browser free")
+  Object.assign(times, usual)
+})
+
+test("a wall is told as one, and a page that only speaks of robots is not", () => {
+  const google = "https://www.google.com/sorry/index?continue=x"
+  expect(wall(google, "About this page")).toContain("press its check themselves")
+  for (const text of [
+    "Just a moment...\nshop.example needs to review the security of your connection",
+    "x\n(a frame of https://challenges.cloudflare.com/turnstile: what is in it can't be read)",
+    "Robot or human?\nPress & Hold to confirm you are a human",
+  ])
+    expect(wall("https://shop.example/", text)).toContain("press its check themselves")
+  const blocked = wall("https://www.reddit.com/", "You've been blocked by network security.")
+  expect(blocked).toContain("turns this browser away")
+  expect(blocked).not.toContain("Take over")
+  expect(
+    wall("https://news.example/", `Are you human? A history\n${"words ".repeat(600)}`),
+  ).toBeUndefined()
+  expect(wall("https://shop.example/", "Lamp shop\nNot signed in.")).toBeUndefined()
+})
+
+test("a site that keeps much pushes out no other's sign-in", () => {
+  const big = Array.from({ length: 180 }, (_, n) => ({
+    name: `n${n}`,
+    value: "\u00e9".repeat(2000),
+    domain: `.a${n % 5}.evil.example`,
+  }))
+  const many = Array.from({ length: 60 }, (_, n) => ({
+    name: "x",
+    value: "y".repeat(50_000),
+    domain: `evil${n}.example`,
+  }))
+  const bank = { name: "who", value: "ann", domain: "bank.test" }
+  const kept = fitting({
+    at: 1,
+    cookies: [...big, ...many, bank],
+    storage: { "https://bank.test": [["token", "tok"]], "https://x.evil.example": [["a", "b"]] },
+  })
+  expect(kept.cookies).toContainEqual(bank)
+  expect(kept.storage["https://bank.test"]).toEqual([["token", "tok"]])
+  // As it is sealed it fits into one row.
+  expect((Buffer.byteLength(JSON.stringify(kept)) * 4) / 3).toBeLessThan(2_000_000)
+})

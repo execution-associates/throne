@@ -10,9 +10,15 @@ export interface What {
   readonly takes: "text" | "choice" | null
   readonly x: number
   readonly y: number
+  /** Where the page is that it is on. */
+  readonly at: string
 }
 export interface Hands {
-  read(): string
+  /** `theirs`: the person wrote on this page. What stands in a field now and wasn't known before is not told. */
+  read(theirs: boolean): { at: string; text: string }
+  /** What stands in this field, or in all of them, is the agent's or the site's. */
+  know(ref?: number): void
+  ready(): boolean
   what(ref: number): What | null
   /** Puts the cursor in a field with all of it selected, so what is typed takes its place. */
   focus(ref: number): boolean
@@ -20,10 +26,10 @@ export interface Hands {
   choose(ref: number, words: string): boolean
   /** Where a person can type, for a phone to know when to show its keyboard. */
   fields(): Array<{ x: number; y: number; w: number; h: number; kind: string }>
-  /** What the site keeps in the browser beside its cookies. */
-  kept(): Array<[string, string]>
-  /** Puts it there again. */
-  keep(items: Array<[string, string]>): void
+  /** What the site keeps in the browser beside its cookies, and which site that is. */
+  kept(): { origin: string; items: Array<[string, string]> }
+  /** Puts it there again, if this is still that site. */
+  keep(origin: string, items: Array<[string, string]>): boolean
 }
 export function hands(): Hands {
   const held = globalThis as unknown as { __throneHands?: Hands }
@@ -78,13 +84,35 @@ export function hands(): Hands {
         attribute(el, "name"),
     )
   }
-  const secret = (el: Element) =>
-    /^(INPUT|TEXTAREA|SELECT)$/.test(tag(el)) &&
-    ((el as HTMLInputElement).type === "password" ||
-      /password|one-time-code|(^| )cc-/i.test(attribute(el, "autocomplete") ?? "") ||
-      /passw|card.?(num|no)|\bcvc|\bcvv|security.?code|one.?time|\botp\b|passcode/i.test(
-        `${attribute(el, "name")} ${attribute(el, "id")} ${label(el)}`,
-      ))
+  /** Of codes only those that nobody else is to have: a postcode is none. */
+  const codes =
+    /passw|passcode|passphrase|\bpwd|\bpin\b|\botp|otp\b|totp|\bmfa|\b2fa|one.?time|(auth|login|sms|verif\w*|security|access|confirm\w*|backup|recovery|digit).{0,3}code|^code\b|\bcode$|card.?(num|no\b)|cvc|cvv|\bcsc\b|\bssn\b|social.?security|\biban\b/i
+  const others =
+    /(post|zip|postal|area|country|promo\w*|coupon|discount|voucher|gift|dial\w*|region|state|product|item|source|colou?r|language|currency|qr|bar).{0,3}code/i
+  const secret = (el: Element) => {
+    if (!/^(INPUT|TEXTAREA|SELECT)$/.test(tag(el))) return false
+    const input = el as HTMLInputElement
+    if (input.type === "password") return true
+    if (/password|one-time-code|(^| )cc-/i.test(attribute(el, "autocomplete") ?? "")) return true
+    const names = [
+      attribute(el, "name"),
+      attribute(el, "id"),
+      attribute(el, "placeholder"),
+      label(el),
+    ].map((one) => (one ?? "").replaceAll(/([a-z])([A-Z])/g, "$1 $2").replaceAll(/[_-]+/g, " "))
+    if (names.some((one) => codes.test(one) && !others.test(one))) return true
+    // A few digits and nothing else, or one digit to a box, is how codes are asked for.
+    const most = Number(attribute(el, "maxlength") ?? 0)
+    const digits =
+      attribute(el, "inputmode") === "numeric" ||
+      /^(tel|number)$/.test(input.type) ||
+      /^\W*(\\d|\[0-9\])/.test(attribute(el, "pattern") ?? "")
+    const plain =
+      /zip|post|year|month|day|date|quantity|amount|number of|^(your )?(phone|mobile|telephone)|age\b/i
+    return (
+      digits && (most === 1 || (most >= 4 && most <= 8)) && !names.some((one) => plain.test(one))
+    )
+  }
   const editable = (el: Element) =>
     (tag(el) !== "FORM" && (el as HTMLElement).isContentEditable === true) ||
     tag(el) === "TEXTAREA" ||
@@ -110,6 +138,24 @@ export function hands(): Hands {
     }
     return ref
   }
+  const valueOf = (el: Element): string =>
+    /^(INPUT|TEXTAREA|SELECT)$/.test(tag(el))
+      ? (el as HTMLInputElement).value
+      : (el.textContent ?? "")
+  /** What stood in each field when it was last known not to be the person's. */
+  const known = new WeakMap<Element, string>()
+  const know = (ref?: number) => {
+    const all =
+      ref === undefined
+        ? [
+            ...document.querySelectorAll(
+              "input,textarea,select,[contenteditable=''],[contenteditable=true]",
+            ),
+          ]
+        : [refs.get(ref)]
+    for (const el of all) if (el) known.set(el, valueOf(el))
+  }
+  let hides = false
   const line = (el: Element): string => {
     const ref = number(el)
     const input = el as HTMLInputElement
@@ -118,6 +164,9 @@ export function hands(): Hands {
     const role = attribute(el, "role") ?? ""
     if (secret(el))
       return `[${ref}] secret field "${name}"${input.value ? " (filled in)" : ""}: only the person types here`
+    const now = editable(el) || kind === "SELECT" ? valueOf(el) : ""
+    if (hides && now !== "" && known.get(el) !== now)
+      return `[${ref}] ${kind === "SELECT" ? "list" : "field"} "${name}" (filled in by the person)`
     if (kind === "SELECT")
       return `[${ref}] list "${name}" = "${tidy((el as HTMLSelectElement).selectedOptions[0]?.textContent)}" of ${[
         ...(el as HTMLSelectElement).options,
@@ -142,7 +191,8 @@ export function hands(): Hands {
     return `[${ref}] button "${name}"${(kind === "BUTTON" || kind === "INPUT") && input.disabled ? " (off)" : ""}`
   }
   const most = 24_000
-  const read = () => {
+  const read = (theirs: boolean) => {
+    hides = theirs
     const out: string[] = []
     let row = ""
     let size = 0
@@ -197,7 +247,10 @@ export function hands(): Hands {
     if (body instanceof HTMLElement) walk(body, 0)
     flush()
     const more = over() ? "\n(There is more. This is the first part of it.)" : ""
-    return `${tidy(document.title)}\n${location.origin}${location.pathname}\n\n${out.join("\n").slice(0, most * 2)}${more}`
+    return {
+      at: location.href,
+      text: `${tidy(document.title)}\n${location.origin}${location.pathname}\n\n${out.join("\n").slice(0, most * 2)}${more}`,
+    }
   }
   const at = (ref: number) => {
     const el = refs.get(ref)
@@ -222,6 +275,7 @@ export function hands(): Hands {
       takes: editable(el) ? "text" : tag(el) === "SELECT" ? "choice" : null,
       x: box.x + box.width / 2,
       y: box.y + box.height / 2,
+      at: location.href,
     }
   }
   const focus = (ref: number) => {
@@ -242,6 +296,7 @@ export function hands(): Hands {
       all.find((one) => tidy(one.textContent).toLowerCase().includes(wanted))
     if (!found) return false
     el.value = found.value
+    known.set(el, el.value)
     for (const kind of ["input", "change"]) el.dispatchEvent(new Event(kind, { bubbles: true }))
     return true
   }
@@ -282,15 +337,18 @@ export function hands(): Hands {
     } catch {
       // A page that may keep nothing.
     }
-    return out
+    return { origin: self.origin, items: out }
   }
-  const keep = (items: Array<[string, string]>) => {
+  const keep = (origin: string, items: Array<[string, string]>) => {
+    if (self.origin !== origin) return false
     try {
       for (const [name, value] of items) localStorage.setItem(name, value)
     } catch {
       // The same.
     }
+    return true
   }
-  held.__throneHands = { read, what, focus, choose, fields, kept, keep }
+  const ready = () => document.readyState === "complete"
+  held.__throneHands = { read, know, ready, what, focus, choose, fields, kept, keep }
   return held.__throneHands
 }

@@ -213,7 +213,9 @@ export class Guard extends DurableObject<Env> {
   async endStreams(): Promise<void> {
     endLive(this.ctx)
     this.shell.end("shell", "relay")
-    await this.browser?.endViews()
+    await this.browser
+      ?.endViews()
+      .catch((error: unknown) => console.error("a browser's views went on:", String(error)))
     // One that does nothing has no other, and is not begun for it.
     if (!this.no()) await this.machine().endStreams()
   }
@@ -297,7 +299,8 @@ export class Guard extends DurableObject<Env> {
     endLive(this.ctx)
     this.shell.end("shell", "relay")
     for (const stop of this.calls.values()) stop.abort()
-    await this.browser
+    // Beside the rest, which waits for no page.
+    const shut = this.browser
       ?.shut()
       .catch((error: unknown) => console.error("a browser was left:", String(error)))
     // Each is counted by whoever reads it, who has the last word on what it used.
@@ -305,6 +308,7 @@ export class Guard extends DurableObject<Env> {
       await new Promise((done) => setTimeout(done, 20))
     end()
     this.limits.cut()
+    await shut
     await this.ledger.left(undefined, new Set())
     await this.tells()
     return this.owes() === undefined
