@@ -194,9 +194,14 @@ export class Services {
 
   /**
    * Changes what the patch names, and only that: a look at how it is and its end may come at once, and the
-   * later of the two writes nothing back that the other has just changed.
+   * later of the two writes nothing back that the other has just changed. With `of`, only while it is that
+   * process's: what a look found says nothing of one that has ended since.
    */
-  private async put(jobId: string, patch: Partial<Omit<Row, "job_id" | "since">>): Promise<void> {
+  private async put(
+    jobId: string,
+    patch: Partial<Omit<Row, "job_id" | "since">>,
+    of?: number,
+  ): Promise<void> {
     const kinds = {
       state: "text",
       run_id: "text",
@@ -223,10 +228,11 @@ export class Services {
            : [
                "since = CASE WHEN job_services.state = excluded.state THEN job_services.since ELSE excluded.since END",
              ]),
-       ].join(", ")}`,
+       ].join(", ")}${of === undefined ? "" : " WHERE job_services.pgid = ?::bigint"}`,
       now,
       ...given,
       jobId,
+      ...(of === undefined ? [] : [of]),
     )
   }
 
@@ -572,7 +578,7 @@ export class Services {
       if (bad === undefined) {
         one.misses = 0
         one.healthyAt ??= Date.now()
-        await this.put(one.job, { state: "healthy" })
+        await this.put(one.job, { state: "healthy" }, script.proc.pid)
       } else if (one.healthyAt === null) {
         if (Date.now() - one.startedAt >= this.times.startMs) {
           await this.giveUp(one, job, `not healthy in ${this.times.startMs / 1000} seconds: ${bad}`)
@@ -580,7 +586,7 @@ export class Services {
       } else if (++one.misses >= missesAllowed) {
         await this.giveUp(one, job, bad)
       } else {
-        await this.put(one.job, { state: "unhealthy" })
+        await this.put(one.job, { state: "unhealthy" }, script.proc.pid)
       }
     } catch (error) {
       this.deps.log?.(`services: ${one.job}: ${error instanceof Error ? error.message : error}`)
