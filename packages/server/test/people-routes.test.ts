@@ -1,0 +1,83 @@
+// Everything that can be asked for is in the table of who may (src/people-routes.ts), read out of the
+// sources of both thrones: one that is in no list fails here, and is refused to all but the owner.
+import { expect, test } from "bun:test"
+import { join } from "node:path"
+import { action, runAction } from "../src/actions.ts"
+import { httpHandler, route } from "../src/http.ts"
+import { asPerson } from "../src/people.ts"
+import { actionsHere, refusedHere, routesHere, socketsHere } from "../src/people-routes.ts"
+
+const packages = join(import.meta.dir, "../..")
+const sources = await Promise.all(
+  ["server/src", "cloud/src"].flatMap((folder) =>
+    [...new Bun.Glob("**/*.ts").scanSync(join(packages, folder))]
+      .filter((file) => file !== "people-routes.ts")
+      .map((file) => Bun.file(join(packages, folder, file)).text()),
+  ),
+)
+const found = (pattern: RegExp) =>
+  [...new Set(sources.flatMap((text) => [...text.matchAll(pattern)].map((one) => one[1]!)))].sort()
+const missing = (names: ReadonlyArray<string>, list: ReadonlyMap<string, unknown>) =>
+  names.filter((name) => !list.has(name))
+
+const ann = { id: "a".repeat(20), name: "Ann", owner: false }
+
+test("every action, route and socket is decided on", () => {
+  const actions = found(/\baction\(\{\s*name: "(\w+)"/g)
+  expect(actions.length).toBeGreaterThan(250)
+  expect(missing(actions, actionsHere)).toEqual([])
+  const routes = found(/\broute\(\s*["`]((?:\/|\$\{)[^"`]*)["`]/g)
+    .flatMap((path) =>
+      path.startsWith("${prefix}")
+        ? ["/bot/v1/*", "/hooks/jobs/*", "/hooks/bots/*"]
+        : [path.replace("${pageFilesPath}", "/page-files/")],
+    )
+    // The actions' own, which go by their names.
+    .filter((path) => !path.includes("${"))
+  expect(routes.length).toBeGreaterThan(40)
+  expect(missing(routes, routesHere)).toEqual([])
+  expect(missing(found(/["`/](\/ws\/[\w-]+)/g), socketsHere)).toEqual([])
+})
+
+test("what is in no list, or one person's own, is the owner's alone; all else is everybody's", async () => {
+  const asked = (name: string) =>
+    action({ name, description: "", method: "GET", path: name, run: () => "done" })
+  expect(await runAction(asked("brand_new"), {})).toBe("done")
+  await asPerson(ann, async () => {
+    await expect(runAction(asked("brand_new"), {})).rejects.toThrow("Only the owner")
+    await expect(runAction(asked("get_appearance"), {})).rejects.toThrow("Only the owner")
+    expect(await runAction(asked("list_docs"), {})).toBe("done")
+    expect(refusedHere(socketsHere, "/ws/brand-new")).toBeDefined()
+  })
+})
+
+test("a route is asked for whoever the door says, however many ask at once, and by nothing they send", async () => {
+  const handle = httpHandler([
+    route("/api/fleet", async () => {
+      await Bun.sleep(2)
+      return Response.json(refusedHere(actionsHere, "get_appearance") ?? "owner")
+    }),
+    route("/api/draft", () => Response.json("draft")),
+  ])
+  const ask = async (path: string, who?: typeof ann) => {
+    const request = new Request(`http://throne${path}`, {
+      headers: { "x-throne-who": "owner", "throne-who": "owner", person: "owner" },
+    })
+    const answer = await handle({
+      request,
+      url: new URL(request.url),
+      caller: undefined,
+      ...(who ? { who } : {}),
+    })
+    return [answer.status, JSON.stringify(await answer.json())]
+  }
+  const all = await Promise.all(
+    Array.from({ length: 40 }, (_, n) => ask("/api/fleet", n % 2 ? ann : undefined)),
+  )
+  for (const [n, [status, said]] of all.entries()) {
+    expect(status).toBe(200)
+    expect({ n, owner: said === '"owner"' }).toEqual({ n, owner: n % 2 === 0 })
+  }
+  expect((await ask("/api/draft"))[0]).toBe(200)
+  expect((await ask("/api/draft", ann))[0]).toBe(403)
+})

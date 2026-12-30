@@ -12,6 +12,7 @@
 import { personActions } from "@throne/chat-server"
 import { Schema } from "effect"
 import type { Tool, ToolAnswer } from "./mcp.ts"
+import { actionsHere, refusedHere } from "./people-routes.ts"
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 
@@ -203,6 +204,8 @@ export function decodeArgs(one: ThroneAction, raw: Record<string, unknown>): unk
 }
 
 export async function runAction(one: ThroneAction, raw: Record<string, unknown>): Promise<unknown> {
+  const no = refusedHere(actionsHere, one.name)
+  if (no) throw new ActionError(no, 403)
   return (one.run as (args: unknown) => unknown)(decodeArgs(one, raw))
 }
 

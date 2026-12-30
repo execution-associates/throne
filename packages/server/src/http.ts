@@ -9,6 +9,8 @@ import {
   type Method,
 } from "./actions.ts"
 import { refusedOffLocal, refusedRoute } from "./api-server-settings.ts"
+import { asPerson, type Person, whoAsks } from "./people.ts"
+import { refusedHere, routesHere } from "./people-routes.ts"
 
 export type Role = "local" | "access" | "bots"
 
@@ -27,6 +29,11 @@ export interface Admitted {
    * site knows is theirs and that their page made: never of a token's, an agent's or a job's.
    */
   readonly person?: true
+  /**
+   * Whom this is asked for (people.ts), as the door that let it in knows them: the owner where it says
+   * nobody. Nothing a request holds sets it.
+   */
+  readonly who?: Person
 }
 
 // Never reconstruct the caller from headers inside a route. The native listener
@@ -41,6 +48,8 @@ export function route(
   path: HttpRouter.PathInput,
   handle: (entry: Admitted, params: Params) => Response | Promise<Response>,
   method: "*" | Method = "*",
+  /** It is refused by its action's name, wherever that is asked for (actions.ts), and not by its path. */
+  named = false,
 ): Route {
   return HttpRouter.route(
     method,
@@ -48,7 +57,11 @@ export function route(
     Effect.gen(function* () {
       const entry = yield* Admission
       const params = yield* HttpRouter.params
-      const result = handle(entry, params)
+      // Said here, in the handler's own turn: Effect runs what belongs to several requests in one.
+      const result = asPerson(entry.who ?? whoAsks(), () => {
+        const no = named ? undefined : refusedHere(routesHere, path)
+        return no ? Response.json({ error: no }, { status: 403 }) : handle(entry, params)
+      })
       const response = result instanceof Response ? result : yield* Effect.promise(() => result)
       // Keep Bun.file, multipart headers and long-lived streams on the original
       // Response. Going through a byte stream here loses Bun's file fast path.
@@ -100,6 +113,7 @@ export function actionRoutes(
           return withCaller(entry, () => serveMatchedAction(request, url, one, params))
         },
         one.method,
+        true,
       ),
     )
   }
@@ -115,7 +129,11 @@ export function httpHandler(routes: ReadonlyArray<Route>) {
     routerConfig: { ...FindMyWay.strictConfig, maxParamLength: Number.MAX_SAFE_INTEGER },
   })
   return Object.assign(
-    (entry: Admitted) => app.handler(entry.request, Context.make(Admission, entry)),
+    (entry: Admitted) =>
+      app.handler(
+        entry.request,
+        Context.make(Admission, { ...entry, who: entry.who ?? whoAsks() }),
+      ),
     // What was registered, for whoever has to decide about every route (managed/policy.ts).
     { registered: routes.map(({ method, path }): Registered => ({ method, path })) },
   )
