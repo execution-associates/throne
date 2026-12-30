@@ -1,22 +1,16 @@
 import { Icon } from "../icons.ts"
 import type { Html } from "effect/ui/html"
-import { machineOf, ownAgents, isTerminal } from "../domain/fleet.ts"
-import { agentsInTerminals, noMachine } from "../machines/machines.ts"
-import { GatewaySection } from "../gateway/GatewaySection.ts"
+import { machineOf, ownAgents } from "../domain/fleet.ts"
+import { noMachine } from "../machines/machines.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
-import { type AppRoute, href, type SettingsSection, settingsRoute } from "../routes.ts"
+import { type AppRoute, href, rowRoute, type SettingsSection, settingsRoute } from "../routes.ts"
 import { KeysButton } from "../shell/Rail.ts"
 import { Bar } from "../ui.ts"
-import { AgentSecretsPanel } from "./AgentSecretsPanel.ts"
 import { AgentsSection } from "./AgentsSection.ts"
 import { AllowedToolsPanel } from "./AllowedToolsPanel.ts"
 import { AlertsSection } from "./AlertsSection.ts"
 import { Appearance, ThemeBench, Themes } from "./Appearance.ts"
-import { BrowserPanel } from "./BrowserPanel.ts"
-import { CalendarPanel } from "./CalendarPanel.ts"
-import { CloudflarePanel } from "./CloudflarePanel.ts"
-import { LinkedVaultsPanel } from "./LinkedVaultsPanel.ts"
 import { MachinesSection } from "./MachinesSection.ts"
 import { DecisionModelsPanel } from "./DecisionModelsPanel.ts"
 import { ModelsSection } from "./ModelsSection.ts"
@@ -30,10 +24,10 @@ import { linked } from "../linked/marker.ts"
 import { ServerPanel } from "./ServerPanel.ts"
 import { SettingList } from "./Setting.ts"
 import { SettingsFind } from "./SettingsFind.ts"
-import { ConnectionPages, SettingsNav } from "./SettingsNav.ts"
+import { SettingsNav } from "./SettingsNav.ts"
 
-/** What every section tells the shell, as the shell's own messages. */
-const onEmit = {
+/** What every setting tells the shell, as the shell's own messages. */
+export const onEmit = {
   Noticed: ({ text }: { readonly text: string }) => AppMessage.Noticed({ text }),
   Changed: ({
     what,
@@ -101,19 +95,10 @@ const Section = (
           onEmit,
         }),
       )
-    case "connections":
-      return SettingList(
-        h,
-        linked() && LinkPanel(h, { props: {} }),
-        BrowserPanel(h, { props: { open } }),
-        ConnectionPages(h, { props: {} }),
-        LinkedVaultsPanel(h, { props: { open }, onEmit }),
-        CalendarPanel(h, { props: { open, now: model.now }, onEmit }),
-        CloudflarePanel(h, { props: { open }, onEmit }),
-      )
     case "server":
       return SettingList(
         h,
+        linked() && LinkPanel(h, { props: {} }),
         MachinesPanel(h, model, open),
         MachinesSection(h, {
           props: { open, core: world.core, runs: runsByMachine(model) },
@@ -130,32 +115,10 @@ const Section = (
 }
 
 /** What a row with a page of its own shows there. */
-const Page = (h: Html.H<AppMessage>, model: AppModel, row: SettingsRow) => {
-  const world = model.world
-  switch (row.id) {
-    case "themes":
-      return Themes(h, model)
-    case "log":
-      return LogPanel(h, { props: { bots: world.bots.map((b) => b.name) }, onEmit })
-    case "gateway":
-      return GatewaySection(h, {
-        onEmit: { OpenedImage: ({ src }) => AppMessage.OpenedChatImage({ src }) },
-        props: {
-          principals: [
-            ...world.bots.map((b) => ({ id: `bot:${b.name}`, label: b.name })),
-            ...ownAgents(world)
-              .filter((t) => !isTerminal(t))
-              .map((t) => ({
-                id: `agent:${t.address}`,
-                label: `${t.name ?? t.title} (${t.address})`,
-              })),
-          ],
-        },
-      })
-    default:
-      return AgentSecretsPanel(h, { props: { machine: agentsInTerminals() }, onEmit })
-  }
-}
+const Page = (h: Html.H<AppMessage>, model: AppModel, row: SettingsRow) =>
+  row.id === "themes"
+    ? Themes(h, model)
+    : LogPanel(h, { props: { bots: model.world.bots.map((b) => b.name) }, onEmit })
 
 const Back = (h: Html.H<AppMessage>, to: AppRoute, label: string, phoneOnly: boolean) =>
   h.a
@@ -167,7 +130,7 @@ const Back = (h: Html.H<AppMessage>, to: AppRoute, label: string, phoneOnly: boo
     .children(Icon(h, "left", { small: true }), label)
 
 /**
- * Settings: six sections down the side, the open one's settings as rows, each
+ * Settings: five sections down the side, the open one's settings as rows, each
  * saying what it is set to and opening in place (Setting.ts); a search over all
  * of them in the header. On a phone the sections are a list of their own. Each
  * setting but Appearance's is a component that reads and writes throne itself,
@@ -192,8 +155,7 @@ export const SettingsView = (
         SettingsFind(h, {
           props: {},
           onEmit: {
-            Went: ({ section, row }) =>
-              AppMessage.ClickedGo({ route: settingsRoute(section, row) }),
+            Went: ({ section, row }) => AppMessage.ClickedGo({ route: rowRoute(section, row) }),
           },
         }),
         KeysButton(h, model),
@@ -207,7 +169,7 @@ export const SettingsView = (
             "settings-body grid grid-settings gap-6 px-page pt-4 pb-8 max-md:block max-md:pt-3",
           )
           .children(
-            SettingsNav(h, { props: { section } }),
+            SettingsNav(h, { props: { section, waiting: model.appsWaiting } }),
             h.div
               .class("settings-section min-w-0 max-w-page", section === null && "max-md:hidden")
               .children(

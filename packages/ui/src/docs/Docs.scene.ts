@@ -57,20 +57,19 @@ const rich = (editable: boolean, mayEdit = true, ownTitle = true) =>
 const title = HtmlLocator.role("textbox", { name: "Document title" })
 
 describe("DocPage", () => {
-  it.effect("only managers can open sharing", () =>
+  it.effect("only managers have the share button", () =>
     Effect.gen(function* () {
       const s = yield* page("manage")
-      s.expect(button("Share")).toHaveAttribute("aria-haspopup", "dialog")
+      const closes = (one: typeof s) => () => one.childEmit(ShareDialog, "d1", { _tag: "Closed" })
       s.expectMount(rich(true))
-      s.click(button("Share"))
-      s.childEmit(ShareDialog, "d1", { _tag: "Closed" })
+      closes(s)()
       for (const level of ["view", "edit"] as const) {
         const lower = yield* page(level)
         lower.expectMount(rich(level === "edit", level === "edit"))
-        lower.expect(button("Share")).toBeAbsent()
+        assert.throws(closes(lower))
       }
       s.mounted(RichDoc, { _tag: "Live", level: "edit" })
-      s.expect(button("Share")).toBeAbsent()
+      assert.throws(closes(s))
     }),
   )
   it.effect("blur saves an empty title as Untitled doc", () =>

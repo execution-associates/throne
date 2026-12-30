@@ -8,11 +8,14 @@ import { PageView, type PageSaid } from "../agent/PageView.ts"
 import { AccessPageState, PostPageEvent } from "../commands.ts"
 import { docsRoute, href } from "../routes.ts"
 import { HeaderBar } from "../ui/HeaderBar.ts"
+import { offers } from "../machines/machines.ts"
+import { ShareDialog } from "../share/ShareDialog.ts"
 import { listLibraryPages, openPage, StoredPage } from "./client.ts"
 
 const Message = UiSchema.TaggedEnum({
   Found: { page: Schema.NullOr(StoredPage) },
   Failed: { reason: Schema.String },
+  ClosedShare: {},
   // What the page in its frame says, as App.ts hears it from an agent's tab.
   EmittedPageEvent: {
     eventId: Schema.optionalKey(Schema.String),
@@ -59,6 +62,7 @@ export const LibraryPage = Html.component({
   update: {
     Found: ($, { page }) => $.set({ page, error: null }),
     Failed: ($, { reason }) => $.set({ error: reason }),
+    ClosedShare: ($) => $.model,
     EmittedPageEvent: ($, said) => $.run(PostPageEvent.make(said)),
     RequestedPageState: ($, asked) => $.run(AccessPageState.make(asked)),
   },
@@ -68,6 +72,20 @@ export const LibraryPage = Html.component({
         title: page?.title ?? (page === null ? "This page is gone" : "Page"),
         meta: page?.owner ? [page.owner] : [],
         back: { href: href(docsRoute), label: "Library" },
+        controls: [
+          page != null &&
+            offers("GET shares") &&
+            ShareDialog(h, {
+              key: JSON.stringify([page.page, page.id]),
+              props: {
+                page: page.page,
+                id: page.id,
+                title: page.title,
+                address: page.url !== undefined,
+              },
+              onEmit: { Closed: () => Message.ClosedShare() },
+            }),
+        ],
       }),
       error !== null && h.p.class("p-4 text-13 text-bad").attr("role", "alert").children(error),
       page === null &&

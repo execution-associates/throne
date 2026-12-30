@@ -1,6 +1,7 @@
 // What is known of each machine, in that machine's own words, whichever is in front. It is what one
 // app hands the next when another machine comes forward: the next begins with what the page showed
 // already, so that nothing which stays the same goes and comes back.
+import { pinInFront } from "../docs/client.ts"
 import type { Bot, Parked, Terminal } from "@throne/protocol"
 import type { Ask } from "../domain/chat.ts"
 import {
@@ -161,6 +162,8 @@ const forApp = <A>(
       return [machine === front ? own : key, value]
     }),
   )
+/** What is pinned in every Library, as the app of `front` named it. */
+let libraryPins: { readonly front: string; readonly pins: AppModel["libraryPins"] } | undefined
 let again = false
 /** Whether this app took over a page that was open already, rather than opening it. */
 export const cameForward = (): boolean => again
@@ -216,6 +219,7 @@ export const noteFront = (model: AppModel): void => {
   sending = forPage(front.id, model.chatSending, byAgent)
   wordsOf = forPage(front.id, model.wordsOf, byAgent)
   answersOf = forPage(front.id, model.answersOf, byAgent)
+  libraryPins = { front: front.id, pins: model.libraryPins }
   carried = {
     appearance: model.appearance,
     customThemes: model.customThemes,
@@ -243,6 +247,8 @@ export const withKnown = (model: AppModel): AppModel => {
   return {
     ...model,
     ...carried,
+    libraryPins:
+      libraryPins?.pins.map((pin) => pinInFront(pin, libraryPins?.front, front.id)) ?? [],
     drafts: forApp(front.id, typed),
     draftMentions: forApp(front.id, typedOf.draftMentions),
     draftFiles: forApp(front.id, typedOf.draftFiles),

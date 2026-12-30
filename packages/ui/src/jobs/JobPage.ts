@@ -17,6 +17,7 @@ import {
   jobsRoute,
   runRoute,
   settingsRoute,
+  connectionsRoute,
   webhookRoute,
 } from "../routes.ts"
 import { listWebhooks } from "../webhooks/client.ts"
@@ -1443,7 +1444,7 @@ export const JobPage = Html.component({
                             .attr(
                               "title",
                               model.secretNames.length > 0 && !model.secretNames.includes(one)
-                                ? "Not in Settings › Connections › Secrets: a run fails until it is"
+                                ? "Not in Connections › Secrets: a run fails until it is"
                                 : undefined,
                             )
                             .children(one),
@@ -1632,8 +1633,8 @@ export const JobPage = Html.component({
                 .class(
                   "text-12 text-muted underline decoration-faint underline-offset-4 hover:text-accent",
                 )
-                .attr("href", href(settingsRoute("connections", "secrets")))
-                .children("Settings › Connections › Secrets"),
+                .attr("href", href(connectionsRoute("secrets")))
+                .children("Connections › Secrets"),
             ),
           ),
           Panel(

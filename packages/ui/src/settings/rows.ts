@@ -2,10 +2,10 @@
 // search in the header and the command palette are drawn from. `words` are the
 // fields inside a row, by their labels, so searching for a field finds its row.
 import { machines, offers, says } from "../machines/machines.ts"
-import type { SettingsSection } from "../routes.ts"
+import type { SettingsSection, SetUnder } from "../routes.ts"
 
 export interface SettingsRow {
-  readonly section: SettingsSection
+  readonly section: SetUnder
   readonly id: string
   readonly title: string
   readonly words: ReadonlyArray<string>
@@ -23,18 +23,17 @@ export const settingsSections: ReadonlyArray<{
   { id: "agents", label: "Agents" },
   { id: "models", label: "Models" },
   { id: "notifications", label: "Notifications" },
-  { id: "connections", label: "Connections" },
   { id: "server", label: "Server" },
 ]
 
 const row = (
-  section: SettingsSection,
+  section: SetUnder,
   id: string,
   title: string,
   words: ReadonlyArray<string>,
 ): SettingsRow => ({ section, id, title, words })
 const page = (
-  section: SettingsSection,
+  section: SetUnder,
   id: string,
   title: string,
   words: ReadonlyArray<string>,
@@ -148,25 +147,29 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Ask event log",
   ]),
 
+  // Connections' own (connections/Connections.ts), which a search here finds too.
+  page("connections", "gateway", "Apps", ["MCP servers", "MCP gateway", "Add app"]),
+  page("connections", "secrets", "Secrets", ["Keys for agents, bots and jobs"]),
+  page("connections", "vaults", "Linked vaults", ["1Password"]),
+  page("connections", "access", "Access", ["Who gets which apps and skills"]),
+  page("connections", "skills", "Skills", ["Skill folders"]),
+  page("connections", "clients", "Gateway settings", [
+    "Connect a client",
+    "Code mode",
+    "OAuth redirect base",
+    "Client metadata URL",
+  ]),
   {
-    ...row("connections", "browser", "Your agents' browser", ["Forget sign-ins"]),
+    ...page("connections", "browser", "Your agents' browser", ["Forget sign-ins"]),
     needs: "GET browser",
   },
-  page("connections", "gateway", "MCP gateway", [
-    "Servers",
-    "Access for bots and agents",
-    "Skills",
-    "Connect a client",
-  ]),
-  page("connections", "secrets", "Secrets", ["Keys for agents, bots and jobs"]),
-  row("connections", "vaults", "Linked vaults", ["1Password"]),
-  row("connections", "calendar", "Calendar", ["CalDAV address", "Login"]),
-  row("connections", "cloudflare", "Cloudflare", [
+  page("connections", "calendar", "Calendar", ["CalDAV address", "Login"]),
+  page("connections", "cloudflare", "Cloudflare", [
     "Sharing token",
     "Cloudflare API token",
     "Cloudflare account",
   ]),
-  row("connections", "shares", "Shared Pages and Docs", ["Unshare"]),
+  page("connections", "shares", "Shared Pages and Docs", ["Unshare"]),
 
   // Only on a page that can take in more machines (`shown` leaves it out elsewhere).
   row("server", "beside", "Your machines", ["Add a machine", "Another Throne", "Main machine"]),
@@ -193,11 +196,13 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
 ]
 
 /** A row by its section and id. */
-export const settingsRowOf = (section: SettingsSection, id: string): SettingsRow | undefined =>
+export const settingsRowOf = (section: SetUnder, id: string): SettingsRow | undefined =>
   settingsRows.find((one) => one.section === section && one.id === id)
 
-export const sectionLabel = (section: SettingsSection): string =>
-  settingsSections.find((one) => one.id === section)?.label ?? section
+export const sectionLabel = (section: SetUnder): string =>
+  section === "connections"
+    ? "Connections"
+    : (settingsSections.find((one) => one.id === section)?.label ?? section)
 
 export interface FoundSetting {
   readonly row: SettingsRow
@@ -228,6 +233,9 @@ const sets: Readonly<Record<string, string>> = {
   "notifications/typing": "GET server-settings",
   "notifications/advanced": "GET server-settings",
   "connections/gateway": "PUT gateway/servers/:id",
+  "connections/access": "PUT gateway/servers/:id",
+  "connections/skills": "PUT gateway/servers/:id",
+  "connections/clients": "PUT gateway/servers/:id",
   "connections/secrets": "PUT secrets",
   "connections/vaults": "POST secrets/links",
   "connections/calendar": "PUT calendar",
@@ -250,8 +258,10 @@ const has = ({ section, id, needs }: SettingsRow): boolean => {
 }
 /** The rows this page has. */
 export const shown = (): ReadonlyArray<SettingsRow> => settingsRows.filter(has)
-export const hasRow = (section: SettingsSection, id: string): boolean =>
+export const hasRow = (section: SetUnder, id: string): boolean =>
   shown().some((one) => one.section === section && one.id === id)
+/** Whether this page has Connections: what the machine in front can do has something there. */
+export const hasConnections = () => shown().some((one) => one.section === "connections")
 /** The sections this page has: one without a row isn't there. */
 export const shownSections = () =>
   settingsSections.filter(({ id }) => shown().some((one) => one.section === id))

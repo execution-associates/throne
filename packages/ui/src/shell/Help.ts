@@ -36,7 +36,7 @@ const groups = (
       ["/", "In an agent's chat: Claude Code's commands"],
       [keyLabel("inbox"), "The inbox: what needs you, one at a time (its key again closes it)"],
       [keyLabel("now"), "Now"],
-      ["g n  ·  g l", "Now, Library"],
+      ["g n  ·  g l  ·  g c", "Now, Library, Connections"],
       [keyLabel("sidebar"), "Hide or show the sidebar"],
       [keyLabel("pane"), "Hide or show the pane beside an agent or a bot"],
       [keyLabel("mode"), "Appearance: System, Light, Dark"],

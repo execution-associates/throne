@@ -3,23 +3,23 @@ import { Html } from "effect/ui/html"
 import { Effect, Schema as S } from "effect"
 import { Icon } from "../icons.ts"
 import { Button } from "../ui/Button.ts"
-import { areaClass } from "../ui/Field.ts"
+import { areaClass, fieldClass } from "../ui/Field.ts"
 import { FilesFace } from "../files/FilesFace.ts"
 import { Loading } from "../ui/Loading.ts"
 import { Panel } from "../ui/Panel.ts"
 import { Empty, ErrorLine } from "../settings/parts.ts"
-import { Principals, resolve } from "./Grants.ts"
-import { Grant, Policy, Skills, getPolicy, listGrants, listSkills, saveRoots } from "./client.ts"
+import { Principals, resolve, RulesOf } from "./reach.ts"
+import { Skills, getPolicy, listGrants, listSkills, saveRoots } from "./client.ts"
 
-const Who = S.NullOr(
-  S.Struct({ policy: Policy, custom: S.Array(S.String), grants: S.Array(Grant) }),
-)
+const Who = S.NullOr(RulesOf)
 export const SkillMessage = UiSchema.TaggedEnum({
   Loaded: { data: Skills },
   LoadedWho: { who: Who },
   Failed: { reason: S.String },
   EditedRoots: { roots: S.String },
   ClickedSave: {},
+  ToggledFolders: {},
+  Searched: { query: S.String },
   ClickedSkill: { dir: S.String },
   ClickedSkills: {},
   ClickedImage: { src: S.String },
@@ -71,22 +71,40 @@ export const GatewaySkills = Html.component({
     saving: S.Boolean,
     /** The folder of the skill being browsed; null while the list shows. */
     open: S.NullOr(S.String),
+    /** Whether the folders they come from are being changed. */
+    folders: S.Boolean,
+    query: S.String,
   }),
   message: M,
   events: GatewaySkillsEvents,
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ data: null, who: null, roots: "", error: "", saving: false, open: null }).run(
-      LoadSkills.make(),
-      LoadWho.make(),
-    ),
+    $.set({
+      data: null,
+      who: null,
+      roots: "",
+      error: "",
+      saving: false,
+      open: null,
+      folders: false,
+      query: "",
+    }).run(LoadSkills.make(), LoadWho.make()),
   update: {
     ClickedSkill: ($, { dir }) => $.evolve({ open: dir }),
     ClickedSkills: ($) => $.evolve({ open: null }),
     ClickedImage: ($, { src }) => $.emit(GatewaySkillsEvents.OpenedImage({ src })),
     Loaded: ($, { data }) =>
-      $.evolve({ data, roots: data.roots.join("\n"), saving: false, error: "" }),
+      $.evolve({
+        data,
+        roots: data.roots.join("\n"),
+        saving: false,
+        error: "",
+        // Saved folders close; with none there is nothing else to do here.
+        folders: data.roots.length === 0,
+      }),
+    ToggledFolders: ($) => $.evolve({ folders: (open) => !open }),
+    Searched: ($, { query }) => $.evolve({ query }),
     LoadedWho: ($, { who }) => $.evolve({ who }),
     Failed: ($, { reason }) => $.evolve({ error: reason, saving: false }),
     EditedRoots: ($, { roots }) => $.evolve({ roots }),
@@ -103,9 +121,9 @@ export const GatewaySkills = Html.component({
   view: (h, m) => {
     const who = (name: string) => {
       if (!m.who) return ""
-      const access = { ...m.who, servers: [], skills: [], skillError: "" }
+      const rules = m.who
       const has = (id: string) => {
-        const at = resolve(access, id)
+        const at = resolve(rules, id)
         return at.everything || at.grants.some((g) => g.kind === "skill" && g.target === name)
       }
       const named = h.props.principals.filter((p) => p.id.startsWith("bot:") && has(p.id))
@@ -148,40 +166,62 @@ export const GatewaySkills = Html.component({
           ),
       )
     }
+    const words = m.query.trim().toLowerCase()
+    const found = (m.data?.skills ?? []).filter((s) =>
+      `${s.name} ${s.description} ${s.root}`.toLowerCase().includes(words),
+    )
     return Panel(
       h,
       {
         title: "Skills",
         description: "Choose who gets each skill under Access.",
+        actions: m.data
+          ? [
+              Button(h, { label: "Folders" })
+                .attr("aria-expanded", m.folders ? "true" : "false")
+                .on("click", M.ToggledFolders()),
+            ]
+          : [],
       },
       m.error && ErrorLine(h, m.error),
       !m.data
         ? !m.error && Loading(h, "Loading skills…")
         : h.div.class("flex min-w-0 flex-col gap-3").children(
-            h.label.class("flex flex-col gap-2 text-12 text-muted").children(
-              h.span.class("text-13 font-medium text-strong").children("Skill folders"),
-              "Throne looks in each folder for subfolders containing a SKILL.md file. Each one becomes a skill you can give to agents and bots.",
-              h.span.children(
-                "Add one folder per line, for example ",
-                h.code.children("~/.claude/skills"),
-                ".",
+            m.folders &&
+              h.label.class("flex flex-col gap-2 text-12 text-muted").children(
+                h.span.class("text-13 font-medium text-strong").children("Skill folders"),
+                "Throne looks in each folder for subfolders containing a SKILL.md file. Each one becomes a skill you can give to agents and bots.",
+                h.span.children(
+                  "Add one folder per line, for example ",
+                  h.code.children("~/.claude/skills"),
+                  ".",
+                ),
+                h.textarea
+                  .class(areaClass("font-mono"))
+                  .attr("aria-label", "Skill folders")
+                  .attr("placeholder", "~/.claude/skills")
+                  .attr("rows", "3")
+                  .attr("spellcheck", "false")
+                  .disabled(m.saving)
+                  .value(m.roots)
+                  .on("input", ({ value }) => M.EditedRoots({ roots: value })),
               ),
-              h.textarea
-                .class(areaClass("font-mono"))
-                .attr("aria-label", "Skill folders")
-                .attr("placeholder", "~/.claude/skills")
-                .attr("rows", "3")
-                .attr("spellcheck", "false")
-                .disabled(m.saving)
-                .value(m.roots)
-                .on("input", ({ value }) => M.EditedRoots({ roots: value })),
-            ),
-            h.div.children(
-              Button(h, { kind: "primary", label: "Save folders", pending: m.saving }).on(
-                "click",
-                M.ClickedSave(),
+            m.folders &&
+              h.div.children(
+                Button(h, { kind: "primary", label: "Save folders", pending: m.saving }).on(
+                  "click",
+                  M.ClickedSave(),
+                ),
               ),
-            ),
+            m.data.skills.length > 8 &&
+              h.input
+                .class(fieldClass("max-w-field"))
+                .attr("type", "search")
+                .attr("aria-label", "Search skills")
+                .attr("placeholder", `Search ${m.data.skills.length} skills`)
+                .value(m.query)
+                .on("input", ({ value }) => M.Searched({ query: value })),
+            m.data.skills.length > 0 && !found.length && Empty(h, "No matching skills."),
             !m.data.skills.length
               ? Empty(
                   h,
@@ -190,14 +230,12 @@ export const GatewaySkills = Html.component({
                     : "Add a folder above and save it to find skills.",
                 )
               : h.ul.class("divide-y divide-line").children(
-                  m.data.skills.map((s) => {
+                  found.map((s) => {
                     const lines = [
                       h.code.class("text-13 text-strong").children(s.name || s.root),
                       s.problem && ErrorLine(h, `Unavailable · ${s.problem}`),
-                      s.description && h.p.children(s.description),
-                      h.p.children(
-                        `${s.root} · ${s.files} files · ${s.bytes.toLocaleString()} bytes`,
-                      ),
+                      s.description &&
+                        h.p.class("w-full truncate-1").children(s.description.split("\n")[0] ?? ""),
                       !s.problem && s.name && who(s.name) && h.p.children(who(s.name)),
                     ]
                     const row = "flex w-full flex-col gap-1 py-2 text-12 wrap-anywhere text-muted"
@@ -211,7 +249,10 @@ export const GatewaySkills = Html.component({
                             )
                             .attr("type", "button")
                             .attr("aria-label", s.name)
-                            .attr("title", "Browse its files")
+                            .attr(
+                              "title",
+                              `${s.description}\n\n${s.root}/${s.name} · ${s.files} files`,
+                            )
                             .on("click", M.ClickedSkill({ dir: `${s.root}/${s.name}` }))
                             .children(...lines)
                         : h.div.class(row, "px-2").children(...lines),
