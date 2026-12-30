@@ -12,7 +12,7 @@ import { machines, nativeFetch, NativeSocket, offers, says } from "../machines/m
 import type { Hc } from "./hc.ts"
 import type { Linux } from "./boot.ts"
 import { Pace } from "./pace.ts"
-import { cannot, notStarted, otherTab, passes, unopened, unreadable } from "./says.ts"
+import { cannot, mended, notStarted, otherTab, passes, unopened, unreadable } from "./says.ts"
 import { typed } from "./typed.ts"
 import { couldRun, idOf, labelOf } from "./where.ts"
 
@@ -244,7 +244,7 @@ const start = (): Promise<Linux> => {
       made.end()
       throw error
     })
-    setTrouble(null)
+    setTrouble(made.mended ? { text: mended, again: false } : null)
     return made
   })().catch((error: unknown) => {
     console.debug(`shell: it did not start: ${String(error)}`)
@@ -333,6 +333,9 @@ async function serve(message: { id: string; method: string; params: object }): P
       method === "terminal.typed"
         ? await typed((what, of) => hc.call(what, of), params as Parameters<typeof typed>[1])
         : await hc.call(method, params)
+    // herdr-core answers after three seconds also where the program goes on.
+    if (method === "terminal.kill" && (result as { state?: string } | null)?.state === "live")
+      throw new Error("What runs there didn't end. Try again.")
     await kept()
     say({ id, result })
   } catch (error) {

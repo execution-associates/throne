@@ -12,7 +12,7 @@ export interface Begin {
   /** The disk's name in this browser, and what it is sealed with. */
   readonly disk: string
   readonly key: Uint8Array
-  /** The person has given up what is on a disk that can't be read. */
+  /** The person has given up what is on a disk that can't be read or opened. */
   readonly anew: boolean
   /** Where its internet is had; none without. */
   readonly relay: string | undefined
@@ -27,6 +27,7 @@ export type Heard =
   | { readonly cannot: true }
   | { readonly unreadable: true }
   | { readonly unopened: true }
+  | { readonly mended: true }
   | { readonly failed: string }
   | { readonly settled: number }
   | { readonly over: string }
@@ -105,10 +106,9 @@ async function disk(
     return unkernel.openDataDisk({ template, name, log, mode: "snapshot", snapshotLimit: -1 })
   }
   const dir = sealed(folder, key)
-  if (await isUnreadable(dir)) {
-    if (!anew) throw new Unreadable()
-    for (const one of await folder.list()) await folder.remove(one)
-  }
+  // The person was asked and said so, of a disk that can't be read or opened.
+  if (anew) for (const one of await folder.list()) await folder.remove(one)
+  else if (await isUnreadable(dir)) throw new Unreadable()
   const made = await unkernel.openDataDisk({ template, name, log, backend: "opfs", dir })
   // It makes the disk safer, and one that can't be told so is opened all the same.
   const said = await journalled(made).catch((error: unknown) => log(String(error)))
@@ -120,6 +120,29 @@ async function disk(
 const programs = `
 more=$(sed -n 's#/main/*$#/community#p' /etc/apk/repositories)
 grep -q '/community' /etc/apk/repositories || echo "$more" >> /etc/apk/repositories`
+
+/**
+ * Whether it is the person's Linux that runs. Where its own files are so broken that it can't
+ * (`/bin/sh` is gone), unkernel starts a plain one in memory, whose home is empty and goes with the
+ * page. Then all that had been changed in it but the home folders is put aside on the disk, and the
+ * next start is whole.
+ */
+const whole = `base=/run/kw-base
+grep -q ' /data ext4 ' /proc/mounts || { echo unopened; exit 0; }
+if ! grep -qx upper=data $base; then
+  grep -q '^why=safe mode' $base || { echo unopened; exit 0; }
+  of=$(sed -n 's/^state=//p' $base)
+  to=$of/set-aside-$(date +%Y%m%d-%H%M%S)
+  mkdir -p "$to" && cd "$of/upper" || exit 1
+  for one in * .[!.]*; do
+    case "$one" in home | root) continue ;; esac
+    [ -e "$one" ] || [ -L "$one" ] || continue
+    mv "$one" "$to/" || exit 1
+  done
+  sync
+  echo mended
+  exit 0
+fi`
 
 /** So soon after it was written, a file is on the disk. */
 const soonMs = 100
@@ -141,19 +164,28 @@ async function writesDown(made: Kernel): Promise<void> {
 }
 
 let kernel: Kernel | undefined
-/** What was written is down, or could not be in this time. */
-const settledMs = 3000
+/** How long one try to have it all written down may take, and all of them. */
+const [settledMs, settlesMs] = [3000, 10_000]
 /**
  * What was written so far is on the disk. The kernel's own sync goes first, as a page that leaves may
  * have no time for a program; but it is through at the next flush, which may be another's. The program
- * waits for the whole of it.
+ * waits for the whole of it, and what it says of itself is looked at: whoever waits here takes what
+ * was done for kept.
  */
 async function settled(): Promise<void> {
   await kernel?.sync().catch(() => false)
-  await Promise.race([
-    kernel?.exec("sync", []).catch(() => undefined),
-    new Promise((done) => setTimeout(done, settledMs)),
-  ])
+  for (const until = performance.now() + settlesMs; kernel && performance.now() < until;) {
+    const wrong = await Promise.race([
+      kernel.exec("sync", []).then(
+        ({ exitCode, stderr }) => (exitCode === 0 ? undefined : `${exitCode} ${stderr}`),
+        (error: unknown) => String(error),
+      ),
+      new Promise<string>((done) => setTimeout(() => done("no answer"), settledMs)),
+    ])
+    if (wrong === undefined) return
+    log(`what was written may not be on the disk yet: ${wrong}`)
+    await new Promise((done) => setTimeout(done, soonMs))
+  }
 }
 async function begin(options: Begin): Promise<void> {
   const at = (name: string) => new URL(name, options.files)
@@ -189,13 +221,14 @@ async function begin(options: Begin): Promise<void> {
   }
   void writesDown(made)
   const had = await root(
-    `grep -q ' /data ext4 ' /proc/mounts || { echo unopened; exit 0; }
+    `${whole}
 grep -qx data=journal /proc/fs/ext4/*/options || echo not-journalled
 ${settings}
 ${programs}
 cat /usr/local/share/throne-shell 2>/dev/null || true`,
   )
   if (had === "unopened") throw new Unopened()
+  if (had === "mended") return say({ mended: true })
   if (had.startsWith("not-journalled"))
     log(
       "files are written without the journal: what was just saved can be empty after a page has gone",
@@ -207,7 +240,10 @@ cat /usr/local/share/throne-shell 2>/dev/null || true`,
       new Uint8Array(await (await fetched(at("hc"))).arrayBuffer()),
     )
   kernel = made
-  void made.exited.then(({ kind }) => say({ over: kind }))
+  void made.exited.then(({ kind }) => {
+    kernel = undefined
+    say({ over: kind })
+  })
   say({ begun: true })
 }
 
