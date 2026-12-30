@@ -1012,7 +1012,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
     action({
       name: "get_quiet_hours",
       description:
-        "The hours in which this throne notifies you of nothing: from and to as HH:MM in a time zone; null when there are none. Each person's own. What comes meanwhile is told as they end, if it still waits in the Inbox.",
+        "Your quiet hours: from and to as HH:MM in a time zone; null when there are none. Each person's own. Bots' notices wait them out; an agent's too, except the machine owner's, who is told at once.",
       method: "GET",
       path: "push/quiet",
       run: async () => ({ quiet: await push().quiet() }),
@@ -1020,7 +1020,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
     action({
       name: "set_quiet_hours",
       description:
-        "Set the hours in which this throne notifies you of nothing: quiet as {from, to, zone}, such as 22:00, 07:00 and America/Los_Angeles; null for none. Each person's own.",
+        "Set your quiet hours: quiet as {from, to, zone}, such as 22:00, 07:00 and America/Los_Angeles; null for none. Each person's own.",
       method: "PUT",
       path: "push/quiet",
       input: S.Struct({

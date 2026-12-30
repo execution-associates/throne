@@ -11,7 +11,7 @@ import { settingsActions } from "../src/api-settings.ts"
 import { Chat } from "../src/chat.ts"
 import { Access } from "../src/cloudflare.ts"
 import { Projects } from "../src/projects.ts"
-import { AdminPush, eachPerson, PushGate } from "../src/push.ts"
+import { AdminPush, eachPerson, type Held, PushGate, sentTags } from "../src/push.ts"
 import { decide } from "../src/managed/routes.ts"
 import { fromDoor } from "../src/people.ts"
 import { memoryStore } from "../src/store.ts"
@@ -373,7 +373,10 @@ test("quiet hours are each person's own, and hold what is told about their agent
   await fromDoor(ann, () => push.setQuiet(hours))
   expect(await push.quiet()).toBeNull()
   expect(await fromDoor(ann, () => push.quiet())).toEqual(hours)
+  // The owner's agents are told of at once, whatever hours they set.
+  await push.setQuiet(hours)
   expect(await push.tellAt(owner, noon)).toBe(noon)
+  await push.setQuiet(null)
   expect(await push.tellAt(ann, noon)).toBe(Date.parse("2026-06-01T13:00:00Z"))
 
   // The gate waits it out, and then looks in the Inbox once more.
@@ -426,4 +429,37 @@ test("one person's trouble stops nobody's push", async () => {
   expect(await push.close(["ask:a1"])).toBe(2)
   expect(sent).toHaveLength(2)
   expect(await eachPerson([owner, ann, bo], personFor)).toHaveLength(2)
+})
+
+test("a notice that quiet hours hold is told after a restart", async () => {
+  const db = await memoryStore()
+  made.push({
+    chat: new Chat({ db, dataDir: tmpdir(), runnerTickMs: 0 }),
+    dir: mkdtempSync(join(tmpdir(), "throne-held-")),
+    db,
+  })
+  const told: string[] = []
+  const until = Date.now() + 250
+  const gate = () =>
+    new PushGate({
+      inbox: () => [{ kind: "ask", ask: { id: "a1" }, at: 0 } as never],
+      send: async (_kind, notice) => told.push(notice.tag),
+      close: async () => 0,
+      sent: sentTags(db),
+      held: sentTags<Held>(db, "push_held"),
+      settleMs: 10,
+      tellAt: async (_tag, now) => Math.max(until, now),
+    })
+  const first = gate()
+  await first.offer("agent_question", { title: "t", body: "b", tag: "ask:a1", url: "/" })
+  await Bun.sleep(80)
+  expect(told).toEqual([])
+  // Another process: the first is gone with its timers.
+  first.stop()
+  const second = gate()
+  await second.resume()
+  await second.resume()
+  await Bun.sleep(350)
+  expect(told).toEqual(["ask:a1"])
+  expect(await sentTags<Held>(db, "push_held").change((all) => Object.keys(all))).toEqual([])
 })

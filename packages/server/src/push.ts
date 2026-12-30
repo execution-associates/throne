@@ -121,9 +121,12 @@ export class AdminPush {
     })
   }
 
-  /** When that one may be told what there is to tell now: at once, or as their quiet hours end. */
+  /**
+   * When that one may be told what there is to tell about an agent now: at once, or as their quiet
+   * hours end. The owner is told at once, as with one person; their hours hold what bots send.
+   */
   async tellAt(who: Person, now: number): Promise<number> {
-    return this.chat.store.quietUntil(await this.personOf(who), now)
+    return who.owner ? now : this.chat.store.quietUntil(await this.personOf(who), now)
   }
 
   /** Their devices with a push subscription, oldest first. */
@@ -411,14 +414,25 @@ export interface SentTags {
   change<T>(change: (all: Record<string, number>) => T): Promise<T>
 }
 
-/** SentTags in the database's `kv`. */
-export const sentTags = (db: Db, key = "push_sent_tags"): SentTags => ({
-  change: (change) =>
+/** A notice that quiet hours hold. */
+export interface Held {
+  readonly kind: PushKind
+  readonly notice: Notice
+  readonly at: number
+}
+/** Those held, kept where a throne that starts again finds them. */
+export interface HeldNotices {
+  change<T>(change: (all: Record<string, Held>) => T): Promise<T>
+}
+
+/** SentTags, or HeldNotices, in the database's `kv`. */
+export const sentTags = <V = number>(db: Db, key = "push_sent_tags") => ({
+  change: <T>(change: (all: Record<string, V>) => T) =>
     db.tx(async () => {
       const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
-      let all: Record<string, number> = {}
+      let all: Record<string, V> = {}
       try {
-        all = row ? (JSON.parse(row.value) as Record<string, number>) : {}
+        all = row ? (JSON.parse(row.value) as Record<string, V>) : {}
       } catch {}
       const before = JSON.stringify(all)
       const result = change(all)
@@ -444,6 +458,7 @@ export interface GateDeps {
   readonly sent: SentTags
   /** When whom this tag is for may be told: later than now in their quiet hours. */
   readonly tellAt?: (tag: string, now: number) => Promise<number>
+  readonly held?: HeldNotices
   /** How long an agent's dialog must stay in the Inbox before it is pushed. */
   readonly settleMs?: number
   readonly log?: (line: string) => void
@@ -497,11 +512,29 @@ export class PushGate {
           // Their quiet hours hold it; it is told as they end, if it still waits.
           const now = Date.now()
           const at = (await this.deps.tellAt?.(notice.tag, now)) ?? now
-          if (at > now) this.later(kind, notice, at - now)
-          else await this.send(kind, notice)
+          if (at > now) {
+            await this.deps.held?.change((all) => void (all[notice.tag] = { kind, notice, at }))
+            this.later(kind, notice, at - now)
+          } else {
+            await this.deps.held?.change((all) => void delete all[notice.tag])
+            await this.send(kind, notice)
+          }
         })().catch(() => undefined)
       }, wait),
     )
+  }
+
+  /** Waits again for what was held before a restart, or by the throne that ran the loops before. */
+  async resume(): Promise<void> {
+    const held = (await this.deps.held?.change((all) => Object.values(all))) ?? []
+    for (const { kind, notice, at } of held)
+      if (!this.waiting.has(notice.tag)) this.later(kind, notice, Math.max(0, at - Date.now()))
+  }
+
+  /** Lets go of its timers: what is held stays written down. */
+  stop(): void {
+    for (const timer of this.waiting.values()) clearTimeout(timer)
+    this.waiting.clear()
   }
 
   /** Whether chat's notifier may push this tag (a bot's ask): only while it is in the Inbox. */

@@ -177,7 +177,7 @@ import { asWorker, fromDoor, People, type Person, whoAsks } from "./people.ts"
 import { guarded, refusedHere, socketPath, socketsHere } from "./people-routes.ts"
 import { Projects } from "./projects.ts"
 import { Apns, apnsTransport } from "./apns.ts"
-import { AdminPush, AgentNotices, eachPerson, PushGate, sentTags } from "./push.ts"
+import { type Held, AdminPush, AgentNotices, eachPerson, PushGate, sentTags } from "./push.ts"
 import {
   chatServer,
   heldChatToken,
@@ -2397,6 +2397,7 @@ pushGate = new PushGate({
   close: (tags) => adminPush.close(tags),
   tellAt: async (tag, now) => adminPush.tellAt(await toldOf(tag), now),
   sent: sentTags(store),
+  held: sentTags<Held>(store, "push_held"),
   log: (line) => console.log(line),
 })
 
@@ -2413,6 +2414,7 @@ const sweepPushes = () => {
   if (!runner.held() || Date.now() - sweptAt < 1000) return
   sweptAt = Date.now()
   void pushGate?.sweep().catch(() => undefined)
+  void pushGate?.resume().catch(() => undefined)
 }
 fleet.watch(() => sweepPushes())
 setInterval(sweepPushes, 5000)
