@@ -270,7 +270,7 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
     ["/settings/agents/allowed-tools", "create_doc"],
     ["/settings/models/providers", "Add a provider"],
     ["/connections/secrets", "TIDES_KEY"],
-    ["/connections", "Built into Throne"],
+    ["/connections", "Add app"],
     ["/settings/server", "Export docs"],
   ] as const) {
     for (const [size, width, height] of [
