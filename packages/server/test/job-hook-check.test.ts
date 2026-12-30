@@ -315,7 +315,10 @@ test("one that throws keeps its engine, and one webhook's callers hold up no oth
 const hooked = (
   code: string | undefined,
   config = {},
-  secrets = async (_: ReadonlyArray<string>) => ({ values: {}, missing: {} }) as any,
+  secrets: (names: ReadonlyArray<string>) => Promise<any> = async () => ({
+    values: {},
+    missing: {},
+  }),
   costs?: number,
 ) => {
   const kept = new Set<string>()
