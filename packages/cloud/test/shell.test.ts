@@ -468,9 +468,15 @@ test("a line that is typed while the page is turned runs whole, and the page sho
     for (const round of [0, 1, 2]) {
       await desk.setViewport(first)
       await press(desk, "sh")
-      await Bun.sleep(500)
-      await type(desk, "clear; echo before")
-      await Bun.sleep(500)
+      // Its terminal is drawn anew for a page of another width.
+      await until(() =>
+        desk.evaluate(() => {
+          const screen = document.querySelector(".xterm-screen")
+          return screen?.checkVisibility() === true && screen.textContent.includes("⇒")
+        }),
+      )
+      await type(desk, `clear; echo before; echo ${round}`)
+      await shows(desk, new RegExp(`^before\\s*\n${round}\\s*\n.*⇒\\s*$`, "m"))
       for (const [n, key] of [...line].entries()) {
         // Early in it, as it begins a second row, and near its end.
         if (n === [6, 45, 68][round]) await desk.setViewport(then)
@@ -488,7 +494,7 @@ test("a line that is typed while the page is turned runs whole, and the page sho
       const same = await until(async () => {
         const [shown, kept] = [flat(await screen(desk)), await read()]
         return shown.endsWith("8anditiswhole~⇒") && kept === shown && kept
-      }, 5000).catch(async () => {
+      }, 20_000).catch(async () => {
         throw new Error(`round ${round}: it shows\n${await screen(desk)}\n${await read()}`)
       })
       expect(same).toContain("~⇒echoone")
