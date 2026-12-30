@@ -869,12 +869,14 @@ export const jobsMark = (model: AppModel): { readonly count: number; readonly fa
 }
 
 /**
- * The places under the wordmark, which is Now's link: the Library, Connections and Jobs, one row.
+ * The places under the wordmark, one row of icons: Now, the Library, Connections and Jobs. Each
+ * says its name to a screen reader and in its tooltip.
  */
 const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const jobs = jobsMark(together(model))
   const link = (
     hook: string,
+    icon: IconName,
     label: string,
     to: string,
     here: boolean,
@@ -887,7 +889,7 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     h.a
       .class(
         hook,
-        "rail-place inline-flex h-control min-w-0 flex-auto items-center justify-center gap-1 rounded-control px-1 text-13 font-medium no-underline",
+        "rail-place inline-flex h-control min-w-0 flex-1 items-center justify-center gap-1 rounded-control px-1 no-underline",
         here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
       )
       .attr("href", to)
@@ -902,7 +904,7 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       )
       .attr("aria-current", here ? "page" : undefined)
       .children(
-        h.span.class("truncate-1").children(label),
+        Icon(h, icon),
         dot !== undefined
           ? h.span.class("rail-place-dot size-mark flex-none rounded-full bg-warn")
           : count > 0 &&
@@ -915,7 +917,16 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     .attr("aria-label", "Places")
     .children(
       link(
+        "rail-place-now",
+        "now",
+        "Now",
+        href(nowRoute),
+        place.kind === "now",
+        withKey("Now", "now"),
+      ),
+      link(
         "rail-docs",
+        "library",
         "Library",
         href(docsRoute),
         place.kind === "docs" || place.kind === "doc" || place.kind === "page",
@@ -924,6 +935,7 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       hasConnections() &&
         link(
           "rail-connections",
+          "connections",
           "Connections",
           href(connectionsRoute()),
           place.kind === "connections",
@@ -934,6 +946,7 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         ),
       link(
         "rail-jobs",
+        "jobs",
         "Jobs",
         href(jobsRoute()),
         inJobs(place),
