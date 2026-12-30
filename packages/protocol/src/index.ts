@@ -57,6 +57,33 @@ export const permissionCall = (msg: string | null | undefined): string | undefin
   return /^[A-Za-z][\w.-]*(?:(?::\s|\()[\s\S]*)?$/.test(call) ? call : undefined
 }
 
+/** How much of a command a line shows. */
+const mostShown = 80
+
+/**
+ * What the call that a status names would do, in a line. A status may name the call by a number alone
+ * (`approve send_terminal(#0fd3_0)`, a cloud machine's): then it is the command that the dialog shows,
+ * or the tool where that runs none.
+ */
+export const callShown = (
+  status:
+    | {
+        readonly msg?: string | null | undefined
+        readonly permission?: { readonly body: string } | undefined
+      }
+    | null
+    | undefined,
+): string | undefined => {
+  const call = permissionCall(status?.msg)
+  const tool = call === undefined ? undefined : /^([\w.-]+)\(#[\w-]+\)$/.exec(call)?.[1]
+  if (tool === undefined) return call
+  const given = /^(?:line|command|code):\s*(\S.*)$/m
+    .exec(status?.permission?.body ?? "")?.[1]
+    ?.trim()
+  if (given === undefined) return tool
+  return given.length > mostShown ? `${given.slice(0, mostShown - 1)}…` : given
+}
+
 /** herdr-core reports idle before the first turn, or done after a turn ends. */
 export const idleStates: ReadonlySet<string> = new Set(["idle", "done"])
 

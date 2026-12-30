@@ -190,12 +190,13 @@ export class Browser extends DurableObject<Env> {
   /** The hosts of whoever runs the cloud are stopped in the page as they are asked for. */
   private watch(session: string) {
     this.fire("Network.enable", {}, session)
-    const names = ownHosts(this.env).flatMap((one) =>
-      one.startsWith("*.") ? [one, one.slice(2)] : [one],
-    )
+    // A name may end in a dot, and is the same.
+    const names = ownHosts(this.env)
+      .flatMap((one) => (one.startsWith("*.") ? [one, one.slice(2)] : [one]))
+      .flatMap((one) => [one.replace(/\.$/, ""), `${one.replace(/\.$/, "")}.`])
     const patterns = names.flatMap((name) => [`*://${name}/*`, `*://${name}:*/*`])
     this.fire("Fetch.enable", { patterns: patterns.map((urlPattern) => ({ urlPattern })) }, session)
-    // A socket is not stopped that way.
+    // Asked of Chrome for its sockets too, which it doesn't stop (`heard`).
     const urls = patterns.flatMap((one) => [`ws${one.slice(1)}`, `wss${one.slice(1)}`])
     this.fire("Network.setBlockedURLs", { urls }, session)
     this.fire("Target.setAutoAttach", watches, session)
@@ -215,8 +216,9 @@ export class Browser extends DurableObject<Env> {
       this.minute = minute
       this.hosts.clear()
     }
-    const often = (this.hosts.get(url.hostname) ?? 0) + 1
-    this.hosts.set(url.hostname, often)
+    const host = url.hostname.replace(/\.$/, "")
+    const often = (this.hosts.get(host) ?? 0) + 1
+    this.hosts.set(host, often)
     if (often > this.perMinute)
       return this.stops(
         `A page asked one site for more than ${this.perMinute.toLocaleString("en-US")} things in a minute, so your agents' browser was closed.`,
@@ -454,9 +456,14 @@ export class Browser extends DurableObject<Env> {
       for (const [target, session] of this.watched)
         if (session === params.sessionId) this.watched.delete(target)
     } else if (method === "Network.requestWillBeSent") this.sent(params.request.url)
-    else if (method === "Network.webSocketCreated" || method === "Network.webTransportCreated")
+    else if (method === "Network.webSocketCreated" || method === "Network.webTransportCreated") {
+      // Chrome stops no socket before it is asked for: a page that opens one here loses its browser.
+      if (!this.mayAsk(params.url, "GET"))
+        this.stops(
+          "A page opened a socket to Throne's own hosts, so your agents' browser was closed.",
+        )
       this.sent(params.url)
-    else if (method === "Fetch.requestPaused") {
+    } else if (method === "Fetch.requestPaused") {
       const { requestId, request } = params
       if (this.mayAsk(request.url, request.method))
         this.fire("Fetch.continueRequest", { requestId }, sessionId)

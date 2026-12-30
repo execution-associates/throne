@@ -145,6 +145,28 @@ describe("an agent's dialog", () => {
     expect(statusLine(bash)).toBe("Wants to run Bash(rm -rf build)")
   })
 
+  it("shows the command where the status names a call by a number alone, as a cloud machine's does", () => {
+    const asks = (tool: string, body: string) =>
+      terminal("t1", {
+        status: {
+          state: "blocked",
+          kind: "permission",
+          msg: `approve ${tool}(#0fd3_0)`,
+          permission: { title: `The agent wants to use ${tool}`, body, question: "Proceed?" },
+        },
+      })
+    expect(statusLine(asks("send_terminal", "at: t2\nline: rm -rf build"))).toBe(
+      "Wants to run rm -rf build",
+    )
+    expect(statusLine(asks("run_code", "code:\n    return 6 * 7"))).toBe(
+      "Wants to run return 6 * 7",
+    )
+    expect(statusLine(asks("send_terminal", `line: ${"x".repeat(200)}`))).toBe(
+      `Wants to run ${"x".repeat(79)}…`,
+    )
+    expect(statusLine(asks("delete_file", "path: a.txt"))).toBe("Wants to run delete_file")
+  })
+
   it("says what a permission would allow: the dialog read off its screen, the call its status names, or that it knows nothing", () => {
     const permission = (msg: string, dialog?: { title: string; body: string; question: string }) =>
       terminal("t1", {

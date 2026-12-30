@@ -27,7 +27,7 @@ import {
   isBot,
   isOmpAgent,
   parentOf,
-  permissionCall,
+  callShown,
   trustMessage,
   workingFor,
   type PermissionDialog,
@@ -144,7 +144,7 @@ export function permissionAsk(terminal: Terminal, dialog: PermissionDialog, key:
     .split("\n")
     .map((line) => line.trim())
     .find((line) => line !== "")
-  const what = permissionCall(terminal.status?.msg) ?? firstLine ?? dialog.title
+  const what = callShown(terminal.status) ?? firstLine ?? dialog.title
   // A sign-in's callback is a credential: an ask is kept and pushed, so it names the tool alone.
   // Spaces are left out, as the screen may wrap the name.
   const secret = [terminal.status?.msg, dialog.body]

@@ -5,6 +5,7 @@ import {
   LoadDefaultHarness,
   LoadDefaultMachine,
   LoadNewAgentView,
+  LoadOwnModel,
   LoadOwnServer,
   NewAgentViewPanel,
   NewAgentViewPanelMessage as M,
@@ -29,6 +30,7 @@ it.effect(
       )
       s.resolve(LoadDefaultHarness, M.ReceivedHarness({ harness: "omp" }))
       s.resolve(LoadOwnServer, M.ReceivedServer({ on: true }))
+      s.resolve(LoadOwnModel, M.ReceivedOwnModel({ model: "" }))
       s.click(HtmlLocator.role("radio", { name: "Off" }))
       assert.deepStrictEqual(s.pending[0]?.command.args, { on: false })
       s.resolve(SaveOwnServer, M.ReceivedServer({ on: false }))
@@ -49,4 +51,22 @@ it.effect(
       s.expect(field).toHaveValue("laptop")
       s.expect(HtmlLocator.role("alert")).toHaveText("Offline")
     }),
+)
+
+it.effect("where the agents are throne's own, the model that they run on is named", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(NewAgentViewPanel, { core: "cloud", machines: [], open: "new" })
+    s.resolve(LoadDefaultMachine, M.ReceivedMachine({ machine: "" }))
+      .resolve(LoadNewAgentView, M.SucceededLoad({ view: "chat" }))
+      .resolve(LoadDefaultHarness, M.ReceivedHarness({ harness: "claude-sdk" }))
+      .resolve(LoadOwnModel, M.ReceivedOwnModel({ model: "model-tide" }))
+      .resolve(LoadOwnServer, M.ReceivedServer({ on: true }))
+    s.expect(HtmlLocator.role("group", { name: "Default agent" })).toHaveText(
+      "Throne's own agent, on model-tide",
+    )
+    s.expect(HtmlLocator.role("link", { name: /New agents/ })).toHaveText(
+      /model-tide on cloud, opens on Chat/,
+    )
+    s.expect(HtmlLocator.role("combobox", { name: "Default agent" })).toBeAbsent()
+  }),
 )

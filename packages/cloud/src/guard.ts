@@ -205,9 +205,16 @@ export class Guard extends DurableObject<Env> {
     if (this.netOff()) return "This throne's way to the internet is switched off."
     return this.limits.reach(person)?.why ?? null
   }
-  /** Whether what goes on may still: asked while a socket or a stream is open (jobs/host.ts, `Net`). */
-  open(): boolean {
-    return !this.no() && !this.netOff()
+  /** Those who hold a socket or a stream open for it (jobs/host.ts, `Net`), and wait to hear. */
+  private readonly holding = new Map<string, (off: boolean) => void>()
+  /** Answers true once the machine reaches nobody, and false once it is let go (`release`). */
+  hold(id: string): boolean | Promise<boolean> {
+    if (this.no() || this.netOff()) return true
+    return new Promise<boolean>((done) => this.holding.set(id, done))
+  }
+  release(id: string): void {
+    this.holding.get(id)?.(false)
+    this.holding.delete(id)
   }
   /** The pages in its browser asked for so many more (limits.ts, `browsed`). */
   browserAsked(requests: number): { left: number; minute: number; why?: string } {
@@ -380,6 +387,8 @@ export class Guard extends DurableObject<Env> {
         failed.push(`${what}: ${String(error)}`)
       }
     }
+    for (const off of this.holding.values()) off(true)
+    this.holding.clear()
     await step("the open pages", () => endLive(this.ctx))
     await step("the shell's lines", () => this.shell.end("shell", "relay"))
     for (const stop of this.calls.values()) stop.abort()

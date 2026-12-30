@@ -131,14 +131,15 @@ granted to each caller.
     Every request that leaves a machine, its scripts or its shell passes the guard (`reaches`, asked by
     `Net`), which counts it against `requests_day` and refuses it while the machine rests or has no way
     out. At that total, runs that are due wait. Its last 500 (a tenth where that is less) are for pushes
-    to the person's devices. A WebSocket counts once; it and a stream are ended within a second of a
-    rest or of the way out being shut. The deployment's models are not counted. A webhook that a limit
+    to the person's devices. A WebSocket counts once; it and a stream are ended as the machine rests or
+    its way out is shut. The deployment's models are not counted. A webhook that a limit
     of the day refuses says `retry-after` to 00:00 UTC.
     What the pages in the browser ask for, frames and workers too, is counted against
     `browser_requests_day`, and `browser_host_minute` of one host closes it. It is heard from Chrome's
     own `Network` events, so it has no sight of WebRTC, of names that are only looked up or connected to
     ahead, of what goes over a socket or stream once open, or of a shared or service worker's first
-    moments.
+    moments. Nor can Chrome be made to stop a WebSocket: one that a page or a worker opens to the hosts
+    of whoever runs the cloud sends its first request, and closes the browser.
     **Only numbers are kept** of what goes out, by the day: never where it went. The browser holds the
     hosts of the minute in memory to see one asked without end.
     A request that leaves says nothing of who asks (`unnamed`, `public.ts`: `x-real-ip`, `cf-*` but a

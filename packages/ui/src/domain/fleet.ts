@@ -18,6 +18,7 @@ import {
   archivableAgent,
   parentOf,
   parseQuestion,
+  callShown,
   permissionCall,
   type Question,
   Terminal,
@@ -425,7 +426,7 @@ export const statusLine = (terminal: Terminal): string => {
   const permission = permissionOf(terminal)
   if (permission) {
     if (permission.trim().toLowerCase() === "approve plan") return "Asks to approve its plan"
-    const call = permissionCall(permission)
+    const call = callShown(terminal.status)
     if (call) return `Wants to run ${call}`
     const dialog = terminal.status?.permission
     return dialog ? `Asks to allow: ${dialog.title}` : "Asks for your permission"

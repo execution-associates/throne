@@ -12,7 +12,7 @@ import { createHash } from "node:crypto"
 import type { Store } from "@throne/chat-server"
 import {
   isBot,
-  permissionCall,
+  callShown,
   trustMessage,
   type PermissionDialog,
   type Terminal,
@@ -124,7 +124,7 @@ export class BotPermissions {
       await this.deps.store.expirePermissionAsks(id)
     }
     if (!dialog || !current || current.filed) return
-    const what = permissionCall(terminal.status?.msg) ?? dialog.title
+    const what = callShown(terminal.status) ?? dialog.title
     try {
       await this.deps.store.permissionRequest(id, {
         request_id: current.id,

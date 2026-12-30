@@ -4,6 +4,7 @@ import { Machine } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import {
   loadAgentDefaults,
+  loadHarnesses,
   loadNewAgentView,
   saveAgentDefaults,
   setNewAgentView,
@@ -33,6 +34,7 @@ export const NewAgentViewPanelMessage = UiSchema.TaggedEnum({
   PickedMachine: { machine: Schema.String },
   MachineFailed: { reason: Schema.String },
   ReceivedHarness: { harness: Harness },
+  ReceivedOwnModel: { model: Schema.String },
   PickedHarness: { harness: Harness },
   HarnessFailed: { reason: Schema.String },
   ReceivedServer: { on: Schema.Boolean },
@@ -87,6 +89,16 @@ export const LoadDefaultHarness = Command.make("settings/LoadDefaultHarness", {}
   Effect.promise(async () => harnessResult(await loadAgentDefaults())),
 )
 
+// A cloud machine's agents are throne's own, and run on the first of its models unless another is picked.
+export const LoadOwnModel = Command.make("settings/LoadOwnModel", {}, () =>
+  Effect.promise(async () => {
+    const answer = await loadHarnesses("")
+    const own = answer.ok ? answer.value.find((one) => one.id === "claude-sdk") : undefined
+    // A machine of one's own has the harness in no list of its server's.
+    return M.ReceivedOwnModel({ model: own?.models[0] ?? "" })
+  }),
+)
+
 // The CLI flags kept were typed for the harness before: another one would not know them.
 export const SaveDefaultHarness = Command.make(
   "settings/SaveDefaultHarness",
@@ -125,6 +137,7 @@ export const NewAgentViewPanel = Html.component({
     saving: Schema.NullOr(Schema.String),
     machineError: Schema.NullOr(Schema.String),
     harness: Schema.NullOr(Harness),
+    ownModel: Schema.String,
     savingHarness: Schema.NullOr(Harness),
     harnessError: Schema.NullOr(Schema.String),
     server: Schema.NullOr(Schema.Boolean),
@@ -143,6 +156,7 @@ export const NewAgentViewPanel = Html.component({
       saving: null,
       machineError: null,
       harness: null,
+      ownModel: "",
       savingHarness: null,
       harnessError: null,
       server: null,
@@ -151,6 +165,7 @@ export const NewAgentViewPanel = Html.component({
     })
       .run(LoadNewAgentView.make())
       .run(LoadDefaultHarness.make())
+      .run(LoadOwnModel.make())
       .run(LoadDefaultMachine.make())
       .run(LoadOwnServer.make()),
   update: {
@@ -164,6 +179,7 @@ export const NewAgentViewPanel = Html.component({
     MachineFailed: ($, { reason }) => $.evolve({ saving: null, machineError: reason }),
     ReceivedHarness: ($, { harness }) =>
       $.evolve({ harness, savingHarness: null, harnessError: null }),
+    ReceivedOwnModel: ($, { model }) => $.evolve({ ownModel: model }),
     PickedHarness: ($, { harness }) =>
       $.model.savingHarness !== null || harness === $.model.harness
         ? $.model
@@ -195,6 +211,7 @@ export const NewAgentViewPanel = Html.component({
     const picked = model.saving ?? model.machine
     const selected = picked === core ? "" : picked
     const harness = model.savingHarness ?? model.harness
+    const own = harness === "claude-sdk" ? model.ownModel : ""
     const server = model.savingServer ?? model.server
     const missing = selected && !machines.some((one) => one.name === selected)
     return Setting(
@@ -206,7 +223,7 @@ export const NewAgentViewPanel = Html.component({
         summary:
           model.machine === null || model.view === null || harness === null
             ? unread(model.harnessError ?? model.machineError ?? model.error)
-            : `${harnesses.find(([id]) => id === harness)![1]} on ${selected || core || "this machine"}, opens on ${model.view === "chat" ? "Chat" : "Terminal"}`,
+            : `${own || harnesses.find(([id]) => id === harness)![1]} on ${selected || core || "this machine"}, opens on ${model.view === "chat" ? "Chat" : "Terminal"}`,
         title: "New agent defaults",
         hook: "new-agent-view",
       },
@@ -217,24 +234,30 @@ export const NewAgentViewPanel = Html.component({
           { label: "Default agent", for: h.id("harness") },
           harness === null
             ? model.harnessError === null && Loading(h, "Loading…")
-            : h.select
-                .id(h.id("harness"))
-                .class(fieldClass("max-w-field"))
-                .disabled(model.savingHarness !== null)
-                .value(harness)
-                .on("change", ({ value }) => {
-                  const picked = harnesses.find(([id]) => id === value)
-                  return picked && M.PickedHarness({ harness: picked[0] })
-                })
-                .children(
-                  harnesses.map(([id, label]) =>
-                    h.option
-                      .key(id)
-                      .attr("value", id)
-                      .selected(harness === id)
-                      .children(label),
+            : own
+              ? h.p
+                  .id(h.id("harness"))
+                  .attr("role", "group")
+                  .attr("aria-label", "Default agent")
+                  .children(`Throne's own agent, on ${own}`)
+              : h.select
+                  .id(h.id("harness"))
+                  .class(fieldClass("max-w-field"))
+                  .disabled(model.savingHarness !== null)
+                  .value(harness)
+                  .on("change", ({ value }) => {
+                    const picked = harnesses.find(([id]) => id === value)
+                    return picked && M.PickedHarness({ harness: picked[0] })
+                  })
+                  .children(
+                    harnesses.map(([id, label]) =>
+                      h.option
+                        .key(id)
+                        .attr("value", id)
+                        .selected(harness === id)
+                        .children(label),
+                    ),
                   ),
-                ),
           model.harnessError !== null && ErrorLine(h, model.harnessError),
           Hint(
             h,

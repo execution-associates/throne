@@ -28,8 +28,8 @@ import definition from "./job/main.ts"
 import { scriptWorker } from "./kit/part.js"
 export default scriptWorker(definition)
 `
-/** How often what goes on is looked at, whether it may. */
-const lookMs = 500
+/** A request with no answer after so long is held, to be ended with the machine's way out. */
+const slowMs = 1000
 /** How long one part of a run may compute, code mode's code, and the look at one event's schema. */
 const partMs = 60_000
 const codeMs = 10_000
@@ -385,7 +385,8 @@ export class Net extends WorkerEntrypoint<
     } as RequestInit
     if (deployed || machine === undefined) return this.out(url, init)
     const stop = new AbortController()
-    const off = this.whenOff(machine, () => stop.abort(new Error("throne: switched off")))
+    // One that is soon answered is not worth holding.
+    const off = this.whenOff(machine, () => stop.abort(new Error("throne: switched off")), slowMs)
     let got: Response
     try {
       got = await this.out(url, { ...init, signal: AbortSignal.any([signal, stop.signal]) })
@@ -406,21 +407,32 @@ export class Net extends WorkerEntrypoint<
     )
     return new Response(readable, got)
   }
-  /** Calls `cut` once the machine reaches nobody any more; answers how to stop looking. */
-  private whenOff(machine: string, cut: () => void): () => void {
+  /**
+   * Calls `cut` once the machine reaches nobody any more, or once its guard can't say: it is asked once,
+   * `after` so long, and answers when that comes (guard.ts, `hold`). Answers how to let go.
+   */
+  private whenOff(machine: string, cut: () => void, after = 0): () => void {
     const { GUARDS } = this.env
     const guard = GUARDS.get(GUARDS.idFromString(machine))
-    const looking = setInterval(() => {
-      void Promise.resolve(guard.open())
-        // A guard that is begun anew says it the next time.
+    const id = crypto.randomUUID()
+    let held = false
+    let over = false
+    const ask = () => {
+      held = true
+      void Promise.resolve(guard.hold(id))
         .catch(() => true)
-        .then((open) => {
-          if (open) return
-          clearInterval(looking)
-          cut()
+        .then((off) => {
+          if (off && !over) cut()
         })
-    }, lookMs)
-    return () => clearInterval(looking)
+    }
+    const later = after > 0 ? setTimeout(ask, after) : undefined
+    if (after === 0) ask()
+    return () => {
+      if (over) return
+      over = true
+      clearTimeout(later)
+      if (held) this.ctx.waitUntil(Promise.resolve(guard.release(id)).catch(() => undefined))
+    }
   }
   /** A socket of the far side's, handed on through one of this Worker's own, which can end it. */
   private socket(got: Response, machine: string): Response {
