@@ -2,7 +2,7 @@
 // binding of Cloudflare's, at an address that names the account it has verified (`machineUrl`), or
 // the machine that a webhook or a page's frame is on (`openUrl`). A person's request handed on as it came names
 // neither, and is refused.
-import { WorkerEntrypoint } from "cloudflare:workers"
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers"
 import { refuseCrossSite } from "../../server/src/guard.ts"
 import type { Env } from "./guard.ts"
 import {
@@ -22,6 +22,12 @@ export { AgentHost } from "./agents/host.ts"
 export { Host, Measured, Net } from "./jobs/host.ts"
 
 const missing = () => new Response("not found", { status: 404 })
+
+/**
+ * Nothing yet: a class of a later release, by its name. Cloudflare takes no Worker without a class that
+ * objects of its were made of, so with it one can go back from that release to this one.
+ */
+export class Browser extends DurableObject<Env> {}
 
 export class Door extends WorkerEntrypoint<Env> {
   override fetch(request: Request): Response | Promise<Response> {
