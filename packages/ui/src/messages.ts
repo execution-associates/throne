@@ -54,7 +54,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** It stayed there long enough. */
   RestedOnPeek: { target: Schema.String },
   /** The pointer left it, for another row's peek button when `onto` names one. */
-  LeftPeek: { target: Schema.String, onto: Schema.NullOr(Schema.String) },
+  LeftPeek: {
+    target: Schema.String,
+    onto: Schema.NullOr(Schema.String),
+    from: Schema.optionalKey(Schema.String),
+  },
   /** Something in it was clicked or took the focus: it is kept. */
   UsedPeek: { target: Schema.String },
   /** The peek's ☰ was pressed: it is kept, with its row's menu open over it. At 0, 0 from the keyboard. */
@@ -200,7 +204,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedHelpQuery: { value: Schema.String },
   ToggledAgentOrder: {},
   /** The sidebar's fold is kept. */
-  SavedRail: {},
+  SavedRail: { error: Schema.optionalKey(Schema.String) },
   LoadedUiState: {
     folded: Schema.Record(Schema.String, Schema.Boolean),
     agentOrder: Schema.NullOr(Schema.Literals(["priority", "grouped"])),

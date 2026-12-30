@@ -1187,9 +1187,7 @@ export const SaveRail = Command.make(
   ({ folded }) =>
     Effect.promise(async () => {
       const answer = await request("PATCH", "/api/ui-state", { railFolded: folded })
-      return answer.ok
-        ? AppMessage.SavedRail()
-        : AppMessage.Noticed({ text: `The sidebar's state was not kept: ${answer.reason}` })
+      return answer.ok ? AppMessage.SavedRail() : AppMessage.SavedRail({ error: answer.reason })
     }),
 )
 

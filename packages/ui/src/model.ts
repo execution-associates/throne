@@ -133,8 +133,8 @@ export const AppModel = Schema.Struct({
   /** Below 860px the rail is a tab bar and a list opens a full-screen view. */
   narrow: Schema.Boolean,
   railOpen: Schema.Boolean,
-  /** A fold made here that throne has not kept yet. */
-  railSaving: Schema.Boolean,
+  /** How many folds made here throne has not answered for yet. */
+  railSaving: Schema.Number,
   /** The page Settings was opened from: the footer's gear goes back to it. */
   beforeSettings: Schema.NullOr(AppRoute),
   /** The page the Library was opened from: the Library's button goes back to it. */

@@ -1341,7 +1341,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   now,
   narrow: false,
   railOpen: true,
-  railSaving: false,
+  railSaving: 0,
   beforeSettings: null,
   beforeLibrary: null,
   jobTabs: {},
@@ -2527,14 +2527,18 @@ export const App = Html.component({
         const back = world.usageAvailable === "absent" ? seen : seen.run(LoadUsage.make())
         return world.chat === "absent" ? back : back.run(LoadAsks.make({ rev }))
       }
-      case "SavedRail":
-        return $.set({ ...model, railSaving: false })
+      case "SavedRail": {
+        const saved = { ...model, railSaving: model.railSaving - 1 }
+        return message.error === undefined
+          ? $.set(saved)
+          : notice(saved, `The sidebar's state was not kept: ${message.error}`)
+      }
       case "ToggledRail": {
         // An open menu or tip goes with the sidebar it was on.
         const step = $.set({
           ...model,
           railOpen: !model.railOpen,
-          railSaving: true,
+          railSaving: model.railSaving + 1,
           tip: null,
           peek: leavePeek(model.peek),
         }).run(SaveRail.make({ folded: model.railOpen }))
@@ -2632,6 +2636,7 @@ export const App = Html.component({
           ? model
           : $.set({
               ...model,
+              ...(message.from === undefined ? {} : { tip: `strip:${message.from}` }),
               peek: {
                 target: message.target,
                 stage: "waiting",
@@ -2647,9 +2652,14 @@ export const App = Html.component({
         return model.peek?.target === message.target && model.peek.stage !== "kept"
           ? $.set({
               ...model,
+              ...(message.from === undefined ? {} : { tip: `strip:${message.from}` }),
               peek:
                 message.onto !== null
-                  ? { ...model.peek, target: message.onto, stage: "waiting", held: false }
+                  ? {
+                      target: message.onto,
+                      stage: "waiting",
+                      ...(message.from === undefined ? {} : { from: message.from }),
+                    }
                   : leavePeek(model.peek),
             })
           : model
@@ -3701,7 +3711,7 @@ export const App = Html.component({
           agentOrder: message.agentOrder ?? "priority",
           // A fold made here and not yet kept stays as it was made.
           railOpen:
-            model.railSaving || several(model) ? model.railOpen : message.railFolded !== true,
+            model.railSaving > 0 || several(model) ? model.railOpen : message.railFolded !== true,
           agentView: { ...message.agentView, ...saving },
           newAgentView: message.newAgentView ?? "chat",
           panes,

@@ -91,10 +91,16 @@ export const leftPeek = (target: string, shown: boolean, from?: string) =>
         Effect.sync(() => {
           let going: ReturnType<typeof setTimeout> | undefined
           let onto: string | null = null
+          /** The folded rail's menu that button is in. */
+          let menu: string | undefined
           // A peek from a folded rail's menu stays while the pointer is anywhere in that menu.
           const holding =
             from === undefined ? ".peek" : `.peek, .strip-menu-popup[data-section="${from}"]`
-          const say = () => Queue.offerUnsafe(left, AppMessage.LeftPeek({ target, onto }))
+          const say = () =>
+            Queue.offerUnsafe(
+              left,
+              AppMessage.LeftPeek({ target, onto, ...(menu === undefined ? {} : { from: menu }) }),
+            )
           const off = () => {
             if (!shown) say()
             else going ??= setTimeout(say, crossingMs)
@@ -111,10 +117,15 @@ export const leftPeek = (target: string, shown: boolean, from?: string) =>
               return
             }
             onto = button
+            menu =
+              button === null
+                ? undefined
+                : (at?.closest(".strip-menu-popup")?.getAttribute("data-section") ?? undefined)
             off()
           }
           const out = () => {
             onto = null
+            menu = undefined
             off()
           }
           document.addEventListener("pointermove", moved, { capture: true, passive: true })

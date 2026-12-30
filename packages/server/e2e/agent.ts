@@ -261,6 +261,11 @@ export async function run(s: System) {
     document.querySelector(".peek")!.getBoundingClientRect().left,
   ])
   assert.ok(peekLeft! >= menuRight!, `the peek (${peekLeft}) is beside the menu (${menuRight})`)
+  // Into the peek: the menu it came from stays, and the way back to its eyes with it.
+  await page.hover(".peek .peek-title")
+  await Bun.sleep(600)
+  await page.waitForSelector(eye, { visible: true })
+  await page.hover(eye)
   await page.mouse.move(1000, 5)
   await page.waitForFunction(() => !document.querySelector(".peek"))
   await page.hover('.strip-menu[data-section="agents"]')
