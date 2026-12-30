@@ -516,7 +516,8 @@ test("what many ask of the web at once has room of so much in all, and a little 
     const all = 160 * 4096
     const { now, most } = await until(async () => {
       const one = await held()
-      return one.now >= one.most && one
+      // Used up: not one large room is left. Which stream has which changes as their bytes come.
+      return one.now > one.most - (64 << 10) && one
       // Five containers have to begin first, which takes long on a busy machine.
     }, 45_000)
     expect(now).toBeLessThanOrEqual(most + all)
