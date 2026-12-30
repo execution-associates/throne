@@ -403,6 +403,19 @@ test("a bot's tools are the agent tools and itself", async () => {
   const folder = await mkdtemp(join(tmpdir(), "throne-bot-tools-"))
   await tool("create_bot", { name: "jess", folder, autostart: false })
   await tool("create_bot", { name: "other", folder, autostart: false })
+  // Two who change it at once both have what they changed.
+  await Promise.all([
+    tool("update_bot", { name: "jess", model: "opus" }),
+    tool("update_bot", { name: "jess", args: ["--effort", "high"] }),
+    tool("update_bot", { name: "jess", ownMcpOnly: false }),
+    tool("update_bot", { name: "jess", channels: ["mail"] }),
+  ])
+  expect((await tool("get_bot", { name: "jess" })).json().bot).toMatchObject({
+    model: "opus",
+    args: ["--effort", "high"],
+    ownMcpOnly: false,
+    channels: ["mail"],
+  })
   const tools = botTools(actions, "jess")
   expect(tools.map((one) => one.name).toSorted()).toEqual(
     [
@@ -1927,6 +1940,29 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
       subagents: explicit,
     })
 
+    // Two who set one each at once: both are there, and what was there stays.
+    await Promise.all([
+      tool("set_subagent", { name: "reef", model: "a/b" }),
+      tool("set_subagent", { name: "tide", model: "a/b" }),
+    ])
+    const names = async () =>
+      (
+        JSON.parse(await readFile(process.env.THRONE_MODELS_FILE!, "utf8")) as {
+          agents: Array<{ name: string }>
+        }
+      ).agents.map((one) => one.name)
+    expect((await names()).toSorted()).toEqual(
+      [...file.agents.slice(0, 1), override, { name: "reef" }, { name: "tide" }]
+        .map((one) => one!.name)
+        .toSorted(),
+    )
+    await Promise.all([
+      tool("delete_subagent", { name: "reef" }),
+      tool("delete_subagent", { name: "tide" }),
+    ])
+    expect(await names()).not.toContain("reef")
+    expect(await names()).not.toContain("tide")
+
     const fallbacks = (await tool("get_fallbacks")).json()
     expect(fallbacks.policy.retries).toBe(2)
     const saved = (
@@ -1940,6 +1976,34 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
     expect(
       (await tool("set_fallbacks", { chains: { "a/b": ["a/b"] }, policy: fallbacks.policy })).error,
     ).toBe(true)
+
+    // Two pages that read the same: neither takes out what the other added, by the route as by the tool.
+    const at = (name: string) => ({
+      name,
+      api: "openai-chat",
+      baseUrl: "http://127.0.0.1:9/v1",
+      key: "env:NONE",
+      models: [{ id: "m" }],
+    })
+    const own = async () =>
+      ((await tool("list_providers")).json().providers as Array<{ name: string; api: string }>)
+        .filter((one) => one.api === "openai-chat")
+        .map((one) => one.name)
+    const read = (await tool("list_providers")).json().providers
+    const start = await own()
+    await http("PUT", "providers", { was: read, providers: [...read, at("one")] })
+    await tool("update_providers", { was: read, providers: [...read, at("two")] })
+    expect(await own()).toEqual([...start, "one", "two"])
+    const last = (await tool("list_providers")).json().providers
+    const other = { ...at("one"), key: "env:OTHER" }
+    await tool("update_providers", { providers: [other] })
+    const late = await http("PUT", "providers", {
+      was: last,
+      providers: last.filter((one: { name: string }) => one.name !== "one"),
+    })
+    expect([late.status, late.json.current.providers.length]).toEqual([409, start.length + 2])
+    await tool("update_providers", { providers: [], remove: ["one", "two"] })
+    expect(await own()).toEqual(start)
 
     await tool("set_model_available", { model: "claude/haiku", available: false })
     const listed = (await tool("list_providers")).json().providers

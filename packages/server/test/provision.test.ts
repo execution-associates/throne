@@ -350,9 +350,9 @@ test("default bot starts write stable enabled entries once and refresh every gat
   let writes = 0
   const here = {
     ...local,
-    write: async (...args: Parameters<typeof local.write>) => {
+    swap: async (...args: Parameters<typeof local.swap>) => {
       writes++
-      await local.write(...args)
+      return local.swap(...args)
     },
   }
   const gateway = new Gateway(await memoryStore(), {

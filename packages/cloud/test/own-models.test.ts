@@ -2,7 +2,7 @@
 // the included models do (own.example.org, answered by outside.ts) and one that speaks OpenAI's chat.
 import { expect, test } from "bun:test"
 import { wayOn } from "../src/agents/own.ts"
-import { fleet, ownAccount, said, send, stands, start, tool, until } from "./agent.ts"
+import { fleet, ownAccount, said, send, stands, start, tool, until, saves } from "./agent.ts"
 import { meter, pages, requests, script, textOf, vars } from "./outside.ts"
 import {
   as,
@@ -28,8 +28,7 @@ pages.set("own.example.org/v1/models", () =>
     data: [{ id: "big", max_input_tokens: 90_000, max_tokens: 5000 }, { id: `echo-${key}` }],
   }),
 )
-const put = (who: typeof ann, ...providers: object[]) =>
-  who.ask("PUT", "/api/providers", { providers })
+const put = (who: typeof ann, ...providers: object[]) => saves(who, providers)
 const one = (more: object = {}) => ({
   name: "mine",
   api: "anthropic",
@@ -40,8 +39,9 @@ const one = (more: object = {}) => ({
 })
 const mine = async (who = ann, name = "mine") =>
   (await who.ask("GET", "/api/providers")).body.providers.find((had: any) => had.name === name)
-const chain = (of: string, ...by: string[]) =>
+const chain = async (of: string, ...by: string[]) =>
   ann.ask("PUT", "/api/fallbacks", {
+    was: (await ann.ask("GET", "/api/fallbacks")).body,
     policy: {
       triggers: {
         rateLimit: true,

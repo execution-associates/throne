@@ -625,6 +625,23 @@ test("a digest after a quiet day waits for its time, and new times start afresh"
   expect(sent).toHaveLength(1)
 })
 
+test("two who change a route at once both have what they changed", async () => {
+  const { source } = await make({})
+  const id = source.routes[0]!.id
+  await Promise.all([
+    call("update_push_route", { id, enabled: false }),
+    call("update_push_route", { id, name: "Renamed" }),
+    call("update_push_route", { id, filter: [{ field: "say", op: "exists" }] }),
+    call("update_push_route", { id, content: "pointer" }),
+  ])
+  expect(await store.route(id)).toMatchObject({
+    enabled: false,
+    name: "Renamed",
+    filter: [{ field: "say", op: "exists" }],
+    content: "pointer",
+  })
+})
+
 test("what waits on a route goes on as the route is changed", async () => {
   const { secret, source } = await make({
     digest: { times: ["06:00"], zone: "America/Los_Angeles" },

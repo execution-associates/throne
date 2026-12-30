@@ -78,6 +78,8 @@ const reasonWords: Readonly<Record<string, string>> = {
 export const FallbacksPanelEvents = UiSchema.TaggedEnum({
   Noticed: { text: Schema.String },
   Saved: { fallbacks: Fallbacks },
+  /** What it was given is another by now. */
+  Moved: {},
 })
 
 export const FallbacksPanelMessage = UiSchema.TaggedEnum({
@@ -98,7 +100,8 @@ export const FallbacksPanelMessage = UiSchema.TaggedEnum({
   ClickedKeep: {},
   ClickedConfirmRemove: { model: Schema.String },
   SucceededSave: { fallbacks: Fallbacks, text: Schema.String },
-  Failed: { reason: Schema.String },
+  /** `moved`: it was changed somewhere else meanwhile, so they are read again. */
+  Failed: { reason: Schema.String, moved: Schema.optionalKey(Schema.Boolean) },
 })
 const M = FallbacksPanelMessage
 
@@ -108,14 +111,19 @@ export const SaveFallbacks = Command.make(
     args: {
       chains: Schema.Record(Schema.String, Schema.Array(Schema.String)),
       policy: FallbackPolicy,
+      /** As they were read: throne changes what differs. An earlier throne looks at the rest alone. */
+      was: Schema.Struct({
+        chains: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+        policy: FallbackPolicy,
+      }),
       text: Schema.String,
     },
     mode: "queue",
   },
-  ({ chains, policy, text }) =>
+  ({ chains, policy, was, text }) =>
     Effect.promise(async () => {
-      const answer = await request("PUT", "/api/fallbacks", { chains, policy })
-      if (!answer.ok) return M.Failed({ reason: answer.reason })
+      const answer = await request("PUT", "/api/fallbacks", { chains, policy, was })
+      if (!answer.ok) return M.Failed({ reason: answer.reason, moved: answer.status === 409 })
       const read = await request("GET", "/api/fallbacks")
       try {
         return M.SucceededSave({ fallbacks: decode(read.ok ? read.body : answer.body), text })
@@ -124,6 +132,8 @@ export const SaveFallbacks = Command.make(
       }
     }),
 )
+
+const wasOf = ({ chains, policy }: Fallbacks) => ({ chains, policy })
 
 const ago = (now: number, at: number): string => {
   const minutes = Math.max(0, Math.round((now - at) / 60_000))
@@ -169,7 +179,14 @@ export const FallbacksPanel = Html.component({
         ...policy,
         triggers: { ...policy.triggers, [trigger]: !policy.triggers[trigger] },
       }
-      return $.run(SaveFallbacks.make({ chains, policy: next, text: "Saved the fallback policy" }))
+      return $.run(
+        SaveFallbacks.make({
+          was: wasOf($.props.fallbacks),
+          chains,
+          policy: next,
+          text: "Saved the fallback policy",
+        }),
+      )
     },
     EditedRetries: ($, { value }) => {
       const retries = Number(value)
@@ -177,6 +194,7 @@ export const FallbacksPanel = Html.component({
       const { policy, chains } = $.props.fallbacks
       return $.run(
         SaveFallbacks.make({
+          was: wasOf($.props.fallbacks),
           chains,
           policy: { ...policy, retries },
           text: "Saved the fallback policy",
@@ -187,6 +205,7 @@ export const FallbacksPanel = Html.component({
       const { policy, chains } = $.props.fallbacks
       return $.run(
         SaveFallbacks.make({
+          was: wasOf($.props.fallbacks),
           chains,
           policy: { ...policy, afterwards: value === "stay" ? "stay" : "return" },
           text: "Saved the fallback policy",
@@ -199,6 +218,7 @@ export const FallbacksPanel = Html.component({
       const { policy, chains } = $.props.fallbacks
       return $.run(
         SaveFallbacks.make({
+          was: wasOf($.props.fallbacks),
           chains,
           policy: { ...policy, restMinutes },
           text: "Saved the fallback policy",
@@ -253,7 +273,12 @@ export const FallbacksPanel = Html.component({
       if (editing !== "new" && editing !== from) delete next[editing]
       next[from] = steps
       return $.evolve({ busy: true, error: null }).run(
-        SaveFallbacks.make({ chains: next, policy, text: `Saved ${from}'s fallbacks` }),
+        SaveFallbacks.make({
+          was: wasOf($.props.fallbacks),
+          chains: next,
+          policy,
+          text: `Saved ${from}'s fallbacks`,
+        }),
       )
     },
     ClickedRemove: ($, { model }) => $.evolve({ confirming: model }),
@@ -263,7 +288,12 @@ export const FallbacksPanel = Html.component({
       const next = { ...chains }
       delete next[model]
       return $.evolve({ confirming: null }).run(
-        SaveFallbacks.make({ chains: next, policy, text: `Removed ${model}'s fallbacks` }),
+        SaveFallbacks.make({
+          was: wasOf($.props.fallbacks),
+          chains: next,
+          policy,
+          text: `Removed ${model}'s fallbacks`,
+        }),
       )
     },
     SucceededSave: ($, { fallbacks, text }) =>
@@ -271,7 +301,10 @@ export const FallbacksPanel = Html.component({
         FallbacksPanelEvents.Saved({ fallbacks }),
         FallbacksPanelEvents.Noticed({ text }),
       ),
-    Failed: ($, { reason }) => $.evolve({ busy: false, error: reason }),
+    Failed: ($, { reason, moved }) => {
+      const next = $.evolve({ busy: false, error: reason })
+      return moved ? next.emit(FallbacksPanelEvents.Moved()) : next
+    },
   },
   view: (h, model) => {
     const { fallbacks, models, now } = h.props

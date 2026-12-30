@@ -498,35 +498,50 @@ export class Agents {
       action({
         name: "set_allowed_tools",
         description:
-          "Set whether the agents here ask the person before a tool changes or sends something (ask), and which tools, by name, they then use without asking all the same (tools; the list replaces the last one). What is left out stays as it is. For throne's own page alone.",
+          "Set whether the agents here ask the person before a tool changes or sends something (ask), and which tools, by name, they then use without asking all the same (tools; the list replaces the last one; with was, the list as it was read, only what differs from it is changed). What is left out stays as it is. For throne's own page alone.",
         method: "PUT",
         path: "agents/allowed-tools",
         input: Schema.Struct({
           tools: Schema.optionalKey(Schema.Array(Schema.String)),
           ask: Schema.optionalKey(Schema.Boolean),
+          was: Schema.optionalKey(Schema.Array(Schema.String)),
         }),
         run: async (to) => {
           const { ask } = to
-          const before = await this.allowed()
-          const tools = to.tools ?? [...before]
           const known = await this.toolsAt("")
-          // One that is kept may be an app's that is not there just now.
-          const wrong = tools.find((name) => !known.has(name) && !before.has(name))
-          if (wrong !== undefined) throw new ActionError(`agents have no tool ${wrong}`)
-          const each = tools.find((name) => everyTime.has(name))
-          if (each !== undefined)
-            throw new ActionError(
-              `${each} is asked about every time: an open page can send out what is in it`,
-            )
-          const keep = (key: string, value: unknown) =>
-            db.run(
-              "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-              key,
-              JSON.stringify(value),
-            )
-          if (ask !== undefined) await keep(askKey, ask)
-          await keep(allowedKey, [...new Set(tools)])
-          return { tools, ask: await this.asksFirst() }
+          // An app may be replaced meanwhile, which takes its tools off the list.
+          return db.tx(async () => {
+            const before = await this.allowed()
+            const { tools: given, was } = to
+            const read = new Set(was)
+            const tools =
+              given === undefined
+                ? [...before]
+                : was === undefined
+                  ? given
+                  : // What the page turned on or off since it read them; the rest is as it is now.
+                    [
+                      ...[...before].filter((name) => given.includes(name) || !read.has(name)),
+                      ...given.filter((name) => !before.has(name) && !read.has(name)),
+                    ]
+            // One that is kept may be an app's that is not there just now.
+            const wrong = tools.find((name) => !known.has(name) && !before.has(name))
+            if (wrong !== undefined) throw new ActionError(`agents have no tool ${wrong}`)
+            const each = tools.find((name) => everyTime.has(name))
+            if (each !== undefined)
+              throw new ActionError(
+                `${each} is asked about every time: an open page can send out what is in it`,
+              )
+            const keep = (key: string, value: unknown) =>
+              db.run(
+                "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                key,
+                JSON.stringify(value),
+              )
+            if (ask !== undefined) await keep(askKey, ask)
+            await keep(allowedKey, [...new Set(tools)])
+            return { tools, ask: await this.asksFirst() }
+          })
         },
       }),
     ]
@@ -745,18 +760,20 @@ export class Agents {
   async replaced(server: string): Promise<void> {
     const { db } = this.deps
     const prefix = appPrefix(server)
-    const left = [...(await this.allowed())].filter((name) => !name.startsWith(prefix))
-    await db.run("UPDATE kv SET value=? WHERE key=?", JSON.stringify(left), allowedKey)
-    for (const { id, allowed } of await db.all<{ id: string; allowed: string }>(
-      "SELECT id, allowed FROM cloud_sessions WHERE allowed<>'[]'",
-    ))
-      await db.run(
-        "UPDATE cloud_sessions SET allowed=? WHERE id=?",
-        JSON.stringify(
-          (JSON.parse(allowed) as string[]).filter((name) => !name.startsWith(prefix)),
-        ),
-        id,
-      )
+    await db.tx(async () => {
+      const left = [...(await this.allowed())].filter((name) => !name.startsWith(prefix))
+      await db.run("UPDATE kv SET value=? WHERE key=?", JSON.stringify(left), allowedKey)
+      for (const { id, allowed } of await db.all<{ id: string; allowed: string }>(
+        "SELECT id, allowed FROM cloud_sessions WHERE allowed<>'[]'",
+      ))
+        await db.run(
+          "UPDATE cloud_sessions SET allowed=? WHERE id=?",
+          JSON.stringify(
+            (JSON.parse(allowed) as string[]).filter((name) => !name.startsWith(prefix)),
+          ),
+          id,
+        )
+    })
   }
   /** Whose a page is that the agent at an address opens, and from where its paths are. */
   ownerAt(address: string): PageOwner | undefined {

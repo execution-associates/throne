@@ -42,7 +42,8 @@ export const ProvidersPanelMessage = UiSchema.TaggedEnum({
   Edited: { slot: Slot, value: Schema.String },
   Submitted: {},
   SucceededSave: { text: Schema.String },
-  Failed: { reason: Schema.String },
+  /** `moved`: it was changed somewhere else meanwhile, so the list is read again. */
+  Failed: { reason: Schema.String, moved: Schema.optionalKey(Schema.Boolean) },
   ClickedRemove: { name: Schema.String },
   ClickedKeep: {},
   ClickedConfirmRemove: { name: Schema.String },
@@ -69,22 +70,24 @@ export const SetAvailable = Command.make(
 )
 
 /**
- * Sends the saved providers whole (the detected ones never go, the server keeps
- * them out), then switches off the models a person unticked when adding one.
+ * Sends the saved providers as they are to be, and as they were read: throne changes what
+ * differs, and keeps what was added or read anew elsewhere meanwhile. An earlier throne looks at
+ * the first alone. Then the models that a person unticked when adding one are switched off.
  */
 export const SaveProviders = Command.make(
   "settings/SaveProviders",
   {
     args: {
       providers: Schema.Array(Provider),
+      was: Schema.Array(Provider),
       text: Schema.String,
       off: Schema.optionalKey(Schema.Array(Schema.String)),
     },
   },
-  ({ providers, text, off }) =>
+  ({ providers, was, text, off }) =>
     Effect.promise(async () => {
-      const answer = await request("PUT", "/api/providers", { providers })
-      if (!answer.ok) return M.Failed({ reason: answer.reason })
+      const answer = await request("PUT", "/api/providers", { providers, was })
+      if (!answer.ok) return M.Failed({ reason: answer.reason, moved: answer.status === 409 })
       for (const model of off ?? []) {
         const set = await request("POST", "/api/providers/available", { model, available: false })
         if (!set.ok) return M.Failed({ reason: `${model} stayed on: ${set.reason}` })
@@ -379,7 +382,7 @@ export const ProvidersPanel = Html.component({
           : before.map((one) => (one.name === editing ? provider : one))
       const off = found.filter((one) => !one.on).map((one) => `${name}/${one.id}`)
       return $.evolve({ busy: true, error: null }).run(
-        SaveProviders.make({ providers, text: `Saved ${name}`, off }),
+        SaveProviders.make({ providers, was: before, text: `Saved ${name}`, off }),
       )
     },
     SucceededSave: ($, { text }) =>
@@ -387,13 +390,18 @@ export const ProvidersPanel = Html.component({
         SettingsSectionEvents.Changed({ what: "providers" }),
         SettingsSectionEvents.Noticed({ text }),
       ),
-    Failed: ($, { reason }) => $.evolve({ busy: false, refreshing: [], error: reason }),
+    Failed: ($, { reason, moved }) => {
+      const next = $.evolve({ busy: false, refreshing: [], error: reason })
+      // What they typed stays in the form, over the list as it is now.
+      return moved ? next.emit(SettingsSectionEvents.Changed({ what: "providers" })) : next
+    },
     ClickedRemove: ($, { name }) => $.evolve({ confirming: name }),
     ClickedKeep: ($) => $.evolve({ confirming: null }),
     ClickedConfirmRemove: ($, { name }) =>
       $.evolve({ confirming: null, busy: true }).run(
         SaveProviders.make({
           providers: saved($.props.providers).filter((one) => one.name !== name),
+          was: saved($.props.providers),
           text: `Removed ${name}`,
         }),
       ),

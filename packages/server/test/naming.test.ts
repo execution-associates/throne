@@ -194,6 +194,17 @@ test("an endpoint with no model yet is kept as a draft and skipped; an empty key
   ).rejects.toThrow()
 })
 
+test("a save that names one thing alone keeps what another turned off just then", async () => {
+  const n = await namer()
+  const { readWithDecision: _d, readWithEndpoint: _e, ...rest } = defaultNaming
+  await Promise.all([
+    n.save({ ...rest, readWithDecision: false }),
+    n.save({ ...rest, readWithEndpoint: false }),
+  ])
+  expect(await n.settings()).toMatchObject({ readWithDecision: false, readWithEndpoint: false })
+  await n.save(defaultNaming)
+})
+
 test("claude is asked when there is no model, with no tools, no MCP and the instruction on stdin", async () => {
   const named = await (await namer()).nameAgent("make deploy fail when alchemy wants approval")
   expect(named).toMatchObject({ title: "Tidy the deploy task", source: "claude" })

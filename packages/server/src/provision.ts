@@ -13,7 +13,7 @@ import { ActionError } from "./actions.ts"
 import type { Gateway } from "./gateway/catalog.ts"
 import { entries, gatewayPath, handoff, skillsPath } from "./gateway-handoff.ts"
 import { mcpFilesOf } from "./channel-push.ts"
-import type { BotFolder } from "./folder.ts"
+import { type BotFolder, editFile } from "./folder.ts"
 import { FORMER_NAME, formerName, presentName } from "@throne/protocol"
 
 export interface ProvisionSettings {
@@ -72,11 +72,13 @@ export function gatewayEntry(file: McpFile, name: string) {
 
 export class InvalidMcpFile extends ActionError {}
 
-export async function readMcpFile(
-  folder: BotFolder,
+export const readMcpFile = async (folder: BotFolder): Promise<McpFile> =>
+  parsedMcp(await folder.read(".mcp.json"))
+
+async function parsedMcp(
+  text: string | undefined,
   repair?: (text: string) => Promise<void>,
 ): Promise<McpFile> {
-  const text = await folder.read(".mcp.json")
   if (text === undefined) return {}
   let repaired: McpFile = {}
   try {
@@ -102,9 +104,24 @@ export async function readMcpFile(
   )
 }
 
-export async function writeMcpFile(folder: BotFolder, file: McpFile): Promise<void> {
-  await folder.write(".mcp.json", `${JSON.stringify(file, null, 2)}\n`, 0o600)
-}
+/**
+ * Changes a bot's `.mcp.json`, which the bot and Claude Code write as well. `change` works on what it
+ * says just then, and may be asked again; undefined leaves the file as it is.
+ */
+export const editMcpFile = (
+  folder: BotFolder,
+  change: (file: McpFile) => McpFile | undefined | Promise<McpFile | undefined>,
+  repair?: (text: string) => Promise<void>,
+): Promise<void> =>
+  editFile(
+    folder,
+    ".mcp.json",
+    async (text) => {
+      const next = await change(await parsedMcp(text, repair))
+      return next && `${JSON.stringify(next, null, 2)}\n`
+    },
+    0o600,
+  )
 
 /** The MCP server a bot's chat is in its `.mcp.json`, and the channel its session loads. */
 export const chatServer = "throne-chat"
@@ -207,34 +224,41 @@ export async function refreshChat(
   if (!chat) return false
   let reads: boolean | undefined
   for (const path of mcpFilesOf(bot.harness === "omp" ? "omp" : "claude")) {
-    const text = await folder.read(path).catch(() => undefined)
-    if (text === undefined) continue
-    let file: McpFile
-    try {
-      file = JSON.parse(text) as McpFile
-    } catch {
-      if (path === ".mcp.json") {
-        throw new InvalidMcpFile(
-          "The bot's .mcp.json is not JSON. Fix the file by hand first.",
-          409,
-        )
-      }
-      continue
-    }
-    const present = presentEntries(file)
-    const servers = { ...present.mcpServers }
-    const ours =
-      isChatEntry(servers[chatServer]) ||
-      CHAT_RELAY.test(String(servers[formerChatServer]?.command ?? ""))
-    if (ours) {
-      await writeChat(servers, bot, chat)
-      const next = { ...present, mcpServers: servers }
-      if (!Bun.deepEquals(file, next)) {
-        await folder.write(path, `${JSON.stringify(next, null, 2)}\n`, 0o600)
-      }
-    }
+    let named: boolean | undefined
+    await editFile(
+      folder,
+      path,
+      async (text) => {
+        named = undefined
+        if (text === undefined) return undefined
+        let file: McpFile
+        try {
+          file = JSON.parse(text) as McpFile
+        } catch {
+          if (path === ".mcp.json") {
+            throw new InvalidMcpFile(
+              "The bot's .mcp.json is not JSON. Fix the file by hand first.",
+              409,
+            )
+          }
+          return undefined
+        }
+        const present = presentEntries(file)
+        const servers = { ...present.mcpServers }
+        const ours =
+          isChatEntry(servers[chatServer]) ||
+          CHAT_RELAY.test(String(servers[formerChatServer]?.command ?? ""))
+        if (ours) await writeChat(servers, bot, chat)
+        if (servers[chatServer] !== undefined) named = ours
+        const next = { ...present, mcpServers: servers }
+        return ours && !Bun.deepEquals(file, next)
+          ? `${JSON.stringify(next, null, 2)}\n`
+          : undefined
+      },
+      0o600,
+    )
     // The first file that names it is the one the harness reads it from.
-    if (reads === undefined && servers[chatServer] !== undefined) reads = ours
+    reads ??= named
   }
   return reads ?? false
 }
@@ -278,50 +302,53 @@ export async function connectBot(
   gateway?: Gateway,
 ): Promise<Connected> {
   let backup: string | undefined
-  const file = await readMcpFile(folder, async (text) => {
-    backup = `.mcp.json.bak.${Date.now()}.${crypto.randomUUID()}`
-    await folder.write(backup, text, 0o600)
-  })
-  const servers = { ...file.mcpServers }
-  const remote = bot.machine !== null
+  let connected: Connected = { chat: false, tools: false }
+  await editMcpFile(
+    folder,
+    async (file) => {
+      const servers = { ...file.mcpServers }
+      const remote = bot.machine !== null
 
-  const slot = toolsServerName(servers)
-  if (
-    settings.tools &&
-    Object.hasOwn(servers, slot) &&
-    !isToolsEntry(servers[slot]) &&
-    !gatewayEntry(file, slot)
-  )
-    throw new ProvisionError("Both throne and throne-tools are in use")
-  if (settings.chat) await writeChat(servers, bot, settings.chat)
-
-  // The managed gate URL distinguishes it from an upstream named gate.
-  if (servers.gate?.url === "http://127.0.0.1:8730/mcp") delete servers.gate
-
-  let tools: string | undefined
-  if (settings.tools) {
-    const door = settings.tools
-    const url = remote ? door.remoteUrl : door.url
-    if (!url) {
-      throw new ProvisionError(
-        "a bot on another machine reaches throne through its bots listener: set THRONE_LISTEN_BOTS",
+      const slot = toolsServerName(servers)
+      if (
+        settings.tools &&
+        Object.hasOwn(servers, slot) &&
+        !isToolsEntry(servers[slot]) &&
+        !gatewayEntry(file, slot)
       )
-    }
-    tools = await writeTools(
-      file,
-      servers,
-      bot.name,
-      door,
-      url,
-      gateway && handoff(gateway, `bot:${bot.name}`),
-    )
-  }
-  await writeMcpFile(folder, { ...file, mcpServers: servers })
-  return {
-    ...(backup ? { backup } : {}),
-    chat: servers[chatServer] !== undefined,
-    tools: tools !== undefined,
-  }
+        throw new ProvisionError("Both throne and throne-tools are in use")
+      if (settings.chat) await writeChat(servers, bot, settings.chat)
+
+      // The managed gate URL distinguishes it from an upstream named gate.
+      if (servers.gate?.url === "http://127.0.0.1:8730/mcp") delete servers.gate
+
+      let tools: string | undefined
+      if (settings.tools) {
+        const door = settings.tools
+        const url = remote ? door.remoteUrl : door.url
+        if (!url) {
+          throw new ProvisionError(
+            "a bot on another machine reaches throne through its bots listener: set THRONE_LISTEN_BOTS",
+          )
+        }
+        tools = await writeTools(
+          file,
+          servers,
+          bot.name,
+          door,
+          url,
+          gateway && handoff(gateway, `bot:${bot.name}`),
+        )
+      }
+      connected = { chat: servers[chatServer] !== undefined, tools: tools !== undefined }
+      return { ...file, mcpServers: servers }
+    },
+    async (text) => {
+      backup = `.mcp.json.bak.${Date.now()}.${crypto.randomUUID()}`
+      await folder.write(backup, text, 0o600)
+    },
+  )
+  return { ...(backup ? { backup } : {}), ...connected }
 }
 
 async function writeTools(
@@ -363,23 +390,27 @@ export async function startBotGateway(
   gateway: Gateway,
   door: NonNullable<ProvisionSettings["tools"]>,
 ) {
-  const file = await readMcpFile(folder)
   const granted = handoff(gateway, `bot:${bot.name}`)
-  const servers = { ...file.mcpServers }
-  const before = { ...file }
-  if (granted.servers.length || granted.hasSkills) {
-    // Only an explicit connect can replace the fallback tools slot.
-    const slot = toolsServerName(servers)
-    if (servers[slot] && !isToolsEntry(servers[slot]) && !gatewayEntry(file, slot))
-      throw new ProvisionError("Both throne and throne-tools are in use")
-    const url = bot.machine === null ? door.url : door.remoteUrl
-    if (!url) throw new ProvisionError("Remote gateway servers require the bots listener")
-    await writeTools(file, servers, bot.name, door, url, granted)
-  } else if (Array.isArray(file.throneGateway)) {
-    for (const key of file.throneGateway) if (gatewayEntry(file, key)) delete servers[key]
-    delete file.throneGateway
-  } else return []
-  file.mcpServers = servers
-  if (!Bun.deepEquals(file, before)) await writeMcpFile(folder, file)
-  return file.throneGateway ?? []
+  let names: ReadonlyArray<string> = []
+  await editMcpFile(folder, async (file) => {
+    names = []
+    const servers = { ...file.mcpServers }
+    const before = { ...file }
+    if (granted.servers.length || granted.hasSkills) {
+      // Only an explicit connect can replace the fallback tools slot.
+      const slot = toolsServerName(servers)
+      if (servers[slot] && !isToolsEntry(servers[slot]) && !gatewayEntry(file, slot))
+        throw new ProvisionError("Both throne and throne-tools are in use")
+      const url = bot.machine === null ? door.url : door.remoteUrl
+      if (!url) throw new ProvisionError("Remote gateway servers require the bots listener")
+      await writeTools(file, servers, bot.name, door, url, granted)
+    } else if (Array.isArray(file.throneGateway)) {
+      for (const key of file.throneGateway) if (gatewayEntry(file, key)) delete servers[key]
+      delete file.throneGateway
+    } else return undefined
+    file.mcpServers = servers
+    names = file.throneGateway ?? []
+    return Bun.deepEquals(file, before) ? undefined : file
+  })
+  return names
 }
