@@ -2302,33 +2302,50 @@ stays so: nothing in `packages/cloud` says who asks. So far there is no way to l
 anybody in: the list is what a door says it is, and with nobody on it every
 request is the owner's and nothing about people is written down.
 
-**Who asks** is said by the door that let a request in, as `whoAsks()`. Only
-doors, and what works for somebody, call `asPerson`; no argument or tool names a
-person.
+**Two things are told apart.** *Who is at the door* (`atTheDoor`) says what may
+be done: only the link says it (`fromDoor`), for requests, sockets and
+assistants. *Whom it is for* (`whoAsks`) says whose a thing is by name and who is
+told of it: the door's person, or whoever an agent, a job or a bot works for. It
+takes nothing away, so an owner's agent that a guest wrote to may do all it did.
+No header, argument or tool names a person.
 
-- **On the machine's own listeners**, a request with a bot's token is whose the
-  bot is, one on the local listener that names an agent's terminal
-  (`x-throne-terminal`) is whose that agent is, and all else is the owner's, the
-  Access listener's included. An agent says its terminal itself, and has throne's
-  own user besides: this tells apart who is being worked for, and holds nobody
-  back.
-- **Over the link**, each device in `identity.json` says whose it is; one
-  without is the owner's. A device of somebody who is not in the file's `people`
-  is refused, never taken for the owner's. As the file is read, throne is told
-  that list (`ManagedDeps.letIn`); of a file that cannot be read it is told
+- **On the machine's own listeners** nobody is at a door: whoever reaches them has
+  throne's own user. A bot's token and an agent's terminal (`x-throne-terminal`,
+  which the agent says itself) tell whom the work is for, and all else is the
+  owner's.
+- **Over the link**, each device in `identity.json` says whose it is; one without
+  is the owner's. A device of somebody who is not in the file's `people` is
+  refused, never taken for the owner's. A socket is heard as whoever opened it, to
+  its end. As the file is read, throne is told that list (`ManagedDeps.letIn`),
+  again if it could not be written; of a file that cannot be read it is told
   nothing, and the link lets nobody in meanwhile.
 
-**What the others may ask for** is a list of every action, route and socket
-(`people-routes.ts`): `everybody`, or `later` for what is one person's own and
-has a place for the owner's alone so far (drafts, pins, appearance, push, the
-bots' chat among them). What is in no list is refused to all but the owner, and
-fails `test/people-routes.test.ts`. A new action, route or socket needs its line,
-the cloud's too.
+Background work (a loop, a job, a turn) asks `whom()`: it may have been started in
+the middle of somebody's request. `test/people-rule.test.ts` names each file that
+asks who asks or who is at the door.
 
-**What works for somebody.** An agent, a job or a bot acts as whoever started it,
-an agent as whoever wrote to it last (`works_for`). The owner's have no row.
-What works for somebody who is taken off the list works for the owner from then
-on, also should they come back; their name stays in `people` for what they did.
+**What the others may ask for** is a list of every action, route, socket and MCP
+tool (`people-routes.ts`): `everybody`, or `later` for what has a place for the
+owner's alone. What is in no list is refused to all but the owner, and fails
+`test/people-routes.test.ts`.
+
+**What works for somebody.** An agent, a job, a bot, a scheduled command or a push
+source acts for whoever made it (`works_for`); an agent for whoever wrote to it
+last, over the link, through Access or on the page, never by a program's word. An
+agent's row holds when its terminal was made, so the next one at that address has
+none of it. The owner's have no row. What works for somebody who is taken off the
+list works for the owner from then on; their name stays in `people`.
+
+**Each person's own** are pins, read marks, appearance, what was open last (the
+panes, with the pages agents opened, are the machine's), push devices and their
+kinds, and the thread with each bot. The owner's are kept where they always were;
+another's under `ownKey`, or under a chat person of theirs (`Chat.personFor`). A
+push about an agent goes to whom it works for, about a bot's trouble or throne's
+own to the owner, and a bot's question to the person whose thread it is in.
+
+**Names** appear from two people on: before what a person types to an agent, so
+the agent is told and the chat shows it; on an agent's ask that was answered; and
+in a doc's history. Keys typed into a terminal carry none.
 
 ## Setting a machine up
 
