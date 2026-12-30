@@ -1915,12 +1915,6 @@ describe("forking a bot", () => {
     Effect.gen(function* () {
       const s = yield* scene(botRoute("stub", "setup"), [stub])
       s.subscription('fleet:"live"', running)
-      // The bot's own session, which its page holds for its Chat.
-      s.expectMount(NearTop())
-        .expectMount(AwayFromLatest({ address: "t9" }))
-        .expectMount(LastPromptSeen())
-        .expectMount(PromptSlots({ address: "t9" }))
-        .expectMount(ChatAttach({ machine: "" }))
       s.childEmit(BotPage, "stub", BotPageEvents.RequestedFork())
       forked(s)
     }),

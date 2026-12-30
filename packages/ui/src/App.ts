@@ -233,6 +233,7 @@ import {
   UnlockMachine,
 } from "./machines/commands.ts"
 import { hasTerminals, machines, offers } from "./machines/machines.ts"
+import { wordsFollow } from "./domain/words.ts"
 import { cameForward, noteFront, takeFirst, withKnown } from "./machines/known.ts"
 import { besideChanges, outcomes } from "./machines/watch.ts"
 import {
@@ -1352,6 +1353,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   pins: [],
   pinRev: 0,
   drafts: {},
+  wordsOf: {},
   draftMentions: {},
   mention: null,
   mentionModels: {},
@@ -1561,7 +1563,7 @@ export const App = Html.component({
     const fromChanges = first.kind === "agent" && first.tab === "changes"
     const plain: { -readonly [K in keyof AppModel]: AppModel[K] } = {
       // On a page of several machines, what it knows already of the one that has come forward.
-      ...withKnown(initialModel($.props.route, $.props.now)),
+      ...wordsFollow(withKnown(initialModel($.props.route, $.props.now))),
       openAsk: $.props.openAsk ?? null,
       // A reload onto a job's tab is that tab opened, too.
       ...(first.kind === "job" ? { jobTabs: { [first.name]: first.tab } } : {}),
@@ -3036,7 +3038,7 @@ export const App = Html.component({
           (base, one) => withPane(base, pageOf(one), { selected: "browser", hidden: false }),
           shownKids,
         )
-        const next: AppModel = {
+        const next: AppModel = wordsFollow({
           ...shownSides,
           world: {
             ...world,
@@ -3057,7 +3059,7 @@ export const App = Html.component({
               )
             }),
           ),
-        }
+        })
         const awaiting = model.awaiting
         const arrived =
           awaiting === null
@@ -3124,13 +3126,15 @@ export const App = Html.component({
       case "ChangedMachines": {
         const next = holdCard(
           model,
-          withWorld({
-            others: message.others,
-            machineOrder: message.order,
-            machineNames: message.names,
-            page: message.page,
-            ...(message.front ? { front: message.front } : {}),
-          }),
+          wordsFollow(
+            withWorld({
+              others: message.others,
+              machineOrder: message.order,
+              machineNames: message.names,
+              page: message.page,
+              ...(message.front ? { front: message.front } : {}),
+            }),
+          ),
         )
         // The first word of a machine is what it had already, not what just came.
         const known = new Set((world.others ?? []).filter((one) => one.loaded).map((one) => one.id))
@@ -6172,7 +6176,6 @@ export const App = Html.component({
               : h.div
                   .class("view ground flex min-h-full flex-col p-6")
                   .children(Loading(h, "Loading the bot…"))
-          const session: View.Input<AppMessage, never> = BotSession(h, model, bot.name)
           const botTerminal = terminalOfBot(world.terminals, bot.name)
           const page = botPage(bot.name)
           const state = botState(world, bot)
@@ -6218,7 +6221,6 @@ export const App = Html.component({
               profiles: Object.keys(world.models?.profiles ?? {}),
             },
             slots: {
-              session,
               work,
             },
             onEmit: {

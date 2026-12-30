@@ -1038,6 +1038,15 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
         let can: Promise<ReadonlyArray<string>> | undefined
         let again: ReturnType<typeof setTimeout> | undefined
         let down: ReturnType<typeof setTimeout> | undefined
+        let over = false
+        /** An answer that was too slow, or none, isn't that it can do nothing: it is asked again. */
+        const learn = async (): Promise<ReadonlyArray<string>> => {
+          for (;;) {
+            const all = await readOffers((signal) => fetch("/api/offers", { signal }))
+            if (all.length > 0 || over) return all
+            await new Promise((resolve) => setTimeout(resolve, 2000))
+          }
+        }
         const open = () => {
           const next = new EventSource("/api/fleet")
           next.onmessage = (event) => {
@@ -1055,13 +1064,12 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
               Queue.offerUnsafe(changes, fleet)
               offerShell()
             } else
-              void (can ??= readOffers((signal) => fetch("/api/offers", { signal }))).then(
-                (all) => {
-                  setSaid(all)
-                  Queue.offerUnsafe(changes, fleet)
-                  offerShell()
-                },
-              )
+              void (can ??= learn()).then((all) => {
+                if (over) return
+                setSaid(all)
+                Queue.offerUnsafe(changes, fleet)
+                offerShell()
+              })
           }
           next.onerror = () => {
             down ??= setTimeout(() => Queue.offerUnsafe(changes, null), fleetGrace)
@@ -1073,6 +1081,7 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
         }
         open()
         return () => {
+          over = true
           clearTimeout(again)
           clearTimeout(down)
           source?.close()

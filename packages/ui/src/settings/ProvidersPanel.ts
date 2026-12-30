@@ -196,11 +196,20 @@ const newForDays = 7
 const isNew = (model: { addedAt?: string | undefined }, now: number): boolean =>
   model.addedAt !== undefined && now - Date.parse(model.addedAt) < newForDays * 86_400_000
 
-/** "read 12m ago", or why the last read failed. */
+/** Why its models couldn't be read, in words; what was answered, or wasn't, is behind Details. */
+const troubleOf = (error: string): string =>
+  /could not be reached|did not answer/.test(error)
+    ? "This address can't be reached. Is it right?"
+    : /answered (401|403)\b/.test(error)
+      ? "It doesn't take this key. Is it right?"
+      : /has no model list/.test(error)
+        ? "This address has no list of models. Is it right? If so, name its models by hand."
+        : "Its list of models couldn't be read."
+
+/** "read 12m ago". */
 const refreshedText = (provider: Provider, now: number): string | undefined => {
   const last = provider.refreshed
-  if (!last) return undefined
-  if (last.error) return `Couldn't refresh: ${last.error}`
+  if (!last || last.error) return undefined
   const minutes = Math.max(0, Math.round((now - Date.parse(last.at)) / 60_000))
   return minutes < 1
     ? "List read just now"
@@ -525,8 +534,23 @@ export const ProvidersPanel = Html.component({
             rows: providers.map((provider) => {
               const on = provider.models.filter((one) => one.available !== false).length
               const found = provider.api === "subscription" || provider.api === "codex"
+              const error = found ? undefined : provider.refreshed?.error
               return {
                 key: provider.name,
+                ...(error && {
+                  under: h.div
+                    .class("provider-trouble flex flex-col gap-1 text-12")
+                    .children(
+                      h.p.class("text-bad").children(troubleOf(error)),
+                      h.details.children(
+                        h.summary
+                          .class("w-fit cursor-pointer text-muted hover:text-strong")
+                          .attr("aria-label", `Details of ${provider.name}'s error`)
+                          .children("Details"),
+                        h.p.class("pt-1 font-mono wrap-anywhere text-muted").children(error),
+                      ),
+                    ),
+                }),
                 cells: [
                   h.span
                     .class("text-13 font-medium text-strong")
@@ -554,13 +578,7 @@ export const ProvidersPanel = Html.component({
                       Trunc(h, sourceOf(provider), "font-mono text-12 text-muted"),
                       !found &&
                         refreshedText(provider, now) !== undefined &&
-                        h.span
-                          .class(
-                            provider.refreshed?.error
-                              ? "text-12 text-ansi-red"
-                              : "text-12 text-muted",
-                          )
-                          .children(refreshedText(provider, now)!),
+                        h.span.class("text-12 text-muted").children(refreshedText(provider, now)!),
                     ),
                   h.span
                     .class("text-13 whitespace-nowrap")

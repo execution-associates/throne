@@ -12,6 +12,8 @@ import { script, vars } from "./outside.ts"
 
 const whose = { "x-test-account": "account-ann-1", "x-test-person": "1" }
 
+/** Set to hold an answer back, by the path that is asked for, or to give another. */
+let holds: ((path: string) => Promise<Response | void> | undefined) | undefined
 let built = ""
 let chrome = ""
 let browser: Browser
@@ -63,6 +65,8 @@ const site = Bun.serve<{ to: string; peer?: WebSocket }>({
         held.add(pathname)
         signal.addEventListener("abort", () => held.delete(pathname))
       }
+      const other = await holds?.(pathname)
+      if (other) return other
       const got = await fetch(to, { method, headers, body, signal }).catch(
         // The page left before it was answered.
         () => new Response(null, { status: 502 }),
@@ -393,6 +397,30 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
   await remove()
   await shows(page, "Removed reef")
   expect(await names()).toEqual(["tide"])
+  // One whose service fails, however long it goes on about it, can still be mended and removed there.
+  hosts.set("tide.example", () => new Response("no such reef ".repeat(30), { status: 500 }))
+  await page.evaluate(() =>
+    document.querySelector<HTMLElement>(`[aria-label^="Read tide's models"]`)!.click(),
+  )
+  await page.waitForFunction(
+    () => document.querySelector(".provider-trouble")?.textContent?.includes("no such reef"),
+    { timeout: 20_000 },
+  )
+  await shows(page, "Its list of models couldn't be read.")
+  expect(
+    await page.evaluate(() => {
+      const table = document.querySelector(".providers-table")!.parentElement!
+      const last = document.querySelector('[aria-label="Remove tide"]')!
+      return [
+        table.scrollWidth <= table.clientWidth,
+        last.getBoundingClientRect().right <= table.getBoundingClientRect().right,
+      ]
+    }),
+  ).toEqual([true, true])
+  if (shots) {
+    await page.evaluate(() => document.querySelector("details")!.setAttribute("open", ""))
+    await page.screenshot({ path: `${shots}/provider-trouble.png` })
+  }
   // Two screens, and what each chose of how it looks.
   const looks = async () => (await ann.ask("GET", "/api/appearance")).body.appearance
   await page.goto(`${at}/settings/appearance`)
@@ -463,11 +491,49 @@ test("a bot that an agent made shows, is talked to on its page, asks there, and 
   await shows(page, "1 running")
   await page.goto(`${at}/bot/harbor`)
   await shows(page, "Nothing said yet.")
-  const composer = '[contenteditable="true"],textarea'
-  // It is drawn again as the session's first news comes.
-  await Bun.sleep(1000)
+  // Loaded again, with each answer that says something of the bot held back: what is typed as soon as
+  // there is a box stays there, and the box under the keys is one and the same.
+  const composer = "textarea.compose-field"
+  // And what the machine offers fails at first, which isn't that it offers nothing.
+  let letGo = () => {}
+  const later = new Promise<void>((done) => (letGo = done))
+  let failed = 0
+  holds = (path) =>
+    path === "/api/offers" && failed++ === 0
+      ? Promise.resolve(new Response(null, { status: 502 }))
+      : /^\/api\/chat\/bots$|transcript/.test(path)
+        ? later
+        : undefined
+  await page.goto(`${at}/bot/harbor`)
+  const box = (await page.waitForSelector(`${composer}:not([disabled])`))!
+  await box.click()
+  await page.keyboard.type("how is ")
+  letGo()
+  holds = undefined
+  await shows(page, "Nothing said yet.")
+  await Bun.sleep(500)
+  await page.keyboard.type("the ")
+  const has = () =>
+    page.evaluate((one) => {
+      const now = document.querySelector<HTMLTextAreaElement>("textarea.compose-field")
+      return [now?.value, now === one && document.activeElement === now, now?.dataset.chatDraft]
+    }, box)
+  const [words, same, id] = await has()
+  expect([words, same]).toEqual(["how is the ", true])
+  // The bot starts again under it, in another terminal: the words are the bot's.
+  expect((await ann.ask("POST", "/api/bots/harbor/restart")).status).toBe(200)
+  await page.waitForFunction(
+    (was) => {
+      const now = document.querySelector<HTMLTextAreaElement>("textarea.compose-field")
+      return now && !now.disabled && now.dataset.chatDraft !== was
+    },
+    { timeout: 20_000 },
+    id,
+  )
+  expect((await has())[0]).toBe("how is the ")
   await page.locator(composer).click()
-  await page.keyboard.type("how is the sea")
+  await page.keyboard.press("End")
+  await page.keyboard.type("sea")
   await page.keyboard.press("Enter")
   await shows(page, "Shall I look at the buoy?")
   await shot("asks")

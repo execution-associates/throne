@@ -110,6 +110,8 @@ export const openCloud = (
       }
       times = now.times
       if (now.open) await learn()
+      // It said nothing of what it can do, or too late: that is a bad connection, and looked at again.
+      if (now.open && !self.offers?.length) return reached({ at: "offline", since: heard })
       reached({ at: now.open ? "open" : "locked" })
     } catch {
       if (reach()?.at !== "locked") reached({ at: "offline", since: heard })

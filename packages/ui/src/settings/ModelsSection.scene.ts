@@ -511,4 +511,21 @@ describe("Settings › Models › Providers in the cloud", () => {
       )
     }),
   )
+
+  it.effect("an account that can't be reached says so under its row, the rest behind Details", () =>
+    Effect.gen(function* () {
+      const said = (error: string) => ({
+        open: "providers" as const,
+        providers: [{ ...refuseless, refreshed: { at: "2026-12-30T00:00:00Z", error } }],
+      })
+      const long = `models.example could not be reached: ${"dns lookup failed ".repeat(20)}`
+      const s = yield* HtmlScene.make(ProvidersPanel, said(long))
+      s.expect(Locator.text("This address can't be reached. Is it right?")).toExist()
+      const table = HtmlLocator.role("table", { name: "Providers" })
+      s.expect(table).toHaveText(/1 of 1 on.*Edit.*Remove.*can't be reached.*Details.*dns lookup/s)
+      s.expect(button("Edit refuseless")).toExist().expect(button("Remove refuseless")).toExist()
+      s.props(said("models.example answered 401: no"))
+      s.expect(Locator.text("It doesn't take this key. Is it right?")).toExist()
+    }),
+  )
 })
