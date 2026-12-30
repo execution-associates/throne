@@ -269,6 +269,11 @@ test("its folder is made only once the site's other hosts are named, and says wh
     store: false,
   })
   expect(await Bun.file(join(out, "background.js")).text()).toContain("pages.example")
+  // A site that has no such hosts says so in a word, and only by itself: beside a host it is no name.
+  const beside = await make("--never", "none", "--never", "docs.example")
+  expect([beside.code, beside.said]).toEqual([1, expect.stringContaining("none")])
+  expect((await make("--never", "none")).code).toBe(0)
+  expect(await Bun.file(join(out, "made-for.json")).json()).toMatchObject({ never: [] })
 })
 
 test("Chrome gives it no site by itself, and each that the person lists by name", async () => {

@@ -2,6 +2,7 @@
 // packed for its store.
 //   bun packages/cloud/scripts/extension.ts <folder> <the site's origin> [another]
 //     --never sign-in=<host> --never frames=<host> --never shares=<host> [--never <host>] [--store]
+// or --never none, where the site has no such host.
 // Only pages of these origins may speak to it. --never names the hosts that no agent gets to beside
 // those, whatever the person allows (`needed`), and any other. --store leaves out the key, which Chrome's
 // store doesn't take. made-for.json in the folder says what it was made for. Its id is what the site
@@ -27,8 +28,15 @@ const needed = {
   frames: "where the pages that agents make are shown",
   shares: "where pages are shared",
 } as const
-/** The hosts that --never names; fails where one that is needed is not. */
+/**
+ * The hosts that --never names; fails where one that is needed is not. `none` by itself: the site has
+ * none of them, said on purpose.
+ */
 export function hostsNamed(given: ReadonlyArray<string>): ReadonlyArray<string> {
+  if (given.includes("none")) {
+    if (given.length === 1) return []
+    throw new Error("--never none stands alone: beside others, say none for each it is true of")
+  }
   const named = new Map<string, string>()
   const hosts = given.flatMap((one) => {
     const [, what, said] = /^([a-z-]+)=(.*)$/.exec(one) ?? [undefined, "", one]
