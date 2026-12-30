@@ -528,4 +528,87 @@ describe("Settings › Models › Providers in the cloud", () => {
       s.expect(Locator.text("It doesn't take this key. Is it right?")).toExist()
     }),
   )
+
+  it.effect("an account that is there again is filled in from how it is, and can be saved", () =>
+    Effect.gen(function* () {
+      const at = (host: string): Provider => ({
+        name: "x",
+        baseUrl: `https://${host}.example`,
+        api: "openai-chat",
+        key: "env:ONE",
+        models: [{ id: "big" }],
+      })
+      const of = (...list: ReadonlyArray<Provider>) => ({ open: "providers" as const, providers: list })
+      const s = yield* HtmlScene.make(ProvidersPanel, of(at("one")))
+      const args = () =>
+        s.pending[0]!.command.args as Record<"providers" | "was", ReadonlyArray<Provider>>
+      const save = () => s.click(button("Save")).expectExact(SaveProviders)
+      const moved = () =>
+        s
+          .resolve(SaveProviders, ProvidersPanelMessage.Failed({ reason: "moved", moved: true }))
+          .emitted(SettingsSectionEvents.Changed({ what: "providers" }))
+      s.click(button("Edit x"))
+      // Models found at an address are that address's.
+      s.click(button("Find its models")).resolve(
+        ProbeModels,
+        ProvidersPanelMessage.SucceededFind({ ids: ["of-one"] }),
+      )
+      save()
+      moved()
+      s.props(of())
+      save()
+      assert.deepStrictEqual(args().was, [])
+      moved()
+      s.props(of(at("three")))
+      s.expect(field("Endpoint")).toHaveValue("https://three.example")
+      s.expect(Locator.text("of-one")).toBeAbsent()
+      save()
+      assert.deepStrictEqual(args().was, [at("three")])
+      assert.strictEqual(args().providers[0]?.baseUrl, "https://three.example")
+      assert.notInclude(
+        args().providers[0]!.models.map((one) => one.id),
+        "of-one",
+      )
+      s.resolve(SaveProviders, ProvidersPanelMessage.SucceededSave({ text: "Saved x" })).emitted(
+        SettingsSectionEvents.Changed({ what: "providers" }),
+        SettingsSectionEvents.Noticed({ text: "Saved x" }),
+      )
+    }),
+  )
+
+  it.effect("the retries go up and down again before the first is answered: they are down", () =>
+    Effect.gen(function* () {
+      const read = { ...fallbacks, policy: { ...fallbacks.policy, retries: 2 } }
+      const s = yield* HtmlScene.make(FallbacksPanel, {
+        open: "fallbacks",
+        fallbacks: read,
+        models: [],
+        now: 0,
+      })
+      s.fire(HtmlLocator.label("Retries first"), "change", { value: "3" })
+      s.fire(HtmlLocator.label("Retries first"), "change", { value: "2" })
+      const sent = () =>
+        s.pending.map((one) => {
+          const { was, policy } = one.command.args as Record<
+            "was" | "policy",
+            { policy: { retries: number }; retries: number }
+          >
+          return [was.policy.retries, policy.retries]
+        })
+      assert.deepStrictEqual(sent(), [
+        [2, 3],
+        [3, 2],
+      ])
+      for (const retries of [3, 2]) {
+        const now = { ...read, policy: { ...read.policy, retries } }
+        s.resolve(
+          SaveFallbacks,
+          FallbacksPanelMessage.SucceededSave({ fallbacks: now, text: "Saved" }),
+        ).emitted(
+          FallbacksPanelEvents.Saved({ fallbacks: now }),
+          FallbacksPanelEvents.Noticed({ text: "Saved" }),
+        )
+      }
+    }),
+  )
 })

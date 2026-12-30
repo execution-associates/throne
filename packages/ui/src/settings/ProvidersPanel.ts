@@ -148,11 +148,19 @@ const draftOf = (provider: Provider): Draft => ({
 })
 /**
  * The form once what it was filled from is another: what the person typed stays, and the rest is how
- * it is now. A key that they typed was for the address that stood over it, so it goes where that is
- * another now. One that is gone by now is made anew when it is saved.
+ * it is now. A key that they typed was for the address that stood over it, and so were the models
+ * found there, so they go where that is another now. One that is gone by now is made anew when it is saved.
  */
 const refilled = <
-  M extends { editing: string | null; read: Provider | null; draft: Draft; manual: boolean },
+  M extends {
+    editing: string | null
+    read: Provider | null
+    gone: boolean
+    draft: Draft
+    manual: boolean
+    found: ReadonlyArray<unknown> | null
+    findError: string | null
+  },
 >(
   model: M,
   providers: ReadonlyArray<Provider>,
@@ -160,11 +168,12 @@ const refilled = <
   if (model.editing === null || model.read === null) return model
   const now = providers.find((one) => one.name === model.read!.name) ?? null
   if (now === null) {
+    if (model.gone) return model
     // Its models are as good as typed by hand, so that it can be saved as it stands.
     const models = [...new Set([model.draft.models, ...model.read.models.map((one) => one.id)])]
       .filter((one) => one !== "")
       .join(", ")
-    return { ...model, read: null, manual: true, draft: { ...model.draft, models } }
+    return { ...model, gone: true, manual: true, draft: { ...model.draft, models } }
   }
   const [was, is] = [draftOf(model.read), draftOf(now)]
   const draft = Object.fromEntries(
@@ -173,8 +182,9 @@ const refilled = <
       value === was[slot as keyof Draft] ? is[slot as keyof Draft] : value,
     ]),
   ) as Draft
-  const elsewhere = draft.baseUrl !== model.draft.baseUrl
-  return { ...model, read: now, draft: elsewhere ? { ...draft, key: is.key } : draft }
+  const next = { ...model, read: now, gone: false, draft }
+  if (draft.baseUrl === model.draft.baseUrl && draft.api === model.draft.api) return next
+  return { ...next, draft: { ...draft, key: is.key }, found: null, findError: null }
 }
 
 const blank: Draft = { name: "", api: "openai-chat", baseUrl: "", key: "", models: "" }
@@ -255,8 +265,10 @@ export const ProvidersPanel = Html.component({
     open: Schema.NullOr(Schema.String),
     /** The form: "new", or the name being edited; null when closed. */
     editing: Schema.NullOr(Schema.String),
-    /** What the form was filled from; null for a new one, and for one that is gone by now. */
+    /** What the form was filled from; null for a new one. */
     read: Schema.NullOr(Provider),
+    /** That one is gone by now: saving makes it anew. */
+    gone: Schema.Boolean,
     /** It was changed somewhere else meanwhile: the form is to be filled from how it is now. */
     moved: Schema.Boolean,
     draft: Draft,
@@ -282,6 +294,7 @@ export const ProvidersPanel = Html.component({
       open: null,
       editing: null,
       read: null,
+      gone: false,
       moved: false,
       draft: blank,
       busy: false,
@@ -308,6 +321,7 @@ export const ProvidersPanel = Html.component({
       $.evolve({
         editing: "new",
         read: null,
+        gone: false,
         moved: false,
         draft: blank,
         error: null,
@@ -321,6 +335,7 @@ export const ProvidersPanel = Html.component({
       return $.evolve({
         editing: name,
         read: provider,
+        gone: false,
         moved: false,
         error: null,
         found: null,
@@ -409,7 +424,7 @@ export const ProvidersPanel = Html.component({
       // The one that is edited as the form was filled from it: what became of it since is throne's to say.
       const edited = editing === "new" ? undefined : editing
       const others = saved($.props.providers).filter((one) => one.name !== edited)
-      const kept = read === null ? undefined : saved([read])[0]
+      const kept = read === null || $.model.gone ? undefined : saved([read])[0]
       const before = kept ? [...others, kept] : others
       const found = $.model.found ?? []
       // Every model found is saved, so a later refresh does not offer it again as

@@ -4207,8 +4207,8 @@ export const App = Html.component({
       case "ChangedChatFile": {
         const held = model.chatFiles[message.id] ?? []
         const at = held.findIndex((one) => one.key === message.file.key)
-        // A file removed while it was still going stays removed when its upload ends.
-        if (at === -1 && message.file.state !== "sending") return model
+        // A file removed while it was still going stays removed as its upload goes on and ends.
+        if (at === -1 && (message.file.state !== "sending" || message.file.sent > 0)) return model
         const files =
           at === -1
             ? [...held, message.file]

@@ -80,6 +80,11 @@ test("a key goes nowhere but where it was given for: address, key and headers ar
       expect(() => providersAfter([now], { was: [a], sent: [provider("a", mine)] })).toThrow(
         ProvidersMoved,
       )
+  // A header that was added meanwhile was for the address there was: it goes to no other.
+  const token = { ...a, headers: { "x-token": "of one" } }
+  expect(() =>
+    providersAfter([token], { was: [a], sent: [provider("a", { baseUrl: "https://two.example" })] }),
+  ).toThrow(ProvidersMoved)
   // What only one of them touched is as that one left it, whole.
   expect(providersAfter([moved], { was: [a], sent: [a] })).toEqual([moved])
   expect(providersAfter([a], { was: [a], sent: [moved] })).toEqual([moved])

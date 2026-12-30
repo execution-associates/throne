@@ -222,7 +222,7 @@ export const LoadAppearance = Command.make("app/LoadAppearance", {}, () =>
     if (!answer.ok) return AppMessage.LostAppearance({ absent: answer.status === 404 })
     try {
       const read = decodeAppearance(answer.body)
-      looks.read(read.appearance)
+      looks().read(read.appearance)
       return AppMessage.LoadedAppearance({
         appearance: read.appearance,
         themes: (read.themes ?? []).flatMap((raw) => {
@@ -243,15 +243,30 @@ export const LoadAppearance = Command.make("app/LoadAppearance", {}, () =>
  * file. `was` lets throne change what this page did alone, so that what another screen chose stays;
  * an earlier throne looks at the rest alone.
  */
-const looks = new Saver<Appearance, ReadonlyArray<ThemeDef>>(async (appearance, was, themes) => {
-  const answer = await client.request("PUT", "/api/appearance", { appearance, was, themes })
-  if (!answer.ok) return { ok: false, reason: answer.reason }
-  try {
-    return { ok: true, now: decodeAppearance(answer.body).appearance }
-  } catch {
-    return { ok: true, now: appearance }
-  }
-}, Equal.equals)
+const looksOn = (by: Steady) =>
+  new Saver<Appearance, ReadonlyArray<ThemeDef>>(async (appearance, was, themes) => {
+    const answer = await client.request(
+      "PUT",
+      "/api/appearance",
+      { appearance, was, themes },
+      false,
+      by,
+    )
+    if (!answer.ok) return { ok: false, reason: answer.reason }
+    try {
+      return { ok: true, now: decodeAppearance(answer.body).appearance }
+    } catch {
+      return { ok: true, now: appearance }
+    }
+  }, Equal.equals)
+/** One for each time a machine is in front: what waits as another comes there is still that one's. */
+const savers = new WeakMap<Steady, ReturnType<typeof looksOn>>()
+const looks = () => {
+  const by = steady()
+  let its = savers.get(by)
+  if (!its) savers.set(by, (its = looksOn(by)))
+  return its
+}
 
 /** Deletes a person's own theme: its file in the themes folder goes, after what was saved of it. */
 export const DeleteThemeFile = Command.make(
@@ -259,8 +274,9 @@ export const DeleteThemeFile = Command.make(
   { args: { id: Schema.String } },
   ({ id }) =>
     Effect.promise(async () => {
-      const answer = await looks.after(() =>
-        client.request("DELETE", `/api/themes/${encodeURIComponent(id)}`),
+      const by = steady()
+      const answer = await looks().after(() =>
+        client.request("DELETE", `/api/themes/${encodeURIComponent(id)}`, undefined, false, by),
       )
       return answer.ok ? Component.noop : message(`Theme not deleted: ${answer.reason}`, true)
     }),
@@ -278,7 +294,7 @@ export const SaveAppearance = Command.make(
   { args: appearanceArgs },
   ({ appearance, from, themes }) =>
     Effect.promise(async () => {
-      const answer = await looks.save(appearance, from, themes)
+      const answer = await looks().save(appearance, from, themes)
       if (answer === undefined) return Component.noop
       return answer.ok
         ? AppMessage.SavedAppearance({ sent: appearance, appearance: answer.now })
@@ -295,9 +311,10 @@ export const SaveAppearanceThenUsage = Command.make(
   { args: appearanceArgs },
   ({ appearance, from, themes }) =>
     Effect.promise(async () => {
-      const answer = await looks.save(appearance, from, themes)
+      const its = looks()
+      const answer = await its.save(appearance, from, themes)
       // A newer one went in its place, and throne has it once that is saved.
-      if (answer === undefined) await looks.after(async () => undefined)
+      if (answer === undefined) await its.after(async () => undefined)
       if (answer?.ok === false) return message(`Appearance not saved: ${answer.reason}`, true)
       const read = await client.loadUsage()
       return read.ok

@@ -153,7 +153,27 @@ const refilled = <
   return { ...model, read: now, steps: touched ? model.steps : [...(now ?? [])] }
 }
 
-const wasOf = ({ chains, policy }: Fallbacks) => ({ chains, policy })
+/**
+ * A change of the policy, saved at once. It is one of what this page sent last, where the answer to
+ * that is still to come: up and down again is down, though the page was never told of the up.
+ */
+const policySaved = <M extends { sent: FallbackPolicy | null; saving: number }>(
+  model: M,
+  { chains, policy: read }: Fallbacks,
+  change: Partial<FallbackPolicy>,
+) => {
+  const was = model.sent ?? read
+  const policy = { ...was, ...change }
+  return {
+    model: { ...model, sent: policy, saving: model.saving + 1 },
+    save: SaveFallbacks.make({
+      was: { chains, policy: was },
+      chains,
+      policy,
+      text: "Saved the fallback policy",
+    }),
+  }
+}
 
 const ago = (now: number, at: number): string => {
   const minutes = Math.max(0, Math.round((now - at) / 60_000))
@@ -186,6 +206,10 @@ export const FallbacksPanel = Html.component({
     read: Schema.NullOr(Schema.Array(Schema.String)),
     /** They were changed somewhere else meanwhile: the form is to be filled from how they are now. */
     moved: Schema.Boolean,
+    /** The policy this page sent last, while any answer is still to come: the next change is one of that. */
+    sent: Schema.NullOr(FallbackPolicy),
+    /** How many are on their way. */
+    saving: Schema.Number,
     busy: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
     confirming: Schema.NullOr(Schema.String),
@@ -201,6 +225,8 @@ export const FallbacksPanel = Html.component({
       steps: [],
       read: null,
       moved: false,
+      sent: null,
+      saving: 0,
       busy: false,
       error: null,
       confirming: null,
@@ -209,56 +235,29 @@ export const FallbacksPanel = Html.component({
     props.fallbacks !== previous.fallbacks ? M.SawFallbacks() : undefined,
   update: {
     ToggledTrigger: ($, { trigger }) => {
-      const { policy, chains } = $.props.fallbacks
-      const next = {
-        ...policy,
-        triggers: { ...policy.triggers, [trigger]: !policy.triggers[trigger] },
-      }
-      return $.run(
-        SaveFallbacks.make({
-          was: wasOf($.props.fallbacks),
-          chains,
-          policy: next,
-          text: "Saved the fallback policy",
-        }),
-      )
+      const { triggers } = $.model.sent ?? $.props.fallbacks.policy
+      const { model, save } = policySaved($.model, $.props.fallbacks, {
+        triggers: { ...triggers, [trigger]: !triggers[trigger] },
+      })
+      return $.set(model).run(save)
     },
     EditedRetries: ($, { value }) => {
       const retries = Number(value)
       if (!Number.isInteger(retries) || retries < 0 || retries > 5) return $.model
-      const { policy, chains } = $.props.fallbacks
-      return $.run(
-        SaveFallbacks.make({
-          was: wasOf($.props.fallbacks),
-          chains,
-          policy: { ...policy, retries },
-          text: "Saved the fallback policy",
-        }),
-      )
+      const { model, save } = policySaved($.model, $.props.fallbacks, { retries })
+      return $.set(model).run(save)
     },
     PickedAfterwards: ($, { value }) => {
-      const { policy, chains } = $.props.fallbacks
-      return $.run(
-        SaveFallbacks.make({
-          was: wasOf($.props.fallbacks),
-          chains,
-          policy: { ...policy, afterwards: value === "stay" ? "stay" : "return" },
-          text: "Saved the fallback policy",
-        }),
-      )
+      const { model, save } = policySaved($.model, $.props.fallbacks, {
+        afterwards: value === "stay" ? "stay" : "return",
+      })
+      return $.set(model).run(save)
     },
     EditedRest: ($, { value }) => {
       const restMinutes = Number(value)
       if (!(restMinutes > 0 && restMinutes <= 1440)) return $.model
-      const { policy, chains } = $.props.fallbacks
-      return $.run(
-        SaveFallbacks.make({
-          was: wasOf($.props.fallbacks),
-          chains,
-          policy: { ...policy, restMinutes },
-          text: "Saved the fallback policy",
-        }),
-      )
+      const { model, save } = policySaved($.model, $.props.fallbacks, { restMinutes })
+      return $.set(model).run(save)
     },
     ClickedAdd: ($) => {
       const free = $.props.models.filter((one) => $.props.fallbacks.chains[one] === undefined)
@@ -312,13 +311,14 @@ export const FallbacksPanel = Html.component({
       if (busy || editing === null) return $.model
       if (from === "") return $.evolve({ error: "Pick the model these are fallbacks for." })
       if (steps.length === 0) return $.evolve({ error: "Add at least one fallback." })
-      const { policy, chains } = $.props.fallbacks
+      const { chains } = $.props.fallbacks
+      const policy = $.model.sent ?? $.props.fallbacks.policy
       // The one that is edited as the form was filled from it: what became of it since is throne's to say.
       const { [from]: _now, ...others } = chains
       const { read } = $.model
       const was = editing === "new" ? chains : read ? { ...others, [from]: read } : others
       const next = { ...others, [from]: steps }
-      return $.evolve({ busy: true, error: null }).run(
+      return $.evolve({ busy: true, error: null, saving: (n) => n + 1 }).run(
         SaveFallbacks.make({
           was: { chains: was, policy },
           chains: next,
@@ -330,12 +330,13 @@ export const FallbacksPanel = Html.component({
     ClickedRemove: ($, { model }) => $.evolve({ confirming: model }),
     ClickedKeep: ($) => $.evolve({ confirming: null }),
     ClickedConfirmRemove: ($, { model }) => {
-      const { policy, chains } = $.props.fallbacks
+      const { chains } = $.props.fallbacks
+      const policy = $.model.sent ?? $.props.fallbacks.policy
       const next = { ...chains }
       delete next[model]
-      return $.evolve({ confirming: null }).run(
+      return $.evolve({ confirming: null, saving: (n) => n + 1 }).run(
         SaveFallbacks.make({
-          was: wasOf($.props.fallbacks),
+          was: { chains, policy },
           chains: next,
           policy,
           text: `Removed ${model}'s fallbacks`,
@@ -343,27 +344,34 @@ export const FallbacksPanel = Html.component({
       )
     },
     SucceededSave: ($, { fallbacks, text }) =>
-      $.evolve({ busy: false, editing: null }).emit(
+      $.evolve({ busy: false, editing: null, saving: (n) => n - 1 }).emit(
         FallbacksPanelEvents.Saved({ fallbacks }),
         FallbacksPanelEvents.Noticed({ text }),
       ),
     Failed: ($, { reason, moved }) => {
-      if (!moved) return $.evolve({ busy: false, error: reason })
+      // What was refused isn't so: the next change is one of what is there.
+      if (!moved)
+        return $.evolve({ busy: false, error: reason, sent: null, saving: (n) => n - 1 })
       return $.set({
         ...refilled($.model, $.props.fallbacks.chains),
+        sent: null,
+        saving: $.model.saving - 1,
         busy: false,
         error: reason,
         moved: true,
       }).emit(FallbacksPanelEvents.Moved())
     },
-    SawFallbacks: ($) =>
-      $.model.moved
-        ? $.set({ ...refilled($.model, $.props.fallbacks.chains), moved: false })
-        : $.model,
+    SawFallbacks: ($) => {
+      const model = $.model.saving > 0 ? $.model : { ...$.model, sent: null }
+      return $.set(
+        model.moved ? { ...refilled(model, $.props.fallbacks.chains), moved: false } : model,
+      )
+    },
   },
   view: (h, model) => {
     const { fallbacks, models, now } = h.props
-    const { policy, chains } = fallbacks
+    const { chains } = fallbacks
+    const policy = model.sent ?? fallbacks.policy
     const triggers = Trigger.literals
     const recentOf = (from: string): string => {
       const events = fallbacks.recent.filter((one) => one.requested === from)

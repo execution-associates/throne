@@ -128,6 +128,15 @@ test("on another machine what goes wrong is said, and nothing of it stays", asyn
   const folder = remoteFolder(poor, "reef", dir)
   expect(await folder.swap("x", "one", "two")).toBe(true)
   expect(await folder.swap("x", "one", "three")).toBe(false)
+  // A Mac's head takes no 0, and an empty file is mended all the same.
+  await rm(join(bin, "head"))
+  await writeFile(
+    join(bin, "head"),
+    `#!/bin/sh\n[ "$2" -gt 0 ] || { echo "illegal byte count" >&2; exit 1; }\nexec ${which("head")} "$@"\n`,
+    { mode: 0o755 },
+  )
+  await writeFile(file, "")
+  expect(await folder.swap("x", "", "two")).toBe(true)
   await rm(join(bin, "chmod"))
   await expect(editFile(folder, "x", () => "three")).rejects.toThrow(/chmod/)
   await expect(folder.write("x", "three")).rejects.toThrow(/chmod/)

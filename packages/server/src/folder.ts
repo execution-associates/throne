@@ -165,7 +165,8 @@ cat > "$t"
 chmod "$2" "$t"
 mv "$t" "$1"`
 /**
- * What it said (`$3` bytes; none for no file) comes before what it is to say. 3 is said for one
+ * What it said (`$3` bytes; none for no file) comes before what it is to say. A Mac's head takes no
+ * 0. 3 is said for one
  * thing alone: the file says another. Whatever else goes wrong ends it with its own words.
  */
 const swapLine = `set -e; umask 077
@@ -177,7 +178,7 @@ tail -c "+$(($3 + 1))" "$t.all" > "$t"
 chmod "$2" "$t"
 if [ "$4" = there ]; then
   [ -e "$1" ] || exit 3
-  was=$(head -c "$3" "$t.all" && echo x)
+  was=$({ [ "$3" -eq 0 ] || head -c "$3" "$t.all"; } && echo x)
   now=$(cat "$1" && echo x)
   [ "$was" = "$now" ] || exit 3
 else

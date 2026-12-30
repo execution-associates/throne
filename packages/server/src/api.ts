@@ -4228,7 +4228,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "update_providers",
       description:
-        "Add or change the model gateway's providers, each by its name. One that isn't given stays, and so do models that aren't; kept names those, and remove what goes. A key is a reference (op://… or env:NAME). Models need not be listed by hand: a new provider, or one whose endpoint or key changed, has its model list read from the endpoint right after (refresh_provider_models; probe_provider_models reads one before saving).",
+        "Add or change the model gateway's providers, each by its name. One that isn't given stays, and so do models that aren't; kept names those, and remove what goes. Where a key is kept as secret:KEPT-<name>, a new provider given with another's is that one under a new name, and the old name goes unless it is given too. A key is a reference (op://… or env:NAME). Models need not be listed by hand: a new provider, or one whose endpoint or key changed, has its model list read from the endpoint right after (refresh_provider_models; probe_provider_models reads one before saving).",
       method: "PUT",
       path: "providers",
       input: S.Struct({

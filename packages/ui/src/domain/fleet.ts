@@ -67,11 +67,20 @@ export const machineOf = (address: string): string | null => {
 export const botOf = (terminal: Terminal): string | null =>
   isBot(terminal) ? (terminal.labels["throne.bot"] ?? terminal.name) : null
 
-/** A running bot's terminal. */
+/** A running bot's terminal: the newest, where the one before is still listed around a restart. */
 export const terminalOfBot = (
   terminals: ReadonlyArray<Terminal>,
   name: string,
-): Terminal | undefined => terminals.find((terminal) => terminal.live && botOf(terminal) === name)
+): Terminal | undefined =>
+  terminals.reduce<Terminal | undefined>(
+    (newest, one) =>
+      one.live &&
+      botOf(one) === name &&
+      (newest === undefined || one.createdMs > newest.createdMs)
+        ? one
+        : newest,
+    undefined,
+  )
 
 /** A home folder's name would only be a user's, so it is `~`. */
 const homeFolder = /^(\/home\/[^/]+|\/Users\/[^/]+|\/root)\/?$/
