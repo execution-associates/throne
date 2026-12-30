@@ -33,7 +33,7 @@ import {
 } from "../../../server/src/llm/providers.ts"
 import { readSecret, writeSecret } from "../../../server/src/secrets.ts"
 import { isPublic, standsFor } from "../public.ts"
-import type { ModelView } from "./model.ts"
+import { closedStatus, type ModelView } from "./model.ts"
 import { isKey, parsedOf, textOf } from "./given.ts"
 import { inTime } from "./time.ts"
 import { askOwn, type Own, type Quirks } from "./own-wire.ts"
@@ -56,7 +56,7 @@ const mostContext = 1_000_000
 const most = { providers: 20, list: 2_000_000, past: 50 }
 const listMs = 15_000
 
-/** Said where what is included is used up: what lets everything here go on, and where. */
+/** Said where what is included may not be asked: what lets everything here go on, and where. */
 export const wayOn =
   "To go on now, add an account of your own in Settings › Models, and set one of its models under Fallbacks there."
 
@@ -209,7 +209,7 @@ export class Accounts {
     again = false,
   ): Promise<ModelView | undefined> {
     const next = plan[plan.indexOf(failed) + 1]
-    if (!next) return undefined
+    if (!next || (why.status === closedStatus && failed.account === undefined)) return undefined
     const failure = {
       status: why.status,
       type: "",

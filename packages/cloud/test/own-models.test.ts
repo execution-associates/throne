@@ -258,6 +258,13 @@ test("with what is included used up, the person is told what to do; and then eve
     `What is included is used up. ${wayOn}`,
   )
   expect((await chain("included/model-large", "mine/big")).status).toBe(200)
+  // Of a machine that may ask nothing it is no advice, and no account of theirs stands in.
+  meter.no = { closed: "This machine is switched off." }
+  const asked = requests.length
+  await send(ann, address, "go on all the same")
+  expect((await stands(ann, address, "error")).status.msg).toBe("This machine is switched off.")
+  expect(requests.length).toBe(asked)
+  meter.no = "What is included is used up."
   await chain("included/model-tiny", "mine/big")
   await send(ann, address, "still nothing")
   await stands(ann, address, "error")

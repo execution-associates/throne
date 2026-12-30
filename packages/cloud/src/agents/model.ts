@@ -68,8 +68,11 @@ export interface Spent extends Asked {
   readonly cut: boolean
 }
 export interface Meter {
-  /** Why this call may not be made, in words for the person; null when it may. */
-  may(asked: Asked): Promise<string | null>
+  /**
+   * Why this call may not be made, in words for the person; null when it may. As `closed` it is said of
+   * the whole machine, such as one that is switched off: then no account of the person's own helps either.
+   */
+  may(asked: Asked): Promise<string | { readonly closed: string } | null>
   spent(spent: Spent): Promise<void>
 }
 
@@ -123,6 +126,9 @@ const saysBusy =
   /concurren\w* (request )?limit|too many (concurrent |simultaneous )?requests|rate.?limit|overloaded|at capacity/i
 export const turnedAway = (status: number, words: string): boolean =>
   status === 429 || status === 503 || status === 529 || saysBusy.test(words)
+
+/** The whole machine may ask nothing: nothing stands in, and there is no way on. */
+export const closedStatus = 423
 
 /** How providers say that a request is longer than the model reads. */
 export const saysTooLong =
@@ -291,7 +297,7 @@ export async function askModel(
   const no = await ledger.may(asked)
   if (no !== null) {
     calling.over()
-    return refusal(no, 402)
+    return typeof no === "string" ? refusal(no, 402) : refusal(no.closed, closedStatus)
   }
   if (stop.signal.aborted) {
     await end(nothing, false)
