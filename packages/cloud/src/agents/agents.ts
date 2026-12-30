@@ -23,6 +23,7 @@ import {
 import { asksModel, type Decision, NotNow } from "../../../server/src/decisions/rules.ts"
 import { judge } from "./decisions.ts"
 import { isBusy } from "./line.ts"
+import { Accounts, wayOn } from "./own.ts"
 import { askOnce, NoAnswer } from "./once.ts"
 import { AgentAsks } from "../../../server/src/agent-asks.ts"
 import type { Seal } from "../../../server/src/agent-secrets.ts"
@@ -43,7 +44,6 @@ import { PermissionAsks } from "../../../server/src/permission-asks.ts"
 import { pageOf, titleOf } from "../../../server/src/push.ts"
 import { Projects } from "../../../server/src/projects.ts"
 import { ReplyInbox } from "../../../server/src/replies.ts"
-import { readSecret, writeSecret } from "../../../server/src/secrets.ts"
 import { voiceActions } from "../../../server/src/voice.ts"
 import { Core, refuses } from "./core.ts"
 import { asAgent, type SecretsPart } from "../apps/secrets.ts"
@@ -69,7 +69,8 @@ const there = new Set(
   get_appearance update_appearance list_themes report_scheme get_usage
   list_bots get_bot create_bot update_bot delete_bot start_bot stop_bot restart_bot connect_bot
   send_bot read_bot_chat answer_bot
-  get_ui_state update_ui_state list_providers get_models list_profiles list_subagents
+  get_ui_state update_ui_state list_providers update_providers probe_provider_models
+  refresh_provider_models set_model_available get_fallbacks set_fallbacks get_models list_profiles list_subagents
   get_naming report_modal`.split(/\s+/),
 )
 /** And of a shell, where the deployment has one for its person's browser. */
@@ -93,6 +94,8 @@ export interface AgentsDeps {
   /** What agents may (limits.ts). */
   readonly most: Most
   /** Counts one that an agent or a job starts, or answers why it may not. */
+  /** The origins that are this deployment's own. */
+  readonly ours: ReadonlyArray<string>
   readonly mayTurn: () => Promise<Refusal | null>
   readonly mayDecide: () => Promise<Refusal | null>
   readonly mayAgent: () => Promise<Refusal | null>
@@ -135,14 +138,16 @@ class Archive extends ParkedAgents {
 /** What allows something, or says on whose key: the person does it, on throne's own page. No client, no tool. */
 const personal = new Set(
   `answer_permission press_dialog_key answer_question answer_questions
-  answer_bot set_allowed_tools set_model_key`.split(/\s+/),
+  answer_bot set_allowed_tools
+  update_providers probe_provider_models refresh_provider_models set_model_available set_fallbacks`.split(
+    /\s+/,
+  ),
 )
 const onlyThem = "Only the person allows this, on throne's own page."
 /** An ask that ran out wakes its agent: soon after soon, and it would never sleep. */
 const leastMinutes = 5
 /** The actions that this file adds. */
-const own = /_(allowed_tools|model_key)$/
-const keyName = "cloud:model-key"
+const own = /_allowed_tools$/
 const allowedKey = "cloud_allowed_tools"
 const askKey = "cloud_asks_first"
 
@@ -191,6 +196,8 @@ const asOwn = (tool: Tool, asking: AgentsDeps["asking"]): Tool => {
 
 /** How long one judgement may take, and when a busy model is asked again. */
 const judgingMs = 45_000
+/** And one that nothing may be spent on now. */
+const spentAgainMs = 3_600_000
 const busyAgainMs = 120_000
 
 export class Agents {
@@ -204,11 +211,20 @@ export class Agents {
 
   static async open(deps: AgentsDeps): Promise<Agents> {
     const here = await deps.net.models()
-    const { models } = here
+    const accounts = new Accounts({
+      db: deps.db,
+      sealer: deps.sealer,
+      ours: deps.ours,
+      included: here.models,
+      fetch: (request) => fetch(request),
+      hold: deps.hold,
+      changed: () => agents.moved(),
+    })
+    await accounts.load()
     const core = new Core({
       db: deps.db,
       ...(deps.shell ? { shell: deps.shell } : {}),
-      model: models[0]?.id ?? "",
+      model: () => accounts.models[0]?.id ?? "",
       mayAgent: deps.mayAgent,
       toBot: (bot, text) => deps.bots().hear(bot, text),
       mayTurn: deps.mayTurn,
@@ -223,7 +239,7 @@ export class Agents {
       },
     })
     await core.load()
-    const agents: Agents = new Agents(deps, core, here)
+    const agents: Agents = new Agents(deps, core, here, accounts)
     return agents
   }
 
@@ -231,13 +247,13 @@ export class Agents {
     private readonly deps: AgentsDeps,
     private readonly core: Core,
     private readonly here: Awaited<ReturnType<AgentHost["models"]>>,
+    private readonly accounts: Accounts,
   ) {
     const { db } = deps
-    const { models } = here
     this.turns = core.turns = new Turns({
       db,
       net: deps.net,
-      models,
+      accounts,
       agentOf: (session) => core.agentOf(session),
       status: (...args) => core.status(...args),
       shell: deps.shell !== undefined,
@@ -250,7 +266,6 @@ export class Agents {
       openAt: (session) => core.openAt(session),
       allowed: () => this.allowed(),
       masks: () => this.masks(),
-      key: () => this.key(),
       full: deps.full,
       about: async (session) => {
         const bot = await core.botOf(session)
@@ -328,12 +343,17 @@ export class Agents {
       throw new ActionError(refuses, 409)
     }
     const replies = new ReplyInbox(db, async () => ({ code: 0, stdout: "" }), Date.now, deps.log)
-    const { models } = this.here
+    const own = this.accounts
     const harness: Harness & { readonly id: "claude-sdk" } = {
       id: "claude-sdk",
       label: "Throne's own agent",
-      effortLevels: [...new Set(models.flatMap((one) => one.efforts ?? []))],
-      models: models.map((one) => one.id),
+      // The person's own come and go while the machine is up.
+      get effortLevels() {
+        return [...new Set(own.models.flatMap((one) => one.efforts ?? []))]
+      },
+      get models() {
+        return own.models.map((one) => one.id)
+      },
       aliases: {},
       planMode: false,
       advisor: false,
@@ -375,20 +395,23 @@ export class Agents {
         hostname: "cloud",
       }),
     ].filter(({ name }) => there.has(name) || !others.test(name))
+    const accounts = new Map(this.accounts.actions(all).map((one) => [one.name, one]))
     return [
       ...all.map((one) => (this.works(one.name) ? this.served(one) : { ...one, run: absent })),
       ...this.own(),
-    ].map((one) =>
-      personal.has(one.name)
-        ? {
-            ...one,
-            run: async (args: never) => {
-              if (speaker().by !== "person") throw new ActionError(onlyThem, 403)
-              return one.run(args)
-            },
-          }
-        : one,
-    )
+    ]
+      .map((one) => accounts.get(one.name) ?? one)
+      .map((one) =>
+        personal.has(one.name)
+          ? {
+              ...one,
+              run: async (args: never) => {
+                if (speaker().by !== "person") throw new ActionError(onlyThem, 403)
+                return one.run(args)
+              },
+            }
+          : one,
+      )
   }
 
   private served(one: ThroneAction): ThroneAction {
@@ -399,8 +422,11 @@ export class Agents {
         description:
           "Start an agent of Throne's own in the cloud with a prompt, complete enough to act on alone. It works by itself with Throne's tools (docs, jobs, the log, asks), public web pages and code it runs; it has files and pages of its own in the cloud, the connected apps' tools, and no repositories or programs. It works without stopping for permission, unless the person wants to be asked first. Returns its address, which the other tools take. An agent that calls this is the new one's parent (parent names another, null none).",
         run: async (args: never) => {
-          if (this.here.models.length === 0)
-            throw new ActionError("There is no model here for an agent to run on yet.", 503)
+          if (this.accounts.models.length === 0)
+            throw new ActionError(
+              `There is no model here for an agent to run on yet. ${wayOn}`,
+              503,
+            )
           return run(args)
         },
       }
@@ -426,7 +452,7 @@ export class Agents {
 
   /** What a machine has other ways for: which tools are always fine, and the person's own key. */
   private own(): ReadonlyArray<ThroneAction> {
-    const { db, sealer } = this.deps
+    const { db } = this.deps
     return [
       action({
         name: "get_allowed_tools",
@@ -483,37 +509,7 @@ export class Agents {
           return { tools, ask: await this.asksFirst() }
         },
       }),
-      action({
-        name: "get_model_key",
-        description:
-          "Whether the agents here run on an API key of the person's own, and whether one can be set. Never the key.",
-        method: "GET",
-        path: "agents/model-key",
-        run: async () => ({ set: (await this.key()) !== undefined, can: this.here.own }),
-      }),
-      action({
-        name: "set_model_key",
-        description:
-          'Set the person\'s own model API key, which the agents here then use, or "" to forget it. It is sealed in their database, and never shown again.',
-        method: "PUT",
-        path: "agents/model-key",
-        input: Schema.Struct({ key: Schema.String }),
-        strict: true,
-        run: async ({ key }) => {
-          const plain = key.trim()
-          if (plain !== "" && !this.here.own)
-            throw new ActionError("This throne takes no key of your own.", 409)
-          if (/[^\x21-\x7e]/.test(plain) || plain.length > 500)
-            throw new ActionError("that is not a key")
-          await writeSecret(db, keyName, plain === "" ? "" : sealer.seal(plain))
-          return { set: plain !== "" }
-        },
-      }),
     ]
-  }
-  private async key(): Promise<string | undefined> {
-    const kept = await readSecret(this.deps.db, keyName)
-    return kept === undefined ? undefined : this.deps.sealer.open(kept)
   }
   /** Off until the person turns it on: an agent that stops for each step is one they wait for. */
   private async asksFirst(): Promise<boolean> {
@@ -775,7 +771,6 @@ export class Agents {
     const refused = new Set(
       this.actions.map((one) => one.name).filter((name) => !this.works(name) && !own.test(name)),
     )
-    if (!this.here.own) refused.add("set_model_key")
     return actions.filter(({ name }) => !refused.has(name))
   }
   /** What a list of tools has. */
@@ -803,33 +798,37 @@ export class Agents {
   /** Why a rule can't ask these questions here; undefined when it can. */
   badDecision(decision: Decision): string | undefined {
     if (!asksModel(decision)) return undefined
-    if (this.here.decides.length === 0)
-      return "questions in words are not answered in the cloud yet: use rules on the item's fields, or a job that asks an agent"
+    if (this.judges.length === 0)
+      return "there is no model here that answers questions in words: add one in Settings › Models, or use rules on the item's fields"
     if (decision.model !== null)
       return `there is no decision model ${decision.model}: in the cloud Throne's own model judges, so name none`
     return badQuestions(decision.questions, "systemone")
   }
+  /**
+   * The models that judge: those that the deployment chose for it, and where it has none the first that
+   * agents are on. What stands in for each does so here too (own.ts, `plan`).
+   */
+  private get judges(): ReadonlyArray<string> {
+    const { decides } = this.here
+    return decides.length > 0 ? decides : this.accounts.models.slice(0, 1).map((one) => one.id)
+  }
   /** What a rule asks of an item in words. */
   async judge(state: unknown, questions: Questions): Promise<Decided> {
-    const { decides } = this.here
-    if (decides.length === 0) throw new DecisionError("questions in words are not answered here")
+    const { accounts } = this
+    const models = (await Promise.all(this.judges.map((one) => accounts.plan(one)))).flat()
+    if (models.length === 0) throw new DecisionError("questions in words are not answered here")
     const no = await this.deps.mayDecide()
     if (no) throw new NotNow(no.why, no.until ?? Date.now() + 3_600_000)
     // Less than an item is held for one question (push/deliver.ts): then it is asked about again.
     const stop = AbortSignal.timeout(judgingMs)
-    const [masks, key] = await Promise.all([this.masks(), this.key()])
+    const masks = await this.masks()
     return judge(
       (body) =>
         askOnce(
-          this.turns.line,
+          this.turns.ways,
           "aside",
-          this.deps.net,
-          decides,
-          {
-            agent: "decisions",
-            effort: "low",
-            ...(key === undefined ? {} : { key }),
-          },
+          [...new Set(models)],
+          { agent: "decisions", effort: "low" },
           maskText(JSON.stringify(body), masks),
           stop,
         ),
@@ -838,6 +837,8 @@ export class Agents {
     ).catch((error: unknown) => {
       if (stop.aborted || (error instanceof NoAnswer && isBusy(error.status)))
         throw new NotNow("the models are busy", Date.now() + busyAgainMs)
+      if (error instanceof NoAnswer && error.status === 402)
+        throw new NotNow(`${error.message} ${wayOn}`, Date.now() + spentAgainMs)
       throw error
     })
   }
@@ -849,11 +850,11 @@ export class Agents {
     const { values, missing } = await secrets.values(names, false, "throne", false)
     const [unread] = Object.keys(missing)
     if (unread !== undefined) throw new Error(`the secret ${unread} could not be read`)
-    const key = await this.key()
+    const keys = await this.accounts.keys()
     return [
       ...Object.entries(values).map(([name, value]) => ({ name, value })),
       ...(await secrets.extraMasks()),
-      ...(key === undefined ? [] : [{ name: "MODEL_KEY", value: key }]),
+      ...keys.map((value) => ({ name: "MODEL_KEY", value })),
     ]
   }
 

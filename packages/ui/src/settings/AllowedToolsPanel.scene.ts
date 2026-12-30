@@ -9,16 +9,9 @@ import {
   SaveAllowedTools,
 } from "./AllowedToolsPanel.ts"
 import { setSaid } from "../machines/machines.ts"
-import { SettingsSectionEvents } from "./events.ts"
-import {
-  LoadModelKey,
-  ModelKeyPanel,
-  ModelKeyPanelMessage as K,
-  SaveModelKey,
-} from "./ModelKeyPanel.ts"
 
 // A throne on no machine, which says that it has these.
-beforeAll(() => setSaid(["GET agents/allowed-tools", "PUT agents/model-key"]))
+beforeAll(() => setSaid(["GET agents/allowed-tools"]))
 afterAll(() => setSaid(undefined))
 
 const button = (name: string) => HtmlLocator.role("button", { name })
@@ -64,30 +57,6 @@ describe("Settings › Agents › Ask before acting", () => {
       s.resolve(LoadAllowedTools, M.Loaded({ loaded }))
       s.expect(HtmlLocator.role("alert")).toHaveText("Only the person allows this.")
       s.expect(Locator.text("On, but for 1 tool")).toExist()
-    }),
-  )
-})
-
-describe("Settings › Models › Your own key", () => {
-  it.effect("is typed, kept, never shown, and removed", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ModelKeyPanel, { open: "model-key" })
-      s.resolve(LoadModelKey, K.Loaded({ set: false }))
-      s.expect(button("Save")).toHaveAttribute("disabled", "")
-      s.type(HtmlLocator.label("API key"), " sk-ant-1 ")
-      s.click(button("Save")).expectExact(SaveModelKey)
-      assert.deepStrictEqual(s.pending[0]?.command.args, { key: "sk-ant-1" })
-      s.resolve(SaveModelKey, K.SucceededSave({ set: true })).emitted(
-        SettingsSectionEvents.Noticed({ text: "Agents now run on your key." }),
-      )
-      s.expect(Locator.text("In use")).toExist()
-      s.expect(HtmlLocator.label("API key")).toHaveAttribute("type", "password")
-      s.click(button("Remove it")).expectExact(SaveModelKey)
-      assert.deepStrictEqual(s.pending[0]?.command.args, { key: "" })
-      s.resolve(SaveModelKey, K.SucceededSave({ set: false })).emitted(
-        SettingsSectionEvents.Noticed({ text: "Your key is removed." }),
-      )
-      s.expect(Locator.text("Not set")).toExist()
     }),
   )
 })

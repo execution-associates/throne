@@ -200,6 +200,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     secrets,
     sealer,
     net: deps.net,
+    ours: [deps.site, deps.pages],
     ...(deps.shell ? { shell: deps.shell } : {}),
     full: deps.full,
     most: deps.most,

@@ -258,7 +258,7 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
     [agent, "Message the agent"],
     ["/agents", "Agents"],
     ["/settings/agents/allowed-tools", "create_doc"],
-    ["/settings/models/model-key", "Anthropic API key"],
+    ["/settings/models/providers", "Add a provider"],
     ["/settings/connections/secrets", "TIDES_KEY"],
     ["/settings/connections", "MCP gateway"],
     ["/settings/server", "Export docs"],

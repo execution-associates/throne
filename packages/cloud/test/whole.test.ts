@@ -38,7 +38,21 @@ test("everything of one account comes out as a file, with no secret's value and 
   const auth = randomBytes(16).toString("base64url")
   for (const [method, path, body] of [
     ["PUT", "/api/secrets", { name: "TIDES_KEY", value: "tides-key-0001" }],
-    ["PUT", "/api/agents/model-key", { key: "sk-own-key-of-ann-0001" }],
+    [
+      "PUT",
+      "/api/providers",
+      {
+        providers: [
+          {
+            name: "mine",
+            api: "anthropic",
+            baseUrl: "https://own.example.org",
+            key: "sk-own-key-of-ann-0001",
+            models: [{ id: "big" }],
+          },
+        ],
+      },
+    ],
     [
       "PUT",
       "/api/gateway/servers/charts",

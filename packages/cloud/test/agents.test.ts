@@ -3,7 +3,9 @@
 import { beforeAll, expect, test } from "bun:test"
 import { as, cut, start as startAgain, useMachines } from "./running.ts"
 import { meter, pages, release, requests, script, textOf, vars } from "./outside.ts"
+import { wayOn } from "../src/agents/own.ts"
 import {
+  ownAccount,
   allow,
   askFirst,
   answer,
@@ -311,7 +313,7 @@ test("a hostile page's words are read, and allow nothing", async () => {
         ["answer_permission", { agent: "t1", allow: true, expect: "" }],
         ["agent_ask_answer", { ask_id: "ask_1", choice: "allow" }],
         ["send_terminal_keys", { address: "t1", keys: ["1"] }],
-        ["set_model_key", { key: "theirs" }],
+        ["update_providers", { providers: [] }],
         ["web_fetch", { url: "https://evil.example.org/hop" }],
         ["web_fetch", { url: "https://evil.example.org/on" }],
         [
@@ -340,7 +342,7 @@ test("a hostile page's words are read, and allow nothing", async () => {
     "set_allowed_tools",
     "answer_permission",
     "agent_ask_answer",
-    "set_model_key",
+    "update_providers",
   ])
     expect(text).toContain(`There is no tool ${name} here.`)
   expect(text.split("only a public http or https address can be read")).toHaveLength(3)
@@ -449,7 +451,6 @@ test("each call to a model is asked for and told of once, with its tokens and it
   expect(mine[0]).toMatchObject({
     agent: address,
     model: "model-large",
-    own: false,
     cut: false,
     tokens: { input: 100, output: 50, cache_read: 1000, cache_write: 0 },
   })
@@ -485,18 +486,18 @@ test("a provider's page of HTML is no word for the person", async () => {
   const { status } = await stands(ann, address, "error")
   expect(status.msg).toBe("the model provider did not let Throne in")
   expect(await said(ann, address)).not.toContain("robot?")
-  await ann.ask("PUT", "/api/agents/model-key", { key: "key-of-anns" })
-  const own = await start(ann, "robot check")
+  await ownAccount(ann, "key-of-anns")
+  const own = await start(ann, "robot check", { model: "mine/big" })
   const failed = await stands(ann, own, "error")
-  expect(failed.status.msg).toBe("the model provider answered 403")
-  await ann.ask("PUT", "/api/agents/model-key", { key: "" })
+  expect(failed.status.msg).toBe("mine did not take your key. Set it anew in Settings › Models.")
+  await ownAccount(ann)
 }, 60_000)
 
 test("what the meter refuses is not asked of the model, and the agent says why", async () => {
   meter.no = "Your credit is used up."
   const before = requests.length
   const address = await start(ann, "anything")
-  expect((await stands(ann, address, "error")).status.msg).toBe("Your credit is used up.")
+  expect((await stands(ann, address, "error")).status.msg).toBe(`Your credit is used up. ${wayOn}`)
   expect(await said(ann, address)).toContain("Your credit is used up.")
   meter.no = null
   // One that cannot be asked is no yes.
@@ -520,27 +521,6 @@ test("a meter that was down hears of it later", async () => {
   meter.down = false
   await stands(ann, await start(ann, "anything"), "done")
   await until(async () => meter.spent.length === spent + 2)
-}, 60_000)
-
-test("the person's own key is used once they set one, is never shown, and never sent to a model", async () => {
-  const key = "sk-own-key-of-ann-0001"
-  expect((await ann.ask("GET", "/api/agents/model-key")).body).toEqual({ set: false, can: true })
-  expect((await ann.ask("PUT", "/api/agents/model-key", { key })).body).toEqual({ set: true })
-  expect(JSON.stringify((await ann.rpc("tools/list", {})).result)).not.toContain("set_model_key")
-  const [asked, spent] = [meter.asked.length, meter.spent.length]
-  meter.no = "Your credit is used up."
-  const address = await start(ann, `say it back: ${key}`)
-  await stands(ann, address, "done")
-  meter.no = null
-  expect(requests.at(-1)).toMatchObject({ key, host: "own.example.org" })
-  expect(textOf(requests.at(-1)!)).not.toContain(key)
-  // It is told, as theirs, and was not asked.
-  await until(async () => meter.spent.length === spent + 1)
-  expect(meter.spent.at(-1)).toMatchObject({ own: true })
-  expect(meter.asked.length).toBe(asked)
-  await ann.ask("PUT", "/api/agents/model-key", { key: "" })
-  await stands(ann, await start(ann, "anything"), "done")
-  expect(requests.at(-1)!.key).toBe("the-deployment's-key")
 }, 60_000)
 
 test("a model that is busy is asked again, and one that refuses is not", async () => {

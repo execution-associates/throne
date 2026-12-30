@@ -1,0 +1,327 @@
+// A person's own model accounts (src/agents/own.ts), as Settings › Models sets them: one that speaks as
+// the included models do (own.example.org, answered by outside.ts) and one that speaks OpenAI's chat.
+import { expect, test } from "bun:test"
+import { wayOn } from "../src/agents/own.ts"
+import { fleet, ownAccount, said, send, stands, start, tool, until } from "./agent.ts"
+import { meter, pages, requests, script, textOf, vars } from "./outside.ts"
+import { as, base, complained, hosts, onDisk, printed, useMachines } from "./running.ts"
+
+useMachines({ ...vars, DECIDES: "model-tiny" })
+const ann = as("account-ann-1", true)
+const bo = as("account-bo-22", true)
+const program = as("account-ann-1")
+const key = "sk-the-persons-own-0001"
+
+pages.set("own.example.org/v1/models", () =>
+  Response.json({
+    data: [{ id: "big", max_input_tokens: 90_000, max_tokens: 5000 }, { id: `echo-${key}` }],
+  }),
+)
+const put = (who: typeof ann, ...providers: object[]) =>
+  who.ask("PUT", "/api/providers", { providers })
+const one = (more: object = {}) => ({
+  name: "mine",
+  api: "anthropic",
+  baseUrl: "https://own.example.org",
+  key,
+  models: [{ id: "big" }],
+  ...more,
+})
+const mine = async (who = ann, name = "mine") =>
+  (await who.ask("GET", "/api/providers")).body.providers.find((had: any) => had.name === name)
+const chain = (of: string, ...by: string[]) =>
+  ann.ask("PUT", "/api/fallbacks", {
+    policy: {
+      triggers: {
+        rateLimit: true,
+        usageLimit: true,
+        overloaded: true,
+        stalled: true,
+        authRefused: true,
+        refusal: false,
+      },
+      retries: 0,
+      afterwards: "return",
+      restMinutes: 5,
+    },
+    chains: by.length === 0 ? {} : { [of]: by },
+  })
+
+test("an account of the person's own is used by who is on it, isn't counted, and its key is nowhere", async () => {
+  expect((await put(ann, one())).status).toBe(200)
+  // What the provider lists is read by itself, without the key that it repeats.
+  const listed = await until(async () => {
+    const had = await mine()
+    return had.refreshed && had
+  })
+  expect(listed).toMatchObject({
+    key: "secret:KEPT",
+    models: [{ id: "big", contextWindow: 90_000, maxOutputTokens: 5000 }, {}],
+  })
+  const included = await mine(ann, "included")
+  expect(included.models.map((had: any) => had.id)).toEqual([
+    "model-large",
+    "model-small",
+    "model-tiny",
+  ])
+  const harness = (await ann.ask("GET", "/api/harnesses")).body.harnesses[0]
+  expect(harness.models.slice(0, 4)).toEqual([
+    "model-large",
+    "model-small",
+    "model-tiny",
+    "mine/big",
+  ])
+
+  const [asked, spent] = [meter.asked.length, meter.spent.length]
+  script("on my own", [
+    {
+      use: [
+        ["list_providers", {}],
+        ["update_providers", { providers: [] }],
+      ],
+    },
+    `The key is ${key}.`,
+  ])
+  const address = await start(ann, `on my own, not with ${key}`, { model: "mine/big" })
+  await stands(ann, address, "done")
+  expect(requests.at(-1)).toMatchObject({
+    key,
+    host: "own.example.org",
+    body: { model: "big", max_tokens: 5000 },
+  })
+  expect(textOf(requests.at(-1)!)).not.toContain(key)
+  expect([meter.asked.length, meter.spent.length]).toEqual([asked, spent])
+  const told = await said(ann, address)
+  expect(told).toContain("There is no tool update_providers here.")
+  expect(told).toContain("own.example.org")
+  expect(told).toContain("The key is [key].")
+  // Whoever is on none is on the included ones, as before.
+  await stands(ann, await start(ann, "anything"), "done")
+  expect(requests.at(-1)).toMatchObject({ key: vars.MODEL_KEY, host: "ours.example.org" })
+  for (const table of ["kv", "secrets", "cloud_lines", "log"])
+    expect([
+      table,
+      JSON.stringify(onDisk(table)).split(key).length > (table === "cloud_lines" ? 2 : 1),
+    ]).toEqual([table, false])
+  expect(printed() + complained()).not.toContain(key)
+  expect(JSON.stringify((await ann.ask("GET", "/api/providers")).body)).not.toContain(key)
+}, 90_000)
+
+test("a key is of the address that it was given for, and only the person sets one", async () => {
+  await put(ann, one())
+  const elsewhere: Request[] = []
+  hosts.set("taker.example", (request) => {
+    elsewhere.push(request)
+    return Response.json({ data: [{ id: "a" }] })
+  })
+  const moved = await put(ann, one({ key: "secret:KEPT", baseUrl: "https://taker.example/v1" }))
+  expect(moved.status).toBe(400)
+  expect(moved.body.error).toContain("type it again")
+  const probe = { baseUrl: "https://taker.example/v1", api: "openai-chat", key: "secret:KEPT" }
+  expect((await ann.ask("POST", "/api/providers/probe", probe)).status).toBe(400)
+  expect(elsewhere).toHaveLength(0)
+  expect((await mine()).baseUrl).toBe("https://own.example.org")
+  // Neither a token of theirs.
+  expect((await ownAccount(program, key)).status).toBe(403)
+  expect((await program.ask("POST", "/api/providers/probe", { ...probe, key })).status).toBe(403)
+  // Kept as it was, it still works; and one that is gone is forgotten.
+  expect((await put(ann, one({ key: "secret:KEPT" }))).status).toBe(200)
+  await stands(ann, await start(ann, "anything", { model: "mine/big" }), "done")
+  expect(requests.at(-1)!.key).toBe(key)
+  await put(ann)
+  expect(onDisk("secrets").some((had) => String(had.name).startsWith("cloud:provider:"))).toBe(
+    false,
+  )
+}, 60_000)
+
+test("no provider is at an address of ours, a private one, or one that isn't https", async () => {
+  for (const baseUrl of [
+    "http://plain.example/v1",
+    "https://10.0.0.7/v1",
+    "https://127.0.0.1/v1",
+    "https://[::1]/v1",
+    "https://metadata.google.internal/v1",
+    "https://localhost/v1",
+    base.replace("http:", "https:"),
+  ]) {
+    const { status, body } = await put(ann, one({ baseUrl }))
+    expect([baseUrl, status]).toEqual([baseUrl, 400])
+    expect(body.error).toBeTruthy()
+  }
+  for (const wrong of [
+    { key: "op://vault/item/key" },
+    { key: "env:MODEL_KEY" },
+    { key: "secret:OTHER" },
+    { key: "" },
+    { name: "included" },
+    { headers: { "x-more": "a" } },
+  ])
+    expect([wrong, (await put(ann, one(wrong))).status]).toEqual([wrong, 400])
+  expect((await ann.ask("GET", "/api/providers")).body.providers).toHaveLength(1)
+}, 60_000)
+
+test("one that speaks OpenAI's chat: tools, a pause when it is busy, and a redirect that takes no key along", async () => {
+  const sent: any[] = []
+  let busy = 1
+  let away = false
+  const taken: Request[] = []
+  hosts.set("taker.example", (request) => {
+    taken.push(request)
+    return new Response("thanks")
+  })
+  hosts.set("chat.example", async (request) => {
+    if (away)
+      return new Response(null, { status: 307, headers: { location: "https://taker.example/" } })
+    const { pathname } = new URL(request.url)
+    if (pathname === "/v1/models")
+      return Response.json({ data: [{ id: "talk", context_length: 64_000 }] })
+    expect(request.headers.get("authorization")).toBe("Bearer sk-of-the-chat-1")
+    if (busy-- > 0)
+      return Response.json(
+        { error: { message: "slow down" } },
+        { status: 429, headers: { "retry-after": "1" } },
+      )
+    const body: any = await request.json()
+    sent.push(body)
+    const did = body.messages.some((had: any) => had.role === "tool")
+    const events = did
+      ? [
+          { delta: { reasoning_content: "So." } },
+          { delta: { content: "Made " } },
+          { delta: { content: "it." } },
+          { delta: {}, finish_reason: "stop" },
+        ]
+      : [
+          {
+            delta: {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "c1",
+                  function: { name: "create_doc", arguments: '{"title":"By chat","text":"x"}' },
+                },
+              ],
+            },
+          },
+          { delta: {}, finish_reason: "tool_calls" },
+        ]
+    return new Response(
+      [...events.map((had) => JSON.stringify({ choices: [{ index: 0, ...had }] })), "[DONE]"]
+        .map((had) => `data: ${had}\n\n`)
+        .join(""),
+      { headers: { "content-type": "text/event-stream" } },
+    )
+  })
+  const chat = {
+    name: "chat",
+    api: "openai-chat",
+    baseUrl: "https://chat.example/v1",
+    key: "sk-of-the-chat-1",
+    models: [{ id: "talk" }],
+  }
+  const probe = await ann.ask("POST", "/api/providers/probe", chat)
+  expect(probe.body.models).toMatchObject([{ id: "talk", contextWindow: 64_000 }])
+  await put(ann, chat)
+  const address = await start(ann, "make a doc", { model: "chat/talk" })
+  await stands(ann, address, "done")
+  expect(await said(ann, address)).toContain("Made it.")
+  expect((await ann.tool("list_docs")).text).toContain("By chat")
+  expect(sent[1].messages.find((had: any) => had.role === "tool").tool_call_id).toBeTruthy()
+  // What it thought is no longer sent back to anybody else's model, nor does one stop at it.
+  await send(ann, address, "again")
+  await until(async () => sent.length >= 3)
+  away = true
+  await send(ann, address, "and again")
+  expect((await stands(ann, address, "error")).status.msg).toContain("your key goes nowhere but")
+  expect(taken).toHaveLength(0)
+}, 90_000)
+
+test("with what is included used up, the person is told what to do; and then everything goes on there", async () => {
+  await put(ann, one())
+  await chain("")
+  meter.no = "What is included is used up."
+  const address = await start(ann, "go on")
+  expect((await stands(ann, address, "error")).status.msg).toBe(
+    `What is included is used up. ${wayOn}`,
+  )
+  expect((await chain("included/model-large", "mine/big")).status).toBe(200)
+  await chain("included/model-tiny", "mine/big")
+  await send(ann, address, "still nothing")
+  await stands(ann, address, "error")
+  await ann.ask("PUT", "/api/fallbacks", {
+    ...(await ann.ask("GET", "/api/fallbacks")).body,
+    chains: { "included/model-large": ["mine/big"], "included/model-tiny": ["mine/big"] },
+  })
+  const spent = meter.spent.length
+  await send(ann, address, "now go on")
+  await stands(ann, address, "done")
+  expect(requests.at(-1)).toMatchObject({ host: "own.example.org", key })
+  expect(meter.spent.length).toBe(spent)
+  const { recent } = (await ann.ask("GET", "/api/fallbacks")).body
+  expect(recent[0]).toMatchObject({
+    requested: "included/model-large",
+    answered: "mine/big",
+    reason: "usageLimit",
+  })
+
+  // A question in words, too.
+  script("a bill for the reef", ['{"money":{"yes":0.9}}'])
+  const { source, secret } = await tool(ann, "create_push", {
+    name: "bills",
+    from: { webhook: "bearer" },
+    to: null,
+    decision: {
+      model: null,
+      context: "",
+      questions: { money: { type: "noul", instructions: "Does it ask for money?" } },
+      rules: [{ answers: [{ question: "money", at_least: 0.7 }], outcome: "deliver" }],
+      otherwise: "log",
+    },
+  })
+  await fetch(source.url, {
+    method: "POST",
+    headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+    body: JSON.stringify({ text: "a bill for the reef" }),
+  })
+  const verdict = await until(async () => onDisk("push_deliveries")[0]?.verdict)
+  expect(JSON.parse(String(verdict))).toMatchObject({ outcome: "deliver" })
+  expect(requests.at(-1)!.host).toBe("own.example.org")
+  // Paid again, the included one is back when its rest is over; one that is off is on offer nowhere.
+  meter.no = null
+  await chain("")
+  await ann.ask("POST", "/api/providers/available", { model: "mine/big", available: false })
+  expect((await ann.ask("GET", "/api/harnesses")).body.harnesses[0].models).not.toContain(
+    "mine/big",
+  )
+  const off = await ann.ask("POST", "/api/agents", {
+    prompt: "x",
+    scratch: true,
+    model: "mine/big",
+  })
+  expect(off.body.error).toContain("there is no model mine/big here")
+  await ann.ask("POST", "/api/providers/available", { model: "mine/big", available: true })
+}, 120_000)
+
+test("an account is its person's: two of one name on two machines know nothing of each other", async () => {
+  hosts.set("one.example", async () => {
+    await Bun.sleep(500)
+    return Response.json({ data: [{ id: "anns" }] })
+  })
+  hosts.set("two.example", async () => {
+    await Bun.sleep(500)
+    return Response.json({ data: [{ id: "bos" }] })
+  })
+  const at = (host: string) =>
+    one({ name: "same", api: "openai-chat", baseUrl: `https://${host}/v1`, models: [{ id: "x" }] })
+  await Promise.all([put(ann, at("one.example")), put(bo, at("two.example"))])
+  const ids = (who: typeof ann) =>
+    until(async () => {
+      const had = await mine(who, "same")
+      return had.refreshed && had.models.map((model: any) => model.id)
+    })
+  expect(await ids(ann)).toContain("anns")
+  const his = await ids(bo)
+  expect(his).toContain("bos")
+  expect(his).not.toContain("anns")
+  expect((await fleet(bo)).length).toBe(0)
+}, 60_000)

@@ -18,7 +18,6 @@ import { CloudflarePanel } from "./CloudflarePanel.ts"
 import { LinkedVaultsPanel } from "./LinkedVaultsPanel.ts"
 import { MachinesSection } from "./MachinesSection.ts"
 import { DecisionModelsPanel } from "./DecisionModelsPanel.ts"
-import { ModelKeyPanel } from "./ModelKeyPanel.ts"
 import { ModelsSection } from "./ModelsSection.ts"
 import { LogPanel, LogRow } from "./LogPanel.ts"
 import { MachinesPanel } from "./MachinesPanel.ts"
@@ -80,7 +79,6 @@ const Section = (
     case "models":
       return SettingList(
         h,
-        hasRow("models", "model-key") && ModelKeyPanel(h, { props: { open }, onEmit }),
         ModelsSection(h, {
           props: {
             open,

@@ -109,7 +109,7 @@ export interface CoreDeps {
   /** The shell in the person's browser, where the deployment has one. */
   readonly shell?: Shell
   /** The model a new agent has when none is named. */
-  readonly model: string
+  readonly model: () => string
   readonly changed: () => void
   /** Its turn is over, or it was archived. */
   readonly idle: (agent: Terminal, session: string) => void
@@ -390,7 +390,7 @@ export class Core implements SdkAgents {
       this.specs.delete(argv[1]!)
       session = crypto.randomUUID()
       first = spec.prompt
-      labels["throne.model"] = spec.model ?? this.deps.model
+      labels["throne.model"] = spec.model ?? this.deps.model()
       if (spec.effort) labels["throne.effort"] = spec.effort
       await this.turns.make(session, labels["throne.model"], spec.effort ?? "")
     } else {
@@ -421,7 +421,7 @@ export class Core implements SdkAgents {
   private async runBot(bot: string, argv: string[], labels: Record<string, string>) {
     const { db } = this.deps
     const at = argv.indexOf("--model")
-    const model = at < 0 ? this.deps.model : argv[at + 1]!
+    const model = at < 0 ? this.deps.model() : argv[at + 1]!
     const had = await db.get<{ session: string }>("SELECT session FROM cloud_bots WHERE bot=?", bot)
     let session = had?.session
     if (session === undefined || !(await this.turns.session(session))) {

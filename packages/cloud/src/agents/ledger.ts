@@ -43,15 +43,13 @@ export class Ledger {
   async may(asked: Asked): Promise<string | null> {
     // It decides on what was spent, so it hears all of that first.
     await this.tell()
-    if (!asked.own) {
-      // Without somebody who counts there is no limit, so nothing is spent.
-      if (!this.meter) return "Models can't be used here yet: nobody counts what they cost."
-      try {
-        const no = await inTime(this.meter.may(asked), waitMs)
-        if (no !== null) return no
-      } catch {
-        return "Throne could not ask whether this may be spent, so it did not ask the model. Try again in a minute."
-      }
+    // Without somebody who counts there is no limit, so nothing is spent.
+    if (!this.meter) return "Models can't be used here yet: nobody counts what they cost."
+    try {
+      const no = await inTime(this.meter.may(asked), waitMs)
+      if (no !== null) return no
+    } catch {
+      return "Throne could not ask whether this may be spent, so it did not ask the model. Try again in a minute."
     }
     this.storage.sql.exec(
       "INSERT INTO model_calls(id,asked) VALUES(?,?)",

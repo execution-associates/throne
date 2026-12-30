@@ -24,7 +24,8 @@ import { writing } from "../db/room.ts"
 import type { AgentHost } from "./host.ts"
 import { busyWords, isBusy, Line, type Turned } from "./line.ts"
 import { busyStatus, type ModelView, turnedAway } from "./model.ts"
-import { askOnce } from "./once.ts"
+import { type Accounts, wayOn } from "./own.ts"
+import { askOnce, type Ways } from "./once.ts"
 import { SseReader } from "./sse.ts"
 import { question, tooLong } from "./question.ts"
 import {
@@ -193,7 +194,8 @@ interface Live {
 export interface TurnsDeps {
   readonly db: Db
   readonly net: Pick<AgentHost, "ask" | "left">
-  readonly models: ReadonlyArray<ModelView>
+  /** The models there are, and those of the person's own accounts (own.ts). */
+  readonly accounts: Accounts
   /** The agent a conversation is in now; undefined for one that was archived. */
   readonly agentOf: (session: string) => string | undefined
   readonly status: (session: string, status: Status, ended?: boolean) => Promise<void>
@@ -209,7 +211,6 @@ export interface TurnsDeps {
   /** What no model may see; it throws when that is not known, and then nothing is sent. */
   readonly masks: () => Promise<ReadonlyArray<Mask>>
   /** The person's own key, when they set one. */
-  readonly key: () => Promise<string | undefined>
   /** Why nothing more can be kept now. */
   readonly full: () => string | undefined
   /**
@@ -256,6 +257,22 @@ export class Turns {
   private readonly waiting = new Set<string>()
   /** Every question to a model of this machine's goes through it. */
   readonly line = new Line()
+  /** And before each account of the person's own: what is busy there holds up nothing here. */
+  private readonly accountLines = new Map<string, Line>()
+  readonly ways: Ways = {
+    line: ({ account }) => {
+      if (account === undefined) return this.line
+      let line = this.accountLines.get(account)
+      if (!line) this.accountLines.set(account, (line = new Line()))
+      return line
+    },
+    ask: (call, { account }) =>
+      account === undefined ? this.deps.net.ask(call) : this.deps.accounts.ask(call),
+    left: async (id) => {
+      this.deps.accounts.left(id)
+      await this.deps.net.left(id)
+    },
+  }
 
   constructor(private readonly deps: TurnsDeps) {}
 
@@ -772,19 +789,29 @@ export class Turns {
   ): Promise<boolean> {
     const { db } = this.deps
     const session = row.id
-    const model = this.deps.models.find((one) => one.id === row.model)
-    if (!model) return this.fail(session, epoch, `The model ${row.model} is not here any more.`)
+    const { accounts } = this.deps
+    const plan = await accounts.plan(row.model)
+    let model = plan[0]
+    if (!model)
+      return this.fail(
+        session,
+        epoch,
+        `The model ${row.model} is not here any more: choose another in Settings › Models, or begin again on one that is.`,
+      )
+    /** How often it failed at the model that it is on now. */
+    let failures = 0
     const { signal } = live.stop
     await db.run("UPDATE cloud_sessions SET tries=tries+1, steps=steps+1 WHERE id=?", session)
     let shorter = false
     let summed = false
     const rank = row.alone === 0 ? "person" : "alone"
-    const turned: Turned = { times: 0, since: Date.now() }
+    let turned: Turned = { times: 0, since: Date.now() }
     for (let tries = 0; ; tries++) {
+      const line = this.ways.line(model)
       const id = crypto.randomUUID()
       let said: Said
       let sent = 0
-      const place = await this.line.place(
+      const place = await line.place(
         rank,
         Math.min(await this.size(session), model.context * perToken),
         signal,
@@ -793,11 +820,9 @@ export class Turns {
       try {
         // Made only now, and let go of as soon as it is sent: it is most of what a turn holds.
         let body: string | undefined
-        let key: string | undefined
         try {
           const now = (await this.session(session))!
           body = await this.request(now, model, await this.deps.tools(address), shorter)
-          key = await this.deps.key()
         } catch (error) {
           if (error instanceof Full && !summed && (await this.deps.about(session)) !== undefined) {
             summed = true
@@ -818,14 +843,10 @@ export class Turns {
         }
         if (signal.aborted) return false
         sent = body.length
-        const asked = this.deps.net.ask({
-          id,
-          agent: address,
-          model: model.id,
-          effort: row.effort,
-          ...(key === undefined ? {} : { key }),
-          body,
-        })
+        const asked = this.ways.ask(
+          { id, agent: address, model: model.id, effort: row.effort, body },
+          model,
+        )
         body = undefined
         try {
           const answer = await orStopped(signal, asked)
@@ -833,7 +854,7 @@ export class Turns {
           said = await this.read(live, signal, answer)
         } catch (error) {
           // The guard ends what is still under way, and puts down what it came to.
-          const left = this.deps.net.left(id).catch(() => undefined)
+          const left = this.ways.left(id).catch(() => undefined)
           if (signal.aborted) {
             void asked.then((late) => late.body?.cancel()).catch(() => undefined)
             return false
@@ -851,13 +872,23 @@ export class Turns {
           shorter = true
           continue
         }
+        const next = await accounts.next(row.model, plan, model, said, ++failures)
+        if (next) {
+          // What stands in for it begins as if it had been asked first.
+          model = next
+          failures = 0
+          turned = { times: 0, since: Date.now() }
+          tries = -1
+          shorter = false
+          continue
+        }
         if (isBusy(said.status)) {
           if (turned.times === 0)
             await this.deps.status(session, {
               state: "working",
-              msg: "The models are busy. It goes on by itself.",
+              msg: `${model.account ?? "The models"} ${model.account ? "is" : "are"} busy. It goes on by itself.`,
             })
-          if (await this.line.pause(rank, turned, said.after, signal)) {
+          if (await line.pause(rank, turned, said.after, signal)) {
             // Asked again, and no try of its own.
             tries--
             continue
@@ -873,15 +904,20 @@ export class Turns {
           continue
         }
         // It can repeat what it was sent.
+        const { error, status } = said
         const why = await this.deps.masks().then(
-          (masks) => fit(maskText(said.error, masks), 1000),
+          (masks) =>
+            fit(maskText(error, masks), 1000) +
+            (status === 402 && !model!.account ? ` ${wayOn}` : ""),
           () => "The model did not answer.",
         )
         return this.fail(session, epoch, why)
       }
-      this.line.answered()
-      if (turned.times > 0) await this.deps.status(session, { state: "working", msg: "" })
-      return this.keep(session, live, epoch, said, sent)
+      line.answered()
+      await accounts.answered(model.id)
+      if (turned.times > 0 || model !== plan[0])
+        await this.deps.status(session, { state: "working", msg: "" })
+      return this.keep(session, live, epoch, said, sent, model.id)
     }
   }
 
@@ -892,6 +928,8 @@ export class Turns {
     epoch: number,
     { id, model, content, stop, usage }: Whole,
     sent: number,
+    /** Which model was asked: what it thought is for no other. */
+    asked: string,
   ): Promise<boolean> {
     const { db } = this.deps
     const all = stop === "tool_use" ? content.filter((one) => one.type === "tool_use") : []
@@ -901,7 +939,8 @@ export class Turns {
     await db.tx(async () => {
       over = false
       if (live.epoch !== epoch) return
-      if (blocks.length > 0) await this.add(session, this.answer(id, model, blocks, stop, usage))
+      if (blocks.length > 0)
+        await this.add(session, { ...this.answer(id, model, blocks, stop, usage), asked })
       for (const [n, one] of calls.entries())
         await db.run(
           "INSERT INTO cloud_calls(session,n,id,name,input,state) VALUES(?,?,?,?,?,'waiting')",
@@ -1101,7 +1140,7 @@ export class Turns {
   /** Its results are said, all in one: the model takes no less. */
   private async closeCalls(session: string, calls: ReadonlyArray<CallRow>): Promise<void> {
     const model = (await this.session(session))?.model
-    const context = this.deps.models.find((one) => one.id === model)?.context ?? 0
+    const context = this.deps.accounts.find(model ?? "")?.context ?? 0
     // What one answer brings back leaves room for the rest of the conversation.
     const all = Math.min(mostResults, Math.max(100_000, (context * perToken) / 4))
     const each = Math.min(mostResult, Math.floor(all / calls.length))
@@ -1229,14 +1268,21 @@ export class Turns {
             })),
           )
         else {
-          const { type, message } = JSON.parse(record) as {
+          const { type, message, asked } = JSON.parse(record) as {
             type: string
             message?: { content: string | Block[] }
+            asked?: string
           }
+          // What another model thought is signed for that one, and refused by this.
+          const strange = type === "assistant" && (asked ?? row.model) !== model.id
           if ((type === "user" || type === "assistant") && message)
             out.add(
               type,
-              typeof message.content === "string" ? [text(message.content)] : message.content,
+              typeof message.content === "string"
+                ? [text(message.content)]
+                : strange
+                  ? message.content.filter((one) => !/^(redacted_)?thinking$/.test(one.type))
+                  : message.content,
             )
         }
       if (rows.length < 20) break
@@ -1326,15 +1372,13 @@ ${words.join("\n") || "(nothing)"}`
       if (some.length < 20) break
       from = some.at(-1)!.n
     }
-    const key = await this.deps.key()
     let notes: string
     try {
       ;({ text: notes } = await askOnce(
-        this.line,
+        this.ways,
         "aside",
-        this.deps.net,
-        [model.id],
-        { agent: address, effort, ...(key === undefined ? {} : { key }) },
+        await this.deps.accounts.plan(model.id),
+        { agent: address, effort },
         maskText(
           JSON.stringify({
             system: [text(noting)],
