@@ -302,7 +302,8 @@ const terminals = async (who = ann) =>
     one.address.startsWith("browser-"),
   )
 const type = async (page: Page, line: string) => {
-  await page.click(".xterm-screen")
+  // One that is drawn anew just then takes no click.
+  await until(async () => page.click(".xterm-screen").then(() => true))
   await page.keyboard.type(line)
   await page.keyboard.press("Enter")
 }
@@ -1097,10 +1098,22 @@ test("connections, SSH and bytes a day are counted for the account, and the depl
     return two.there.has(id)
   })
   two.socket.close()
-  await Bun.sleep(300)
-
-  // SSH is three in a minute here, by whichever name and relay.
   const three = await relay()
+  // The lines of the one that was closed are given back.
+  await until(async () => {
+    const id = 70 + Object.keys(three.closed).length
+    three.socket.send(to(id))
+    await Bun.sleep(200)
+    if (!three.there.delete(id)) return false
+    three.socket.send(packet(4, id))
+    return true
+  })
+  for (const id of Object.keys(three.closed)) delete three.closed[Number(id)]
+
+  // SSH is three in a minute here, by whichever name and relay. It is counted by the clock's minutes:
+  // one that turned between these would begin to count anew.
+  const left = 60_000 - (Date.now() % 60_000)
+  if (left < 10_000) await Bun.sleep(left + 100)
   for (const id of [11, 12, 13, 14]) three.socket.send(to(id, `n-${id}.example.org`, 22))
   await until(async () => Object.keys(three.closed).length + three.there.size === 4)
   expect([three.there.size, three.closed[14]]).toEqual([3, throttled])
@@ -1581,10 +1594,9 @@ test("a terminal comes in the browser where it was asked for, and one that sleep
     await shows(phone, /⇒/)
     expect(await its()).toEqual(["browser-iphone/t1", "browser-linux/t1"])
     // They are told once, before they look for their files.
-    const plain = async () => (await screen(phone)).replaceAll("\n", "")
-    expect(await plain()).toContain(
-      "Files you made in Chrome on Linux are not here: each browser has its own.",
-    )
+    // Their terminal is drawn anew as it gets the phone's width, and is empty for a moment.
+    const told = "Files you made in Chrome on Linux are not here: each browser has its own."
+    await until(async () => (await screen(phone)).replaceAll("\n", "").includes(told))
     if (process.env.SHOTS) await phone.screenshot({ path: `${process.env.SHOTS}/greeting.png` })
     await type(phone, "clear; ls; echo looked")
     await shows(phone, /^looked$/m)
