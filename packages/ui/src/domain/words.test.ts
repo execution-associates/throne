@@ -97,10 +97,7 @@ test("an address is used again, and the next agent's box has nothing of the one 
   const bot = typed(wordsFollow(page([terminal("t3", null, "harbor")])), "t3")
   const taken = see(bot, [terminal("t3", null, undefined, 2)])
   expect(taken.drafts["chat:t3"]).toBeUndefined()
-  const back = see(taken, [
-    terminal("t3", null, undefined, 2),
-    terminal("t8", null, "harbor", 3),
-  ])
+  const back = see(taken, [terminal("t3", null, undefined, 2), terminal("t8", null, "harbor", 3)])
   expect([back.drafts["chat:t3"], back.drafts["chat:t8"]]).toEqual([undefined, "to one"])
   expect(back.chatFiles.t8).toEqual([file])
 })

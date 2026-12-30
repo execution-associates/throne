@@ -350,8 +350,7 @@ export const FallbacksPanel = Html.component({
       ),
     Failed: ($, { reason, moved }) => {
       // What was refused isn't so: the next change is one of what is there.
-      if (!moved)
-        return $.evolve({ busy: false, error: reason, sent: null, saving: (n) => n - 1 })
+      if (!moved) return $.evolve({ busy: false, error: reason, sent: null, saving: (n) => n - 1 })
       return $.set({
         ...refilled($.model, $.props.fallbacks.chains),
         sent: null,

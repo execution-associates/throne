@@ -538,7 +538,10 @@ describe("Settings › Models › Providers in the cloud", () => {
         key: "env:ONE",
         models: [{ id: "big" }],
       })
-      const of = (...list: ReadonlyArray<Provider>) => ({ open: "providers" as const, providers: list })
+      const of = (...list: ReadonlyArray<Provider>) => ({
+        open: "providers" as const,
+        providers: list,
+      })
       const s = yield* HtmlScene.make(ProvidersPanel, of(at("one")))
       const args = () =>
         s.pending[0]!.command.args as Record<"providers" | "was", ReadonlyArray<Provider>>

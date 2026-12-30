@@ -74,9 +74,7 @@ export const terminalOfBot = (
 ): Terminal | undefined =>
   terminals.reduce<Terminal | undefined>(
     (newest, one) =>
-      one.live &&
-      botOf(one) === name &&
-      (newest === undefined || one.createdMs > newest.createdMs)
+      one.live && botOf(one) === name && (newest === undefined || one.createdMs > newest.createdMs)
         ? one
         : newest,
     undefined,

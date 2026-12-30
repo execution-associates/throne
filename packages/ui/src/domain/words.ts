@@ -67,7 +67,11 @@ const move = <M extends Words>(model: M, from: string, to: string): M => {
         ...(model.chatFiles[from] && {
           [from]: model.chatFiles[from].map((one) =>
             one.state === "sending"
-              ? { ...one, state: "failed" as const, error: "its page was drawn anew meanwhile: attach it again" }
+              ? {
+                  ...one,
+                  state: "failed" as const,
+                  error: "its page was drawn anew meanwhile: attach it again",
+                }
               : one,
           ),
         }),
