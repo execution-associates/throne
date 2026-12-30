@@ -20,6 +20,7 @@ import {
 import {
   __place,
   type __Place,
+  type AgentOptions,
   pipeline as wired,
   type Condition,
   type Context as Runtime,
@@ -349,12 +350,7 @@ export const fireBot = asked((run) => run.botJob())
 export const ask = (input: DecideInput): Effect.Effect<Answers, ThroneError, Run> =>
   asked((run) => run.decide(input))
 /** Starts an agent with a prompt, in a repo or "scratch"; `done` waits until it has stopped working. */
-export const agent = (options: {
-  readonly repo: string
-  readonly prompt: string
-  readonly title?: string
-  readonly description?: string
-}) =>
+export const agent = (options: AgentOptions & { readonly description?: string }) =>
   Effect.map(
     asked((run) => run.agent(options)),
     ({ address, done }) => ({

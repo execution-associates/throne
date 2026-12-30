@@ -1021,11 +1021,11 @@ const jobRunner = new JobRunner({
   push: pushTo,
   pipelines: () => pipelines,
   decide: (input) => decisions.decide(input),
-  createAgent: async ({ repo, prompt, title }) => {
+  createAgent: async ({ run: _run, repo, ...asked }) => {
     if (!createAgentAction) throw new Error("agents cannot be started yet")
     const made = (await runAction(
       createAgentAction,
-      repo === "scratch" ? { scratch: true, prompt, title } : { project: repo, prompt, title },
+      repo === "scratch" ? { ...asked, scratch: true } : { ...asked, project: repo },
     )) as { address?: string }
     if (!made.address) throw new Error("create_agent answered no address")
     return { address: made.address }

@@ -1299,4 +1299,33 @@ async function repositories(s: System) {
     }),
   )
   assert.deepEqual([await made("app"), (await made("lib")).length], [[], 1])
+
+  // A job's agent() chooses the new agent's model, effort and whether it archives itself.
+  await s.tool("create_job", {
+    name: "chooser",
+    code: `import { Effect } from "effect"
+import { agent, Script } from "throne"
+export default Script.make("chooser", {
+  run: Effect.fn(function* () {
+    const { address } = yield* agent({ repo: "scratch", prompt: "Which flags?", model: "sonnet", effort: "low", archiveWhenFinished: true })
+    return { address }
+  }),
+})
+`,
+  })
+  const { run: chose } = await s.tool<{ run: { id: string } }>("run_job", { job: "chooser" })
+  const chosen = await s.until(async () => {
+    const { run } = await s.tool<{
+      run: { status: string; error: string | null; output: { address: string } | null }
+    }>("get_run", { run: chose.id })
+    assert.notEqual(run.status, "failed", run.error ?? "")
+    return run.output ?? undefined
+  }, "the job to start its agent")
+  await s.until(
+    async () =>
+      JSON.stringify(await s.tool("read_agent", { agent: chosen.address })).includes(
+        "Flags sonnet low archives",
+      ) || undefined,
+    "the agent to say its flags",
+  )
 }
