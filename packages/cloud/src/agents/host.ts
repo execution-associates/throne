@@ -121,6 +121,12 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
   }
 
   /** The page in the person's own Chrome, and a word to it (browser/own.ts). */
+  async pageNumber(): Promise<number> {
+    return this.guard.pageNumber()
+  }
+  async tookNumbers(next: number): Promise<void> {
+    await this.guard.tookNumbers(next)
+  }
   async ownPage(wanted?: string): Promise<string | null> {
     return this.guard.ownPage(wanted)
   }

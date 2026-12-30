@@ -234,6 +234,17 @@ export class Guard extends DurableObject<Env> {
     // One that does nothing has no other, and is not begun for it.
     if (!this.no()) await this.machine().endStreams()
   }
+  /**
+   * The first number that nothing has yet on any page that agents read, in the cloud's browser or in the
+   * person's own Chrome: one count for both, so that a number read in one presses nothing in the other.
+   */
+  pageNumber(): number {
+    return this.ctx.storage.kv.get<number>("page-number") ?? 1
+  }
+  /** Several may read at once: the highest stays. */
+  tookNumbers(next: number): void {
+    if (next > this.pageNumber()) this.ctx.storage.kv.put("page-number", next)
+  }
   /** The page in the person's own Chrome that is asked, and a word to it (browser/own.ts). */
   ownPage(wanted?: string): string | null {
     return this.no() ? null : this.own.page(wanted)
