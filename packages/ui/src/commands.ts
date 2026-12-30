@@ -21,6 +21,7 @@ import {
 } from "./agent/page-bridge.ts"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
+import { liveStream } from "./shell/live.ts"
 import { Saver } from "./domain/saver.ts"
 import { drawGrain } from "./domain/character.ts"
 import { openOptionLink } from "./domain/chat.ts"
@@ -1079,7 +1080,7 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
           }
         }
         const open = () => {
-          const next = new EventSource("/api/fleet")
+          const next = liveStream("/api/fleet")
           next.onmessage = (event) => {
             clearTimeout(down)
             down = undefined
@@ -1297,14 +1298,25 @@ const pageMessage = {
   id: Schema.String,
   data: Schema.Unknown,
   receipt: Schema.String,
+  /** The message itself, whichever of a page's streams it comes by. An earlier throne names none. */
+  message: Schema.optionalKey(Schema.String),
+}
+/** Those that this page has had, the newest last. */
+const delivered = new Set<string>()
+const hadAlready = (message: string | undefined): boolean => {
+  if (message === undefined) return false
+  if (delivered.has(message)) return true
+  delivered.add(message)
+  if (delivered.size > 200) delivered.delete(delivered.values().next().value!)
+  return false
 }
 const decodePageMessage = Schema.decodeUnknownSync(Schema.Struct(pageMessage))
 export const DeliverPageMessage = Command.make(
   "app/DeliverPageMessage",
   { args: pageMessage },
-  ({ page, id, data, receipt }) =>
+  ({ page, id, data, receipt, message }) =>
     Effect.promise(async () => {
-      const frames = sendToPage(page, id, data)
+      const frames = hadAlready(message) ? 0 : sendToPage(page, id, data)
       await request("POST", `${pageUrl(page, id)}/receipt`, { receipt, frames })
       return Component.noop
     }),
@@ -1341,7 +1353,7 @@ export const openFileAsks: Stream.Stream<
         let source: EventSource
         let again: ReturnType<typeof setTimeout> | undefined
         const open = () => {
-          source = new EventSource("/api/files/opened")
+          source = liveStream("/api/files/opened")
           source.onerror = () => {
             // EventSource retries dropped connections, but not a refused stream.
             if (source.readyState === EventSource.CLOSED) again = setTimeout(open, 2000)
@@ -1629,7 +1641,7 @@ export const themeChanges: Stream.Stream<ReturnType<typeof AppMessage.ThemesChan
     Effect.fnUntraced(function* (changes) {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          const source = new EventSource("/api/themes/stream")
+          const source = liveStream("/api/themes/stream")
           source.onmessage = (event) => {
             try {
               const read = JSON.parse(event.data) as {

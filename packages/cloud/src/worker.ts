@@ -38,6 +38,8 @@ export class Door extends WorkerEntrypoint<Env> {
       !url.pathname.startsWith(pageFiles) && refuseCrossSite(request, new URL(this.env.SITE).host)
     if (cross) return cross
     const guard = this.env.GUARDS.getByName(to.account)
+    // A machine's page asks for all its streams over one socket (live-socket.ts); here each is its own.
+    if (url.pathname === "/ws/live") return missing()
     // What goes to an open page is looked through by nobody, so it goes to the person's alone.
     if (askerOf(url) === "person") {
       const held = heldSocket(request, url)

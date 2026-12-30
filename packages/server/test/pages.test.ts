@@ -1049,6 +1049,24 @@ test("large state changes send a hint and agent reads need full for a large valu
   expect(await stateTool.run({ ...args, op: "get", full: true })).toEqual({ value, rev: 1 })
 })
 
+test("a message is one for every viewer, by its id, and each says for itself that it came", async () => {
+  const messages = new PageMessages()
+  const had: Array<{ receipt: string; message: string }> = []
+  for (const frames of [1, 0])
+    messages.watch((payload) => {
+      const one = JSON.parse(payload) as (typeof had)[number]
+      had.push(one)
+      messages.acknowledge(one.receipt, frames)
+    })
+  // The same page twice, as it goes over to its socket: the second time it gives its frame nothing.
+  expect(await messages.send("agent", "one", "sail")).toBe(1)
+  await messages.send("agent", "one", "sail")
+  const [a, b, c] = had
+  expect(a!.message).toBe(b!.message)
+  expect(a!.receipt).not.toBe(b!.receipt)
+  expect(c!.message).not.toBe(a!.message)
+})
+
 test("a stalled Files stream closes and drops both subscriptions at its byte bound", async () => {
   for (const kind of ["file", "change"]) {
     const files = new Files(call)

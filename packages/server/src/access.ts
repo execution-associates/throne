@@ -19,6 +19,8 @@ export interface AccessIdentity {
   readonly email: string
   /** A service token's client id, or empty for a person. */
   readonly commonName: string
+  /** When the assertion that says so ends, in ms: what stays open is looked at again then. */
+  readonly until?: number
 }
 
 export interface AccessOptions {
@@ -138,7 +140,7 @@ export class AccessVerifier {
         email !== "" ? admitted.has(email.toLowerCase()) : this.serviceTokens.has(commonName)
       if (!ok) return undefined
     }
-    return { email, commonName }
+    return { email, commonName, until: payload.exp * 1000 }
   }
 
   private async key(kid: string): Promise<CryptoKey | undefined> {

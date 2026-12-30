@@ -51,9 +51,14 @@ async function setup(now = 1_800_000_000_000) {
   }
 }
 
+test("it says until when, for what stays open", async () => {
+  const { verifier, sign, good } = await setup()
+  expect((await verifier.verify(await sign(good)))?.until).toBe(good.exp * 1000)
+})
+
 test("a signed assertion for this team and audience verifies", async () => {
   const { verifier, sign, good } = await setup()
-  expect(await verifier.verify(await sign(good))).toEqual({
+  expect(await verifier.verify(await sign(good))).toMatchObject({
     email: "a@example.com",
     commonName: "",
   })
@@ -125,7 +130,7 @@ test("a named service token is admitted beside the allowlist, and only that one"
     exp: good.exp,
     common_name: name,
   })
-  expect(await strict.verify(await sign(service("verify.access")))).toEqual({
+  expect(await strict.verify(await sign(service("verify.access")))).toMatchObject({
     email: "",
     commonName: "verify.access",
   })
