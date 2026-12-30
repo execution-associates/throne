@@ -1940,6 +1940,29 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
       subagents: explicit,
     })
 
+    // Two who set one each at once: both are there, and what was there stays.
+    await Promise.all([
+      tool("set_subagent", { name: "reef", model: "a/b" }),
+      tool("set_subagent", { name: "tide", model: "a/b" }),
+    ])
+    const names = async () =>
+      (
+        JSON.parse(await readFile(process.env.THRONE_MODELS_FILE!, "utf8")) as {
+          agents: Array<{ name: string }>
+        }
+      ).agents.map((one) => one.name)
+    expect((await names()).toSorted()).toEqual(
+      [...file.agents.slice(0, 1), override, { name: "reef" }, { name: "tide" }]
+        .map((one) => one!.name)
+        .toSorted(),
+    )
+    await Promise.all([
+      tool("delete_subagent", { name: "reef" }),
+      tool("delete_subagent", { name: "tide" }),
+    ])
+    expect(await names()).not.toContain("reef")
+    expect(await names()).not.toContain("tide")
+
     const fallbacks = (await tool("get_fallbacks")).json()
     expect(fallbacks.policy.retries).toBe(2)
     const saved = (

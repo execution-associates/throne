@@ -2,10 +2,11 @@
 // start (`~/.config/throne/models.json`).
 // The mod writes it too, so every write here re-reads first, keeps the keys
 // it does not own, and replaces the file whole so the mod never sees half.
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { mkdir, readFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import type { ModelSettings, Provider } from "@throne/protocol"
+import { editFile, localFolder } from "./folder.ts"
 
 export const modelsPath = (): string =>
   process.env.THRONE_MODELS_FILE ?? join(homedir(), ".config", "throne", "models.json")
@@ -75,8 +76,11 @@ export function generatedAgents(
 }
 
 export async function readModels(path = modelsPath()): Promise<Record<string, unknown>> {
+  return modelsOf(await readFile(path, "utf8").catch(() => undefined))
+}
+const modelsOf = (text: string | undefined): Record<string, unknown> => {
   try {
-    const value: unknown = JSON.parse(await readFile(path, "utf8"))
+    const value: unknown = JSON.parse(text ?? "{}")
     return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
   } catch {
     return {}
@@ -93,14 +97,26 @@ export async function writeAgents(
   path = modelsPath(),
 ): Promise<ModelSettings["agents"]> {
   const agents = validateAgents(input)
-  const current = await readModels(path)
+  return changeAgents(() => agents, path)
+}
+
+/** The same for a change of some of them, from those there are just then: it may be asked again. */
+export async function changeAgents(
+  change: (now: ModelSettings["agents"]) => ModelSettings["agents"],
+  path = modelsPath(),
+): Promise<ModelSettings["agents"]> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  const temporary = `${path}.${process.pid}.tmp`
-  const { gateway: _gateway, profiles: _profiles, active: _active, ...kept } = current
-  await writeFile(temporary, `${JSON.stringify({ ...kept, agents }, null, 2)}\n`, {
-    mode: 0o600,
-  })
-  await chmod(temporary, 0o600)
-  await rename(temporary, path)
+  let agents: ModelSettings["agents"] = []
+  await editFile(
+    localFolder(dirname(path)),
+    basename(path),
+    (text) => {
+      const current = modelsOf(text)
+      agents = validateAgents({ agents: change(validateAgents(current)) })
+      const { gateway: _gateway, profiles: _profiles, active: _active, ...kept } = current
+      return `${JSON.stringify({ ...kept, agents }, null, 2)}\n`
+    },
+    0o600,
+  )
   return agents
 }

@@ -354,15 +354,15 @@ test("a hostile page's words are read, and allow nothing", async () => {
   await Promise.all([
     press({ was: [], tools: ["create_doc"] }),
     press({ was: [], tools: ["update_doc"] }),
-    press({ ask: true }),
+    press({ ask: false }),
   ])
   const { body } = await ann.ask("GET", "/api/agents/allowed-tools")
-  expect([body.ask, body.tools.toSorted()]).toEqual([true, ["create_doc", "update_doc"]])
+  expect([body.ask, body.tools.toSorted()]).toEqual([false, ["create_doc", "update_doc"]])
   // Each takes back its own alone, and what it hadn't seen stays.
   await press({ was: ["create_doc"], tools: [] })
-  await press({ ask: false })
+  await press({ ask: true })
   expect((await ann.ask("GET", "/api/agents/allowed-tools")).body).toMatchObject({
-    ask: false,
+    ask: true,
     tools: ["update_doc"],
   })
   await press({ tools: [] })

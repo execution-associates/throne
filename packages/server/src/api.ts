@@ -139,7 +139,14 @@ import {
   unavailableModels,
   validateProviders,
 } from "./llm/providers.ts"
-import { generatedAgents, ModelsError, readModels, validateAgents, writeAgents } from "./models.ts"
+import {
+  changeAgents,
+  generatedAgents,
+  ModelsError,
+  readModels,
+  validateAgents,
+  writeAgents,
+} from "./models.ts"
 import { answers, shortArchived } from "./short-lists.ts"
 import type { Session } from "./transcript.ts"
 import { conversationOf, Namer, NamingError, NamingFailed, namingActions } from "./naming.ts"
@@ -4176,17 +4183,19 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       }),
       run: async ({ name, model, effort, description }) => {
         try {
-          const current = validateAgents(await readModels())
           const one = {
             name,
             model,
             ...(effort ? { effort } : {}),
             ...(description?.trim() ? { description: description.trim() } : {}),
           }
-          const at = current.findIndex((agent) => agent.name === name)
-          const agents =
-            at === -1 ? [...current, one] : current.map((agent, i) => (i === at ? one : agent))
-          return { subagents: await writeAgents({ agents }) }
+          return {
+            subagents: await changeAgents((now) =>
+              now.some((agent) => agent.name === name)
+                ? now.map((agent) => (agent.name === name ? one : agent))
+                : [...now, one],
+            ),
+          }
         } catch (error) {
           if (error instanceof ModelsError) throw new ActionError(error.message)
           throw error
@@ -4211,7 +4220,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           throw new ActionError("no such subagent", 404)
         }
         return {
-          subagents: await writeAgents({ agents: current.filter((agent) => agent.name !== name) }),
+          subagents: await changeAgents((now) => now.filter((agent) => agent.name !== name)),
         }
       },
     }),

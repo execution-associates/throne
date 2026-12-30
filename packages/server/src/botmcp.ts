@@ -12,7 +12,7 @@
 import type { BotMcpServer } from "@throne/protocol"
 import { ActionError } from "./actions.ts"
 import type { BotFolder } from "./folder.ts"
-import { chatServer, gatewayEntry, isToolsEntry, readMcpFile, writeMcpFile } from "./provision.ts"
+import { chatServer, editMcpFile, gatewayEntry, isToolsEntry, readMcpFile } from "./provision.ts"
 
 /** Whether an entry is one throne writes when it connects a bot. */
 export const isManaged = (name: string, entry?: Record<string, unknown>): boolean =>
@@ -20,7 +20,7 @@ export const isManaged = (name: string, entry?: Record<string, unknown>): boolea
 
 export const serverNameRule = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/
 
-export { readMcpFile, writeMcpFile }
+export { readMcpFile }
 
 const reference = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}/g
 
@@ -181,31 +181,29 @@ export function entryOf(input: ServerInput): {
 /** Adds or replaces one server; answers it as `listServers` shows it. */
 export async function setServer(folder: BotFolder, input: ServerInput): Promise<BotMcpServer> {
   const { entry } = entryOf(input)
-  const file = await readMcpFile(folder)
-  if (
-    gatewayEntry(file, input.server) ||
-    isManaged(input.server, file.mcpServers?.[input.server])
-  ) {
-    throw new ActionError(`${input.server} is throne's own entry; connect_bot writes it`, 409)
-  }
-  await writeMcpFile(folder, {
-    ...file,
-    mcpServers: { ...file.mcpServers, [input.server]: entry },
+  await editMcpFile(folder, (file) => {
+    if (
+      gatewayEntry(file, input.server) ||
+      isManaged(input.server, file.mcpServers?.[input.server])
+    ) {
+      throw new ActionError(`${input.server} is throne's own entry; connect_bot writes it`, 409)
+    }
+    return { ...file, mcpServers: { ...file.mcpServers, [input.server]: entry } }
   })
   const listed = (await listServers(folder)).find((one) => one.name === input.server)
   if (!listed) throw new ActionError("the server was not written", 500)
   return listed
 }
 
-export async function removeServer(folder: BotFolder, server: string): Promise<void> {
-  const file = await readMcpFile(folder)
-  if (gatewayEntry(file, server) || isManaged(server, file.mcpServers?.[server])) {
-    throw new ActionError(
-      `${server} is throne's own entry; it goes when the bot is disconnected`,
-      409,
-    )
-  }
-  if (!file.mcpServers?.[server]) throw new ActionError(`the bot has no server ${server}`, 404)
-  const { [server]: _gone, ...rest } = file.mcpServers
-  await writeMcpFile(folder, { ...file, mcpServers: rest })
-}
+export const removeServer = (folder: BotFolder, server: string): Promise<void> =>
+  editMcpFile(folder, (file) => {
+    if (gatewayEntry(file, server) || isManaged(server, file.mcpServers?.[server])) {
+      throw new ActionError(
+        `${server} is throne's own entry; it goes when the bot is disconnected`,
+        409,
+      )
+    }
+    if (!file.mcpServers?.[server]) throw new ActionError(`the bot has no server ${server}`, 404)
+    const { [server]: _gone, ...rest } = file.mcpServers
+    return { ...file, mcpServers: rest }
+  })

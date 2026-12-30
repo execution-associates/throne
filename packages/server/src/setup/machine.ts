@@ -339,18 +339,25 @@ export class MachineSetup {
    */
   private async pastFirstRun() {
     const file = '"${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"'
-    const { out } = await this.sh(`cat ${file} 2>/dev/null || true`)
-    let held: Record<string, unknown> = {}
-    try {
-      if (out.trim() !== "") held = JSON.parse(out) as Record<string, unknown>
-    } catch {
-      return
+    // One that runs already writes it too: only what says the same as when it was read is replaced.
+    const sum = `{ cat ${file} 2>/dev/null || true; } | cksum`
+    for (let tries = 0; tries < 10; tries++) {
+      const { out } = await this.sh(`${sum} && { cat ${file} 2>/dev/null || true; }`)
+      const [was = "", ...lines] = out.split("\n")
+      const text = lines.join("\n")
+      let held: Record<string, unknown> = {}
+      try {
+        if (text.trim() !== "") held = JSON.parse(text) as Record<string, unknown>
+      } catch {
+        return
+      }
+      if (held.hasCompletedOnboarding === true) return
+      const { out: said } = await this.sh(
+        `umask 077 && t=${file}.throne.$$ && cat > "$t" && if [ "$(${sum})" = '${was}' ]; then mv -f "$t" ${file} && echo done; else rm -f "$t"; fi`,
+        `${JSON.stringify({ ...held, hasCompletedOnboarding: true }, null, 2)}\n`,
+      )
+      if (said.includes("done")) return
     }
-    if (held.hasCompletedOnboarding === true) return
-    await this.sh(
-      `umask 077 && cat > ${file}.throne && mv -f ${file}.throne ${file}`,
-      `${JSON.stringify({ ...held, hasCompletedOnboarding: true }, null, 2)}\n`,
-    )
   }
 
   // ---- what new agents use ----
