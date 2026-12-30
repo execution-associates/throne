@@ -102,7 +102,8 @@ export async function writeAgents(
 
 /** The same for a change of some of them, from those there are just then: it may be asked again. */
 export async function changeAgents(
-  change: (now: ModelSettings["agents"]) => ModelSettings["agents"],
+  /** `now` checks what is there: who replaces all of it needs none of that, and may be mending it. */
+  change: (now: () => ModelSettings["agents"]) => ModelSettings["agents"],
   path = modelsPath(),
 ): Promise<ModelSettings["agents"]> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
@@ -112,7 +113,7 @@ export async function changeAgents(
     basename(path),
     (text) => {
       const current = modelsOf(text)
-      agents = validateAgents({ agents: change(validateAgents(current)) })
+      agents = validateAgents({ agents: change(() => validateAgents(current)) })
       const { gateway: _gateway, profiles: _profiles, active: _active, ...kept } = current
       return `${JSON.stringify({ ...kept, agents }, null, 2)}\n`
     },

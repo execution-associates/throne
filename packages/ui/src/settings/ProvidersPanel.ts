@@ -42,6 +42,8 @@ export const ProvidersPanelMessage = UiSchema.TaggedEnum({
   Edited: { slot: Slot, value: Schema.String },
   Submitted: {},
   SucceededSave: { text: Schema.String },
+  /** The list that this page is given is another now. */
+  SawProviders: {},
   /** `moved`: it was changed somewhere else meanwhile, so the list is read again. */
   Failed: { reason: Schema.String, moved: Schema.optionalKey(Schema.Boolean) },
   ClickedRemove: { name: Schema.String },
@@ -137,6 +139,44 @@ export const RefreshModels = Command.make(
     }),
 )
 
+const draftOf = (provider: Provider): Draft => ({
+  name: provider.name,
+  api: provider.api === "anthropic" ? "anthropic" : "openai-chat",
+  baseUrl: provider.baseUrl,
+  key: isKept(provider) ? "" : provider.key,
+  models: "",
+})
+/**
+ * The form once what it was filled from is another: what the person typed stays, and the rest is how
+ * it is now. A key that they typed was for the address that stood over it, so it goes where that is
+ * another now. One that is gone by now is made anew when it is saved.
+ */
+const refilled = <
+  M extends { editing: string | null; read: Provider | null; draft: Draft; manual: boolean },
+>(
+  model: M,
+  providers: ReadonlyArray<Provider>,
+): M => {
+  if (model.editing === null || model.read === null) return model
+  const now = providers.find((one) => one.name === model.read!.name) ?? null
+  if (now === null) {
+    // Its models are as good as typed by hand, so that it can be saved as it stands.
+    const models = [...new Set([model.draft.models, ...model.read.models.map((one) => one.id)])]
+      .filter((one) => one !== "")
+      .join(", ")
+    return { ...model, read: null, manual: true, draft: { ...model.draft, models } }
+  }
+  const [was, is] = [draftOf(model.read), draftOf(now)]
+  const draft = Object.fromEntries(
+    Object.entries(model.draft).map(([slot, value]) => [
+      slot,
+      value === was[slot as keyof Draft] ? is[slot as keyof Draft] : value,
+    ]),
+  ) as Draft
+  const elsewhere = draft.baseUrl !== model.draft.baseUrl
+  return { ...model, read: now, draft: elsewhere ? { ...draft, key: is.key } : draft }
+}
+
 const blank: Draft = { name: "", api: "openai-chat", baseUrl: "", key: "", models: "" }
 
 const saved = (providers: ReadonlyArray<Provider>): Array<Provider> =>
@@ -206,6 +246,10 @@ export const ProvidersPanel = Html.component({
     open: Schema.NullOr(Schema.String),
     /** The form: "new", or the name being edited; null when closed. */
     editing: Schema.NullOr(Schema.String),
+    /** What the form was filled from; null for a new one, and for one that is gone by now. */
+    read: Schema.NullOr(Provider),
+    /** It was changed somewhere else meanwhile: the form is to be filled from how it is now. */
+    moved: Schema.Boolean,
     draft: Draft,
     busy: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
@@ -228,6 +272,8 @@ export const ProvidersPanel = Html.component({
     $.set({
       open: null,
       editing: null,
+      read: null,
+      moved: false,
       draft: blank,
       busy: false,
       error: null,
@@ -238,6 +284,8 @@ export const ProvidersPanel = Html.component({
       manual: false,
       refreshing: [],
     }),
+  onPropsChange: (props, previous) =>
+    props.providers !== previous.providers ? M.SawProviders() : undefined,
   update: {
     ToggledModels: ($, { name }) => $.evolve({ open: (open) => (open === name ? null : name) }),
     ToggledAvailable: ($, { model, available }) =>
@@ -250,6 +298,8 @@ export const ProvidersPanel = Html.component({
     ClickedAdd: ($) =>
       $.evolve({
         editing: "new",
+        read: null,
+        moved: false,
         draft: blank,
         error: null,
         found: null,
@@ -261,17 +311,13 @@ export const ProvidersPanel = Html.component({
       if (!provider || provider.api === "codex" || provider.api === "subscription") return $.model
       return $.evolve({
         editing: name,
+        read: provider,
+        moved: false,
         error: null,
         found: null,
         findError: null,
         manual: false,
-        draft: {
-          name: provider.name,
-          api: provider.api,
-          baseUrl: provider.baseUrl,
-          key: isKept(provider) ? "" : provider.key,
-          models: "",
-        },
+        draft: draftOf(provider),
       })
     },
     ClickedCancel: ($) => $.evolve({ editing: null }),
@@ -350,8 +396,12 @@ export const ProvidersPanel = Html.component({
         return $.evolve({ error: "A name is lowercase letters, digits and hyphens." })
       if (!/^https?:\/\//.test(draft.baseUrl.trim()))
         return $.evolve({ error: "The endpoint is an http:// or https:// address." })
-      const before = saved($.props.providers)
-      const kept = before.find((one) => one.name === editing)
+      const read = $.model.read
+      // The one that is edited as the form was filled from it: what became of it since is throne's to say.
+      const edited = editing === "new" ? undefined : editing
+      const others = saved($.props.providers).filter((one) => one.name !== edited)
+      const kept = read === null ? undefined : saved([read])[0]
+      const before = kept ? [...others, kept] : others
       const found = $.model.found ?? []
       // Every model found is saved, so a later refresh does not offer it again as
       // new; the unticked ones are switched off. Editing without asking again keeps
@@ -371,15 +421,12 @@ export const ProvidersPanel = Html.component({
         name,
         api: draft.api,
         baseUrl: draft.baseUrl.trim().replace(/\/+$/, ""),
-        key: draft.key.trim() || keptFor(before, editing),
+        key: draft.key.trim() || (kept && isKept(kept) ? kept.key : ""),
         ...(kept?.headers ? { headers: kept.headers } : {}),
         // A model kept keeps what throne knew of it (its window, its reasoning).
         models: ids.map((id) => kept?.models.find((one) => one.id === id) ?? { id }),
       }
-      const providers =
-        editing === "new"
-          ? [...before, provider]
-          : before.map((one) => (one.name === editing ? provider : one))
+      const providers = [...others, provider]
       const off = found.filter((one) => !one.on).map((one) => `${name}/${one.id}`)
       return $.evolve({ busy: true, error: null }).run(
         SaveProviders.make({ providers, was: before, text: `Saved ${name}`, off }),
@@ -391,10 +438,17 @@ export const ProvidersPanel = Html.component({
         SettingsSectionEvents.Noticed({ text }),
       ),
     Failed: ($, { reason, moved }) => {
-      const next = $.evolve({ busy: false, refreshing: [], error: reason })
-      // What they typed stays in the form, over the list as it is now.
-      return moved ? next.emit(SettingsSectionEvents.Changed({ what: "providers" })) : next
+      if (!moved) return $.evolve({ busy: false, refreshing: [], error: reason })
+      return $.set({
+        ...refilled($.model, $.props.providers),
+        busy: false,
+        refreshing: [],
+        error: reason,
+        moved: true,
+      }).emit(SettingsSectionEvents.Changed({ what: "providers" }))
     },
+    SawProviders: ($) =>
+      $.model.moved ? $.set({ ...refilled($.model, $.props.providers), moved: false }) : $.model,
     ClickedRemove: ($, { name }) => $.evolve({ confirming: name }),
     ClickedKeep: ($) => $.evolve({ confirming: null }),
     ClickedConfirmRemove: ($, { name }) =>

@@ -2241,7 +2241,7 @@ export const App = Html.component({
         ? drawn.run(
             SaveAppearance.make({
               appearance: next.appearance,
-              was: model.appearance,
+              from: model.appearance,
               themes: next.customThemes,
             }),
           )
@@ -5165,7 +5165,7 @@ export const App = Html.component({
           ? $.set(next).run(
               SaveAppearanceThenUsage.make({
                 appearance: next.appearance,
-                was: model.appearance,
+                from: model.appearance,
                 themes: next.customThemes,
               }),
             )

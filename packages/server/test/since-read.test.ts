@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import type { Provider } from "@throne/protocol"
 import { FallbacksMoved, readFallbacks, writeFallbacks } from "../src/llm/fallbacks.ts"
-import { providersAfter, ProvidersMoved } from "../src/llm/providers.ts"
+import { keptBeside, providersAfter, ProvidersMoved } from "../src/llm/providers.ts"
 import { changed } from "../src/since-read.ts"
 import { memoryStore } from "../src/store.ts"
 
@@ -49,13 +49,14 @@ test("a page that has been open keeps what was added, read anew and removed else
     ["b", 1],
     ["c", 1],
   ])
-  // It removes one whose list was read anew; it changes one's address beside another's key.
+  // It removes one whose list was read anew, and names a model by hand beside what was found there.
   expect(providersAfter([read, b], { was: [a], sent: [] })).toEqual([b])
-  const [moved] = providersAfter([provider("a", { key: "env:OTHER" })], {
-    was: [a],
-    sent: [provider("a", { baseUrl: "https://else.example" })],
-  })
-  expect(moved).toMatchObject({ baseUrl: "https://else.example", key: "env:OTHER" })
+  const byHand = provider("a", { models: [{ id: "big" }, { id: "typed" }] })
+  expect(providersAfter([read], { was: [a], sent: [byHand] })[0]!.models.map((m) => m.id)).toEqual([
+    "big",
+    "new",
+    "typed",
+  ])
   // Changed here and there, or removed there: it is told, with what there is.
   const theirs = provider("a", { baseUrl: "https://theirs.example" })
   const mine = provider("a", { baseUrl: "https://mine.example" })
@@ -65,6 +66,35 @@ test("a page that has been open keeps what was added, read anew and removed else
     [[], [mine], "a was removed somewhere else"],
   ] as const)
     expect(() => providersAfter(now, { was: [a], sent })).toThrow(why)
+})
+
+test("a key goes nowhere but where it was given for: address, key and headers are one thing", () => {
+  const moved = provider("a", { baseUrl: "https://theirs.example", key: "env:THEIRS" })
+  for (const mine of [
+    { key: "env:MINE" },
+    { baseUrl: "https://mine.example" },
+    { api: "anthropic" },
+    { headers: { "x-more": "1" } },
+  ] as const)
+    for (const now of [moved, provider("a", { key: "env:THEIRS" })])
+      expect(() => providersAfter([now], { was: [a], sent: [provider("a", mine)] })).toThrow(
+        ProvidersMoved,
+      )
+  // What only one of them touched is as that one left it, whole.
+  expect(providersAfter([moved], { was: [a], sent: [a] })).toEqual([moved])
+  expect(providersAfter([a], { was: [a], sent: [moved] })).toEqual([moved])
+  // A page that doesn't know of a field keeps it, and isn't stopped by it.
+  const more = { ...a, later: 1 } as Provider
+  expect(providersAfter([more], { was: [a], sent: [moved] })).toEqual([
+    { ...moved, later: 1 } as Provider,
+  ])
+})
+
+test("who names what goes doesn't send what they had read as well, and hears what stayed", () => {
+  expect(() => providersAfter([a, b], { was: [a], sent: [a], remove: ["b"] })).toThrow("not both")
+  const change = { sent: [provider("c")] }
+  expect(keptBeside(change, providersAfter([a, b], change))).toEqual({ kept: ["a", "b"] })
+  expect(keptBeside({ ...change, was: [] }, [a])).toEqual({})
 })
 
 test("a page of an earlier throne loses nothing that it doesn't know, and can't take one out", () => {
@@ -109,8 +139,15 @@ test("two pages change fallbacks at once, and neither undoes the other", async (
   const late = await set({ ...now.chains, "a/one": ["b/three"] }, now.policy, now).catch((e) => e)
   expect(late).toBeInstanceOf(FallbacksMoved)
   expect(late.now.chains["a/one"]).toEqual(["b/two", "b/one"])
+  // A stepper pressed twice before the first was answered: the later press holds.
+  const { policy } = now
+  await set((await readFallbacks(db)).chains, { ...policy, retries: 3 }, { ...now, policy })
+  await set((await readFallbacks(db)).chains, { ...policy, retries: 2 }, { ...now, policy })
+  expect((await readFallbacks(db)).policy.retries).toBe(2)
   // An earlier page's whole: what it doesn't know stays, and [] takes out.
-  await writeFallbacks(db, { policy: now.policy, chains: { "a/new": ["b/one"] } })
+  expect(
+    await writeFallbacks(db, { policy: now.policy, chains: { "a/new": ["b/one"] } }),
+  ).toMatchObject({ kept: ["a/one", "a/two"] })
   expect(Object.keys((await readFallbacks(db)).chains).sort()).toEqual(["a/new", "a/one", "a/two"])
   await expect(writeFallbacks(db, { policy: now.policy, chains: {} })).rejects.toThrow(
     "Nothing was removed",

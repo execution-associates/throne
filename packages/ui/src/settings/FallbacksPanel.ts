@@ -100,6 +100,8 @@ export const FallbacksPanelMessage = UiSchema.TaggedEnum({
   ClickedKeep: {},
   ClickedConfirmRemove: { model: Schema.String },
   SucceededSave: { fallbacks: Fallbacks, text: Schema.String },
+  /** The fallbacks that this page is given are others now. */
+  SawFallbacks: {},
   /** `moved`: it was changed somewhere else meanwhile, so they are read again. */
   Failed: { reason: Schema.String, moved: Schema.optionalKey(Schema.Boolean) },
 })
@@ -133,6 +135,24 @@ export const SaveFallbacks = Command.make(
     }),
 )
 
+/** The form once what it was filled from is another: the steps as they are now, unless they were touched. */
+const refilled = <
+  M extends {
+    editing: string | null
+    from: string
+    steps: ReadonlyArray<string>
+    read: ReadonlyArray<string> | null
+  },
+>(
+  model: M,
+  chains: Fallbacks["chains"],
+): M => {
+  if (model.editing === null) return model
+  const now = chains[model.from] ?? null
+  const touched = model.steps.join("\n") !== (model.read ?? []).join("\n")
+  return { ...model, read: now, steps: touched ? model.steps : [...(now ?? [])] }
+}
+
 const wasOf = ({ chains, policy }: Fallbacks) => ({ chains, policy })
 
 const ago = (now: number, at: number): string => {
@@ -162,6 +182,10 @@ export const FallbacksPanel = Html.component({
     editing: Schema.NullOr(Schema.String),
     from: Schema.String,
     steps: Schema.Array(Schema.String),
+    /** The steps that the form was filled from; null for a new one, and for one that is gone by now. */
+    read: Schema.NullOr(Schema.Array(Schema.String)),
+    /** They were changed somewhere else meanwhile: the form is to be filled from how they are now. */
+    moved: Schema.Boolean,
     busy: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
     confirming: Schema.NullOr(Schema.String),
@@ -171,7 +195,18 @@ export const FallbacksPanel = Html.component({
   restore: false,
 }).make({
   init: ($) =>
-    $.set({ editing: null, from: "", steps: [], busy: false, error: null, confirming: null }),
+    $.set({
+      editing: null,
+      from: "",
+      steps: [],
+      read: null,
+      moved: false,
+      busy: false,
+      error: null,
+      confirming: null,
+    }),
+  onPropsChange: (props, previous) =>
+    props.fallbacks !== previous.fallbacks ? M.SawFallbacks() : undefined,
   update: {
     ToggledTrigger: ($, { trigger }) => {
       const { policy, chains } = $.props.fallbacks
@@ -227,7 +262,14 @@ export const FallbacksPanel = Html.component({
     },
     ClickedAdd: ($) => {
       const free = $.props.models.filter((one) => $.props.fallbacks.chains[one] === undefined)
-      return $.evolve({ editing: "new", from: free[0] ?? "", steps: [], error: null })
+      return $.evolve({
+        editing: "new",
+        from: free[0] ?? "",
+        steps: [],
+        read: null,
+        moved: false,
+        error: null,
+      })
     },
     PickedFrom: ($, { value }) => $.evolve({ from: value }),
     ClickedEdit: ($, { model }) =>
@@ -235,6 +277,8 @@ export const FallbacksPanel = Html.component({
         editing: model,
         from: model,
         steps: [...($.props.fallbacks.chains[model] ?? [])],
+        read: $.props.fallbacks.chains[model] ?? null,
+        moved: false,
         error: null,
       }),
     ClickedCancel: ($) => $.evolve({ editing: null }),
@@ -269,12 +313,14 @@ export const FallbacksPanel = Html.component({
       if (from === "") return $.evolve({ error: "Pick the model these are fallbacks for." })
       if (steps.length === 0) return $.evolve({ error: "Add at least one fallback." })
       const { policy, chains } = $.props.fallbacks
-      const next = { ...chains }
-      if (editing !== "new" && editing !== from) delete next[editing]
-      next[from] = steps
+      // The one that is edited as the form was filled from it: what became of it since is throne's to say.
+      const { [from]: _now, ...others } = chains
+      const { read } = $.model
+      const was = editing === "new" ? chains : read ? { ...others, [from]: read } : others
+      const next = { ...others, [from]: steps }
       return $.evolve({ busy: true, error: null }).run(
         SaveFallbacks.make({
-          was: wasOf($.props.fallbacks),
+          was: { chains: was, policy },
           chains: next,
           policy,
           text: `Saved ${from}'s fallbacks`,
@@ -302,9 +348,18 @@ export const FallbacksPanel = Html.component({
         FallbacksPanelEvents.Noticed({ text }),
       ),
     Failed: ($, { reason, moved }) => {
-      const next = $.evolve({ busy: false, error: reason })
-      return moved ? next.emit(FallbacksPanelEvents.Moved()) : next
+      if (!moved) return $.evolve({ busy: false, error: reason })
+      return $.set({
+        ...refilled($.model, $.props.fallbacks.chains),
+        busy: false,
+        error: reason,
+        moved: true,
+      }).emit(FallbacksPanelEvents.Moved())
     },
+    SawFallbacks: ($) =>
+      $.model.moved
+        ? $.set({ ...refilled($.model, $.props.fallbacks.chains), moved: false })
+        : $.model,
   },
   view: (h, model) => {
     const { fallbacks, models, now } = h.props

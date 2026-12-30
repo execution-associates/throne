@@ -156,8 +156,11 @@ function fallbacksAfter(
 ): FallbackSettings {
   if (was !== undefined)
     return changed(was, sent, now, ([kind, model]) => {
+      // Of one thing of the policy the later press holds: a person may press its stepper twice
+      // before the first is answered.
+      if (kind === "policy") return
       throw new FallbacksMoved(
-        `${kind === "chains" ? `${model}'s fallbacks were` : "The policy was"} changed somewhere else meanwhile. Here is how it is now: do it again if you still want to.`,
+        `${model}'s fallbacks were changed somewhere else meanwhile. Here is how it is now: do it again if you still want to.`,
         now,
       )
     }) as FallbackSettings
@@ -176,7 +179,7 @@ export async function writeFallbacks(
   db: Db,
   settings: FallbackSettings,
   was?: { readonly chains: FallbackSettings["chains"]; readonly policy: unknown },
-): Promise<FallbackSettings> {
+): Promise<FallbackSettings & { readonly kept?: ReadonlyArray<string> }> {
   for (const [from, to] of Object.entries(settings.chains)) {
     if (!modelId.test(from))
       throw new FallbackError(`${from} is not a model id (<provider>/<model>)`)
@@ -201,7 +204,10 @@ export async function writeFallbacks(
     // A new set of chains starts afresh: no model stays on a fallback from the old one.
     await write(db, keys.stay, {})
   })
-  return readFallbacks(db)
+  const after = await readFallbacks(db)
+  // Whoever didn't say what they had read hears what is there beside what they sent.
+  const kept = Object.keys(after.chains).filter((model) => settings.chains[model] === undefined)
+  return was === undefined && kept.length > 0 ? { ...after, kept } : after
 }
 
 /** Which trigger a failure is, or null for one no fallback helps (a bad request, a gone caller). */

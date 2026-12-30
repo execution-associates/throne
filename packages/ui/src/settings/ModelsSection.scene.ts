@@ -417,4 +417,98 @@ describe("Settings › Models › Providers in the cloud", () => {
         )
       }),
   )
+
+  it.effect(
+    "an account that is changed or removed elsewhere while it is edited: told, shown, and made anew",
+    () =>
+      Effect.gen(function* () {
+        const at = (baseUrl: string, key = "env:ONE"): Provider => ({
+          name: "x",
+          baseUrl,
+          api: "openai-chat",
+          key,
+          models: [{ id: "big" }],
+        })
+        const [one, three] = [at("https://one.example"), at("https://three.example", "env:THREE")]
+        const s = yield* HtmlScene.make(ProvidersPanel, { open: "providers", providers: [one] })
+        const args = () =>
+          s.pending[0]!.command.args as {
+            providers: ReadonlyArray<Provider>
+            was: ReadonlyArray<Provider>
+          }
+        const moved = (reason: string) =>
+          s
+            .resolve(SaveProviders, ProvidersPanelMessage.Failed({ reason, moved: true }))
+            .emitted(SettingsSectionEvents.Changed({ what: "providers" }))
+        s.click(button("Edit x"))
+        s.type(field("API key"), "env:MINE")
+        // The page reads the list again before it is saved: that is no answer to what is edited.
+        s.props({ open: "providers", providers: [three] })
+        s.expect(field("Endpoint")).toHaveValue("https://one.example")
+        s.click(button("Save")).expectExact(SaveProviders)
+        assert.deepStrictEqual(args().was, [one])
+        assert.deepStrictEqual(args().providers, [at("https://one.example", "env:MINE")])
+        moved("x was changed somewhere else meanwhile.")
+        // What wasn't touched is as it is now, and a key goes with the address that it was typed for.
+        s.expect(field("Endpoint")).toHaveValue("https://three.example")
+        s.expect(field("API key")).toHaveValue("env:THREE")
+        s.click(button("Save")).expectExact(SaveProviders)
+        assert.deepStrictEqual(args().was, [three])
+        moved("x was removed somewhere else meanwhile.")
+        s.props({ open: "providers", providers: [] })
+        // Gone by now, it is made anew, and not said to be saved where nothing is.
+        s.expect(field("By hand")).toHaveValue("big")
+        s.click(button("Save")).expectExact(SaveProviders)
+        assert.deepStrictEqual([args().was, args().providers], [[], [three]])
+        s.resolve(SaveProviders, ProvidersPanelMessage.SucceededSave({ text: "Saved x" })).emitted(
+          SettingsSectionEvents.Changed({ what: "providers" }),
+          SettingsSectionEvents.Noticed({ text: "Saved x" }),
+        )
+      }),
+  )
+
+  it.effect("fallbacks that are changed elsewhere while they are edited are told and shown", () =>
+    Effect.gen(function* () {
+      const of = (steps: ReadonlyArray<string>) => ({
+        ...fallbacks,
+        chains: { "a/one": steps, "a/two": ["b/x"] },
+      })
+      const props = (steps: ReadonlyArray<string>) => ({
+        open: "fallbacks" as const,
+        fallbacks: of(steps),
+        models: ["a/one", "a/two", "b/x", "b/y"],
+        now: 0,
+      })
+      const s = yield* HtmlScene.make(FallbacksPanel, props(["b/x"]))
+      const args = () =>
+        s.pending[0]!.command.args as {
+          chains: Record<string, ReadonlyArray<string>>
+          was: { chains: Record<string, ReadonlyArray<string>> }
+        }
+      s.click(button("Edit a/one's fallbacks"))
+      s.props(props(["b/y"]))
+      s.click(button("Save fallbacks")).expectExact(SaveFallbacks)
+      assert.deepStrictEqual(
+        [args().was.chains["a/one"], args().chains["a/one"]],
+        [["b/x"], ["b/x"]],
+      )
+      s.resolve(
+        SaveFallbacks,
+        FallbacksPanelMessage.Failed({ reason: "changed", moved: true }),
+      ).emitted(FallbacksPanelEvents.Moved())
+      // Untouched, it is as it is now.
+      s.click(button("Save fallbacks")).expectExact(SaveFallbacks)
+      assert.deepStrictEqual(
+        [args().was.chains["a/one"], args().chains["a/one"]],
+        [["b/y"], ["b/y"]],
+      )
+      s.resolve(
+        SaveFallbacks,
+        FallbacksPanelMessage.SucceededSave({ fallbacks: of(["b/y"]), text: "Saved" }),
+      ).emitted(
+        FallbacksPanelEvents.Saved({ fallbacks: of(["b/y"]) }),
+        FallbacksPanelEvents.Noticed({ text: "Saved" }),
+      )
+    }),
+  )
 })

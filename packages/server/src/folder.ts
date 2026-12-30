@@ -111,31 +111,35 @@ const run = (
 export function localFolder(path: string): BotFolder {
   const read = (relative: string) => readFile(join(path, relative), "utf8").catch(() => undefined)
   /** Beside the file, by a name of its own: two at once don't write into one. */
-  const beside = async (relative: string, data: string | Uint8Array, mode: number) => {
+  const beside = async <A>(
+    relative: string,
+    data: string | Uint8Array,
+    mode: number,
+    take: (temporary: string, file: string) => Promise<A>,
+  ): Promise<A> => {
     const file = join(path, relative)
     await mkdir(dirname(file), { recursive: true })
     const temporary = `${file}.${crypto.randomUUID()}.tmp`
-    await writeFile(temporary, bytes(data), { mode })
-    await chmod(temporary, mode)
-    return { file, temporary }
+    try {
+      await writeFile(temporary, bytes(data), { mode })
+      await chmod(temporary, mode)
+      return await take(temporary, file)
+    } finally {
+      // Gone already where it took the file's place. It may hold a token, so none is left behind.
+      await rm(temporary, { force: true })
+    }
   }
   return {
     path,
     machine: null,
     read,
-    write: async (relative, data, mode = 0o600) => {
-      const { file, temporary } = await beside(relative, data, mode)
-      await rename(temporary, file)
-    },
-    swap: async (relative, was, data, mode = 0o600) => {
-      const { file, temporary } = await beside(relative, data, mode)
-      if ((await read(relative)) !== was) {
-        await rm(temporary, { force: true })
-        return false
-      }
-      await rename(temporary, file)
-      return true
-    },
+    write: (relative, data, mode = 0o600) => beside(relative, data, mode, rename),
+    swap: (relative, was, data, mode = 0o600) =>
+      beside(relative, data, mode, async (temporary, file) => {
+        if ((await read(relative)) !== was) return false
+        await rename(temporary, file)
+        return true
+      }),
     folders: async (relative) =>
       (await readdir(join(path, relative), { withFileTypes: true }).catch(() => []))
         .filter((entry) => entry.isDirectory())
@@ -153,11 +157,33 @@ const decode = (base64: string | undefined): string =>
   Buffer.from(base64 ?? "", "base64").toString("utf8")
 
 /** Each path is given as an argument, never put into the shell line. */
-const writeLine =
-  'umask 077 && mkdir -p "$(dirname "$1")" && t="$1.throne-tmp.$$" && cat > "$t" && chmod "$2" "$t" && mv "$t" "$1"'
-/** What it said (`$3` bytes; none for no file) comes before what it is to say. 3: it says another thing. */
-const swapLine =
-  'umask 077 && mkdir -p "$(dirname "$1")" && t="$1.throne-tmp.$$" && trap \'rm -f "$t" "$t.all" "$t.was"\' EXIT && cat > "$t.all" && head -c "$3" "$t.all" > "$t.was" && tail -c "+$(($3 + 1))" "$t.all" > "$t" && chmod "$2" "$t" && if [ "$4" = there ]; then cmp -s "$t.was" "$1"; else [ ! -e "$1" ]; fi || exit 3; mv "$t" "$1"'
+const writeLine = `set -e; umask 077
+mkdir -p "$(dirname "$1")"
+t="$1.throne-tmp.$$"
+trap 'rm -f "$t"' EXIT
+cat > "$t"
+chmod "$2" "$t"
+mv "$t" "$1"`
+/**
+ * What it said (`$3` bytes; none for no file) comes before what it is to say. 3 is said for one
+ * thing alone: the file says another. Whatever else goes wrong ends it with its own words.
+ */
+const swapLine = `set -e; umask 077
+mkdir -p "$(dirname "$1")"
+t="$1.throne-tmp.$$"
+trap 'rm -f "$t" "$t.all"' EXIT
+cat > "$t.all"
+tail -c "+$(($3 + 1))" "$t.all" > "$t"
+chmod "$2" "$t"
+if [ "$4" = there ]; then
+  [ -e "$1" ] || exit 3
+  was=$(head -c "$3" "$t.all" && echo x)
+  now=$(cat "$1" && echo x)
+  [ "$was" = "$now" ] || exit 3
+else
+  [ ! -e "$1" ] || exit 3
+fi
+mv "$t" "$1"`
 
 /** A folder on another machine, reached through herdr-core. */
 export function remoteFolder(call: Call, machine: string, path: string): BotFolder {

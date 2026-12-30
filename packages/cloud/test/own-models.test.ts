@@ -66,7 +66,7 @@ test("an account of the person's own is used by who is on it, isn't counted, and
     return had.refreshed && had
   })
   expect(listed).toMatchObject({
-    key: "secret:KEPT-mine",
+    key: expect.stringMatching(/^secret:KEPT-mine\.[0-9a-f]{8}$/),
     models: [{ id: "big", contextWindow: 90_000, maxOutputTokens: 5000 }, {}],
   })
   const included = await mine(ann, "included")
@@ -143,6 +143,44 @@ test("a key is of the address that it was given for, and only the person sets on
   expect(onDisk("secrets").some((had) => String(had.name).startsWith("cloud:provider:"))).toBe(
     false,
   )
+}, 60_000)
+
+test("a key that is typed here goes to no address that was set in another tab", async () => {
+  const at: Record<string, string[]> = { "one.example": [], "three.example": [] }
+  for (const host of Object.keys(at))
+    hosts.set(host, (request) => {
+      at[host]!.push(request.headers.get("authorization") ?? "")
+      return Response.json({ data: [{ id: "a" }] })
+    })
+  const chat = (host: string, key: string) =>
+    one({ name: "tabs", api: "openai-chat", baseUrl: `https://${host}/v1`, key })
+  await put(ann, chat("one.example", "sk-first-of-one-1"))
+  const read = (await ann.ask("GET", "/api/providers")).body.providers
+  const save = (was: object[], ...providers: object[]) =>
+    ann.ask("PUT", "/api/providers", { was, providers })
+  const old = read.find((had: any) => had.name === "tabs")
+  // The second tab moves it, with that one's key; the first, open since before, types a new key.
+  expect((await save(read, chat("three.example", "sk-meant-for-three-3"))).status).toBe(200)
+  const late = await save(read, { ...old, key: "sk-meant-for-one-22" })
+  expect(late.status).toBe(409)
+  expect(JSON.stringify(late.body)).not.toContain("sk-")
+  await until(async () => at["three.example"]!.length > 0)
+  expect(at["three.example"]!.join()).not.toContain("sk-meant-for-one-22")
+  // A key alone that was typed over in another tab is seen too, by who removes it or types another.
+  const then = (await ann.ask("GET", "/api/providers")).body.providers
+  const its = then.find((had: any) => had.name === "tabs")
+  expect((await save(then, { ...its, key: "sk-typed-elsewhere-4" })).status).toBe(200)
+  expect((await save(then, { ...its, key: "sk-typed-here-too-55" })).status).toBe(409)
+  expect((await save(then)).status).toBe(409)
+  // An earlier page calls it anew: the old name goes along, and its key.
+  const kept = (await ann.ask("GET", "/api/providers")).body.providers.find(
+    (had: any) => had.name === "tabs",
+  )
+  const renamed = await ann.ask("PUT", "/api/providers", { providers: [{ ...kept, name: "anew" }] })
+  expect(renamed.status).toBe(200)
+  const names = renamed.body.providers.map((had: any) => had.name)
+  expect([names.includes("anew"), names.includes("tabs")]).toEqual([true, false])
+  await put(ann)
 }, 60_000)
 
 test("no provider is at an address of ours, a private one, or one that isn't https", async () => {

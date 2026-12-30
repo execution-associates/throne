@@ -129,6 +129,7 @@ import { FallbackError, FallbacksMoved, FallbackState, writeFallbacks } from "./
 import { listedProviders, subscriptionProvider } from "./llm/gateway.ts"
 import { fetchModels, ModelListError, probeKey, refreshProvider } from "./llm/model-list.ts"
 import {
+  keptBeside,
   listProviders,
   providersAfter,
   ProvidersMoved,
@@ -4191,9 +4192,9 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           }
           return {
             subagents: await changeAgents((now) =>
-              now.some((agent) => agent.name === name)
-                ? now.map((agent) => (agent.name === name ? one : agent))
-                : [...now, one],
+              now().some((agent) => agent.name === name)
+                ? now().map((agent) => (agent.name === name ? one : agent))
+                : [...now(), one],
             ),
           }
         } catch (error) {
@@ -4220,14 +4221,14 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           throw new ActionError("no such subagent", 404)
         }
         return {
-          subagents: await changeAgents((now) => now.filter((agent) => agent.name !== name)),
+          subagents: await changeAgents((now) => now().filter((agent) => agent.name !== name)),
         }
       },
     }),
     action({
       name: "update_providers",
       description:
-        "Add or change the model gateway's providers, each by its name. One that isn't given stays, and so do models that aren't; remove names what goes. A key is a reference (op://… or env:NAME). Models need not be listed by hand: a new provider, or one whose endpoint or key changed, has its model list read from the endpoint right after (refresh_provider_models; probe_provider_models reads one before saving).",
+        "Add or change the model gateway's providers, each by its name. One that isn't given stays, and so do models that aren't; kept names those, and remove what goes. A key is a reference (op://… or env:NAME). Models need not be listed by hand: a new provider, or one whose endpoint or key changed, has its model list read from the endpoint right after (refresh_provider_models; probe_provider_models reads one before saving).",
       method: "PUT",
       path: "providers",
       input: S.Struct({
@@ -4246,16 +4247,18 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       }),
       run: async ({ providers, was, remove }) => {
         try {
-          const { before, saved } = await deps.store.tx(async () => {
+          const { before, saved, beside } = await deps.store.tx(async () => {
             const now = await listProviders(deps.store)
-            const next = providersAfter(now, {
+            const change = {
               sent: validateProviders(providers),
               was: was && validateProviders(was),
               remove,
-            })
+            }
+            const saved = await saveProviders(deps.store, providersAfter(now, change))
             return {
               before: new Map(now.map((one) => [one.name, one])),
-              saved: await saveProviders(deps.store, next),
+              saved,
+              beside: keptBeside(change, saved),
             }
           })
           // A new provider, or one whose endpoint or key changed, has its list read again.
@@ -4264,7 +4267,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             if (!was || was.baseUrl !== one.baseUrl || was.key !== one.key || was.api !== one.api)
               refreshProvider(deps.store, one.name).catch(() => undefined)
           }
-          return { providers: saved }
+          return { providers: saved, ...beside }
         } catch (error) {
           if (error instanceof ProvidersMoved)
             throw new ActionError(error.message, 409, undefined, { providers: error.now })

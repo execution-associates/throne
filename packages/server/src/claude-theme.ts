@@ -316,13 +316,14 @@ export class ClaudeTheme {
         else settings.theme = before
       }
       const beside = `${real}.throne.${crypto.randomUUID()}`
-      writeFileSync(beside, `${JSON.stringify(settings, null, 2)}\n`)
-      chmodSync(beside, statSync(real).mode & 0o7777)
-      if (readFileSync(real, "utf8") !== text) {
+      try {
+        writeFileSync(beside, `${JSON.stringify(settings, null, 2)}\n`)
+        chmodSync(beside, statSync(real).mode & 0o7777)
+        if (readFileSync(real, "utf8") !== text) continue
+        renameSync(beside, real)
+      } finally {
         rmSync(beside, { force: true })
-        continue
       }
-      renameSync(beside, real)
       if (!on) await this.setKv(beforeKey, undefined)
       return
     }

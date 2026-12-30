@@ -25,6 +25,7 @@ import {
   staleMs,
 } from "../../../server/src/llm/model-list.ts"
 import {
+  keptBeside,
   listProviders,
   ProviderError,
   providersAfter,
@@ -46,7 +47,17 @@ import { askOwn, type Own, type Quirks } from "./own-wire.ts"
 export const included = "included"
 /** What stands where a machine has a key's reference: the key is kept, that of the account named after it. */
 export const keptKey = "secret:KEPT"
-const keptOf = (name: string) => `${keptKey}-${name}`
+/** Which key it is, in a few letters. */
+const whichOf = (key: string | undefined): string =>
+  createHash("sha256")
+    .update(key ?? "")
+    .digest("hex")
+    .slice(0, 8)
+/** With which key it is, in letters that tell nothing of it: a page that typed over another is told. */
+const keptOf = (name: string, which: string | undefined) => `${keptKey}-${name}.${which ?? "none"}`
+/** The account that such a word names. */
+const namedIn = (key: string): string | undefined =>
+  key.startsWith(`${keptKey}-`) ? key.slice(keptKey.length + 1).split(".")[0] : undefined
 const secretOf = (name: string) => `cloud:provider:${name}`
 /** The keys that were used lately: they may stand in a conversation, and open something still. */
 const pastKeys = "cloud:past-provider-keys"
@@ -112,15 +123,7 @@ export class Accounts {
     this.secret = [...new Set([...keys, ...(await this.past()).map((one) => one.api_key)])].filter(
       isKey,
     )
-    this.whose = new Map(
-      this.providers.map(({ name }, n) => [
-        name,
-        createHash("sha256")
-          .update(now[n]?.api_key ?? "")
-          .digest("hex")
-          .slice(0, 8),
-      ]),
-    )
+    this.whose = new Map(this.providers.map(({ name }, n) => [name, whichOf(now[n]?.api_key)]))
   }
   /** As the machine starts. */
   async begin(): Promise<void> {
@@ -369,13 +372,17 @@ export class Accounts {
   }
   /** The account whose key is meant where one that is kept is. */
   private meant(key: string, otherwise: string): Pick<Provider, "name"> {
-    return { name: key.startsWith(`${keptKey}-`) ? key.slice(keptKey.length + 1) : otherwise }
+    return { name: namedIn(key) ?? otherwise }
   }
-  private async save(change: ProvidersChange): Promise<ReadonlyArray<Provider>> {
+  private async save(change: ProvidersChange): Promise<{
+    readonly providers: ReadonlyArray<Provider>
+    readonly kept?: ReadonlyArray<string>
+  }> {
     const { db } = this.deps
     let before: ReadonlyMap<string, Provider> = new Map()
     let typed: ReadonlyMap<string, string | undefined> = new Map()
     let all: ReadonlyArray<Provider> = []
+    let beside: ReturnType<typeof keptBeside> = {}
     await db.tx(async () => {
       const now = await listProviders(db)
       // In the form that they are kept in, but for the key: that is typed, or its word. What the page
@@ -386,10 +393,30 @@ export class Accounts {
           list.filter((one) => one.api !== "subscription").map((one) => ({ ...one, key: keptKey })),
         ).map((one) => ({ ...one, key: keys.get(one.name)! }))
       }
+      const sent = mine(change.sent)
+      // A page of an earlier throne that calls one anew sends the new name with the old one's key.
+      const renamed = change.was
+        ? []
+        : sent.flatMap(({ name, key }) => {
+            const old = namedIn(key)
+            const is = (one: Provider) => one.name === old
+            return old !== undefined && old !== name && now.some(is) && !sent.some(is) ? [old] : []
+          })
+      const wanted = {
+        sent,
+        was: change.was && mine(change.was),
+        remove: renamed.length > 0 ? [...(change.remove ?? []), ...renamed] : change.remove,
+      }
       const given = providersAfter(
-        now.map((one) => ({ ...one, key: keptOf(one.name) })),
-        { ...change, sent: mine(change.sent), was: change.was && mine(change.was) },
+        await Promise.all(
+          now.map(async (one) => ({
+            ...one,
+            key: keptOf(one.name, whichOf((await this.kept(one.name))?.api_key)),
+          })),
+        ),
+        wanted,
       )
+      beside = keptBeside(wanted, given)
       before = new Map(now.map((one) => [one.name, one]))
       typed = new Map(given.map((one) => [one.name, Accounts.typed(one.key)]))
       all = this.fit(given.map((one) => ({ ...one, key: keptKey })))
@@ -407,7 +434,7 @@ export class Accounts {
       )
         this.deps.hold(this.refresh(one.name).catch(() => undefined))
     }
-    return this.listed()
+    return { providers: await this.listed(), ...beside }
   }
   /** The accounts as they are to be, each with its key: in one with what they were worked out from. */
   private async keep(
@@ -459,7 +486,7 @@ export class Accounts {
     const status = await refreshStatus(this.deps.db)
     const own = this.providers.map((provider) => ({
       ...provider,
-      key: keptOf(provider.name),
+      key: keptOf(provider.name, this.whose.get(provider.name)),
       ...(status[provider.name] ? { refreshed: status[provider.name] } : {}),
     }))
     const mine: Provider = {
@@ -502,9 +529,8 @@ export class Accounts {
         providers,
         was,
         remove,
-      }: Omit<ProvidersChange, "sent"> & { providers: ReadonlyArray<Provider> }) => ({
-        providers: await this.save({ sent: providers, was, remove }),
-      }),
+      }: Omit<ProvidersChange, "sent"> & { providers: ReadonlyArray<Provider> }) =>
+        this.save({ sent: providers, was, remove }),
       probe_provider_models: async (given: {
         baseUrl: string
         api: Provider["api"]
