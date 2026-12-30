@@ -208,7 +208,10 @@ export function findAgent(
   const byName = pick(named)
   if (byName) return byName
 
-  const wanted = words(asked).filter((word) => !filler.has(word))
+  // An address that nobody has is nobody: as a word it could stand in another's folder (`…-5t3k`),
+  // and what is meant for one that is gone would go there.
+  const isAddress = /^(?:[\w.-]+\/)?t\d[0-9a-z]*$/.test(lower)
+  const wanted = isAddress ? [] : words(asked).filter((word) => !filler.has(word))
   if (wanted.length > 0) {
     const phrase = wanted.join(" ")
     const byPhrase = pick(known.filter((one) => haystack(one).includes(phrase)))
