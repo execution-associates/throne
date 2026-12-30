@@ -215,8 +215,9 @@ granted to each caller.
       page's own frame both say. An agent that waited is told, by a line that begins `[throne browser]`.
     - Sign-ins (cookies, and what sites on screen keep in `localStorage`) are sealed as the browser
       closes, with a key made of `SEALING_KEY` for this machine that the machine itself has not, and
-      put back into the next one. They go after 30 days without use, with Forget sign-ins, and with the
-      machine. A site's are put into that site alone, and none takes the room of the others (`fitting`). A sign-in that a site keeps elsewhere, as in IndexedDB, is gone with the browser.
+      put back into the next one. They go after 30 days without use, with Forget sign-ins (beside the page,
+      and in Settings › Connections, which also tells how long it was open today: `/api/browser`), and with
+      the machine. A site's are put into that site alone, and none takes the room of the others (`fitting`). A sign-in that a site keeps elsewhere, as in IndexedDB, is gone with the browser.
     - It closes after five minutes without use, ten while its person has it. `browser_minutes` is how
       long it may be open in a day; its person hears at 80 %. 0 in `machines` of `LIMITS` is the switch
       for one machine.

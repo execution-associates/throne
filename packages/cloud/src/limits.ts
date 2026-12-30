@@ -599,6 +599,16 @@ export class Limits {
     return null
   }
 
+  /** For how many minutes it was open today, and may be. */
+  browserToday(): { minutes: number; most: number } {
+    const { day } = this.today()
+    const [row] = this.storage.sql
+      .exec<{ browser_ms: number }>("SELECT browser_ms FROM limits_days WHERE day=?", day)
+      .toArray()
+    const most = this.most.browser_minutes
+    return { minutes: Math.min(most, Math.ceil((row?.browser_ms ?? 0) / 60_000)), most }
+  }
+
   /** The person hears while there is still some left, once a day; the deployment hears of the end alone. */
   private nearlySpent(limit: Limit, why: string): void {
     void this.once(`person:${limit}:nearly`, () =>

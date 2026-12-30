@@ -634,7 +634,16 @@ test("sign-ins are kept sealed over a browser's end, are the machine's alone, an
 
   const eyes = await looks(later)
   await until(async () => eyes.now()?.kept)
-  eyes.say({ forget: true })
+  // As Settings has it, for the person's own page and no token.
+  for (const [method, path] of [
+    ["GET", "/api/browser"],
+    ["POST", "/api/browser/forget"],
+  ] as const)
+    expect((await as(whose).ask(method, path)).status).toBe(404)
+  const about = (await ann.ask("GET", "/api/browser")).body
+  expect(about).toMatchObject({ kept: true, most: expect.any(Number) })
+  expect(about.minutes).toBeGreaterThan(0)
+  expect((await ann.ask("POST", "/api/browser/forget")).body.kept).toBe(false)
   await until(async () => eyes.now()?.kept === false)
   eyes.close()
   const last = await does("and now", [

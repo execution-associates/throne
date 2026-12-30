@@ -1,7 +1,7 @@
 import { Icon } from "../icons.ts"
 import type { Html } from "effect/ui/html"
 import { machineOf, ownAgents, isTerminal } from "../domain/fleet.ts"
-import { agentsInTerminals } from "../machines/machines.ts"
+import { agentsInTerminals, says } from "../machines/machines.ts"
 import { GatewaySection } from "../gateway/GatewaySection.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
@@ -13,6 +13,7 @@ import { AgentsSection } from "./AgentsSection.ts"
 import { AllowedToolsPanel } from "./AllowedToolsPanel.ts"
 import { AlertsSection } from "./AlertsSection.ts"
 import { Appearance, ThemeBench, Themes } from "./Appearance.ts"
+import { BrowserPanel } from "./BrowserPanel.ts"
 import { CalendarPanel } from "./CalendarPanel.ts"
 import { CloudflarePanel } from "./CloudflarePanel.ts"
 import { LinkedVaultsPanel } from "./LinkedVaultsPanel.ts"
@@ -27,7 +28,6 @@ import { NotificationsSection } from "./NotificationsSection.ts"
 import { hasRow, sectionLabel, type SettingsRow, settingsRowOf } from "./rows.ts"
 import { LinkPanel } from "./LinkPanel.ts"
 import { OwnChromePanel } from "./OwnChromePanel.ts"
-import { says } from "../machines/machines.ts"
 import { linked } from "../linked/marker.ts"
 import { ServerPanel } from "./ServerPanel.ts"
 import { SettingList } from "./Setting.ts"
@@ -108,6 +108,7 @@ const Section = (
       return SettingList(
         h,
         linked() && LinkPanel(h, { props: {} }),
+        says("GET browser") && BrowserPanel(h, { props: {} }),
         says("GET own-chrome") && OwnChromePanel(h, { props: {} }),
         ConnectionPages(h, { props: {} }),
         LinkedVaultsPanel(h, { props: { open }, onEmit }),

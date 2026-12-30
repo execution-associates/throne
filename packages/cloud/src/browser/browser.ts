@@ -875,6 +875,10 @@ export class Browser extends DurableObject<Env> {
     await this.putting
   }
   /** Nothing of them is left, here or in the browser. */
+  /** Whether sign-ins are kept. */
+  keeps(): boolean {
+    return this.get<string>("kept") !== undefined
+  }
   async forgetSignIns(): Promise<void> {
     this.ends++
     await this.opening?.catch(() => {})
@@ -1007,7 +1011,7 @@ export class Browser extends DurableObject<Env> {
         url: mine ? this.address() : "",
         held: mine && held !== undefined,
         other: !mine && this.socket !== undefined,
-        kept: this.get<string>("kept") !== undefined,
+        kept: this.keeps(),
         why: this.get<string>("why") ?? null,
         w: this.size.w,
         h: this.size.h,
