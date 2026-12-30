@@ -357,17 +357,30 @@ export const loadOlderTranscript = (address: string, before: string) =>
     }/transcript?before=${encodeURIComponent(before)}`,
   )
 
+/** That it also lets the agent act in the person's own Chrome (now/OwnChromeLine.ts; the cloud's who.ts). */
+const letsIn = (lets: boolean) => (lets ? "?own_chrome=1" : "")
 /**
  * OWED: `POST /api/terminals/<address>/send {text}` types a message into the
  * session: a bracketed paste of the text, then Enter, as today's throne's
  * chatSubmit does. Answers `{ok}`.
  */
-export const sendToTerminal = (address: string, text: string, fromChat: boolean, by?: Steady) =>
-  done("POST", `/api/terminals/${encodeURIComponent(address)}/send`, { text, fromChat }, by)
+export const sendToTerminal = (
+  address: string,
+  text: string,
+  fromChat: boolean,
+  by?: Steady,
+  lets = false,
+) =>
+  done(
+    "POST",
+    `/api/terminals/${encodeURIComponent(address)}/send${letsIn(lets)}`,
+    { text, fromChat },
+    by,
+  )
 
 /** Holds a message for a working agent: it takes it at its next step or once idle (server chat-queue.ts). */
-export const queueToTerminal = (address: string, text: string, by?: Steady) =>
-  done("POST", `/api/terminals/${encodeURIComponent(address)}/queue`, { text }, by)
+export const queueToTerminal = (address: string, text: string, by?: Steady, lets = false) =>
+  done("POST", `/api/terminals/${encodeURIComponent(address)}/queue${letsIn(lets)}`, { text }, by)
 
 /** Takes a queued message back before the agent has it: its text, or refused (409) when the agent already took it. */
 export const unqueueFromTerminal = (address: string, id: string) =>
@@ -574,13 +587,23 @@ export const deleteBot = (name: string) => done("DELETE", `/api/bots/${path(name
 const askOf = Schema.decodeUnknownSync(Schema.Struct({ ask: Ask }))
 // keepalive: an option that opens a link (Messages, Mail) may take the page
 // away as the answer is sent, and the answer must still arrive.
-export const answerAsk = (id: string, answer: { choice: string } | { other: string }) =>
-  read((body) => askOf(body).ask)("POST", `${askPath(id)}/answer`, answer, true)
+export const answerAsk = (
+  id: string,
+  answer: { choice: string } | { other: string },
+  lets = false,
+) => read((body) => askOf(body).ask)("POST", `${askPath(id)}/answer${letsIn(lets)}`, answer, true)
 const groupAsksOf = Schema.decodeUnknownSync(Schema.Struct({ asks: Schema.Array(Ask) }))
 /** Every question of an agent's dialog of several at once: throne answers all of them or none. */
 export const answerAsks = (
   answers: ReadonlyArray<{ ask: string; choice: string } | { ask: string; other: string }>,
-) => read((body) => groupAsksOf(body).asks)("POST", "/api/agent-asks/answers", { answers }, true)
+  lets = false,
+) =>
+  read((body) => groupAsksOf(body).asks)(
+    "POST",
+    `/api/agent-asks/answers${letsIn(lets)}`,
+    { answers },
+    true,
+  )
 export const dropAsk = (id: string) =>
   read((body) => askOf(body).ask)("POST", `${askPath(id)}/drop`)
 export const reopenAsk = (id: string) =>

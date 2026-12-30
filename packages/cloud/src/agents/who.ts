@@ -15,7 +15,11 @@ export interface Speaker {
   readonly own?: true
   /** The person did what it waited for: it goes on as whose turn it was. */
   readonly same?: true
+  /** The page said that this also lets the agent act in the person's own Chrome, and they left it so. */
+  readonly lets?: true
 }
+/** What throne's page adds to an address where the person left that so (ui/src/now/OwnChromeLine.ts). */
+export const letsMark = "own_chrome"
 const nobody: Speaker = { by: "other", depth: 0 }
 const speaking = new AsyncLocalStorage<Speaker>()
 

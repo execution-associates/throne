@@ -100,7 +100,7 @@ export function hands(): Hands {
   }
   /** Of codes only those that nobody else is to have: a postcode is none. */
   const codes =
-    /passw|passcode|passphrase|\bpwd|\bpin\b|\botp|otp\b|totp|\bmfa|\b2fa|one.?time|(auth|login|sms|verif\w*|security|access|confirm\w*|backup|recovery|digit).{0,3}code|^code\b|\bcode$|card.?(num|no\b)|cvc|cvv|\bcsc\b|\bssn\b|social.?security|\biban\b/i
+    /passw|passcode|passphrase|\bpwd|\bpin\b|\botp|otp\b|totp|\bmfa|\b2fa|one.?time|(auth|login|sms|verif\w*|security|access|confirm\w*|backup|recovery|digit).{0,3}code|^code\b|\bcode$|card.?(num|no\b)|cvc|cvv|\bcsc\b|\bssn\b|social.?security|\biban\b|(credit|debit|bank).?card|kennwort|passwort|kreditkarte|karten.?(num|nr)|prüf(ziffer|nummer)|sicherheits.?(code|nummer)|mot de passe|carte (bancaire|bleue|de crédit|de paiement)|(num[ée]ro|n°) de (la )?carte|cryptogramme|code (de|du) (sécurité|vérification)|contraseña|\bclave\b|tarjeta|c[oó]digo (de|do) (seguridad|verificación|segurança|verificação)|senha\b|cart[aã]o (de|do) (crédito|débito)|número do cartão|(carta di (credito|debito))|numero (della )?carta|codice (di sicurezza|cvv)|wachtwoord|kaart.?nummer|credit.?kaart|beveiligings.?code|kort.?nummer|lösenord|adgangskode|numer karty|hasło|пароль|номер карты|код безопасности|カード番号|暗証番号|パスワード|卡号|信用卡|密码|安全码|카드 ?번호|비밀번호/i
   const others =
     /(post|zip|postal|area|country|promo\w*|coupon|discount|voucher|gift|dial\w*|region|state|product|item|source|colou?r|language|currency|qr|bar).{0,3}code/i
   const secret = (el: Element) => {

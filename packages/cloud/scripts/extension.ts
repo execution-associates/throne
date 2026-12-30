@@ -1,10 +1,13 @@
 // Makes the extension for a person's own Chrome (extension/): a folder that Chrome loads, or that is
 // packed for its store.
-//   bun packages/cloud/scripts/extension.ts <folder> <the site's origin> [another]
-// Only pages of these origins may speak to it. Its id is what the site gives the Worker as EXTENSION.
+//   bun packages/cloud/scripts/extension.ts <folder> <the site's origin> [another] [--never <host>] [--store]
+// Only pages of these origins may speak to it. --never names a host that no agent gets to beside those:
+// where one signs in, where pages' frames are, where pages are shared. --store leaves out the key, which
+// Chrome's store doesn't take. Its id is what the site gives the Worker as EXTENSION.
 import { createHash } from "node:crypto"
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { parseArgs } from "node:util"
 import { hands } from "../src/browser/hands.ts"
 
 const from = join(import.meta.dir, "../extension")
@@ -17,13 +20,23 @@ export const extensionId = createHash("sha256")
   .replaceAll(/./g, (digit) => String.fromCharCode(97 + Number.parseInt(digit, 16)))
 
 /**
- * `played`: an address that a test has its sites at, which counts as one of the net's. They are let in
- * from the start then, as nobody is there to answer Chrome.
+ * `played`: an address that a test has its sites at, which counts as one of the net's. `allowed`: they
+ * are let in from the start, where nobody is there to answer Chrome.
  */
 export async function extension(
   out: string,
   origins: ReadonlyArray<string>,
-  played = "",
+  {
+    never = [],
+    store = false,
+    played = "",
+    allowed = played !== "",
+  }: {
+    readonly never?: ReadonlyArray<string>
+    readonly store?: boolean
+    readonly played?: string
+    readonly allowed?: boolean
+  } = {},
 ): Promise<void> {
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
@@ -32,7 +45,7 @@ export async function extension(
     outdir: out,
     target: "browser",
     format: "esm",
-    define: { PLAYED: JSON.stringify(played) },
+    define: { PLAYED: JSON.stringify(played), NEVER: JSON.stringify(never) },
   })
   if (!built.success) throw new AggregateError(built.logs, "the extension does not build")
   for (const name of ["allow.html", "popup.html", "look.css"])
@@ -40,17 +53,21 @@ export async function extension(
   for (const size of [16, 32, 192])
     cpSync(join(from, `../../ui/public/favicon-${size}.png`), join(out, `icon-${size}.png`))
   // What stands in a page's fields as it is first seen is the site's, unless somebody has been at it.
+  // A page that is open as this is updated has the hands of the version before.
+  const body = hands.toString()
+  const version = createHash("sha256").update(body).digest("hex").slice(0, 12)
   writeFileSync(
     join(out, "hands.js"),
-    `{ const first = !globalThis.__throneHands; const hands = (${hands.toString()})(); if (first && !navigator.userActivation.hasBeenActive) hands.know() }\n`,
+    `{ if (globalThis.__throneOf !== "${version}") delete globalThis.__throneHands; const first = !globalThis.__throneHands; const hands = (${body})(); globalThis.__throneOf = "${version}"; if (first && !navigator.userActivation.hasBeenActive) hands.know() }\n`,
   )
+  const { key: _, ...keyless } = manifest
   const icons = { 16: "icon-16.png", 32: "icon-32.png", 192: "icon-192.png" }
   writeFileSync(
     join(out, "manifest.json"),
     JSON.stringify(
       {
-        ...manifest,
-        ...(played === ""
+        ...(store ? keyless : manifest),
+        ...(!allowed
           ? {}
           : { host_permissions: ["http://*.example.org/*", "https://*.example.org/*"] }),
         icons,
@@ -63,9 +80,20 @@ export async function extension(
 }
 
 if (import.meta.main) {
-  const [out, ...origins] = process.argv.slice(2)
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { never: { type: "string", multiple: true }, store: { type: "boolean" } },
+  })
+  const [out, ...origins] = positionals
   if (!out || origins.length === 0)
-    throw new Error("usage: extension.ts <folder> <origin> [origin]")
-  await extension(out, origins)
+    throw new Error("usage: extension.ts <folder> <origin> [origin] [--never <host>] [--store]")
+  const never = (values.never ?? []).map((one) => {
+    const url = URL.parse(/^https?:/.test(one) ? one : `https://${one}`)
+    if (!url) throw new Error(`${one} is no host`)
+    return url.hostname
+  })
+  await extension(out, origins, { never, store: values.store === true })
+  if (never.length === 0)
+    console.warn("No --never: a host where one signs in, if that is another, is open to agents.")
   console.log(`${out}: ${extensionId}`)
 }

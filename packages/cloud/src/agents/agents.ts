@@ -54,10 +54,10 @@ import { home } from "../files/store.ts"
 import type { AgentHost } from "./host.ts"
 import { runOn } from "./sdk.ts"
 import { everyTime, type AgentTool, free, toolsOf } from "./tools.ts"
-import { Turns } from "./turns.ts"
+import { answeredAsk, Turns } from "./turns.ts"
 import { mostDeep, speakAs, speaker, type Voice } from "./who.ts"
 import type { Own, OwnAsked } from "../browser/own.ts"
-import { askIn, OwnAsks } from "../browser/own-asks.ts"
+import { askIn, declined, OwnAsks, withDeclines } from "../browser/own-asks.ts"
 import type { Shell } from "../shell/shell.ts"
 
 /** Of throne's actions for agents, terminals, bots and settings, those that need no machine. */
@@ -84,6 +84,11 @@ const others = /gateway|_push|^notify$|_access$|_people|bot_person|secret|^(get|
 
 /** On an agent whose browser is the person's own Chrome, since it opened a page there last. */
 const ownLabel = "throne.browser.own"
+/**
+ * On an agent to which somebody else has said something since the person last let it act in their own
+ * Chrome: the page then says so with what the person sends or answers (ui/src/now/OwnChromeLine.ts).
+ */
+const othersLabel = "throne.browser.others"
 
 /** Below this many days a deleted agent's conversation is kept, as its old link still resumes it. */
 const keptDays = 30
@@ -281,7 +286,8 @@ export class Agents {
     this.ownAsks = new OwnAsks(db)
     this.turns = core.turns = new Turns({
       db,
-      lets: (line) => this.ownAsks.lets(line),
+      answers: (line, clean) => this.ownAsks.lets(answeredAsk(line), clean),
+      heard: (session) => this.othersSpoke(session),
       net: deps.net,
       accounts,
       agentOf: (session) => core.agentOf(session),
@@ -584,8 +590,8 @@ export class Agents {
    * throne's own page. Whoever serves the machine has to know that; where it can tell a token's
    * request from a page's, it says so here, and everything that is only theirs follows from it.
    */
-  said<A>(person: boolean, work: () => A): A {
-    return speakAs({ by: person ? "person" : "other" }, work)
+  said<A>(person: boolean, work: () => A, lets = false): A {
+    return speakAs({ by: person ? "person" : "other", ...(person && lets ? { lets } : {}) }, work)
   }
 
   /** Starts one for a job's run. */
@@ -687,14 +693,36 @@ export class Agents {
       },
     }
   }
-  /** Which open questions' answers also let their agent act in the person's own Chrome, for the page to say. */
-  async ownAnswers(request: Request): Promise<Response> {
-    if (request.method === "POST") {
-      if (speaker().by !== "person") return Response.json({ error: onlyThem }, { status: 403 })
-      const { ask, lets } = (await request.json().catch(() => ({}))) as Record<string, unknown>
-      await this.ownAsks.leaves(String(ask), lets === true)
-    }
-    return Response.json({ asks: await this.ownAsks.all() })
+  /** The person answers on throne's page: whether with the tick that lets the agent act in their Chrome. */
+  async answering(request: Request, url: URL): Promise<void> {
+    if (!this.deps.own || request.method !== "POST" || speaker().by !== "person") return
+    const one = /\/(?:agent-asks|chat\/asks)\/([^/]+)\/answer$/.exec(url.pathname)?.[1]
+    if (one === undefined && !url.pathname.endsWith("/api/agent-asks/answers")) return
+    const given = (await request
+      .clone()
+      .json()
+      .catch(() => ({}))) as Record<string, unknown>
+    const all = one === undefined ? given.answers : [{ ...given, ask: decodeURIComponent(one) }]
+    if (!Array.isArray(all)) return
+    for (const { ask, choice } of all as Array<Record<string, unknown>>)
+      if (typeof ask === "string")
+        await this.ownAsks.answers(
+          ask,
+          typeof choice === "string" ? choice : undefined,
+          speaker().lets === true,
+        )
+  }
+  /** The page is told whether anybody else's words are among what an agent was told. */
+  private async othersSpoke(session: string): Promise<void> {
+    const address = this.core.agentOf(session)
+    const at = address && this.core.fleet().terminals.find((one) => one.address === address)
+    if (!at) return
+    const others = (await this.turns.session(session))?.clean !== 1
+    if ((at.labels[othersLabel] !== undefined) !== others)
+      await this.core.call("terminal.label", {
+        terminal: address,
+        labels: { [othersLabel]: others ? "1" : "" },
+      })
   }
   /** The person gave the browser back to an agent that waits for it. */
   async browserBack(address: string): Promise<void> {
@@ -715,7 +743,7 @@ export class Agents {
     const bot = labels?.["throne.bot"]
     if (bot === undefined) return this.toolsFor(address)
     const chat = (await this.deps.bots().tools(bot)).map(
-      (one) => [one.name, one.name === "ask" ? this.asksOwn(address, one) : one] as const,
+      (one) => [one.name, one.name === "ask" ? this.asksOwn(one) : one] as const,
     )
     // It asks in its chat, and there alone.
     const rest = [...(await this.toolsFor(address))].filter(
@@ -723,17 +751,17 @@ export class Agents {
     )
     return new Map([...rest, ...chat])
   }
-  /** A question that is asked at what the person didn't begin is noted (browser/own-asks.ts). */
-  private asksOwn(address: string, tool: AgentTool): AgentTool {
+  /** What a question's options mean is noted as it is asked (browser/own-asks.ts). */
+  private asksOwn(tool: AgentTool): AgentTool {
     if (!this.deps.own) return tool
     return {
       ...tool,
-      run: async (input) => {
-        const session = this.core.sessionAt(address)
-        const alone = !session || !(await this.turns.byPerson(session))
+      inputSchema: withDeclines(tool.inputSchema) as AgentTool["inputSchema"],
+      run: async (given) => {
+        const { input, no } = declined(given as Record<string, unknown>)
         const result = await tool.run(input)
-        const id = alone ? askIn(result) : undefined
-        if (id !== undefined) await this.ownAsks.asked(id)
+        const id = askIn(result)
+        if (id !== undefined) await this.ownAsks.asked(id, no)
         return result
       },
     }
@@ -745,7 +773,7 @@ export class Agents {
     })
     const noted = (tools: ReadonlyMap<string, AgentTool>) => {
       const ask = tools.get("ask_user")
-      return ask ? new Map([...tools, ["ask_user", this.asksOwn(address, ask)] as const]) : tools
+      return ask ? new Map([...tools, ["ask_user", this.asksOwn(ask)] as const]) : tools
     }
     let mine = this.tools.get(address)
     if (!mine) this.tools.set(address, (mine = noted(this.toolsWith(address, []))))

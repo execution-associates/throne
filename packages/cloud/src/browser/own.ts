@@ -55,9 +55,10 @@ export class OwnLink {
     ;(server as unknown as Attached).serializeAttachment({ page, opened: Date.now() })
     return new Response(null, { status: 101, webSocket: client })
   }
-  /** The page that was let in last, which is asked. */
-  page(): string | null {
-    return this.fresh()[0]?.[1].page ?? null
+  /** The page that was let in last, which is asked; or this one, where it is still there. */
+  page(wanted?: string): string | null {
+    const all = this.fresh().map(([, one]) => one.page)
+    return (wanted === undefined ? all[0] : all.find((one) => one === wanted)) ?? null
   }
   say(page: string, text: string): boolean {
     const [socket] = this.fresh().find(([, one]) => one.page === page) ?? []
@@ -102,15 +103,21 @@ export type OwnAsked =
 const missing =
   "The person's own Chrome isn't there: it takes Throne open in Chrome on their computer, with Throne's extension in it and turned on. Tell them so in one sentence, or use your own browser."
 
+const elsewhere =
+  "The page that you read last isn't in reach any more: the person has Throne in more than one Chrome, or loaded it again. Read it again with browser_read, and take the numbers from there."
+
 /** The machine's end. */
 export class Own {
+  /** Which page answered each agent's last look: the numbers on it are of that Chrome alone. */
+  private readonly looked = new Map<string, string>()
   private readonly waiting = new Map<
     string,
     { page: string; done: (value: unknown) => void; fail: (error: Error) => void }
   >()
   constructor(
     private readonly deps: {
-      readonly page: () => Promise<string | null>
+      /** The page that is asked, the newest first; `wanted` alone, where one is named and is there. */
+      readonly page: (wanted?: string) => Promise<string | null>
       readonly say: (page: string, text: string) => Promise<boolean>
     },
   ) {}
@@ -120,7 +127,13 @@ export class Own {
     title: string,
     asked: OwnAsked & { readonly alone: boolean },
   ): Promise<unknown> {
-    const page = await this.deps.page()
+    const had = this.looked.get(agent)
+    const there = had === undefined ? null : await this.deps.page(had)
+    // A press goes where what is pressed was read, or nowhere.
+    const pressing = asked.do === "press" || asked.do === "type"
+    if (pressing && there === null)
+      throw new Error((await this.deps.page()) === null ? missing : elsewhere)
+    const page = asked.do === "open" ? await this.deps.page() : (there ?? (await this.deps.page()))
     if (page === null) throw new Error(missing)
     const id = crypto.randomUUID()
     const answer = Promise.withResolvers<unknown>()
@@ -133,7 +146,11 @@ export class Own {
     try {
       if (!(await this.deps.say(page, JSON.stringify({ id, asked: { ...asked, agent, title } }))))
         throw new Error(missing)
-      return await answer.promise
+      const got = await answer.promise
+      this.looked.delete(agent)
+      this.looked.set(agent, page)
+      if (this.looked.size > 200) this.looked.delete(this.looked.keys().next().value!)
+      return got
     } finally {
       clearTimeout(late)
       this.waiting.delete(id)
@@ -151,6 +168,9 @@ export class Own {
     if (!one || one.page !== page) return
     if (typeof message.error === "string") one.fail(new Error(message.error.slice(0, 1000)))
     else one.done(message.value)
+  }
+  waits(id: string): boolean {
+    return this.waiting.has(id)
   }
   /** What was asked went with the page. */
   left(page: string): void {

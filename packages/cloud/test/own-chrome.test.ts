@@ -8,6 +8,7 @@ import { join } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer-core"
 import {
   atHome,
+  cardIn,
   careful,
   fresh,
   hostsOf,
@@ -75,7 +76,10 @@ let throne: Page
 beforeAll(async () => {
   if (!executablePath) throw new Error("Missing sandbox Chrome; run bun run setup")
   folder = mkdtempSync(join(tmpdir(), "throne-own-"))
-  await extension(join(folder, "extension"), [`http://127.0.0.1:${site.port}`], played)
+  await extension(join(folder, "extension"), [`http://127.0.0.1:${site.port}`], {
+    played,
+    never: ["signin.example.org"],
+  })
   browser = await puppeteer.launch({
     executablePath,
     userDataDir: join(folder, "chrome"),
@@ -210,6 +214,8 @@ test("which sites an agent may have, whatever anybody says", () => {
     "::ffff:192.168.0.1",
     "64:ff9b::c0a8:101",
     "64:ff9b::a00:8",
+    "2002:c0a8:0101::1",
+    "2002:a00:8:1::2",
   ])
     expect([ip, atHome(ip)]).toEqual([ip, true])
   for (const ip of [
@@ -220,8 +226,21 @@ test("which sites an agent may have, whatever anybody says", () => {
     "::ffff:93.184.215.14",
     // Where a network has IPv6 alone.
     "64:ff9b::5db8:d70e",
+    "2002:5db8:d70e::1",
   ])
     expect([ip, atHome(ip)]).toEqual([ip, false])
+})
+
+test("the number of a payment card is known as one, and other long numbers aren't", () => {
+  for (const one of [
+    "4111 1111 1111 1111",
+    "5500-0000-0000-0004",
+    "my card is 378282246310005, thanks",
+    "３７８２８２２４６３１０００５",
+  ])
+    expect([one, cardIn(one)]).toEqual([one, true])
+  for (const one of ["4111 1111 1111 1112", "+1 555 010 0199", "order 1234567890123", "2026-12-30"])
+    expect([one, cardIn(one)]).toEqual([one, false])
 })
 
 test("Chrome gives it no site by itself, and each that the person lists by name", async () => {
@@ -232,6 +251,18 @@ test("Chrome gives it no site by itself, and each that the person lists by name"
   expect(manifest.optional_host_permissions).toEqual(["http://*/*", "https://*/*"])
   expect(hostsOf("shop.example.org:8080")).toContain("https://shop.example.org/*")
   expect(await Bun.file(join(out, "background.js")).text()).not.toContain(played)
+  // Only what it needs: no list of what is open in the tabs. The store takes no key.
+  expect(manifest.permissions).not.toContain("tabs")
+  expect(manifest.key).toBeString()
+  await extension(out, ["https://throne.example"], {
+    store: true,
+    never: ["id.throne-signs.example"],
+  })
+  const store = await Bun.file(join(out, "manifest.json")).json()
+  expect([store.key, store.externally_connectable.matches]).toEqual([
+    undefined,
+    ["https://throne.example/*"],
+  ])
 })
 
 test("nobody's agents get anywhere until the person says whose, and then on the sites they press", async () => {
@@ -271,13 +302,23 @@ test("nobody's agents get anywhere until the person says whose, and then on the 
 }, 60_000)
 
 test("with May act it types and presses; passwords stay the person's, and a site that isn't listed is not seen", async () => {
-  await popup((page) => page.click("#sites button"))
+  await popup((page) => page.click("#sites .ticks input"))
   expect((await settings()).sites).toEqual({ "shop.example.org": "act" })
   let got = await says({ do: "open", url: "http://shop.example.org" })
   expect(text(got)).toContain("signed in as they are there")
   expect(
     text(await says({ do: "type", ref: refOf(got, "Password"), text: "x", enter: false })),
   ).toContain("Only the person types passwords")
+  expect(
+    text(
+      await says({
+        do: "type",
+        ref: refOf(got, "How many"),
+        text: "4111 1111 1111 1111",
+        enter: false,
+      }),
+    ),
+  ).toContain("Only the person types passwords, codes and card numbers")
   // The page as it is now names its fields anew.
   got = await says({ do: "read" })
   got = await says({ do: "type", ref: refOf(got, "How many"), text: "2", enter: false })
@@ -362,6 +403,8 @@ test("only tabs of the group, no page but throne's asks, and nobody but the pers
     "localhost:9222",
     `http://127.0.0.1:${site.port}/`,
     "chrome://settings",
+    // Where one signs in to Throne, at another host than Throne's.
+    "http://signin.example.org/",
   ])
     expect([url, text(await says({ do: "open", url }))]).toEqual([
       url,
@@ -409,9 +452,24 @@ test("at what the person didn't begin an agent only reads, on listed sites, unle
     text(await says({ do: "open", url: "http://other.example.org", alone: true }, "t5")),
   ).toContain("aren't asked for it")
   expect(shop.orders).toBe(before)
+  // Each tick says how it is, and a press that no hand made changes none.
+  const ticks = (page: Page) =>
+    page.$$eval("#sites .ticks label", (all) =>
+      all.map((one) => [one.textContent, one.querySelector("input")!.checked]),
+    )
   await popup(async (page) => {
-    for (const one of await page.$$("#sites button"))
-      if ((await one.evaluate((of) => of.textContent)) === "Only at your word") return one.click()
+    // The first is the site at home that they were asked for: it may be read, so it has one tick.
+    expect(await ticks(page)).toEqual([
+      ["May act", false],
+      ["May act", true],
+      ["Also without you", false],
+    ])
+    await page.$$eval("#sites .ticks input", (all) => (all[2] as HTMLElement).click())
+    await Bun.sleep(200)
+    expect((await ticks(page))[2]).toEqual(["Also without you", false])
+    await (await page.$$("#sites .ticks input"))[2]!.click()
+    await Bun.sleep(200)
+    expect((await ticks(page))[2]).toEqual(["Also without you", true])
   })
   const now = await says({ do: "read", alone: true })
   await says({ do: "press", ref: refOf(now, "Order"), alone: true })

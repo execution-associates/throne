@@ -235,8 +235,8 @@ export class Guard extends DurableObject<Env> {
     if (!this.no()) await this.machine().endStreams()
   }
   /** The page in the person's own Chrome that is asked, and a word to it (browser/own.ts). */
-  ownPage(): string | null {
-    return this.no() ? null : this.own.page()
+  ownPage(wanted?: string): string | null {
+    return this.no() ? null : this.own.page(wanted)
   }
   tellOwn(page: string, text: string): boolean {
     return !this.no() && this.own.say(page, text)

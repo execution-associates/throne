@@ -27,6 +27,7 @@ import { Own } from "./browser/own.ts"
 import { Shell } from "./shell/shell.ts"
 import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
+import { letsMark } from "./agents/who.ts"
 import { beyond, type Room, writing } from "./db/room.ts"
 import { opened } from "./db/sqlite.ts"
 import { asFile, everythingOf } from "./export.ts"
@@ -154,7 +155,10 @@ export class Machine extends DurableObject<Env> {
             route("/api/own-chrome", () =>
               Response.json({ id: this.env.EXTENSION, machine: this.env.MACHINE }),
             ),
-            route("/api/own-chrome/asks", ({ request }) => agents.ownAnswers(request)),
+            // Whether what it was asked is still waited for: a page that slept may have it only now.
+            route("/api/own-chrome/waits/:id", (_, { id }) =>
+              Response.json({ waits: this.own?.waits(id ?? "") === true }),
+            ),
           ]
         : []),
       route("/mcp", ({ request }) =>
@@ -171,7 +175,10 @@ export class Machine extends DurableObject<Env> {
         jobs.hook(request, trigger ?? ""),
       ),
       route("/api/agent-asks/*", async ({ request, url }) => {
-        const answer = async () => (await serveAgentAsks(request, url, asks)) ?? missing()
+        const answer = async () => {
+          await agents.answering(request, url)
+          return (await serveAgentAsks(request, url, asks)) ?? missing()
+        }
         return request.method === "GET" ? answer() : this.parts.answering(answer)
       }),
       route("/*", missing),
@@ -206,6 +213,7 @@ export class Machine extends DurableObject<Env> {
         const answer = await agents.said(
           entry.person === true && entry.url.pathname.startsWith("/api/"),
           () => answered(entry),
+          entry.url.searchParams.get(letsMark) === "1",
         )
         if (entry.request.method !== "GET" && !silent.test(entry.url.pathname)) agents.moved()
         return answer
@@ -239,7 +247,7 @@ export class Machine extends DurableObject<Env> {
   /** The person's own Chrome (browser/own.ts). */
   private readonly own = this.env.EXTENSION
     ? new Own({
-        page: () => this.env.AGENTS.ownPage(),
+        page: (wanted) => this.env.AGENTS.ownPage(wanted),
         say: (page, text) => this.env.AGENTS.tellOwn(page, text),
       })
     : undefined

@@ -2,7 +2,26 @@
 // (packages/cloud/extension). This page stands between the two and decides nothing: it hands on what an
 // agent asks, and what the extension answers. The extension speaks to a page of the site alone, and what
 // agents may do is said in its own windows.
-import { machines, NativeSocket, says } from "../machines/machines.ts"
+import { machines, nativeFetch, NativeSocket, says } from "../machines/machines.ts"
+
+const what = "GET own-chrome"
+/** The machine whose agents may use this Chrome: the one in the cloud, whichever is in front. */
+interface Place {
+  /** Its id, on a page of several. */
+  readonly id?: string
+  /** Before each of its addresses. */
+  readonly at: string
+  readonly ask: (path: string) => Promise<Response>
+}
+const place = (): Place | undefined => {
+  const all = machines()
+  if (!all)
+    return says(what)
+      ? { at: "", ask: (path) => nativeFetch(path, { cache: "no-store" }) }
+      : undefined
+  const one = all.list().find(({ offers }) => offers?.includes(what))
+  return one && { id: one.id, at: one.at ?? "", ask: (path) => all.ask(one.id, path) }
+}
 
 interface Runtime {
   sendMessage(id: string, message: unknown, answered: (answer: unknown) => void): void
@@ -30,6 +49,8 @@ const page = crypto.randomUUID()
 let begun = false
 let about: About | undefined
 let socket: WebSocket | undefined
+/** One is on its way, or is waited with. */
+let opening = false
 let on = false
 
 /** What the extension answers, or undefined where there is none. */
@@ -52,32 +73,35 @@ const ask = (message: object, ms: number): Promise<unknown> =>
 const whose = () => ({ machine: about!.machine, account: about!.account })
 
 async function look(): Promise<void> {
-  if (!about || document.hidden) return
+  if (document.hidden) return
+  if (!about) await begin()
+  if (!about) return
   const got = (await ask({ do: "hello", ...whose() }, 3000)) as { value?: State } | undefined
-  const now = got?.value?.connected === true && got.value.on === true
-  if (now === on) return
-  on = now
-  if (on) connect()
-  else {
-    const before = socket
-    socket = undefined
-    before?.close()
+  on = got?.value?.connected === true && got.value.on === true
+  if (on) {
+    if (!socket && !opening) connect()
+    return
   }
+  const before = socket
+  socket = undefined
+  before?.close()
 }
 
 function connect(wait = 1000): void {
-  if (!about || !on) return
-  const front = machines()?.front()
-  const url = new URL(`${front?.at ?? ""}/ws/own-chrome`, location.href)
+  const front = place()
+  if (!about || !on || !front) return void (opening = false)
+  opening = true
+  const url = new URL(`${front.at}/ws/own-chrome`, location.href)
   url.protocol = url.protocol.replace("http", "ws")
   url.searchParams.set("page", page)
   url.searchParams.set("machine", about.machine)
-  if (front?.at !== undefined) url.searchParams.set("throne-machine", front.id)
+  if (front.id !== undefined) url.searchParams.set("throne-machine", front.id)
   const next = new NativeSocket(url)
   let opened = false
   let again: ReturnType<typeof setTimeout> | undefined
   next.addEventListener("open", () => {
     opened = true
+    opening = false
     const before = socket
     socket = next
     // What the one before was asked may still be under way.
@@ -86,7 +110,9 @@ function connect(wait = 1000): void {
   })
   next.addEventListener("message", ({ data }) => {
     void (async () => {
-      const { id, asked } = JSON.parse(String(data)) as { id: string; asked: object }
+      const { id, asked } = JSON.parse(String(data)) as { id: string; asked: { do: string } }
+      // A computer that slept has it only now, and the agent was told long ago that nothing came of it.
+      if (asked.do !== "read" && !(await waits(front, id))) return
       const got = ((await ask({ ...asked, ...whose() }, 115_000)) ?? {
         error: "Throne's extension did not answer in the person's Chrome.",
       }) as { value?: unknown; error?: string }
@@ -96,20 +122,29 @@ function connect(wait = 1000): void {
     })()
   })
   next.addEventListener("close", () => {
-    if (opened && socket !== next) return
     clearTimeout(again)
+    if (opened && socket !== next) return
     socket = undefined
+    opening = true
     // It may be another account's by now, or signed out: that is asked first.
     setTimeout(() => void begin().then(() => connect(Math.min(wait * 2, 30_000))), wait)
   })
 }
+const waits = async (at: Place, id: string): Promise<boolean> => {
+  const got = await at.ask(`/api/own-chrome/waits/${id}`).catch(() => undefined)
+  return got?.ok === true && ((await got.json()) as { waits?: boolean }).waits === true
+}
 async function begin(): Promise<void> {
-  const answer = await fetch("/api/own-chrome", { cache: "no-store" }).catch(() => undefined)
+  const answer = await place()
+    ?.ask("/api/own-chrome")
+    .catch(() => undefined)
   if (!answer) return
-  if (!answer.ok) return void (about = undefined)
+  // Nobody's any more, or another's. Any other trouble passes, and what is known stays.
+  if (!answer.ok)
+    return void (/^(401|403|404|409)$/.test(String(answer.status)) && (about = undefined))
   const its = (await answer.json()) as Omit<About, "account">
   // The extension's window names whose agents they are. A site that says no name has one account.
-  const { user } = (await fetch("/api/me", { cache: "no-store" })
+  const { user } = (await nativeFetch("/api/me", { cache: "no-store" })
     .then((one) => (one.ok ? one.json() : {}))
     .catch(() => ({}))) as { user?: { email?: string } | null }
   about = { ...its, account: user?.email ?? "this throne" }
@@ -134,12 +169,12 @@ export async function ownChrome(): Promise<Own | null> {
 
 /** Offers this Chrome to the throne in front, where that has a use for one. Asked again, it does nothing. */
 export function offerChrome(): void {
-  if (begun || !says("GET own-chrome") || !runtime()?.sendMessage) return
+  if (begun || !place() || !runtime()?.sendMessage) return
   begun = true
   void begin().then(() => {
     void look()
     setInterval(() => void look(), lookMs)
-    for (const what of ["visibilitychange", "focus"])
-      (what === "focus" ? window : document).addEventListener(what, () => void look())
+    for (const event of ["visibilitychange", "focus"])
+      (event === "focus" ? window : document).addEventListener(event, () => void look())
   })
 }

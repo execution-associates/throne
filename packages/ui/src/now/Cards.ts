@@ -1,5 +1,4 @@
-import { says } from "../machines/machines.ts"
-import { OwnChromeLine } from "./OwnChromeLine.ts"
+import { OwnChromeAskLine } from "./OwnChromeLine.ts"
 import { Html } from "effect/ui/html"
 import type { View } from "effect/ui"
 import type { Bot, Terminal } from "@throne/protocol"
@@ -737,10 +736,7 @@ export const AskCard = (
               "Answer it in the agent's own terminal: this session is not one throne can type into.",
             ),
         ),
-      !minimized &&
-        !ask.alert &&
-        says("GET own-chrome") &&
-        OwnChromeLine(h, { key: `own-${ask.id}`, props: { ask: ask.id } }),
+      !minimized && !ask.alert && OwnChromeAskLine(h, model, everyAsk(model.world), ask),
       !minimized &&
         dialog === undefined &&
         !ask.alert &&

@@ -21,7 +21,7 @@ export const fresh: Settings = { on: false, limited: true, sites: {}, alone: {} 
 /** A site as the list has it: a host, and its port if it is no usual one. */
 export const siteOf = (url: URL): string => url.host.replace(/^www\./, "").replace(/\.(?=:|$)/, "")
 
-/** Not for an agent, whoever says yes; `own` are the hosts of Throne itself. */
+/** Not for an agent, whoever says yes; `own` are Throne's hosts, and those that go with it (kept.ts). */
 export function never(url: URL, own: ReadonlyArray<string>): string | undefined {
   if (!/^https?:$/.test(url.protocol)) return "Only web pages can be used there."
   const host = url.hostname.replace(/\.$/, "")
@@ -100,6 +100,12 @@ export function atHome(ip: string): boolean {
       (a === 192 && b === 168)
     )
   }
+  // An address of the old kind can also stand in the first parts of one (6to4).
+  const within = /^2002:([\da-f]{1,4}):([\da-f]{1,4}):/.exec(ip.toLowerCase())
+  if (within) {
+    const [high, low] = [Number.parseInt(within[1]!, 16), Number.parseInt(within[2]!, 16)]
+    return atHome([high >> 8, high & 255, low >> 8, low & 255].join("."))
+  }
   const six = ip.replace(/^\[|\]$/g, "").toLowerCase()
   // Where a network has IPv6 alone, an address of the old kind stands in the last two parts of this one.
   const old = /^64:ff9b::(?:([\da-f]{1,4}):)?([\da-f]{1,4})$/.exec(six)
@@ -109,4 +115,19 @@ export function atHome(ip: string): boolean {
   }
   // Nothing of the net is outside 2000::/3.
   return !/^[23][\da-f]{3}:/.test(six)
+}
+
+/** Whether the number of a payment card is in it: by how those begin, how long they are, and their check digit. */
+export function cardIn(text: string): boolean {
+  for (const [found] of text
+    .normalize("NFKC")
+    .matchAll(/(?<!\d)[2-6](?:[ \-.]?\d){12,18}(?!\d)/g)) {
+    const digits = [...found.replaceAll(/\D/g, "")].map(Number)
+    const sum = digits
+      .toReversed()
+      .map((digit, n) => (n % 2 === 0 ? digit : digit * 2 > 9 ? digit * 2 - 9 : digit * 2))
+      .reduce((all, one) => all + one, 0)
+    if (sum % 10 === 0) return true
+  }
+  return false
 }

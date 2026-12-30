@@ -234,6 +234,7 @@ import {
 } from "./machines/commands.ts"
 import { hasTerminals, machines, offers } from "./machines/machines.ts"
 import { backTo, wordsFollow } from "./domain/words.ts"
+import { letsByAnswer, letsByChat } from "./now/OwnChromeLine.ts"
 import { cameForward, noteFront, takeFirst, withKnown } from "./machines/known.ts"
 import { besideChanges, outcomes } from "./machines/watch.ts"
 import {
@@ -500,8 +501,10 @@ const chatCommand = (
   chat: string | null,
   restore: string,
   owner?: string,
+  lets = false,
 ) => {
   const args = {
+    ...(lets ? { lets } : {}),
     terminal: terminal.address,
     text,
     chat,
@@ -1362,6 +1365,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   drafts: {},
   wordsOf: {},
   answersOf: {},
+  chromeOff: {},
   draftMentions: {},
   mention: null,
   mentionModels: {},
@@ -2043,7 +2047,14 @@ export const App = Html.component({
           },
           `Answered ${askerOf(ask)}: ${label}`,
         ),
-      ).run(AnswerAsk.make({ id: askId, choice, other }))
+      ).run(
+        AnswerAsk.make({
+          id: askId,
+          choice,
+          other,
+          ...(letsByAnswer(model, everyAsk(world), ask) ? { lets: true } : {}),
+        }),
+      )
     }
 
     /**
@@ -2114,7 +2125,12 @@ export const App = Html.component({
           },
           `Answered ${askerOf(lead)}'s ${members.length} questions.`,
         ),
-      ).run(AnswerAsks.make({ answers }))
+      ).run(
+        AnswerAsks.make({
+          answers,
+          ...(letsByAnswer(model, everyAsk(world), lead) ? { lets: true } : {}),
+        }),
+      )
     }
 
     /** Brings back a dropped ask; chat refuses once the bot has been told. */
@@ -4268,6 +4284,7 @@ export const App = Html.component({
         const terminal = chatTerminal(world, message.id)
         if (!terminal || text === "") return model
         const owner = model.wordsOf[message.id]
+        const lets = letsByChat(model, terminal, message.id)
         return $.set({
           ...sent,
           chatSending: {
@@ -4283,9 +4300,10 @@ export const App = Html.component({
                 text,
                 chat: message.id,
                 ...(owner === undefined ? {} : { owner }),
+                ...(lets ? { lets } : {}),
                 restore: typed,
               })
-            : chatCommand(world, terminal, text, message.id, typed, owner),
+            : chatCommand(world, terminal, text, message.id, typed, owner, lets),
         )
       }
       case "LoadedOmpCatalog":
@@ -4324,6 +4342,8 @@ export const App = Html.component({
           }),
         )
       }
+      case "TurnedOwnChrome":
+        return $.set({ ...model, chromeOff: { ...model.chromeOff, [message.key]: !message.on } })
       case "UnqueuedChat": {
         // Back in the box, before whatever is being written there now.
         const { model: held, id } = backTo(model, message.id, message.owner)

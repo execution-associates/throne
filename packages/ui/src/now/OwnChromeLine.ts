@@ -1,76 +1,103 @@
-// Under a question that an agent asked at what the person didn't begin: that their answer also lets it
-// act in their own Chrome, and the way to leave that out (cloud/src/browser/own-asks.ts). Throne says it
-// and not the agent, whose question may look harmless.
-import { Command, UiSchema } from "effect/ui"
-import { Html } from "effect/ui/html"
-import { Effect, Schema } from "effect"
+// Under a question, and above the box of a chat: that what the person says now also lets the agent act in
+// their own Chrome. Throne says it and not the agent, whose question may look harmless. It is there where
+// somebody else has said something to the agent since they last let it (cloud/src/agents/turns.ts, `say`);
+// the machine marks that on the agent itself, so it comes with the fleet, whichever machine is in front.
+//
+// The tick goes along with what is sent. Nothing is kept of it: what doesn't say so lets nothing.
+import type { Terminal } from "@throne/protocol"
+import type { View } from "effect/ui"
+import type { Html } from "effect/ui/html"
+import type { Ask } from "../domain/chat.ts"
+import { botOf } from "../domain/fleet.ts"
+import { offMachine } from "../domain/machineId.ts"
+import { everyTerminal } from "../domain/others.ts"
+import { groupMembers } from "@throne/protocol"
+import { noMachine } from "../machines/machines.ts"
+import { AppMessage } from "../messages.ts"
+import type { AppModel } from "../model.ts"
 
-const Lets = Schema.NullOr(Schema.Boolean)
-export const OwnChromeLineMessage = UiSchema.TaggedEnum({
-  Read: { lets: Lets },
-  /** Throne didn't say, or didn't take it: it stands as it was, which is asked again. */
-  Failed: { was: Lets },
-  Turned: { lets: Schema.Boolean },
-})
-const ask = (id: string, was: boolean | null, init?: RequestInit) =>
-  Effect.promise(async () => {
-    try {
-      const got = await fetch("/api/own-chrome/asks", init)
-      if (!got.ok) return OwnChromeLineMessage.Failed({ was })
-      const { asks } = (await got.json()) as { asks: Record<string, boolean> }
-      return OwnChromeLineMessage.Read({ lets: asks[id] ?? null })
-    } catch {
-      return OwnChromeLineMessage.Failed({ was })
-    }
-  })
-export const ReadLets = Command.make(
-  "own-chrome-line/Read",
-  { args: { id: Schema.String } },
-  ({ id }) => ask(id, null),
-)
-export const ReadAgain = Command.make(
-  "own-chrome-line/ReadAgain",
-  { args: { id: Schema.String, was: Lets } },
-  ({ id, was }) => Effect.sleep("3 seconds").pipe(Effect.andThen(ask(id, was))),
-)
-export const TurnLets = Command.make(
-  "own-chrome-line/Turn",
-  { args: { id: Schema.String, lets: Schema.Boolean } },
-  ({ id, lets }) =>
-    ask(id, !lets, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ask: id, lets }),
-    }),
-)
+/** The machine's word for it (cloud/src/agents/agents.ts). */
+const othersLabel = "throne.browser.others"
+export const opensChrome = (terminal: Terminal | undefined): boolean =>
+  terminal?.labels[othersLabel] !== undefined
 
-export const OwnChromeLine = Html.component({
-  name: "OwnChromeLine",
-  props: Schema.Struct({ ask: Schema.String }),
-  model: Schema.Struct({ lets: Lets, failed: Schema.Boolean }),
-  message: OwnChromeLineMessage,
-}).make({
-  init: ($) => $.set({ lets: null, failed: false }).run(ReadLets.make({ id: $.props.ask })),
-  update: {
-    Read: ($, { lets }) => $.set({ lets, failed: false }),
-    // A line that isn't there would say that the answer opens nothing.
-    Failed: ($, { was }) =>
-      $.set({ lets: was, failed: true }).run(ReadAgain.make({ id: $.props.ask, was })),
-    Turned: ($, { lets }) =>
-      $.set({ lets, failed: false }).run(TurnLets.make({ id: $.props.ask, lets })),
-  },
-  view: (h, { lets, failed }) =>
-    lets === null
-      ? h.div.class("hidden")
-      : h.label.class("own-chrome-line flex items-start gap-2 text-13 text-strong").children(
-          h.input
-            .attr("type", "checkbox")
-            .class("mt-1 flex-none")
-            .checked(lets)
-            .on("change", () => OwnChromeLineMessage.Turned({ lets: !lets })),
-          h.span.children(
-            "My answer also lets it act in my own Chrome, on the sites I allowed there.",
-            failed && h.span.attr("role", "alert").children(" Throne didn't take that just now."),
-          ),
-        ),
-})
+/** Whose question it is, if that agent or bot is known here. */
+const askerIn = (model: AppModel, ask: Ask): Terminal | undefined =>
+  everyTerminal(model.world).find(
+    (one) => one.live && (ask.agent ? one.address === ask.agent.address : botOf(one) === ask.bot),
+  )
+/** Whether it was asked in the cloud, where alone this can be. */
+const ofCloud = (ask: Ask): boolean => {
+  const { machine } = offMachine(ask.id)
+  return machine === undefined ? noMachine() : machine.startsWith("c_")
+}
+
+/** What the tick stands for: a chat by its agent's id, or a question by the first of its card. */
+export const chatTick = (id: string) => `chat:${id}`
+const askTick = (asks: ReadonlyArray<Ask>, ask: Ask) =>
+  `ask:${groupMembers(asks, ask)[0]?.id ?? ask.id}`
+
+/** Whether what is sent now says that it lets the agent act: the line stands there, with its tick. */
+export const letsByChat = (model: AppModel, terminal: Terminal, id: string): boolean =>
+  opensChrome(terminal) && model.chromeOff[chatTick(id)] !== true
+export const letsByAnswer = (model: AppModel, asks: ReadonlyArray<Ask>, ask: Ask): boolean =>
+  opensChrome(askerIn(model, ask)) && model.chromeOff[askTick(asks, ask)] !== true
+
+const Line = (
+  h: Html.H<AppMessage>,
+  on: boolean,
+  key: string,
+  words: string,
+): View.Content<AppMessage, never> =>
+  h.label
+    .key("own-chrome-line")
+    .class("own-chrome-line flex items-start gap-2 text-13 text-strong")
+    .children(
+      h.input
+        .attr("type", "checkbox")
+        .class("mt-1 flex-none")
+        .checked(on)
+        .on("change", () => AppMessage.TurnedOwnChrome({ key, on: !on })),
+      h.span.children(words),
+    )
+
+export const OwnChromeChatLine = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  terminal: Terminal,
+  id: string,
+) =>
+  opensChrome(terminal) &&
+  Line(
+    h,
+    letsByChat(model, terminal, id),
+    chatTick(id),
+    "This also lets it act in my own Chrome, on the sites I allowed there. Somebody else has written to it meanwhile.",
+  )
+
+/** For the whole card: where it holds several questions, the one tick is for all of them. */
+export const OwnChromeAskLine = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  asks: ReadonlyArray<Ask>,
+  ask: Ask,
+): View.Content<AppMessage, never> | false => {
+  if (!ofCloud(ask)) return false
+  const asker = askerIn(model, ask)
+  if (asker === undefined)
+    return h.p
+      .key("own-chrome-line")
+      .class("own-chrome-line text-13 text-muted")
+      .children(
+        "Its agent can't be seen here just now. Your answer doesn't let it act in your own Chrome.",
+      )
+  return (
+    opensChrome(asker) &&
+    Line(
+      h,
+      letsByAnswer(model, asks, ask),
+      askTick(asks, ask),
+      "If I say yes, it may also act in my own Chrome, on the sites I allowed there.",
+    )
+  )
+}

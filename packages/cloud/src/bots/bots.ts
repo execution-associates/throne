@@ -267,7 +267,10 @@ export function cloudBots(deps: BotsDeps) {
     const path = rest.split("/").filter((part) => part !== "")
     const page = speaker().by === "person"
     const says = request.method === "POST" && path[0] === "bots" && path[2] === "messages"
-    if (!says && page) return chat.serveAdmin(request, rest)
+    if (!says && page) {
+      await deps.agents().answering(request, new URL(request.url))
+      return chat.serveAdmin(request, rest)
+    }
     if (request.method !== "GET" && path[0] === "asks")
       return Response.json(
         { error: { code: "forbidden", message: "Only the person answers, on throne's own page." } },

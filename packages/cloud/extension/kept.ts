@@ -69,8 +69,24 @@ export async function tidy(): Promise<void> {
     if (!kept.has(one)) await chrome.permissions.remove({ origins: [one] }).catch(() => false)
 }
 
-/** The hosts of Throne. */
-export const own = (): ReadonlyArray<string> =>
-  (chrome.runtime.getManifest().externally_connectable?.matches ?? []).flatMap(
+/** Hosts that go with Throne's and may not speak to this extension: where one signs in, and the like. */
+declare const NEVER: ReadonlyArray<string>
+/** The hosts that no agent gets to, whatever the list says and whether it is limited. */
+export const own = (): ReadonlyArray<string> => [
+  ...(chrome.runtime.getManifest().externally_connectable?.matches ?? []).flatMap(
     (one) => URL.parse(one.replace(/\*$/, ""))?.hostname ?? [],
-  )
+  ),
+  ...NEVER,
+]
+/** Chrome itself took something back, in its own settings: the list says so. */
+export async function lost(): Promise<void> {
+  const { limited, sites, alone } = await settings()
+  const has = async (origins: string[]) => chrome.permissions.contains({ origins })
+  const gone: string[] = []
+  for (const site of Object.keys(sites)) if (!(await has(hostsOf(site)))) gone.push(site)
+  const wide = !limited && !(await has(everywhere))
+  if (gone.length === 0 && !wide) return
+  const kept = <A>(of: Readonly<Record<string, A>>) =>
+    Object.fromEntries(Object.entries(of).filter(([site]) => !gone.includes(site)))
+  await change({ sites: kept(sites), alone: kept(alone), ...(wide ? { limited: true } : {}) })
+}

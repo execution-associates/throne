@@ -5,8 +5,17 @@
 // number and gives no file.
 import type { Answer } from "../src/browser/browser.ts"
 import type { Hands, What } from "../src/browser/hands.ts"
-import { type Did, forNow, granted, log, origins, own, settings } from "./kept.ts"
-import { atHome, careful, never, type Reach, reachOf, type Settings, siteOf } from "./rules.ts"
+import { type Did, forNow, granted, log, lost, origins, own, settings } from "./kept.ts"
+import {
+  atHome,
+  cardIn,
+  careful,
+  never,
+  type Reach,
+  reachOf,
+  type Settings,
+  siteOf,
+} from "./rules.ts"
 
 /** What Throne's page asks: `agent` is its address there, and `title` what its person calls it. */
 type Asked = { readonly machine: string; readonly account: string } & (
@@ -26,6 +35,8 @@ type Asked = { readonly machine: string; readonly account: string } & (
 )
 class No extends Error {}
 const { session } = chrome.storage
+// A page that broke out of its own would else reach the list from what runs beside it.
+void chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" })
 
 // ---- stopped at once -----------------------------------------------------------------------------
 
@@ -36,10 +47,12 @@ chrome.storage.onChanged.addListener((changes, area) => {
   turn++
   void show()
 })
+/** How many are at something just now: the button says so in every tab, not only in the one they are at. */
+let busy = 0
 const show = async () => {
   const { on } = await settings()
-  await chrome.action.setBadgeText({ text: on ? "on" : "" })
-  await chrome.action.setBadgeBackgroundColor({ color: "#c8641e" })
+  await chrome.action.setBadgeText({ text: on ? (busy > 0 ? "now" : "on") : "" })
+  await chrome.action.setBadgeBackgroundColor({ color: busy > 0 ? "#b3123a" : "#c8641e" })
   if (!on) await letGo()
 }
 /** The tabs stay, and are the person's alone again. */
@@ -57,9 +70,18 @@ chrome.tabGroups.onRemoved.addListener(({ id }) => {
   })()
 })
 // It may have closed the window that the person pressed in, as it asked them.
-chrome.permissions.onAdded.addListener(() => void granted())
-// Taken back in Chrome's own settings: what was begun looks again.
-chrome.permissions.onRemoved.addListener(() => void turn++)
+chrome.permissions.onAdded.addListener(() => {
+  listen()
+  void granted()
+})
+// Taken back in Chrome's own settings: what was begun looks again, and the list is true.
+chrome.permissions.onRemoved.addListener(() => {
+  turn++
+  void lost()
+})
+// Chrome's start and an update begin with a button that says nothing.
+chrome.runtime.onStartup.addListener(() => void show())
+chrome.runtime.onInstalled.addListener(() => void show())
 void show()
 
 // ---- which tabs ------------------------------------------------------------------------------------
@@ -88,10 +110,11 @@ async function group(tab: chrome.Tab): Promise<void> {
 }
 const tabs = () => forNow<Record<string, number>>("tabs", {})
 /** The agent's own tab, or one that the person put into the group for whoever comes. */
-async function tabOf(agent: string): Promise<chrome.Tab> {
+async function tabOf(agent: string, alone = false): Promise<chrome.Tab> {
   const mine = await ours((await tabs())[agent])
   if (mine) return mine
-  const given = await ours(await forNow<number | undefined>("given", undefined))
+  // What the person gives is for whom they have at something, and not for whoever comes first.
+  const given = alone ? undefined : await ours(await forNow<number | undefined>("given", undefined))
   if (!given) throw new No("There is no tab for you there. Open a page first with browser_open.")
   await session.remove("given")
   await session.set({ tabs: { ...(await tabs()), [agent]: given.id! } })
@@ -113,23 +136,44 @@ chrome.tabs.onCreated.addListener((tab) => {
 const acting = new Set<string>()
 
 /** The address that Chrome had each tab's page from, and of which site that page was. */
-type Came = Readonly<Record<string, { readonly site: string; readonly ip?: string }>>
-/** Sites that were at home once, by their names: a step back shows such a page with no address at all. */
-const homes = () => forNow<ReadonlyArray<string>>("homes", [])
+type Came = Readonly<Record<string, { readonly site: string; readonly ip: string }>>
+/** Sites that were at home once, by their names, and those seen on the net: a page can come without an address. */
+const seenAt = (where: "homes" | "nets") => forNow<ReadonlyArray<string>>(where, [])
 let coming: Promise<unknown> = Promise.resolve()
 const comes = (id: number, how: Came[string] | undefined) =>
   (coming = coming.then(async () => {
     const { [id]: _, ...others } = await forNow<Came>("came", {})
     await session.set({ came: how ? { ...others, [id]: how } : others })
-    if (how?.ip === undefined || !atHome(how.ip) || how.ip === PLAYED) return
-    const known = await homes()
-    if (!known.includes(how.site)) await session.set({ homes: [...known, how.site].slice(-500) })
+    if (!how) return
+    const where = atHome(how.ip) && how.ip !== PLAYED ? "homes" : "nets"
+    const known = await seenAt(where)
+    if (!known.includes(how.site)) await session.set({ [where]: [...known, how.site].slice(-500) })
   }))
-chrome.webRequest.onResponseStarted.addListener(
-  ({ tabId, url, ip }) =>
-    void comes(tabId, { site: siteOf(new URL(url)), ...(ip === undefined ? {} : { ip }) }),
-  { urls: ["http://*/*", "https://*/*"], types: ["main_frame"] },
-)
+// Another page is on its way: where the one before came from says nothing of it.
+const leaves = ({ tabId }: chrome.webRequest.Request) => void comes(tabId, undefined)
+const arrives = ({ tabId, url, ip }: chrome.webRequest.Request) =>
+  void comes(tabId, ip === undefined ? undefined : { site: siteOf(new URL(url)), ip })
+/**
+ * Chrome lets go of these two where no site is allowed yet, and doesn't take them up again as one is; it
+ * may still count them as there, so they are taken off first.
+ */
+function listen(): void {
+  for (const [heard, hear] of [
+    [chrome.webRequest.onBeforeRequest, leaves],
+    [chrome.webRequest.onResponseStarted, arrives],
+  ] as const) {
+    heard.removeListener(hear)
+    heard.addListener(hear, { urls: ["http://*/*", "https://*/*"], types: ["main_frame"] })
+  }
+}
+listen()
+/** Whether that site's page in the tab came from the net; undefined where Chrome doesn't say. */
+async function onNet(id: number, site: string): Promise<boolean | undefined> {
+  await coming
+  if ((await seenAt("homes")).includes(site)) return false
+  const came = (await forNow<Came>("came", {}))[id]
+  return came?.site === site || (await seenAt("nets")).includes(site) || undefined
+}
 chrome.tabs.onRemoved.addListener((id) => void comes(id, undefined))
 /** An address that a test's sites are at; none in what is given to anybody. */
 declare const PLAYED: string
@@ -150,9 +194,12 @@ async function ask(site: string, agent: string, title: string): Promise<void> {
   // Who was told no asks for nothing else for a while, by whatever name.
   const no = await forNow<Record<string, number>>("no", {})
   if ((no[agent] ?? 0) > Date.now() - pauseMs) return
-  if (asking)
+  // The window may be there from before this worker began: then nobody waits for its answer here.
+  const held = await forNow<{ site: string; window: number } | undefined>("asking", undefined)
+  const open = held && (await chrome.windows.get(held.window).catch(() => undefined))
+  if (asking || open)
     throw new No(
-      `The person is being asked for ${asking.site} just now. Do something else, or end your turn.`,
+      `The person is being asked for ${asking?.site ?? held?.site} just now. Do something else, or end your turn.`,
     )
   const said = Promise.withResolvers<void>()
   asking = { site, said }
@@ -166,11 +213,14 @@ async function ask(site: string, agent: string, title: string): Promise<void> {
       focused: true,
     })
     asking = { site, said, ...(id === undefined ? {} : { window: id }) }
+    if (id !== undefined) await session.set({ asking: { site, window: id } })
     await Promise.race([said.promise, new Promise((done) => setTimeout(done, 90_000))])
+    listen()
     if (!Object.hasOwn((await settings()).sites, site))
       await session.set({ no: { ...(await forNow("no", {})), [agent]: Date.now() } })
   } finally {
     asking = undefined
+    await session.remove("asking")
   }
 }
 chrome.windows.onRemoved.addListener((id) => {
@@ -207,27 +257,54 @@ async function still({ machine, number }: Turn): Promise<Settings> {
     throw new No("The person changed what agents may do in their Chrome meanwhile. Look again.")
   return now
 }
-/** Where the agent's tab is, if it may be used there. */
-async function place(of: Turn): Promise<Place> {
+/**
+ * Where the agent's tab is, if it may be used there. `fresh`: it was opened just now, by its address
+ * alone, so that it can be had once more. After a press that could order something twice, and in a tab
+ * that the person gave it would take away what they wrote.
+ */
+async function place(of: Turn, fresh = false): Promise<Place> {
   const now = await still(of)
-  const tab = await tabOf(of.agent)
-  const url = URL.parse(tab.url || tab.pendingUrl || "about:blank")
-  const no = url ? never(url, own()) : "That page has no address."
-  if (no || !url) throw new No(no ?? "")
+  const tab = await tabOf(of.agent, of.alone)
+  // Chrome tells the address of a page only where this extension may be.
+  const url = tab.url ? URL.parse(tab.url) : null
+  if (!url)
+    throw new No(
+      "The page went on to a site that is not on the person's list for their own Chrome, so you see nothing of it. Open that site with browser_open if you need it: they are asked then.",
+    )
+  const no = never(url, own())
+  if (no) throw new No(no)
   const site = siteOf(url)
   const reach = reachOf(now, site, of.alone)
-  await coming
-  if ((await homes()).includes(site)) {
+  if (!reach)
+    throw new No(
+      `The page went on to ${site}, which is not on the person's list for their own Chrome, so you see nothing of it. Open that site with browser_open if you need it: they are asked then.`,
+    )
+  let net = await onNet(tab.id!, site)
+  if (net === undefined && fresh) {
+    // From Chrome's cache, or from what the site keeps in the browser: then Chrome names no address.
+    await chrome.tabs.reload(tab.id!, { bypassCache: true })
+    await settle(tab.id!, 400)
+    net = await onNet(tab.id!, site)
+  }
+  if (net === false) {
     await chrome.tabs.update(tab.id!, { url: "about:blank" }).catch(() => {})
     throw new No(
       `${site} is at an address at home or at work, and is not for agents. Where this Chrome goes through a proxy or a company's network every site can look like that: tell the person so if it is a public one.`,
     )
   }
-  if (!reach)
+  if (net === undefined)
     throw new No(
-      `The page went on to ${site}, which is not on the person's list for their own Chrome, so you see nothing of it. Open that site with browser_open if you need it: they are asked then.`,
+      `Chrome doesn't say which address ${site} came from, so it can't be told from one at home or at work, and you see nothing of it. ${fresh ? "A proxy or a VPN can be the cause: tell the person so." : "Open it with browser_open to have it anew."}`,
     )
   return { id: tab.id!, origin: url.origin, site, reach }
+}
+/** The same page still, where the agent may still act, right before it does. */
+async function again(of: Turn, at: Place): Promise<Place> {
+  const now = await place(of)
+  if (now.id !== at.id || now.origin !== at.origin)
+    throw new No("The page went on to another one meanwhile. Read it again.")
+  if (now.reach !== "act") throw new No(`You may only read ${now.site} now.`)
+  return now
 }
 /** Calls the hands in that page, if it is still at that site as they come there. */
 async function hand<K extends keyof Hands>(
@@ -294,9 +371,14 @@ async function frame({ id }: Place, title: string, what: string): Promise<void> 
 }
 let logging: Promise<unknown> = Promise.resolve()
 const note = (did: Did) =>
-  (logging = logging.then(async () =>
-    chrome.storage.local.set({ log: [did, ...(await log())].slice(0, 300) }),
-  ))
+  (logging = logging.then(async () => {
+    const [last, ...before] = await log()
+    // Reading the same over and over would push out what was done.
+    const same = last?.agent === did.agent && last.site === did.site && last.what === did.what
+    await chrome.storage.local.set({
+      log: [did, ...(last && !same ? [last] : []), ...before].slice(0, 300),
+    })
+  }))
 
 async function settle(id: number, first: number): Promise<void> {
   await new Promise((done) => setTimeout(done, first))
@@ -326,15 +408,18 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
   const of: Turn = { agent, alone, machine: asked.machine, number: turn }
   await still(of)
   const says = (site: string, what: string) => note({ at: Date.now(), agent: title, site, what })
-  const seen = async (did: string): Promise<Answer> => {
-    const at = await place(of)
+  const seen = async (did: string, fresh = false): Promise<Answer> => {
+    const at = await place(of, fresh)
     await frame(at, title, did)
     const { text } = await hand(at, "read", true)
     await still(of)
     const how = at.reach === "read" ? "where you may only read" : "signed in as they are there"
     return { says: `${at.site} in the person's own Chrome, ${how}.`, page: text }
   }
+  busy++
+  void show()
   try {
+    let fresh = false
     if (asked.do === "open") {
       const url = URL.parse(
         /^[a-z][a-z\d+.-]*:(?!\d)/i.test(asked.url) ? asked.url : `https://${asked.url}`,
@@ -371,7 +456,7 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
       void says(site, `opened ${url.pathname.slice(0, 100)}`)
       await settle(tab.id!, 400)
       Object.assign(of, { number: turned.number })
-      return await seen("opened this page")
+      return await seen("opened this page", true)
     }
     if (asked.do === "read") {
       const at = await place(of)
@@ -392,6 +477,7 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
       await still(of)
       await chrome.tabs.update(at.id, { url: to.href })
       void says(at.site, `followed "${what.label.slice(0, 80)}"`)
+      fresh = true
     } else if (at.reach === "read" && alone && now.sites[at.site] === "act")
       return {
         says: `You may only read ${at.site} now, as neither the person nor their answer began what you are at. Tell them with ask_user what you would do there, and end your turn.`,
@@ -404,16 +490,16 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
       await frame(at, title, `presses "${what.label.slice(0, 60)}"`)
       await still(of)
       void says(at.site, `pressed "${what.label.slice(0, 80)}"`)
-      const there = await place(of)
+      const there = await again(of, at)
       acting.add(agent)
       await hand(there, "press", asked.ref)
     } else {
-      if (what.theirs === "secret")
+      if (what.theirs === "secret" || cardIn(asked.text))
         return { says: `Only the person types passwords, codes and card numbers. ${theirs}` }
       await frame(at, title, `types into "${what.label.slice(0, 60)}"`)
       await still(of)
       void says(at.site, `typed "${asked.text.slice(0, 80)}" into "${what.label.slice(0, 60)}"`)
-      const there = await place(of)
+      const there = await again(of, at)
       const did =
         what.takes === "choice"
           ? await hand(there, "choose", asked.ref, asked.text)
@@ -421,18 +507,20 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
       if (!did) return { says: "That could not be typed there." }
       if (asked.enter) {
         await still(of)
-        const there = await place(of)
+        const there = await again(of, at)
         acting.add(agent)
         await hand(there, "enter", asked.ref)
       }
     }
     // It may have opened a window, which is the agent's tab then.
     await settle(
-      (await tabOf(agent)).id!,
+      (await tabOf(agent, alone)).id!,
       asked.do === "press" || (asked.do === "type" && asked.enter) ? 500 : 100,
     )
-    return await seen(asked.do === "press" ? "pressed something here" : "typed here")
+    return await seen(asked.do === "press" ? "pressed something here" : "typed here", fresh)
   } finally {
+    busy--
+    void show()
     acting.delete(agent)
   }
 }

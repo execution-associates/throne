@@ -121,8 +121,8 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
   }
 
   /** The page in the person's own Chrome, and a word to it (browser/own.ts). */
-  async ownPage(): Promise<string | null> {
-    return this.guard.ownPage()
+  async ownPage(wanted?: string): Promise<string | null> {
+    return this.guard.ownPage(wanted)
   }
   async tellOwn(page: string, text: string): Promise<boolean> {
     return this.guard.tellOwn(page, text)

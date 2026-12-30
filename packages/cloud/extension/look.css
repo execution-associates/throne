@@ -72,6 +72,11 @@ li:first-child {
   flex: 1;
   min-width: 0;
 }
+.ticks {
+  display: flex;
+  flex-basis: 100%;
+  gap: 16px;
+}
 .end {
   justify-content: flex-end;
   margin-top: 18px;

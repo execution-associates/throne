@@ -2,6 +2,7 @@
 declare namespace chrome {
   interface Event<F> {
     addListener(hear: F): void
+    removeListener(hear: F): void
   }
   interface Tab {
     readonly id?: number
@@ -23,6 +24,7 @@ declare namespace chrome {
     get(name: string): Promise<Record<string, unknown>>
     set(what: Record<string, unknown>): Promise<void>
     remove(names: string | string[]): Promise<void>
+    setAccessLevel(of: { accessLevel: "TRUSTED_CONTEXTS" }): Promise<void>
   }
   namespace runtime {
     const id: string
@@ -31,6 +33,8 @@ declare namespace chrome {
       externally_connectable?: { matches: ReadonlyArray<string> }
     }
     function sendMessage(what: unknown): Promise<unknown>
+    const onStartup: Event<() => void>
+    const onInstalled: Event<() => void>
     const onMessage: Event<(what: unknown, from: Sender) => void>
     const onMessageExternal: Event<
       (what: unknown, from: Sender, reply: (with_: unknown) => void) => boolean | undefined
@@ -50,7 +54,7 @@ declare namespace chrome {
     }): Promise<Tab[]>
     function create(of: { url: string; active: boolean }): Promise<Tab>
     function update(id: number, of: { url?: string; active?: boolean }): Promise<Tab>
-    function remove(id: number): Promise<void>
+    function reload(id: number, how: { bypassCache: boolean }): Promise<void>
     function group(of: {
       tabIds: number
       groupId?: number
@@ -78,12 +82,20 @@ declare namespace chrome {
     const onRemoved: Event<() => void>
   }
   namespace webRequest {
-    const onResponseStarted: {
+    interface Request {
+      readonly tabId: number
+      readonly url: string
+      readonly ip?: string
+    }
+    interface Heard {
       addListener(
-        hear: (of: { tabId: number; url: string; ip?: string }) => void,
+        hear: (of: Request) => void,
         which: { urls: string[]; types: ["main_frame"] },
       ): void
+      removeListener(hear: (of: Request) => void): void
     }
+    const onBeforeRequest: Heard
+    const onResponseStarted: Heard
   }
   namespace windows {
     function create(of: {
@@ -93,6 +105,7 @@ declare namespace chrome {
       height: number
       focused: boolean
     }): Promise<{ id?: number }>
+    function get(id: number): Promise<{ id?: number }>
     const onRemoved: Event<(id: number) => void>
   }
   namespace scripting {

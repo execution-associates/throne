@@ -38,9 +38,26 @@ const row = (
   return item
 }
 
+/** The account that the window names: a press is for that one, whoever is offered by then. */
+let shown: Offer | undefined
+/** A tick that says how it is. */
+const tick = (label: string, on: boolean, work: (on: boolean) => Promise<unknown>) => {
+  const line = document.createElement("label")
+  line.className = "small"
+  const box = document.createElement("input")
+  box.type = "checkbox"
+  box.checked = on
+  box.addEventListener("click", (event) => {
+    if (event.isTrusted) void work(box.checked).then(draw)
+    else event.preventDefault()
+  })
+  line.append(box, label)
+  return line
+}
 async function draw(): Promise<void> {
   const now = await settings()
   const offer = await forNow<Offer | undefined>("offer", undefined)
+  shown = offer
   const groups = await forNow<number[]>("groups", [])
   const connected = now.machine !== undefined
   at("state").textContent = !connected
@@ -74,63 +91,55 @@ async function draw(): Promise<void> {
   at("sites").replaceChildren(
     ...Object.entries(now.sites)
       .toSorted(([a], [b]) => a.localeCompare(b))
-      .map(([name, reach]) =>
-        row(
-          name,
-          [
-            reach === "act" ? "May act" : "Read only",
-            async () => {
-              const now = await settings()
-              // To act there without them is given once more, if it is to be again.
-              const { [name]: _, ...alone } = now.alone
-              await change({
-                sites: { ...now.sites, [name]: reach === "act" ? "read" : "act" },
-                alone,
-              })
-            },
-          ],
+      .map(([name, reach]) => {
+        const item = row(name, [
+          "Remove",
+          async () => {
+            const now = await settings()
+            const { [name]: _, ...sites } = now.sites
+            const { [name]: __, ...alone } = now.alone
+            await change({ sites, alone })
+            await tidy()
+          },
+        ])
+        const ticks = document.createElement("div")
+        ticks.className = "ticks"
+        ticks.append(
+          tick("May act", reach === "act", async (on) => {
+            const now = await settings()
+            // To act there without them is given once more, if it is to be again.
+            const { [name]: _, ...alone } = now.alone
+            await change({ sites: { ...now.sites, [name]: on ? "act" : "read" }, alone })
+          }),
           ...(reach === "act"
             ? [
-                [
-                  now.alone[name] ? "Also without you" : "Only at your word",
-                  async () => {
-                    const { [name]: had, ...rest } = (await settings()).alone
-                    await change({ alone: had ? rest : { ...rest, [name]: true } })
-                  },
-                ] as const,
+                tick("Also without you", now.alone[name] === true, async (on) => {
+                  const { [name]: _, ...rest } = (await settings()).alone
+                  await change({ alone: on ? { ...rest, [name]: true } : rest })
+                }),
               ]
             : []),
-          [
-            "Remove",
-            async () => {
-              const now = await settings()
-              const { [name]: _, ...sites } = now.sites
-              const { [name]: __, ...alone } = now.alone
-              await change({ sites, alone })
-              await tidy()
-            },
-          ],
-        ),
-      ),
+        )
+        item.append(ticks)
+        return item
+      }),
   )
   const did = await log()
   at("log").replaceChildren(
     ...(did.length === 0
       ? [row("Nothing yet.")]
-      : did
-          .slice(0, 100)
-          .map((one) =>
-            row(
-              `${new Date(one.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}  ${one.agent}, ${one.site}: ${one.what}`,
-            ),
-          )),
+      : did.map((one) =>
+          row(
+            `${new Date(one.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}  ${one.agent}, ${one.site}: ${one.what}`,
+          ),
+        )),
   )
 }
 const put = (site: string, reach: Reach) => () => grant({ site, reach })
 
 pressed("connect", async () => {
   const offer = await forNow<Offer | undefined>("offer", undefined)
-  if (!offer) return
+  if (!offer || offer.machine !== shown?.machine) return
   // The list was made for the other account, and what that one did is nobody's to read.
   await chrome.storage.local.set({ log: [] })
   await change({
