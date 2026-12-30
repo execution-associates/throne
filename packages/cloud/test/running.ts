@@ -194,12 +194,10 @@ export function useMachines(vars: Readonly<Record<string, string>> = {}): void {
 }
 
 /** An account, as the site speaks for it; `person`, at their own page, by a browser. */
-/** `other`: somebody whom that account lets in, by their id there. */
-export const as = (whose: string, person = false, other?: string) => {
+export const as = (whose: string, person = false) => {
   const who = {
     "x-test-account": whose,
     ...(person ? { "x-test-person": "1", "sec-fetch-site": "same-origin" } : {}),
-    ...(other === undefined ? {} : { "x-test-who": other }),
   }
   const ask = async (method: string, path: string, body?: unknown) => {
     const got = await fetch(`${base}${path}`, {

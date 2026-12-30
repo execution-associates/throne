@@ -22,7 +22,6 @@ declare global {
         fetch(request: Request): Promise<Response>
         tick(): Promise<void>
         everything(): Promise<Response>
-        people(said: string): Promise<void>
         fleet(): Promise<string>
         endStreams(): Promise<void>
         shellSaid(

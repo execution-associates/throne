@@ -273,9 +273,7 @@ test("more that is said of a call while the meter hears the first of it is told 
 
 test("a stream ends after ten minutes, and has told the page to open another at once", async () => {
   jest.useFakeTimers()
-  const reader = (
-    await stream("quiet", { fetch: async () => new Response() }, new URL(personsPage))
-  ).body!.getReader()
+  const reader = (await stream("quiet", { fetch: async () => new Response() })).body!.getReader()
   const { value } = await reader.read()
   expect(new TextDecoder().decode(value)).toBe("retry: 500\n\n")
   jest.advanceTimersByTime(9 * 60_000)

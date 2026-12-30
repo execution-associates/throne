@@ -24,9 +24,7 @@ import type { AgentHost } from "./agents/host.ts"
 import { asClient, asPage, asProgram } from "./apps/secrets.ts"
 import type { Offer } from "./shell/link.ts"
 import { Shell } from "./shell/shell.ts"
-import { asPerson, People, type Person } from "../../server/src/people.ts"
-import { askerOf, type Here, personOf } from "./address.ts"
-import type { PeopleHere } from "./guard.ts"
+import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
 import { beyond, type Room, writing } from "./db/room.ts"
 import { opened } from "./db/sqlite.ts"
@@ -94,7 +92,6 @@ export class Machine extends DurableObject<Env> {
   private async start(): Promise<Throne> {
     this.most = await this.env.HOST.most()
     const db = await opened(this.ctx.storage, this.room)
-    this.everybody = await People.open(db)
     const actions = await this.actionsOver(db)
     const { secrets, agents } = this.parts
     const { asks } = agents
@@ -232,14 +229,6 @@ export class Machine extends DurableObject<Env> {
     await (await this.ready()).agents.browserBack(agent)
   }
 
-  private everybody!: People
-  /** Who is let in beside the owner, as the site says (guard.ts). */
-  async people(said: string): Promise<void> {
-    await this.ready()
-    const { owner, others } = JSON.parse(said) as PeopleHere
-    await this.everybody.set(others, owner)
-  }
-
   // ---- limits (limits.ts) ---------------------------------------------------------------------
 
   private tell: ((reached: Reached) => Promise<void>) | undefined
@@ -311,7 +300,6 @@ export class Machine extends DurableObject<Env> {
       most: this.most,
       full: () => this.full(),
       actions: () => actions,
-      people: this.everybody,
     })
     const { log, secrets } = this.parts
     const docs = (this.docs = new DocStore(db, { writer: true, tight: () => this.tight() }))
@@ -329,7 +317,6 @@ export class Machine extends DurableObject<Env> {
       here,
       hold: (work) => this.ctx.waitUntil(work),
       bots: () => this.parts.bots,
-      people: this.everybody,
       createAgent: (asked, run) => this.parts.agents.start(asked, run),
       began: (run) => this.parts.agents.began(run),
       agentIdle: (address) => this.parts.agents.idle(address),
@@ -387,26 +374,23 @@ export class Machine extends DurableObject<Env> {
     if (entry instanceof Response) return entry
     const throne = await this.ready()
     const { url } = entry
-    const id = personOf(url)
-    const who = id === undefined ? this.everybody.owner : this.everybody.find(id)
-    if (!who) return Response.json({ error: "you are not let in here" }, { status: 403 })
     const doc = /^\/ws\/docs\/([^/]+)$/.exec(url.pathname)?.[1]
     if (doc !== undefined) {
       if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
         return new Response("expected a websocket", { status: 400 })
       if (askerOf(url) !== "person")
         return new Response("a doc is edited live on throne's page alone", { status: 403 })
-      return this.socket(throne.sockets, decodeURIComponent(doc), who)
+      return this.socket(throne.sockets, decodeURIComponent(doc))
     }
-    return asPerson(who, () => throne.handle({ ...entry, who }))
+    return throne.handle(entry)
   }
 
   /** A doc's live editing: throne's own rules over a WebSocket of this object's. */
-  private socket(sockets: DocSockets, doc: string, who: Person): Response {
+  private socket(sockets: DocSockets, doc: string): Response {
     const { 0: client, 1: server } = new WebSocketPair()
     server.accept()
     server.binaryType = "arraybuffer"
-    const data: DocSocketData = { doc, caller: who.owner ? "owner" : `person:${who.id}` }
+    const data: DocSocketData = { doc, caller: "owner" }
     const peer = {
       data,
       send: (message: string | Uint8Array) => server.send(message as string),

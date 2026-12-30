@@ -22,8 +22,8 @@ granted to each caller.
   names the account it verified (`address.ts`). Each account's Throne
   (`machine.ts`) runs in an isolate and on a database of its own behind a
   `Guard` (`guard.ts`): the server's modules keep things in memory for one
-  person, and Cloudflare puts many objects of a class in one isolate. Whom an account lets in
-  beside itself the site tells with `Door.people`; see [Who uses a machine](#who-uses-a-machine).
+  person, and Cloudflare puts many objects of a class in one isolate. An account's
+  machine has that one person; see [Who uses a machine](#who-uses-a-machine).
   - `scripts/build.ts` builds it and names the few modules that are another
     thing there. Everything else is the file a machine runs.
   - `src/db/sqlite.ts` runs throne's Postgres SQL on SQLite and refuses what it
@@ -2296,10 +2296,11 @@ built app through WebDriver.
 
 ## Who uses a machine
 
-A machine has one owner, who may let others use it as they do themselves
-(`packages/server/src/people.ts`). So far there is no way to let anybody in: the
-list is what a door says it is, and with nobody on it every request is the
-owner's and nothing about people is written down.
+A machine of one's own has one owner, who may let others use it as they do
+themselves (`packages/server/src/people.ts`). A cloud machine is one person's and
+stays so: nothing in `packages/cloud` says who asks. So far there is no way to let
+anybody in: the list is what a door says it is, and with nobody on it every
+request is the owner's and nothing about people is written down.
 
 **Who asks** is said by the door that let a request in, as `whoAsks()`. Only
 doors, and what works for somebody, call `asPerson`; no argument or tool names a
@@ -2316,18 +2317,13 @@ person.
   is refused, never taken for the owner's. As the file is read, throne is told
   that list (`ManagedDeps.letIn`); of a file that cannot be read it is told
   nothing, and the link lets nobody in meanwhile.
-- **In the cloud** the site names the person in the address that it makes for
-  `Door` (`address.ts`, `machineUrl`), by 20 hex digits. The guard keeps the
-  list that `Door.people` gave it and refuses whoever is not on it before the
-  machine is asked, and it ends every open stream as somebody is taken off.
 
 **What the others may ask for** is a list of every action, route and socket
 (`people-routes.ts`): `everybody`, or `later` for what is one person's own and
 has a place for the owner's alone so far (drafts, pins, appearance, push, the
-bots' chat and the shell in the browser among them). What is in no list is
-refused to all but the owner, and fails `test/people-routes.test.ts`. A new
-action, route or socket needs its line. What the cloud's door or guard answers
-without the machine asks the list itself.
+bots' chat among them). What is in no list is refused to all but the owner, and
+fails `test/people-routes.test.ts`. A new action, route or socket needs its line,
+the cloud's too.
 
 **What works for somebody.** An agent, a job or a bot acts as whoever started it,
 an agent as whoever wrote to it last (`works_for`). The owner's have no row.

@@ -39,16 +39,14 @@ test("every action, route and socket is decided on", () => {
   expect(missing(found(/["`/](\/ws\/[\w-]+)/g), socketsHere)).toEqual([])
 })
 
-test("what the cloud's door and guard answer themselves is decided on too", async () => {
-  const before = await Promise.all(
-    ["guard.ts", "worker.ts"].map((file) => Bun.file(join(packages, "cloud/src", file)).text()),
-  )
+test("what the cloud's guard answers before any route is decided on too", async () => {
+  const guard = await Bun.file(join(packages, "cloud/src/guard.ts")).text()
   // Also one that is written as a pattern.
-  const paths = before.flatMap((text) =>
-    [...text.replaceAll("\\", "").matchAll(/["^](\/api\/[\w/-]+)/g)].map((one) => one[1]!),
+  const paths = [...guard.replaceAll("\\", "").matchAll(/["^](\/api\/[\w/-]+)/g)].map(
+    (one) => one[1]!,
   )
-  expect(paths.length).toBeGreaterThan(1)
-  expect(missing(paths, routesHere)).toEqual([])
+  expect(paths).toContain("/api/browser")
+  expect(missing([...paths, "/api/browser/forget"], routesHere)).toEqual([])
 })
 
 test("what is in no list, or one person's own, is the owner's alone; all else is everybody's", async () => {

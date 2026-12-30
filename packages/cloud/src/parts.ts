@@ -1,6 +1,5 @@
 // What a cloud machine has beside its docs and jobs (machine.ts), put together: its agents and their
 // asks, its files and pages, its secrets, the apps it is connected to, and what it tells the person.
-import type { People } from "../../server/src/people.ts"
 import type { Db } from "@throne/chat-server/pg"
 import type { ThroneAction } from "../../server/src/actions.ts"
 import { pruneNative } from "../../server/src/gateway/events/native.ts"
@@ -30,7 +29,6 @@ import { cloudPushes } from "./notices/pushes.ts"
 import { cloudPages } from "./pages/pages.ts"
 
 export interface PartsDeps {
-  readonly people: People
   readonly db: Db
   readonly sealer: Sealer
   readonly here: Here
@@ -203,7 +201,6 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
   }
   const agents = await Agents.open({
     db,
-    people: deps.people,
     log,
     secrets,
     sealer,

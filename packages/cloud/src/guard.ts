@@ -6,9 +6,7 @@
 // It holds the machine's alarm too: an object inside another (a facet) can set none.
 import { DurableObject } from "cloudflare:workers"
 import { createHash } from "node:crypto"
-import { personRule } from "../../server/src/people.ts"
-import { routesHere, socketPath, socketsHere } from "../../server/src/people-routes.ts"
-import { askerOf, personOf, sealingKey } from "./address.ts"
+import { askerOf, sealingKey } from "./address.ts"
 import { Ledger } from "./agents/ledger.ts"
 import { netOf } from "./shell/relay.ts"
 import type { Browser } from "./browser/browser.ts"
@@ -51,12 +49,6 @@ export interface Env extends ModelEnv, LimitsEnv {
    */
   readonly HOOKS_LIMIT?: Limit
   readonly FRAMES_LIMIT?: Limit
-}
-/** Who is let in to a machine beside its owner. */
-export interface PeopleHere {
-  /** The owner's own name, for the others. */
-  readonly owner: string
-  readonly others: ReadonlyArray<{ readonly id: string; readonly name: string }>
 }
 /** Cloudflare's rate limiting binding. */
 export interface Limit {
@@ -145,10 +137,8 @@ export class Guard extends DurableObject<Env> {
 
   override async fetch(request: Request): Promise<Response> {
     // Said here: a machine that is over, or rests, is not woken to say it.
-    const no = this.no() ?? this.stranger(request.url)
+    const no = this.no()
     if (no) return no
-    // Whoever is let in is known there before what they ask is.
-    if (personOf(new URL(request.url)) !== undefined) await this.tellPeople()
     if (this.env.SHELL) {
       const joined = this.shell.join(request)
       if (joined) return joined
@@ -159,46 +149,6 @@ export class Guard extends DurableObject<Env> {
       (await joinLive(request, this.ctx, () => this.machine().fleet())) ??
       this.machine().fetch(request)
     )
-  }
-
-  // ---- who is let in (server/src/people.ts) ----------------------------------------------------
-
-  private get others(): PeopleHere["others"] {
-    return this.ctx.storage.kv.get<PeopleHere>("people")?.others ?? []
-  }
-  /** Refuses whoever is named and isn't let in, and what is not theirs yet of a socket's; null for all others. */
-  stranger(address: string): Response | null {
-    const url = new URL(address)
-    const id = personOf(url)
-    if (id === undefined) return null
-    const headers = { "cache-control": "no-store" }
-    if (!this.others.some((one) => one.id === id))
-      return Response.json({ error: "you are not let in here" }, { status: 403, headers })
-    return url.pathname.startsWith("/ws/") &&
-      socketsHere.get(socketPath(url.pathname)) !== "everybody"
-      ? Response.json({ error: "Only the owner has this so far." }, { status: 403, headers })
-      : null
-  }
-  /** Who is let in from now on. Whoever is not any more hears nothing further: every page opens anew. */
-  async people(people: PeopleHere): Promise<void> {
-    if (this.gone()) return
-    const { kv } = this.ctx.storage
-    if (people.others.some(({ id }) => !personRule.test(id))) throw new Error("not a person's id")
-    const stay = new Set(people.others.map(({ id }) => id))
-    const left = this.others.some(({ id }) => !stay.has(id))
-    kv.put("people", people)
-    // Owed until the machine has it, which one that rests hears as it goes on.
-    kv.put("people-owed", true)
-    if (left) await this.endStreams()
-    await this.tellPeople()
-  }
-  private async tellPeople(): Promise<void> {
-    const { kv } = this.ctx.storage
-    const people = kv.get<PeopleHere>("people")
-    if (this.no() || !people || !kv.get<boolean>("people-owed")) return
-    await this.machine().people(JSON.stringify(people))
-    // Not where somebody said another list meanwhile.
-    if (JSON.stringify(kv.get("people")) === JSON.stringify(people)) kv.delete("people-owed")
   }
 
   // What the machine's agents ask through their host (agents/host.ts).
@@ -287,10 +237,7 @@ export class Guard extends DurableObject<Env> {
   /** What Settings shows of it and does with it, for the person's own page alone. */
   private async aboutBrowser(request: Request): Promise<Response | undefined> {
     const url = new URL(request.url)
-    if (url.pathname !== "/api/browser" && url.pathname !== "/api/browser/forget") return undefined
-    // Answered before the machine, so no route of its own asks whose it is.
-    if (personOf(url) !== undefined && routesHere.get(url.pathname) !== "everybody")
-      return Response.json({ error: "Only the owner has this so far." }, { status: 403 })
+    if (!/^\/api\/browser(\/forget)?$/.test(url.pathname)) return undefined
     const { browser } = this
     if (!browser || askerOf(url) !== "person") return new Response("not found", { status: 404 })
     const forgets = url.pathname.endsWith("/forget")
@@ -456,7 +403,6 @@ export class Guard extends DurableObject<Env> {
     // The meter is told beside it: one that does not answer holds nothing up.
     this.ctx.waitUntil(this.tells())
     try {
-      await this.tellPeople()
       await this.machine().tick()
     } catch (error) {
       console.error("the machine did not look:", String(error))

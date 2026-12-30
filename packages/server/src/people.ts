@@ -1,6 +1,9 @@
 // Who uses this throne. It has one owner, and whoever they let in uses it as they do.
 //
-// Who asks is said by the door that let a request in (the listener, the link, the cloud's guard) and by
+// People are let in to a machine of one's own; a cloud machine has its one person, and nothing there
+// says any other.
+//
+// Who asks is said by the door that let a request in (the listener, the link) and by
 // nothing in the request: no header, argument or tool names a person. Whatever nobody says is the
 // owner's, so with nobody else let in all is as it is for one. What works for somebody, an agent, a job
 // or a bot, is written down as they start it (`works_for`), and acts as them from then on.

@@ -4,7 +4,7 @@
 // neither, and is refused.
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers"
 import { refuseCrossSite } from "../../server/src/guard.ts"
-import type { Env, PeopleHere } from "./guard.ts"
+import type { Env } from "./guard.ts"
 import {
   accountOf,
   askerOf,
@@ -14,7 +14,6 @@ import {
   type Open,
   openOf,
   pageFiles,
-  personOf,
 } from "./address.ts"
 import { relay } from "./shell/relay.ts"
 import { heldSocket, stream, streamed } from "./agents/pages.ts"
@@ -33,7 +32,7 @@ const missing = () => new Response("not found", { status: 404 })
 export class Box extends DurableObject<Env> {}
 
 export class Door extends WorkerEntrypoint<Env> {
-  override async fetch(request: Request): Promise<Response> {
+  override fetch(request: Request): Response | Promise<Response> {
     const open = openOf(request.url)
     if (open) return this.open(request, open)
     const to = machineOf(request.url)
@@ -48,13 +47,10 @@ export class Door extends WorkerEntrypoint<Env> {
     if (url.pathname === "/ws/live") return missing()
     // What goes to an open page is looked through by nobody, so it goes to the person's alone.
     if (askerOf(url) === "person") {
-      // What is answered here is answered to those who are let in, as the guard does for the rest.
-      const no = personOf(url) === undefined ? null : await guard.stranger(url.href)
-      if (no) return no
       const held = heldSocket(request, url)
       if (held) return held
       const live = streamed(request, url)
-      if (live) return stream(live, guard, url)
+      if (live) return stream(live, guard)
       if (url.pathname === "/ws/net/") return relay(request, guard, this.env)
       if (url.pathname === "/ws/browser") return this.look(request, to.account)
     }
@@ -73,15 +69,6 @@ export class Door extends WorkerEntrypoint<Env> {
   /** Ends all that the account's open pages hear, at once: for the site, as somebody signs out. */
   async endStreams(account: string): Promise<void> {
     await this.env.GUARDS.getByName(accountOf(account)).endStreams()
-  }
-
-  /**
-   * Who may use this machine beside its owner, from now on: all of them, each by an id that says nothing
-   * of who they are, which `machineUrl` then names them by; and what the others read as the owner's name.
-   * Asked again until it doesn't fail.
-   */
-  people(account: string, people: PeopleHere): Promise<void> {
-    return this.env.GUARDS.getByName(accountOf(account)).people(people)
   }
 
   // What the site does with a whole machine, by the account it has verified. A machine is made by the
