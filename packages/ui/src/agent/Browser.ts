@@ -157,6 +157,13 @@ export const ShowBrowser = Mount.makeStream(
           const show = () => {
             const mine = state?.held === true
             state_.hidden = !mine
+            // While the browser and the page say different things of where it is.
+            const lost = mine && state?.open === true && state.url === ""
+            says.textContent = lost
+              ? "Where this page is can't be told just now. Type nothing of yours into it."
+              : "You have the browser. The agent neither sees nor touches it."
+            says.classList.toggle("text-warn", lost)
+            address_.placeholder = lost ? "Address unknown" : ""
             forget.hidden = state?.kept !== true
             take.hidden = mine || state === undefined || state.other
             back.hidden = !mine

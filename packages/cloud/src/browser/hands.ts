@@ -66,6 +66,11 @@ export function hands(): Hands {
       visibilityProperty: true,
       contentVisibilityAuto: true,
     })
+  /** Text that is written in the page itself, also where it takes no styles. */
+  const rich = "[contenteditable]:not([contenteditable=false i])"
+  const editables = `input,textarea,select,${rich}`
+  const { querySelector } = Element.prototype
+  const holds = (el: Element) => querySelector.call(el, editables) !== null
   const label = (el: Element): string => {
     const by = attribute(el, "aria-labelledby")
     const named = by
@@ -84,7 +89,10 @@ export function hands(): Hands {
           ? input.labels[0]!.textContent
           : "") ||
         (kind === "INPUT" && /^(submit|button|reset)$/.test(input.type) ? input.value : "") ||
-        (/^(INPUT|TEXTAREA|SELECT|FORM)$/.test(kind) ? "" : (el as HTMLElement).innerText) ||
+        // What stands in a field is no name of it: a person may have written it.
+        (/^(INPUT|TEXTAREA|SELECT|FORM)$/.test(kind) || editable(el) || holds(el)
+          ? ""
+          : (el as HTMLElement).innerText) ||
         attribute(el, "placeholder") ||
         attribute(el, "title") ||
         attribute(el, "name"),
@@ -133,7 +141,7 @@ export function hands(): Hands {
   const acts = (el: Element) =>
     is(
       el,
-      "a[href],button,input:not([type=hidden]),textarea,select,summary,[contenteditable=''],[contenteditable=true],[onclick]:not(form)",
+      `a[href],button,summary,[onclick]:not(form),input:not([type=hidden]),textarea,select,${rich}`,
     ) || roles.includes(attribute(el, "role") ?? "")
   const number = (el: Element) => {
     let ref = numbers.get(el)
@@ -151,14 +159,7 @@ export function hands(): Hands {
   /** What stood in each field when it was last known not to be the person's. */
   const known = new WeakMap<Element, string>()
   const know = (ref?: number) => {
-    const all =
-      ref === undefined
-        ? [
-            ...document.querySelectorAll(
-              "input,textarea,select,[contenteditable=''],[contenteditable=true]",
-            ),
-          ]
-        : [refs.get(ref)]
+    const all = ref === undefined ? [...document.querySelectorAll(editables)] : [refs.get(ref)]
     for (const el of all) if (el) known.set(el, valueOf(el))
   }
   let hides = false
@@ -227,7 +228,8 @@ export function hands(): Hands {
         !seen(node)
       )
         return
-      if (acts(node)) {
+      // What is pressed and has fields in it is read as the fields.
+      if (acts(node) && (editable(node) || !holds(node))) {
         flush()
         row = line(node)
         flush()
@@ -307,7 +309,7 @@ export function hands(): Hands {
     return true
   }
   const fields = () =>
-    [...document.querySelectorAll("input,textarea,[contenteditable=''],[contenteditable=true]")]
+    [...document.querySelectorAll(editables)]
       .filter((el) => editable(el) && seen(el))
       .slice(0, 60)
       .map((el) => {

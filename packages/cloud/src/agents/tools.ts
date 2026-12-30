@@ -10,6 +10,7 @@
 import type { Tool } from "../../../server/src/mcp.ts"
 import { forAgent } from "../../../server/src/own-server.ts"
 import { inBrowser, openedBy } from "../shell/shell.ts"
+import type { Answer } from "../browser/browser.ts"
 import type { OwnAsked } from "../browser/own.ts"
 import type { AgentHost } from "./host.ts"
 import { unmarked } from "./marks.ts"
@@ -343,8 +344,11 @@ function browserTools(
   { opened, keeps, cloud, own, ...net }: NonNullable<ToolDeps["browser"]>,
   address: string,
 ): AgentTool[] {
-  // Nothing in it passes for a mark of throne's own.
-  const shown = (text: string) => `${strangers}\n\n${unmarked(text)}`
+  // Nothing of the page's passes for a mark of throne's own, or for what throne says of it.
+  const shown = ({ says, page }: Answer) =>
+    [says, page === undefined ? undefined : `${strangers}\n\n${unmarked(page)}`]
+      .filter((one) => one !== undefined)
+      .join("\n\n")
   const ref = {
     type: "integer",
     description: "The number in brackets before it, as the page was last read.",
@@ -354,7 +358,7 @@ function browserTools(
     return value as number
   }
   const where = () => (own?.is() === true || !cloud ? own : undefined)
-  const asked = async (what: OwnAsked) => shown(String(await own!.ask(what)))
+  const asked = async (what: OwnAsked) => shown((await own!.ask(what)) as Answer)
   const [open, read, press, type, picture] = browser as [string, string, string, string, string]
   return [
     {

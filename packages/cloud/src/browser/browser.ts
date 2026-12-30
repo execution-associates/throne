@@ -34,6 +34,8 @@ export const times = {
 }
 /** How long DevTools may take to answer: a page that computes without end answers nothing. */
 const answerMs = 15_000
+/** A page that says nothing for so long is left rather than waited for. */
+const liveMs = 1500
 const world = "throne"
 const mostTabs = 10
 const keptMs = 30 * 86_400_000
@@ -58,6 +60,17 @@ interface Tab {
   at: string
   /** What stands in this page's fields may be of the person's hand. */
   theirs: boolean
+  /** The person did something on this page while they had it. */
+  touched?: boolean
+  /** The pages they did that on: one of them comes back with what they wrote, by whoever's step back. */
+  readonly wrote: Set<string>
+  /** The page that was asked for by its address, which comes with nothing in it. */
+  fresh?: string | undefined
+}
+/** What an agent hears: what throne says to it, and what stands on a page, kept apart. */
+export interface Answer {
+  readonly says?: string
+  readonly page?: string
 }
 /** Asked right before each step that touches a page, and before anything of it is told: throws once the turn it was made for is over. */
 type Still = () => void
@@ -153,6 +166,9 @@ export class Browser extends DurableObject<Env> {
   private send<T = any>(method: string, params: object = {}, session?: string): Promise<T> {
     const { socket } = this
     if (!socket) return Promise.reject(new Error("the browser is closed"))
+    // What is missing would be left out, and mean something else: another page, another world.
+    if (Object.values(params).includes(undefined))
+      return Promise.reject(new Error(`${method} was asked with something missing`))
     const id = ++this.count
     return new Promise((done, fail) => {
       const late = setTimeout(() => {
@@ -177,7 +193,7 @@ export class Browser extends DurableObject<Env> {
   private fire(method: string, params: object, session?: string) {
     void this.send(method, params, session).catch(() => {})
   }
-  private async dial(): Promise<{ socket: Dialled; id: string; again: boolean }> {
+  private async dial(rejoins: boolean): Promise<{ socket: Dialled; id: string; again: boolean }> {
     const run = this.env.BROWSER
     if (!run) throw new Error("there is no browser here")
     const join = async (id: string) => {
@@ -197,6 +213,7 @@ export class Browser extends DurableObject<Env> {
       if (again) return { ...again, again: true }
       this.closed(kept)
     }
+    if (rejoins) throw new Error("the browser was closed")
     // So many may begin at a time, for all machines together: it is waited for, as a busy model is.
     const { ends } = this
     const over = Date.now() + times.wait
@@ -225,12 +242,13 @@ export class Browser extends DurableObject<Env> {
       }
     }
   }
-  private open(): Promise<void> {
+  /** `rejoins`: only one that is there already, and no new one. */
+  private open(rejoins = false): Promise<void> {
     if (this.socket) return Promise.resolve()
     this.opening ??= (async () => {
       const no = await this.guard.browses()
       if (no) throw new Error(no)
-      const { socket, id, again } = await this.dial()
+      const { socket, id, again } = await this.dial(rejoins)
       socket.accept()
       this.socket = socket
       this.put("session", id)
@@ -255,8 +273,9 @@ export class Browser extends DurableObject<Env> {
       await this.send("Target.setDiscoverTargets", { discover: true })
       const { targetInfos } = await this.send("Target.getTargets")
       const pages = targetInfos.filter((one: any) => one.type === "page")
-      if (pages.length === 0) await this.join(await this.blank())
-      for (const { targetId } of pages) await this.join(targetId)
+      if (pages.length === 0) await this.join(await this.blank(), { own: true })
+      // Of those that were there before this object nobody knows any more who wrote in them.
+      for (const { targetId } of pages) await this.join(targetId, { own: true, theirs: again })
     })()
       .catch(async (error: unknown) => {
         // One that is half open is of no use, and costs as much.
@@ -271,25 +290,27 @@ export class Browser extends DurableObject<Env> {
   }
   /** Those that are being joined: a new one is told of by the browser and asked for here as well. */
   private readonly joining = new Map<string, Promise<void>>()
-  private join(target: string): Promise<void> {
+  private join(target: string, how: { own?: true; theirs?: boolean } = {}): Promise<void> {
     const under = this.joining.get(target)
     if (under) return under
     if (this.tabs.some((tab) => tab.target === target)) return Promise.resolve()
     // One more than there may be is not opened, or a page could push away the one that is used.
-    if (this.tabs.length + this.joining.size >= mostTabs) {
+    if (!how.own && this.tabs.length + this.joining.size >= mostTabs) {
       this.fire("Target.closeTarget", { targetId: target })
       return Promise.resolve()
     }
-    const joined = this.joins(target).finally(() => this.joining.delete(target))
+    const joined = this.joins(target, how.theirs === true).finally(() =>
+      this.joining.delete(target),
+    )
     this.joining.set(target, joined)
     return joined
   }
-  private async joins(target: string): Promise<void> {
+  private async joins(target: string, theirs: boolean): Promise<void> {
     const { sessionId } = await this.send("Target.attachToTarget", {
       targetId: target,
       flatten: true,
     })
-    const tab: Tab = { target, session: sessionId, told: "", at: "", theirs: false }
+    const tab: Tab = { target, session: sessionId, told: "", at: "", theirs, wrote: new Set() }
     this.tabs.push(tab)
     // Not `Runtime.enable`: with it all that a page writes to its console would come here.
     await this.send("Page.enable", {}, sessionId)
@@ -332,7 +353,11 @@ export class Browser extends DurableObject<Env> {
     } else if (method === "Page.frameNavigated" && !params.frame.parentId && tab) {
       tab.at = params.frame.url
       tab.context = undefined
-      tab.theirs = false
+      const { url, loaderId } = params.frame
+      const back = loaderId !== tab.fresh && tab.wrote.has(bare(url))
+      tab.fresh = undefined
+      tab.theirs = back && !this.held
+      tab.touched = back
       this.moved(tab)
       void this.keepHere(tab, params.frame.securityOrigin).catch(() => {})
     } else if (method === "Page.navigatedWithinDocument" && tab) {
@@ -394,34 +419,37 @@ export class Browser extends DurableObject<Env> {
     name: K,
     ...args: Parameters<Hands[K]>
   ): Promise<ReturnType<Hands[K]>> {
+    // Sent as it was here, whatever becomes of the tab meanwhile: without it the page's own scripts
+    // would be called in the place of the hands, and be given what these are.
+    let context = tab.context
     const go = async () => {
-      if (tab.context === undefined) {
+      if (context === undefined) {
         const { frameTree } = await this.send("Page.getFrameTree", {}, tab.session)
         const made = await this.send(
           "Page.createIsolatedWorld",
           { frameId: frameTree.frame.id, worldName: world },
           tab.session,
         )
-        tab.context = made.executionContextId as number
+        context = made.executionContextId as number
         // Given to the page once, then only called.
         const given = await this.send(
           "Runtime.evaluate",
-          { expression: `(${hands.toString()})();0`, contextId: tab.context },
+          { expression: `(${hands.toString()})();0`, contextId: context },
           tab.session,
         )
         if (given.exceptionDetails) {
-          tab.context = undefined
           // Ours and not the page's, whose scripts have no part in that world.
           console.error("the browser's hands do not run:", thrown(given.exceptionDetails))
           throw new Error("the page could not be read")
         }
+        tab.context = context
       }
       still()
       const said = await this.send(
         "Runtime.evaluate",
         {
           expression: `__throneHands.${name}(${args.map((one) => JSON.stringify(one)).join(",")})`,
-          contextId: tab.context,
+          contextId: context,
           returnByValue: true,
           timeout: answerMs - 2000,
         },
@@ -436,7 +464,8 @@ export class Browser extends DurableObject<Env> {
     } catch (error) {
       // The page went on to another one meanwhile.
       if (!/context|Cannot find|could not be read/i.test(String(error))) throw error
-      tab.context = undefined
+      if (tab.context === context) tab.context = undefined
+      context = undefined
       return go()
     }
   }
@@ -473,24 +502,40 @@ export class Browser extends DurableObject<Env> {
     const url = URL.parse(named ? to : `https://${to}`)
     const no = this.no(url)
     if (no) return no
-    if (this.tabs.length === 0) await this.join(await this.blank())
+    if (this.tabs.length === 0) await this.join(await this.blank(), { own: true })
     // The one that is in front now, whichever comes in front of it meanwhile.
     let { tab } = this
     const go = async () => {
       still()
       const got = await this.send("Page.navigate", { url: url!.href }, tab.session)
+      tab.fresh = got.loaderId
       still()
       return got
     }
-    let { errorText } = await go().catch(async (error: unknown) => {
-      if (!(error instanceof Silent)) throw error
+    // A page that computes without end holds its window: it goes with it, and nobody waits for it.
+    const leave = async () => {
       still()
-      // A page that computes without end holds its window: it goes with it.
       const target = await this.blank()
-      await this.join(target)
+      await this.join(target, { own: true })
       still()
+      // Its process goes too, or the next page of that site would be put into it and stand still there.
+      this.fire("Page.crash", {}, tab.session)
       this.fire("Target.closeTarget", { targetId: tab.target })
       tab = this.tabs.find((one) => one.target === target) ?? tab
+    }
+    const lives = (ms: number) =>
+      inTime(this.send("Runtime.evaluate", { expression: "1" }, tab.session), ms).then(
+        () => true,
+        () => false,
+      )
+    if (!(await lives(liveMs))) {
+      // What it computes is ended, as nobody stays there; then its own window is of use again.
+      this.fire("Runtime.terminateExecution", {}, tab.session)
+      if (!(await lives(liveMs / 3))) await leave()
+    }
+    let { errorText } = await go().catch(async (error: unknown) => {
+      if (!(error instanceof Silent)) throw error
+      await leave()
       return go()
     })
     // Few sites are without TLS, and nobody said that this one is.
@@ -565,29 +610,31 @@ export class Browser extends DurableObject<Env> {
     this.put("waits", undefined)
     if (!this.socket) return this.tell()
     const before = [...this.tabs]
-    await this.join(await this.blank())
+    await this.join(await this.blank(), { own: true })
     still()
     for (const { target } of before) this.fire("Target.closeTarget", { targetId: target })
     await this.resize()
   }
   /** Reads the page in front. Where it is is asked of the browser, and of the page as it is read. */
-  private async seen(still: Still): Promise<string> {
+  private async seen(still: Still): Promise<Answer> {
     const { tab } = this
     const no = this.no(await this.at())
-    if (no) return no
+    if (no) return { says: no }
     const { at, text } = await this.use(tab, still, "read", tab.theirs)
-    const turned = wall(at, text)
-    return this.no(URL.parse(at)) ?? (turned ? `${turned}\n\n${text}` : text)
+    const wrong = this.no(URL.parse(at))
+    if (wrong) return { says: wrong }
+    const turned = wall(at, text, Boolean(this.env.EXTENSION))
+    return { page: text, ...(turned ? { says: turned } : {}) }
   }
-  go(agent: string, url: string): Promise<string> {
+  go(agent: string, url: string): Promise<Answer> {
     return this.as(agent, true, async (still) => {
       const no = await this.navigate(url, still)
-      if (no) return no
+      if (no) return { says: no }
       await this.settle()
       return this.seen(still)
     })
   }
-  read(agent: string): Promise<string> {
+  read(agent: string): Promise<Answer> {
     return this.as(agent, false, (still) => this.seen(still))
   }
   private async looks(tab: Tab, ref: number, still: Still): Promise<What | string> {
@@ -597,11 +644,11 @@ export class Browser extends DurableObject<Env> {
     if (!what) return "That isn't on the page any more. Read it again."
     return this.no(URL.parse(what.at)) ?? what
   }
-  press(agent: string, ref: number): Promise<string> {
+  press(agent: string, ref: number): Promise<Answer> {
     return this.as(agent, false, async (still) => {
       const { tab } = this
       const what = await this.looks(tab, ref, still)
-      if (typeof what === "string") return what
+      if (typeof what === "string") return { says: what }
       if (what.theirs === "file") return this.refuse(agent, "Only the person gives files.")
       const at = { x: what.x, y: what.y, button: "left", clickCount: 1 }
       // At once, so that nobody takes the browser with its button half pressed.
@@ -622,18 +669,19 @@ export class Browser extends DurableObject<Env> {
       return this.seen(still)
     })
   }
-  type(agent: string, ref: number, text: string, enter: boolean): Promise<string> {
+  type(agent: string, ref: number, text: string, enter: boolean): Promise<Answer> {
     return this.as(agent, false, async (still) => {
       const { tab } = this
       const what = await this.looks(tab, ref, still)
-      if (typeof what === "string") return what
+      if (typeof what === "string") return { says: what }
       if (what.theirs === "secret")
         return this.refuse(agent, "Only the person types passwords, codes and card numbers.")
       if (what.takes === "choice") {
         if (!(await this.use(tab, still, "choose", ref, text)))
-          return "The list has no such choice."
+          return { says: "The list has no such choice." }
       } else {
-        if (!(await this.use(tab, still, "focus", ref))) return "Nothing can be typed there."
+        if (!(await this.use(tab, still, "focus", ref)))
+          return { says: "Nothing can be typed there." }
         still()
         await this.send("Input.insertText", { text }, tab.session)
         await this.use(tab, still, "know", ref)
@@ -655,7 +703,7 @@ export class Browser extends DurableObject<Env> {
       if (before) return { no: before }
       if (tab.theirs)
         return {
-          no: "The person wrote on this page, so no picture is made of it. Go on to another.",
+          no: "The person did something on this page while they had the browser, so no picture is made of it. browser_read tells what is on it, and the next page can be pictured again.",
         }
       still()
       const { data } = await this.send(
@@ -668,9 +716,9 @@ export class Browser extends DurableObject<Env> {
       return no ? { no } : { picture: data as string }
     })
   }
-  private refuse(agent: string, why: string): string {
+  private refuse(agent: string, why: string): Answer {
     this.put("waits", agent)
-    return `${why} ${theirs}`
+    return { says: `${why} ${theirs}` }
   }
 
   // ---- taken and given back ------------------------------------------------------------------
@@ -721,7 +769,8 @@ export class Browser extends DurableObject<Env> {
   private async back() {
     this.hand++
     this.put("held", undefined)
-    for (const tab of this.tabs) tab.theirs = true
+    // One that came after what they did, as after a sign-in, has nothing of theirs in it.
+    for (const tab of this.tabs) tab.theirs ||= tab.touched === true
     const agent = this.lease?.agent
     const waits = this.get<string>("waits")
     this.put("waits", undefined)
@@ -730,6 +779,8 @@ export class Browser extends DurableObject<Env> {
     this.touched()
     this.tell()
     await this.save().catch(() => {})
+    // They took it again meanwhile: it is told once they are done.
+    if (this.held) return waits === undefined ? undefined : this.put("waits", waits)
     // Only one that waits for it is told: another would begin to work again unasked.
     if (waits !== undefined) await this.guard.browserBack(waits)
   }
@@ -790,10 +841,10 @@ export class Browser extends DurableObject<Env> {
     )
     if (!kept || again) return
     const cookies = kept.cookies.map(({ expires, ...rest }) => ({
-      ...rest,
       // What Chrome says of one and doesn't take.
-      size: undefined,
-      session: undefined,
+      ...Object.fromEntries(
+        Object.entries(rest).filter(([name]) => name !== "size" && name !== "session"),
+      ),
       // Those that end with the browser have no time of their own.
       ...(typeof expires === "number" && expires > 0 ? { expires } : {}),
     }))
@@ -821,6 +872,7 @@ export class Browser extends DurableObject<Env> {
   }
   /** Nothing of them is left, here or in the browser. */
   async forgetSignIns(): Promise<void> {
+    this.ends++
     await this.opening?.catch(() => {})
     await this.close(false)
     this.put("kept", undefined)
@@ -877,8 +929,8 @@ export class Browser extends DurableObject<Env> {
     // First: whatever fails below, it is looked at again.
     await this.ctx.storage.setAlarm(Date.now() + times.look)
     // One left by a restart is found again, or is gone.
-    if (!this.socket) await this.open().catch(() => {})
-    if (!this.socket) return
+    if (!this.socket) await this.open(true).catch(() => {})
+    if (!this.socket) return this.tell()
     const { held } = this
     const last = Math.max(this.get<number>("last") ?? 0, held?.since ?? 0)
     if (Date.now() - last > (held ? times.held : times.idle))
@@ -966,14 +1018,23 @@ export class Browser extends DurableObject<Env> {
   /** The page as wide as it is looked at: on a phone, as on a phone. */
   private async shape() {
     const { w, h, scale, touch } = this.size
-    for (const { session } of this.tabs) {
-      await this.send(
-        "Emulation.setDeviceMetricsOverride",
-        { width: w, height: h, deviceScaleFactor: scale, mobile: touch },
-        session,
-      )
-      await this.send("Emulation.setTouchEmulationEnabled", { enabled: touch }, session)
-    }
+    const front = this.tabs.at(-1)
+    // Only the one in front is waited for: one behind it may stand still.
+    await Promise.all(
+      this.tabs.map(async (tab) => {
+        const { session } = tab
+        const done = Promise.all([
+          this.send(
+            "Emulation.setDeviceMetricsOverride",
+            { width: w, height: h, deviceScaleFactor: scale, mobile: touch },
+            session,
+          ),
+          this.send("Emulation.setTouchEmulationEnabled", { enabled: touch }, session),
+        ])
+        if (tab === front) await done
+        else done.catch(() => {})
+      }),
+    )
   }
 
   // Pictures on their way to who looks, two at most: on a slow line fewer are made, in place of old
@@ -1129,7 +1190,12 @@ export class Browser extends DurableObject<Env> {
       return false
     if (!this.held || !this.socket || this.tabs.length === 0) return true
     this.touched()
-    const { session } = this.tab
+    const { tab } = this
+    const { session } = tab
+    if (!said.wheel) {
+      tab.touched = true
+      tab.wrote.add(bare(tab.at))
+    }
     if (said.wheel) this.roll(said.wheel, session)
     else if (said.tap) {
       const { x, y } = said.tap
@@ -1266,8 +1332,7 @@ export class Browser extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client })
   }
 }
-const siteOf = (host: string) => host.replace(/^\./, "").split(".").slice(-2).join(".")
-/** As much of it as is kept: first of each site, and then of the sites that keep least. */
+/** As much of it as is kept: first of each host, its smallest first, and then of the hosts that keep least. */
 export function fitting({ at, cookies, storage }: Kept): Kept {
   const size = (of: unknown) => Buffer.byteLength(JSON.stringify(of))
   const sites = new Map<
@@ -1279,7 +1344,7 @@ export function fitting({ at, cookies, storage }: Kept): Kept {
     bytes: number,
     put: (its: { cookies: Kept["cookies"][number][]; storage: Storage }) => void,
   ) => {
-    const site = siteOf(host)
+    const site = host.replace(/^\./, "")
     const its = sites.get(site) ?? { bytes: 0, cookies: [], storage: {} }
     sites.set(site, its)
     if (its.bytes + bytes > mostOfSite) return
@@ -1288,12 +1353,12 @@ export function fitting({ at, cookies, storage }: Kept): Kept {
   }
   for (const one of cookies.toSorted((a, b) => size(a) - size(b)))
     add(String(one.domain), size(one), (its) => its.cookies.push(one))
+  // A sign-in is short beside what else a site may keep.
   for (const [origin, items] of Object.entries(storage))
-    add(
-      URL.parse(origin)?.hostname ?? "",
-      size([origin, items]),
-      (its) => (its.storage[origin] = items),
-    )
+    for (const one of items.toSorted((a, b) => size(a) - size(b)))
+      add(URL.parse(origin)?.hostname ?? "", size(one) + origin.length, (its) => {
+        ;(its.storage[origin] ??= []).push(one)
+      })
   const out: { cookies: Kept["cookies"][number][]; storage: Storage } = { cookies: [], storage: {} }
   let left = mostKept
   for (const one of [...sites.values()].toSorted((a, b) => a.bytes - b.bytes)) {
@@ -1306,6 +1371,8 @@ export function fitting({ at, cookies, storage }: Kept): Kept {
 }
 const thrown = (of: { text?: string; exception?: { description?: string } }) =>
   (of.exception?.description ?? of.text ?? "nothing said").slice(0, 300)
+/** Its address without the place on it. */
+const bare = (url: string) => url.replace(/#.*/s, "")
 class WindowClosed extends Error {}
 /** Nothing came from a page in all the time it has. */
 class Silent extends Error {}

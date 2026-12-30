@@ -225,6 +225,33 @@ granted to each caller.
     - What is left open: a page can mislead the agent that reads it, and the agent then acts with the
       sign-ins of this browser. What holds that in is that these are only the ones the person made here,
       that it is seen as it happens, and that one press stops it.
+  - The person's own Chrome is for agents where they put Throne's extension in it (`extension/`, made by
+    `scripts/extension.ts`) and turned it on. An agent opens a page there with `browser_open` and `own`.
+    The guard hands what it asks to the page of Throne in that Chrome (`/ws/own-chrome`,
+    `src/browser/own.ts`), the page to the extension (`ui/src/browser/own.ts`), and neither decides
+    anything. What holds is the extension's own (`rules.ts`), looked at before each step:
+    - Only tabs of the group Throne, with a frame around the page while an agent is at it. Only sites of
+      the person's list, each Read only or May act; one that is wanted and not listed is asked for in a
+      window of the extension's. Places for sign-ins, mail and money come on the list only as they are
+      typed in.
+    - The list can be turned off, in the extension's window and by a press there alone: nothing that
+      Throne, an agent or a page says turns it. Also then there are no addresses at home or at work, no
+      page of Throne's own or the browser's, and no password, code or card number is typed.
+    - Stop agents in this browser ends it at once, and takes the tabs out of the group. So does closing
+      the group. What was done there is listed in the window, and kept in that browser alone.
+    - `test/own-chrome.test.ts` does all this in a whole Chrome. Settings › Connections tells how it
+      stands (`OwnChromePanel.ts`).
+  - What the site does for the extension:
+    - `bun packages/cloud/scripts/extension.ts <folder> <the site's origin>` makes the folder, and says
+      its id, which is made of the `key` in its manifest. Only pages of that origin may speak to it.
+      The folder is packed and put into Chrome's store, whose review wants a sentence on each
+      permission: `scripting` reads and presses in the tabs of the group, `tabs` and `tabGroups` find
+      and mark them, `storage` keeps the list, and the hosts are all as the person names the sites.
+    - The store gives a new item a key of its own: that one's public half then goes into the manifest,
+      or the id is another than the one here.
+    - `EXTENSION` is the id, as a variable of the Worker. Without it nothing of this is offered. The site
+      hands on `/ws/own-chrome` as it does the page's other sockets, and `/api/me` names the account
+      (`user.email`) in the extension's window.
   - What the site does for the browser:
     - the binding `BROWSER` to Browser Run, `BROWSERS` to the class `Browser`, and a migration that
       adds it under `new_sqlite_classes`; it hands on `/ws/browser` as it does the page's other sockets;
@@ -236,7 +263,9 @@ granted to each caller.
       hour a day on 30 days is $2.70 a month. An account may have so many open (200) and begin so many
       at a time (10), all its machines together: an agent waits up to 90 seconds for its own;
     - once the migration has made the class `Browser`, Cloudflare takes no Worker that doesn't export
-      it. A release that names it can be uploaded again; one from before it can not.
+      it. To go back, the bundle of an earlier release that names the class (v13.15.0 is the first) is
+      uploaded as a new version, with the newer one's bindings and list of migrations as they are.
+      Cloudflare's own rollback doesn't go back past a migration.
   - What the site does for the shell:
     - `bun packages/cloud/scripts/shell.ts <folder>` writes the files to
       `<folder>/1/` (27 MB; a browser loads some 12 of them, packed, once

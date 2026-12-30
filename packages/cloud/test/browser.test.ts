@@ -132,8 +132,10 @@ const sites = Bun.serve({
     if (pathname === "/note")
       return html(
         "Note",
-        `<label>Where to <input name="place"></label><label>By when <input name="when"></label>`,
+        `<label>Where to <input name="place"></label><label>By when <input name="when"></label><a href="/on">On from here</a><div contenteditable="plaintext-only" class="letter" style="min-height:40px">Dear all</div><div onclick="1"><div contenteditable class="more">Here</div></div>`,
       )
+    if (pathname === "/on")
+      return html("On", `<p>The next page.</p><button onclick="history.back()">Back</button>`)
     if (pathname === "/spin")
       return html("Spin", "<script>setTimeout(() => { for (;;); }, 300)</script><p>Around</p>")
     // It keeps its sign-in beside the cookies.
@@ -430,7 +432,9 @@ test("an agent works in a tab beside it; the person takes the browser, signs in,
   expect(first[0]).not.toContain("Never seen")
   expect(shop.searches).toEqual(["lamp"])
   expect(first[2]).toContain("In Deep blue")
-  expect(first[4]).toContain("Only the person types passwords")
+  // Throne's own word stands apart from the page's.
+  expect(first[4]).toStartWith("Only the person types passwords")
+  expect(first[4]).not.toContain("the page's, not the person's")
 
   // The tab came forward by itself, with the page in it.
   await until(() =>
@@ -754,8 +758,13 @@ test("a page that never answers holds up nobody who takes the browser", async ()
   eyes.say({ take: true })
   await until(async () => eyes.now()?.held)
   expect(Date.now() - began).toBeLessThan(1500)
+  // Also to a page of the same site, which would have the same process.
+  const went = Date.now()
+  eyes.say({ go: "http://fight.example.org/note" })
+  await until(async () => eyes.now()?.url === "http://fight.example.org/note", 20_000)
+  expect(Date.now() - went).toBeLessThan(6000)
   eyes.say({ go: "shop.example.org" })
-  await until(async () => eyes.now()?.url === "http://shop.example.org/", 40_000)
+  await until(async () => eyes.now()?.url === "http://shop.example.org/", 20_000)
   await stands(ann, agent, "done", 40_000)
   expect(eyes.now()).toMatchObject({ held: true, url: "http://shop.example.org/" })
   eyes.close()
@@ -770,7 +779,13 @@ test("what the person wrote on a page that they give back stays theirs", async (
     () => uses("browser_read", {}),
     typed("Where to", "Home"),
     () => uses("browser_picture", {}),
+    pressed("On from here"),
+    () => uses("browser_picture", {}),
+    pressed("Back"),
+    () => uses("browser_read", {}),
+    () => uses("browser_picture", {}),
     open("shop.example.org/note"),
+    () => uses("browser_picture", {}),
     () => "Good.",
   ])
   await stands(ann, agent, "done")
@@ -782,6 +797,18 @@ test("what the person wrote on a page that they give back stays theirs", async (
   eyes.say({ tap: { x: x + 5, y: y + 5, n: 1 } })
   eyes.say({ text: "Aunt Mae's" })
   await Bun.sleep(300)
+  // And in what is written in the page itself.
+  const { page: there, done } = await farPage()
+  for (const one of [".letter", ".more"]) {
+    const [px, py] = await there.evaluate((one) => {
+      const box = document.querySelector(one)!.getBoundingClientRect()
+      return [box.x + 5, box.y + 5] as const
+    }, one)
+    eyes.say({ tap: { x: px, y: py, n: 1 } })
+    eyes.say({ text: "Aunt Mae's" })
+    await Bun.sleep(200)
+  }
+  await done()
   eyes.say({ done: true })
   eyes.close()
   await Bun.sleep(500)
@@ -793,6 +820,13 @@ test("what the person wrote on a page that they give back stays theirs", async (
   expect(got[2]).toContain('"By when" = "Tuesday"')
   expect(got[3]).toContain('"Where to" = "Home"')
   expect(got[4]).toContain("no picture is made of it")
+  // The next page is pictured again. By a step back theirs comes back with what they wrote; opened anew
+  // it is empty.
+  expect(got[6]).not.toContain("no picture")
+  expect(got[7]).toContain("Where to")
+  expect(got[9]).toContain("no picture is made of it")
+  expect(got[10]).toContain('"Where to" = ""')
+  expect(got[11]).not.toContain("no picture")
   expect(await said(ann, agent)).not.toContain("Aunt Mae")
 }, 60_000)
 
@@ -825,6 +859,13 @@ test("the hands as they are packed: what only the person fills in, and storage t
       )
     expect(await keep("http://keeps.example.org")).toEqual([false, 0, "http://fight.example.org"])
     expect(await keep("http://fight.example.org")).toEqual([true, 1, "http://fight.example.org"])
+    // What stands in a text that is written in the page is no name of it, and is read as a field.
+    await page.goto("http://shop.example.org/note")
+    const note = (await page.evaluate(`(${packed})().read(false)`)) as { text: string }
+    expect(note.text).toMatch(/field "[^"]*" = "Dear all"/)
+    const mine = (await page.evaluate(`__throneHands.read(true)`)) as { text: string }
+    expect(mine.text).not.toContain("Dear all")
+    expect(mine.text).not.toContain("Here")
     expect(wrong).toEqual([])
   } finally {
     await alone.close()

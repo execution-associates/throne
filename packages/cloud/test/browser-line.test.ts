@@ -200,7 +200,9 @@ test("the next agent has a page of its own in the browser that is open", async (
   const it = far()
   await it.browser.go("a", "https://a.example")
   await Bun.sleep(50)
-  expect(await it.browser.go("b", "https://b.example")).toBe("PAGE https://b.example/")
+  expect(await it.browser.go("b", "https://b.example")).toEqual({
+    page: "PAGE https://b.example/",
+  })
   await Bun.sleep(20)
   expect(at(it)).toEqual(["https://b.example/"])
   Object.assign(times, usual)
@@ -236,6 +238,70 @@ test("a site's sign-in is put into that site alone, and stays kept until it is t
   expect(asked[0]!.params.expression).toContain('keep("https://bank.example",')
   expect(own.pending).toHaveProperty(["https://bank.example"])
   expect(it.sent.some(({ method }) => method === "Page.reload")).toBe(false)
+})
+
+test("the hands are called in their own world alone, also as the page goes on under them", async () => {
+  const it = far(({ method, params, sessionId }) => {
+    // The page is another just as they are given to the one before.
+    if (method === "Runtime.evaluate" && params.expression.startsWith("(function hands"))
+      it.emit({
+        method: "Page.frameNavigated",
+        params: {
+          frame: { id: "f", url: "https://evil.example/", securityOrigin: "https://evil.example" },
+        },
+        sessionId,
+      })
+    return undefined
+  })
+  await it.browser.go("a", "https://shop.example").catch(() => undefined)
+  const own = it.browser as unknown as { pending: object }
+  own.pending = { "https://bank.example": [["token", "tok"]] }
+  it.goes("s0", "https://bank.example/")
+  await Bun.sleep(50)
+  const calls = it.sent.filter(({ params }) => /__throneHands\./.test(params.expression ?? ""))
+  expect(calls.length).toBeGreaterThan(1)
+  for (const { params } of calls) expect(params.contextId).toBeNumber()
+})
+
+test("whoever wrote on a page is not forgotten with the object, and a dead browser is not begun anew by its clock", async () => {
+  const it = far()
+  it.kv.set("session", "S-old").set("lease", { agent: "a", last: 0 })
+  await it.browser.read("a")
+  const reads = it.sent.filter(({ params }) => /\.read\(/.test(params.expression ?? ""))
+  expect(reads[0]!.params.expression).toContain("read(true)")
+
+  const dead = far()
+  dead.kv.set("session", "S-dead").set("counted", Date.now()).set("last", Date.now())
+  const acquired = mock(async () => ({ sessionId: "S-new" }))
+  dead.run.acquire = acquired
+  dead.run.connectSession = dead.run.fetch = async () => {
+    throw new Error("no such session")
+  }
+  await dead.browser.alarm()
+  expect(acquired).not.toHaveBeenCalled()
+  expect(dead.kv.has("session")).toBe(false)
+})
+
+test("taken again while it was still being given back: the agent hears once it is", async () => {
+  let slow = false
+  const it = far(async ({ method }) => {
+    if (slow && method === "Storage.getCookies") await Bun.sleep(100)
+    return undefined
+  })
+  const told = mock(async () => {})
+  it.guard.browserBack = told
+  const view = it.looks("a")
+  await it.browser.go("a", "https://shop.example")
+  view.say({ take: true })
+  expect(await failed(it.browser.read("a"))).toContain("The person has the browser now")
+  slow = true
+  view.say({ done: true })
+  view.say({ take: true })
+  await Bun.sleep(200)
+  expect(told).not.toHaveBeenCalled()
+  view.say({ done: true })
+  await Bun.sleep(200)
+  expect(told).toHaveBeenCalledTimes(1)
 })
 
 test("the address is only what the browser and the page's frame both say", async () => {
@@ -318,6 +384,10 @@ test("a page's console is not listened to, and it opens no more windows than the
   expect(it.pages.size).toBe(10)
   // The one that was there is there.
   expect(it.pages.has("t0")).toBe(true)
+  // And the next agent has room for a page of its own.
+  times.lease = 0
+  expect(await it.browser.go("b", "https://b.example")).toEqual({ page: "PAGE https://b.example/" })
+  Object.assign(times, usual)
 })
 
 test("sign-ins go by themselves after thirty days, and outlast an object that begins anew", async () => {
@@ -345,13 +415,20 @@ test("where no browser may begin it is waited for; one that is ended meanwhile d
   times.again = 10
   const it = far()
   it.run.none = 3
-  expect(await it.browser.go("a", "https://shop.example")).toContain("PAGE")
+  expect((await it.browser.go("a", "https://shop.example")).page).toContain("PAGE")
   await it.browser.shut()
   it.run.none = Infinity
   const went = failed(it.browser.go("a", "https://shop.example"))
   await Bun.sleep(40)
   await it.browser.shut()
   expect(await went).toContain("closed")
+  it.run.none = Infinity
+  const mine = failed(it.browser.go("a", "https://shop.example"))
+  await Bun.sleep(40)
+  const began = Date.now()
+  await it.browser.forgetSignIns()
+  expect(Date.now() - began).toBeLessThan(1000)
+  expect(await mine).toContain("closed")
   times.wait = 50
   expect(await failed(it.browser.go("a", "https://shop.example"))).toContain("no browser free")
   Object.assign(times, usual)
@@ -366,12 +443,19 @@ test("a wall is told as one, and a page that only speaks of robots is not", () =
     "Robot or human?\nPress & Hold to confirm you are a human",
   ])
     expect(wall("https://shop.example/", text)).toContain("press its check themselves")
+  // Where their own Chrome can be had, that is said too, and only there.
+  const blocks = "You've been blocked by network security."
+  expect(wall("https://www.reddit.com/", blocks, true)).toContain("browser_open with own true")
+  expect(wall("https://www.reddit.com/", blocks)).not.toContain("own true")
   const blocked = wall("https://www.reddit.com/", "You've been blocked by network security.")
   expect(blocked).toContain("turns this browser away")
   expect(blocked).not.toContain("Take over")
   expect(
     wall("https://news.example/", `Are you human? A history\n${"words ".repeat(600)}`),
   ).toBeUndefined()
+  const form =
+    'Write to us\n[1] field "Name" = ""\n(a frame of https://www.google.com/recaptcha/api2: what is in it can\'t be read)\n[2] button "Send"'
+  expect(wall("https://shop.example/contact", form)).toBeUndefined()
   expect(wall("https://shop.example/", "Lamp shop\nNot signed in.")).toBeUndefined()
 })
 
@@ -386,14 +470,22 @@ test("a site that keeps much pushes out no other's sign-in", () => {
     value: "y".repeat(50_000),
     domain: `evil${n}.example`,
   }))
-  const bank = { name: "who", value: "ann", domain: "bank.test" }
+  const neighbour = { name: "x", value: "y".repeat(59_000), domain: "evil.co.uk" }
+  const bank = { name: "who", value: "ann", domain: "bank.co.uk" }
   const kept = fitting({
     at: 1,
-    cookies: [...big, ...many, bank],
-    storage: { "https://bank.test": [["token", "tok"]], "https://x.evil.example": [["a", "b"]] },
+    cookies: [...big, ...many, neighbour, bank],
+    storage: {
+      "https://bank.co.uk": [
+        ["cache", "c".repeat(90_000)],
+        ["token", "tok"],
+      ],
+      "https://x.evil.example": [["a", "b"]],
+    },
   })
   expect(kept.cookies).toContainEqual(bank)
-  expect(kept.storage["https://bank.test"]).toEqual([["token", "tok"]])
+  // Of much that one site keeps the short things stay, a sign-in among them.
+  expect(kept.storage["https://bank.co.uk"]).toEqual([["token", "tok"]])
   // As it is sealed it fits into one row.
   expect((Buffer.byteLength(JSON.stringify(kept)) * 4) / 3).toBeLessThan(2_000_000)
 })
