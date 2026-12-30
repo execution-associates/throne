@@ -12,7 +12,7 @@ import { machines, nativeFetch, NativeSocket, offers, says } from "../machines/m
 import type { Hc } from "./hc.ts"
 import type { Linux } from "./boot.ts"
 import { Pace } from "./pace.ts"
-import { cannot, notStarted, otherTab, passes, unreadable } from "./says.ts"
+import { cannot, notStarted, otherTab, passes, unopened, unreadable } from "./says.ts"
 import { typed } from "./typed.ts"
 import { couldRun, idOf, labelOf } from "./where.ts"
 
@@ -251,7 +251,7 @@ const start = (): Promise<Linux> => {
     // Another may have been begun since, once the page was open again.
     if (linux === mine) linux = undefined
     const why = error instanceof Error ? error.message : String(error)
-    throw [notHere, cannot, unreadable].includes(why) ? error : new Error(notStarted(why))
+    throw [notHere, cannot, unopened, unreadable].includes(why) ? error : new Error(notStarted(why))
   })
   linux = mine
   return mine
@@ -297,7 +297,7 @@ const keep = (wait = 1000, failed = 0): void => {
   void start().catch((error: unknown) => {
     if (about !== of) return
     const text = (error as Error).message
-    const final = [cannot, unreadable].includes(text)
+    const final = [cannot, unopened, unreadable].includes(text)
     // Once may be nothing: the next one comes in a second.
     if (final || failed > 0) setTrouble({ text, again: !final })
     if (!final) keepIn(wait, Math.min(wait * 2, 30_000), failed + 1)

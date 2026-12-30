@@ -123,26 +123,40 @@ const crc32c = (bytes: Uint8Array): number => {
   }
   return sum >>> 0
 }
+/** Of ext4's first block: where its name, what it can do, the way it is mounted and its sum are. */
+const [magicAt, featuresAt, wayAt, sumAt] = [0x38, 0x64, 0x100, 0x3fc]
+/** Two bits of the way say how data goes; 0x20 alone is with the journal. */
+const [dataBits, withJournal] = [0x60, 0x20]
 /**
  * Has Linux write what is in its files into the disk's journal along with their names (ext4,
  * `data=journal`). A page goes without a word, and as the file system is by itself, one that was just
  * saved could be there by its name with nothing in it, and what was in it before gone. It is mounted
  * before anything of ours runs, and can't be changed after, so it is said in the disk's own first
  * block, where the way it is to be mounted is kept. True where it is said.
+ *
+ * A computer that loses its power may have kept one half of that block and not the other: such a one
+ * is known by its sum, and finished. One that is damaged otherwise stays as it is, for Linux to refuse.
  */
 export async function journalled(disk: Blocks): Promise<boolean> {
   const block = new Uint8Array(1024)
   await disk.read(1024, [block])
   const of = new DataView(block.buffer)
-  if (of.getUint16(0x38, true) !== 0xef53) return false
-  const [mount, sum] = [0x100, 0x3fc]
-  const way = of.getUint32(mount, true)
-  // Two bits: how data goes, of which 1 is with the journal.
-  if ((way & 0x60) === 0x20) return true
-  of.setUint32(mount, (way & ~0x60) | 0x20, true)
-  // Where the file system has checksums, this block has its own.
-  if ((of.getUint32(0x64, true) & 0x400) !== 0)
-    of.setUint32(sum, crc32c(block.subarray(0, sum)), true)
+  if (of.getUint16(magicAt, true) !== 0xef53) return false
+  const summed = (of.getUint32(featuresAt, true) & 0x400) !== 0
+  const way = of.getUint32(wayAt, true)
+  const said = (way & dataBits) === withJournal
+  /** The block's sum if data went this way. */
+  const sum = (data: number) => {
+    of.setUint32(wayAt, ((way & ~dataBits) | data) >>> 0, true)
+    return crc32c(block.subarray(0, sumAt))
+  }
+  if (summed) {
+    const kept = of.getUint32(sumAt, true)
+    if (said && sum(withJournal) === kept) return true
+    if (![0, 0x20, 0x40, 0x60].some((data) => sum(data) === kept)) return false
+    of.setUint32(sumAt, sum(withJournal), true)
+  } else if (said) return true
+  of.setUint32(wayAt, ((way & ~dataBits) | withJournal) >>> 0, true)
   await disk.write(1024, [block])
   await disk.flush()
   return true

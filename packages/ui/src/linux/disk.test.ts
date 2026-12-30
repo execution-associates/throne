@@ -131,6 +131,7 @@ test("ext4 is told in its first block to journal what is in files, once, and not
   for (const summed of [false, true]) {
     block.setUint32(0x64, summed ? 0x46a : 0x6a, true)
     block.setUint32(0x100, 0x0c, true)
+    if (summed) block.setUint32(0x3fc, sum(), true)
     const before = disk.slice()
     writes = 0
     expect(await journalled(blocks)).toBe(true)
@@ -140,6 +141,28 @@ test("ext4 is told in its first block to journal what is in files, once, and not
     if (summed) expect(block.getUint32(0x3fc, true)).toBe(sum())
     const changed = [...disk.keys()].filter((n) => disk[n] !== before[n]).map((n) => n - 1024)
     expect(changed.every((n) => n === 0x100 || (summed && n >= 0x3fc))).toBe(true)
+  }
+  // Half of it was written and not the rest, as a computer may that loses its power: it is finished.
+  const right = disk.slice()
+  const last = block.getUint32(0x3fc, true)
+  for (const way of [0x0c, 0x4c, 0x6c]) {
+    block.setUint32(0x100, way, true)
+    const first = sum()
+    expect(await journalled(blocks)).toBe(true)
+    expect(disk).toEqual(right)
+    block.setUint32(0x3fc, first, true)
+    expect(await journalled(blocks)).toBe(true)
+    expect(disk).toEqual(right)
+  }
+  // Damaged elsewhere, with the way said or not: it stays byte for byte, for Linux to refuse.
+  for (const way of [0x0c, 0x2c]) {
+    block.setUint32(0x100, way, true)
+    block.setUint32(0x3fc, sum(), true)
+    disk[1024 + 0x68]! ^= 1
+    const damaged = disk.slice()
+    expect(await journalled(blocks)).toBe(false)
+    expect(disk).toEqual(damaged)
+    disk[1024 + 0x68]! ^= 1
   }
   block.setUint16(0x38, 0, true)
   writes = 0

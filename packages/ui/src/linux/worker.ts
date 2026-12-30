@@ -26,6 +26,7 @@ export type Heard =
   | { readonly begun: true }
   | { readonly cannot: true }
   | { readonly unreadable: true }
+  | { readonly unopened: true }
   | { readonly failed: string }
   | { readonly settled: number }
   | { readonly over: string }
@@ -88,6 +89,7 @@ const image = (bytes: Uint8Array) => ({
   },
 })
 class Unreadable extends Error {}
+class Unopened extends Error {}
 /** What is written to it stays in the browser, sealed; in memory alone where a browser keeps nothing. */
 async function disk(
   unkernel: Unkernel,
@@ -108,7 +110,9 @@ async function disk(
     for (const one of await folder.list()) await folder.remove(one)
   }
   const made = await unkernel.openDataDisk({ template, name, log, backend: "opfs", dir })
-  if (!(await journalled(made))) log("the disk is none that is known here, and is taken as it is")
+  // It makes the disk safer, and one that can't be told so is opened all the same.
+  const said = await journalled(made).catch((error: unknown) => log(String(error)))
+  if (!said) log("the disk was not told to journal what is in files, and is taken as it is")
   return made
 }
 
@@ -137,6 +141,20 @@ async function writesDown(made: Kernel): Promise<void> {
 }
 
 let kernel: Kernel | undefined
+/** What was written is down, or could not be in this time. */
+const settledMs = 3000
+/**
+ * What was written so far is on the disk. The kernel's own sync goes first, as a page that leaves may
+ * have no time for a program; but it is through at the next flush, which may be another's. The program
+ * waits for the whole of it.
+ */
+async function settled(): Promise<void> {
+  await kernel?.sync().catch(() => false)
+  await Promise.race([
+    kernel?.exec("sync", []).catch(() => undefined),
+    new Promise((done) => setTimeout(done, settledMs)),
+  ])
+}
 async function begin(options: Begin): Promise<void> {
   const at = (name: string) => new URL(name, options.files)
   const unkernel = (await import(/* @vite-ignore */ at("web.mjs").href)) as Unkernel
@@ -171,11 +189,13 @@ async function begin(options: Begin): Promise<void> {
   }
   void writesDown(made)
   const had = await root(
-    `grep -qx data=journal /proc/fs/ext4/*/options || echo not-journalled
+    `grep -q ' /data ext4 ' /proc/mounts || { echo unopened; exit 0; }
+grep -qx data=journal /proc/fs/ext4/*/options || echo not-journalled
 ${settings}
 ${programs}
 cat /usr/local/share/throne-shell 2>/dev/null || true`,
   )
+  if (had === "unopened") throw new Unopened()
   if (had.startsWith("not-journalled"))
     log(
       "files are written without the journal: what was just saved can be empty after a page has gone",
@@ -220,13 +240,11 @@ self.addEventListener("message", ({ data }: MessageEvent<Asked>) => {
       say(
         error instanceof Unreadable
           ? { unreadable: true }
-          : { failed: error instanceof Error ? error.message : String(error) },
+          : error instanceof Unopened
+            ? { unopened: true }
+            : { failed: error instanceof Error ? error.message : String(error) },
       ),
     )
   else if ("connect" in data) void connect(data.connect)
-  else
-    void kernel
-      ?.sync()
-      .catch(() => false)
-      .then(() => say({ settled: data.settle }))
+  else void settled().then(() => say({ settled: data.settle }))
 })

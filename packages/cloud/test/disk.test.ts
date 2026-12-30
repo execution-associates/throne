@@ -1,6 +1,6 @@
 // What is written in the browser's Linux is there again, however its page goes: the page's own Linux
 // (ui/src/linux) in a real Chrome, whose page is ended again and again while files are being written.
-import { afterAll, beforeAll, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -14,7 +14,10 @@ let browser: Browser
 const page = `import { startLinux } from ${JSON.stringify(join(linux, "boot.ts"))}
 const key = new Uint8Array(64).map((_, n) => n + 1)
 await new Promise((mine) => void navigator.locks.request("disk", () => (mine(), new Promise(() => {}))))
-const linux = await startLinux({ files: "/shell/1/", disk: "files", key, anew: false, relay: undefined })
+const linux = await startLinux({ files: "/shell/1/", disk: "files", key, anew: false, relay: undefined }).catch((error) => {
+  globalThis.failed = error.message
+  throw error
+})
 const hc = await linux.hc()
 const begin = async (script) => (await hc.call("terminal.run", { argv: ["sh", "-c", script], cols: 200, rows: 50 })).address
 globalThis.begin = begin
@@ -29,6 +32,45 @@ globalThis.run = async (script) => {
 globalThis.shown = async (terminal) => (await hc.call("terminal.read", { terminal })).text
 globalThis.ready = true
 `
+/** Changes the first block of that disk while no Linux has it: ext4's own, with its sum. */
+const changer = `import { folderOf, sealed } from ${JSON.stringify(join(linux, "disk.ts"))}
+const key = new Uint8Array(64).map((_, n) => n + 1)
+const sumOf = (bytes) => {
+  let c = 0xffffffff
+  for (const one of bytes) { c ^= one; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0x82f63b78 : c >>> 1 }
+  return c >>> 0
+}
+self.onmessage = async ({ data }) => {
+  try {
+    const unkernel = await import(location.origin + "/shell/1/web.mjs")
+    const module = await WebAssembly.compileStreaming(fetch("/shell/1/unkernel.wasm"))
+    const disk = await unkernel.openDataDisk({
+      template: unkernel.bundledBoot(module).datadisk, name: "files", log() {}, backend: "opfs",
+      dir: sealed(await folderOf("files"), key),
+    })
+    const block = new Uint8Array(1024)
+    await disk.read(1024, [block])
+    const of = new DataView(block.buffer)
+    const way = of.getUint32(0x100, true)
+    if (data === "damaged") block[0x68] ^= 255
+    else {
+      if ((way & 0x60) !== 0x20 || sumOf(block.subarray(0, 0x3fc)) !== of.getUint32(0x3fc, true))
+        throw new Error("the block is not as it is to be: " + way.toString(16))
+      of.setUint32(0x100, way & ~0x60, true)
+      // The first half is new and the sum is old, or the other way about.
+      if (data === "old sum") {
+        of.setUint32(0x3fc, sumOf(block.subarray(0, 0x3fc)), true)
+        of.setUint32(0x100, way, true)
+      }
+    }
+    await disk.write(1024, [block])
+    await disk.flush()
+    self.postMessage("done")
+  } catch (error) {
+    self.postMessage(String(error))
+  }
+}
+`
 const site = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -38,6 +80,8 @@ const site = Bun.serve({
       return new Response('<!doctype html><script type="module" src="/page.js"></script>', {
         headers: { "content-type": "text/html" },
       })
+    if (pathname === "/bare")
+      return new Response("<!doctype html>", { headers: { "content-type": "text/html" } })
     // The page names its worker by its source.
     const file = Bun.file(join(folder, pathname.replace(/^\/worker\.ts$/, "/worker.js")))
     return (await file.exists())
@@ -49,8 +93,9 @@ beforeAll(async () => {
   folder = mkdtempSync(join(tmpdir(), "throne-disk-"))
   await shellFiles(join(folder, "shell"))
   await Bun.write(join(folder, "page.ts"), page)
+  await Bun.write(join(folder, "changer.ts"), changer)
   const built = await Bun.build({
-    entrypoints: [join(folder, "page.ts"), join(linux, "worker.ts")],
+    entrypoints: [join(folder, "page.ts"), join(folder, "changer.ts"), join(linux, "worker.ts")],
     outdir: folder,
     naming: "[name].[ext]",
     target: "browser",
@@ -71,6 +116,13 @@ afterAll(async () => {
   await browser?.close()
   void site.stop(true)
   rmSync(folder, { recursive: true, force: true })
+})
+
+/** The next test has the disk only once this one's pages are gone, however it ended. */
+afterEach(async () => {
+  const blank = await browser.newPage()
+  for (const one of await browser.pages())
+    if (one !== blank) await one.close().catch(() => undefined)
 })
 
 const opened = async (): Promise<Page> => {
@@ -179,7 +231,6 @@ for f in over renamed; do echo "$f" $(head -n 1 $f) $(tail -n 1 $f) $(wc -l < $f
   expect(cut).toBeLessThanOrEqual(Math.ceil(rounds / 4))
   if (process.env.SAY) console.log("lost, in ms:", lost.join(" "), "cut:", cut)
   for (const one of lost) expect(one).toBeLessThan(lossMs)
-  await page.close()
 }, 300_000)
 
 test("what was answered as done is there, though the page is ended in the same moment", async () => {
@@ -192,3 +243,47 @@ test("what was answered as done is there, though the page is ended in the same m
     expect(words(await run(page, `cat ~/answered ~/answered-${n}`))).toBe(`the answer ${n} ${n}`)
   }
 }, 120_000)
+
+test("a first block that is half written is finished; one that is damaged is left, and no empty home is shown", async () => {
+  const page = await opened()
+  await ready(page)
+  await run(page, "echo here > ~/before")
+  const change = async (how: string) => {
+    await page.goto(`http://127.0.0.1:${site.port}/bare`)
+    // The worker of the page before may still have it for a moment.
+    for (let tries = 0; ; tries++) {
+      const said = await page.evaluate(
+        (how) =>
+          new Promise<string>((done) => {
+            const worker = new Worker("/changer.js", { type: "module" })
+            worker.addEventListener("message", ({ data }) => {
+              worker.terminate()
+              done(data)
+            })
+            worker.addEventListener("error", (event) => done(event.message))
+            worker.postMessage(how)
+          }),
+        how,
+      )
+      if (said === "done") break
+      if (tries > 20) throw new Error(said)
+      await Bun.sleep(200)
+    }
+    await page.goto(`http://127.0.0.1:${site.port}/`)
+  }
+  for (const how of ["old sum", "old way"]) {
+    await change(how)
+    await ready(page)
+    expect(await run(page, "cat /proc/fs/ext4/*/options")).toMatch(/^data=journal\s*$/m)
+    expect(words(await run(page, "cat ~/before"))).toBe("here")
+  }
+  await change("damaged")
+  await page.waitForFunction(() => (globalThis as any).failed !== undefined, { timeout: 60_000 })
+  expect(await page.evaluate(() => (globalThis as any).failed)).toContain(
+    "couldn't be opened, and none of your files on it was changed",
+  )
+  // The same once more puts it right again: nothing else was written to it meanwhile.
+  await change("damaged")
+  await ready(page)
+  expect(words(await run(page, "cat ~/before"))).toBe("here")
+}, 180_000)
