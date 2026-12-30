@@ -1,5 +1,6 @@
 // `throne join`, `throne leave` and `throne devices`: who may open this machine from an app, as
 // decided at this machine's own shell. The only way in there is.
+import { atOwnTerminal } from "./at-terminal.ts"
 import { answer, invite, remove } from "./guests.ts"
 import { readFileSync } from "node:fs"
 import { hostname } from "node:os"
@@ -81,12 +82,35 @@ throne people remove <name>       take somebody off: all of theirs ends
 
 Taking one off the site is not enough: this machine still knows it until it is removed here.`
 
-export async function runLinkCli(args: ReadonlyArray<string>, dir = join(stateDir(), "managed")) {
+/** Refused to whoever isn't the owner at a terminal of their own (at-terminal.ts). */
+const notTheirs =
+  "throne: only the owner changes who has access, in a terminal of their own: not an agent, a bot or a script."
+
+export async function runLinkCli(
+  args: ReadonlyArray<string>,
+  dir = join(stateDir(), "managed"),
+  owner: () => boolean = atOwnTerminal,
+) {
   const file = new IdentityFile(dir)
   const [command, ...rest] = args
   if (rest.includes("--help")) {
     say(usage)
     return 0
+  }
+  // `people` is who has access. Where somebody is let in, or may be, so is what else changes it.
+  const [verb] = rest
+  const changes =
+    command === "people"
+      ? verb !== undefined && verb !== "off" && verb !== "no"
+      : (command === "join" ||
+          command === "leave" ||
+          verb === "remove" ||
+          verb === "apps-only" ||
+          verb === "times") &&
+        shared(file)
+  if (changes && !owner()) {
+    console.error(notTheirs)
+    return 1
   }
   if (command === "join") return joinSite(file, rest)
   if (command === "leave") return leave(file)
@@ -253,6 +277,12 @@ function linkNow(dir: string) {
     }
   if (!status?.server || !isRunning(status.server)) return { state: "not running", sessions: [] }
   return { state: status.connected ? "connected" : "not connected", sessions: status.sessions }
+}
+
+/** Whether anybody else than the owner is let in, invited or may be. */
+const shared = (file: IdentityFile) => {
+  const kept = file.read()
+  return kept?.sharing === true || (kept?.people?.length ?? 0) > 0
 }
 
 /** `throne people`: the machine's shell is one of the two that say who else is let in. */

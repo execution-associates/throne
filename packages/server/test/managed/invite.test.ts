@@ -2,12 +2,19 @@
 // has the link proves it and shows a passkey, and waits with nothing open until the owner says yes.
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { createHmac } from "node:crypto"
+import { mkdtempSync, rmSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import { fromBase64url, newKeyPair, toBase64url, toJson } from "@throne/link"
+import { action, runAction } from "../../src/actions.ts"
+import { atOwnTerminal } from "../../src/managed/at-terminal.ts"
 import { runLinkCli } from "../../src/managed/cli.ts"
 import { answer, invite, remove } from "../../src/managed/guests.ts"
-import { newIdentity } from "../../src/managed/identity.ts"
+import { IdentityFile, newIdentity } from "../../src/managed/identity.ts"
+import { asWorker, fromHand, fromProof, People } from "../../src/people.ts"
+import { memoryStore } from "../../src/store.ts"
 import { pairWith, type PinnedMachine, TestApp } from "./app.ts"
-import { clean, type Machine, machineAt, relayFor, until } from "./machine.ts"
+import { clean, cleanups, type Machine, machineAt, relayFor, until } from "./machine.ts"
 import { TestPasskey } from "./passkey.ts"
 
 afterEach(clean)
@@ -21,7 +28,7 @@ const shell = async (machine: Machine, ...args: string[]) => {
   })
   const errors = spyOn(console, "error").mockImplementation((text) => void said.push(String(text)))
   try {
-    return { code: await runLinkCli(args, machine.dir), said: said.join("") }
+    return { code: await runLinkCli(args, machine.dir, () => true), said: said.join("") }
   } finally {
     out.mockRestore()
     errors.mockRestore()
@@ -144,4 +151,68 @@ test("names are theirs alone, four others at most, and nothing without the switc
     invite(identity, "Ann", Date.now() + 8 * 24 * 60 * 60_000).identity.invitations,
   ).toHaveLength(1)
   expect(() => answer(identity, "w_nobody", true)).toThrow("Nobody waits")
+})
+
+test("a bot or an agent told to invite is refused: who has access changes by the owner's own word", async () => {
+  const dir = mkdtempSync(join(homedir(), "throne-link-test-"))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  const file = new IdentityFile(join(dir, "managed"))
+  file.change(() => ({ ...newIdentity("http://127.0.0.1:1", "home"), sharing: true }))
+  const before = file.stamp()
+  /** As a bot's shell runs a command: no terminal, and the marks of its session. */
+  const bots = async (args: string[], env: Record<string, string>) => {
+    const child = Bun.spawn(
+      [process.execPath, join(import.meta.dir, "../../src/cli.ts"), ...args],
+      {
+        env: { PATH: process.env.PATH!, HOME: dir, THRONE_STATE_DIR: dir, ...env },
+        stdin: new TextEncoder().encode("y\n"),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    )
+    return { code: await child.exited, said: await new Response(child.stderr).text() }
+  }
+  for (const env of [{ CLAUDECODE: "1", THRONE_SESSION: "1" }, {}] as Record<string, string>[])
+    for (const args of [
+      ["people", "invite", "Eve"],
+      ["people", "yes", "w_1"],
+      ["people", "remove", "Ann"],
+      ["leave"],
+    ]) {
+      const got = await bots(args, env)
+      expect({ args, code: got.code }).toEqual({ args, code: 1 })
+      expect(got.said).toContain("only the owner changes who has access")
+    }
+  expect(file.stamp()).toBe(before)
+
+  // What makes a command the owner's: a terminal, no session's marks, and no agent above it.
+  const own = { env: {}, tty: true, above: () => ["bash", "sshd"] }
+  expect(atOwnTerminal(own)).toBe(true)
+  expect(atOwnTerminal({ ...own, tty: false })).toBe(false)
+  expect(atOwnTerminal({ ...own, env: { CLAUDECODE: "1" } })).toBe(false)
+  expect(atOwnTerminal({ ...own, above: () => ["bash", "claude"] })).toBe(false)
+}, 60_000)
+
+test("with others let in, no agent, bot or unproved page changes who has access", async () => {
+  const db = await memoryStore()
+  const people = await People.open(db)
+  const invites = action({
+    name: "invite_bot_person",
+    description: "",
+    method: "POST",
+    path: "x",
+    run: () => "invited",
+  })
+  // With the owner alone, as ever.
+  expect(await asWorker(people.owner, () => runAction(invites, {}))).toBe("invited")
+  await people.set([{ id: "a".repeat(20), name: "Ann" }])
+  // A bot of the owner's, told by her; an agent of hers; a page at the machine's own listener.
+  for (const run of [
+    () => asWorker(people.owner, () => runAction(invites, {})),
+    () => asWorker(people.all()[1]!, () => runAction(invites, {})),
+    () => fromHand(people.owner, () => runAction(invites, {})),
+  ])
+    await expect(run()).rejects.toThrow("only its owner changes who has access")
+  expect(await fromProof(people.owner, () => runAction(invites, {}))).toBe("invited")
+  await people.set([])
 })

@@ -9,7 +9,7 @@ import {
   type Method,
 } from "./actions.ts"
 import { refusedOffLocal, refusedRoute } from "./api-server-settings.ts"
-import { asWorker, fromDoor, fromHand, type Person, sameAsNow } from "./people.ts"
+import { asWorker, fromDoor, fromHand, fromProof, type Person, sameAsNow } from "./people.ts"
 import { refusedHere, routesHere } from "./people-routes.ts"
 
 export type Role = "local" | "access" | "bots"
@@ -36,12 +36,20 @@ export interface Admitted {
   readonly who?: Person
   /** A person's own word at the machine's page or through Access, and not a program's. */
   readonly hand?: true
+  /** Access proved who they are. */
+  readonly proved?: true
 }
 
 /** Runs a request's handler as whom the request is for. */
-const saidBy = ({ who, link, hand, held }: Admitted & { held?: ReturnType<typeof sameAsNow> }) => {
+const saidBy = ({
+  who,
+  link,
+  hand,
+  proved,
+  held,
+}: Admitted & { held?: ReturnType<typeof sameAsNow> }) => {
   if (who === undefined) return held ?? sameAsNow()
-  const as = link ? fromDoor : hand ? fromHand : asWorker
+  const as = link ? fromDoor : proved ? fromProof : hand ? fromHand : asWorker
   return <A>(work: () => A): A => as(who, work)
 }
 

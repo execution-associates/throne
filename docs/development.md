@@ -2371,6 +2371,14 @@ A guest adds and removes push devices of their own over the link
 the machine or through Access, as before. `e2e/people.ts` has a second person
 with all of throne behind them.
 
+**Who has access changes by the owner's own word.** `throne people` (and, once a
+machine is shared, `join`, `leave` and `devices`) runs only in a terminal that is
+no agent's or bot's (`managed/at-terminal.ts`). With somebody let in, the actions
+that change access (`changesAccess`) are taken from the owner's Access sign-in
+alone: a request at the machine's own listener can be made by any program on it.
+These hold a program that does as it is told. One that sets out to get round them
+has the owner's user and can write the files; there is no wall there.
+
 **Inviting** (`managed/guests.ts`) is off until the machine's own shell says
 `throne people on`, and so far it is done there alone. `throne people invite
 <name>` prints a link, once, which the owner sends themselves. What stands behind

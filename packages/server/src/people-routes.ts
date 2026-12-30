@@ -111,6 +111,14 @@ export const socketsHere = table({
   later: words(`/ws/chat /ws/shell /ws/net /ws/relay /ws/browser`),
 })
 
+/** The actions that change who has access to the machine, or how one gets to it. */
+export const changesAccess: ReadonlySet<string> = new Set(
+  words(`
+  invite_bot_person remove_bot_person fix_bot_people fix_bot_access update_access set_access_settings
+  connect_access reconnect_access
+`),
+)
+
 /** Why whoever is at the door may not, in words for them; undefined where they may. */
 export const refusedHere = (list: ReadonlyMap<string, Whose>, name: string): string | undefined =>
   atTheDoor().owner || list.get(name) === "everybody"

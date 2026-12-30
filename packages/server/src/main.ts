@@ -2951,7 +2951,15 @@ function routesFor(role: Role) {
         !request.headers.has("authorization") &&
         !request.headers.has("x-throne-terminal")))
   const admit = async (entry: Admitted) =>
-    handle({ ...entry, who: await whoOf(entry), ...(byHandHere(entry) ? { hand: true } : {}) })
+    handle({
+      ...entry,
+      who: await whoOf(entry),
+      ...(byHandHere(entry) ? { hand: true } : {}),
+      // A person's own request to the pages' routes, not an assistant's over MCP.
+      ...(role === "access" && entry.caller?.email && entry.url.pathname.startsWith("/api/")
+        ? { proved: true }
+        : {}),
+    })
   return Object.assign(admit, {
     registered: handle.registered,
   })

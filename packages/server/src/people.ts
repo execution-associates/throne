@@ -32,6 +32,8 @@ interface Asking {
   readonly door?: Person
   /** A person's own word: from the link, Access or throne's page, and not a program's. */
   readonly hand?: true
+  /** Who they are was proved: a sign-in that no program on this machine can make up. */
+  readonly proved?: true
 }
 const asking = new AsyncLocalStorage<Asking>()
 /** Whom what runs now is done for. */
@@ -40,12 +42,26 @@ export const whoAsks = (): Person => asking.getStore()?.by ?? nobodyElse
 export const atTheDoor = (): Person => asking.getStore()?.door ?? nobodyElse
 /** Whether what runs now is a person's own word. */
 export const byHand = (): boolean => asking.getStore()?.hand === true
+/**
+ * Whether whoever asks now may change who has access to this machine. With the owner alone, as ever.
+ * With somebody else let in, only by a proved sign-in of the owner's: a request at the machine's own
+ * listener can be made by any program here, an agent of a guest's and a bot told to by one among them.
+ */
+export const mayChangeAccess = (): boolean => {
+  const now = asking.getStore()
+  return !shared() || (now?.proved === true && now.by.owner)
+}
 /** Runs what somebody asked for over the link. For the link alone: never with a word of a request. */
 export const fromDoor = <A>(who: Person, work: () => A): A =>
   asking.run({ by: who, door: who, hand: true }, work)
 /** Runs what a person asked for at the machine's own page or through Access. */
 export const fromHand = <A>(who: Person, work: () => A): A =>
   asking.run({ by: who, hand: true }, work)
+/** The same, where Access has proved who they are. */
+export const fromProof = <A>(who: Person, work: () => A): A =>
+  asking.run({ by: who, hand: true, proved: true }, work)
+/** Whether anybody else than the owner is let in to this throne (`People` says it). */
+let shared = () => false
 /** Runs what works for somebody (`whom`): an agent's, a job's or a bot's doing, or a program's asking. */
 export const asWorker = <A>(who: Person, work: () => A): A => asking.run({ by: who }, work)
 /** What runs now, to run something else in the same later: a router runs a handler in a turn of its own. */
@@ -142,6 +158,7 @@ export class People {
 
   static async open(db: Db): Promise<People> {
     const people = new People(db)
+    shared = () => people.several
     await people.read()
     return people
   }
