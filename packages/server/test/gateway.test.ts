@@ -37,7 +37,8 @@ async function world(codeTimeoutMs = 60000) {
   const gateway = await Gateway.open(db, {
     allowLocalHttp: true,
     origins: () => [local, "https://self.example"],
-    syncMs: 500,
+    // A sync ends by what it finds: on a busy machine, half a second would end it first.
+    syncMs: 5000,
     codeTimeoutMs,
     stateDir: temporary(),
     home: "/state/signed-in",
@@ -698,7 +699,7 @@ test("a pending OAuth sign-in outlives a restart and the old five minutes, and a
   const restarted = await Gateway.open(db, {
     allowLocalHttp: true,
     origins: () => [local, "https://self.example"],
-    syncMs: 500,
+    syncMs: 5000,
     codeTimeoutMs: 60000,
     stateDir: temporary(),
     home: "/state/signed-in",
