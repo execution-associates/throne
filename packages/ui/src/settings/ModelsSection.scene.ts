@@ -17,6 +17,7 @@ import {
   ProbeModels,
   ProvidersPanel,
   ProvidersPanelMessage,
+  RefreshModels,
   SaveProviders,
   SetAvailable,
 } from "./ProvidersPanel.ts"
@@ -416,5 +417,207 @@ describe("Settings › Models › Providers in the cloud", () => {
           SettingsSectionEvents.Noticed({ text: "Saved mine" }),
         )
       }),
+  )
+
+  it.effect(
+    "an account that is changed or removed elsewhere while it is edited: told, shown, and made anew",
+    () =>
+      Effect.gen(function* () {
+        const at = (baseUrl: string, key = "env:ONE"): Provider => ({
+          name: "x",
+          baseUrl,
+          api: "openai-chat",
+          key,
+          models: [{ id: "big" }],
+        })
+        const [one, three] = [at("https://one.example"), at("https://three.example", "env:THREE")]
+        const s = yield* HtmlScene.make(ProvidersPanel, { open: "providers", providers: [one] })
+        const args = () =>
+          s.pending[0]!.command.args as {
+            providers: ReadonlyArray<Provider>
+            was: ReadonlyArray<Provider>
+          }
+        const moved = (reason: string) =>
+          s
+            .resolve(SaveProviders, ProvidersPanelMessage.Failed({ reason, moved: true }))
+            .emitted(SettingsSectionEvents.Changed({ what: "providers" }))
+        s.click(button("Edit x"))
+        s.type(field("API key"), "env:MINE")
+        // The page reads the list again before it is saved: that is no answer to what is edited.
+        s.props({ open: "providers", providers: [three] })
+        s.expect(field("Endpoint")).toHaveValue("https://one.example")
+        s.click(button("Save")).expectExact(SaveProviders)
+        assert.deepStrictEqual(args().was, [one])
+        assert.deepStrictEqual(args().providers, [at("https://one.example", "env:MINE")])
+        moved("x was changed somewhere else meanwhile.")
+        // What wasn't touched is as it is now, and a key goes with the address that it was typed for.
+        s.expect(field("Endpoint")).toHaveValue("https://three.example")
+        s.expect(field("API key")).toHaveValue("env:THREE")
+        s.click(button("Save")).expectExact(SaveProviders)
+        assert.deepStrictEqual(args().was, [three])
+        moved("x was removed somewhere else meanwhile.")
+        s.props({ open: "providers", providers: [] })
+        // Gone by now, it is made anew, and not said to be saved where nothing is.
+        s.expect(field("By hand")).toHaveValue("big")
+        s.click(button("Save")).expectExact(SaveProviders)
+        assert.deepStrictEqual([args().was, args().providers], [[], [three]])
+        s.resolve(SaveProviders, ProvidersPanelMessage.SucceededSave({ text: "Saved x" })).emitted(
+          SettingsSectionEvents.Changed({ what: "providers" }),
+          SettingsSectionEvents.Noticed({ text: "Saved x" }),
+        )
+      }),
+  )
+
+  it.effect("fallbacks that are changed elsewhere while they are edited are told and shown", () =>
+    Effect.gen(function* () {
+      const of = (steps: ReadonlyArray<string>) => ({
+        ...fallbacks,
+        chains: { "a/one": steps, "a/two": ["b/x"] },
+      })
+      const props = (steps: ReadonlyArray<string>) => ({
+        open: "fallbacks" as const,
+        fallbacks: of(steps),
+        models: ["a/one", "a/two", "b/x", "b/y"],
+        now: 0,
+      })
+      const s = yield* HtmlScene.make(FallbacksPanel, props(["b/x"]))
+      const args = () =>
+        s.pending[0]!.command.args as {
+          chains: Record<string, ReadonlyArray<string>>
+          was: { chains: Record<string, ReadonlyArray<string>> }
+        }
+      s.click(button("Edit a/one's fallbacks"))
+      s.props(props(["b/y"]))
+      s.click(button("Save fallbacks")).expectExact(SaveFallbacks)
+      assert.deepStrictEqual(
+        [args().was.chains["a/one"], args().chains["a/one"]],
+        [["b/x"], ["b/x"]],
+      )
+      s.resolve(
+        SaveFallbacks,
+        FallbacksPanelMessage.Failed({ reason: "changed", moved: true }),
+      ).emitted(FallbacksPanelEvents.Moved())
+      // Untouched, it is as it is now.
+      s.click(button("Save fallbacks")).expectExact(SaveFallbacks)
+      assert.deepStrictEqual(
+        [args().was.chains["a/one"], args().chains["a/one"]],
+        [["b/y"], ["b/y"]],
+      )
+      s.resolve(
+        SaveFallbacks,
+        FallbacksPanelMessage.SucceededSave({ fallbacks: of(["b/y"]), text: "Saved" }),
+      ).emitted(
+        FallbacksPanelEvents.Saved({ fallbacks: of(["b/y"]) }),
+        FallbacksPanelEvents.Noticed({ text: "Saved" }),
+      )
+    }),
+  )
+
+  it.effect("an account that can't be reached says so under its row, the rest behind Details", () =>
+    Effect.gen(function* () {
+      const said = (error: string) => ({
+        open: "providers" as const,
+        providers: [{ ...refuseless, refreshed: { at: "2026-12-30T00:00:00Z", error } }],
+      })
+      const long = `models.example could not be reached: ${"dns lookup failed ".repeat(20)}`
+      const s = yield* HtmlScene.make(ProvidersPanel, said(long))
+      s.expect(Locator.text("This address can't be reached. Is it right?")).toExist()
+      const table = HtmlLocator.role("table", { name: "Providers" })
+      s.expect(table).toHaveText(/1 of 1 on.*Edit.*Remove.*can't be reached.*Details.*dns lookup/s)
+      s.expect(button("Edit refuseless")).toExist().expect(button("Remove refuseless")).toExist()
+      // It is asked again and fails again: the row says why, once the list is read anew.
+      s.click(button("Read refuseless's models from its endpoint again")).expectExact(RefreshModels)
+      s.resolve(RefreshModels, ProvidersPanelMessage.FailedRefresh({ name: "refuseless" })).emitted(
+        SettingsSectionEvents.Changed({ what: "providers" }),
+      )
+      s.props(said("models.example answered 401: no"))
+      s.expect(Locator.text("It doesn't take this key. Is it right?")).toExist()
+    }),
+  )
+
+  it.effect("an account that is there again is filled in from how it is, and can be saved", () =>
+    Effect.gen(function* () {
+      const at = (host: string): Provider => ({
+        name: "x",
+        baseUrl: `https://${host}.example`,
+        api: "openai-chat",
+        key: "env:ONE",
+        models: [{ id: "big" }],
+      })
+      const of = (...list: ReadonlyArray<Provider>) => ({
+        open: "providers" as const,
+        providers: list,
+      })
+      const s = yield* HtmlScene.make(ProvidersPanel, of(at("one")))
+      const args = () =>
+        s.pending[0]!.command.args as Record<"providers" | "was", ReadonlyArray<Provider>>
+      const save = () => s.click(button("Save")).expectExact(SaveProviders)
+      const moved = () =>
+        s
+          .resolve(SaveProviders, ProvidersPanelMessage.Failed({ reason: "moved", moved: true }))
+          .emitted(SettingsSectionEvents.Changed({ what: "providers" }))
+      s.click(button("Edit x"))
+      // Models found at an address are that address's.
+      s.click(button("Find its models")).resolve(
+        ProbeModels,
+        ProvidersPanelMessage.SucceededFind({ ids: ["of-one"] }),
+      )
+      save()
+      moved()
+      s.props(of())
+      save()
+      assert.deepStrictEqual(args().was, [])
+      moved()
+      s.props(of(at("three")))
+      s.expect(field("Endpoint")).toHaveValue("https://three.example")
+      s.expect(Locator.text("of-one")).toBeAbsent()
+      save()
+      assert.deepStrictEqual(args().was, [at("three")])
+      assert.strictEqual(args().providers[0]?.baseUrl, "https://three.example")
+      assert.notInclude(
+        args().providers[0]!.models.map((one) => one.id),
+        "of-one",
+      )
+      s.resolve(SaveProviders, ProvidersPanelMessage.SucceededSave({ text: "Saved x" })).emitted(
+        SettingsSectionEvents.Changed({ what: "providers" }),
+        SettingsSectionEvents.Noticed({ text: "Saved x" }),
+      )
+    }),
+  )
+
+  it.effect("the retries go up and down again before the first is answered: they are down", () =>
+    Effect.gen(function* () {
+      const read = { ...fallbacks, policy: { ...fallbacks.policy, retries: 2 } }
+      const s = yield* HtmlScene.make(FallbacksPanel, {
+        open: "fallbacks",
+        fallbacks: read,
+        models: [],
+        now: 0,
+      })
+      s.fire(HtmlLocator.label("Retries first"), "change", { value: "3" })
+      s.fire(HtmlLocator.label("Retries first"), "change", { value: "2" })
+      const sent = () =>
+        s.pending.map((one) => {
+          const { was, policy } = one.command.args as Record<
+            "was" | "policy",
+            { policy: { retries: number }; retries: number }
+          >
+          return [was.policy.retries, policy.retries]
+        })
+      assert.deepStrictEqual(sent(), [
+        [2, 3],
+        [3, 2],
+      ])
+      for (const retries of [3, 2]) {
+        const now = { ...read, policy: { ...read.policy, retries } }
+        s.resolve(
+          SaveFallbacks,
+          FallbacksPanelMessage.SucceededSave({ fallbacks: now, text: "Saved" }),
+        ).emitted(
+          FallbacksPanelEvents.Saved({ fallbacks: now }),
+          FallbacksPanelEvents.Noticed({ text: "Saved" }),
+        )
+      }
+    }),
   )
 })

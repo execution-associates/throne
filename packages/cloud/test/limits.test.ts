@@ -151,19 +151,179 @@ test("the shell reaches so many addresses a day, fewer by SSH, and each again an
   expect(limits.shellSpent()).toBe(false)
 })
 
-test("the browser is open so long a day, and its person hears before that is over; at 0 there is none", () => {
+test("the browser is open so long a day, and its person hears before that is over; at 0 there is none", async () => {
   const { limits, told, clock } = counting({ browser_minutes: 10 })
-  expect(limits.browser(0)).toBeNull()
-  expect(limits.browser(7 * 60_000)).toBeNull()
+  expect(await limits.browser(0)).toBeNull()
+  expect(await limits.browser(7 * 60_000)).toBeNull()
   expect(told).toEqual([])
-  expect(limits.browser(60_000)).toBeNull()
+  expect(await limits.browser(60_000)).toBeNull()
   expect(told.at(-1)).toMatchObject({ limit: "browser_minutes", nearly: true })
-  expect(limits.browser(2 * 60_000)).toBe(
+  expect(await limits.browser(2 * 60_000)).toBe(
     "Your agents' browser was open for 10 minutes today, and that is all for one day. It works again from 00:00 UTC.",
   )
   expect(told).toHaveLength(2)
   clock.now = Date.UTC(2026, 0, 6)
-  expect(limits.browser(0)).toBeNull()
+  expect(await limits.browser(0)).toBeNull()
+  expect(await counting({ browser_minutes: 0 }).limits.browser(0)).toContain("switched off")
+})
+
+/** Limits with a meter that says `terms`, and is down where they are "down". */
+const metered = (first: unknown, most: object = {}) => {
+  const meter = { terms: first, asked: 0 }
+  const says = async (of: object) => {
+    expect(of).toEqual({ machine: "m1" })
+    meter.asked++
+    if (meter.terms === "down") throw new Error("the meter is down")
+    return meter.terms
+  }
+  const it = counting(most, storage(), { limited: async () => {}, browser: says, containers: says })
+  return { ...it, meter }
+}
+const day = (n: number, month = 0) => Date.UTC(2026, month, n, 12)
+const minutes = (n: number) => n * 60_000
+
+test("a plan's browser has a month beside its day: the smaller holds, and each is said once", async () => {
+  const until = Date.UTC(2026, 1, 1)
+  const limits = { browser_minutes: 120, browser_month_minutes: 300 }
+  const it = metered({ limits, since: Date.UTC(2026, 0, 1), until })
+  // Of the month before nothing counts, though it is there still.
+  it.clock.now = Date.UTC(2025, 11, 31, 12)
+  await it.limits.browser(minutes(100))
+  it.clock.now = day(1)
+  expect(await it.limits.browser(minutes(119))).toBeNull()
+  expect(await it.limits.browser(minutes(1))).toContain("120 minutes today")
+  it.clock.now = day(9)
+  it.told.length = 0
+  expect(await it.limits.browser(minutes(119))).toBeNull()
+  it.clock.now = day(10)
+  expect(await it.limits.browser(minutes(1))).toBeNull()
+  it.clock.now = day(11)
+  expect(await it.limits.browser(minutes(1))).toBeNull()
+  // At 80 % once, and not again each day.
+  expect(it.told.filter((one) => one.limit === "browser_month_minutes")).toEqual([
+    expect.objectContaining({
+      nearly: true,
+      most: 300,
+      why: "Your agents' browser was open for 240 of the 300 minutes it has this month. After that it is closed until February 1.",
+    }),
+  ])
+  expect(await it.limits.browserToday()).toEqual({
+    minutes: 1,
+    most: 120,
+    month: { minutes: 241, most: 300, until },
+  })
+  it.told.length = 0
+  const over =
+    "Your agents' browser was open for 300 minutes this month, and that is all it has. It works again on February 1."
+  expect(await it.limits.browser(minutes(59))).toBe(over)
+  it.clock.now = day(12)
+  expect(await it.limits.browser(0)).toBe(over)
+  expect(it.told).toEqual([expect.objectContaining({ limit: "browser_month_minutes", until })])
+  // The next month begins anew, and says it anew.
+  it.meter.terms = { limits, since: until, until: Date.UTC(2026, 2, 1) }
+  it.clock.now = day(1, 1)
+  expect(await it.limits.browser(0)).toBeNull()
+  // A larger plan holds at once.
+  it.clock.now = day(12)
+  it.meter.terms = { limits: { ...limits, browser_month_minutes: 1200 }, since: 0, until }
+  expect(await it.limits.browser(0)).toBeNull()
+})
+
+test("a time that is given once never comes back, and no day is promised", async () => {
+  const limits = { browser_minutes: 30, browser_month_minutes: 60 }
+  const it = metered({ limits, since: 0, until: null })
+  for (const [month, n] of [
+    [0, 5],
+    [2, 9],
+  ] as const) {
+    it.clock.now = day(n, month)
+    await it.limits.browser(minutes(30))
+  }
+  it.clock.now = day(1, 11)
+  expect(await it.limits.browser(0)).toBe(
+    "Your agents' browser was open for 60 minutes in all, and that is all it has. A plan has more.",
+  )
+})
+
+test("switched off, it closes though it is open; what the meter said last holds for an hour, then LIMITS", async () => {
+  const limits = { browser_minutes: 30, browser_month_minutes: 100 }
+  const until = Date.UTC(2026, 1, 1)
+  const it = metered({ limits, since: 0, until }, { browser_minutes: 50 })
+  expect(await it.limits.browser(minutes(20))).toBeNull()
+  it.meter.terms = { limits: { browser_minutes: 0 }, since: 0, until }
+  expect(await it.limits.browser(minutes(1))).toBe("Your agents' browser is switched off here.")
+  // What is switched off stays so, however long nobody answers.
+  it.meter.terms = "down"
+  it.clock.now += minutes(120)
+  expect(await it.limits.browser(0)).toBe("Your agents' browser is switched off here.")
+  it.meter.terms = { limits, since: 0, until }
+  expect(await it.limits.browser(0)).toBeNull()
+  it.meter.terms = "down"
+  it.clock.now += minutes(59)
+  expect((await it.limits.browserToday()).most).toBe(30)
+  it.clock.now += minutes(2)
+  // Fifty by LIMITS; what was open while nobody answered was counted.
+  expect(await it.limits.browser(minutes(28))).toBeNull()
+  expect(await it.limits.browser(minutes(1))).toContain("50 minutes today")
+  // A meter that has nothing of its own to say, or of before there was this: LIMITS.
+  it.meter.terms = null
+  expect((await it.limits.browserToday()).most).toBe(50)
+  const old = counting({ browser_minutes: 50 }, storage(), { limited: async () => {} })
+  expect((await old.limits.browserToday()).most).toBe(50)
+  // What is no number sets nothing.
+  it.meter.terms = {
+    limits: { browser_minutes: "all", browser_month_minutes: -1 },
+    since: 0,
+    until,
+  }
+  expect((await it.limits.browserToday()).most).toBe(50)
+})
+
+test("containers: what the meter said last holds for an hour, a 0 until it says otherwise, and a month is said once", async () => {
+  const until = Date.UTC(2026, 1, 1)
+  const terms = { limits: { container_minutes: 10 }, since: Date.UTC(2026, 0, 1), until }
+  const it = metered(terms, { container_minutes: 20, container_run_minutes: 60 })
+  it.clock.now = day(5)
+  const runs = async (name: string, ms: number) => {
+    const box = await it.limits.boxOpens(name)
+    if ("limit" in box) return box.limit
+    it.clock.now += ms
+    it.limits.boxEnded(box.id)
+    return Math.round((box.until - it.clock.now + ms) / 60_000)
+  }
+  expect(await runs("a", minutes(8))).toBe(10)
+  expect(it.told).toEqual([])
+  expect(await runs("b", minutes(0.5))).toBe(2)
+  it.clock.now = day(6)
+  expect(await runs("c", minutes(0.5))).toBe(2)
+  // At 80 % once, and not again each day.
+  expect(it.told).toEqual([
+    expect.objectContaining({
+      limit: "container_minutes",
+      nearly: true,
+      why: "Jobs have run programs here for 8 of the 10 minutes that they may. After that they can't until February 1.",
+    }),
+  ])
+  it.told.length = 0
+  for (const n of [6, 7]) {
+    it.clock.now = day(n) + minutes(10)
+    expect(await runs("d", 0)).toBe("container_minutes")
+  }
+  expect(it.told).toHaveLength(1)
+  // Nobody answers: that holds for an hour, and then LIMITS.
+  it.meter.terms = "down"
+  it.clock.now += minutes(59)
+  expect(await it.limits.mayBox()).toMatchObject({ limit: "container_minutes", until })
+  it.clock.now += minutes(2)
+  expect(await it.limits.mayBox()).toBeNull()
+  // What is switched off stays so, however long nobody answers.
+  it.meter.terms = { ...terms, limits: { container_minutes: 0 } }
+  expect(await it.limits.mayBox()).toMatchObject({ limit: "container_minutes" })
+  it.meter.terms = "down"
+  it.clock.now += minutes(600)
+  expect((await it.limits.mayBox())?.why).toContain("may run no programs here now")
+  it.meter.terms = null
+  expect(await it.limits.mayBox()).toBeNull()
 })
 
 test("what computes is set aside whole, then counts as long as it took, then as it is measured", () => {
@@ -430,7 +590,7 @@ test("past the day's computing nothing computes, and a run that is under way wai
     cy,
     "dune",
     `yield* Step.run("one", Effect.promise(() => fetch("https://sand.example/").then(() => 1)))
-     yield* sleep("3 seconds")
+     yield* sleep("8 seconds")
      return yield* Step.run("two", Effect.promise(() => fetch("https://sand.example/").then(() => 2)))`,
   )
   const { id } = await run(cy, "dune")
@@ -772,7 +932,7 @@ export default Script.make("${name}", { run: Effect.fn(function* () { const one 
       return uses("add_trigger", {
         job: `head-${made}`,
         kind: "schedule",
-        config: { once_at: new Date(Date.now() + 1500).toISOString() },
+        config: { once_at: new Date(Date.now() + 5000).toISOString() },
       })
     return "Grown."
   })

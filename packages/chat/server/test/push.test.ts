@@ -350,7 +350,7 @@ describe("what is pushed", () => {
 
     // The stream closes; the next reply is pushed.
     s.close()
-    await Bun.sleep(150)
+    for (let n = 0; n < 2000 && h.store.presence(w.ann.id); n++) await Bun.sleep(10)
     await reply(await incoming("and again"), "Done again.")
     await flush()
     expect(h.pushes).toHaveLength(1)

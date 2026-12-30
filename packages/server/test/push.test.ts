@@ -625,6 +625,23 @@ test("a digest after a quiet day waits for its time, and new times start afresh"
   expect(sent).toHaveLength(1)
 })
 
+test("two who change a route at once both have what they changed", async () => {
+  const { source } = await make({})
+  const id = source.routes[0]!.id
+  await Promise.all([
+    call("update_push_route", { id, enabled: false }),
+    call("update_push_route", { id, name: "Renamed" }),
+    call("update_push_route", { id, filter: [{ field: "say", op: "exists" }] }),
+    call("update_push_route", { id, content: "pointer" }),
+  ])
+  expect(await store.route(id)).toMatchObject({
+    enabled: false,
+    name: "Renamed",
+    filter: [{ field: "say", op: "exists" }],
+    content: "pointer",
+  })
+})
+
 test("what waits on a route goes on as the route is changed", async () => {
   const { secret, source } = await make({
     digest: { times: ["06:00"], zone: "America/Los_Angeles" },
@@ -774,16 +791,21 @@ test("a route changed while a send to it fails leaves nothing that stops its tar
   const { secret, source } = await make()
   const route = source.routes[0]!.id
   const going = Promise.withResolvers<void>()
+  const began = Promise.withResolvers<void>()
+  const bot = () => {
+    began.resolve()
+    return going.promise
+  }
   delivery = new PushDelivery(
     store,
-    { bot: () => going.promise, duet: async () => {}, project: async () => {} },
+    { bot, duet: async () => {}, project: async () => {} },
     () => true,
     () => now,
   )
   await post(source.id, secret, "one")
   now += burstMs + 1
   const tick = delivery.tick()
-  await Bun.sleep(50)
+  await began.promise
   await call("update_push_route", { id: route, shadow: true })
   going.reject(new Error("HTTP 500"))
   await tick

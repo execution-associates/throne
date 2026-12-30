@@ -362,6 +362,26 @@ test("the address is only what the browser and the page's frame both say", async
   expect(url()).toBe("")
 })
 
+test("while it is opening that is said, and not that nobody uses it; also where it can't be had", async () => {
+  const it = far()
+  const eyes = it.looks("a1")
+  const other = it.looks("a2")
+  const ready = Promise.withResolvers<{ sessionId: string }>()
+  it.run.acquire = () => ready.promise
+  const went = it.browser.go("a1", "https://bank.example/")
+  await Bun.sleep(20)
+  expect(eyes.told.at(-1)).toMatchObject({ open: false, opens: true })
+  expect(other.told.at(-1)).toMatchObject({ open: false, opens: false })
+  ready.resolve({ sessionId: "S9" })
+  await went
+  expect(eyes.told.at(-1)).toMatchObject({ open: true, opens: false })
+  const none = far()
+  const sees = none.looks("a1")
+  none.guard.browses = async () => "Not today."
+  await none.browser.go("a1", "https://bank.example/").catch(() => {})
+  expect(sees.told.at(-1)).toMatchObject({ open: false, opens: false })
+})
+
 test("a look that failed is made again, and no hour is counted that nobody saw", async () => {
   const it = far()
   it.kv.set("session", "S-old").set("counted", Date.now() - 20 * 3_600_000)

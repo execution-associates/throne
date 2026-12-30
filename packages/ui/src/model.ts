@@ -180,6 +180,10 @@ export const AppModel = Schema.Struct({
   pinRev: Schema.Number,
   /** Unsent text, by field: `answer:<id>:<q>`, `ask:<id>`. */
   drafts: Schema.Record(Schema.String, Schema.String),
+  /** Whose what is typed under an agent's id is (words.ts): its bot, or its terminal. */
+  wordsOf: Schema.Record(Schema.String, Schema.String),
+  /** What an agent asked, and who it was, as an answer to it was last seen begun under its id (words.ts). */
+  answersOf: Schema.Record(Schema.String, Schema.String),
   /** What the @ mentions in a chat's draft stand for, by the draft's key. */
   draftMentions: Schema.Record(Schema.String, DraftMentions),
   /** The @ word being typed in a chat, or null. */

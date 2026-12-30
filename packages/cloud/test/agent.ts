@@ -21,22 +21,28 @@ export const stands = (who: Who, address: string, state: string, ms?: number) =>
     const found = (await fleet(who)).find((one) => one.address === address)
     return found?.status.state === state && found
   }, ms)
+/** Saves these accounts and no other, as a page that has just read what there is. */
+export const saves = async (who: Who, providers: ReadonlyArray<object>) =>
+  who.ask("PUT", "/api/providers", {
+    providers,
+    was: (await who.ask("GET", "/api/providers")).body.providers,
+  })
 /** An account of the person's own, on the test's provider (outside.ts); no key: none any more. */
 export const ownAccount = (who: Who, key?: string) =>
-  who.ask("PUT", "/api/providers", {
-    providers:
-      key === undefined
-        ? []
-        : [
-            {
-              name: "mine",
-              api: "anthropic",
-              baseUrl: "https://own.example.org",
-              key,
-              models: [{ id: "big" }],
-            },
-          ],
-  })
+  saves(
+    who,
+    key === undefined
+      ? []
+      : [
+          {
+            name: "mine",
+            api: "anthropic",
+            baseUrl: "https://own.example.org",
+            key,
+            models: [{ id: "big" }],
+          },
+        ],
+  )
 /** Has the agents of `who` ask before they act, or not, as Settings does. */
 export const askFirst = (who: Who, ask = true) =>
   who.ask("PUT", "/api/agents/allowed-tools", { ask })

@@ -9,6 +9,8 @@ import { buttonClass } from "../ui/Button.ts"
 
 interface State {
   readonly open: boolean
+  /** It is on its way there. */
+  readonly opens: boolean
   readonly url: string
   /** The person has it. */
   readonly held: boolean
@@ -181,7 +183,12 @@ export const ShowBrowser = Mount.makeStream(
                 ? "Your agent needs you here. Take over, do what it asked for, and give the browser back."
                 : thanks
                   ? "Thank you. Your agent has the browser again, and answers in the chat."
-                  : "You have the browser. The agent neither sees nor touches it."
+                  : `You have the browser. The agent neither sees nor touches it.${
+                      // Said until there is one; from then on the button that forgets stands here.
+                      state?.kept === true
+                        ? ""
+                        : " Your agents can use a sign-in you make here until you forget it, in Settings › Connections."
+                    }`
             says.classList.toggle("text-warn", lost)
             address_.placeholder = lost ? "Address unknown" : ""
             forget.hidden = !mine || state?.kept !== true
@@ -195,7 +202,7 @@ export const ShowBrowser = Mount.makeStream(
               note.hidden = false
               note.textContent = state.other
                 ? "Another agent has the browser. There is one, and it comes here once this agent uses it."
-                : mine
+                : mine || state.opens
                   ? "Opening the page…"
                   : byOwnClock(
                       state.why ??

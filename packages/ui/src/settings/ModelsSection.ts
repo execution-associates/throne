@@ -56,7 +56,11 @@ export const ModelsSection = Html.component({
   events: SettingsSectionEvents,
   restore: false,
 }).make({
-  init: ($) => $.set({ fallbacks: null, error: null }).run(LoadFallbacks.make()),
+  // Both as they are now: the page's list of providers may be from when it was loaded.
+  init: ($) =>
+    $.set({ fallbacks: null, error: null })
+      .run(LoadFallbacks.make())
+      .emit(SettingsSectionEvents.Changed({ what: "providers" })),
   update: {
     ClickedRetry: ($) => $.evolve({ error: null }).run(LoadFallbacks.make()),
     SucceededLoadFallbacks: ($, { fallbacks }) => $.evolve({ fallbacks, error: null }),
@@ -97,6 +101,7 @@ export const ModelsSection = Html.component({
             onEmit: {
               Noticed: relay.Noticed,
               Saved: ({ fallbacks }) => M.SavedFallbacks({ fallbacks }),
+              Moved: () => M.ClickedRetry(),
             },
           }),
     )

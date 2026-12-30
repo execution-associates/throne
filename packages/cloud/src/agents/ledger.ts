@@ -40,7 +40,7 @@ export class Ledger {
   }
 
   /** Why the call may not be made; null when it may, and then it is on the books. */
-  async may(asked: Asked): Promise<string | null> {
+  async may(asked: Asked): Promise<string | { readonly closed: string } | null> {
     // It decides on what was spent, so it hears all of that first.
     await this.tell()
     // Without somebody who counts there is no limit, so nothing is spent.

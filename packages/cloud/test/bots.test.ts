@@ -135,7 +135,8 @@ test("stopped, what is written to it waits; started, it goes on with its convers
 
 test("a job of its own wakes it, a push and a pipeline reach it, and a script tells it something", async () => {
   plays("[chat job", (asked) => reply(asked, `job ${lineOf(asked).of("job")} done`))
-  const soon = new Date(Date.now() + 2500).toISOString().slice(0, 19)
+  // Whole seconds, and not past by the time that a busy computer asks for it.
+  const soon = new Date(Date.now() + 8000).toISOString().slice(0, 19)
   const { job } = await tool(ann, "create_bot_job", {
     bot: "harbor",
     name: "sweep",

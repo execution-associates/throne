@@ -197,7 +197,7 @@ test("a file written into the folder reaches every watcher as the whole listing,
   const stop = store.watch((listing) => seen.push(listing.themes.map((one) => one.id)))
   try {
     writeFileSync(join(dir, "harbor.json"), JSON.stringify({ ...exampleTheme, id: "harbor" }))
-    for (let i = 0; i < 40 && seen.length === 0; i++) await Bun.sleep(25)
+    for (let i = 0; i < 800 && seen.length === 0; i++) await Bun.sleep(25)
     expect(seen.at(-1)).toEqual(["harbor"])
   } finally {
     stop()

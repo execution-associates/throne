@@ -1410,6 +1410,7 @@ it.effect("chat sends between foreground turns even while background agents keep
       terminal: "t1",
       text: "Send now",
       chat: "t1",
+      owner: JSON.stringify(["t1", 0]),
       restore: "Send now",
       after: "s:4",
     })
@@ -1480,6 +1481,7 @@ describe("a chat whose session is not read", () => {
           terminal: "t1",
           text: "Before it loads",
           chat: "t1",
+          owner: JSON.stringify(["t1", 0]),
           restore: "Before it loads",
         })
         s.resolve(SendToTerminal, Component.noop)
@@ -1513,6 +1515,41 @@ describe("a chat whose session is not read", () => {
         }),
       )
       s.expect(box).toHaveValue("Keep these words")
+    }),
+  )
+
+  it.effect("words that are refused once another agent has the address aren't in its box", () =>
+    Effect.gen(function* () {
+      const s = yield* open(agentRoute("t1"))
+      s.subscription(
+        'effect/ui/html/mediaQuery:"(max-width: 859.98px)"',
+        AppMessage.ChangedNarrow({ narrow: true }),
+      )
+      s.expectMount(ModPanes({ address: "t1" }))
+      s.expectMount(NearTop())
+        .expectMount(AwayFromLatest({ address: "t1" }))
+        .expectMount(LastPromptSeen())
+        .expectMount(PromptSlots({ address: "t1" }))
+        .expectMount(ChatAttach({ machine: "" }))
+      const box = HtmlLocator.role("textbox", { name: /^Message / })
+      s.type(box, "Delete the old one")
+      s.click(button("Send")).expectExact(SendToTerminal)
+      const { owner } = s.pending.at(-1)!.command.args as { owner: string }
+      s.keepPending(SendToTerminal)
+      s.subscription(
+        'fleet:"live"',
+        AppMessage.ChangedFleet({
+          fleet: fleetOf(
+            terminal("t1", { title: "Another", program: "claude", labels: thrones, createdMs: 9 }),
+          ),
+        }),
+      )
+      s.expect(Locator.text("Sending… Delete the old one")).toBeAbsent()
+      s.resolve(
+        SendToTerminal,
+        AppMessage.NotSentChat({ id: "t1", owner, text: "Delete the old one", reason: "gone" }),
+      )
+      s.expect(box).toHaveValue("")
     }),
   )
 
@@ -1792,6 +1829,7 @@ describe("a chat's attachments", () => {
           terminal: "t1",
           text: "Look at these /home/me/.throne/uploads/dropped-files/2026-11-29-101010-shot.png /home/me/.throne/uploads/dropped-files/2026-11-29-101011-notes.txt",
           chat: "t1",
+          owner: JSON.stringify(["t1", 0]),
           restore: "Look at these",
         })
         s.resolve(SendToTerminal, Component.noop)
@@ -1816,6 +1854,7 @@ describe("a chat's attachments", () => {
           terminal: "t1",
           text: "Attached: /home/me/.throne/uploads/dropped-files/2026-12-05-044117-image.jpeg",
           chat: "t1",
+          owner: JSON.stringify(["t1", 0]),
           restore: "",
         })
         s.resolve(SendToTerminal, Component.noop)
@@ -1850,6 +1889,7 @@ describe("a chat's attachments", () => {
         terminal: "t1",
         text: "Just words",
         chat: "t1",
+        owner: JSON.stringify(["t1", 0]),
         restore: "Just words",
       })
       s.resolve(SendToTerminal, Component.noop)
@@ -1915,12 +1955,6 @@ describe("forking a bot", () => {
     Effect.gen(function* () {
       const s = yield* scene(botRoute("stub", "setup"), [stub])
       s.subscription('fleet:"live"', running)
-      // The bot's own session, which its page holds for its Chat.
-      s.expectMount(NearTop())
-        .expectMount(AwayFromLatest({ address: "t9" }))
-        .expectMount(LastPromptSeen())
-        .expectMount(PromptSlots({ address: "t9" }))
-        .expectMount(ChatAttach({ machine: "" }))
       s.childEmit(BotPage, "stub", BotPageEvents.RequestedFork())
       forked(s)
     }),

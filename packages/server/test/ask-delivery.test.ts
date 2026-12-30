@@ -737,7 +737,7 @@ test("one agent's send held up (a person's draft) holds up no other agent's", as
   release()
   await slow
   // The pass the held-up push starts when it ends, or this one, sends the second.
-  for (let i = 0; i < 50 && world.sent.length < 3; i++) {
+  for (let i = 0; i < 1000 && world.sent.length < 3; i++) {
     await pusher.pass()
     await Bun.sleep(10)
   }

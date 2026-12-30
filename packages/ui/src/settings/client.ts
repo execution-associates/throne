@@ -334,7 +334,13 @@ export const AllowedTools = Schema.Struct({
 export const loadAllowedTools = () =>
   send(Schema.decodeUnknownSync(AllowedTools))("GET", "/api/agents/allowed-tools")
 const Allowed = Schema.Struct({ ask: Schema.Boolean, tools: Schema.Array(Schema.String) })
-export const saveAllowedTools = (to: typeof Allowed.Type) =>
+/** Only what the person pressed; `was` is the list before it, so that throne changes that alone. */
+export const AllowedChange = Schema.Struct({
+  ask: Schema.optionalKey(Schema.Boolean),
+  tools: Schema.optionalKey(Schema.Array(Schema.String)),
+  was: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+export const saveAllowedTools = (to: typeof AllowedChange.Type) =>
   send(Schema.decodeUnknownSync(Allowed))("PUT", "/api/agents/allowed-tools", to)
 
 /** A vault throne links (list_secret_links): served from, and kept in step with. */

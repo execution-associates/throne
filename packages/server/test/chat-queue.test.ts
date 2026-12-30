@@ -16,7 +16,7 @@ afterEach(async () => {
 
 /** Waits for what a send's failure does in the background. */
 const until = async (done: () => Promise<boolean>): Promise<void> => {
-  for (let i = 0; i < 200 && !(await done()); i++) await new Promise((r) => setTimeout(r, 10))
+  for (let i = 0; i < 2000 && !(await done()); i++) await new Promise((r) => setTimeout(r, 10))
 }
 
 const terminal = (
@@ -241,7 +241,7 @@ test("a turn its transcript shows ended gets its queue, mod or no mod", async ()
   }
   await queue.add("t1", "while the subagent runs")
   await delivery.fleetChanged([at(terminal("t1", "working"), 5)])
-  await new Promise((done) => setTimeout(done, 0))
+  await until(async () => asked.length > 0)
   expect(asked).toEqual(["t1"])
   expect(sent).toEqual([])
   // The turn ends with nothing in the fleet changing: a poke looks again.

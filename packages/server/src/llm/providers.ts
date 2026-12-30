@@ -5,9 +5,20 @@
 // is never stored, logged or returned.
 import type { Db } from "@throne/chat-server/pg"
 import type { Provider, ProviderModel } from "@throne/protocol"
+import { byName, changed, same } from "../since-read.ts"
 import { resolveRef } from "../secrets.ts"
 
 export class ProviderError extends Error {}
+
+/** What was to be changed is another by now: `now` is how it stands. */
+export class ProvidersMoved extends ProviderError {
+  constructor(
+    message: string,
+    readonly now: ReadonlyArray<Provider>,
+  ) {
+    super(message)
+  }
+}
 
 const nameRule = /^[a-z0-9][a-z0-9-]{0,30}$/
 export const keyRule =
@@ -176,6 +187,147 @@ export async function listProviders(db: Db): Promise<Array<Provider>> {
     // A row this version cannot read serves nothing rather than half of itself.
     return []
   }
+}
+
+type Tree = Readonly<
+  Record<string, Omit<Provider, "models"> & { models: Readonly<Record<string, ProviderModel>> }>
+>
+const treeOf = (list: ReadonlyArray<Provider>): Tree =>
+  byName(
+    list.map((one) => ({ ...one, models: byName(one.models, (model) => model.id) })),
+    (one) => one.name,
+  )
+const listOf = (tree: Tree): Array<Provider> =>
+  Object.values(tree).map((one) => ({ ...one, models: Object.values(one.models) }))
+
+/** What a list of providers is to become: from a page, or from somebody who names what goes. */
+export interface ProvidersChange {
+  readonly sent: ReadonlyArray<Provider>
+  /** What a page had read: only what it changed since is changed. */
+  readonly was?: ReadonlyArray<Provider> | undefined
+  /** What goes, as `<provider>` or `<provider>/<model>`, for whoever sends no `was`. */
+  readonly remove?: ReadonlyArray<string> | undefined
+}
+
+/**
+ * The providers after a change, from those there are now. What was added or read anew elsewhere
+ * stays. Without `was`, as from a page of an earlier throne, nobody knows whether what is missing
+ * was taken out or never seen: it stays too, and where that is all there is to it, it is said.
+ */
+export function providersAfter(
+  now: ReadonlyArray<Provider>,
+  { sent, was, remove = [] }: ProvidersChange,
+): Array<Provider> {
+  if (was === undefined) return withThese(now, sent, remove)
+  if (remove.length > 0)
+    throw new ProviderError("give was or remove, not both: with was, what isn't sent goes")
+  const [before, given, there] = [treeOf(was), treeOf(sent), treeOf(now)]
+  return listOf(
+    Object.fromEntries(
+      [...new Set([...Object.keys(there), ...Object.keys(given)])].flatMap((name) => {
+        const one = accountAfter(before[name], given[name], there[name], () => {
+          throw new ProvidersMoved(
+            `${name} was ${there[name] === undefined ? "removed" : "changed"} somewhere else meanwhile. Here is how it is now: do it again if you still want to.`,
+            now,
+          )
+        })
+        return one ? [[name, one]] : []
+      }),
+    ),
+  )
+}
+
+/**
+ * One account. All of it but its models is one thing: a key is for the address beside it, and never
+ * goes along with one that somebody else has set. Its models are read from the provider again and
+ * again, so each of them is one of its own, and a new list is no reason to keep what a person takes out.
+ */
+function accountAfter(
+  was: Tree[string] | undefined,
+  sent: Tree[string] | undefined,
+  now: Tree[string] | undefined,
+  moved: () => never,
+): Tree[string] | undefined {
+  // A page of another version may not know all that there is of one: what it doesn't is left out. But
+  // never what goes along to the address: a header that was added meanwhile may be a token.
+  const known = new Set([
+    "name",
+    "api",
+    "baseUrl",
+    "key",
+    "headers",
+    ...Object.keys(was ?? {}),
+    ...Object.keys(sent ?? {}),
+  ])
+  const own = (of: Tree[string] | undefined) =>
+    of && Object.fromEntries(Object.entries(of).filter(([k]) => k !== "models" && known.has(k)))
+  const touched = !same(own(was), own(sent))
+  if (!touched && same(was?.models, sent?.models)) return now
+  if (!same(own(sent), own(now)) && (touched || !now) && !same(own(was), own(now))) moved()
+  if (!sent) return undefined
+  const models = changed(
+    was?.models ?? {},
+    sent.models,
+    now?.models ?? {},
+  ) as Tree[string]["models"]
+  if (!touched && now) return { ...now, models }
+  const rest = Object.entries(now ?? {}).filter(([k]) => !known.has(k))
+  return { ...Object.fromEntries(rest), ...sent, models }
+}
+
+/** For whoever doesn't say what they had read: these are there after, and what is named is gone. */
+function withThese(
+  now: ReadonlyArray<Provider>,
+  sent: ReadonlyArray<Provider>,
+  remove: ReadonlyArray<string>,
+): Array<Provider> {
+  const there = treeOf(now)
+  const given = treeOf(sent)
+  const gone = new Set(remove)
+  for (const one of gone) {
+    const [name = "", ...model] = one.split("/")
+    if (!there[name] || (model.length > 0 && !there[name].models[model.join("/")]))
+      throw new ProviderError(`there is no ${one}`)
+  }
+  const all: Tree = {
+    ...there,
+    ...Object.fromEntries(
+      Object.entries(given).map(([name, one]) => [
+        name,
+        { ...one, models: { ...there[name]?.models, ...one.models } },
+      ]),
+    ),
+  }
+  const missing = Object.keys(there).filter((name) => !given[name])
+  if (gone.size === 0 && missing.length > 0 && same(all, there))
+    throw new ProvidersMoved(
+      `Nothing was removed: this page is older than your Throne. Load it again, then remove ${missing.join(", ")} once more.`,
+      now,
+    )
+  return listOf(
+    Object.fromEntries(
+      Object.entries(all)
+        .filter(([name]) => !gone.has(name))
+        .map(([name, one]) => [
+          name,
+          {
+            ...one,
+            models: Object.fromEntries(
+              Object.entries(one.models).filter(([id]) => !gone.has(`${name}/${id}`)),
+            ),
+          },
+        ]),
+    ),
+  )
+}
+
+/** What is there after though it wasn't sent, for whoever didn't say what they had read. */
+export const keptBeside = (
+  { sent, was }: ProvidersChange,
+  after: ReadonlyArray<Provider>,
+): { readonly kept?: ReadonlyArray<string> } => {
+  const kept = after.map((one) => one.name).filter((name) => !sent.some((one) => one.name === name))
+  return was === undefined && kept.length > 0 ? { kept } : {}
 }
 
 /** Replaces the whole list. Throws a `ProviderError` whose message says what is wrong. */

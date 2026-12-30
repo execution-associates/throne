@@ -21,6 +21,8 @@ export interface TableRow<M> {
   readonly cells: ReadonlyArray<View.Input<M, never>>
   readonly hook?: string
   readonly muted?: boolean
+  /** A line of its own under the row, as wide as the table: words that must not push a cell aside. */
+  readonly under?: View.Input<M, never>
 }
 
 const cell = (column: Column | undefined) =>
@@ -80,12 +82,14 @@ export const Table = <M>(
           ),
         ),
         h.tbody.class("divide-y divide-line", stacked("@max-narrow/panel:block")).children(
-          options.rows.map((row) =>
+          options.rows.flatMap((row) => [
             h.tr
               .key(row.key)
               .class(
                 row.hook ?? false,
                 row.muted ? "text-muted" : "",
+                // The line between rows goes below what is under this one.
+                row.under ? "border-b-0" : "",
                 stacked("@max-narrow/panel:block @max-narrow/panel:py-2"),
               )
               .children(
@@ -106,7 +110,17 @@ export const Table = <M>(
                         .children(content),
                 ),
               ),
-          ),
+            row.under &&
+              h.tr
+                .key(`${row.key} under`)
+                .class(stacked("@max-narrow/panel:block"))
+                .children(
+                  h.td
+                    .attr("colspan", String(options.columns.length))
+                    .class("pb-2 whitespace-normal", stacked("@max-narrow/panel:block"))
+                    .children(row.under),
+                ),
+          ]),
         ),
       ),
   )

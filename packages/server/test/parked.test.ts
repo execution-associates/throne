@@ -46,6 +46,7 @@ test("a parked agent comes back in its folder, on its machine, with its labels, 
       "throne.kind": "agent",
       "throne.project": "throne",
       "throne.trusted": "/work/checkout",
+      "throne.shareOwner": JSON.stringify(["t3", 1]),
     },
   })
   expect(await parked.take(here?.id ?? 0)).toBeUndefined()
@@ -139,6 +140,17 @@ test("a terminal started after an agent was parked takes its address and name fr
   expect((await parked.list())[0]).toMatchObject({ id: done?.id, address: null, name: "inbox" })
   await parked.taken([agent({ address: "t8", name: "inbox", createdMs: 3000 })])
   expect((await parked.list())[0]).toMatchObject({ address: null, name: null })
+})
+
+test("every parked agent keeps who it was, also through a second time", async () => {
+  const parked = new ParkedAgents(await fresh(), () => 1000)
+  const one = await parked.park(agent())
+  const { labels } = (await parked.take(one!.id))!.params
+  expect(labels).toMatchObject({ "throne.shareOwner": JSON.stringify(["t3", 1]) })
+  const again = await parked.park(agent({ address: "t9", createdMs: 5000, labels }))
+  expect((await parked.take(again!.id))?.params.labels).toMatchObject({
+    "throne.shareOwner": JSON.stringify(["t3", 1]),
+  })
 })
 
 test("a parked share keeps its terminal identity when the old address is reused", async () => {

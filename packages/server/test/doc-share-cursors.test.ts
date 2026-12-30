@@ -6,6 +6,7 @@ import type { DocStore } from "../src/docs.ts"
 import { DocShareLink } from "../src/doc-share-link.ts"
 import { DocSockets, type DocSocketLike } from "../src/docs-socket.ts"
 import { ownerAccess } from "../src/doc-access.ts"
+import { until } from "./until.ts"
 
 const email = "test@example.test"
 function cursor(peer: number, clock: number, remove = false) {
@@ -20,13 +21,13 @@ function cursor(peer: number, clock: number, remove = false) {
 }
 function fixture() {
   const ws = { close() {}, send() {} } as unknown as WebSocket
-  const calls: Uint8Array[] = []
+  const calls: Buffer[] = []
   let reads = 0
   const sockets = {
     open: async () => {},
     close: async () => {},
     async message(_peer: unknown, m: Uint8Array) {
-      calls.push(m)
+      calls.push(Buffer.from(m))
     },
   } as unknown as DocSockets
   const db = {
@@ -68,11 +69,12 @@ test("Doc link coalesces queued cursor frames and caches a grant for the link li
   const { link, send, calls, reads } = fixture()
   try {
     for (let i = 1; i <= 128; i++) send(i)
-    await Bun.sleep(10)
+    const last = (clock: number) => () => calls.at(-1)?.equals(cursor(42, clock))
+    await until(last(128))
     expect(calls.length).toBeLessThanOrEqual(2)
     expect(calls.at(-1)).toEqual(cursor(42, 128))
     send(129)
-    await Bun.sleep(10)
+    await until(last(129))
     expect(calls.at(-1)).toEqual(cursor(42, 129))
     expect(reads()).toBe(1)
   } finally {

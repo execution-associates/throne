@@ -4,6 +4,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
+import { until } from "./until.ts"
 
 const root = mkdtempSync(join(tmpdir(), "throne-sdk-"))
 process.env.THRONE_SDK_DIR = root
@@ -95,7 +96,7 @@ test("a command reaches the runner's socket; a stopped runner is said plainly", 
     socket: { data: (_s, chunk) => void got.push(new TextDecoder().decode(chunk)) },
   })
   await sendSdk("aaa222bbb", { type: "user", text: "more" })
-  await Bun.sleep(50)
+  await until(() => got.join("").endsWith("\n"))
   server.stop(true)
   expect(got.join("")).toBe('{"type":"user","text":"more"}\n')
   await expect(sendSdk("ccc333ddd", { type: "interrupt" })).rejects.toBeInstanceOf(SdkUnreachable)
