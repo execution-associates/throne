@@ -22,6 +22,8 @@ const addressed = /^(browser-[a-z\d-]+)\/(t[\da-z]+)$/
 const asked = new Set(
   "run get read send typed keys interrupt wait kill".split(" ").map((one) => `terminal.${one}`),
 )
+/** Of those the ones that change nothing. */
+const reads = new Set(["terminal.get", "terminal.read"])
 /** The socket is opened anew this often, as every stream of a page's is (cloud/src/agents/pages.ts). */
 const againMs = 9 * 60_000
 
@@ -318,14 +320,16 @@ async function serve(message: { id: string; method: string; params: object }): P
   if (method === "shell.ready") return say({ id, result: { can: couldRun() } })
   try {
     if (!asked.has(method)) throw new Error("the shell has no such thing")
-    const hc = await (await start()).hc()
-    say({
-      id,
-      result:
-        method === "terminal.typed"
-          ? await typed((what, of) => hc.call(what, of), params as Parameters<typeof typed>[1])
-          : await hc.call(method, params),
-    })
+    const now = await start()
+    const hc = await now.hc()
+    const result =
+      method === "terminal.typed"
+        ? await typed((what, of) => hc.call(what, of), params as Parameters<typeof typed>[1])
+        : await hc.call(method, params)
+    // Whoever hears that something is done takes it for done, also after this page: so it is on the
+    // disk first.
+    if (!reads.has(method)) await now.settle()
+    say({ id, result })
   } catch (error) {
     say({
       id,
@@ -543,6 +547,8 @@ export function offerShell(wait = 1000): void {
     offering = setTimeout(() => offerShell(Math.min(wait * 2, 30_000)), wait)
   })
 }
+// It may not get so far any more: what is written goes to the disk by itself (worker.ts).
+addEventListener("pagehide", () => void running?.settle())
 addEventListener("visibilitychange", () => {
   if (document.hidden) void running?.settle()
   // Somebody comes back to this page: it may not be who left it.

@@ -610,7 +610,7 @@ test("a disk that is still held is waited for; held for long, the terminal says 
   await until(() =>
     desk.evaluate(() =>
       document.body.innerText.includes(
-        "The shell didn't start: the disk is open elsewhere. Your files are safe in this browser",
+        "The shell didn't start: the disk is open elsewhere. It is tried again by itself. Your files are kept in this browser",
       ),
     ),
   )
@@ -620,6 +620,37 @@ test("a disk that is still held is waited for; held for long, the terminal says 
   await shows(desk, /⇒/)
   await type(desk, "cat n letter.txt")
   await shows(desk, /^42$[^]*^Dear$/m)
+}, 240_000)
+
+/** The page is ended by its browser, without a word to it, and comes again. */
+const ended = async () => {
+  const at = new URL(desk.url()).pathname
+  const devtools = await desk.createCDPSession()
+  void devtools.send("Page.crash" as never).catch(() => undefined)
+  await Bun.sleep(300)
+  void desk.close().catch(() => undefined)
+  desk = await opened(at)
+  await shows(desk, /⇒/)
+}
+test("what an agent's tool has answered is there, and a closed terminal stays closed, though the page is ended in the same moment", async () => {
+  const [kept] = await terminals()
+  const { address: closed } = await tool(ann, "start_terminal", { title: "to be closed" })
+  await until(async () => (await terminals()).length === 2)
+  // As long as it takes to be on the disk itself.
+  await Bun.sleep(1000)
+  expect((await ann.tool("close_terminal", { address: closed })).isError).toBe(false)
+  await ended()
+  expect((await terminals()).map((one: any) => one.address)).toEqual([kept.address])
+  for (const n of [1, 2, 3]) {
+    does(`note down ${n}`, [
+      () => uses("send_terminal", { address: kept.address, text: `echo told-${n} > told` }),
+      "Noted.",
+    ])
+    await stands(ann, await start(ann, `note down ${n}`), "done")
+    await ended()
+    await type(desk, "clear; cat told")
+    await shows(desk, new RegExp(`^told-${n}\\s*$`, "m"), 60_000)
+  }
 }, 240_000)
 
 test("one tab has it, the next says so, and has it when the first is closed", async () => {

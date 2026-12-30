@@ -109,6 +109,45 @@ export function sealed(folder: DiskFolder, key: Uint8Array): DiskFolder {
   }
 }
 
+/** A disk as unkernel has it, by bytes and not by files. */
+export interface Blocks {
+  read(at: number, into: ReadonlyArray<Uint8Array>): void | Promise<unknown>
+  write(at: number, from: ReadonlyArray<Uint8Array>): void | Promise<unknown>
+  flush(): void | Promise<unknown>
+}
+const crc32c = (bytes: Uint8Array): number => {
+  let sum = -1
+  for (const one of bytes) {
+    sum ^= one
+    for (let bit = 0; bit < 8; bit++) sum = (sum >>> 1) ^ (0x82f63b78 & -(sum & 1))
+  }
+  return sum >>> 0
+}
+/**
+ * Has Linux write what is in its files into the disk's journal along with their names (ext4,
+ * `data=journal`). A page goes without a word, and as the file system is by itself, one that was just
+ * saved could be there by its name with nothing in it, and what was in it before gone. It is mounted
+ * before anything of ours runs, and can't be changed after, so it is said in the disk's own first
+ * block, where the way it is to be mounted is kept. True where it is said.
+ */
+export async function journalled(disk: Blocks): Promise<boolean> {
+  const block = new Uint8Array(1024)
+  await disk.read(1024, [block])
+  const of = new DataView(block.buffer)
+  if (of.getUint16(0x38, true) !== 0xef53) return false
+  const [mount, sum] = [0x100, 0x3fc]
+  const way = of.getUint32(mount, true)
+  // Two bits: how data goes, of which 1 is with the journal.
+  if ((way & 0x60) === 0x20) return true
+  of.setUint32(mount, (way & ~0x60) | 0x20, true)
+  // Where the file system has checksums, this block has its own.
+  if ((of.getUint32(0x64, true) & 0x400) !== 0)
+    of.setUint32(sum, crc32c(block.subarray(0, sum)), true)
+  await disk.write(1024, [block])
+  await disk.flush()
+  return true
+}
+
 const slot = 4096
 /** Whether these are one of the two headers that unkernel writes in turn, by its mark and checksum. */
 function isHeader(bytes: Uint8Array): boolean {

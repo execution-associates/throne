@@ -145,7 +145,7 @@ test("terminals that were there are there again, however often their Linux did n
   // The page says why, once it is no matter of a moment, until it is there.
   expect(said).toEqual([
     undefined,
-    expect.stringMatching(/^The shell didn't start: the shell has stopped\. Your files are safe/),
+    expect.stringMatching(/^The shell didn't start: the shell has stopped\. It is tried again by itself\./),
     undefined,
   ])
   // It stops by itself, and is begun once more.

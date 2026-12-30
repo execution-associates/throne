@@ -1,7 +1,7 @@
 import { createCipheriv, randomBytes } from "node:crypto"
 import { crc32 } from "node:zlib"
 import { expect, test } from "vitest"
-import { type DiskFile, isUnreadable, sealed, xts } from "./disk.ts"
+import { type DiskFile, isUnreadable, journalled, sealed, xts } from "./disk.ts"
 
 const sector = 512
 const key = new Uint8Array(randomBytes(64))
@@ -100,4 +100,48 @@ test("a header that another key wrote, or that was lost, is no empty disk", asyn
   const lost = folder()
   await lost.open("e0")
   expect(await isUnreadable(sealed(lost, key))).toBe(true)
+})
+
+test("ext4 is told in its first block to journal what is in files, once, and nothing else there changes", async () => {
+  const disk = new Uint8Array(4096).map((_, n) => (n * 7) & 255)
+  const block = new DataView(disk.buffer, 1024, 1024)
+  block.setUint16(0x38, 0xef53, true)
+  block.setUint32(0x100, 0x0c, true)
+  let writes = 0
+  const blocks = {
+    read: (at: number, into: ReadonlyArray<Uint8Array>) =>
+      into.forEach((one) => one.set(disk.subarray(at, at + one.length))),
+    write: (at: number, from: ReadonlyArray<Uint8Array>) => {
+      writes++
+      for (const one of from) disk.set(one, at)
+    },
+    flush: () => {},
+  }
+  /** As ext4 sums it, by another's table and not by ours. */
+  const sum = () => {
+    const table = Array.from({ length: 256 }, (_, n) => {
+      for (let k = 0; k < 8; k++) n = n & 1 ? (n >>> 1) ^ 0x82f63b78 : n >>> 1
+      return n >>> 0
+    })
+    let c = 0xffffffff
+    for (const one of disk.subarray(1024, 1024 + 0x3fc))
+      c = (table[(c ^ one) & 255]! ^ (c >>> 8)) >>> 0
+    return c
+  }
+  for (const summed of [false, true]) {
+    block.setUint32(0x64, summed ? 0x46a : 0x6a, true)
+    block.setUint32(0x100, 0x0c, true)
+    const before = disk.slice()
+    writes = 0
+    expect(await journalled(blocks)).toBe(true)
+    expect(await journalled(blocks)).toBe(true)
+    expect(writes).toBe(1)
+    expect(block.getUint32(0x100, true)).toBe(0x2c)
+    if (summed) expect(block.getUint32(0x3fc, true)).toBe(sum())
+    const changed = [...disk.keys()].filter((n) => disk[n] !== before[n]).map((n) => n - 1024)
+    expect(changed.every((n) => n === 0x100 || (summed && n >= 0x3fc))).toBe(true)
+  }
+  block.setUint16(0x38, 0, true)
+  writes = 0
+  expect([await journalled(blocks), writes]).toEqual([false, 0])
 })

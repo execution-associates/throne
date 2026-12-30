@@ -1,6 +1,7 @@
 export const cannot =
   "This browser can't run the shell. It needs a current Chrome or Edge (137), Firefox (153) or Safari (27)."
-const safe = "Your files are safe in this browser, and it is tried again by itself."
+const safe =
+  "It is tried again by itself. Your files are kept in this browser; what was written in the last moment before a page is closed may be missing."
 /** Said where a terminal would be, once its Linux has not started. */
 export const notStarted = (why: string): string =>
   `The shell didn't start: ${why.replace(/\.$/, "")}. ${safe}`
