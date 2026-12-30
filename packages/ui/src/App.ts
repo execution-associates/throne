@@ -2370,15 +2370,19 @@ export const App = Html.component({
         const route = message.route
         // Another machine's: it comes to the front, and opens there.
         const there = onOther(route)
+        if (there && there.machine === world.front?.id)
+          // The one in front, named all the same: it is a place here.
+          return $.set(model).run(replace(there.route))
         if (there) {
           const one = (world.others ?? []).find((other) => other.id === there.machine)
-          if (one?.at === "open") return $.run(BringForward.make(there))
+          const { machine, to } = there
+          if (one?.at === "open") return $.run(BringForward.make({ machine, to }))
           // Back where it was: the way there opens first, or there is none.
           const back = $.set(one?.at === "locked" ? model : awayNotice(model, one)).run(
             replace(model.route),
           )
           return one?.at === "locked"
-            ? back.run(BringForward.make({ ...there, unlock: true, step: true }))
+            ? back.run(BringForward.make({ machine, to, unlock: true, step: true }))
             : back
         }
         // Leaving the page stops waiting for a shortcut's keys.
@@ -3386,27 +3390,16 @@ export const App = Html.component({
         })
       case "ChangedHelpQuery":
         return $.set({ ...model, helpQuery: message.value })
-      // On an agent's or a bot's page with asks waiting, the Inbox opens at its first;
-      // anywhere else, at the first card.
-      case "OpenedInbox": {
-        const here = agentOnScreen(model)
-        const place = placeOf(model.route)
-        const theirs = waiting(shownWorld(model)).findIndex(
-          (one) =>
-            one.kind === "ask" &&
-            (here !== undefined
-              ? one.ask.agent?.address === here.address || one.ask.agent?.for === here.address
-              : place.kind === "bot" && one.ask.agent === undefined && one.ask.bot === place.name),
-        )
+      // At the newest, whatever page is behind it: an agent's or a bot's own asks are in its pane.
+      case "OpenedInbox":
         return $.set({
           ...model,
           inbox: true,
-          focusCard: Math.max(0, theirs),
+          focusCard: 0,
           help: false,
           palette: false,
           menu: null,
         })
-      }
       case "OpenedInboxAt": {
         const at = waiting(shownWorld(model)).findIndex(
           (one) => one.kind === "ask" && one.ask.id === message.ask,
@@ -5727,7 +5720,8 @@ export const App = Html.component({
     // Files agents ask to show (open_file).
     Subscription.make("open-file", "live", () => openFileAsks),
     Subscription.make("shell-trouble", "live", () => shellTroubles),
-    Subscription.make("themes", "live", () => themeChanges),
+    // Where no folder of themes is watched, nothing would ever come: a stream less to hold open.
+    offers("GET themes/stream") && Subscription.make("themes", "live", () => themeChanges),
     Subscription.make("send-key", model.appearance.send ?? "enter", (send) => keepSendKey(send)),
     // The agent whose asks the pane shows keeps its terminal's ask band to one line.
     (() => {

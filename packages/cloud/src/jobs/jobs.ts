@@ -10,10 +10,17 @@ import { AskEventLog } from "../../../server/src/ask-event-log.ts"
 import { JobAlerts } from "../../../server/src/jobs/alerts.ts"
 import { jobActions } from "../../../server/src/jobs/api.ts"
 import { JobClock } from "../../../server/src/jobs/clock.ts"
-import { type HookDeps, HookLimiter, serveJobHook } from "../../../server/src/jobs/hook.ts"
+import {
+  fromOutside,
+  HookChecks,
+  type HookDeps,
+  HookLimiter,
+  serveJobHook,
+} from "../../../server/src/jobs/hook.ts"
 import type { RunInput } from "../../../server/src/jobs/next.ts"
 import { JobRunner } from "../../../server/src/jobs/runner.ts"
 import { JobError, JobStore, type RunSummary } from "../../../server/src/jobs/store.ts"
+import { checkMs } from "../../../server/src/jobs/hook-check.ts"
 import type { JobSpec } from "../../../server/src/jobs/spec.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
 import type { PushStore } from "../../../server/src/push/store.ts"
@@ -26,7 +33,7 @@ import { writing } from "../db/room.ts"
 import { speaker } from "../agents/who.ts"
 import { agentJobs, type Most, type Refusal } from "../limits.ts"
 import { type Here, openPath } from "../address.ts"
-import { refused, runOn, judgedBy } from "./build.ts"
+import { checkIn, hosted, type Ready, refused, runOn, judgedBy } from "./build.ts"
 import type { Decided, Questions } from "../../../server/src/decisions/model.ts"
 import type { Decision } from "../../../server/src/decisions/rules.ts"
 import { Flows } from "./flows.ts"
@@ -40,19 +47,22 @@ const nobody = (what: string) => async () => {
   throw new Error(`${what} are not in the cloud yet`)
 }
 
+/** The longest a webhook's caller waits for its job's check, an isolate that has to be loaded included. */
+const checkWaitMs = 5000
 export interface JobsDeps {
   readonly db: Db
   readonly sealer: Seal
   readonly secrets: Pick<AgentSecrets, "values">
   readonly log: EventLog
-  readonly host: Pick<Host, "lookAt" | "read" | "part" | "may" | "mayRun" | "atLimit">
+  readonly host: Pick<Host, "lookAt" | "read" | "part" | "check" | "may" | "mayRun" | "atLimit">
   /** What this machine may (limits.ts). */
   readonly most: Most
   /** Why nothing more can be kept now. */
   readonly full: () => string | undefined
   /** The same for one that is about to do what it must then write down, beside so many that do. */
   readonly fullFor: (steps: () => Promise<number>) => Promise<string | undefined>
-  /** This machine's name in a webhook's address (address.ts). */
+  /** The site's origin, and this machine's name in a webhook's address (address.ts). */
+  readonly site: string
   readonly here: Here
   readonly hold: (work: Promise<unknown>) => void
   readonly bots: () => CloudBots
@@ -256,14 +266,46 @@ export class Jobs {
           ask: line,
         }),
     })
+    /** The checks that a caller was let in to, by what their isolate is called. */
+    const checking = new Map<string, Ready>()
     this.hooks = {
       store,
       runner: {
         ready: (ms) => runner.ready(ms),
         // Only a caller who proved itself comes this far, and only then is there an alarm to set.
         startRun: (job, how) => this.changing(() => runner.startRun(job, how)),
+        checkCode: async (job) => {
+          const one = checkIn(job.id, job.revision, job.spec)
+          if (one) checking.set(one.id, one)
+          return one?.id
+        },
+        outcome: (run, ms) => runner.outcome(run, ms),
       },
       limiter: new HookLimiter(),
+      checks: new HookChecks({
+        run: async ({ code, ...call }, { known }) => {
+          const one = checking.get(code)
+          if (!one) throw new Error("the job is not ready")
+          // Cloudflare ends one that computes too long. Its caller is not kept for it.
+          const began = Date.now()
+          const over = await Promise.race([
+            hosted()
+              .check(one.id, async () => one.modules, call, known)
+              .then(
+                (said) => ({ said }),
+                (error: unknown) => ({
+                  error: error instanceof Error ? error.message : String(error),
+                }),
+              ),
+            new Promise<{ error: string }>((done) =>
+              setTimeout(() => done({ error: "the check took too long" }), checkWaitMs),
+            ),
+          ])
+          // As long as it lasted, of which it computed a part: only its guard hears how much (limits.ts).
+          return { ...over, ms: Math.min(checkMs, Math.max(1, Date.now() - began)) }
+        },
+        secrets: (names, by) => deps.secrets.values(names, false, by),
+      }),
       started: async ({ trigger, run_id, input, delivery }) =>
         log.later({
           kind: "push",
@@ -281,6 +323,7 @@ export class Jobs {
       pipelines: this.pipelines,
       hooks: this.hooks,
       hookPath: (trigger) => openPath(`/hooks/jobs/${trigger}`, deps.here),
+      url: (path) => deps.site + path,
       alerts: this.alerts,
       bind: beside.bindHooks,
       hookNames: beside.hookNames,
@@ -530,6 +573,7 @@ export class Jobs {
 
   /** A webhook's caller, who proves itself with the webhook's own key or signature. */
   hook(request: Request, trigger: string): Promise<Response> {
-    return serveJobHook(request, trigger, this.hooks)
+    // The door puts there where the site says that the caller is (worker.ts).
+    return serveJobHook(request, trigger, this.hooks, { from: fromOutside(request) })
   }
 }

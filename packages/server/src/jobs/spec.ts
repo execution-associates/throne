@@ -8,6 +8,7 @@ import { Schema } from "effect"
 import { isBuiltin } from "node:module"
 import { envNameRule } from "../fnox.ts"
 import { formerlyWritten, sdkPackage } from "./former-name.ts"
+import { checkFile } from "./hook-check.ts"
 import { modulesIn, Unreadable } from "./scan.ts"
 import { shapeOf } from "./shape.ts"
 
@@ -298,6 +299,7 @@ export function checkSpec(spec: JobSpec): JobSpec {
       throw new SpecError(`${name}: ${JSON.stringify(version)} is no version`)
     }
   }
+  checkFilesOf(filesOf(spec))
   const packages = [
     ...Object.keys(spec.dependencies ?? {}),
     ...Object.entries(filesOf(spec)).flatMap(([path, text]) =>
@@ -349,6 +351,55 @@ export const hooksOf = (spec: JobSpec): ReadonlyArray<readonly [string, string]>
   Object.entries(spec.settings?.hooks ?? {}).flatMap(([name, ref]) =>
     typeof ref === "string" ? [[name, ref] as const] : [],
   )
+
+/**
+ * The files that a check of who calls comes to, webhook.ts first. It runs for strangers: of throne it has
+ * the one module that is made for it, and beside that the job's own files, of which each must be there.
+ */
+export function checkFilesOf(files: Readonly<Record<string, string>>): ReadonlyArray<string> {
+  if (files[checkFile] === undefined) return []
+  const come = [checkFile]
+  for (const file of come) {
+    let named: ReadonlyArray<string>
+    try {
+      named = modulesIn(files[file]!, true)
+    } catch (error) {
+      if (error instanceof Unreadable) throw new SpecError(`${file}: ${error.message}`)
+      throw error
+    }
+    for (const name of named) {
+      if (name === `${sdkPackage}/webhook`) continue
+      if (!/^\.{1,2}\//.test(name))
+        throw new SpecError(
+          `${file} imports ${name}: ${checkFile} runs for whoever calls, so it and its files import only ${sdkPackage}/webhook and each other`,
+        )
+      const own = ownFile(name, file, files)
+      if (own === mainFile)
+        throw new SpecError(`${file} imports ${mainFile}: put what both need in a file of its own`)
+      if (own === undefined)
+        throw new SpecError(`${file} imports ${name}: the job has no such file`)
+      if (!come.includes(own)) come.push(own)
+    }
+  }
+  return come
+}
+/** Which of the job's files `name` is, imported by `from`: TypeScript or JavaScript, and never one outside. */
+function ownFile(
+  name: string,
+  from: string,
+  files: Readonly<Record<string, string>>,
+): string | undefined {
+  const parts = from.split("/").slice(0, -1)
+  for (const part of name.split("/")) {
+    if (part === "" || part === ".") continue
+    if (part !== "..") parts.push(part)
+    else if (parts.pop() === undefined) return undefined
+  }
+  const at = parts.join("/")
+  return [at, `${at}.ts`, `${at}.js`, `${at}/index.ts`].find(
+    (one) => Object.hasOwn(files, one) && /\.[cm]?[jt]s$/.test(one),
+  )
+}
 
 /** The npm packages a script imports: not Bun's and Node's own modules, `fs` as much as `node:fs`. */
 export const importsOf = (code: string): ReadonlyArray<string> =>

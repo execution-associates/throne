@@ -254,8 +254,16 @@ describe("a place that says when, and whose word goes first", () => {
     w = await world(h)
     await fire("run_1", "body")
     h.clock.offset += 24 * 3_600_000
-    expect(await h.store.jobs.dropStale()).toBe(0)
+    // Chat looks by itself too, every so often: whoever of the two is first drops it.
+    const state = async () =>
+      (await h.store.db.get<{ state: string }>("SELECT state FROM chat_bot_events"))!.state
+    await h.store.jobs.dropStale()
+    expect(await state()).toBe("queued")
     there = false
-    expect(await h.store.jobs.dropStale()).toBe(1)
+    for (let tries = 0; tries < 200 && (await state()) !== "dropped"; tries++) {
+      await h.store.jobs.dropStale()
+      await Bun.sleep(10)
+    }
+    expect(await state()).toBe("dropped")
   })
 })

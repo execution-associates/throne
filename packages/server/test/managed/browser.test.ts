@@ -217,10 +217,11 @@ test("one unlock lasts through lost connections, new pages and a restart, within
   // And at the longest, however busy.
   const long = await browser.open(pinned)
   let since = 0
-  for (let day = 0; day < 61; day++) {
-    machine.pass(sessionMs / 60)
-    since += sessionMs / 60
-    if (day < 59) {
+  // By less than it may lie idle: the link looks at its sessions by itself, also before the touch is there.
+  for (let step = 0; step < 121; step++) {
+    machine.pass(sessionMs / 120)
+    since += sessionMs / 120
+    if (step < 118) {
       long.control({ t: "active", since })
       await long.request("GET", "/api/docs")
     }

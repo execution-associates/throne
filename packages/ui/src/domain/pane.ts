@@ -130,8 +130,9 @@ export const horizontalOf = (pane: Pane | undefined, atLeast1024: boolean): bool
 /**
  * The side area's tabs as drawn: the kept ones whose terminal is still there,
  * whose view this page has and whose page it keeps, then any view or child not
- * yet placed (Asks, one the agent started), in the order they came. Its Files
- * are always among them: first, until the person moves them.
+ * yet placed (one the agent started), in the order they came. Its Files are
+ * always among them: first, until the person moves them. Its Asks, while it has
+ * any, come before everything, wherever they were kept.
  */
 export const tabsOf = (
   kids: ReadonlyArray<string>,
@@ -142,16 +143,16 @@ export const tabsOf = (
   const there = new Set(kids)
   const allowed = new Set<string>([...views, ...pages.map(pageTab)])
   const known = (kept ?? []).filter((tab) => {
+    if (tab === "asks") return false
     const address = addressOf(tab)
     return address === null ? allowed.has(tab) : there.has(address)
   })
   const placed = new Set(known)
-  const all = [
-    ...known,
-    ...views.filter((view) => view !== "files" && !placed.has(view)),
-    ...kids.map(terminalTab).filter((tab) => !placed.has(tab)),
+  const all = [...known, ...kids.map(terminalTab).filter((tab) => !placed.has(tab))]
+  return [
+    ...(views.includes("asks") ? ["asks"] : []),
+    ...(all.includes("files") ? all : ["files", ...all]),
   ]
-  return all.includes("files") ? all : ["files", ...all]
 }
 
 /** Whether the side area shows (not on a phone): as last chosen, else while it holds more than its Files. */
@@ -167,14 +168,16 @@ export const newcomersOf = (
   return kids.map(terminalTab).filter((tab) => !placed.has(tab))
 }
 
-/** The tab shown: the selected one while it is a tab, else the last, else none. */
+/** The tab shown: the selected one while it is a tab, else its Asks, else the last, else none. */
 export const selectedOf = (
   tabs: ReadonlyArray<string>,
   selected: string | null | undefined,
 ): string | null =>
   selected !== null && selected !== undefined && tabs.includes(selected)
     ? selected
-    : (tabs.at(-1) ?? null)
+    : tabs.includes("asks")
+      ? "asks"
+      : (tabs.at(-1) ?? null)
 
 /**
  * The tab a pane shows: as `selectedOf`, except that while its Asks were

@@ -310,6 +310,7 @@ export class Machine extends DurableObject<Env> {
       log,
       beside: this.parts.beside,
       host: this.env.HOST,
+      site: this.env.SITE,
       most: this.most,
       full: () => this.full(),
       fullFor: (steps) => this.fullFor(steps),

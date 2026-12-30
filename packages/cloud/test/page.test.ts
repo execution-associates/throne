@@ -17,6 +17,8 @@ let chrome = ""
 let browser: Browser
 /** What the page asked of throne, in order. */
 const asked: string[] = []
+/** The streams that the page holds open now. */
+const held = new Set<string>()
 
 /** An answer handed on as this server sends it, which is not packed as it came. */
 const passed = (got: Response) =>
@@ -57,6 +59,10 @@ const site = Bun.serve<{ to: string; peer?: WebSocket }>({
       const headers = new Headers({ ...Object.fromEntries(request.headers), ...whose })
       headers.delete("host")
       const { method, body, signal } = request
+      if (request.headers.get("accept")?.includes("text/event-stream")) {
+        held.add(pathname)
+        signal.addEventListener("abort", () => held.delete(pathname))
+      }
       const got = await fetch(to, { method, headers, body, signal }).catch(
         // The page left before it was answered.
         () => new Response(null, { status: 502 }),
@@ -374,6 +380,9 @@ test("a bot that an agent made shows, is talked to on its page, asks there, and 
   await press(page, "Yes, look")
   await shows(page, "The buoy says: rough.")
   await shot("chat")
+  // A browser has six connections to a site over HTTP/1.1, and what a page holds open is taken from
+  // them: only what something is said on, or a message waits behind it.
+  expect([...held].toSorted()).toEqual(["/api/chat/stream", "/api/files/opened", "/api/fleet"])
 
   await page.goto(`${at}/bot/harbor/setup`)
   await shows(page, "Keep running")

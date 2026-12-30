@@ -56,5 +56,5 @@ export function importsIn(js: string): ReadonlyArray<Named> {
 }
 
 /** In the place of the server's jobs/scan.ts. */
-export const modulesIn = (code: string): ReadonlyArray<string> =>
+export const modulesIn = (code: string, _all?: boolean): ReadonlyArray<string> =>
   importsIn(javascript(code)).map((one) => one.module)

@@ -1,6 +1,6 @@
 // The shell in the person's browser, in a real Chrome over a cloud machine: an agent and its person
 // are at the same terminals, by throne's own tools and its own terminal face.
-import { afterAll, afterEach, beforeAll, expect, onTestFinished, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, expect, onTestFinished, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -262,10 +262,32 @@ afterAll(async () => {
 
 const ann = as(whose, true)
 const wrong: string[] = []
+/** What the shell wrote to the console, for a failure to show. */
+const lines: string[] = []
 const opened = async (path = "/agents"): Promise<Page> => {
   const page = await browser.newPage()
   page.on("pageerror", (error) => wrong.push(String(error)))
-  if (process.env.SAY) page.on("console", (one) => console.log("page:", one.text().slice(0, 300)))
+  page.on("console", (one) => {
+    const text = one.text().slice(0, 300)
+    if (text.startsWith("shell:")) lines.push(`${new Date().toISOString().slice(14, 23)} ${text}`)
+    if (process.env.SAY) console.log("page:", text)
+  })
+  await page.evaluateOnNewDocument(() => {
+    const keys: string[] = ((window as unknown as { keys: string[] }).keys = [])
+    addEventListener(
+      "keydown",
+      (event) => {
+        const { key, target } = event as KeyboardEvent
+        const all = document.querySelectorAll(".xterm")
+        const host = document.querySelector(".xterm-host")
+        const { tagName, className } = target as HTMLElement
+        keys.push(
+          `${Math.round(performance.now())} ${key} to ${tagName}.${className}, ${all.length} terminals, ${host?.classList.contains("opacity-50") ? "dimmed" : "bright"}`,
+        )
+      },
+      true,
+    )
+  })
   await page.goto(`http://127.0.0.1:${site.port}${path}`)
   return page
 }
@@ -282,6 +304,11 @@ const press = (page: Page, label: string) =>
       return one !== undefined
     }, label),
   )
+/** What a page's keys came to: where each went, and how its terminal stood. */
+const keysOf = (page: Page) =>
+  page
+    .evaluate(() => (window as unknown as { keys?: string[] }).keys?.join("\n") ?? "")
+    .catch(String)
 /** What the terminal on screen shows. */
 const screen = (page: Page) =>
   page.evaluate(() =>
@@ -302,8 +329,29 @@ const terminals = async (who = ann) =>
     one.address.startsWith("browser-"),
   )
 const type = async (page: Page, line: string) => {
-  await page.click(".xterm-screen")
+  // One that is drawn anew just then takes no click.
+  await until(async () => page.click(".xterm-screen").then(() => true))
   await page.keyboard.type(line)
+  await page.keyboard.press("Enter")
+}
+/** Types as a person does, who sees that the terminal takes keys, and that what they typed is there. */
+const typeSeen = async (page: Page, line: string) => {
+  await until(async () => {
+    await page.click(".xterm-screen")
+    return page.evaluate(
+      () =>
+        !document.querySelector(".xterm-host")!.classList.contains("opacity-50") &&
+        document.activeElement?.matches(".xterm-helper-textarea"),
+    )
+  })
+  await page.keyboard.type(line)
+  await until(async () => (await screen(page)).includes(line), 30_000).catch(async () => {
+    const core = await ann.tool("read_terminal", { address, lines: 50 })
+    throw new Error(
+      `LETTERS WERE LOST: the terminal looked ready and took "${line}", which never showed. That is a fault, and no release goes out with it.
+on screen:\n${(await screen(page)).trim()}\nherdr-core has:\n${core.text}\nkeys:\n${await keysOf(page)}\nthe shell said:\n${lines.join("\n")}\nerrors: ${wrong.join("\n")}`,
+    )
+  })
   await page.keyboard.press("Enter")
 }
 
@@ -342,6 +390,39 @@ let address = ""
 /** The agent that it was opened by, and the tab of the browser that has the shell. */
 let parent = ""
 let desk: Page
+/** The last ones are of other people's shells and other pages, and hers is closed for them. */
+let hers = true
+/**
+ * However the one before it ended, each begins with Ann signed in, and with her first terminal alone on
+ * a page that answers; the last ones with no page at all.
+ */
+beforeEach(async () => {
+  if (!address || !desk) return
+  await browser.setCookie({ name: "as", value: whose, domain: "127.0.0.1", path: "/" })
+  // What a page before it left open would hold the disk.
+  const others = async (kept?: Page) => {
+    for (const one of await browser.pages())
+      if (one !== kept && one.url() !== "about:blank") await one.close().catch(() => undefined)
+  }
+  if (!hers) {
+    await others()
+    return until(async () => (await terminals()).length === 0)
+  }
+  const answers = desk.isClosed()
+    ? false
+    : await Promise.race([
+        desk.evaluate(() => true).catch(() => false),
+        Bun.sleep(5000).then(() => false),
+      ])
+  if (!answers) {
+    await others()
+    desk = await opened(`/agent/${parent}`)
+    await shows(desk, /⇒/)
+  } else await others(desk)
+  for (const one of await terminals())
+    if (one.address !== address)
+      await ann.tool("close_terminal", { address: one.address }).catch(() => undefined)
+}, 120_000)
 test("Run that in a shell so I can see it: a terminal opens beside the agent, and it types there", async () => {
   script("Which machine", ["uname -a would say."])
   const page = await opened()
@@ -467,14 +548,29 @@ test("a line that is typed while the page is turned runs whole, and the page sho
   ] as const)
     for (const round of [0, 1, 2]) {
       await desk.setViewport(first)
-      await press(desk, "sh")
+      // The page hears of its width a moment later. Until then the tab bar is a wide page's, and a
+      // press there leaves the narrow one at the agent's side.
+      await until(() =>
+        desk.evaluate(() => {
+          const shown = document.querySelector(".pane-switch-on")
+          if (shown === null || shown.textContent.trim() === "sh") return shown !== null
+          const one = [...document.querySelectorAll<HTMLElement>(".pane-switch-item button")].find(
+            (b) => b.innerText.trim() === "sh",
+          )
+          one?.click()
+          return false
+        }),
+      )
       // Its terminal is drawn anew for a page of another width.
       await until(() =>
         desk.evaluate(() => {
           const screen = document.querySelector(".xterm-screen")
           return screen?.checkVisibility() === true && screen.textContent.includes("⇒")
         }),
-      )
+      ).catch(async () => {
+        const page = await desk.evaluate(() => `${innerWidth} wide: ${document.body.innerText}`)
+        throw new Error(`round ${round}, no terminal on the page, ${page}`)
+      })
       await type(desk, `clear; echo before; echo ${round}`)
       await shows(desk, new RegExp(`^before\\s*\n${round}\\s*\n.*⇒\\s*$`, "m"))
       for (const [n, key] of [...line].entries()) {
@@ -595,7 +691,7 @@ test("a disk that is still held is waited for; held for long, the terminal says 
   await until(() =>
     desk.evaluate(() =>
       document.body.innerText.includes(
-        "The shell didn't start: the disk is open elsewhere. Your files are safe in this browser",
+        "The shell didn't start: the disk is open elsewhere. It is tried again by itself. Your files are kept in this browser",
       ),
     ),
   )
@@ -605,6 +701,46 @@ test("a disk that is still held is waited for; held for long, the terminal says 
   await shows(desk, /⇒/)
   await type(desk, "cat n letter.txt")
   await shows(desk, /^42$[^]*^Dear$/m)
+}, 240_000)
+
+/** The page is ended by its browser, without a word to it, and comes again. */
+const ended = async () => {
+  const at = new URL(desk.url()).pathname
+  const devtools = await desk.createCDPSession()
+  void devtools.send("Page.crash" as never).catch(() => undefined)
+  await Bun.sleep(300)
+  void desk.close().catch(() => undefined)
+  desk = await opened(at)
+  await shows(desk, /⇒/)
+}
+test("what an agent's tool has answered is there, and a closed terminal stays closed, though the page is ended in the same moment", async () => {
+  const [kept] = await terminals()
+  const { address: closed } = await tool(ann, "start_terminal", { title: "to be closed" })
+  await until(async () => (await terminals()).length === 2)
+  // As long as it takes to be on the disk itself.
+  await Bun.sleep(1000)
+  lines.length = 0
+  const began = Date.now()
+  const did = await ann.tool("close_terminal", { address: closed })
+  expect(did.isError).toBe(false)
+  const took = Date.now() - began
+  await ended()
+  const there = (await terminals()).map((one: any) => one.address)
+  if (there.length !== 1)
+    throw new Error(
+      `${closed} was closed in ${took} ms (${did.text}) and is there again:\n${lines.join("\n")}`,
+    )
+  expect(there).toEqual([kept.address])
+  for (const n of [1, 2, 3]) {
+    does(`note down ${n}`, [
+      () => uses("send_terminal", { address: kept.address, text: `echo told-${n} > told` }),
+      "Noted.",
+    ])
+    await stands(ann, await start(ann, `note down ${n}`), "done")
+    await ended()
+    await type(desk, "clear; cat told")
+    await shows(desk, new RegExp(`^told-${n}\\s*$`, "m"), 60_000)
+  }
 }, 240_000)
 
 test("one tab has it, the next says so, and has it when the first is closed", async () => {
@@ -618,7 +754,7 @@ test("one tab has it, the next says so, and has it when the first is closed", as
   await until(async () => (await terminals()).length === 1, startMs)
   await second.reload()
   await shows(second, /⇒/)
-  await type(second, "cat n")
+  await typeSeen(second, "cat n")
   await shows(second, /^42$/m)
   desk = second
 }, 240_000)
@@ -1082,10 +1218,22 @@ test("connections, SSH and bytes a day are counted for the account, and the depl
     return two.there.has(id)
   })
   two.socket.close()
-  await Bun.sleep(300)
-
-  // SSH is three in a minute here, by whichever name and relay.
   const three = await relay()
+  // The lines of the one that was closed are given back.
+  await until(async () => {
+    const id = 70 + Object.keys(three.closed).length
+    three.socket.send(to(id))
+    await Bun.sleep(200)
+    if (!three.there.delete(id)) return false
+    three.socket.send(packet(4, id))
+    return true
+  })
+  for (const id of Object.keys(three.closed)) delete three.closed[Number(id)]
+
+  // SSH is three in a minute here, by whichever name and relay. It is counted by the clock's minutes:
+  // one that turned between these would begin to count anew.
+  const left = 60_000 - (Date.now() % 60_000)
+  if (left < 10_000) await Bun.sleep(left + 100)
   for (const id of [11, 12, 13, 14]) three.socket.send(to(id, `n-${id}.example.org`, 22))
   await until(async () => Object.keys(three.closed).length + three.there.size === 4)
   expect([three.there.size, three.closed[14]]).toEqual([3, throttled])
@@ -1215,6 +1363,7 @@ test("the person opens one of their own, and closes it", async () => {
 }, 240_000)
 
 test("a browser that can't run it says so in one sentence, and the agent does nothing else instead", async () => {
+  hers = false
   await desk.close()
   await until(async () => (await terminals()).length === 0)
   const old = await browser.newPage()
@@ -1566,10 +1715,9 @@ test("a terminal comes in the browser where it was asked for, and one that sleep
     await shows(phone, /⇒/)
     expect(await its()).toEqual(["browser-iphone/t1", "browser-linux/t1"])
     // They are told once, before they look for their files.
-    const plain = async () => (await screen(phone)).replaceAll("\n", "")
-    expect(await plain()).toContain(
-      "Files you made in Chrome on Linux are not here: each browser has its own.",
-    )
+    // Their terminal is drawn anew as it gets the phone's width, and is empty for a moment.
+    const told = "Files you made in Chrome on Linux are not here: each browser has its own."
+    await until(async () => (await screen(phone)).replaceAll("\n", "").includes(told))
     if (process.env.SHOTS) await phone.screenshot({ path: `${process.env.SHOTS}/greeting.png` })
     await type(phone, "clear; ls; echo looked")
     await shows(phone, /^looked$/m)

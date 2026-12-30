@@ -1,6 +1,6 @@
 // The way to throne of a page's shell, by a clock of the test's own (what runs there is tested in a real
 // browser, packages/cloud/test/shell.test.ts).
-import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest"
 import { Pace } from "./pace.ts"
 
 class Socket extends EventTarget {
@@ -39,6 +39,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 const minute = 60_000
+// The first of these loads much of the page, which takes its time on a busy computer.
+beforeAll(async () => {
+  await import("../machines/machines.ts")
+  await import("./shell.ts")
+}, 60_000)
 
 test("a page's way to throne is opened anew every nine minutes, and until that comes about", async () => {
   const { setSaid } = await import("../machines/machines.ts")
@@ -145,7 +150,9 @@ test("terminals that were there are there again, however often their Linux did n
   // The page says why, once it is no matter of a moment, until it is there.
   expect(said).toEqual([
     undefined,
-    expect.stringMatching(/^The shell didn't start: the shell has stopped\. Your files are safe/),
+    expect.stringMatching(
+      /^The shell didn't start: the shell has stopped\. It is tried again by itself\./,
+    ),
     undefined,
   ])
   // It stops by itself, and is begun once more.
@@ -168,4 +175,50 @@ test("what goes on changing is told at once, then ever more seldom, and at once 
   expect(told.slice(0, 8)).toEqual([0, 2, 6, 14, 30, 62, 122, 182])
   expect(told.length).toBeLessThan(16)
   expect(pace.due(700_000)).toBe(700_000)
+})
+
+test("what came of it is said once it is on the disk, an error as well", async () => {
+  const said: any[] = []
+  vi.spyOn(Socket.prototype, "send").mockImplementation(
+    ((text: string) => void said.push(JSON.parse(text))) as never,
+  )
+  const settles: Array<() => void> = []
+  const linux = {
+    ...aLinux(async () => ({
+      ...answers(),
+      call: async (method: string) => {
+        // herdr-core has forgotten it by the time that it says what came of it.
+        if (method === "terminal.kill")
+          throw Object.assign(new Error("no terminal t1"), { kind: "not_found" })
+        return answers().call(method)
+      },
+    })),
+    settle: () => new Promise<void>((done) => void settles.push(done)),
+  }
+  vi.doMock("./boot.ts", () => ({ startLinux: async () => linux }))
+  const { setSaid } = await import("../machines/machines.ts")
+  const { offerShell } = await import("./shell.ts")
+  setSaid(["GET shell"])
+  offerShell()
+  await vi.advanceTimersByTimeAsync(10)
+  const [socket] = Socket.all
+  socket!.letIn()
+  const asks = async (id: string, method: string) => {
+    const data = JSON.stringify({ id, method, params: { terminal: "t1" } })
+    socket!.dispatchEvent(new MessageEvent("message", { data }))
+    await vi.advanceTimersByTimeAsync(100)
+    return said.find((one) => one.id === id)
+  }
+  expect(await asks("a", "terminal.kill")).toBeUndefined()
+  settles.pop()!()
+  await vi.advanceTimersByTimeAsync(10)
+  expect(said.find((one) => one.id === "a").error.kind).toBe("not_found")
+  expect(await asks("b", "terminal.keys")).toBeUndefined()
+  settles.pop()!()
+  await vi.advanceTimersByTimeAsync(10)
+  expect(said.find((one) => one.id === "b").result).toBeDefined()
+  // What only looks has nothing to wait for.
+  expect((await asks("c", "terminal.get")).result).toBeDefined()
+  expect(settles).toEqual([])
+  linux.end()
 })

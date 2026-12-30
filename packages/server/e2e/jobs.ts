@@ -800,6 +800,58 @@ async function webhooks(s: System) {
   )
   await refused(await post(github.webhook.path, push), 401, /X-Hub-Signature-256/)
 
+  // A service with a way of its own: the job's webhook.ts answers what it asks first, checks what it
+  // signs, and the caller has the run's answer. No run is begun for anybody else.
+  await s.tool("create_job", {
+    name: "checked",
+    code: `import { Effect } from "effect"
+import { Script } from "throne"
+export default Script.make("checked", { run: (input: any) => Effect.succeed({ status: 201, headers: { "x-seen": "yes", location: "/" }, body: "<b>" + input.text + "</b>" }) })
+`,
+    files: {
+      "webhook.ts": `import { accept, answer, check, refuse, signed } from "throne/webhook"
+export default check(({ headers, body, bytes }, secrets) => {
+  const said = JSON.parse(body)
+  if (said.ask) return answer({ body: { was: said.ask, sees: Object.keys(headers), secrets: Object.keys(secrets) } })
+  const time = headers["x-time"]
+  return signed({ secret: "shared", signature: headers["x-mac"], message: [time ?? "", ".", bytes], time }) ? accept() : refuse("not signed")
+})
+`,
+    },
+  })
+  const own = await s.tool<{ webhook: { path: string; url: string }; trigger: { id: string } }>(
+    "add_trigger",
+    { job: "checked", kind: "webhook", config: { check: true, answer_seconds: 10 } },
+  )
+  assert.ok(own.webhook.url.endsWith(own.webhook.path))
+  const asked = await post(own.webhook.path, JSON.stringify({ ask: "c1" }), {
+    cookie: "CF_Authorization=x",
+    "cf-access-jwt-assertion": "x",
+  })
+  const heard = (await asked.json()) as { was: string; sees: string[]; secrets: string[] }
+  assert.deepEqual([asked.status, heard.was, heard.secrets], [200, "c1", []])
+  assert.ok(!heard.sees.some((one) => /cookie|^cf-/.test(one)), heard.sees.join(" "))
+  await refused(await post(own.webhook.path, "{}"), 401, /^{"error":"refused"}$/)
+  const sent = JSON.stringify({ text: "ebb" })
+  const time = String(Math.floor(Date.now() / 1000))
+  const mac = createHmac("sha256", "shared").update(`${time}.${sent}`).digest("hex")
+  const answered = await post(own.webhook.path, sent, { "x-time": time, "x-mac": mac })
+  assert.deepEqual(
+    [
+      answered.status,
+      answered.headers.get("x-seen"),
+      answered.headers.get("location"),
+      await answered.text(),
+    ],
+    [201, "yes", null, "<b>ebb</b>"],
+  )
+  assert.match(answered.headers.get("content-type")!, /^text\/plain/)
+  assert.deepEqual(
+    await (await post(own.webhook.path, sent, { "x-time": time, "x-mac": mac })).json(),
+    { already: true },
+  )
+  assert.equal((await s.tool<{ runs: Run[] }>("list_runs", { job: "checked" })).runs.length, 1)
+
   // A flood: past its burst, a trigger answers 429 with when to come back.
   const flooded = await s.tool<Made>("add_trigger", { job: "hooked", kind: "webhook" })
   const answers = []

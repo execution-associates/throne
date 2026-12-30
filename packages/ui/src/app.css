@@ -2082,11 +2082,6 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
   }
 }
 
-/* The Inbox's icon while anything waits: heavier than the other icons (InboxButton). */
-.inbox-full .glyph {
-  stroke-width: 1.9;
-}
-
 /* The file viewer's line numbers: as wide as the last line's number
    (--files-gutter, set by FilesFace's Lines), plus their padding. */
 .files-gutter {

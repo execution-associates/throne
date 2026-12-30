@@ -284,7 +284,9 @@ export const LoadTranscript = Command.make(
   { args: { address: Schema.String, after: Schema.String } },
   ({ address, after }) =>
     Effect.promise(async () => {
-      const read = await client.loadTranscript(address, after)
+      const read = await client.oneAtATime(`transcript ${address} ${after}`, () =>
+        client.loadTranscript(address, after),
+      )
       return read.ok
         ? AppMessage.LoadedTranscript({
             address,
@@ -1421,10 +1423,8 @@ export const LoadSdkStream = Command.make(
   { args: { address: Schema.String, after: Schema.Number } },
   ({ address, after }) =>
     Effect.promise(async () => {
-      const answer = await request(
-        "GET",
-        `/api/terminals/${encodeURIComponent(address)}/stream?after=${after}`,
-      )
+      const url = `/api/terminals/${encodeURIComponent(address)}/stream?after=${after}`
+      const answer = await client.oneAtATime(url, () => request("GET", url))
       if (!answer.ok) return Component.noop
       const body = answer.body as {
         events?: ReadonlyArray<unknown>

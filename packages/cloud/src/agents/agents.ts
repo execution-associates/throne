@@ -151,7 +151,7 @@ class Archive extends ParkedAgents {
 /** What allows something, or says on whose key: the person does it, on throne's own page. No client, no tool. */
 const personal = new Set(
   `answer_permission press_dialog_key answer_question answer_questions
-  set_allowed_tools set_model_key`.split(/\s+/),
+  answer_bot set_allowed_tools set_model_key`.split(/\s+/),
 )
 const onlyThem = "Only the person allows this, on throne's own page."
 /** An ask that ran out wakes its agent: soon after soon, and it would never sleep. */
