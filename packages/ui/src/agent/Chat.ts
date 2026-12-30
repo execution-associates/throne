@@ -47,6 +47,7 @@ import { AgentCard, AskCard } from "../now/Cards.ts"
 import { PromptSlots } from "./ModPanes.ts"
 import { ModelPicker } from "../ui/ModelPicker.ts"
 import {
+  gaveBack,
   agentAsks,
   type InboxLine,
   inboxLines,
@@ -1130,6 +1131,12 @@ const Prompt = (
   const inbox =
     event.kind === "user" && images.length === 0 ? inboxLines(event.text ?? "") : undefined
   if (inbox) return InboxAnswers(h, model, inbox, index)
+  // Throne's word to the agent about what the person did, and not theirs.
+  if (event.kind === "user" && gaveBack(event.text))
+    return h.p
+      .key(`p${index}`)
+      .class("chat-prompt chat-gave-back text-center text-12 text-muted")
+      .children("You gave the browser back")
   // Blocks a harness wrapped in tags (a job's post, a peer's message, a
   // reminder) and throne's own sent messages are metadata: each folds into
   // one line. Only the person's own words read as their bubble.
@@ -1238,7 +1245,7 @@ const spokenOf = (text: string): string => {
 
 /** The last thing the person sent, as the pinned strip shows it: its start, its images counted. */
 export const lastPrompt = (events: ReadonlyArray<ChatEvent>) => {
-  const last = events.findLast((event) => event.kind === "user")
+  const last = events.findLast((event) => event.kind === "user" && !gaveBack(event.text))
   if (!last) return undefined
   const paths = imagePaths(last.text ?? "")
   const images = (last.images?.length ?? 0) + paths.length

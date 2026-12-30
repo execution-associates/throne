@@ -9,14 +9,14 @@ describe("Settings › Connections › Your agents' browser", () => {
       const s = yield* HtmlScene.make(BrowserPanel, {})
       const about = { minutes: 12, most: 60, kept: true }
       s.resolve(ReadBrowser, BrowserMessage.Read({ about }))
-      s.expect(HtmlLocator.role("status")).toHaveText(/^Open for 12 of 60 minutes today/)
+      s.expect(HtmlLocator.role("status")).toHaveText(/^It was open for 12 of the 60 minutes/)
       s.click(HtmlLocator.role("button", { name: "Forget sign-ins" })).expectExact(ForgetSignIns)
       // Nothing is said to be gone that may be there still.
       s.resolve(ForgetSignIns, BrowserMessage.Read({ about: null }))
       s.expect(HtmlLocator.role("alert")).toHaveText(/did not answer/)
       s.click(HtmlLocator.role("button", { name: "Forget sign-ins" })).expectExact(ForgetSignIns)
       s.resolve(ForgetSignIns, BrowserMessage.Read({ about: { ...about, kept: false } }))
-      s.expect(HtmlLocator.role("status")).toHaveText(/It keeps no sign-ins/)
+      s.expect(HtmlLocator.role("button", { name: "Forget sign-ins" })).toBeAbsent()
     }),
   )
 })

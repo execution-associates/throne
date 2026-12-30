@@ -646,10 +646,10 @@ export class Agents {
   /** The person gave the browser back to an agent that waits for it. */
   async browserBack(address: string): Promise<void> {
     if (!this.core.fleet().terminals.some((one) => one.address === address)) return
-    await speakAs({ by: "other", own: true }, () =>
+    await speakAs({ by: "other", own: true, same: true }, () =>
       this.core.call("terminal.send", {
         terminal: address,
-        text: "[throne browser] The person gave the browser back to you. Read the page with browser_read, and go on with what you were at.",
+        text: "[throne browser] The person gave the browser back to you. Read the page with browser_read, and go on with what you were at. If there was nothing more to do there, end your turn with a word about what you see.",
       }),
     )
   }

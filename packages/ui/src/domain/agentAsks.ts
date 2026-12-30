@@ -87,6 +87,10 @@ export interface InboxLine {
   readonly text: string
 }
 
+/** The line that throne sends an agent as the person gives its browser back (cloud/src/agents/agents.ts). */
+export const gaveBack = (text: string | undefined): boolean =>
+  text?.startsWith("[throne browser] ") === true
+
 const inboxPattern =
   /^\[(?:throne|lasso) inbox\]\s+(\S+)\s+(?:(dismissed|expired)|answered\s+(\S+)(?:\s+(.*))?)$/ // former-name
 

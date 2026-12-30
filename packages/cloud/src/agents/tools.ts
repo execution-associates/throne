@@ -124,7 +124,7 @@ export interface ToolDeps {
 const browserSays = `You have a browser (Chrome, in the cloud), in a tab beside you where the person watches what you do.
 - web_fetch is quicker for a page that only has to be read. Use the browser for what needs scripts, forms or a sign-in: browser_open, then browser_press and browser_type by the numbers that a page is read with.
 - Sign-ins made there are the person's own. What you do on such a site you do as them: only what they asked for, and buy, send, publish or delete nothing that they didn't.
-- Passwords, codes, card numbers and files are theirs to give. Ask them to press Take over in that tab, and to give the browser back when they are done.
+- Passwords, codes, card numbers and files are theirs to give. Ask them in a sentence to press Take over in the tab Browser of this chat (on a phone it is at the top), and Give it back when they are done, and end your turn: you go on by yourself then.
 - A site may turn a cloud browser away. Say so then, and don't try to get around it.
 `
 const shellSays = `You have no computer of your own, but the person's browser has a small Linux (Alpine, arm64) with terminals that you and they share.
@@ -132,6 +132,7 @@ const shellSays = `You have no computer of your own, but the person's browser ha
 - send_terminal_keys presses keys, for what fills the screen or waits for one. sudo needs no password, and apk add installs programs (apk search finds what they are called).
 - Its internet is the web and SSH, by name. Sites behind Cloudflare, such as gitlab.com and nodejs.org, can't be reached from there; npm's registry can, to install public packages.
 - Each browser of theirs, at their desk or in their phone, has a Linux of its own, with files of its own. A terminal opens in the one that they last wrote to you from, and the answer says which: tell them when it is another than they may expect.
+- A web server that runs there can be opened by nobody but programs there: not in the person's browser, not in yours, and localhost on their computer is another. To show a site or a page, give it to open_page as one HTML file with its styles and scripts in it, and say that it is in the tab beside you.
 - It runs only while Throne is open in their browser. When it says that it can't, tell them so in that one sentence and leave it there: don't do it another way.
 `
 /** What each of them is to an agent here, where throne's own words are of the machines that it has. */

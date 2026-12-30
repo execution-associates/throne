@@ -4,6 +4,7 @@
 // screen, whose Open shows the ask in the Inbox's carousel, on that agent's
 // asks alone when an agent asked it.
 // The session on screen says here, too, that nothing masks saved secrets in it.
+import { byOwnClock } from "../domain/time.ts"
 import type { Html } from "effect/ui/html"
 import { type Ask, askerOf } from "../domain/chat.ts"
 import { askPage, paneShown } from "../agent/Pane.ts"
@@ -181,7 +182,7 @@ export const Toasts = (h: Html.H<AppMessage>, model: AppModel) => {
                   .children(ask.alert ? "Throne alert" : `${askerOf(ask) || "A bot"} asks`),
                 h.span
                   .class("toast-question line-clamp-2 text-strong wrap-anywhere")
-                  .children(ask.question),
+                  .children(byOwnClock(ask.question)),
               ),
             h.span.class("flex flex-none items-center gap-1").children(
               h.button

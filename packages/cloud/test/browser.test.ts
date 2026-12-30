@@ -453,6 +453,8 @@ test("an agent works in a tab beside it; the person takes the browser, signs in,
     )
     throw error
   })
+  // It was refused the password, and waits: that is said beside the page.
+  await shown(page, "Your agent needs you here.")
   await picture(page, "watch")
   await press(page, "Take over")
   await shown(page, "You have the browser.")
@@ -473,6 +475,7 @@ test("an agent works in a tab beside it; the person takes the browser, signs in,
   await until(async () => shop.logins.length > 0)
   expect(shop.logins).toEqual(["ann/s3cret-Pa55"])
   await press(page, "Give it back")
+  await shown(page, "Your agent has the browser again, and answers in the chat.")
 
   // It hears that by itself, and goes on as them.
   await until(async () => shop.orders.length > 0)
@@ -480,6 +483,10 @@ test("an agent works in a tab beside it; the person takes the browser, signs in,
   expect(shop.orders).toEqual(["ann"])
   const all = await said(ann, agent)
   expect(all).toContain("[throne browser] The person gave the browser back to you.")
+  // It goes on as the person's own turn, and on the page that line is not one of their messages.
+  expect(onDisk("cloud_sessions").map((one) => one.alone)).toEqual([0])
+  await shown(page, "You gave the browser back")
+  expect(await page.evaluate(() => document.body.innerText)).not.toContain("[throne browser]")
   expect((await answers(agent)).at(-2)).toContain("Your lamp is on its way.")
   const kept = JSON.parse((await answers(agent)).at(-1)!) as { path: string }
   const file = await ann.get(`/api/file/raw?path=${encodeURIComponent(kept.path)}`)

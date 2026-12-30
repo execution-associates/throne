@@ -4,6 +4,7 @@
 // what they tap and type goes to the page then, and nowhere else.
 import { Effect, Schema, Stream } from "effect"
 import { Mount } from "effect/ui"
+import { byOwnClock } from "../domain/time.ts"
 import { buttonClass } from "../ui/Button.ts"
 
 interface State {
@@ -13,6 +14,8 @@ interface State {
   readonly held: boolean
   /** Another agent has it. */
   readonly other: boolean
+  /** The agent was refused something that only the person does, and waits. */
+  readonly waits: boolean
   /** Sign-ins are kept. */
   readonly kept: boolean
   /** Why it was closed. */
@@ -95,9 +98,18 @@ export const ShowBrowser = Mount.makeStream(
           const says = el("p", "min-w-0 flex-1 text-13 text-strong")
           says.setAttribute("role", "status")
           says.textContent = "You have the browser. The agent neither sees nor touches it."
+          /** They gave it back just now: what comes of it is in the chat, which a phone doesn't show beside. */
+          let gave = false
+          let gone: ReturnType<typeof setTimeout> | undefined
           const done = button("Give it back", "primary", () => {
             sink.blur()
             say({ done: true })
+            gave = true
+            clearTimeout(gone)
+            gone = setTimeout(() => {
+              gave = false
+              show()
+            }, 20_000)
           })
           state_.append(says, forget, done)
           const stage = el("div", "browser-stage relative min-h-0 flex-1 overflow-hidden bg-stage")
@@ -156,15 +168,23 @@ export const ShowBrowser = Mount.makeStream(
           }
           const show = () => {
             const mine = state?.held === true
-            state_.hidden = !mine
+            const waits = !mine && state?.waits === true
+            const thanks = !mine && !waits && gave
+            state_.hidden = !mine && !waits && !thanks
+            done.hidden = !mine
+            take.className = buttonClass(waits ? "primary" : "secondary")
             // While the browser and the page say different things of where it is.
             const lost = mine && state?.open === true && state.url === ""
             says.textContent = lost
               ? "Where this page is can't be told just now. Type nothing of yours into it."
-              : "You have the browser. The agent neither sees nor touches it."
+              : waits
+                ? "Your agent needs you here. Take over, do what it asked for, and give the browser back."
+                : thanks
+                  ? "Thank you. Your agent has the browser again, and answers in the chat."
+                  : "You have the browser. The agent neither sees nor touches it."
             says.classList.toggle("text-warn", lost)
             address_.placeholder = lost ? "Address unknown" : ""
-            forget.hidden = state?.kept !== true
+            forget.hidden = !mine || state?.kept !== true
             take.hidden = mine || state === undefined || state.other
             back.hidden = !mine
             keys.hidden = !mine || !touch
@@ -177,7 +197,10 @@ export const ShowBrowser = Mount.makeStream(
                 ? "Another agent has the browser. There is one, and it comes here once this agent uses it."
                 : mine
                   ? "Opening the page…"
-                  : (state.why ?? "The browser is closed. It opens again when it is used.")
+                  : byOwnClock(
+                      state.why ??
+                        "The browser is closed, as nobody was using it. Your agent opens it when it needs it, or press Take over.",
+                    )
             }
             fit()
           }

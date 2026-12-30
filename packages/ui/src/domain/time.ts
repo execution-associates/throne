@@ -181,3 +181,11 @@ export const nextFire = (cron: string, now: number): number | null => {
   }
   return null
 }
+
+/** A day of limits begins at 00:00 UTC, which says little to most people: here it is the time by their own clock. */
+export const byOwnClock = (text: string, now = Date.now()): string =>
+  text.replaceAll("00:00 UTC", () => {
+    const day = 24 * 60 * 60_000
+    const next = new Date((Math.floor(now / day) + 1) * day)
+    return next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+  })

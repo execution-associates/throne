@@ -289,6 +289,32 @@ test("whoever wrote on a page is not forgotten with the object, and a dead brows
   expect(dead.kv.has("session")).toBe(false)
 })
 
+test("whoever asked them in its own words goes on once they did something there, and not once they only looked", async () => {
+  const it = far()
+  const told = mock(async () => {})
+  it.guard.browserBack = told
+  const view = it.looks("a")
+  await it.browser.go("a", "https://shop.example")
+  view.say({ take: true })
+  await Bun.sleep(50)
+  view.say({ wheel: { x: 5, y: 5, dx: 0, dy: 40 } })
+  view.say({ done: true })
+  await Bun.sleep(100)
+  expect(told).not.toHaveBeenCalled()
+  view.say({ take: true })
+  await Bun.sleep(50)
+  view.say({ tap: { x: 5, y: 5, n: 1 } })
+  view.say({ done: true })
+  await Bun.sleep(100)
+  expect(told.mock.calls as unknown[]).toEqual([["a"]])
+  // And what they did then counts for that time alone.
+  view.say({ take: true })
+  await Bun.sleep(50)
+  view.say({ done: true })
+  await Bun.sleep(100)
+  expect(told).toHaveBeenCalledTimes(1)
+})
+
 test("taken again while it was still being given back: the agent hears once it is", async () => {
   let slow = false
   const it = far(async ({ method }) => {

@@ -300,7 +300,7 @@ export class Turns {
   /** Something is said to it, by who.ts's speaker: it reads it now, or at its next step. */
   async say(session: string, given: string, voice?: Voice): Promise<void> {
     const { db } = this.deps
-    const { by, depth, own } = speaker()
+    const { by, depth, own, same } = speaker()
     // The one place where words become a line of a conversation.
     const said = own || voice !== undefined ? ownMarks(given) : unmarked(given)
     const lasts = (await this.deps.about(session)) !== undefined
@@ -310,7 +310,7 @@ export class Turns {
       if (by !== "other")
         await db.run("UPDATE cloud_sessions SET alone=0, steps=0 WHERE id=?", session)
       // What comes to a bot while it is at the person's own turn takes nothing from that.
-      else
+      else if (!same)
         await db.run(
           `UPDATE cloud_sessions SET alone=alone+1 WHERE id=?${lasts ? " AND NOT (going=1 AND alone=0)" : ""}`,
           session,
@@ -329,7 +329,7 @@ export class Turns {
         'INSERT INTO cloud_inputs(session,text,"by",depth) VALUES(?,?,?,?)',
         session,
         said,
-        voice ?? (by === "person" ? "person" : "other"),
+        voice ?? by,
         depth,
       )
       await db.run("UPDATE cloud_sessions SET going=1, tries=0 WHERE id=?", session)

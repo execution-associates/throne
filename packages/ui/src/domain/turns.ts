@@ -161,6 +161,46 @@ const kindOf = (name: string): ToolKind => {
   return "other"
 }
 
+/** What an agent in the cloud does in its browser and in the person's shell, as one would say it. */
+const verbsOfOwn = {
+  open: ["Opening", "Opened", "Tried to open"],
+  read: ["Reading", "Read", "Tried to read"],
+  press: ["Pressing", "Pressed", "Tried to press"],
+  type: ["Typing", "Typed", "Tried to type"],
+  picture: ["Taking", "Took", "Tried to take"],
+  run: ["Running", "Ran", "Tried to run"],
+} as const
+const inWords = (
+  name: string,
+  input: Record<string, unknown>,
+): readonly [keyof typeof verbsOfOwn, target: string, context?: string] | undefined => {
+  switch (name) {
+    case "browser_open": {
+      const url = text(input.url)
+      const at = URL.parse(url) ?? URL.parse(`https://${url}`)
+      return ["open", at?.host || url || "a page", "in the browser"]
+    }
+    case "browser_read":
+      return ["read", "the page", "in the browser"]
+    case "browser_press":
+      return ["press", "something on the page", "in the browser"]
+    case "browser_type":
+      return ["type", `"${text(input.text)}"`, "in the browser"]
+    case "browser_picture":
+      return ["picture", "a picture of the page"]
+    case "start_terminal":
+      return ["open", "a terminal"]
+    case "send_terminal":
+      return ["run", commandHead(text(input.text)), "in the terminal"]
+    case "read_terminal":
+      return ["read", "the terminal"]
+    case "send_terminal_keys":
+      return ["press", "keys", "in the terminal"]
+    default:
+      return undefined
+  }
+}
+
 const parse = (input: string | undefined): Record<string, unknown> => {
   if (!input) return {}
   try {
@@ -273,6 +313,12 @@ export const toolLabel = (event: ChatEvent): ToolLabel => {
           context: "",
           detail: "",
         }
+      }
+      const own = inWords(name, input)
+      if (own) {
+        const [how, target, context = ""] = own
+        const [now, then, not] = verbsOfOwn[how]
+        return { ...base, verb: failed ? not : running ? now : then, target, context, detail: "" }
       }
       if (name === "ask" || name === "AskUserQuestion") {
         return {

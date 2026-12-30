@@ -48,7 +48,7 @@ const endMs = 1500
 const taken =
   "The person has the browser now, and you neither see nor touch it until they give it back. You get a message then: do something else, or say that you wait and end your turn."
 const theirs =
-  "Say what is needed, ask them to press Take over in the browser's tab beside you, to do it there and to give the browser back, and end your turn: you get a message then."
+  "Say what is needed, ask them to press Take over in the tab Browser of this chat, to do it there and to press Give it back, and end your turn: you get a message then."
 
 type Dialled = WebSocket & { accept(): void }
 interface Tab {
@@ -722,6 +722,7 @@ export class Browser extends DurableObject<Env> {
   }
   private refuse(agent: string, why: string): Answer {
     this.put("waits", agent)
+    this.tell()
     return { says: `${why} ${theirs}` }
   }
 
@@ -741,6 +742,7 @@ export class Browser extends DurableObject<Env> {
     const url = others ? undefined : this.get<string>("url")
     this.hand++
     this.put("held", { since: Date.now() } satisfies Held)
+    this.put("did", undefined)
     this.last = 0
     this.touched()
     const front = this.tabs.at(-1)
@@ -770,13 +772,20 @@ export class Browser extends DurableObject<Env> {
   private knows(tab: Tab) {
     if (!tab.theirs) void this.use(tab, always, "know").catch(() => {})
   }
+  /** The person did more with it than look. */
+  private does() {
+    if (this.get<boolean>("did") !== true) this.put("did", true)
+  }
   private async back() {
     this.hand++
     this.put("held", undefined)
     // One that came after what they did, as after a sign-in, has nothing of theirs in it.
     for (const tab of this.tabs) tab.theirs ||= tab.touched === true
     const agent = this.lease?.agent
-    const waits = this.get<string>("waits")
+    // One that was refused something waits for it. One that asked them in its own words has ended its
+    // turn as well: it goes on once they did something here. Who only looked sets nobody to work.
+    const waits =
+      this.get<string>("waits") ?? (this.get<boolean>("did") === true ? agent : undefined)
     this.put("waits", undefined)
     if (agent) this.put("lease", { agent, last: Date.now() } satisfies Lease)
     this.last = 0
@@ -785,7 +794,6 @@ export class Browser extends DurableObject<Env> {
     await this.save().catch(() => {})
     // They took it again meanwhile: it is told once they are done.
     if (this.held) return waits === undefined ? undefined : this.put("waits", waits)
-    // Only one that waits for it is told: another would begin to work again unasked.
     if (waits !== undefined) await this.guard.browserBack(waits)
   }
 
@@ -832,6 +840,9 @@ export class Browser extends DurableObject<Env> {
         else storage[got.origin] = got.items
       }),
     )
+    // Nothing is kept of who was signed in nowhere, and nobody is told that something is.
+    if (cookies.length === 0 && Object.keys(storage).length === 0)
+      return this.put("kept", undefined)
     this.put(
       "kept",
       this.sealer.seal(JSON.stringify(fitting({ at: Date.now(), cookies, storage }))),
@@ -1011,6 +1022,7 @@ export class Browser extends DurableObject<Env> {
         url: mine ? this.address() : "",
         held: mine && held !== undefined,
         other: !mine && this.socket !== undefined,
+        waits: mine && this.get<string>("waits") === agent,
         kept: this.keeps(),
         why: this.get<string>("why") ?? null,
         w: this.size.w,
@@ -1201,6 +1213,7 @@ export class Browser extends DurableObject<Env> {
     const { tab } = this
     const { session } = tab
     if (!said.wheel) {
+      this.does()
       tab.touched = true
       tab.wrote.add(bare(tab.at))
     }
@@ -1238,6 +1251,7 @@ export class Browser extends DurableObject<Env> {
     if (!this.held || !this.socket || this.lease?.agent !== agent) return
     this.touched()
     const still = this.persons()
+    if (typeof said.go === "string" || said.back) this.does()
     if (typeof said.go === "string") {
       const no = await this.navigate(said.go, still)
       if (no) throw new Error(no)

@@ -220,7 +220,7 @@ granted to each caller.
       begun in still stands (`Still`), so what the agent had begun ends there, and it gets no word of the
       page until they give it back. What they type is not kept or logged, and what they left in the
       fields of a page that they give back is not told. The address shown is what the browser and the
-      page's own frame both say. An agent that waited is told, by a line that begins `[throne browser]`.
+      page's own frame both say. As they give it back the agent is told, by a line that begins `[throne browser]`, where it was refused something or they did something there; who only looked sets nobody to work.
     - Sign-ins (cookies, and what sites on screen keep in `localStorage`) are sealed as the browser
       closes, with a key made of `SEALING_KEY` for this machine that the machine itself has not, and
       put back into the next one. They go after 30 days without use, with Forget sign-ins (beside the page,

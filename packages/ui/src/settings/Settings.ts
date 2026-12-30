@@ -1,7 +1,7 @@
 import { Icon } from "../icons.ts"
 import type { Html } from "effect/ui/html"
 import { machineOf, ownAgents, isTerminal } from "../domain/fleet.ts"
-import { agentsInTerminals, says } from "../machines/machines.ts"
+import { agentsInTerminals } from "../machines/machines.ts"
 import { GatewaySection } from "../gateway/GatewaySection.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
@@ -107,7 +107,7 @@ const Section = (
       return SettingList(
         h,
         linked() && LinkPanel(h, { props: {} }),
-        says("GET browser") && BrowserPanel(h, { props: {} }),
+        BrowserPanel(h, { props: { open } }),
         ConnectionPages(h, { props: {} }),
         LinkedVaultsPanel(h, { props: { open }, onEmit }),
         CalendarPanel(h, { props: { open, now: model.now }, onEmit }),
@@ -221,7 +221,11 @@ export const SettingsView = (
                   : [
                       Back(h, settingsRoute(), "Settings", true),
                       h.h2.class("mb-3 text-16 font-medium text-strong").children(sectionLabel(at)),
-                      h.div.key(at).children(Section(h, model, at, row)),
+                      // Which rows there are is known once the machine has said what it can: they are
+                      // made anew then.
+                      h.div
+                        .key(`${at}:${model.world.fleetLoaded}`)
+                        .children(Section(h, model, at, row)),
                     ],
               ),
           ),

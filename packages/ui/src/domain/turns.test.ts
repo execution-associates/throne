@@ -108,6 +108,24 @@ describe("a session as turns", () => {
 })
 
 describe("a tool call as a row", () => {
+  it("says what an agent does in its browser and in a shell, and no tool's name", () => {
+    const words = (name: string, input: Record<string, unknown>, more = {}) => {
+      const { verb, target, context } = toolLabel({ ...tool(name, input), ...more })
+      return [verb, target, context].filter(Boolean).join(" ")
+    }
+    expect(words("browser_open", { url: "air.example.org/x" })).toMatch(
+      /^Open(ing|ed) air\.example\.org in the browser$/,
+    )
+    expect(words("browser_type", { ref: 3, text: "San Diego" })).toContain(
+      '"San Diego" in the browser',
+    )
+    expect(words("start_terminal", {})).toContain("a terminal")
+    expect(words("send_terminal", { text: "cd x && ls -la" })).toContain("ls -la in the terminal")
+    expect(words("browser_press", { ref: 1 }, { failed: true })).toBe(
+      "Tried to press something on the page in the browser",
+    )
+  })
+
   it("names a question once, live and after the answer is recorded", () => {
     expect(toolLabel({ kind: "tool", name: "ask" })).toMatchObject({
       verb: "Asking",
