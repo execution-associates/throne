@@ -2,6 +2,7 @@
 // (core.ts) whose terminals are these agents, their turns (turns.ts), and the asks and dialogs with
 // which they reach the person. Everything the page and /mcp show of them comes through here.
 import type { CloudBots } from "../bots/bots.ts"
+import type { StartAsked } from "../jobs/jobs.ts"
 import type { Most, Refusal } from "../limits.ts"
 import type { Db } from "@throne/chat-server/pg"
 import { attention, browserLabel } from "@throne/protocol"
@@ -578,13 +579,10 @@ export class Agents {
   }
 
   /** Starts one for a job's run. */
-  async start(
-    { prompt, title }: { prompt: string; title: string },
-    run: string,
-  ): Promise<{ address: string }> {
+  async start(asked: StartAsked, run: string): Promise<{ address: string }> {
     const create = this.actions.find((one) => one.name === "create_agent")!
     const depth = (await this.runDepth(run)) + 1
-    return speakAs({ depth }, () => runAction(create, { prompt, title })) as Promise<{
+    return speakAs({ depth }, () => runAction(create, asked)) as Promise<{
       address: string
     }>
   }

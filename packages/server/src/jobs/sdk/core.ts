@@ -55,6 +55,18 @@ export interface RunResult<T = unknown> {
   readonly error?: string
 }
 
+/** What `agent` takes: each means what create_agent's parameter of that name does. */
+export interface AgentOptions {
+  readonly repo: string
+  readonly prompt: string
+  readonly title?: string
+  /** Claude Code's --model: an alias (fable, opus, sonnet, haiku), a model id, or <provider>/<model>. */
+  readonly model?: string
+  /** Claude Code's --effort: low, medium, high, xhigh or max. */
+  readonly effort?: string
+  /** The agent archives itself once its task is done and nothing waits on the person. */
+  readonly archiveWhenFinished?: boolean
+}
 export interface Agent {
   readonly address: string
   /** Waits until herdr-core says the agent is no longer working (or it is gone). */
@@ -106,13 +118,7 @@ export interface Context<I = unknown> {
    */
   botJob(): Promise<BotJobFired>
   /** Starts a throne agent with a prompt, in a repo (list_repos) or "scratch". */
-  agent(
-    options: NodeOptions & {
-      readonly repo: string
-      readonly prompt: string
-      readonly title?: string
-    },
-  ): Promise<Agent>
+  agent(options: NodeOptions & AgentOptions): Promise<Agent>
   /**
    * Runs a script or a pipeline and waits for its answer: what the script
    * returns, or what reaches the pipeline's `output`. Throws when it fails.
@@ -1212,6 +1218,9 @@ export async function __begin(
           repo: options.repo,
           prompt: options.prompt,
           title: options.title,
+          model: options.model,
+          effort: options.effort,
+          archiveWhenFinished: options.archiveWhenFinished,
           key: asked.key,
         }),
       )
