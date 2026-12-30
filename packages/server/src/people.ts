@@ -249,6 +249,39 @@ export class People {
     )
     await this.written
   }
+  // ---- names, shown only where there is somebody to tell from ----------------------------------
+
+  private nameOf(who: Person): string {
+    return who.name || (who.owner ? "Owner" : "Somebody")
+  }
+  /** The name a person's own word goes by; undefined with one person, and for what a program says. */
+  signature(): string | undefined {
+    return this.several && byHand() ? this.nameOf(whoAsks()) : undefined
+  }
+  /** What a person types to an agent, with their name before it; a command of the program's is left as it is. */
+  sign(text: string): string {
+    const name = this.signature()
+    return name === undefined || text.startsWith("/") || text.startsWith(`${name}: `)
+      ? text
+      : `${name}: ${text}`
+  }
+  /** Who is written down as having done something: `caller` as it was, for the owner. */
+  writer(caller: string): string {
+    const who = whoAsks()
+    return who.owner ? caller : `person:${who.id}`
+  }
+  /** What `writer` kept, as the others read it; also of somebody who is not let in any more. */
+  named(by: string): string {
+    const [first = "", ...rest] = by.split("/")
+    const who = first.startsWith("person:")
+      ? this.known(first.slice(7))
+      : first === ownerId && this.several
+        ? this.self
+        : undefined
+    const name = who ? this.nameOf(who) : first.startsWith("person:") ? "Somebody" : first
+    return [name, ...rest].join("/")
+  }
+
   /** A person wrote to an agent: from now on it works for them. A program's word moves nobody. */
   async wrote(address: string): Promise<void> {
     if (byHand()) await this.worksFor("agent", address)

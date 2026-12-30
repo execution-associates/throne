@@ -109,6 +109,8 @@ export const Ask = Schema.Struct({
       choice: Schema.optionalKey(Schema.String),
       label: Schema.optionalKey(Schema.String),
       other: Schema.optionalKey(Schema.String),
+      /** Who gave it, on a machine that more than one person uses. */
+      by: Schema.optionalKey(Schema.String),
     }),
   ),
   /** The bot's note when it was done with what the ask was about (`ask_resolve`). */
@@ -318,9 +320,9 @@ export const closedWords = (ask: Ask): string => {
         ? `Withdrawn by throne: ${TAKEN_BACK[taken] ?? taken}`
         : `Withdrawn by ${askerOf(ask)}`
       : ask.state === "answered"
-        ? answer === undefined
-          ? "Answered"
-          : `Answered · ${answer}`
+        ? [ask.answer?.by ? `Answered by ${ask.answer.by}` : "Answered", answer]
+            .filter((one) => one !== undefined)
+            .join(" · ")
         : ask.state === "dropped"
           ? "Dismissed"
           : ask.state === "expired"

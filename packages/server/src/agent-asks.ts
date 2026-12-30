@@ -228,7 +228,13 @@ export interface AgentAskView {
   readonly blocking?: boolean
   /** Throne's own notice: shown as an alert, with no answer to give. */
   readonly alert?: boolean
-  readonly answer?: { readonly choice?: string; readonly label?: string; readonly other?: string }
+  readonly answer?: {
+    readonly choice?: string
+    readonly label?: string
+    readonly other?: string
+    /** Who gave it, on a machine that more than one person uses. */
+    readonly by?: string
+  }
   /** One question of a dialog of several, answered together. */
   readonly group?: AskGroup
 }
@@ -324,6 +330,8 @@ const iso = (ms: number | null | undefined): string | null =>
   ms === null || ms === undefined ? null : new Date(ms).toISOString()
 
 export interface AgentAsksOptions {
+  /** The name of who answers now, where there is somebody to tell them from (people.ts). */
+  readonly signed?: () => string | undefined
   readonly terminals?: () => ReadonlyArray<Terminal>
   readonly now?: () => number
   /** How long a dismissal can be undone before the agent hears of it. */
@@ -1002,6 +1010,11 @@ export class AgentAsks {
 
   // ---- the person's side
 
+  private signed<A>(answer: A): A & { by?: string } {
+    const by = this.options.signed?.()
+    return by === undefined ? (answer as A & { by?: string }) : { ...answer, by }
+  }
+
   /** Refuses an answer that whoever gives it now may not, where the deed is done. */
   private async mayAnswer(ask: string, choice: string | undefined): Promise<void> {
     const why = await this.options.refused?.(ask, choice)
@@ -1031,7 +1044,7 @@ export class AgentAsks {
       await this.db.run(
         `UPDATE agent_asks SET state = 'answered', answer = ?, closed_ms = ?, updated_ms = ?, revision = revision + 1,
            settle_seq = ${NEXT_SEQ} WHERE id = ? AND state = 'open'`,
-        JSON.stringify(answer),
+        JSON.stringify(this.signed(answer)),
         now,
         now,
         id,
@@ -1093,7 +1106,7 @@ export class AgentAsks {
         const done = await this.db.run(
           `UPDATE agent_asks SET state = 'answered', answer = ?, closed_ms = ?, updated_ms = ?, revision = revision + 1,
              settle_seq = ${NEXT_SEQ} WHERE id = ? AND state = 'open'`,
-          JSON.stringify(one.answer),
+          JSON.stringify(this.signed(one.answer)),
           now,
           now,
           one.id,

@@ -168,6 +168,31 @@ test("many at once are each asked for by whom they are", async () => {
   expect(whoAsks().owner).toBe(true)
 })
 
+test("names are said only where there is somebody to tell from, and of a person's own word", async () => {
+  const db = await memoryStore()
+  const people = await People.open(db)
+  const hers = { ...ann, owner: false }
+  fromHand(people.owner, () => {
+    expect([people.sign("hello"), people.signature()]).toEqual(["hello", undefined])
+  })
+  expect(people.named("owner/agent:t1")).toBe("owner/agent:t1")
+  await people.set([ann])
+  fromDoor(hers, () => {
+    expect([people.sign("hello"), people.sign("/clear")]).toEqual(["Ann: hello", "/clear"])
+    expect(people.sign("Ann: again")).toBe("Ann: again")
+    expect(people.writer("owner")).toBe(`person:${ann.id}`)
+  })
+  fromHand(people.owner, () => expect(people.sign("hello")).toBe("Owner: hello"))
+  // A program's word, or an agent's that works for her, goes by no name.
+  asWorker(hers, () => expect(people.sign("hello")).toBe("hello"))
+  expect([people.named(`person:${ann.id}/agent:t1`), people.named("owner")]).toEqual([
+    "Ann/agent:t1",
+    "Owner",
+  ])
+  await people.set([])
+  expect([people.named(`person:${ann.id}`), people.named("owner")]).toEqual(["Ann", "owner"])
+})
+
 test("pins and read marks are each person's own, and a pin handed on is handed on for all", async () => {
   const db = await memoryStore()
   const [pins, seen] = [new Pins(db), new Seen(db)]

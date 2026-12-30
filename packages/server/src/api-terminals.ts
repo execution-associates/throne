@@ -37,6 +37,8 @@ import { machineOf, projectSlug, type Session, type Transcripts } from "./transc
 import type { TapReader } from "./tap-client.ts"
 
 export interface TerminalDeps {
+  /** What a person types, with their name where there is somebody to tell them from (people.ts). */
+  readonly sign?: (text: string) => string
   /** Somebody wrote to it: from now on it works for them (people.ts), where that is a person's own word. */
   readonly wrote?: (address: string) => Promise<void>
   readonly fleet: () => Fleet
@@ -512,8 +514,9 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
       method: "POST",
       path: "terminals/:address/send",
       input: S.Struct({ address: S.String, text: S.String, fromChat: optional(S.Boolean) }),
-      run: async ({ address, text, fromChat }) => {
-        if (text.trim() === "") throw new ActionError("text is required")
+      run: async ({ address, text: typed, fromChat }) => {
+        if (typed.trim() === "") throw new ActionError("text is required")
+        const text = deps.sign?.(typed) ?? typed
         const found = find(address) ?? (await currentTerminal(call, address))
         if (!found?.live) throw new ActionError("no such terminal", 404)
         // Whoever wrote to it last is whom it works for, once it has what they wrote.
@@ -578,7 +581,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
         // idle would take it: send_terminal, which its own queue takes mid-turn.
         if (address.includes("/"))
           throw new ActionError("send it: an agent on another machine takes it mid-turn", 409)
-        const queued = await deps.queue.add(address, text)
+        const queued = await deps.queue.add(address, deps.sign?.(text) ?? text)
         await deps.wrote?.(address)
         return { ok: true, queued }
       },

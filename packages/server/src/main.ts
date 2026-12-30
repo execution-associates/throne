@@ -737,6 +737,7 @@ let askTerminals = fleet.snapshot().terminals
 // Every permission prompt as an ask (permission-asks.ts); set once the fleet's calls exist.
 let permissionAsks: PermissionAsks | undefined
 const agentAsks = new AgentAsks(store, {
+  signed: () => people.signature(),
   // A yes that shares something is given at this machine, however the ask was named on its way here.
   refused: async (ask, choice) =>
     overLink() && choice !== "deny" && (await shares.proposed(ask))
@@ -1762,6 +1763,7 @@ const deps: ApiDeps = {
   terminals: {
     modPanes,
     // An agent's, a bot's or an assistant's word moves nobody to another.
+    sign: (text) => people.sign(text),
     wrote: async (address) => {
       if (gatewayContext.getStore()?.principal || overAssistant()) return
       await people.wrote(address)
@@ -2187,7 +2189,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
     },
     unmask: (session, name) =>
       runsLoops ? networkSecrets.unmask(session, name) : Promise.resolve(),
-    caller: () => actionContext.getStore()?.caller ?? "owner",
+    caller: () => people.writer(actionContext.getStore()?.caller ?? "owner"),
     usedBy: async () => {
       const by = new Map<string, string[]>()
       for (const job of await jobStore.list()) {
@@ -2217,7 +2219,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
   ...docActions({
     docs,
     access: ownerAccess,
-    caller: () => actionContext.getStore()?.caller ?? "owner",
+    caller: () => people.writer(actionContext.getStore()?.caller ?? "owner"),
   }),
   ...libraryActions(store, pageEvents.forget.bind(pageEvents)),
   ...pageActions({
