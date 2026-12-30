@@ -1,6 +1,6 @@
 // Throne's own page over a cloud machine, in a real Chrome: an agent is made, asks, is allowed and
 // answers there. And what a page that is only open asks of the machine: nothing.
-import { afterAll, beforeAll, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -120,6 +120,12 @@ afterAll(async () => {
   void site.stop(true)
   void frames.stop(true)
   for (const one of [built, chrome]) rmSync(one, { recursive: true, force: true })
+})
+
+/** What a test that failed left open holds streams, of which a browser has six to a site: the next would wait for ever. */
+afterEach(async () => {
+  holds = undefined
+  for (const page of (await browser.pages()).slice(1)) await page.close()
 })
 
 const shows = (page: Page, text: string) =>

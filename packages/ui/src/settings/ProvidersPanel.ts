@@ -55,6 +55,7 @@ export const ProvidersPanelMessage = UiSchema.TaggedEnum({
   ToggledFound: { id: Schema.String },
   ClickedManual: {},
   ClickedRefresh: { name: Schema.String },
+  FailedRefresh: { name: Schema.String },
   SucceededRefresh: { name: Schema.String, added: Schema.Number, gone: Schema.Number },
 })
 const M = ProvidersPanelMessage
@@ -126,7 +127,11 @@ export const RefreshModels = Command.make(
   ({ name, before }) =>
     Effect.promise(async () => {
       const answer = await request("POST", `/api/providers/${encodeURIComponent(name)}/refresh`, {})
-      if (!answer.ok) return M.Failed({ reason: `${name}: ${answer.reason}` })
+      // Throne notes why with the provider, whose row says it; that it didn't answer is said here.
+      if (!answer.ok)
+        return answer.status === 0
+          ? M.Failed({ reason: `${name}: ${answer.reason}` })
+          : M.FailedRefresh({ name })
       const models =
         (answer.body as { provider?: { models?: ReadonlyArray<{ id: string; gone?: boolean }> } })
           .provider?.models ?? []
@@ -398,6 +403,10 @@ export const ProvidersPanel = Html.component({
         RefreshModels.make({ name, before }),
       )
     },
+    FailedRefresh: ($, { name }) =>
+      $.evolve({ refreshing: (all) => all.filter((one) => one !== name) }).emit(
+        SettingsSectionEvents.Changed({ what: "providers" }),
+      ),
     SucceededRefresh: ($, { name, added, gone }) =>
       $.evolve({ refreshing: (all) => all.filter((one) => one !== name) }).emit(
         SettingsSectionEvents.Changed({ what: "providers" }),

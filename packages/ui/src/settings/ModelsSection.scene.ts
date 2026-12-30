@@ -17,6 +17,7 @@ import {
   ProbeModels,
   ProvidersPanel,
   ProvidersPanelMessage,
+  RefreshModels,
   SaveProviders,
   SetAvailable,
 } from "./ProvidersPanel.ts"
@@ -524,6 +525,11 @@ describe("Settings › Models › Providers in the cloud", () => {
       const table = HtmlLocator.role("table", { name: "Providers" })
       s.expect(table).toHaveText(/1 of 1 on.*Edit.*Remove.*can't be reached.*Details.*dns lookup/s)
       s.expect(button("Edit refuseless")).toExist().expect(button("Remove refuseless")).toExist()
+      // It is asked again and fails again: the row says why, once the list is read anew.
+      s.click(button("Read refuseless's models from its endpoint again")).expectExact(RefreshModels)
+      s.resolve(RefreshModels, ProvidersPanelMessage.FailedRefresh({ name: "refuseless" })).emitted(
+        SettingsSectionEvents.Changed({ what: "providers" }),
+      )
       s.props(said("models.example answered 401: no"))
       s.expect(Locator.text("It doesn't take this key. Is it right?")).toExist()
     }),
