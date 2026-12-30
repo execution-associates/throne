@@ -12,6 +12,7 @@ import { Chat } from "../src/chat.ts"
 import { Access } from "../src/cloudflare.ts"
 import { Projects } from "../src/projects.ts"
 import { AdminPush } from "../src/push.ts"
+import { fromDoor } from "../src/people.ts"
 import { memoryStore } from "../src/store.ts"
 import { Usage } from "../src/usage.ts"
 import { HostTop } from "../src/host-top.ts"
@@ -229,4 +230,80 @@ test("the iPhone app: added from its token, the same token is the same device, p
   expect(JSON.parse(sent[0]?.payload ?? "{}")).toEqual(notice)
   expect(await push.close(["ask:a1"])).toBe(1)
   expect(JSON.parse(sent[1]?.payload ?? "{}")).toEqual({ close: ["ask:a1"] })
+})
+
+test("whoever was let in has settings, devices and a chat of their own, and the owner's stay as they are", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "throne-apns-"))
+  const db = await memoryStore()
+  const sent: string[] = []
+  const fake: Transport = { send: async (one) => (sent.push(one.endpoint), "sent") }
+  const chat = new Chat({ db, dataDir: dir, runnerTickMs: 0, transports: { apns: fake } })
+  made.push({ chat, dir, db })
+  const ann = { id: "a".repeat(20), name: "Ann", owner: false }
+  const owner = { id: "owner", name: "", owner: true }
+  const push = new AdminPush(chat, () => [owner, ann])
+  const actions = settingsActions({
+    store: db,
+    usage: new Usage({ credentials: async () => undefined }),
+    hostTop: new HostTop(),
+    projectList: new Projects(db, async () => []),
+    push,
+    access: new Access(
+      db,
+      { token: undefined, account: undefined, hostname: "", envAdmins: [] },
+      () => [],
+    ),
+  })
+  const http = async (method: string, path: string, body?: unknown) => {
+    const url = new URL(`http://throne.test/api/${path}`)
+    const answer = await serveAction(
+      new Request(url, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
+      url,
+      url.pathname.slice(5).split("/").filter(Boolean).map(decodeURIComponent),
+      actions,
+    )
+    return { status: answer?.status ?? 404, json: (await answer?.json()) as any }
+  }
+  const hers = <A>(work: () => A) => fromDoor(ann, work)
+  const register = (name: string, of: string) =>
+    http("POST", "push/apns", {
+      token: of,
+      environment: "production",
+      origin: "https://throne.example",
+      name,
+    })
+  const [mine, theirs] = ["a1".repeat(32), "b2".repeat(32)]
+  await register("the owner's", mine)
+  await hers(() => register("Ann's", theirs))
+  const names = async () => (await http("GET", "push")).json.devices.map((one: any) => one.name)
+  expect(await names()).toEqual(["the owner's"])
+  expect(await hers(names)).toEqual(["Ann's"])
+
+  const notice = { title: "t3 asks", body: "Ship it?", tag: "ask:a1", url: "/agent/t3" }
+  await push.send("agent_question", notice)
+  expect(sent.splice(0)).toEqual([mine])
+  await push.send("agent_question", notice, undefined, ann)
+  expect(sent.splice(0)).toEqual([theirs])
+  await push.close(["ask:a1"])
+  expect(sent.splice(0).sort()).toEqual([mine, theirs])
+
+  await http("PATCH", "ui-state", { draft: "mine", panes: { "agent-one": { tabs: ["files"] } } })
+  const read = async () => (await http("GET", "ui-state")).json
+  expect((await hers(read)).draft).toBeUndefined()
+  expect((await hers(read)).panes).toHaveProperty("agent-one")
+  await hers(() => http("PATCH", "ui-state", { draft: "hers", folded: { agents: true } }))
+  expect((await hers(read)).draft).toBe("hers")
+  expect(await read()).toMatchObject({ draft: "mine", folded: {} })
+
+  const appearance = async () => (await http("GET", "appearance")).json.appearance
+  const was = await appearance()
+  await hers(() => http("PUT", "appearance", { appearance: { ...was, mode: "dark" }, themes: [] }))
+  expect((await hers(appearance)).mode).toBe("dark")
+  expect(await appearance()).toEqual(was)
+
+  const me = async () =>
+    await (await chat.serveAdmin(new Request("http://throne.test/api/chat/me"), "/me")).json()
+  const owners = await me()
+  expect(await hers(me)).not.toEqual(owners)
+  expect(await me()).toEqual(owners)
 })

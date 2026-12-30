@@ -17,6 +17,7 @@ import {
   type StoreOptions,
 } from "@throne/chat-server"
 import type { Db } from "@throne/chat-server/pg"
+import { atTheDoor, type Person } from "./people.ts"
 
 // Includes the old /hooks/bots/<bot>/<job> addresses of migrated jobs.
 export const botPrefixes = ["/bot/v1", "/hooks/jobs", "/hooks/bots"] as const
@@ -124,11 +125,51 @@ export class Chat {
     })
   }
 
-  /** `/api/chat/<rest>`: the People API as the administrator. */
+  /**
+   * The chat person of somebody who was let in, made at their first use: every bot to talk to, and none
+   * theirs, so its permission prompts stay the owner's.
+   */
+  personFor(who: Person): Promise<string> {
+    if (who.owner) return this.adminPersonId()
+    const store = this.store
+    return store.tx(async () => {
+      const key = `person:${who.id}`
+      const recorded = await store.setting(key)
+      const overview = await store.overview()
+      const id = overview.people.some((one) => one.id === recorded)
+        ? recorded!
+        : (await store.addPerson(who.name || "Somebody")).id
+      if (id !== recorded) await this.put(key, id)
+      const has = new Set(
+        overview.grants.filter((one) => one.person_id === id).map((one) => one.bot),
+      )
+      for (const bot of overview.bots)
+        if (!has.has(bot.name)) await store.grant(id, bot.name, false)
+      return id
+    })
+  }
+
+  /** Whoever is at the door as a chat caller: the administrator, or the person of who was let in. */
+  private caller(): Promise<DeviceAuth> {
+    const who = atTheDoor()
+    if (who.owner) return this.admin()
+    return this.store.tx(async () => {
+      const personId = await this.personFor(who)
+      const key = `device:${who.id}`
+      const deviceId = await this.store.setting(key)
+      if (deviceId && (await this.store.deviceStands({ personId, deviceId })))
+        return { personId, deviceId }
+      const made = await this.store.addDevice(personId, "throne")
+      await this.put(key, made.id)
+      return { personId, deviceId: made.id }
+    })
+  }
+
+  /** `/api/chat/<rest>`: the People API as whoever is at the door. */
   async serveAdmin(request: Request, rest: string): Promise<Response> {
     let auth: DeviceAuth
     try {
-      auth = await this.admin()
+      auth = await this.caller()
     } catch (error) {
       if (error instanceof AdminUnknown) return errorJson(503, "admin_unknown", error.message)
       throw error

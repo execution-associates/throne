@@ -709,7 +709,24 @@ const chat: Chat = new Chat({
   // Chat's loops hold their own lock; a process that never runs loops starts no timer.
   ...(runsLoops ? {} : { runnerTickMs: 0 }),
 })
-const adminPush: AdminPush = new AdminPush(chat)
+const adminPush: AdminPush = new AdminPush(chat, () => people.all())
+/**
+ * Whom a notice is for: an agent's dialog and ask go to whom that agent works for, a bot's alerts and
+ * throne's own to the owner. A bot's ask is chat's to send, to the person whose thread it is in.
+ */
+const toldOf = async (tag: string): Promise<Person> => {
+  const [kind, id = ""] = [tag.slice(0, tag.indexOf(":")), tag.slice(tag.indexOf(":") + 1)]
+  if (kind === "agent") return people.whom("agent", id)
+  const ask = kind === "ask" ? await agentAsks.get(id).catch(() => undefined) : undefined
+  return ask && !ask.alert ? people.whom("agent", ask.agent.address) : people.owner
+}
+/** The open asks of bots in everybody's threads, for what may be pushed. */
+const botAsksOpen = async () =>
+  (
+    await Promise.all(
+      people.all().map(async (one) => chat.store.listAsks(await chat.personFor(one), "open")),
+    )
+  ).flat()
 // Agents' asks (agent-asks.ts): throne's own, in the Inbox beside the bots'.
 // A change reaches the UI on chat's stream as an `ask` event, as a bot's does.
 // Set once the transcripts it reads sessions from exist; until then nothing is pushed.
@@ -2226,7 +2243,8 @@ const everyAction: ReadonlyArray<ThroneAction> = [
     fleet: () => fleetForCaller(fleet.snapshot()),
     call,
     replies,
-    push: (kind, notice) => adminPush.send(kind, notice),
+    // An agent's word to its person reaches whom it works for.
+    push: (kind, notice) => adminPush.send(kind, notice, undefined, whoAsks()),
     chat: (request, rest) => chat.serveAdmin(request, rest),
     actions: () => actions,
     hostname: machineName().split(".")[0] ?? "this machine",
@@ -2338,10 +2356,7 @@ const serverInbox = async (): Promise<ReadonlyArray<InboxItem> | undefined> => {
   const now = fleet.snapshot()
   if (!now.connected) return undefined
   try {
-    const asks = [
-      ...(await chat.store.listAsks(await chat.adminPersonId(), "open")),
-      ...(await agentAsks.openForInbox()),
-    ]
+    const asks = [...(await botAsksOpen()), ...(await agentAsks.openForInbox())]
     return inboxItems({ terminals: now.terminals, asks, bots: await bots.list() })
   } catch {
     return undefined
@@ -2352,15 +2367,12 @@ const inboxNow = async (): Promise<ReadonlyArray<InboxItem>> =>
   (await serverInbox()) ??
   inboxItems({
     terminals: [],
-    asks: [
-      ...(await chat.store.listAsks(await chat.adminPersonId(), "open")),
-      ...(await agentAsks.openForInbox()),
-    ],
+    asks: [...(await botAsksOpen()), ...(await agentAsks.openForInbox())],
     bots: await bots.list(),
   })
 pushGate = new PushGate({
   inbox: serverInbox,
-  send: (kind, notice) => adminPush.send(kind, notice),
+  send: async (kind, notice) => adminPush.send(kind, notice, undefined, await toldOf(notice.tag)),
   close: (tags) => adminPush.close(tags),
   sent: sentTags(store),
   log: (line) => console.log(line),

@@ -14,7 +14,13 @@ const allowed: Readonly<Record<string, ReadonlyArray<string>>> = {
     // What may be done (`refusedHere`).
     "people-routes.ts",
     "people.ts",
+    // Whose settings, devices and chat a request reads and writes.
+    "api-settings.ts",
+    "chat.ts",
+    "push.ts",
   ],
+  // The same, by the key that somebody's own is kept under.
+  ownKey: ["api-settings.ts", "parked.ts", "people.ts", "pins.ts"],
 }
 
 test("only what runs inside a request asks whose it is", async () => {

@@ -70,27 +70,25 @@ export const actionsHere = table({
   update_claude_updates update_doc update_job update_models update_naming update_providers
   update_push_route update_push_source update_settings update_trigger use_setup_provider
   wait_agent watch_pipeline whoami write_file
+  get_appearance update_appearance report_scheme report_modal get_ui_state update_ui_state list_seen mark_seen list_pins
+  pin_agent pin_bot reorder_pins get_push set_push_kinds add_push_device add_push_iphone remove_push_device test_push_device
+  send_bot read_bot_chat answer_bot
 `),
   later: words(`
-  get_appearance update_appearance report_scheme report_modal get_ui_state update_ui_state
-  list_seen mark_seen list_pins pin_agent pin_bot reorder_pins get_push set_push_kinds
-  add_push_device add_push_iphone remove_push_device test_push_device get_quiet_hours
-  set_quiet_hours send_bot read_bot_chat answer_bot
+  get_quiet_hours set_quiet_hours
 `),
 })
 
 /**
- * MCP's tools that are no action, by name. `inbox…` answer bots' asks as the owner's person in their
- * chat, and the app's two are for who is behind Access.
+ * MCP's tools that are no action, by name. The app's two are for who is behind Access.
  */
 export const toolsHere = table({
   everybody: words(`
   ask_user get_ask withdraw_ask list_my_asks agent_ask_list agent_ask_answer agent_ask_drop
   agent_ask_reopen schedule_command list_commands get_command cancel_command model_gateway
+  inbox inbox_answer inbox_drop inbox_reopen
 `),
-  later: words(
-    `inbox inbox_answer inbox_drop inbox_reopen open_throne throne_app find_tools run_code web_fetch`,
-  ),
+  later: words(`open_throne throne_app find_tools run_code web_fetch`),
 })
 
 /** Routes that are no action, as they are registered (http.ts), on a machine of one's own and in the cloud. */
@@ -103,10 +101,11 @@ export const routesHere = table({
   /api/terminals/:address/transcript/image /api/parked/:id/transcript/image
   /api/secrets/values /api/secrets/import /api/secrets/links /api/secrets/links/* /api/secrets/login
   /api/secrets/unmask /api/shares /api/cloudflare /api/browser /api/browser/forget
+  /api/chat/* /api/push/apns
   /hooks/in/* /hooks/in/:source /hooks/jobs/* /hooks/jobs/:trigger /hooks/mcp-events/* /hooks/mcp-events/:route
   /bot-mcp /bot/v1/* /hooks/bots/*
 `),
-  later: words(`/api/draft /api/draft/* /api/chat/* /api/push/apns /api/shell`),
+  later: words(`/api/draft /api/draft/* /api/shell`),
 })
 
 export const socketsHere = table({

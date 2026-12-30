@@ -20,6 +20,7 @@ import type { Fleet, InboxItem, Kinds, Notice, PushKind } from "@throne/protocol
 import { agentNotice, defaultKinds, inboxTag, pushKinds } from "@throne/protocol"
 import { type ApnsEnvironment, apnsTransport, isDeviceToken } from "./apns.ts"
 import type { Chat } from "./chat.ts"
+import { atTheDoor, type Person } from "./people.ts"
 
 // The kinds, the notice and what a terminal is worth one as live in
 // @throne/protocol (notice.ts), where the desktop app reads them too.
@@ -55,10 +56,18 @@ interface Sub {
 const kindsKey = "lasso_push_kinds"
 
 /** What of chat keeps the devices and sends to them. */
-export type PushChat = Pick<Chat, "store" | "notifier" | "adminPersonId">
+export type PushChat = Pick<Chat, "store" | "notifier" | "adminPersonId" | "personFor">
 
 export class AdminPush {
-  constructor(private readonly chat: PushChat) {}
+  constructor(
+    private readonly chat: PushChat,
+    /** All who are let in, the owner first: each has devices of their own. */
+    private readonly everyone: () => ReadonlyArray<Person> = () => [atTheDoor()],
+  ) {}
+
+  private personOf(who: Person): Promise<string> {
+    return who.owner ? this.chat.adminPersonId() : this.chat.personFor(who)
+  }
 
   private get db() {
     return this.chat.store.db
@@ -98,9 +107,9 @@ export class AdminPush {
     return AdminPush.kindsIn(await this.allKinds(), deviceId)
   }
 
-  /** The admin's devices with a push subscription, oldest first. */
+  /** Their devices with a push subscription, oldest first. */
   async devices(): Promise<ReadonlyArray<PushDevice>> {
-    const person = await this.chat.adminPersonId()
+    const person = await this.personOf(atTheDoor())
     const rows = await this.db.all<{ id: string; label: string; created_at: string }>(
       `SELECT d.id, d.label, d.created_at FROM chat_devices d
        JOIN chat_push_subscriptions s ON s.device_id = d.id
@@ -130,7 +139,7 @@ export class AdminPush {
     keys: { p256dh: string; auth: string }
     name?: string | undefined
   }): Promise<PushDevice> {
-    const person = await this.chat.adminPersonId()
+    const person = await this.personOf(atTheDoor())
     const name =
       (input.name ?? "")
         .replace(/[<>"\\`\n\r\t]/g, "")
@@ -182,7 +191,7 @@ export class AdminPush {
     } catch {
       throw new PushError("origin is not a web origin")
     }
-    const person = await this.chat.adminPersonId()
+    const person = await this.personOf(atTheDoor())
     const name =
       (input.name ?? "")
         .replace(/[<>"\\`\n\r\t]/g, "")
@@ -261,9 +270,9 @@ export class AdminPush {
     return payload.type === "ask" && kinds.bot_ask
   }
 
-  /** The admin's devices' subscriptions, each with its kinds; none for a device not throne's. */
-  private async subscriptions(): Promise<ReadonlyArray<Sub & { kinds: Kinds }>> {
-    const person = await this.chat.adminPersonId()
+  /** One person's devices' subscriptions, each with its kinds; none for a device not throne's. */
+  private async subscriptions(who: Person): Promise<ReadonlyArray<Sub & { kinds: Kinds }>> {
+    const person = await this.personOf(who)
     const rows = await this.db.all<Sub>(
       `SELECT s.device_id, s.transport, s.endpoint, s.p256dh, s.auth FROM chat_push_subscriptions s
        JOIN chat_devices d ON d.id = s.device_id WHERE d.person_id = ? AND d.revoked_at IS NULL`,
@@ -276,9 +285,17 @@ export class AdminPush {
     })
   }
 
-  /** Sends a notice to every device that chose its kind; how many took it. */
-  async send(kind: PushKind | "test", notice: Notice, only?: string): Promise<number> {
-    const subs = (await this.subscriptions())
+  /**
+   * Sends a notice to every device of the one it is for that chose its kind, the owner where none is
+   * said; how many took it.
+   */
+  async send(
+    kind: PushKind | "test",
+    notice: Notice,
+    only?: string,
+    to: Person = this.everyone()[0]!,
+  ): Promise<number> {
+    const subs = (await this.subscriptions(to))
       .filter((sub) => only === undefined || sub.device_id === only)
       .filter((sub) => kind === "test" || sub.kinds[kind])
     let sent = 0
@@ -307,9 +324,10 @@ export class AdminPush {
    */
   async close(tags: ReadonlyArray<string>): Promise<number> {
     if (tags.length === 0) return 0
-    const subs = (await this.subscriptions()).filter(
-      (sub) => sub.transport !== "webpush" || !appleEndpoint(sub.endpoint),
-    )
+    const theirs = await Promise.all(this.everyone().map((who) => this.subscriptions(who)))
+    const subs = theirs
+      .flat()
+      .filter((sub) => sub.transport !== "webpush" || !appleEndpoint(sub.endpoint))
     let sent = 0
     for (const sub of subs) {
       const transport = this.chat.notifier.transport(sub.transport)
@@ -338,6 +356,7 @@ export class AdminPush {
         url: "/settings/notifications",
       },
       id,
+      atTheDoor(),
     )
   }
 }
