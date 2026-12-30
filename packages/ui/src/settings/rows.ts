@@ -107,10 +107,6 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
   ]),
 
   row("models", "providers", "Providers", ["Add a provider"]),
-  {
-    ...row("models", "model-key", "Your own key", ["Anthropic API key"]),
-    needs: "PUT agents/model-key",
-  },
   row("models", "claude-api", "Claude API", [
     "API key",
     "Admin API key",
@@ -152,6 +148,10 @@ export const settingsRows: ReadonlyArray<SettingsRow> = [
     "Ask event log",
   ]),
 
+  {
+    ...row("connections", "browser", "Your agents' browser", ["Forget sign-ins"]),
+    needs: "GET browser",
+  },
   page("connections", "gateway", "MCP gateway", [
     "Servers",
     "Access for bots and agents",
@@ -209,7 +209,7 @@ export interface FoundSetting {
 const sets: Readonly<Record<string, string>> = {
   "appearance/terminal-text": "POST terminals",
   "appearance/claude-theme": "PUT profiles/:name",
-  "appearance/codex-usage": "PUT providers",
+  "appearance/codex-usage": "PUT profiles/:name",
   "agents/new": "POST agents/defaults",
   "agents/setup": "GET setup",
   "agents/repos": "PUT projects/roots",

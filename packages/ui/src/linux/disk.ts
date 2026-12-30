@@ -142,7 +142,8 @@ export async function journalled(disk: Blocks): Promise<boolean> {
   await disk.read(1024, [block])
   const of = new DataView(block.buffer)
   if (of.getUint16(magicAt, true) !== 0xef53) return false
-  const summed = (of.getUint32(featuresAt, true) & 0x400) !== 0
+  // Every disk of ours has sums: one that says it has none is damaged just there.
+  if ((of.getUint32(featuresAt, true) & 0x400) === 0) return false
   const way = of.getUint32(wayAt, true)
   const said = (way & dataBits) === withJournal
   /** The block's sum if data went this way. */
@@ -150,13 +151,10 @@ export async function journalled(disk: Blocks): Promise<boolean> {
     of.setUint32(wayAt, ((way & ~dataBits) | data) >>> 0, true)
     return crc32c(block.subarray(0, sumAt))
   }
-  if (summed) {
-    const kept = of.getUint32(sumAt, true)
-    if (said && sum(withJournal) === kept) return true
-    if (![0, 0x20, 0x40, 0x60].some((data) => sum(data) === kept)) return false
-    of.setUint32(sumAt, sum(withJournal), true)
-  } else if (said) return true
-  of.setUint32(wayAt, ((way & ~dataBits) | withJournal) >>> 0, true)
+  const kept = of.getUint32(sumAt, true)
+  if (said && sum(withJournal) === kept) return true
+  if (![0, 0x20, 0x40, 0x60].some((data) => sum(data) === kept)) return false
+  of.setUint32(sumAt, sum(withJournal), true)
   await disk.write(1024, [block])
   await disk.flush()
   return true

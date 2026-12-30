@@ -237,8 +237,12 @@ test("a service is served, keeps its data, and comes back from a crash and a han
   await until("it to stop", async () => (await view("notes")).state === "stopped")
   // A look at how it is and its end come at once: neither writes back what the other has just changed.
   const { id } = await store.must("notes")
-  const put = (patch: object) =>
-    (services as unknown as { put(job: string, patch: object): Promise<void> }).put(id, patch)
+  const put = (patch: object, of?: number) =>
+    (services as unknown as { put(job: string, patch: object, of?: number): Promise<void> }).put(
+      id,
+      patch,
+      of,
+    )
   for (const n of Array.from({ length: 20 }, (_, n) => n)) {
     await put({ last_exit: null, restarts: n })
     await Promise.all([
@@ -253,6 +257,17 @@ test("a service is served, keeps its data, and comes back from a crash and a han
     })
     await put({ state: "stopped" })
   }
+  // And what a look found is not said of a process that has ended since, or of the next one.
+  await put({ state: "starting", pgid: 41 })
+  await put({ state: "healthy" }, 41)
+  expect((await view("notes")).state).toBe("healthy")
+  await put({ state: "backing_off", pgid: null })
+  await put({ state: "healthy" }, 41)
+  expect((await view("notes")).state).toBe("backing_off")
+  await put({ state: "starting", pgid: 42 })
+  await put({ state: "unhealthy" }, 41)
+  expect((await view("notes")).state).toBe("starting")
+  await put({ state: "stopped", pgid: null })
   // Killed with its group: a busy system takes a moment to clear it away.
   await until("its process to be gone", async () => gone(pid))
   expect((await store.runs({ job: "notes" }))[0]).toMatchObject({ status: "cancelled" })

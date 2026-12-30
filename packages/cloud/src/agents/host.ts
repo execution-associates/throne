@@ -2,6 +2,7 @@
 // a program run in an isolate of its own, and word to the open pages. Reached by a machine alone, as
 // jobs' Host is (jobs/host.ts).
 import { WorkerEntrypoint } from "cloudflare:workers"
+import type { Answer } from "../browser/browser.ts"
 import type { Env } from "../guard.ts"
 import { counted } from "../jobs/host.ts"
 import { isPublic } from "../public.ts"
@@ -95,6 +96,28 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
     return counted(this.env.GUARDS, machine, { isolate: id, most: runMs, asks: true }, () =>
       (worker.getEntrypoint() as { run(): Promise<Ran> }).run(),
     )
+  }
+
+  // Its browser (browser/browser.ts), as the agent at `agent`.
+  private get browser() {
+    const { BROWSERS } = this.env
+    if (!BROWSERS) throw new Error("there is no browser here")
+    return BROWSERS.getByName(this.ctx.props.machine)
+  }
+  async browserOpen(agent: string, url: string): Promise<Answer> {
+    return this.browser.go(agent, url)
+  }
+  async browserRead(agent: string): Promise<Answer> {
+    return this.browser.read(agent)
+  }
+  async browserPress(agent: string, ref: number): Promise<Answer> {
+    return this.browser.press(agent, ref)
+  }
+  async browserType(agent: string, ref: number, text: string, enter: boolean): Promise<Answer> {
+    return this.browser.type(agent, ref, text, enter)
+  }
+  async browserPicture(agent: string): Promise<{ picture: string } | { no: string }> {
+    return this.browser.shot(agent)
   }
 
   /** The pages that could run the shell, the newest first (shell/link.ts), and a word to one of them. */

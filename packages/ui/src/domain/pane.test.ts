@@ -24,6 +24,18 @@ describe("a pane's side area", () => {
     ])
   })
 
+  it("shows the browser as its agent has one, where the person put it, and after the Asks", () => {
+    expect(tabsOf(["a"], undefined, ["files", "browser"])).toEqual(["files", "browser", "t:a"])
+    const all = ["files", "browser", "asks"] as const
+    expect(tabsOf(["a"], ["t:a", "browser", "files"], all)).toEqual([
+      "asks",
+      "t:a",
+      "browser",
+      "files",
+    ])
+    expect(tabsOf(["a"], ["browser", "files", "t:a"], ["files"])).toEqual(["files", "t:a"])
+  })
+
   it("keeps a page's tab while the pane keeps that page", () => {
     expect(tabsOf(["a"], ["p:x1", "t:a", "p:gone"], ["files"], ["x1"])).toEqual([
       "files",

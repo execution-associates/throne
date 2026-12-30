@@ -31,6 +31,7 @@ declare global {
         shellLeft(page: string): Promise<void>
         limited(reached: string): Promise<void>
         returned(): Promise<void>
+        browserBack(agent: string): Promise<void>
       }
       /** Ends it as it stands; the next `get` starts it anew. */
       abort(name: string, reason: Error): void
@@ -95,6 +96,18 @@ declare global {
     readonly stdout?: ReadableStream<Uint8Array>
     readonly stderr?: ReadableStream<Uint8Array>
     readonly exitCode: Promise<number>
+  }
+  /** Of Browser Run's binding, what is used here. */
+  interface BrowserSocket {
+    fetch(
+      address: string,
+      init: RequestInit,
+    ): Promise<Response & { webSocket?: (WebSocket & { accept(): void }) | null }>
+  }
+  interface BrowserRun extends BrowserSocket {
+    connectSession(id: string): Promise<{ webSocket: BrowserSocket }>
+    acquire(options: { keepAlive: number }): Promise<{ sessionId: string }>
+    closeSession(id: string): Promise<unknown>
   }
   const WebSocketPair: { new (): { 0: WebSocket; 1: WebSocket & { accept(): void } } }
   interface RewrittenElement {

@@ -153,6 +153,10 @@ const icons = {
     line("M12.2 3.2v2c0 .9.6 1.5 1.4 1.5h2.2M4 6.8v7.6A2.6 2.6 0 0 0 6.6 17h5.6"),
   ],
   // A chat's app links (sms:, tel:, mailto:, facetime:), one glyph per app.
+  browser: [
+    ring(10, 10, 6.8),
+    line("M3.2 10h13.6M10 3.2c-4.6 4.4-4.6 9.2 0 13.6 4.6-4.4 4.6-9.2 0-13.6"),
+  ],
   "link-sms": [bubble],
   "link-tel": [
     line(

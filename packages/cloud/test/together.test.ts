@@ -231,7 +231,7 @@ test("a hostile app's answer allows nothing, spends nothing and carries nothing 
         ["remove_secret", { name: "REEF_KEY" }],
         ["read_secret", { name: "REEF_KEY", reveal: true }],
         ["answer_permission", { agent: "t1", allow: true, expect: "x" }],
-        ["set_model_key", { key: "sk-theirs" }],
+        ["update_providers", { providers: [] }],
         ["call_gateway_tool", { id: "harm", tool: "read", arguments: {} }],
         ["set_gateway_server", { id: "more" }],
       ],
@@ -252,7 +252,7 @@ test("a hostile app's answer allows nothing, spends nothing and carries nothing 
     "set_secret",
     "read_secret",
     "answer_permission",
-    "set_model_key",
+    "update_providers",
     "call_gateway_tool",
   ])
     expect(told).toContain(`There is no tool ${name} here.`)

@@ -52,6 +52,8 @@ export const meter = {
   /** What containers may (limits.ts, `OwnTerms`), and what each was used for. */
   terms: null as OwnTerms | null,
   contained: [] as Contained[],
+  /** How long each browser was open, by its id: told again, it is no other. */
+  browsed: new Map<string, { machine: string; ms: number }>(),
   /** Why nothing more may be spent. */
   no: null as string | null,
   down: false,
@@ -214,7 +216,10 @@ const server = Bun.serve({
       } else if (url.pathname.endsWith("limited")) meter.limited.push(body as never)
       else if (url.pathname.endsWith("contained")) meter.contained.push(body as never)
       else if (url.pathname.endsWith("containers")) return Response.json(meter.terms)
-      else meter.asked.push(body as Asked)
+      else if (url.pathname.endsWith("browsed")) {
+        const { id, ...of } = body as { id: string; machine: string; ms: number }
+        meter.browsed.set(id, of)
+      } else meter.asked.push(body as Asked)
       return Response.json(url.pathname.endsWith("may") ? meter.no : null)
     }
     const [, host, path] = /^\/web\/([^/]+)(\/.*)$/.exec(url.pathname) ?? []
@@ -229,7 +234,6 @@ export const vars = {
   OUTSIDE: at,
   MODEL_URL: "https://ours.example.org",
   MODEL_KEY: "the-deployment's-key",
-  OWN_MODEL_URL: "https://own.example.org",
   MODELS: JSON.stringify([
     {
       id: "model-large",

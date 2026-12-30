@@ -6,9 +6,11 @@
 // It holds the machine's alarm too: an object inside another (a facet) can set none.
 import { DurableObject } from "cloudflare:workers"
 import { createHash } from "node:crypto"
-import { sealingKey } from "./address.ts"
+import { askerOf, sealingKey } from "./address.ts"
 import { Ledger } from "./agents/ledger.ts"
 import { netOf } from "./shell/relay.ts"
+import type { Browser } from "./browser/browser.ts"
+import { Hours } from "./browser/hours.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
 import {
   type BoxTerms,
@@ -46,6 +48,12 @@ export interface Env extends ModelEnv, LimitsEnv {
    * (`shell_…`). Without it the shell has no network.
    */
   readonly SHELL_NET?: string
+  /**
+   * Cloudflare's Browser Run, and the objects that hold a machine's browser (browser/browser.ts).
+   * Without both, agents have none.
+   */
+  readonly BROWSER?: BrowserRun
+  readonly BROWSERS?: DurableObjectNamespace<Browser>
   /**
    * How often one caller may knock at one machine unknown, at a webhook or for a page's files.
    * Without them only the machine itself says when it is too much.
@@ -93,6 +101,7 @@ export class Guard extends DurableObject<Env> {
         )
     },
   )
+  private readonly hours = new Hours(this.ctx.storage, this.env, this.ctx.id.toString())
   /** The calls to models under way here, and what ends each. */
   private readonly calls = new Map<string, AbortController>()
 
@@ -112,8 +121,9 @@ export class Guard extends DurableObject<Env> {
       const shell = this.env.SHELL ?? ""
       const netted = netOf(this.env)
       const boxes = this.env.BOXES !== undefined
+      const browser = this.browser !== undefined
       const worker = this.env.LOADER.get(
-        `${id}:${version}:${site}:${pages}:${shell}:${netted}:${boxes}`,
+        `${id}:${version}:${site}:${pages}:${shell}:${netted}:${boxes}:${browser}`,
         () => ({
           ...runtime,
           mainModule: "throne.js",
@@ -126,6 +136,7 @@ export class Guard extends DurableObject<Env> {
             SHELL: shell,
             SHELL_NET: netted,
             BOXES: boxes,
+            BROWSER: browser,
             HOST: this.ctx.exports.Host({ props: { machine: id } }),
             AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
           },
@@ -145,6 +156,8 @@ export class Guard extends DurableObject<Env> {
       const joined = this.shell.join(request)
       if (joined) return joined
     }
+    const about = await this.aboutBrowser(request)
+    if (about) return about
     return (
       (await joinLive(request, this.ctx, () => this.machine().fleet())) ??
       this.machine().fetch(request)
@@ -267,9 +280,53 @@ export class Guard extends DurableObject<Env> {
   async endStreams(): Promise<void> {
     endLive(this.ctx)
     this.shell.end("shell", "relay")
+    await this.browser
+      ?.endViews()
+      .catch((error: unknown) => console.error("a browser's views went on:", String(error)))
     // One that does nothing has no other, and is not begun for it.
     if (!this.no()) await this.machine().endStreams()
   }
+  // ---- its browser (browser/browser.ts) ---------------------------------------------------------
+
+  private get browser() {
+    const { BROWSER, BROWSERS } = this.env
+    const id = this.ctx.id.toString()
+    return BROWSER && BROWSERS && mostOf(this.env, id).browser_minutes > 0
+      ? BROWSERS.getByName(id)
+      : undefined
+  }
+  /** What Settings shows of it and does with it, for the person's own page alone. */
+  private async aboutBrowser(request: Request): Promise<Response | undefined> {
+    const url = new URL(request.url)
+    if (!/^\/api\/browser(\/forget)?$/.test(url.pathname)) return undefined
+    const { browser } = this
+    if (!browser || askerOf(url) !== "person") return new Response("not found", { status: 404 })
+    const forgets = url.pathname.endsWith("/forget")
+    if (request.method !== (forgets ? "POST" : "GET"))
+      return Response.json({ error: `${forgets ? "POST" : "GET"} only` }, { status: 405 })
+    if (forgets) await browser.forgetSignIns()
+    return Response.json({ ...this.limits.browserToday(), kept: await browser.keeps() })
+  }
+  /** Why nobody opens it now, or null. */
+  browses(): string | null {
+    if (this.no()) return "This machine is switched off."
+    return this.limits.browser(0)
+  }
+  /** It was open for so much longer; answers why it may not go on. */
+  async browsed(id: string, ms: number, over: boolean): Promise<string | null> {
+    this.hours.add(id, ms, over)
+    const no = this.limits.browser(ms)
+    await this.hours.tell()
+    return this.no() ? "This machine is switched off." : no
+  }
+  async browserBack(agent: string): Promise<void> {
+    if (!this.no()) await this.machine().browserBack(agent)
+  }
+  /** At the door: whether somebody may look at it. */
+  looks(): Response | null {
+    return this.no() ?? (this.browser ? null : new Response("not found", { status: 404 }))
+  }
+
   tell(live: Live, frame: string): number {
     if (this.no()) return 0
     return tellLive(this.ctx, live, frame)
@@ -321,24 +378,34 @@ export class Guard extends DurableObject<Env> {
     endLive(this.ctx)
     this.shell.end("shell", "relay")
     for (const stop of this.calls.values()) stop.abort()
+    // Beside the rest, which waits for no page.
+    const shut = this.browser
+      ?.shut()
+      .catch((error: unknown) => console.error("a browser was left:", String(error)))
     // Each is counted by whoever reads it, who has the last word on what it used.
     for (const late = Date.now() + haltMs; this.calls.size > 0 && Date.now() < late;)
       await new Promise((done) => setTimeout(done, 20))
     end()
     this.limits.cut()
+    await shut
     const boxes = await this.endBoxes().then(
       () => true,
       (error: unknown) => (console.error("a container was not ended:", String(error)), false),
     )
     await this.ledger.left(undefined, new Set())
-    await this.ledger.tell()
-    await this.limits.tellBoxes()
+    await this.tells()
     return boxes && this.owes() === undefined
   }
 
+  /** Tells the meter what it has not heard. */
+  private async tells(): Promise<void> {
+    await Promise.all([this.ledger.tell(), this.hours.tell(), this.limits.tellBoxes()])
+  }
   /** When the meter, or a container, is to be looked at again. */
   private owes(): number | undefined {
-    const all = [this.ledger.owes(), this.limits.boxesOwe()].filter((at) => at !== undefined)
+    const all = [this.ledger.owes(), this.hours.owes(), this.limits.boxesOwe()].filter(
+      (at) => at !== undefined,
+    )
     return all.length > 0 ? Math.min(...all) : undefined
   }
 
@@ -373,6 +440,8 @@ export class Guard extends DurableObject<Env> {
   async forget(): Promise<void> {
     this.ctx.storage.kv.put("gone", true)
     const told = await this.halt(() => this.ctx.facets.delete("throne"))
+    // Also one that is switched off for this machine by now, and has its sign-ins still.
+    await this.env.BROWSERS?.getByName(this.ctx.id.toString()).forget()
     await this.ctx.storage.deleteAlarm()
     if (!told)
       throw new Error(
@@ -381,6 +450,7 @@ export class Guard extends DurableObject<Env> {
     await this.ctx.storage.deleteAll()
     this.ctx.storage.kv.put("gone", true)
     this.ledger.open()
+    this.hours.open()
     this.limits.open()
   }
 
@@ -396,19 +466,17 @@ export class Guard extends DurableObject<Env> {
     if (this.gone()) return
     if (this.resting()) {
       // The meter is still to hear, or a container to end.
-      await this.ledger.tell()
       await this.endBoxes().catch((error: unknown) =>
         console.error("a container was not ended:", String(error)),
       )
-      await this.limits.tellBoxes()
+      await this.tells()
       if (this.owes() !== undefined) await this.ctx.storage.setAlarm(Date.now() + againMs)
       return
     }
     // Set first: the machine sets its own in the course of it, and this one stands if it cannot.
     await this.ctx.storage.setAlarm(Date.now() + againMs)
     // The meter is told beside it: one that does not answer holds nothing up.
-    this.ctx.waitUntil(this.ledger.tell())
-    this.ctx.waitUntil(this.limits.tellBoxes())
+    this.ctx.waitUntil(this.tells())
     try {
       await this.machine().tick()
     } catch (error) {

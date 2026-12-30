@@ -23,7 +23,7 @@ import ipaddr from "ipaddr.js"
 import { relayDoor } from "../address.ts"
 import { inTime } from "../agents/time.ts"
 import type { Env } from "../guard.ts"
-import { isPublic } from "../public.ts"
+import { isPublic, standsFor } from "../public.ts"
 import type { Asked, Told } from "./link.ts"
 
 export const kinds = { open: 1, data: 2, taken: 3, close: 4, mark: 5 }
@@ -82,8 +82,6 @@ export const outside = {
     connect({ hostname: address, port }, { allowHalfOpen: true, secureTransport: "off" }) as never,
 }
 
-/** Names that stand for whatever address is written in them: they would count as names, and are none. */
-const written = /(^|\.)(nip\.io|sslip\.io|xip\.io|traefik\.me|backname\.io|ip\.addr\.tools)$/
 /** Where a line to this name goes, or undefined for one that is not to be had. */
 export async function reach(
   name: string,
@@ -94,7 +92,7 @@ export async function reach(
   if (!ports.has(port) || host.length > 253 || !/^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/.test(host))
     return undefined
   // A name, not an address in any way of writing one: a machine that has only that is no public one.
-  if (ipaddr.isValid(host) || /^[\d.]+$|(^|\.)0x/.test(host) || written.test(host)) return undefined
+  if (ipaddr.isValid(host) || /^[\d.]+$|(^|\.)0x/.test(host) || standsFor(host)) return undefined
   const url = URL.parse(`https://${host}/`)
   if (!url || !isPublic(url) || own.includes(url.hostname)) return undefined
   const all = await outside.addresses(host).catch(() => [])

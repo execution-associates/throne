@@ -2,6 +2,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers"
 import { connect } from "cloudflare:sockets"
 import { accountOf, machineUrl, openUrl } from "../src/address.ts"
+import { times } from "../src/browser/browser.ts"
 import { outside } from "../src/shell/relay.ts"
 import type { Asked, Spent } from "../src/agents/model.ts"
 import { Net as Real } from "../src/jobs/host.ts"
@@ -10,7 +11,7 @@ import { Box as RealBox } from "../src/worker.ts"
 import { boxOf } from "../src/box/box.ts"
 export { BoxNet, StandBox } from "./box.ts"
 import { Guard as RealGuard } from "../src/worker.ts"
-export { AgentHost, Door, Host, Measured } from "../src/worker.ts"
+export { AgentHost, Browser, Door, Host, Measured } from "../src/worker.ts"
 
 // The shell's internet: three names, and one server behind each public address, the test's own.
 outside.addresses = async (name) =>
@@ -63,6 +64,9 @@ interface Env {
   readonly OUTSIDE?: string
   /** And for the shell, over TCP. */
   readonly TCP?: string
+  /** Where its browsers are, and how long they last (browser.test.ts). */
+  readonly CHROME?: string
+  readonly TIMES?: string
 }
 /** One whose machine falls over as it stands, as where it is moved or has no memory left. */
 export class Guard extends RealGuard {
@@ -87,6 +91,7 @@ const does: Record<string, (door: Env["DOOR"], whose: string) => Promise<Respons
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     behind = Number(env.TCP)
+    if (env.TIMES) Object.assign(times, JSON.parse(env.TIMES))
     // A browser says it by the cookie of its sign-in, as the site's own does.
     const cookie = /(?:^|; )account=([^;]+)/.exec(request.headers.get("cookie") ?? "")?.[1]
     const whose = request.headers.get("x-test-account") ?? cookie
@@ -142,6 +147,9 @@ export class TestMeter extends WorkerEntrypoint<Env> {
   async spent(spent: Spent) {
     await this.tell("spent", spent)
   }
+  async browsed(of: object) {
+    await this.tell("browsed", of)
+  }
   async limited(of: object) {
     await this.tell("limited", of)
   }
@@ -158,4 +166,23 @@ export class PlainMeter extends WorkerEntrypoint<Env> {
     return null
   }
   spent() {}
+}
+
+/** Stands for Browser Run: each browser is a Chrome of the test's. */
+export class TestBrowsers extends WorkerEntrypoint<Env> {
+  private ask(what: string): Promise<Response> {
+    return fetch(`${this.env.CHROME}/${what}`)
+  }
+  async acquire(): Promise<{ sessionId: string }> {
+    const got = await this.ask("acquire")
+    if (!got.ok) throw new Error("429: too many browsers")
+    return (await got.json()) as { sessionId: string }
+  }
+  async closeSession(id: string): Promise<void> {
+    await this.ask(`close/${id}`)
+  }
+  override async fetch(request: Request): Promise<Response> {
+    const got = await this.ask(`where/${new URL(request.url).pathname.split("/").at(-1)}`)
+    return got.ok ? fetch(await got.text(), request) : got
+  }
 }

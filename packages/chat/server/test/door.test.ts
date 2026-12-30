@@ -215,7 +215,14 @@ describe("a place that says when, and whose word goes first", () => {
     expect(bot.lines[1]).toEndWith("] first line\nsecond line")
     // A bot that nothing runs has nothing due, and this one only once the limit is another.
     expect(await h.app.door.next(() => false)).toBeUndefined()
-    expect(await h.app.door.next()).toBeGreaterThan(Date.now() + 30_000)
+    // What was just said may still be on its way to the store, and is looked at again until it is there.
+    let due: number | undefined
+    for (let tries = 0; tries < 200; tries++) {
+      due = await h.app.door.next()
+      if (due !== undefined && due > Date.now() + 30_000) break
+      await Bun.sleep(25)
+    }
+    expect(due).toBeGreaterThan(Date.now() + 25_000)
   }, 20_000)
 
   test("events passed over are as many as there are", async () => {

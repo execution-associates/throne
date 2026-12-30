@@ -17,7 +17,7 @@ import {
   type Waiting,
   working,
 } from "../domain/fleet.ts"
-import { ago, elapsed } from "../domain/time.ts"
+import { ago, elapsed, byOwnClock } from "../domain/time.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { askerOf, closedWords, undoable } from "../domain/chat.ts"
@@ -234,7 +234,7 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
     titleText: `${ask.question} · ${asker}`,
     mark: Mark(h, "quiet"),
     title: [
-      h.span.class("line-title font-medium text-ink").children(ask.question),
+      h.span.class("line-title font-medium text-ink").children(byOwnClock(ask.question)),
       h.span
         .class("line-project ml-3 font-label text-11 text-accent max-md:hidden")
         .children(asker),

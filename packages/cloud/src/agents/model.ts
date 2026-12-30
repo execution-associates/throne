@@ -1,4 +1,4 @@
-// The one way to a model. It runs in the machine's guard, not in the machine: the provider's key stays
+// The one way to a model that comes with Throne; one of the person's own is asked by the machine (own.ts). It runs in the machine's guard, not in the machine: the provider's key stays
 // out of an account's isolate, and what a call used is counted beside the books it is kept in
 // (ledger.ts), also when whoever asked stops listening. Nothing else would outlive that.
 // Which models there are, where they are and what they cost is the deployment's to say (`ModelEnv`).
@@ -20,9 +20,7 @@ export interface ModelEnv {
    * and the next where one is busy or gone. None: rules ask nothing in words.
    */
   readonly DECIDES?: string
-  /** Where a key of the person's own is used. None: they can set none. */
-  readonly OWN_MODEL_URL?: string
-  /** Who counts what is spent and may refuse it. None: no model is asked but on a person's own key. */
+  /** Who counts what is spent and may refuse it. None: no model is asked but on a person's own account (own.ts). */
   readonly METER?: Meter
 }
 
@@ -55,8 +53,6 @@ export interface Asked {
   readonly machine: string
   readonly agent: string
   readonly model: string
-  /** On the person's own key: nothing of the deployment's is spent. */
-  readonly own: boolean
   /** About how many tokens it sends. */
   readonly about: number
   /** How many it may write in answer. */
@@ -78,14 +74,17 @@ export interface Meter {
 }
 
 /** A model as the machine is told of it. */
-export type ModelView = Pick<ModelSpec, "id" | "context" | "efforts">
+export type ModelView = Pick<ModelSpec, "id" | "context" | "efforts"> & {
+  /** Which account of the person's own it is on (own.ts); none: it comes with Throne. */
+  readonly account?: string
+  /** Whose thoughts it can read: those of this name at this address alone. */
+  readonly wrote?: string
+}
 export interface ModelCall {
   readonly id: string
   readonly agent: string
   readonly model: string
   readonly effort: string
-  /** The person's own key, when they set one. */
-  readonly key?: string
   /** `system`, `messages` and `tools`, as JSON. */
   readonly body: string
 }
@@ -99,7 +98,6 @@ export const modelsOf = (env: ModelEnv) => ({
     context,
     ...(efforts ? { efforts } : {}),
   })),
-  own: Boolean(env.OWN_MODEL_URL),
   decides: (env.DECIDES ?? "")
     .split(",")
     .map((one) => one.trim())
@@ -138,16 +136,22 @@ export const saysTooLong =
 const inOurWords = (status: number, words: string): { error: string; status: number } =>
   turnedAway(status, words)
     ? { error: "the models are busy", status: busyStatus }
-    : status === 401 || status === 403
-      ? { error: "the model provider did not let Throne in", status: 403 }
-      : saysTooLong.test(words)
-        ? { error: "This is too long for the model.", status: 400 }
-        : status >= 500 || status < 400
-          ? { error: "The model could not answer.", status: status < 400 ? 502 : status }
-          : {
-              error: "The model did not take this. Write to it again, or begin with a new agent.",
-              status,
-            }
+    : // It is the deployment's account that has nothing left, and no matter of the person's.
+      status === 402
+      ? { error: "The model could not answer.", status: 502 }
+      : status === 401 || status === 403
+        ? { error: "the model provider did not let Throne in", status: 403 }
+        : saysTooLong.test(words)
+          ? { error: "This is too long for the model.", status: 400 }
+          : status === 400 && /content[ _-]?filter|safety|refus/i.test(words)
+            ? { error: "The model refused to answer this.", status: 400 }
+            : status >= 500 || status < 400
+              ? { error: "The model could not answer.", status: status < 400 ? 502 : status }
+              : {
+                  error:
+                    "The model did not take this. Write to it again, or begin with a new agent.",
+                  status,
+                }
 
 const tokenKinds = [
   "input_tokens",
@@ -164,6 +168,11 @@ const usageIn = (given: unknown) =>
 const blockFields = "type text thinking signature data id name input partial_json".split(" ")
 const picked = (given: object | undefined, fields: ReadonlyArray<string>) =>
   Object.fromEntries(Object.entries(given ?? {}).filter(([name]) => fields.includes(name)))
+
+const stops = ["end_turn", "max_tokens", "stop_sequence", "tool_use", "pause_turn", "refusal"]
+/** What a tool's call is known by: it is told to nobody what the provider calls it. */
+const callId = (call: string, index: unknown) =>
+  `toolu_${call.replaceAll("-", "")}_${Number(index) || 0}`
 
 /** An event as it is handed on: what the wire has for it, and nothing that a provider adds of its own. */
 function handedOn(raw: unknown, model: string, call: string): object | undefined {
@@ -191,12 +200,15 @@ function handedOn(raw: unknown, model: string, call: string): object | undefined
           usage: usageIn(one.message?.usage),
         },
       }
-    case "content_block_start":
+    case "content_block_start": {
+      const block = picked(one.content_block, blockFields)
       return {
         type: one.type,
         index: one.index,
-        content_block: picked(one.content_block, blockFields),
+        content_block:
+          block.type === "tool_use" ? { ...block, id: callId(call, one.index) } : block,
       }
+    }
     case "content_block_delta":
       return { type: one.type, index: one.index, delta: picked(one.delta, blockFields) }
     case "content_block_stop":
@@ -204,7 +216,13 @@ function handedOn(raw: unknown, model: string, call: string): object | undefined
     case "message_delta":
       return {
         type: one.type,
-        delta: { stop_reason: one.delta?.stop_reason, stop_sequence: one.delta?.stop_sequence },
+        delta: {
+          stop_reason:
+            one.delta?.stop_reason == null
+              ? null
+              : (stops.find((had) => had === one.delta!.stop_reason) ?? "end_turn"),
+          stop_sequence: null,
+        },
         usage: usageIn(one.usage),
       }
     case "message_stop":
@@ -245,8 +263,7 @@ export async function askModel(
 ): Promise<Response> {
   const { machine, ledger, net, stop, waits: wait = waits } = calling
   const spec = specs(env).find((one) => one.id === call.model)
-  const own = call.key !== undefined
-  const base = own ? env.OWN_MODEL_URL : env.MODEL_URL
+  const base = env.MODEL_URL
   if (!spec || !base) {
     calling.over()
     return refusal(`there is no model ${call.model} here`, 404)
@@ -259,7 +276,6 @@ export async function askModel(
     machine,
     agent: call.agent,
     model: call.model,
-    own,
     about: Math.ceil(call.body.length / 4),
     max_tokens: spec.max_tokens,
     most: price
@@ -301,7 +317,7 @@ export async function askModel(
           headers: {
             "content-type": "application/json",
             "anthropic-version": "2023-06-01",
-            "x-api-key": call.key ?? env.MODEL_KEY ?? "",
+            "x-api-key": env.MODEL_KEY ?? "",
           },
           body: `${beside.slice(0, -1)},${call.body.slice(1)}`,
         }),
@@ -326,16 +342,8 @@ export async function askModel(
     // A call that a provider refuses costs nothing.
     await end(nothing, false)
     const words = typeof said?.error?.message === "string" ? said.error.message.slice(0, 5000) : ""
-    // A key of the person's own is on their account, and so are its mistakes.
-    const { error, status } =
-      own && !turnedAway(answer.status, words)
-        ? {
-            error: words || `the model provider answered ${answer.status}`,
-            status: answer.status >= 400 ? answer.status : 502,
-          }
-        : inOurWords(answer.status, words)
-    if (!own && status !== busyStatus)
-      console.error("a model's provider refused a call:", answer.status)
+    const { error, status } = inOurWords(answer.status, words)
+    if (status !== busyStatus) console.error("a model's provider refused a call:", answer.status)
     return refusal(error, status, answer.headers.get("retry-after"))
   }
   const from = answer.body.getReader()

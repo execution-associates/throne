@@ -51,6 +51,9 @@ const configured = (site: string) =>
       ...(given.OUTSIDE
         ? [{ binding: "METER", service: "cloud-test", entrypoint: given.METER_OF ?? "TestMeter" }]
         : []),
+      ...(given.CHROME
+        ? [{ binding: "BROWSER", service: "cloud-test", entrypoint: "TestBrowsers" }]
+        : []),
     ],
     // As a deployment sets them, but smaller.
     ...(given.LIMITED
@@ -68,6 +71,7 @@ const configured = (site: string) =>
     durable_objects: {
       bindings: [
         { name: "GUARDS", class_name: "Guard" },
+        { name: "BROWSERS", class_name: "Browser" },
         ...(given.CONTAINERS
           ? [{ name: "BOXES", class_name: given.CONTAINERS === "stand" ? "StandBox" : "Box" }]
           : []),
@@ -90,7 +94,7 @@ const configured = (site: string) =>
         }
       : {}),
     migrations: [
-      { tag: "v1", new_sqlite_classes: ["Guard"] },
+      { tag: "v1", new_sqlite_classes: ["Guard", "Browser"] },
       { tag: "v2", new_sqlite_classes: ["Box", "StandBox"] },
     ],
   })

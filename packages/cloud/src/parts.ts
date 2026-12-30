@@ -6,6 +6,7 @@ import { pruneNative } from "../../server/src/gateway/events/native.ts"
 import { owner } from "../../server/src/gateway/registry.ts"
 import type { route } from "../../server/src/http.ts"
 import { EventLog } from "../../server/src/log/log.ts"
+import type { Mask } from "../../server/src/mask.ts"
 import type { Sealer } from "../../server/src/sealer.ts"
 import { sealSecrets } from "../../server/src/secrets.ts"
 import { Agents } from "./agents/agents.ts"
@@ -39,6 +40,8 @@ export interface PartsDeps {
   readonly most: Most
   readonly net: AgentHost
   readonly shell?: Shell
+  /** Whether agents have a browser. */
+  readonly browser: boolean
   /** Every action the machine serves, which are its agents' tools. */
   readonly actions: () => ReadonlyArray<ThroneAction>
   readonly hold: (work: Promise<unknown>) => void
@@ -78,7 +81,9 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     open: (sealed) => sealer.open(sealed),
     plain: (name) => name.startsWith("oauth-pending:"),
   })
-  const secrets = cloudSecrets(db, sealer)
+  /** Known once the agents are there; nothing is answered before that. */
+  let modelKeys = (): ReadonlyArray<Mask> => []
+  const secrets = cloudSecrets(db, sealer, () => modelKeys())
   const log = new EventLog(db, secrets.known)
   const show = (frame: string) => deps.net.tell("opened", frame)
   const came = () => heard.look()
@@ -202,7 +207,14 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     secrets,
     sealer,
     net: deps.net,
+    ours: [deps.site, deps.pages],
     ...(deps.shell ? { shell: deps.shell } : {}),
+    browser: deps.browser,
+    keepPicture: async (bytes) => {
+      const path = `/files/browser/${new Date().toISOString().replaceAll(/[:.]/g, "-")}.jpg`
+      await files.store.write(path, bytes)
+      return path
+    },
     full: deps.full,
     most: deps.most,
     mayAgent: () => deps.host.mayAgent(),
@@ -224,6 +236,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     bots: () => bots,
     actions: deps.actions,
   })
+  modelKeys = () => agents.keys()
   const heard = new Heard({
     db,
     terminals: () => agents.terminals(),
