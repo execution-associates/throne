@@ -31,6 +31,7 @@ import {
   DetailMessage,
   ServerDetails,
   Servers,
+  ServersEvents,
   LoadServers,
   ServerMessage as M,
   RunAction,
@@ -354,10 +355,8 @@ describe("Connections", () => {
         s.pending.find((x) => x.command.name === RunAction.name)?.command.args,
         { action: "Remove", server },
       )
-      s.resolve(RunAction, M.Completed({ error: "" })).resolve(
-        LoadServers,
-        M.Loaded({ servers: [] }),
-      )
+      s.resolve(RunAction, M.Removed()).emitted(ServersEvents.Left())
+      s.resolve(LoadServers, M.Loaded({ servers: [] }))
     }),
   )
   it.effect(
@@ -429,6 +428,7 @@ describe("Connections", () => {
     assert.deepStrictEqual(reachOf(rules, "docs", who), [
       { who: "Every agent and bot", gets: "All tools" },
       { who: "Except demo", gets: "Only read" },
+      { who: "Except 1 not running or helping another", gets: "What each was given" },
     ])
     assert.deepStrictEqual(
       reachOf({ ...rules, policy: { ...policy, agentsDefault: "custom" } }, "docs", people),

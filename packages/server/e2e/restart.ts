@@ -206,6 +206,60 @@ export async function run(s: System) {
     )
     return `input[id="${await id.jsonValue()}"]`
   }
+  // From the sidebar to an app, to the secret it is handed, and back.
+  await (await page.waitForSelector("a.rail-connections"))!.click()
+  await (await page.waitForSelector('a[aria-label^="Stdio fixture,"]'))!.click()
+  await page.waitForFunction(() => location.pathname === "/connections/apps/stdio")
+  const reads = (text: string) =>
+    page.waitForFunction((words) => document.body.innerText.includes(words), {}, text)
+  await reads("Every agent and bot")
+  await (await page.waitForSelector('a[aria-label="STDIO_TOKEN, a secret"]'))!.click()
+  await page.waitForFunction(() => location.pathname === "/connections/secrets/STDIO_TOKEN")
+  await reads("Used by 1 app: stdio")
+  // A secret typed there is served, and its value is nowhere on the page.
+  const pressed = async (label: string) =>
+    (await page.waitForSelector(
+      `xpath///button[normalize-space(.)="${label}" and not(@disabled)]`,
+    ))!.click()
+  await pressed("Add secret")
+  await page.type(await field("Name"), "TYPED_KEY")
+  await page.type(await field("Value"), "typed-secret-7")
+  await pressed("Add")
+  await page.waitForSelector('xpath///button[normalize-space(.)="Add secret"]')
+  const typed = await s.api<{ values: Record<string, string> }>("secrets/values", {
+    names: ["TYPED_KEY"],
+  })
+  assert.equal(typed.values.TYPED_KEY, "typed-secret-7")
+  assert.ok(!(await page.content()).includes("typed-secret-7"))
+  // An app taken from every agent under Access is said to be, on its own page.
+  const radio = async (label: string) =>
+    (await page.waitForSelector(
+      `xpath///button[@role="radio" and normalize-space(.)="${label}"]`,
+    ))!.click()
+  const agentsGet = async () =>
+    (await s.tool<{ agentsDefault: string }>("get_gateway_settings", {})).agentsDefault
+  await page.goto(`${base}/connections/access`)
+  await (await page.waitForSelector('button[aria-label^="All agents,"]'))!.click()
+  await radio("Only these")
+  await (await page.waitForSelector(
+    'input[type="checkbox"][aria-label="Stdio fixture"]:not(:disabled)',
+  ))!.click()
+  await s.until(async () => {
+    const { grants } = await s.tool<{ grants: Array<{ principal: string; target: string }> }>(
+      "list_gateway_grants",
+      {},
+    )
+    return (
+      (await agentsGet()) === "custom" &&
+      !grants.some((one) => one.principal === "agents" && one.target === "stdio")
+    )
+  }, "the app to be taken from every agent")
+  await page.goto(`${base}/connections/apps/stdio`)
+  await page.waitForFunction(() => /Every agent\s+Nothing/.test(document.body.innerText))
+  await page.goto(`${base}/connections/access`)
+  await (await page.waitForSelector('button[aria-label^="All agents,"]'))!.click()
+  await radio("Everything")
+  await s.until(async () => (await agentsGet()) === "all", "every agent to have everything again")
   // An unused loopback port. Nothing is exposed outside the sandbox, and the
   // Access verifier never sees a real Cloudflare token.
   const port = ownPort()

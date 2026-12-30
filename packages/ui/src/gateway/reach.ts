@@ -36,14 +36,22 @@ export function reachOf(rules: Rules, app: string, principals: typeof Principals
     const at = resolve(rules, id)
     if (at.everything) return "All tools"
     const grant = at.grants.find((g) => g.kind === "server" && g.target === app)
-    return grant === undefined || grant.tools?.length === 0
+    // With no tool ticked it still reaches the app's prompts and instructions.
+    return grant === undefined
       ? "Nothing"
-      : grant.tools === null
-        ? "All tools"
-        : `Only ${grant.tools.join(", ")}`
+      : grant.tools?.length === 0
+        ? "No tools"
+        : grant.tools === null
+          ? "All tools"
+          : `Only ${grant.tools.join(", ")}`
   }
   const agents = gets("agents")
   const bots = gets("bots")
+  const usual = (id: string) => (sharedOf(id) === "bots" ? bots : agents)
+  // An agent that is done, or another's helper, is in no list here and still keeps its own access.
+  const unlisted = rules.custom.filter(
+    (id) => !principals.some((p) => p.id === id) && gets(id) !== usual(id),
+  ).length
   const others = principals.filter((p) => rules.custom.includes(p.id))
   return [
     ...(agents === bots
@@ -53,8 +61,16 @@ export function reachOf(rules: Rules, app: string, principals: typeof Principals
           { who: "Every bot", gets: bots },
         ]),
     ...others
-      .map((p) => ({ who: p.label, gets: gets(p.id), shared: sharedOf(p.id) }))
-      .filter((one) => one.gets !== (one.shared === "bots" ? bots : agents))
+      .map((p) => ({ who: p.label, gets: gets(p.id), usual: usual(p.id) }))
+      .filter((one) => one.gets !== one.usual)
       .map(({ who, gets }) => ({ who: `Except ${who}`, gets })),
+    ...(unlisted > 0
+      ? [
+          {
+            who: `Except ${unlisted} not running or helping another`,
+            gets: "What each was given",
+          },
+        ]
+      : []),
   ]
 }

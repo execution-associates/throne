@@ -26,6 +26,7 @@ import { CalendarPanel } from "../settings/CalendarPanel.ts"
 import { CloudflarePanel } from "../settings/CloudflarePanel.ts"
 import { LinkedVaultsPanel } from "../settings/LinkedVaultsPanel.ts"
 import { hasRow } from "../settings/rows.ts"
+import { Empty } from "../settings/parts.ts"
 import { onEmit } from "../settings/Settings.ts"
 import { Bar } from "../ui.ts"
 import { Intro, Panel, PanelStack } from "../ui/Panel.ts"
@@ -61,11 +62,13 @@ const BackToApps = <M>(h: Html.H<M>) =>
     .children(Icon(h, "left", { small: true }), "Apps")
 
 const Own = (h: Html.H<AppMessage>, model: AppModel, row: BuiltIn) =>
-  row === "browser"
-    ? BrowserPanel(h, { props: {} })
-    : row === "calendar"
-      ? CalendarPanel(h, { props: { now: model.now }, onEmit })
-      : CloudflarePanel(h, { props: {}, onEmit })
+  !hasRow("connections", row)
+    ? Panel(h, { title: "Connections" }, Empty(h, "Not available on this throne."))
+    : row === "browser"
+      ? BrowserPanel(h, { props: {} })
+      : row === "calendar"
+        ? CalendarPanel(h, { props: { now: model.now }, onEmit })
+        : CloudflarePanel(h, { props: {}, onEmit })
 
 const Body = (h: Html.H<AppMessage>, model: AppModel, at: At) => {
   const world = model.world
@@ -81,7 +84,10 @@ const Body = (h: Html.H<AppMessage>, model: AppModel, at: At) => {
   ]
   switch (at.tab) {
     case "apps":
-      return Servers(h, { props: { at: at.at, principals } })
+      return Servers(h, {
+        props: { at: at.at, principals },
+        onEmit: { Left: () => AppMessage.ClickedGo({ route: connectionsRoute() }) },
+      })
     case "gateway":
       return PanelStack(h, BackToApps(h), ClientsPanel(h, { props: {} }))
     case "throne":

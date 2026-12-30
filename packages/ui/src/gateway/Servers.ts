@@ -63,11 +63,15 @@ const signIn = (s: GatewayView) =>
     ? s.secretSet
       ? "An OAuth sign-in, kept by Throne"
       : "OAuth, not signed in"
-    : s.auth === "bearer"
-      ? "A bearer token, kept by Throne"
-      : s.auth === "headers"
-        ? "Its own headers, kept by Throne"
-        : "Nothing"
+    : s.auth !== "none" && !s.secretSet
+      ? s.auth === "bearer"
+        ? "A bearer token, not set"
+        : "Its own headers, not set"
+      : s.auth === "bearer"
+        ? "A bearer token, kept by Throne"
+        : s.auth === "headers"
+          ? "Its own headers, kept by Throne"
+          : "Nothing"
 /** A description's first sentence, for the one line a tool gets in the list. */
 const firstLine = (text: string) => text.trim().split(/\n|(?<=[.!?])\s/, 1)[0] ?? ""
 /** What one app signs in with and who can use it, its tools, instructions and prompts each under a tab, and where it runs. */
@@ -133,26 +137,24 @@ export const ServerDetails = Html.component({
           )
         : h.p.class("text-13 text-ink").children(signIn(s)),
     )
-    const whoCan = h.section
-      .class("flex min-w-0 flex-col gap-1")
-      .children(
-        head("Who can use it", { to: href(connectionsRoute("access")), label: "Edit access" }),
-        !c
-          ? h.p.class("text-13 text-muted").children(m.error ? "Could not be read." : "…")
-          : m.rules === null
-            ? h.p.class("text-13 text-muted").children("Could not be read.")
-            : h.dl
-                .class("gw-facts text-13")
-                .children(
-                  reachOf(m.rules, s.id, h.props.principals).flatMap(({ who, gets }) => [
-                    h.dt.key(`${who} who`).class("text-ink wrap-anywhere").children(who),
-                    h.dd
-                      .key(`${who} gets`)
-                      .class("min-w-0 text-muted wrap-anywhere")
-                      .children(gets),
-                  ]),
-                ),
-      )
+    const whoCan = h.section.class("flex min-w-0 flex-col gap-1").children(
+      head(s.enabled ? "Who can use it" : "Who can use it once it is on", {
+        to: href(connectionsRoute("access")),
+        label: "Edit access",
+      }),
+      !c
+        ? h.p.class("text-13 text-muted").children(m.error ? "Could not be read." : "…")
+        : m.rules === null
+          ? h.p.class("text-13 text-muted").children("Could not be read.")
+          : h.dl
+              .class("gw-facts text-13")
+              .children(
+                reachOf(m.rules, s.id, h.props.principals).flatMap(({ who, gets }) => [
+                  h.dt.key(`${who} who`).class("text-ink wrap-anywhere").children(who),
+                  h.dd.key(`${who} gets`).class("min-w-0 text-muted wrap-anywhere").children(gets),
+                ]),
+              ),
+    )
     const connection = h.details
       .class("gw-connection text-13")
       .children(
@@ -271,6 +273,9 @@ export const ServerMessage = UiSchema.TaggedEnum({
   LoadedCallback: { callback: S.String },
   FailedLoad: { reason: S.String },
   Ticked: {},
+  /** Another app is in the address, or none. */
+  Moved: {},
+  Removed: {},
   Returned: {},
   ClickedSignInAll: {},
   ClickedSkip: {},
@@ -354,6 +359,7 @@ export const RunAction = Command.make(
                   ...S.decodeUnknownSync(GatewayInput)(server),
                   enabled: action === "Enable",
                 }))
+      if (action === "Remove" && r.ok) return M.Removed()
       if (action === "Connect" && r.ok) return M.AuthorizationStarted({ id })
       if (!r.ok && "startFailed" in r) return M.StartFailed({ id, reason: r.reason })
       return M.Completed({ error: r.ok ? "" : `${id} · ${r.reason}` })
@@ -390,11 +396,16 @@ const markOf: Record<GatewayView["status"], MarkKind> = {
   syncing: "working",
   disabled: "quiet",
 }
+export const ServersEvents = UiSchema.TaggedEnum({
+  /** The app that was open is gone: back to the list. */
+  Left: {},
+})
 const finished = { queue: [], total: 0, returned: false }
 export const Servers = Html.component({
   name: "GatewayServers",
   props: S.Struct({ at: S.NullOr(S.String), principals: Principals }),
   message: M,
+  events: ServersEvents,
   restore: false,
   model: S.Struct({
     servers: S.NullOr(S.Array(GatewayView)),
@@ -534,6 +545,9 @@ export const Servers = Html.component({
         : $.model
     },
     Ticked: ($) => $.run(LoadServers.make()),
+    Moved: ($) => $.evolve({ editing: false, server: null, confirming: "", menu: null, error: "" }),
+    Removed: ($) =>
+      $.evolve({ busy: "", error: "" }).run(LoadServers.make()).emit(ServersEvents.Left()),
     Filtered: ($, { query }) => $.evolve({ query }),
     ToggledOff: ($) => $.evolve({ off: (off) => !off }),
     OpenedMenu: ($, { x, y }) => $.evolve({ menu: { x, y }, menus: (n) => n + 1 }),
@@ -573,7 +587,9 @@ export const Servers = Html.component({
       ),
     Completed: ($, { error }) => $.evolve({ busy: "", error }).run(LoadServers.make()),
   },
-  subscriptions: ({ model: m }) => [
+  subscriptions: ({ model: m, props }) => [
+    // A form or a question is about the page it was opened on.
+    Subscription.make("at", props.at ?? "", () => Stream.succeed(M.Moved())),
     HtmlSubscription.onWindow("focus", () => M.Returned()),
     Subscription.make(
       "poll",
@@ -595,6 +611,8 @@ export const Servers = Html.component({
         h,
         { title: "Apps" },
         m.loadError ? ErrorLine(h, m.loadError) : Loading(h, "Loading apps…"),
+        // These work without the gateway.
+        BuiltIns(h, { key: "built in", props: { query: "" } }),
       )
     if (m.editing)
       return Panel(

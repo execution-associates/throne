@@ -1,3 +1,4 @@
+import { builtInRoute, href } from "../routes.ts"
 import { shareErrors, shareErrorText } from "@throne/protocol"
 import { Component, Command, UiSchema, Subscription } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -389,7 +390,7 @@ export const ShareDialog = Html.component({
     const note = (text: string) => h.p.class("text-12 text-muted").children(text)
     const settings = h.a
       .class("text-13 text-accent hover:underline")
-      .attr("href", "/settings/connections/cloudflare")
+      .attr("href", href(builtInRoute("cloudflare")))
       .children("Connections › Cloudflare")
     const isDoc = h.props.page === undefined
     const viewOnly = isDoc && d.visibility === "public"

@@ -108,7 +108,7 @@ its terminal: no theme to pick, no setup of omp's, no trust question. Claude Cod
 "manual mode on" and asks in the Inbox before it runs a command.
 
 On the Claude plan, the reply appears as it is written, not all at once. Then the masking: B adds a
-secret `CHECK_WORD` with a made-up value of ten letters or more (Settings › Connections › Secrets, on the
+secret `CHECK_WORD` with a made-up value of ten letters or more (Connections › Secrets, on the
 machine's own address, since the link refuses it), and asks each of the four agents to run
 `throne secret get CHECK_WORD` and repeat what it printed. **See:** both on the provider and the one on
 the Claude plan say `⟨secret CHECK_WORD⟩`, never the value. That is the exact value only: one an
