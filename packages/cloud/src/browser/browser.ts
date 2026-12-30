@@ -150,9 +150,12 @@ export class Browser extends DurableObject<Env> {
     const run = this.env.BROWSER
     if (!run) throw new Error("there is no browser here")
     const join = async (id: string) => {
-      const got = await run.fetch(`http://browser/v1/devtools/browser/${id}`, {
-        headers: { upgrade: "websocket" },
-      })
+      const upgrade = { headers: { upgrade: "websocket" } }
+      // The binding's own way; where wrangler runs this on one's own machine there is only the second.
+      const got = await run
+        .connectSession(id)
+        .then(({ webSocket }) => webSocket.fetch("http://browser", upgrade))
+        .catch(() => run.fetch(`http://browser/v1/devtools/browser/${id}`, upgrade))
       if (!got.webSocket) throw new Error("the browser did not answer")
       return { socket: got.webSocket, id }
     }

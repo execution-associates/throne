@@ -71,11 +71,14 @@ declare global {
     get(id: cf.DurableObjectId): T & { fetch(request: Request): Promise<Response> }
   }
   /** Of Browser Run's binding, what is used here. */
-  interface BrowserRun {
+  interface BrowserSocket {
     fetch(
       address: string,
       init: RequestInit,
     ): Promise<Response & { webSocket?: (WebSocket & { accept(): void }) | null }>
+  }
+  interface BrowserRun extends BrowserSocket {
+    connectSession(id: string): Promise<{ webSocket: BrowserSocket }>
     acquire(options: { keepAlive: number }): Promise<{ sessionId: string }>
     closeSession(id: string): Promise<unknown>
   }
