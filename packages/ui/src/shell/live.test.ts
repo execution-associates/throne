@@ -95,9 +95,10 @@ test("all of a page's streams go over one socket, each whole however it is cut",
   const chat = liveStream("/api/chat/stream")
   const asks: string[] = []
   chat.addEventListener("ask", (event) => asks.push((event as MessageEvent<string>).data))
+  // Each is the browser's own at first, so that nothing is missed while the socket opens.
+  expect(live()).toHaveLength(2)
   await vi.advanceTimersByTimeAsync(20)
   expect(wire.sockets).toHaveLength(1)
-  expect(wire.streams).toHaveLength(0)
   const [socket] = wire.sockets
   expect(socket!.sent).toEqual([
     { open: "fleet", id: 1 },
@@ -113,8 +114,10 @@ test("all of a page's streams go over one socket, each whole however it is cut",
   ])
     socket!.says(said)
   expect([fleet, asks]).toEqual([["one"], ["hers"]])
+  expect(live()).toHaveLength(0)
   // Lost, both begin as an EventSource would: from the last id, where there was one.
   socket!.end()
+  expect(live().map((one) => new URL(one.url).search)).toEqual(["", "?last_event_id=7"])
   await vi.advanceTimersByTimeAsync(600)
   expect(wire.sockets[1]!.sent).toEqual([
     { open: "fleet", id: 1 },
@@ -154,6 +157,7 @@ test("where no socket gets through the streams are the browser's own, until one 
   expect(live()).toHaveLength(3)
   // It is tried now and then, and less and less.
   await vi.advanceTimersByTimeAsync(60_000)
+  expect(wire.sockets.length).toBeGreaterThan(2)
   expect(wire.sockets.length).toBeLessThan(7)
   wire.takes.sockets = true
   await vi.advanceTimersByTimeAsync(300_000)
@@ -168,22 +172,39 @@ test("where no socket gets through the streams are the browser's own, until one 
   expect([said, fleet]).toEqual([["one"], ["state", "still", "now"]])
 })
 
-test("a server that is away for a while is on the socket again, not left with the browser's own", async () => {
+test("a socket that never says whether it opens keeps nothing from the page", async () => {
+  class Silent extends EventTarget {
+    constructor() {
+      super()
+      wire.sockets.push(this as unknown as FakeSocket)
+    }
+    close() {}
+  }
+  vi.stubGlobal("WebSocket", Silent)
+  const opened = heard(liveStream("/api/files/opened"))
+  await vi.advanceTimersByTimeAsync(20)
+  live()[0]!.says("a page")
+  await vi.advanceTimersByTimeAsync(60_000)
+  live()[0]!.says("another")
+  expect(opened).toEqual(["a page", "another"])
+  expect(wire.streams).toHaveLength(1)
+  expect(wire.sockets.length).toBeGreaterThan(1)
+})
+
+test("a server that is away for a while is on the socket again soon after it is back", async () => {
   const fleet = heard(liveStream("/api/fleet"))
   await vi.advanceTimersByTimeAsync(20)
   wire.sockets[0]!.says("1+")
   wire.takes = { sockets: false, streams: false }
   wire.sockets[0]!.end()
-  await vi.advanceTimersByTimeAsync(20_000)
-  // Between a socket's try and its own the browser's comes through first.
-  wire.takes.streams = true
+  await vi.advanceTimersByTimeAsync(10 * 60_000)
+  wire.takes = { sockets: true, streams: true }
   await vi.advanceTimersByTimeAsync(3000)
-  wire.takes.sockets = true
-  await vi.advanceTimersByTimeAsync(300_000)
-  expect(live()).toHaveLength(1)
-  wire.sockets.at(-1)!.says("1+")
+  const socket = wire.sockets.at(-1)!
+  expect(socket.sent).toEqual([{ open: "fleet", id: 1 }])
+  socket.says("1+")
   expect(live()).toHaveLength(0)
-  wire.sockets.at(-1)!.says("1:data: back\n\n")
+  socket.says("1:data: back\n\n")
   expect(fleet.at(-1)).toBe("back")
 })
 

@@ -4,8 +4,9 @@
 // HTTP/2 and 3 they all share one, and each stream is the browser's own, as it is wherever something
 // else stands in for `EventSource`: the link, the page inside Claude, a page of several machines.
 //
-// The server may be an older one without that socket, or something on the way may let none through.
-// Then each stream is the browser's own too, and the socket is tried again now and then.
+// Each begins as the browser's own even so, and goes over to the socket once that has begun it: the page
+// hears everything meanwhile, also where the server is an older one without that socket, or something on
+// the way lets none through or never says so. There they stay, and the socket is tried now and then.
 import { readEvents, Target } from "../embed/shims.ts"
 import { machines } from "../machines/machines.ts"
 
@@ -20,11 +21,12 @@ const Native = globalThis.EventSource as typeof EventSource | undefined
 
 const times = {
   /** A socket that isn't open by then is as good as refused. */
-  opening: 5000,
-  /** After one that was lost, and after a stream that ended: about what a browser waits. */
+  opening: 10_000,
+  /** After one that was lost. */
   again: 500,
+  /** After a stream that ended or was lost: about what a browser waits. */
   stream: 2000,
-  /** Between tries while the streams are the browser's own; twice as long after each. */
+  /** Between tries that came to nothing; twice as long after each. */
   try: 5000,
   tryMost: 5 * 60_000,
 }
@@ -48,8 +50,8 @@ class LiveSource extends Target {
   }
 
   override addEventListener(...args: Parameters<EventTarget["addEventListener"]>) {
+    if (this.own && !this.heard.has(args[0])) this.hear(this.own, args[0])
     this.heard.add(args[0])
-    if (this.own) this.hear(this.own, args[0])
     super.addEventListener(...args)
   }
   private hear(own: EventSource, type: string) {
@@ -81,16 +83,18 @@ class LiveSource extends Target {
     this.tell(new Event("error"))
   }
 
-  /** Goes on as the browser's own. `ended` is told when that one is lost. */
-  native(ended: () => void) {
-    if (!Native || this.readyState === 2) return
+  /** Goes on as the browser's own, until it is dropped for the socket. */
+  native(tell: { readonly opened: () => void; readonly lost: () => void }) {
+    if (!Native || this.own || this.readyState === 2) return
     const at = new URL(this.path, location.href)
     if (this.last !== undefined) at.searchParams.set("last_event_id", this.last)
     const own = new Native(at)
     this.own = own
-    for (const type of new Set(this.heard)) this.hear(own, type)
+    for (const type of this.heard) this.hear(own, type)
     own.onopen = () => {
-      if (this.own === own) this.began()
+      if (this.own !== own) return
+      this.began()
+      tell.opened()
     }
     own.onerror = () => {
       if (this.own !== own) return
@@ -99,7 +103,7 @@ class LiveSource extends Target {
       this.lost(refused)
       // Whoever listens opens another by then: this one isn't asked for again.
       if (refused) this.over()
-      ended()
+      tell.lost()
     }
   }
   drop() {
@@ -122,6 +126,8 @@ export class Live {
   private isOpen = false
   private timer: ReturnType<typeof setTimeout> | undefined
   private tries = 0
+  /** Something was lost, and nothing has come through since. */
+  private away = false
 
   constructor(private readonly address: () => string) {}
 
@@ -134,15 +140,31 @@ export class Live {
     })
     this.sources.set(id, source)
     if (this.isOpen) this.ask(id, source)
-    // While the others are the browser's own, so is this one, until a socket opens again.
-    else if (this.timer !== undefined && this.tries > 0)
-      queueMicrotask(() => {
-        if (!this.isOpen && !source.own) source.native(() => this.again(times.stream))
-      })
-    else if (!this.socket) this.connect()
+    else {
+      this.own(id, source)
+      if (!this.socket && this.timer === undefined) this.connect()
+    }
     return source
   }
 
+  /** The browser's own for now, and again should it be lost while there is no socket. */
+  private own(id: number, source: LiveSource) {
+    source.native({
+      opened: () => {
+        if (!this.away || this.isOpen) return
+        // The server is back: so may its socket be, however long that was given up for.
+        this.away = false
+        this.tries = 0
+        this.again(times.again)
+      },
+      lost: () => {
+        this.away = true
+        setTimeout(() => {
+          if (!this.isOpen && this.sources.get(id) === source) this.own(id, source)
+        }, times.stream)
+      },
+    })
+  }
   private ask(id: number, { name, last }: LiveSource) {
     this.socket!.send(JSON.stringify({ open: name, id, ...(last === undefined ? {} : { last }) }))
   }
@@ -170,7 +192,8 @@ export class Live {
     try {
       socket = new WebSocket(this.address())
     } catch {
-      return this.without()
+      // This page may open none, now or later.
+      return
     }
     this.socket = socket
     const late = setTimeout(() => {
@@ -183,14 +206,21 @@ export class Live {
       const had = this.isOpen
       this.socket = undefined
       this.isOpen = false
-      if (!had) return this.without()
-      for (const source of this.sources.values()) source.lost()
+      if (!had) return this.again(Math.min(times.try * 2 ** this.tries++, times.tryMost))
+      this.away = true
+      for (const [id, source] of this.sources) {
+        // One that the socket had not begun yet is still the browser's own.
+        if (source.own) continue
+        source.lost()
+        this.own(id, source)
+      }
       this.again(times.again)
     }
     socket.addEventListener("open", () => {
       clearTimeout(late)
       if (this.socket !== socket) return socket.close()
       this.isOpen = true
+      this.away = false
       this.tries = 0
       for (const [id, source] of this.sources) this.ask(id, source)
     })
@@ -201,30 +231,21 @@ export class Live {
   }
 
   private hear(said: string) {
-    const [, id, kind, text = ""] = /^(\d+)([+:-])([\s\S]*)$/.exec(said) ?? []
-    const source = this.sources.get(Number(id))
+    const [, given, kind, text = ""] = /^(\d+)([+:-])([\s\S]*)$/.exec(said) ?? []
+    const id = Number(given)
+    const source = this.sources.get(id)
     if (!source) return
     if (kind === ":") return source.text(text)
-    if (kind === "+") {
-      // It goes on from here: the browser's own was kept until now, so that nothing falls between.
-      source.drop()
-      return source.began()
-    }
+    // From its beginning here it is the socket's: the browser's own was kept until now.
     source.drop()
+    if (kind === "+") return source.began()
     const refused = text !== "200"
     source.lost(refused)
-    if (refused) return void this.sources.delete(Number(id))
+    if (refused) return void this.sources.delete(id)
     // One stream ended, as the browser's own would: that one is asked for again.
     setTimeout(() => {
-      if (this.isOpen && this.sources.get(Number(id)) === source) this.ask(Number(id), source)
+      if (this.isOpen && this.sources.get(id) === source && !source.own) this.ask(id, source)
     }, times.stream)
-  }
-
-  /** No socket opened: the streams are the browser's own, and it is tried again later. */
-  private without() {
-    for (const source of this.sources.values())
-      if (!source.own) source.native(() => this.again(times.stream))
-    this.again(Math.min(times.try * 2 ** this.tries++, times.tryMost))
   }
 }
 
