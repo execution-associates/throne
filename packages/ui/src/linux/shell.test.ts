@@ -176,3 +176,49 @@ test("what goes on changing is told at once, then ever more seldom, and at once 
   expect(told.length).toBeLessThan(16)
   expect(pace.due(700_000)).toBe(700_000)
 })
+
+test("what came of it is said once it is on the disk, an error as well", async () => {
+  const said: any[] = []
+  vi.spyOn(Socket.prototype, "send").mockImplementation(
+    ((text: string) => void said.push(JSON.parse(text))) as never,
+  )
+  const settles: Array<() => void> = []
+  const linux = {
+    ...aLinux(async () => ({
+      ...answers(),
+      call: async (method: string) => {
+        // herdr-core has forgotten it by the time that it says what came of it.
+        if (method === "terminal.kill")
+          throw Object.assign(new Error("no terminal t1"), { kind: "not_found" })
+        return answers().call(method)
+      },
+    })),
+    settle: () => new Promise<void>((done) => void settles.push(done)),
+  }
+  vi.doMock("./boot.ts", () => ({ startLinux: async () => linux }))
+  const { setSaid } = await import("../machines/machines.ts")
+  const { offerShell } = await import("./shell.ts")
+  setSaid(["GET shell"])
+  offerShell()
+  await vi.advanceTimersByTimeAsync(10)
+  const [socket] = Socket.all
+  socket!.letIn()
+  const asks = async (id: string, method: string) => {
+    const data = JSON.stringify({ id, method, params: { terminal: "t1" } })
+    socket!.dispatchEvent(new MessageEvent("message", { data }))
+    await vi.advanceTimersByTimeAsync(100)
+    return said.find((one) => one.id === id)
+  }
+  expect(await asks("a", "terminal.kill")).toBeUndefined()
+  settles.pop()!()
+  await vi.advanceTimersByTimeAsync(10)
+  expect(said.find((one) => one.id === "a").error.kind).toBe("not_found")
+  expect(await asks("b", "terminal.keys")).toBeUndefined()
+  settles.pop()!()
+  await vi.advanceTimersByTimeAsync(10)
+  expect(said.find((one) => one.id === "b").result).toBeDefined()
+  // What only looks has nothing to wait for.
+  expect((await asks("c", "terminal.get")).result).toBeDefined()
+  expect(settles).toEqual([])
+  linux.end()
+})

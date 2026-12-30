@@ -385,11 +385,26 @@ export async function run(s: System) {
   session.on("Network.webSocketFrameReceived", ({ requestId, response }) => {
     if (connections.has(requestId) && response.opcode === 2) replayed = true
   })
+  // Without its stream the terminal looks it and takes no keys, which would be lost.
+  const takesKeys = (does: boolean) =>
+    page.waitForFunction(
+      (does) =>
+        (getComputedStyle(document.querySelector(".xterm-host")!).opacity === "1") === does &&
+        document.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea")!.readOnly !== does,
+      {},
+      does,
+    )
+  await takesKeys(true)
+  const cut = takesKeys(false)
   await s.restart()
+  await cut
   await s.until(async () => !alive(firstPid), "the stdio server to stop with throne")
   await s.until(async () => replayed, "terminal to reattach without a page reload")
   await screen("ready-41")
-  await enter("echo resumed-$((answer+1))")
+  await takesKeys(true)
+  // The keys are still the terminal's, without a click.
+  await page.keyboard.type("echo resumed-$((answer+1))")
+  await page.keyboard.press("Enter")
   await screen("resumed-42")
   await assertAdmission()
   await pageFiles(s, access, address)

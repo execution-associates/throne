@@ -3374,27 +3374,16 @@ export const App = Html.component({
         })
       case "ChangedHelpQuery":
         return $.set({ ...model, helpQuery: message.value })
-      // On an agent's or a bot's page with asks waiting, the Inbox opens at its first;
-      // anywhere else, at the first card.
-      case "OpenedInbox": {
-        const here = agentOnScreen(model)
-        const place = placeOf(model.route)
-        const theirs = waiting(shownWorld(model)).findIndex(
-          (one) =>
-            one.kind === "ask" &&
-            (here !== undefined
-              ? one.ask.agent?.address === here.address || one.ask.agent?.for === here.address
-              : place.kind === "bot" && one.ask.agent === undefined && one.ask.bot === place.name),
-        )
+      // At the newest, whatever page is behind it: an agent's or a bot's own asks are in its pane.
+      case "OpenedInbox":
         return $.set({
           ...model,
           inbox: true,
-          focusCard: Math.max(0, theirs),
+          focusCard: 0,
           help: false,
           palette: false,
           menu: null,
         })
-      }
       case "OpenedInboxAt": {
         const at = waiting(shownWorld(model)).findIndex(
           (one) => one.kind === "ask" && one.ask.id === message.ask,

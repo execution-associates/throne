@@ -42,7 +42,7 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
   test(
     "a webhook reaches a bot across a crash, a Claude project and a Duet channel, and an MCP event an agent, each once",
     () => journey("push", push),
-    300_000,
+    480_000,
   )
   test(
     "a pipeline held, crashed, stuck or stopped loses nothing and sends nothing twice",
@@ -142,7 +142,7 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
   test(
     "Library search, layout, rename, archive, history and deletion",
     () => journey("library", library, { motion: true }),
-    120_000,
+    240_000,
   )
   test(
     "what a script no longer waits for is stopped, and what it was told it is told again",

@@ -40,7 +40,7 @@ const says = async (...given: Parameters<typeof runCheck>) => {
   if ("error" in ran) throw new Error(ran.error)
   return ran.said
 }
-const asks = async (
+const callOf = (
   code: string,
   body: string | Uint8Array = "{}",
   headers: Record<string, string> = {},
@@ -48,9 +48,9 @@ const asks = async (
 ) => {
   const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body
   const request = new Request("http://throne/hooks/jobs/trg_1?a=1", { method: "POST", headers })
-  const given = checkedRequest(request, "192.0.2.1", Date.now())!
-  return judged(await says({ code, request: given, bytes, secrets }))
+  return { code, request: checkedRequest(request, "192.0.2.1", Date.now())!, bytes, secrets }
 }
+const asks = async (...given: Parameters<typeof callOf>) => judged(await says(callOf(...given)))
 const from = `import { accept, answer, check, refuse, signed } from "throne/webhook"\n`
 /** Many small ones in one save, by name. */
 let many = ""
@@ -92,6 +92,18 @@ export const cases: Record<string, Check> = {
 }, 120_000)
 const runs = (one: string, body?: string | Uint8Array, headers = {}, secrets = {}) =>
   asks(many, body, { "x-case": one, ...headers }, secrets)
+/** What it takes to let such a one in, in milliseconds of computing. */
+const costs = async (
+  one: string,
+  body: string,
+  headers: Record<string, string>,
+  secrets: Record<string, string>,
+) => {
+  const ran = await runCheck(callOf(many, body, { "x-case": one, ...headers }, secrets))
+  if ("error" in ran) throw new Error(ran.error)
+  expect(judged(ran.said).kind).toBe("accept")
+  return ran.ms
+}
 const failed = (one: string, body?: string) =>
   runs(one, body).then(
     () => "it did not fail",
@@ -186,10 +198,12 @@ test("a job that was saved long ago is checked with this throne's library, and a
   for (const one of ["a", "é", "\u0000", '"', "😀"]) {
     const body = one.repeat(Math.floor((1 << 20) / Buffer.byteLength(one)))
     const mac = createHmac("sha512", "k1").update(body).digest("base64")
-    const began = performance.now()
-    expect((await runs("base64", body, { "x-sig": mac }, { KEY: "k1" })).kind).toBe("accept")
+    // What it computes, by its own thread, and the least of three: others may be at work here.
+    let least = Infinity
+    for (let tries = 0; tries < 3; tries++)
+      least = Math.min(least, await costs("base64", body, { "x-sig": mac }, { KEY: "k1" }))
     // A text of nothing but zeros is six times as long on its way in.
-    expect(performance.now() - began).toBeLessThan(one === "\u0000" ? checkMs : checkMs / 2)
+    expect(least).toBeLessThan(one === "\u0000" ? checkMs : checkMs / 2)
   }
 }, 30_000)
 

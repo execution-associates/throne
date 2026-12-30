@@ -14,13 +14,10 @@ import type { Html } from "effect/ui/html"
 import EmblaCarousel from "embla-carousel"
 import { WheelGesturesPlugin } from "embla-carousel-wheel-gestures"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { paneAsks } from "../agent/Pane.ts"
 import { needsCount, waiting } from "../domain/fleet.ts"
-import { botPage } from "../domain/pane.ts"
 import { Icon } from "../icons.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
-import { placeOf } from "../routes.ts"
 import { CardStrip, waitingKey } from "../now/Cards.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { Badge } from "../ui/Badge.ts"
@@ -99,22 +96,8 @@ export const InboxCarousel = carousel("InboxCarousel")
 /** Now's cards: a looping carousel like the Inbox's. */
 export const NowCarousel = carousel("NowCarousel")
 
-/**
- * How many asks the agent or bot on screen has open: what the Inbox's door
- * shows, and what the Inbox opens on (OpenedInbox). None on any other page.
- */
-const focusedAsks = (model: AppModel): number => {
-  const place = placeOf(model.route)
-  return place.kind === "agent"
-    ? paneAsks(model, place.id).length
-    : place.kind === "bot"
-      ? paneAsks(model, botPage(place.name)).length
-      : 0
-}
-
-/** Count the whole Inbox, highlighting asks from the agent or bot on screen. */
+/** The Inbox's door, with how much of everything needs the person. */
 export const InboxButton = (h: Html.H<AppMessage>, model: AppModel, strip = false) => {
-  const asks = focusedAsks(model)
   const count = needsCount(model.world)
   return Tip(h, {
     id: "inbox",
@@ -129,22 +112,11 @@ export const InboxButton = (h: Html.H<AppMessage>, model: AppModel, strip = fals
             "inbox-button relative flex-none normal-case tracking-normal",
             strip ? "size-control" : "ml-auto",
             buttonClass(strip ? "icon" : "quiet"),
-            asks > 0 ? "inbox-full text-accent" : "text-strong",
+            "text-strong",
           ),
         )
         .attr("type", "button")
-        .attr(
-          "aria-label",
-          withKey(
-            [
-              count > 0 ? `Inbox, ${count} need you` : "Inbox",
-              asks > 0 && `${asks} ${asks === 1 ? "ask" : "asks"} from this one`,
-            ]
-              .filter(Boolean)
-              .join(": "),
-            "inbox",
-          ),
-        )
+        .attr("aria-label", withKey(count > 0 ? `Inbox, ${count} need you` : "Inbox", "inbox"))
         .attr("aria-keyshortcuts", ariaKeys("inbox"))
         .on("click", AppMessage.OpenedInbox())
         .children(
@@ -159,7 +131,7 @@ export const InboxButton = (h: Html.H<AppMessage>, model: AppModel, strip = fals
             ).attr("aria-hidden", "true"),
         ),
     content: [
-      asks > 0 ? `Inbox, ${asks} ${asks === 1 ? "ask" : "asks"} here` : "Inbox",
+      "Inbox",
       keyLabel("inbox") !== "" && " · ",
       keyLabel("inbox") !== "" && h.kbd.children(keyLabel("inbox")),
     ],

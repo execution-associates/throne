@@ -391,6 +391,12 @@ export const AttachTerminal = Mount.makeStream(
               })
             })
 
+            // While there is no stream the old screen stays, with a prompt that takes nothing: what is typed
+            // is not kept for later, as another program may be there by then, and it looks that way.
+            const takesKeys = (does: boolean) => {
+              term.options.disableStdin = watching || !does
+              node.classList.toggle("opacity-50", !watching && !does)
+            }
             // `again`: the stream there is goes on until the next one is there, so no key is lost.
             const join = (again = false) => {
               const args = current
@@ -429,6 +435,7 @@ export const AttachTerminal = Mount.makeStream(
                 } else if (next !== socket) return
                 // The stream replays the screen, so what the last one drew goes.
                 term.reset()
+                takesKeys(true)
                 settle = setTimeout(settled, settledMs)
                 if (watching) return
                 control({ type: "resize", cols: term.cols, rows: term.rows })
@@ -449,9 +456,12 @@ export const AttachTerminal = Mount.makeStream(
               next.onclose = () => {
                 if (next !== socket) return
                 socket = undefined
+                takesKeys(false)
                 clearTimeout(settle)
                 const why = reason !== undefined && passes(reason) ? reason : undefined
                 if (reason !== undefined && why === undefined && !dropped.has(reason)) {
+                  // What it ended with is there to be read.
+                  node.classList.remove("opacity-50")
                   report({ state: "ended", reason })
                   return
                 }
