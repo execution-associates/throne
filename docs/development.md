@@ -2362,9 +2362,10 @@ on a machine and `Owner` is the owner's; letter case, spaces and look-alike
 letters make no other name. A bot is told who writes by the chat's own mark. Keys
 typed into a terminal, and what a shared page sends an agent, carry no name.
 
-`e2e/people.ts` has a second person with all of throne behind them. A push device
-cannot be added over the link (`add_push_device` is refused there), so so far a
-guest has none; the journey adds theirs at the machine.
+A guest adds and removes push devices of their own over the link
+(`guests` in `managed/routes.ts`), and no one else's; the owner's are added at
+the machine or through Access, as before. `e2e/people.ts` has a second person
+with all of throne behind them.
 
 ## Setting a machine up
 

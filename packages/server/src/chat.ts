@@ -164,6 +164,15 @@ export class Chat {
       await this.store.handOverAsks(person, owner, bot)
       await this.store.revokeGrant(person, bot)
     }
+    // Their devices end with their access, and what each was to be told at.
+    const { db } = this.store
+    for (const { id } of await db.all<{ id: string }>(
+      "SELECT id FROM chat_devices WHERE person_id = ? AND revoked_at IS NULL",
+      person,
+    )) {
+      await db.run("DELETE FROM chat_push_subscriptions WHERE device_id = ?", id)
+      await this.store.revokeDevice(id)
+    }
   }
 
   /** Whoever is at the door as a chat caller: the administrator, or the person of who was let in. */

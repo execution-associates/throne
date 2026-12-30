@@ -71,22 +71,22 @@ export async function run(s: System) {
     const news = app.open("/api/chat/stream")
     assert.equal((await app.request("GET", "/api/chat/me")).status, 200)
 
-    // Two devices, one hers. A device is not to be added over the link, so both are added at the
-    // machine and one is then put down as her chat person's.
+    // A device of the owner's added at the machine, and one of hers over the link.
     for (const whose of ["owner", "hers"]) {
       const browser = createECDH("prime256v1")
       browser.generateKeys()
-      await s.api("push/devices", {
+      const device = {
         endpoint: `https://push.example.com/${whose}`,
         keys: {
           p256dh: browser.getPublicKey().toString("base64url"),
           auth: randomBytes(16).toString("base64url"),
         },
         name: whose,
-      })
+      }
+      if (whose === "owner") await s.api("push/devices", device)
+      else assert.equal((await app.request("POST", "/api/push/devices", device)).status, 200)
     }
     const [her] = await db`SELECT value FROM chat_settings WHERE key = ${`person:${ann}`}`
-    await db`UPDATE chat_devices SET person_id = ${her.value} WHERE label = 'hers'`
     await db`UPDATE chat_push_subscriptions SET endpoint = replace(endpoint, 'https://push.example.com', ${`https://127.0.0.1:${service.port}`})`
 
     // She starts an agent, which is told under her name what she said.

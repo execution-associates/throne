@@ -606,7 +606,7 @@ export class ManagedSession {
   private request(id: number, path: string, asked: Control) {
     const mux = this.mux!
     const method = String(asked.method).toUpperCase()
-    const decision = decide(method, path, this.deps.actions())
+    const decision = decide(method, path, this.deps.actions(), !this.who!.owner)
     const refuse = (why: Refusal | "unknown") => {
       const error =
         why === "unknown"

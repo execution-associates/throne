@@ -501,9 +501,9 @@
 /api/providers/available POST refused: setup
 /api/providers/probe POST refused: secret
 /api/push GET open
-/api/push/apns POST refused: trust
-/api/push/devices POST refused: trust
-/api/push/devices/:id DELETE refused: trust
+/api/push/apns POST refused: trust, open to guests
+/api/push/devices POST refused: trust, open to guests
+/api/push/devices/:id DELETE refused: trust, open to guests
 /api/push/devices/:id PUT refused: setup
 /api/push/devices/:id/test POST refused: trust
 /api/pushes GET refused: trust

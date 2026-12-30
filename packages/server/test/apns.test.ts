@@ -12,6 +12,7 @@ import { Chat } from "../src/chat.ts"
 import { Access } from "../src/cloudflare.ts"
 import { Projects } from "../src/projects.ts"
 import { AdminPush } from "../src/push.ts"
+import { decide } from "../src/managed/routes.ts"
 import { fromDoor } from "../src/people.ts"
 import { memoryStore } from "../src/store.ts"
 import { Usage } from "../src/usage.ts"
@@ -306,4 +307,53 @@ test("whoever was let in has settings, devices and a chat of their own, and the 
   const owners = await me()
   expect(await hers(me)).not.toEqual(owners)
   expect(await me()).toEqual(owners)
+})
+
+test("over the link a guest adds and removes devices of their own, no one else's, and they end with their access", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "throne-apns-"))
+  const db = await memoryStore()
+  const chat = new Chat({ db, dataDir: dir, runnerTickMs: 0 })
+  made.push({ chat, dir, db })
+  const ann = { id: "a".repeat(20), name: "Ann", owner: false }
+  const push = new AdminPush(chat, () => [{ id: "owner", name: "", owner: true }, ann])
+  const actions = settingsActions({
+    store: db,
+    usage: new Usage({ credentials: async () => undefined }),
+    hostTop: new HostTop(),
+    projectList: new Projects(db, async () => []),
+    push,
+    access: new Access(
+      db,
+      { token: undefined, account: undefined, hostname: "", envAdmins: [] },
+      () => [],
+    ),
+  })
+  // Who may ask: the owner as before, a guest for their own.
+  for (const [method, path] of [
+    ["POST", "/api/push/devices"],
+    ["POST", "/api/push/apns"],
+    ["DELETE", "/api/push/devices/d_1"],
+  ] as const) {
+    expect(decide(method, path, actions)).toEqual({ ok: false, why: "trust" })
+    expect(decide(method, path, actions, true).ok).toBe(true)
+  }
+  expect(decide("POST", "/api/push/devices/d_1/test", actions, true).ok).toBe(false)
+
+  const device = { token, environment: "production" as const, origin: "https://throne.example" }
+  const owners = await push.addApns({ ...device, name: "owner's" })
+  await fromDoor(ann, async () => {
+    // The owner's own token, sent by her, makes a device of hers and leaves the owner's be.
+    const hers = await push.addApns({ ...device, name: "hers" })
+    expect(hers.id).not.toBe(owners.id)
+    expect((await push.devices()).map((one) => one.name)).toEqual(["hers"])
+    for (const work of [
+      () => push.remove(owners.id),
+      () => push.setKinds(owners.id, {}),
+      () => push.test(owners.id),
+    ])
+      await expect(work()).rejects.toThrow("no such device")
+  })
+  expect((await push.devices()).map((one) => one.name)).toEqual(["owner's"])
+  await chat.removePerson(ann.id)
+  expect(await db.all("SELECT 1 FROM chat_push_subscriptions")).toHaveLength(1)
 })
