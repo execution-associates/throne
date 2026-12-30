@@ -155,7 +155,7 @@ describe("an agent's dialog", () => {
           permission: { title: `The agent wants to use ${tool}`, body, question: "Proceed?" },
         },
       })
-    expect(statusLine(asks("send_terminal", "at: t2\nline: rm -rf build"))).toBe(
+    expect(statusLine(asks("send_terminal", "terminal: t2\ntext: rm -rf build"))).toBe(
       "Wants to run rm -rf build",
     )
     expect(statusLine(asks("run_code", "code:\n    return 6 * 7"))).toBe(
@@ -165,10 +165,10 @@ describe("an agent's dialog", () => {
     expect(
       statusLine(asks("run_code", "network: true\ncode:\n    // tidy up\n    \n    await wipe()")),
     ).toBe("Wants to run (with network access, 2 more lines) await wipe()")
-    expect(statusLine(asks("send_terminal", "line:\n    ls\n    rm -rf /"))).toBe(
+    expect(statusLine(asks("send_terminal", "text:\n    ls\n    rm -rf /"))).toBe(
       "Wants to run (1 more line) ls",
     )
-    expect(statusLine(asks("send_terminal", `line: ${"x".repeat(200)}`))).toBe(
+    expect(statusLine(asks("send_terminal", `text: ${"x".repeat(200)}`))).toBe(
       `Wants to run (cut short) ${"x".repeat(79)}…`,
     )
     expect(statusLine(asks("run_code", "network: true\nurl: a"))).toBe(
@@ -179,6 +179,8 @@ describe("an agent's dialog", () => {
     })
     expect(statusLine(own)).toBe("Wants to run Bash((2 more lines) rm -rf build)")
     expect(statusLine(asks("delete_file", "path: a.txt"))).toBe("Wants to run delete_file")
+    // What another tool's `text` says is not run.
+    expect(statusLine(asks("send_agent", "text: rm -rf build"))).toBe("Wants to run send_agent")
   })
 
   it("says what a permission would allow: the dialog read off its screen, the call its status names, or that it knows nothing", () => {

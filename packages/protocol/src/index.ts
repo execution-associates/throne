@@ -84,8 +84,10 @@ export const commandShown = (command: string, more: ReadonlyArray<string> = []):
 }
 
 /** What a dialog's body gives under a name: on its line, or on the indented ones below it. */
-const givenIn = (body: string): string | undefined => {
-  const found = /^(?:line|command|code):[ \t]*(.*(?:\n {4}.*)*)/m.exec(body)?.[1]
+const givenIn = (tool: string, body: string): string | undefined => {
+  // Elsewhere a `text` is what somebody is told, not what is run.
+  const name = tool === "send_terminal" ? "text|line|command|code" : "line|command|code"
+  const found = new RegExp(`^(?:${name}):[ \\t]*(.*(?:\\n {4}.*)*)`, "m").exec(body)?.[1]
   return found === undefined ? undefined : found.replace(/^\n/, "").replace(/^ {4}/gm, "")
 }
 
@@ -109,7 +111,7 @@ export const callShown = (
     /^([\w.-]+)(?:\((#[\w-]+)\)|\(([\s\S]*)\)|:\s+([\s\S]*))?$/.exec(call) ?? []
   if (numbered !== undefined) {
     const body = status?.permission?.body ?? ""
-    const given = givenIn(body)
+    const given = givenIn(tool!, body)
     const net = /^network: true$/m.test(body) ? ["with network access"] : []
     if (given !== undefined) return commandShown(given, net)
     return net.length > 0 ? `${tool} (with network access)` : tool
