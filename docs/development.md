@@ -2554,6 +2554,12 @@ Settings alone, and a dev server never opens it from the shared database
 
 ### In the database
 
+What a page saves whole (the providers, the fallbacks, the appearance) comes with `was`, how the page
+had read it: `since-read.ts` changes only what differs from that, in one transaction with reading what
+is there now, so a page that was open for an hour undoes nothing of another. Where both changed the
+same thing the answer is 409, with how it is now. A page of an earlier throne sends no `was`: what it
+leaves out stays.
+
 On start, the throne that holds the runner lease brings each setting in from its
 environment when the value there is new: one it has not brought in before (it
 keeps a digest of what it took, never the value). A change made in Settings then

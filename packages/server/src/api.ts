@@ -125,11 +125,13 @@ import {
   worktreesText,
 } from "./worktrees.ts"
 import { codexName, codexProvider } from "./llm/codex.ts"
-import { FallbackError, FallbackState, writeFallbacks } from "./llm/fallbacks.ts"
+import { FallbackError, FallbacksMoved, FallbackState, writeFallbacks } from "./llm/fallbacks.ts"
 import { listedProviders, subscriptionProvider } from "./llm/gateway.ts"
 import { fetchModels, ModelListError, probeKey, refreshProvider } from "./llm/model-list.ts"
 import {
   listProviders,
+  providersAfter,
+  ProvidersMoved,
   saveProviders,
   setModelAvailable,
   setSubagentProvider,
@@ -4093,7 +4095,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "set_fallbacks",
       description:
-        'Replace the fallbacks whole: chains ({ "<provider>/<model>": ["<model>", …] }, the subscription\'s as claude/opus) and the policy. A chain is set once per model and goes wherever that model is used: a profile, a subagent, naming.',
+        'Set fallbacks: chains ({ "<provider>/<model>": ["<model>", …] }, the subscription\'s as claude/opus) and the policy. A chain is set once per model and goes wherever that model is used: a profile, a subagent, naming. A chain that isn\'t given stays; one given as [] goes.',
       method: "PUT",
       path: "fallbacks",
       input: S.Struct({
@@ -4111,11 +4113,22 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           afterwards: S.Literals(["return", "stay"]),
           restMinutes: S.Number,
         }),
+        was: optional(
+          S.Struct({
+            chains: S.Record(S.String, S.Array(S.String)),
+            policy: S.Record(S.String, S.Unknown),
+          }).annotate({
+            description:
+              "For a page: chains and policy as they were read. What differs from them is changed, a chain that is missing goes, and the rest stays as it is now.",
+          }),
+        ),
       }),
-      run: async (settings) => {
+      run: async ({ was, ...settings }) => {
         try {
-          return await writeFallbacks(deps.store, settings)
+          return await writeFallbacks(deps.store, settings, was)
         } catch (error) {
+          if (error instanceof FallbacksMoved)
+            throw new ActionError(error.message, 409, undefined, error.now)
           if (error instanceof FallbackError) throw new ActionError(error.message)
           throw error
         }
@@ -4201,16 +4214,37 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
     action({
       name: "update_providers",
       description:
-        "Replace the model gateway's providers whole. A key is a reference (op://… or env:NAME). Models need not be listed by hand: a new provider, or one whose endpoint or key changed, has its model list read from the endpoint right after (refresh_provider_models; probe_provider_models reads one before saving).",
+        "Add or change the model gateway's providers, each by its name. One that isn't given stays, and so do models that aren't; remove names what goes. A key is a reference (op://… or env:NAME). Models need not be listed by hand: a new provider, or one whose endpoint or key changed, has its model list read from the endpoint right after (refresh_provider_models; probe_provider_models reads one before saving).",
       method: "PUT",
       path: "providers",
-      input: S.Struct({ providers: S.Array(Provider) }),
-      run: async ({ providers }) => {
+      input: S.Struct({
+        providers: S.Array(Provider),
+        remove: optional(
+          S.Array(S.String).annotate({
+            description: "What goes: a provider by its name, or a model as <provider>/<model>.",
+          }),
+        ),
+        was: optional(
+          S.Array(Provider).annotate({
+            description:
+              "For a page: the list as it was read. What differs from it is changed, what is missing goes, and the rest stays as it is now.",
+          }),
+        ),
+      }),
+      run: async ({ providers, was, remove }) => {
         try {
-          const { before, saved } = await deps.store.tx(async () => ({
-            before: new Map((await listProviders(deps.store)).map((one) => [one.name, one])),
-            saved: await saveProviders(deps.store, providers),
-          }))
+          const { before, saved } = await deps.store.tx(async () => {
+            const now = await listProviders(deps.store)
+            const next = providersAfter(now, {
+              sent: validateProviders(providers),
+              was: was && validateProviders(was),
+              remove,
+            })
+            return {
+              before: new Map(now.map((one) => [one.name, one])),
+              saved: await saveProviders(deps.store, next),
+            }
+          })
           // A new provider, or one whose endpoint or key changed, has its list read again.
           for (const one of saved) {
             const was = before.get(one.name)
@@ -4219,6 +4253,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           }
           return { providers: saved }
         } catch (error) {
+          if (error instanceof ProvidersMoved)
+            throw new ActionError(error.message, 409, undefined, { providers: error.now })
           throw new ActionError(error instanceof Error ? error.message : "could not save")
         }
       },

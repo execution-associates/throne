@@ -82,7 +82,7 @@ const ask = (model = "a/m1", more: Json = {}): Json => ({
 
 const reset = async (chains: Record<string, Array<string>>, policy = defaultPolicy) => {
   await db.run("DELETE FROM kv WHERE key LIKE 'fallback%'")
-  await writeFallbacks(db, { policy, chains })
+  await writeFallbacks(db, { policy, chains }, await readFallbacks(db))
 }
 
 beforeEach(() => {
@@ -277,6 +277,10 @@ test("triggers, and settings that are refused", async () => {
   await expect(
     writeFallbacks(db, { policy: { ...defaultPolicy, retries: 9 }, chains: {} }),
   ).rejects.toThrow(FallbackError)
-  await writeFallbacks(db, { policy: defaultPolicy, chains: { "a/m1": ["a/m2"], "a/m3": [] } })
+  await writeFallbacks(
+    db,
+    { policy: defaultPolicy, chains: { "a/m1": ["a/m2"], "a/m3": [] } },
+    await readFallbacks(db),
+  )
   expect((await readFallbacks(db)).chains).toEqual({ "a/m1": ["a/m2"] })
 })

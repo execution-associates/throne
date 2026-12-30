@@ -5,9 +5,20 @@
 // is never stored, logged or returned.
 import type { Db } from "@throne/chat-server/pg"
 import type { Provider, ProviderModel } from "@throne/protocol"
+import { byName, changed, same } from "../since-read.ts"
 import { resolveRef } from "../secrets.ts"
 
 export class ProviderError extends Error {}
+
+/** What was to be changed is another by now: `now` is how it stands. */
+export class ProvidersMoved extends ProviderError {
+  constructor(
+    message: string,
+    readonly now: ReadonlyArray<Provider>,
+  ) {
+    super(message)
+  }
+}
 
 const nameRule = /^[a-z0-9][a-z0-9-]{0,30}$/
 export const keyRule =
@@ -176,6 +187,90 @@ export async function listProviders(db: Db): Promise<Array<Provider>> {
     // A row this version cannot read serves nothing rather than half of itself.
     return []
   }
+}
+
+type Tree = Readonly<
+  Record<string, Omit<Provider, "models"> & { models: Readonly<Record<string, ProviderModel>> }>
+>
+const treeOf = (list: ReadonlyArray<Provider>): Tree =>
+  byName(
+    list.map((one) => ({ ...one, models: byName(one.models, (model) => model.id) })),
+    (one) => one.name,
+  )
+const listOf = (tree: Tree): Array<Provider> =>
+  Object.values(tree).map((one) => ({ ...one, models: Object.values(one.models) }))
+
+/** What a list of providers is to become: from a page, or from somebody who names what goes. */
+export interface ProvidersChange {
+  readonly sent: ReadonlyArray<Provider>
+  /** What a page had read: only what it changed since is changed. */
+  readonly was?: ReadonlyArray<Provider> | undefined
+  /** What goes, as `<provider>` or `<provider>/<model>`, where `was` doesn't say. */
+  readonly remove?: ReadonlyArray<string> | undefined
+}
+
+/**
+ * The providers after a change, from those there are now. What was added or read anew elsewhere
+ * stays. Without `was`, as from a page of an earlier throne, nobody knows whether what is missing
+ * was taken out or never seen: it stays too, and where that is all there is to it, it is said.
+ */
+export function providersAfter(
+  now: ReadonlyArray<Provider>,
+  { sent, was, remove = [] }: ProvidersChange,
+): Array<Provider> {
+  const there = treeOf(now)
+  const given = treeOf(sent)
+  if (was !== undefined) {
+    const without = ({ models: _models, ...one }: Tree[string]) => one
+    return listOf(
+      changed(treeOf(was), given, there, ([name = "", field], before, current) => {
+        if (field === "models") return
+        // A list that was read anew meanwhile is no reason to keep what a person takes out.
+        const [a, b] = [before, current] as [Tree[string] | undefined, Tree[string] | undefined]
+        if (field === undefined && a && b && same(without(a), without(b))) return
+        throw new ProvidersMoved(
+          `${name} was ${b === undefined ? "removed" : "changed"} somewhere else meanwhile. Here is how it is now: do it again if you still want to.`,
+          now,
+        )
+      }) as Tree,
+    )
+  }
+  const gone = new Set(remove)
+  for (const one of gone) {
+    const [name = "", ...model] = one.split("/")
+    if (!there[name] || (model.length > 0 && !there[name].models[model.join("/")]))
+      throw new ProviderError(`there is no ${one}`)
+  }
+  const all: Tree = {
+    ...there,
+    ...Object.fromEntries(
+      Object.entries(given).map(([name, one]) => [
+        name,
+        { ...one, models: { ...there[name]?.models, ...one.models } },
+      ]),
+    ),
+  }
+  const missing = Object.keys(there).filter((name) => !given[name])
+  if (gone.size === 0 && missing.length > 0 && same(all, there))
+    throw new ProvidersMoved(
+      `${missing.join(", ")} stays: this page is of an earlier Throne, and can't say whether you took it out. Load the page again, then remove it.`,
+      now,
+    )
+  return listOf(
+    Object.fromEntries(
+      Object.entries(all)
+        .filter(([name]) => !gone.has(name))
+        .map(([name, one]) => [
+          name,
+          {
+            ...one,
+            models: Object.fromEntries(
+              Object.entries(one.models).filter(([id]) => !gone.has(`${name}/${id}`)),
+            ),
+          },
+        ]),
+    ),
+  )
 }
 
 /** Replaces the whole list. Throws a `ProviderError` whose message says what is wrong. */

@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer-core"
-import { start as startAgent } from "./agent.ts"
+import { start as startAgent, until } from "./agent.ts"
 import { plays } from "./bot.ts"
 import { as, base, hosts, useMachines } from "./running.ts"
 import { script, vars } from "./outside.ts"
@@ -342,15 +342,71 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
   await press("Find its models")
   await shows(page, "2 of 2 on")
   if (shots) await page.screenshot({ path: `${shots}/provider-form.png` })
+  // Meanwhile another tab of theirs adds one: this page hasn't heard of it, and keeps it.
+  const elsewhere = (name: string, host = name) => ({
+    name,
+    api: "openai-chat",
+    baseUrl: `https://${host}.example/v1`,
+    key: `sk-of-the-other-tab-${name}`,
+    models: [{ id: "swell" }],
+  })
+  const names = async () =>
+    (await ann.ask("GET", "/api/providers")).body.providers
+      .map((one: { name: string }) => one.name)
+      .filter((one: string) => one !== "included")
+      .sort()
+  expect((await ann.ask("PUT", "/api/providers", { providers: [elsewhere("tide")] })).status).toBe(
+    200,
+  )
   await press("Add provider")
   await shows(page, "2 of 2 on")
+  expect(await names()).toEqual(["reef", "tide"])
   await shows(page, "https://models.example/v1")
   if (shots) await page.screenshot({ path: `${shots}/provider-added.png` })
   expect(await page.content()).not.toContain(key)
   expect((await ann.ask("GET", "/api/harnesses")).body.harnesses[0].models).toContain(
     "reef/deep-reef",
   )
-  await ann.ask("PUT", "/api/providers", { providers: [] })
+  // It is taken out here just as it was given another address there: said, shown as it is, and done
+  // when it is pressed again. The other one stays through all of it.
+  const { providers } = (await ann.ask("GET", "/api/providers")).body
+  const reef = providers.find((one: { name: string }) => one.name === "reef")
+  await ann.ask("PUT", "/api/providers", {
+    providers: [{ ...reef, baseUrl: "https://moved.example/v1", key: "sk-typed-elsewhere-2" }],
+  })
+  const remove = async () => {
+    await page.evaluate(() =>
+      document.querySelector<HTMLElement>('[aria-label="Remove reef"]')!.click(),
+    )
+    await until(() =>
+      page.evaluate(() => document.querySelector(".inline-confirm button") !== null),
+    )
+    await page.evaluate(() =>
+      document.querySelector<HTMLElement>(".inline-confirm button")!.click(),
+    )
+  }
+  await remove()
+  await shows(page, "reef was changed somewhere else meanwhile")
+  await shows(page, "https://moved.example/v1")
+  expect(await names()).toEqual(["reef", "tide"])
+  await remove()
+  await shows(page, "Removed reef")
+  expect(await names()).toEqual(["tide"])
+  // Two screens, and what each chose of how it looks.
+  const looks = async () => (await ann.ask("GET", "/api/appearance")).body.appearance
+  await page.goto(`${at}/settings/appearance`)
+  const mark = ".exa-mark-row label.switch, label.switch:has([aria-label='Show EXA wordmark'])"
+  await page.waitForSelector(mark)
+  const was = await looks()
+  await ann.ask("PUT", "/api/appearance", { appearance: { ...was, mode: "dark" }, was, themes: [] })
+  await page.click(mark)
+  await until(async () => (await looks()).exaMark === false)
+  expect(await looks()).toMatchObject({ mode: "dark", exaMark: false })
+  // And this page is dark now as well.
+  await until(() =>
+    page.evaluate(() => document.documentElement.style.colorScheme.includes("dark")),
+  )
+  await ann.ask("PUT", "/api/providers", { providers: [], remove: ["tide"] })
   await page.close()
 }, 90_000)
 

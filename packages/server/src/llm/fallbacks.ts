@@ -11,6 +11,7 @@
 // gateway (hold an answer until it is clearly passing; rests kept on disk,
 // escalating for spent quotas; when everything rests, ask the one whose rest
 // ends soonest).
+import { changed, same } from "../since-read.ts"
 import type { Db } from "@throne/chat-server/pg"
 import type { Failure } from "./anthropic.ts"
 
@@ -101,6 +102,16 @@ const write = async (db: Db, key: string, value: unknown): Promise<void> => {
 
 export class FallbackError extends Error {}
 
+/** What was to be changed is another by now: `now` is how it stands. */
+export class FallbacksMoved extends FallbackError {
+  constructor(
+    message: string,
+    readonly now: FallbackSettings,
+  ) {
+    super(message)
+  }
+}
+
 const modelId = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/[^\s/][^\s]{0,199}$/
 
 /** The settings as stored, with anything malformed read as the default. */
@@ -130,10 +141,41 @@ export async function readFallbacks(db: Db): Promise<FallbackSettings> {
   }
 }
 
-/** Saves the settings whole, refusing a chain that names a model twice or itself. */
+const withSteps = (chains: FallbackSettings["chains"]) =>
+  Object.fromEntries(Object.entries(chains).filter(([, to]) => to.length > 0))
+
+/**
+ * The settings after a change, from those there are now. `was` is what a page had read: only what it
+ * changed since is changed. Without it, as from a page of an earlier throne, nobody knows whether a
+ * chain that is missing was taken out or never seen: it stays, and where that is all, it is said.
+ */
+function fallbacksAfter(
+  now: FallbackSettings,
+  sent: FallbackSettings,
+  was: { readonly chains: FallbackSettings["chains"]; readonly policy: unknown } | undefined,
+): FallbackSettings {
+  if (was !== undefined)
+    return changed(was, sent, now, ([kind, model]) => {
+      throw new FallbacksMoved(
+        `${kind === "chains" ? `${model}'s fallbacks were` : "The policy was"} changed somewhere else meanwhile. Here is how it is now: do it again if you still want to.`,
+        now,
+      )
+    }) as FallbackSettings
+  const next = { policy: sent.policy, chains: withSteps({ ...now.chains, ...sent.chains }) }
+  const missing = Object.keys(now.chains).filter((model) => sent.chains[model] === undefined)
+  if (missing.length > 0 && same(next, now))
+    throw new FallbacksMoved(
+      `The fallbacks of ${missing.join(", ")} stay: this page is of an earlier Throne, and can't say whether you took them out. Load the page again, then remove them.`,
+      now,
+    )
+  return next
+}
+
+/** Saves a change of the settings, refusing a chain that names a model twice or itself. */
 export async function writeFallbacks(
   db: Db,
   settings: FallbackSettings,
+  was?: { readonly chains: FallbackSettings["chains"]; readonly policy: unknown },
 ): Promise<FallbackSettings> {
   for (const [from, to] of Object.entries(settings.chains)) {
     if (!modelId.test(from))
@@ -153,11 +195,9 @@ export async function writeFallbacks(
   if (!(p.restMinutes > 0 && p.restMinutes <= 1440)) {
     throw new FallbackError("the rest is between a minute and a day")
   }
-  const chains = Object.fromEntries(
-    Object.entries(settings.chains).filter(([, to]) => to.length > 0),
-  )
   await db.tx(async () => {
-    await write(db, keys.settings, { policy: p, chains })
+    const { policy, chains } = fallbacksAfter(await readFallbacks(db), settings, was)
+    await write(db, keys.settings, { policy, chains: withSteps(chains) })
     // A new set of chains starts afresh: no model stays on a fallback from the old one.
     await write(db, keys.stay, {})
   })

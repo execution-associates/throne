@@ -28,7 +28,7 @@ import {
   themeJsonSchema,
   themeSchemaPath,
 } from "@throne/protocol"
-import { Effect, type Option, Queue, Schedule, Schema, Stream } from "effect"
+import { Effect, Equal, type Option, Queue, Schedule, Schema, Stream } from "effect"
 import { heardNews, readNow } from "./domain/news.ts"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
@@ -2237,7 +2237,13 @@ export const App = Html.component({
       const draw = retexture(next)
       const drawn = draw ? $.set(next).run(draw) : $.set(next)
       return next.appearanceStored === "present"
-        ? drawn.run(SaveAppearance.make({ appearance: next.appearance, themes: next.customThemes }))
+        ? drawn.run(
+            SaveAppearance.make({
+              appearance: next.appearance,
+              was: model.appearance,
+              themes: next.customThemes,
+            }),
+          )
         : drawn
     }
 
@@ -3278,6 +3284,13 @@ export const App = Html.component({
         }
         return refreshTheme(next)
       }
+      // With what another screen chose since this page read it. Not while there is a newer change
+      // here: that one's answer has both.
+      case "SavedAppearance":
+        return Equal.equals(message.sent, model.appearance) &&
+          !Equal.equals(message.appearance, model.appearance)
+          ? refreshTheme({ ...model, appearance: message.appearance })
+          : model
       case "LostAppearance": {
         const next = message.absent ? { ...model, appearanceStored: "absent" as const } : model
         const draw = retexture(next)
@@ -5134,6 +5147,7 @@ export const App = Html.component({
           ? $.set(next).run(
               SaveAppearanceThenUsage.make({
                 appearance: next.appearance,
+                was: model.appearance,
                 themes: next.customThemes,
               }),
             )

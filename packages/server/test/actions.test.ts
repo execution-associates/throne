@@ -1941,6 +1941,34 @@ test("subagents, fallbacks and a model switched off, over the actions", async ()
       (await tool("set_fallbacks", { chains: { "a/b": ["a/b"] }, policy: fallbacks.policy })).error,
     ).toBe(true)
 
+    // Two pages that read the same: neither takes out what the other added, by the route as by the tool.
+    const at = (name: string) => ({
+      name,
+      api: "openai-chat",
+      baseUrl: "http://127.0.0.1:9/v1",
+      key: "env:NONE",
+      models: [{ id: "m" }],
+    })
+    const own = async () =>
+      ((await tool("list_providers")).json().providers as Array<{ name: string; api: string }>)
+        .filter((one) => one.api === "openai-chat")
+        .map((one) => one.name)
+    const read = (await tool("list_providers")).json().providers
+    const start = await own()
+    await http("PUT", "providers", { was: read, providers: [...read, at("one")] })
+    await tool("update_providers", { was: read, providers: [...read, at("two")] })
+    expect(await own()).toEqual([...start, "one", "two"])
+    const last = (await tool("list_providers")).json().providers
+    const other = { ...at("one"), key: "env:OTHER" }
+    await tool("update_providers", { providers: [other] })
+    const late = await http("PUT", "providers", {
+      was: last,
+      providers: last.filter((one: { name: string }) => one.name !== "one"),
+    })
+    expect([late.status, late.json.current.providers.length]).toEqual([409, start.length + 2])
+    await tool("update_providers", { providers: [], remove: ["one", "two"] })
+    expect(await own()).toEqual(start)
+
     await tool("set_model_available", { model: "claude/haiku", available: false })
     const listed = (await tool("list_providers")).json().providers
     const claude = listed.find((one: { name: string }) => one.name === "claude")

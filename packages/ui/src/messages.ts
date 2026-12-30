@@ -173,6 +173,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   LostAsks: { absent: Schema.Boolean },
   OpenedChatStream: {},
   ChangedAsk: { ask: Ask, now: Schema.Number },
+  /** What was sent, and what throne has now: another screen may have chosen something meanwhile. */
+  SavedAppearance: { sent: Appearance, appearance: Appearance },
   LoadedAppearance: {
     appearance: Appearance,
     themes: Schema.Array(ThemeDef),

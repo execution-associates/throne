@@ -247,14 +247,30 @@ export const DeleteThemeFile = Command.make(
     }),
 )
 
-/** `PUT /api/appearance {appearance, themes}`: each theme the page changed is written to its file. */
+/**
+ * `PUT /api/appearance {appearance, themes, was}`: each theme the page changed is written to its
+ * file. `was` is the appearance before this change, so that throne changes that alone, and what
+ * another screen chose stays; an earlier throne looks at the rest alone. One after another, as
+ * each is a change of what the one before left.
+ */
 export const SaveAppearance = Command.make(
   "app/SaveAppearance",
-  { args: { appearance: Appearance, themes: Schema.Array(ThemeDef) } },
-  ({ appearance, themes }) =>
+  {
+    args: { appearance: Appearance, was: Appearance, themes: Schema.Array(ThemeDef) },
+    mode: "queue",
+  },
+  ({ appearance, was, themes }) =>
     Effect.promise(async () => {
-      const answer = await client.request("PUT", "/api/appearance", { appearance, themes })
-      return answer.ok ? Component.noop : message(`Appearance not saved: ${answer.reason}`, true)
+      const answer = await client.request("PUT", "/api/appearance", { appearance, was, themes })
+      if (!answer.ok) return message(`Appearance not saved: ${answer.reason}`, true)
+      try {
+        return AppMessage.SavedAppearance({
+          sent: appearance,
+          appearance: decodeAppearance(answer.body).appearance,
+        })
+      } catch {
+        return Component.noop
+      }
     }),
 )
 
@@ -264,10 +280,10 @@ export const SaveAppearance = Command.make(
  */
 export const SaveAppearanceThenUsage = Command.make(
   "app/SaveAppearanceThenUsage",
-  { args: { appearance: Appearance, themes: Schema.Array(ThemeDef) } },
-  ({ appearance, themes }) =>
+  { args: { appearance: Appearance, was: Appearance, themes: Schema.Array(ThemeDef) } },
+  ({ appearance, was, themes }) =>
     Effect.promise(async () => {
-      const answer = await client.request("PUT", "/api/appearance", { appearance, themes })
+      const answer = await client.request("PUT", "/api/appearance", { appearance, was, themes })
       if (!answer.ok) return message(`Appearance not saved: ${answer.reason}`, true)
       const read = await client.loadUsage()
       return read.ok
