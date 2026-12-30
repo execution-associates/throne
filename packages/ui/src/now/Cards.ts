@@ -512,7 +512,13 @@ const DialogQuestions = (
   h: Html.H<AppMessage>,
   model: AppModel,
   members: ReadonlyArray<Ask>,
-  options: { readonly who: string; readonly machine: string; readonly focused: boolean },
+  options: {
+    readonly who: string
+    readonly machine: string
+    readonly focused: boolean
+    /** What stands between the questions and Submit (OwnChromeLine.ts). */
+    readonly before: View.Content<AppMessage, never> | false
+  },
 ) => {
   const lead = members[0]!
   const size = Math.max(lead.group?.size ?? members.length, members.length)
@@ -585,6 +591,7 @@ const DialogQuestions = (
           )
       }),
     ),
+    options.before,
     CardActions(
       h,
       Button(h, { kind: "primary", label: "Submit", hook: "ask-submit" })
@@ -711,7 +718,12 @@ export const AskCard = (
           .children(byOwnClock(ask.question)),
       !minimized &&
         dialog !== undefined &&
-        DialogQuestions(h, model, dialog, { who, machine, focused }),
+        DialogQuestions(h, model, dialog, {
+          who,
+          machine,
+          focused,
+          before: !ask.alert && OwnChromeAskLine(h, model, everyAsk(model.world), ask),
+        }),
       !minimized &&
         dialog === undefined &&
         Body(
@@ -742,7 +754,10 @@ export const AskCard = (
               "Answer it in the agent's own terminal: this session is not one throne can type into.",
             ),
         ),
-      !minimized && !ask.alert && OwnChromeAskLine(h, model, everyAsk(model.world), ask),
+      !minimized &&
+        dialog === undefined &&
+        !ask.alert &&
+        OwnChromeAskLine(h, model, everyAsk(model.world), ask),
       !minimized &&
         dialog === undefined &&
         !ask.alert &&

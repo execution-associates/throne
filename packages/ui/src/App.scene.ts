@@ -1513,6 +1513,13 @@ describe("where somebody else has said something to an agent", () => {
       const both = [1, 2].map((n) => asked(n, { group: { key: "k", index: n - 1, size: 2 } }))
       for (const on of [true, false]) {
         const s = yield* cards(both, lamps)
+        // The tick is read before what it goes with is sent.
+        const first = Locator.make("the line or Submit, whichever is first", (root) =>
+          Locator.elements(root)
+            .filter((one) => /(^| )(own-chrome-line|ask-submit)( |$)/.test(one.attrs?.class ?? ""))
+            .slice(0, 1),
+        )
+        s.expect(first).toHaveText(/act in my own Chrome/)
         if (!on) s.click(tick)
         s.fireDocument("keydown", { key: "1" })
         s.fireDocument("keydown", { key: "1" })
