@@ -174,6 +174,8 @@ interface Answer {
   readonly url?: string
   readonly text?: string
   readonly at: number
+  /** Who gave it (`AgentAsksOptions.signed`). */
+  readonly by?: string
 }
 
 /** An ask as the agent reads it. */
@@ -434,6 +436,7 @@ export class AgentAsks {
               ...(answer.choice !== undefined ? { choice: answer.choice } : {}),
               ...(answer.label !== undefined ? { label: answer.label } : {}),
               ...(answer.text !== undefined ? { other: answer.text } : {}),
+              ...(answer.by !== undefined ? { by: answer.by } : {}),
             },
           }
         : {}),

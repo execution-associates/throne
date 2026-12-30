@@ -2302,9 +2302,9 @@ stays so: nothing in `packages/cloud` says who asks. So far there is no way to l
 anybody in: the list is what a door says it is, and with nobody on it every
 request is the owner's and nothing about people is written down.
 
-**Two things are told apart.** *Who is at the door* (`atTheDoor`) says what may
+**Two things are told apart.** _Who is at the door_ (`atTheDoor`) says what may
 be done: only the link says it (`fromDoor`), for requests, sockets and
-assistants. *Whom it is for* (`whoAsks`) says whose a thing is by name and who is
+assistants. _Whom it is for_ (`whoAsks`) says whose a thing is by name and who is
 told of it: the door's person, or whoever an agent, a job or a bot works for. It
 takes nothing away, so an owner's agent that a guest wrote to may do all it did.
 No header, argument or tool names a person.

@@ -1,5 +1,10 @@
 // Who asks, and whom what runs works for: throne's own list of it, in Postgres and in the cloud's
 // database alike (cloud/test/stores.test.ts runs this file there).
+import { runAction } from "../src/actions.ts"
+import { AgentAsks } from "../src/agent-asks.ts"
+import { docActions } from "../src/api-docs.ts"
+import { ownerAccess } from "../src/doc-access.ts"
+import { DocStore } from "../src/docs.ts"
 import { expect, test } from "bun:test"
 import { asWorker, atTheDoor, fromDoor, fromHand, ownerId, People, whoAsks } from "../src/people.ts"
 import { Seen } from "../src/parked.ts"
@@ -191,6 +196,40 @@ test("names are said only where there is somebody to tell from, and of a person'
   ])
   await people.set([])
   expect([people.named(`person:${ann.id}`), people.named("owner")]).toEqual(["Ann", "owner"])
+})
+
+test("who answered an ask, and who wrote a doc's snapshot, are read back by name", async () => {
+  const db = await memoryStore()
+  const people = await People.open(db)
+  await people.set([ann])
+  const hers = { ...ann, owner: false }
+  const asks = new AgentAsks(db, { signed: () => people.signature() })
+  const docs = new DocStore(db, { writer: true })
+  const actions = docActions({
+    docs,
+    access: ownerAccess,
+    caller: () => people.writer("owner"),
+    named: (by) => people.named(by),
+  })
+  const run = (name: string, args: Record<string, unknown>) =>
+    runAction(
+      actions.find((one) => one.name === name)!,
+      args,
+    ) as Promise<any>
+  const [asked, doc] = await fromDoor(hers, async () => {
+    const { ask } = await asks.create(
+      { address: "t1", title: "tide", source: "tool" },
+      { question: "Ship it?", options: [{ id: "yes", label: "Yes" }] },
+    )
+    await asks.answer(ask.id, { choice: "yes" })
+    const made = await run("create_doc", { title: "Tides", text: "six" })
+    return [ask.id, made.doc.id as string] as const
+  })
+  expect((await asks.get(asked)).answer?.by).toBe("Ann")
+  const read = await run("read_doc", { id: doc })
+  await run("update_doc", { id: doc, text: "seven", revision: read.doc?.revision ?? read.revision })
+  const { snapshots } = await run("list_doc_history", { id: doc })
+  expect(snapshots.map((one: { by: string }) => one.by)).toContain("Ann")
 })
 
 test("pins and read marks are each person's own, and a pin handed on is handed on for all", async () => {

@@ -2189,7 +2189,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
     },
     unmask: (session, name) =>
       runsLoops ? networkSecrets.unmask(session, name) : Promise.resolve(),
-    caller: () => people.writer(actionContext.getStore()?.caller ?? "owner"),
+    caller: () => actionContext.getStore()?.caller ?? "owner",
     usedBy: async () => {
       const by = new Map<string, string[]>()
       for (const job of await jobStore.list()) {
@@ -2220,6 +2220,7 @@ const everyAction: ReadonlyArray<ThroneAction> = [
     docs,
     access: ownerAccess,
     caller: () => people.writer(actionContext.getStore()?.caller ?? "owner"),
+    named: (by) => people.named(by),
   }),
   ...libraryActions(store, pageEvents.forget.bind(pageEvents)),
   ...pageActions({
