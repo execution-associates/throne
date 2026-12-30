@@ -2582,7 +2582,7 @@ next time that row holds; check the log for `was not moved` and the Inbox.
 
 ## Connections
 
-Connections (`packages/ui/src/connections/`) is a place beside Now, the Library
+Connections (`packages/ui/src/connections/`) is a place in the sidebar between the Library
 and Jobs, with a dot while an app needs the person (`watch.ts`, `appsWaiting`);
 on a phone it is the first row of Settings. Its tabs are Apps (the gateway's
 MCP servers, one open at `/connections/apps/<id>`, then what throne itself
