@@ -22,7 +22,8 @@ granted to each caller.
   names the account it verified (`address.ts`). Each account's Throne
   (`machine.ts`) runs in an isolate and on a database of its own behind a
   `Guard` (`guard.ts`): the server's modules keep things in memory for one
-  person, and Cloudflare puts many objects of a class in one isolate.
+  person, and Cloudflare puts many objects of a class in one isolate. Whom an account lets in
+  beside itself the site tells with `Door.people`; see [Who uses a machine](#who-uses-a-machine).
   - `scripts/build.ts` builds it and names the few modules that are another
     thing there. Everything else is the file a machine runs.
   - `src/db/sqlite.ts` runs throne's Postgres SQL on SQLite and refuses what it
@@ -2292,6 +2293,46 @@ on` leaves only that one.
 lies; the `link` and `link-browser` journeys have the rest of throne behind them,
 the second in a real Chrome with a passkey, at both sizes. `desktop/scripts/drive.ts` drives the
 built app through WebDriver.
+
+## Who uses a machine
+
+A machine has one owner, who may let others use it as they do themselves
+(`packages/server/src/people.ts`). So far there is no way to let anybody in: the
+list is what a door says it is, and with nobody on it every request is the
+owner's and nothing about people is written down.
+
+**Who asks** is said by the door that let a request in, as `whoAsks()`. Only
+doors, and what works for somebody, call `asPerson`; no argument or tool names a
+person.
+
+- **On the machine's own listeners**, a request with a bot's token is whose the
+  bot is, one on the local listener that names an agent's terminal
+  (`x-throne-terminal`) is whose that agent is, and all else is the owner's, the
+  Access listener's included. An agent says its terminal itself, and has throne's
+  own user besides: this tells apart who is being worked for, and holds nobody
+  back.
+- **Over the link**, each device in `identity.json` says whose it is; one
+  without is the owner's. A device of somebody who is not in the file's `people`
+  is refused, never taken for the owner's. As the file is read, throne is told
+  that list (`ManagedDeps.letIn`); of a file that cannot be read it is told
+  nothing, and the link lets nobody in meanwhile.
+- **In the cloud** the site names the person in the address that it makes for
+  `Door` (`address.ts`, `machineUrl`), by 20 hex digits. The guard keeps the
+  list that `Door.people` gave it and refuses whoever is not on it before the
+  machine is asked, and it ends every open stream as somebody is taken off.
+
+**What the others may ask for** is a list of every action, route and socket
+(`people-routes.ts`): `everybody`, or `later` for what is one person's own and
+has a place for the owner's alone so far (drafts, pins, appearance, push, the
+bots' chat and the shell in the browser among them). What is in no list is
+refused to all but the owner, and fails `test/people-routes.test.ts`. A new
+action, route or socket needs its line. What the cloud's door or guard answers
+without the machine asks the list itself.
+
+**What works for somebody.** An agent, a job or a bot acts as whoever started it,
+an agent as whoever wrote to it last (`works_for`). The owner's have no row.
+What works for somebody who is taken off the list works for the owner from then
+on, also should they come back; their name stays in `people` for what they did.
 
 ## Setting a machine up
 
