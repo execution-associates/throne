@@ -35,6 +35,29 @@ export const ownHosts = (env: {
 ]
 
 /**
+ * Whether it is one of the pages of those hosts that anybody reads signed in to nothing, by OWN_PUBLIC:
+ * each a host and a path, with `*` at the end of the path for all under it.
+ */
+export const publicPage = (url: URL, pages: string | undefined): boolean =>
+  (pages ?? "").split(",").some((raw) => {
+    const one = raw.trim()
+    const at = one.indexOf("/")
+    if (at < 0 || bare(url.hostname) !== bare(one.slice(0, at))) return false
+    const path = one.slice(at)
+    return path.endsWith("*") ? url.pathname.startsWith(path.slice(0, -1)) : url.pathname === path
+  })
+
+/** Whether it is where browsers' push services take word for a device: the person's own. */
+export const isPushService = (host: string): boolean =>
+  among(host, [
+    "fcm.googleapis.com",
+    "android.googleapis.com",
+    "*.push.apple.com",
+    "*.push.services.mozilla.com",
+    "*.notify.windows.com",
+  ])
+
+/**
  * What tells a server who asks, as Cloudflare, a proxy before it or throne's own door would say it. A
  * request that leaves here says none of it: a service's token for Cloudflare Access or its AI Gateway
  * is the sender's own word about itself, and stays.

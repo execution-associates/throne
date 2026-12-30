@@ -59,7 +59,6 @@ interface Env {
     everything(account: string): Promise<Response>
     forget(account: string): Promise<void>
     network(account: string, on: boolean): Promise<void>
-    reached(account: string): Promise<Array<{ day: string; host: string; n: number }>>
   }
   readonly HOSTS: string
   readonly SITE: string
@@ -81,7 +80,6 @@ const does: Record<string, (door: Env["DOOR"], whose: string) => Promise<Respons
   forget: async (door, whose) => (await door.forget(whose), new Response("forgotten")),
   "net-off": async (door, whose) => (await door.network(whose, false), new Response("off")),
   "net-on": async (door, whose) => (await door.network(whose, true), new Response("on")),
-  reached: async (door, whose) => Response.json(await door.reached(whose)),
 }
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {

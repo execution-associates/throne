@@ -10,6 +10,8 @@ import { meter, release, requests, script, textOf, vars } from "./outside.ts"
 import {
   as,
   base,
+  everyRow,
+  printed,
   changeWith,
   cut,
   deploy,
@@ -86,34 +88,51 @@ test("what a bot takes up is counted by the day, and rules' questions too", () =
   expect(limits.decision()).toBeNull()
 })
 
-test("each new isolate counts once a day, and each request by the host it goes to", () => {
-  const { limits, told, clock, kept } = counting({ isolates: 2, requests_day: 3 })
-  for (const name of ["a", "b", "a", "b"]) expect(limits.load(name)).toBeNull()
-  expect(limits.loaded()).toMatchObject({ limit: "isolates", until: Date.UTC(2026, 0, 6) })
-  expect(counting({ isolates: 2 }, kept).limits.load("c")?.why).toBe(
-    "This throne has loaded 2 new scripts today, which is as many as it may: each version of a job is one, and each run_code. What is due waits, and it goes on at 00:00 UTC.",
+test("a new isolate counts once a day, run_code has so much of them, and requests keep some for the person", () => {
+  const { limits, told, clock, kept } = counting({ isolates: 4, requests_day: 20 })
+  for (const name of ["code:1", "code:2", "code:3", "code:1"]) expect(limits.load(name)).toBeNull()
+  expect(limits.load("code:4")?.why).toBe(
+    "This throne has run as much new code today as run_code may, 3 of the 4 new scripts of a day. Jobs go on. It goes on at 00:00 UTC.",
   )
+  for (const name of ["job:a", "job:a"]) expect(limits.load(name)).toBeNull()
+  expect(counting({ isolates: 4 }, kept).limits.load("job:b")).toMatchObject({
+    limit: "isolates",
+    until: Date.UTC(2026, 0, 6),
+  })
+  // What was loaded today goes on, and what wasn't waits.
+  expect(limits.run("r1", false, "job:a")).toBeNull()
+  expect(limits.run("r2", false, "job:b")).toMatchObject({ limit: "isolates" })
   // A part that was let go on before the limit may still load, so far and no further.
-  expect(limits.load("c", 1)).toBeNull()
-  expect(limits.load("d", 1)).toMatchObject({ limit: "isolates" })
+  expect(limits.load("job:b", 1)).toBeNull()
+  expect(limits.load("job:c", 1)).toMatchObject({ limit: "isolates" })
 
-  for (const host of ["sea.example", "sea.example", "sand.example"])
-    expect(limits.reach(host)).toBeNull()
-  expect(limits.reach("sea.example")?.why).toBe(
-    "This throne has made 3 requests to the internet today, which is as many as it may. It goes on at 00:00 UTC.",
+  for (let n = 0; n < 18; n++) expect(limits.reach()).toBeNull()
+  expect(limits.reach()?.why).toBe(
+    "This throne has made 18 requests to the internet today, which is as many as it may. It goes on at 00:00 UTC.",
   )
+  expect(limits.run("r1", false, "job:a")).toMatchObject({ limit: "requests_day" })
+  for (let n = 0; n < 2; n++) expect(limits.reach(true)).toBeNull()
+  expect(limits.reach(true)).toMatchObject({ limit: "requests_day" })
   expect(told.map((one) => one.limit)).toEqual(["isolates", "requests_day"])
-  expect(limits.reached14()).toEqual([
-    { day: "2026-01-05", host: "sea.example", n: 2 },
-    { day: "2026-01-05", host: "sand.example", n: 1 },
+  clock.now = Date.UTC(2026, 0, 6)
+  expect(limits.reach()).toBeNull()
+  expect(limits.load("code:9")).toBeNull()
+})
+
+test("a guard of v13.19.4 gets what is counted since, and keeps what it had", () => {
+  const kept = storage()
+  // As that release made them.
+  for (const table of [
+    "CREATE TABLE limits_days (day INTEGER PRIMARY KEY, runs INTEGER NOT NULL DEFAULT 0, cpu_ms INTEGER NOT NULL DEFAULT 0, agents INTEGER NOT NULL DEFAULT 0, bot_turns INTEGER NOT NULL DEFAULT 0, decisions INTEGER NOT NULL DEFAULT 0, browser_ms INTEGER NOT NULL DEFAULT 0)",
+    "CREATE TABLE limits_runs (run TEXT PRIMARY KEY, day INTEGER NOT NULL)",
   ])
-  clock.now += 13 * 86_400_000
-  expect(limits.load("a")).toBeNull()
-  expect(limits.reached14()).toHaveLength(2)
-  expect(limits.forgets()).toBe(Date.UTC(2026, 0, 19))
-  clock.now = Date.UTC(2026, 0, 19)
-  expect(limits.reached14()).toEqual([])
-  expect(limits.forgets()).toBeUndefined()
+    kept.sql.exec(table)
+  kept.sql.exec(`INSERT INTO limits_days(day,runs) VALUES(${Math.floor(noon / 86_400_000)},2)`)
+  const { limits } = counting({ runs: 2 }, kept)
+  expect(limits.may("run")).toMatchObject({ limit: "runs" })
+  expect(limits.load("job:a")).toBeNull()
+  expect(limits.reach()).toBeNull()
+  expect(limits.browsed(3)).toEqual({ left: 29_997, minute: 3000 })
 })
 
 test("a guard whose table is from before a count was there gets it", () => {
@@ -1047,45 +1066,50 @@ test("strangers' knocks at jobs' own checks spend a part of their own, and leave
 
 const does = (whose: string, what: string) =>
   fetch(base, { headers: { "x-test-account": whose, "x-test-does": what } })
-const reached = async (whose: string) =>
-  (await (await does(whose, "reached")).json()) as Array<{ day: string; host: string; n: number }>
 const scripted = (n: number) => `import { Effect } from "effect"
 import { Script } from "throne"
 export default Script.make("many-${n}", { run: () => Effect.succeed(${n}) })`
 
-test("so many new scripts are loaded in a day, however many are asked for at once", async () => {
+test("so many new scripts are loaded in a day, however many are asked for at once, and what is loaded goes on", async () => {
   const kim = as("account-kim-101", true)
-  await again({ isolates: 3 })
+  await again({})
+  // One that was saved another day, and isn't loaded today.
+  expect((await kim.tool("create_job", { name: "old", code: scripted(99).replace("many-99", "old") })).isError).toBe(false)
+  await cut()
+  for (const table of ["limits_days", "limits_loads"])
+    changeWith(table, `UPDATE ${table} SET day=day-1`)
+  deploy({ LIMITS: JSON.stringify({ isolates: 4 }) })
+  await start()
   const saved = await Promise.all(
     Array.from({ length: 8 }, (_, n) =>
       kim.tool("create_job", { name: `many-${n}`, code: scripted(n) }),
     ),
   )
-  const sentence = "This throne has loaded 3 new scripts today, which is as many as it may"
+  const sentence = "This throne has loaded 4 new scripts today, which is as many as it may"
   const good = saved.flatMap((one, n) => (one.text.includes('"ok": true') ? [n] : []))
   const no = saved.flatMap((one, n) => (one.text.includes(sentence) ? [n] : []))
-  expect([good.length, no.length]).toEqual([3, 5])
+  expect([good.length, no.length]).toEqual([4, 4])
   await until(async () => (await alerts(kim)).some((one) => one.startsWith(sentence)))
-  // run_code is one too.
-  await allow(kim, ["run_code"])
-  script("abacus", [uses("run_code", { code: "return 6*7" }), "Counted."])
-  const agent = await startAgent(kim, "abacus")
-  await stands(kim, agent, "done")
-  expect(await said(kim, agent)).toContain(sentence)
-  // What waits for no new load is refused when asked for, and goes on the next day.
-  expect((await run(kim, `many-${good[0]}`)).no).toContain(sentence)
+  // What was loaded today runs on; the old one waits for the next day.
+  await run(kim, `many-${good[0]}`)
+  await all(kim, `many-${good[0]}`, "succeeded", 1)
+  await run(kim, "old")
+  await until(async () => onDisk("job_flows").some((one) => one.held_for === "isolates"))
+  // And the loaded one isn't held up by it.
+  await run(kim, `many-${good[1]}`)
+  await all(kim, `many-${good[1]}`, "succeeded", 1)
   await cut()
   for (const table of ["limits_days", "limits_loads"])
     changeWith(table, `UPDATE ${table} SET day=day-1`)
+  changeWith("cloud_sessions", "UPDATE job_flows SET wake_at=0 WHERE held_for='isolates'")
   await start()
+  await all(kim, "old", "succeeded", 1)
   // Nor is one that was refused broken.
-  for (const n of [good[0]!, no[0]!]) {
-    expect((await run(kim, `many-${n}`)).id).toBeString()
-    await all(kim, `many-${n}`, "succeeded", 1)
-  }
-}, 60_000)
+  await run(kim, `many-${no[0]}`)
+  await all(kim, `many-${no[0]}`, "succeeded", 1)
+}, 90_000)
 
-test("so many requests go out in a day, of scripts and agents together, and their hosts are kept", async () => {
+test("so many requests go out in a day; what is due then waits, and a webhook says until when", async () => {
   const lee = as("account-lee-102", true)
   await again({ requests_day: 5 })
   let came = 0
@@ -1094,7 +1118,10 @@ test("so many requests go out in a day, of scripts and agents together, and thei
     lee,
     "trawl",
     `return yield* Effect.promise(() => Promise.all(Array.from({ length: 12 }, () =>
-      fetch("https://reef.example/a-path?of=theirs").then(async (one) => one.status === 200 ? "ok" : one.status + " " + await one.text()))))`,
+      fetch("https://reef.example/").then(async (one) => one.status === 200 ? "ok" : one.status + " " + await one.text()))))`,
+  )
+  const { webhook } = JSON.parse(
+    (await lee.tool("add_trigger", { job: "trawl", kind: "webhook" })).text,
   )
   const { id } = await run(lee, "trawl")
   await all(lee, "trawl", "succeeded", 1)
@@ -1104,22 +1131,51 @@ test("so many requests go out in a day, of scripts and agents together, and thei
   expect(output.filter((one: string) => one === "ok")).toHaveLength(5)
   expect(output.filter((one: string) => one === `429 throne: ${sentence}`)).toHaveLength(7)
   expect(came).toBe(5)
-  expect(await reached("account-lee-102")).toEqual([
-    { day: expect.any(String), host: "reef.example", n: 5 },
-  ])
   await until(async () => (await alerts(lee)).includes(sentence))
+  const knocked = await fetch(`${base}${webhook.path}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${webhook.key}` },
+    body: "{}",
+  })
+  expect(knocked.status).toBe(429)
+  const left = 86_400 - ((Date.now() / 1000) % 86_400)
+  expect(Math.abs(Number(knocked.headers.get("retry-after")) - left)).toBeLessThan(5)
   // What an agent reads of the web is one of them.
-  await allow(lee, ["run_code", "web_fetch"])
+  await allow(lee, ["web_fetch"])
   script("lantern", [uses("web_fetch", { url: "https://news.example.org/" }), "Read."])
   const agent = await startAgent(lee, "lantern")
   await stands(lee, agent, "done")
   expect(await said(lee, agent)).toContain(sentence)
 }, 60_000)
 
-test("a script's request says nothing of who asks, and reaches little of the cloud's own hosts", async () => {
+test("a host that was reached is in no table and no line of the log", async () => {
+  const pat = as("account-pat-106", true)
+  await again({})
+  // Put together as it runs, so that it is in no code that is kept.
+  const name = ["quux", "zzyzx"].join("-") + ".example"
+  let came = 0
+  hosts.set(name, () => (came++, new Response("ok")))
+  await make(
+    pat,
+    "quiet",
+    `return yield* Effect.promise(() => fetch("https://" + ["quux", "zzyzx"].join("-") + ".example/").then((one) => one.status))`,
+  )
+  await run(pat, "quiet")
+  await all(pat, "quiet", "succeeded", 1)
+  expect(came).toBe(1)
+  expect(everyRow()).toContain("quiet")
+  expect(everyRow()).not.toContain("quux-zzyzx")
+  expect(printed() + complained()).not.toContain("quux-zzyzx")
+}, 60_000)
+
+test("a script's request says nothing of who asks, and nothing of the machine's reaches the cloud's own hosts", async () => {
   const mo = as("account-mo-103", true)
   await cut()
-  deploy({ LIMITS: "{}", OWN_HOSTS: "*.ours.example, more.example" })
+  deploy({
+    LIMITS: "{}",
+    OWN_HOSTS: "*.ours.example, more.example",
+    OWN_PUBLIC: "more.example/terms, more.example/static/*",
+  })
   await start()
   let heard: Headers | undefined
   hosts.set("echo.example", (request) => ((heard = request.headers), new Response("ok")))
@@ -1145,37 +1201,38 @@ test("a script's request says nothing of who asks, and reaches little of the clo
         `https://auth.ours.example/page-files/${other}-${mark}/a/b/c`,
         `https://auth.ours.example/page-files/${machine}-${mark}/a/b/c`,
         `https://auth.ours.example/hooks/jobs/trg_abc/${other}-${mark}`,
-      ])}.map((to) => fetch(to).then((one) => one.status)))
+        "https://more.example/terms",
+        "https://more.example/static/a.css",
+        "https://more.example/terms/more",
+      ])}.map((to) => fetch(to).then((one) => one.status)).concat(
+        fetch("https://more.example/terms", { method: "POST" }).then((one) => one.status)))
     })`,
   )
   const { id } = await run(mo, "asker")
   await all(mo, "asker", "succeeded", 1)
   expect((await mo.ask("GET", `/api/runs/${id}`)).body.output).toEqual([
-    403, 403, 403, 403, 403, 202, 202,
+    403, 403, 403, 403, 403, 202, 202, 202, 202, 403, 403,
   ])
+  // What an agent reads is held the same.
+  await allow(mo, ["web_fetch"])
+  script("spyglass", [uses("web_fetch", { url: "https://more.example/account" }), "Looked."])
+  const agent = await startAgent(mo, "spyglass")
+  await stands(mo, agent, "done")
+  expect(await said(mo, agent)).toContain("of the cloud's own is not reached from here")
   expect(Object.fromEntries(heard!)).toMatchObject({
     "cf-access-client-id": "theirs",
     authorization: "Bearer theirs",
   })
-  for (const name of [
+  for (const header of [
     "x-real-ip",
-    "cf-worker",
-    "x-forwarded-for",
+    "true-client-ip",
+    "forwarded",
+    "throne-caller",
+    "throne-machine",
     "x-forwarded-host",
-    "true-client-ip",
-    "forwarded",
-    "throne-caller",
-    "throne-machine",
   ])
-    expect([name, heard!.get(name)]).not.toEqual([name, "203.0.113.9"])
-  for (const name of [
-    "x-real-ip",
-    "true-client-ip",
-    "forwarded",
-    "throne-caller",
-    "throne-machine",
-  ])
-    expect([name, heard!.get(name)]).toEqual([name, null])
+    expect([header, heard!.get(header)]).toEqual([header, null])
+  expect(heard!.get("cf-worker")).not.toBe("w")
 }, 60_000)
 
 test("switched off, whole or its way out alone, what runs reaches nobody from then on", async () => {

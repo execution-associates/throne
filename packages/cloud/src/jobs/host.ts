@@ -11,7 +11,7 @@ import type { Env, Guard } from "../guard.ts"
 import kitText from "../job-kit.ts"
 import { isAnyHook, isHookOf, ownFrame } from "../address.ts"
 import { type Most, mostOf, type Refusal, type Seen } from "../limits.ts"
-import { among, isPublic, ownHosts, unnamed } from "../public.ts"
+import { among, isPublic, isPushService, ownHosts, publicPage, unnamed } from "../public.ts"
 import { foreign } from "../settings.ts"
 import { type CheckCall, checkMs } from "../../../server/src/jobs/hook-check.ts"
 import type { Modules } from "./modules.ts"
@@ -142,8 +142,16 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
     return mostOf(this.env, this.ctx.props.machine)
   }
   /** Why a run may not begin (`begins`), or go on, now; null when it may. */
-  async mayRun(run: string, begins: boolean): Promise<Refusal | null> {
-    return this.guard.mayRun(run, begins)
+  async mayRun(run: string, begins: boolean, code?: string): Promise<Refusal | null> {
+    return this.guard.mayRun(run, begins, code === undefined ? undefined : this.scriptName(code))
+  }
+  /** What the isolate of a revision's code is called (`script`). */
+  private scriptName(id: string): string {
+    return `job:${this.ctx.props.machine}:${id}:${version}:${this.most().requests}`
+  }
+  /** For how many seconds a webhook that was just refused is to be left alone; null when no limit did it. */
+  async hookRetry(status: number): Promise<number | null> {
+    return this.guard.hookRetry(status)
   }
   /** Why no run could begin, or nothing compute, now. */
   async may(kind: "run" | "compute"): Promise<Refusal | null> {
@@ -179,7 +187,7 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
     const { machine } = props
     // What it is loaded with is part of its name.
     const subRequests = this.most().requests
-    const isolate = `job:${machine}:${id}:${version}:${subRequests}`
+    const isolate = this.scriptName(id)
     const load = () =>
       this.env.LOADER.get(isolate, async () => ({
         ...foreign,
@@ -321,8 +329,8 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
  *
  * `machine`: whose request it is. `script`: the same, where a script or program asks. It reaches no
  * webhook of its own machine: what it started there would be nobody's doing, however many led to it
- * (agents.ts, `runDepth`). And of the hosts of whoever runs the cloud it reaches only what is there for
- * anybody to send to: another machine's webhooks, and the files of its own pages.
+ * (agents.ts, `runDepth`). Of the hosts of whoever runs the cloud, nothing of a machine's reaches more
+ * than what is there for anybody: machines' webhooks, the files of its own pages and the public pages.
  *
  * `deployed`: only for what the deployment itself names, its models, which it may have beside it.
  * Those are neither counted nor changed.
@@ -336,24 +344,28 @@ export class Net extends WorkerEntrypoint<
     const { deployed, script, machine = script } = this.ctx.props
     const no = (why: string, status = 403) =>
       new Response(`throne: ${why}`, { status, headers: { "x-throne-refused": "1" } })
-    if (script !== undefined) {
-      if (isHookOf(script, url))
-        return no(
-          "a script calls no webhook of its own throne. Start the job with start or call, or push to it with push.",
-        )
-      if (
-        among(url.hostname, ownHosts(this.env)) &&
-        !isAnyHook(url) &&
-        ownFrame(url.pathname, script) === undefined
+    if (script !== undefined && isHookOf(script, url))
+      return no(
+        "a script calls no webhook of its own throne. Start the job with start or call, or push to it with push.",
       )
-        return no(`a script does not reach ${url.host}, only webhooks and its own pages there`)
-    }
+    if (
+      machine !== undefined &&
+      among(url.hostname, ownHosts(this.env)) &&
+      !isAnyHook(url) &&
+      ownFrame(url.pathname, machine) === undefined &&
+      !(/^(GET|HEAD)$/.test(request.method) && publicPage(url, this.env.OWN_PUBLIC))
+    )
+      return no(
+        "that address of the cloud's own is not reached from here: only webhooks, public pages and your own pages are",
+      )
     if (!deployed) {
       if (!isPublic(url)) return no(`the cloud reaches public addresses only, not ${url.host}`)
       // Without one there is nobody to count it: nothing of the cloud's asks so.
       if (machine === undefined) return no("this request is nobody's")
       const { GUARDS } = this.env
-      const refused = await GUARDS.get(GUARDS.idFromString(machine)).reaches(url.hostname)
+      // Word to the person's own devices, which no script sends.
+      const person = script === undefined && isPushService(url.hostname)
+      const refused = await GUARDS.get(GUARDS.idFromString(machine)).reaches(person)
       if (refused) return no(refused, 429)
     }
     const { method, headers, body, signal } = request

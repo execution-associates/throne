@@ -109,10 +109,6 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
     return BROWSERS.getByName(this.ctx.props.machine)
   }
   async browserOpen(agent: string, url: string): Promise<Answer> {
-    // A page that is opened is a request like any other, as far as it can be counted from here.
-    const to = URL.parse(url.includes("://") ? url : `https://${url}`)
-    const no = to && (await this.guard.reaches(to.hostname))
-    if (no) return { says: no }
     return this.browser.go(agent, url)
   }
   async browserRead(agent: string): Promise<Answer> {

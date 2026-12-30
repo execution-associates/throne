@@ -141,6 +141,38 @@ export function onDisk(table: string): Record<string, unknown>[] {
   })
 }
 
+/**
+ * All that every database holds, a line for each row. Not the traces that `wrangler dev` keeps of each
+ * request for its own pages: a deployment says whether Cloudflare keeps any.
+ */
+export function everyRow(): string {
+  const state = join(kept, "state")
+  return [...new Bun.Glob("**/*.sqlite").scanSync({ cwd: state, absolute: true })]
+    .flatMap((at) => {
+      const db = new Database(at, { readonly: true })
+      try {
+        const tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").all()
+        return (tables as Array<{ name: string }>).flatMap(({ name }) => {
+          try {
+            const rows = db.query(`SELECT * FROM "${name}"`).all()
+            if (rows.some((row) => "trace_id" in (row as object))) return []
+            return rows
+              .map((row) =>
+                JSON.stringify(row, (_, value) =>
+                  value?.type === "Buffer" ? Buffer.from(value.data).toString("latin1") : value,
+                ),
+              )
+          } catch {
+            return []
+          }
+        })
+      } finally {
+        db.close()
+      }
+    })
+    .join("\n")
+}
+
 /** The alarms that are set, of every machine: what wakes one that nobody asks anything. */
 export const alarms = () => onDisk("_cf_ALARM")
 

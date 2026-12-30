@@ -779,12 +779,6 @@ const run = async (line: string, ms = 60_000): Promise<string> => {
 
 test("its network reaches public names on three ports, and nothing within", async () => {
   expect(await run("wget -T 5 -qO- http://tides.example.org/")).toContain("high tide at noon")
-  // It is one of the day's requests, kept by its host like any other.
-  const hosts = await (
-    await fetch(base, { headers: { "x-test-account": ann.whose, "x-test-does": "reached" } })
-  ).json()
-  expect(hosts).toContainEqual(expect.objectContaining({ host: "tides.example.org" }))
-  expect(heard.at(-1)).toContain("Host: tides.example.org")
   // No cookie or sign-in of the person's goes along.
   expect(heard.at(-1)).not.toMatch(/cookie|authorization|x-test/i)
   const before = heard.length

@@ -25,7 +25,13 @@ interface Flow {
   readonly woken: number
   readonly tries: number
   /** Why it waits before it computes: for a place among those that do, or at one of the limits. */
-  readonly held_for: "place" | "runs" | "cpu_minutes" | "isolates" | "storage_mb" | null
+  readonly held_for: | "place"
+    | "runs"
+    | "cpu_minutes"
+    | "isolates"
+    | "requests_day"
+    | "storage_mb"
+    | null
   readonly held_since: number | null
 }
 /** Those held at a limit look this often, should a deployment have changed it meanwhile. */
@@ -165,7 +171,7 @@ export class Flows implements RunControl {
     // Behind those that wait already for what it needs too, without asking again for each.
     if (flow.held_for === null) {
       const before = await db.get<{ held_for: Flow["held_for"]; wake_at: number }>(
-        `SELECT held_for, wake_at FROM job_flows WHERE wake_at>? AND held_for IS NOT NULL AND held_for<>'place'${begins ? "" : " AND held_for<>'runs'"} ORDER BY wake_at LIMIT 1`,
+        `SELECT held_for, wake_at FROM job_flows WHERE wake_at>? AND held_for IS NOT NULL AND held_for NOT IN ('place','isolates')${begins ? "" : " AND held_for<>'runs'"} ORDER BY wake_at LIMIT 1`,
         Date.now(),
       )
       if (before) {
@@ -223,7 +229,7 @@ export class Flows implements RunControl {
   private async heldDue(): Promise<void> {
     const { db } = this.deps
     const kinds = await db.all<{ held_for: string }>(
-      "SELECT DISTINCT held_for FROM job_flows WHERE held_for IS NOT NULL AND held_for<>'place' AND wake_at<=?",
+      "SELECT DISTINCT held_for FROM job_flows WHERE held_for IS NOT NULL AND held_for NOT IN ('place','isolates') AND wake_at<=?",
       Date.now(),
     )
     for (const { held_for } of kinds) {
@@ -242,6 +248,12 @@ export class Flows implements RunControl {
           held_for,
         )
     }
+    // What waits for a new script waits for its own: one that was loaded meanwhile goes on.
+    const unloaded = await db.all<{ run: string }>(
+      "SELECT run FROM job_flows WHERE held_for='isolates' AND wake_at<=?",
+      Date.now(),
+    )
+    for (const { run } of unloaded) this.move(run)
     await this.room()
   }
   /** What is left of a run's holds, once nobody waits for it. */

@@ -58,7 +58,7 @@ const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as nu
 export type Asked =
   /** `n` begins; then what its name stands for; then that so many are over. */
   | { readonly n: number; readonly ssh: boolean }
-  | { readonly n: number; readonly ssh: boolean; readonly address: string; readonly host: string }
+  | { readonly n: number; readonly ssh: boolean; readonly address: string }
   | { readonly over: number }
   | { readonly bytes: number }
 export interface Told {
@@ -247,7 +247,7 @@ export class ShellLink {
             ssh,
           ) ??
           // And one of the day's requests, as any way out is.
-          this.limits.reach(asked.host)?.why ??
+          this.limits.reach()?.why ??
           null
       else {
         const open = this.relays().reduce((sum, one) => sum + (pageOf(one)?.lines ?? 0), 0)

@@ -170,11 +170,11 @@ function serve(counted: WebSocket, own: ReadonlyArray<string>): Response {
   const asking = new Map<number, (why: string | undefined) => void>()
   let questions = 0
   /** Why not, or undefined where it may. */
-  const may = (ssh: boolean, to?: { address: string; host: string }) =>
+  const may = (ssh: boolean, address?: string) =>
     new Promise<string | undefined>((done) => {
       const n = ++questions
       asking.set(n, done)
-      ask({ n, ssh, ...to })
+      ask({ n, ssh, ...(address === undefined ? {} : { address }) })
     })
   counted.addEventListener("message", ({ data }) => {
     const { n, why } = JSON.parse(String(data)) as Told
@@ -288,8 +288,7 @@ function serve(counted: WebSocket, own: ReadonlyArray<string>): Response {
       const address = mine() ? await reach(name, port, own) : undefined
       if (!mine()) return
       if (address === undefined) return end(id, reasons.blocked)
-      const host = name.toLowerCase().replace(/\.$/, "")
-      if ((await may(ssh, { address, host })) !== undefined)
+      if ((await may(ssh, address)) !== undefined)
         return mine() ? end(id, reasons.throttled) : undefined
       if (!mine()) return
       const socket = outside.dial(address, port)
