@@ -579,10 +579,7 @@ export class Agents {
   }
 
   /** Starts one for a job's run. */
-  async start(
-    asked: StartAsked,
-    run: string,
-  ): Promise<{ address: string }> {
+  async start(asked: StartAsked, run: string): Promise<{ address: string }> {
     const create = this.actions.find((one) => one.name === "create_agent")!
     const depth = (await this.runDepth(run)) + 1
     return speakAs({ depth }, () => runAction(create, asked)) as Promise<{
