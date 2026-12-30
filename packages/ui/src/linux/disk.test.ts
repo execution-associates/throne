@@ -144,7 +144,6 @@ test("ext4 is told in its first block to journal what is in files, once, and not
   }
   // Half of it was written and not the rest, as a computer may that loses its power: it is finished.
   const right = disk.slice()
-  const last = block.getUint32(0x3fc, true)
   for (const way of [0x0c, 0x4c, 0x6c]) {
     block.setUint32(0x100, way, true)
     const first = sum()
