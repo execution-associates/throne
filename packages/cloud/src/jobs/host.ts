@@ -29,6 +29,8 @@ import definition from "./job/main.ts"
 import { scriptWorker } from "./kit/part.js"
 export default scriptWorker(definition)
 `
+/** How often what goes on is looked at, whether it may. */
+const lookMs = 500
 /** How long one part of a run may compute, code mode's code, and the look at one event's schema. */
 const partMs = 60_000
 const codeMs = 10_000
@@ -446,6 +448,9 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
  * (agents.ts, `runDepth`). Of the hosts of whoever runs the cloud, nothing of a machine's reaches more
  * than what is there for anybody: machines' webhooks, the files of its own pages and the public pages.
  *
+ * What goes on for longer than an answer takes, a socket or a stream, is ended as the machine rests or
+ * loses its way out: Cloudflare doesn't end what runs for having nobody who waits for it.
+ *
  * `deployed`: only for what the deployment itself names, its models, which it may have beside it.
  * Those are neither counted nor changed.
  */
@@ -483,7 +488,7 @@ export class Net extends WorkerEntrypoint<
       if (refused) return no(refused, 429)
     }
     const { method, headers, body, signal } = request
-    return this.out(url, {
+    const init = {
       method,
       headers: deployed ? headers : unnamed(headers),
       body,
@@ -491,7 +496,83 @@ export class Net extends WorkerEntrypoint<
       redirect: "manual",
       cache: "no-store",
       cf: { cacheEverything: false },
-    } as RequestInit)
+    } as RequestInit
+    if (deployed || machine === undefined) return this.out(url, init)
+    const stop = new AbortController()
+    const off = this.whenOff(machine, () => stop.abort(new Error("throne: switched off")))
+    let got: Response
+    try {
+      got = await this.out(url, { ...init, signal: AbortSignal.any([signal, stop.signal]) })
+    } finally {
+      off()
+    }
+    if ((got as { webSocket?: unknown }).webSocket) return this.socket(got, machine)
+    // One whose length is known is soon over, and nothing more goes out for it.
+    if (!got.body || got.headers.has("content-length")) return got
+    const { readable, writable } = new TransformStream()
+    const cut = new AbortController()
+    const over = this.whenOff(machine, () => cut.abort(new Error("throne: switched off")))
+    this.ctx.waitUntil(
+      got.body
+        .pipeTo(writable, { signal: cut.signal })
+        .catch(() => undefined)
+        .finally(over),
+    )
+    return new Response(readable, got)
+  }
+  /** Calls `cut` once the machine reaches nobody any more; answers how to stop looking. */
+  private whenOff(machine: string, cut: () => void): () => void {
+    const { GUARDS } = this.env
+    const guard = GUARDS.get(GUARDS.idFromString(machine))
+    const looking = setInterval(() => {
+      void Promise.resolve(guard.open())
+        // A guard that is begun anew says it the next time.
+        .catch(() => true)
+        .then((open) => {
+          if (open) return
+          clearInterval(looking)
+          cut()
+        })
+    }, lookMs)
+    return () => clearInterval(looking)
+  }
+  /** A socket of the far side's, handed on through one of this Worker's own, which can end it. */
+  private socket(got: Response, machine: string): Response {
+    const far = (got as unknown as { webSocket: WebSocket & { accept(): void } }).webSocket
+    const { 0: near, 1: here } = new WebSocketPair()
+    far.accept()
+    here.accept()
+    far.binaryType = "arraybuffer"
+    here.binaryType = "arraybuffer"
+    let over = () => {}
+    const end = (code?: number, reason?: string) => {
+      over()
+      for (const one of [far, here])
+        try {
+          one.close(code, reason)
+        } catch {
+          // A code that is only ever heard, or it is closed.
+          try {
+            one.close()
+          } catch {}
+        }
+    }
+    over = this.whenOff(machine, () => end(1001, "throne: switched off"))
+    for (const [from, to] of [
+      [far, here],
+      [here, far],
+    ] as const) {
+      from.addEventListener("message", ({ data }) => {
+        try {
+          to.send(data as string)
+        } catch {
+          end()
+        }
+      })
+      from.addEventListener("close", ({ code, reason }) => end(code, reason))
+      from.addEventListener("error", () => end())
+    }
+    return new Response(null, { status: 101, headers: got.headers, webSocket: near })
   }
   /** Past every check. */
   protected out(url: URL, init: RequestInit): Promise<Response> {

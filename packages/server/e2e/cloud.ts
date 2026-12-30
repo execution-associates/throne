@@ -223,7 +223,7 @@ document.querySelector("button").onclick = () => throne.emit("sail", { ship: "Ve
     })
 
     // Its times are the site's to keep, and Lock now locks all that the page shows.
-    await go("#/settings/connections")
+    await go("#/settings/server")
     await page.waitForSelector("[aria-label='Lock when untouched for']")
     // Its words keep the distance from the frame that every other part's do.
     const inset = await page.evaluate(() => {

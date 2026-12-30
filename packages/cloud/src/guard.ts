@@ -230,6 +230,10 @@ export class Guard extends DurableObject<Env> {
   carried(bytes: number): boolean {
     return this.limits.carried(bytes)
   }
+  /** Whether what goes on may still: asked while a socket or a stream is open (jobs/host.ts, `Net`). */
+  open(): boolean {
+    return !this.no() && !this.netOff()
+  }
   /** The pages in its browser asked for so many more (limits.ts, `browsed`). */
   browserAsked(requests: number): { left: number; minute: number; why?: string } {
     return this.limits.browsed(requests)

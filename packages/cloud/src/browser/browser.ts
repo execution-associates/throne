@@ -243,7 +243,6 @@ export class Browser extends DurableObject<Env> {
     const offline = { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 }
     for (const session of this.watched.values())
       this.fire("Network.emulateNetworkConditions", offline, session)
-    this.put("spent", why)
     this.ctx.waitUntil(this.close(true, why).finally(() => (this.stopping = false)))
   }
 
@@ -346,7 +345,6 @@ export class Browser extends DurableObject<Env> {
         this.touched()
       }
       this.put("why", undefined)
-      this.put("spent", undefined)
       const gone = () => {
         if (this.socket !== socket) return
         this.closed(id)
@@ -703,7 +701,7 @@ export class Browser extends DurableObject<Env> {
       const lost = !this.socket && this.get<string>("session") === undefined
       if (lost && !opens)
         throw new Error(
-          this.get<string>("spent") ??
+          this.get<string>("why") ??
             "The browser is closed, as nobody used it for a while. Open the page again with browser_open.",
         )
       if (lease?.agent !== agent) await this.passes(agent)
@@ -712,7 +710,7 @@ export class Browser extends DurableObject<Env> {
         if (this.hand === hand && !this.held) return
         if (!this.held)
           throw new Error(
-            this.get<string>("spent") ??
+            this.get<string>("why") ??
               "The browser was closed or given back meanwhile. Read it again.",
           )
         this.put("waits", agent)

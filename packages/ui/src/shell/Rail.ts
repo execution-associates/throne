@@ -17,9 +17,7 @@ import {
   idOf,
   needsCount,
   pinnedApart,
-  pinnedOf,
   botPin,
-  type Pinned,
   statusLine,
   markOf,
   rowTitleOf,
@@ -52,6 +50,7 @@ import {
   parkedRoute,
   type Place,
   settingsRoute,
+  connectionsRoute,
 } from "../routes.ts"
 import { Mark, type MarkKind, MoreButton, NewMenuButton } from "../ui.ts"
 import { InboxButton } from "./Inbox.ts"
@@ -59,6 +58,9 @@ import { MachineLabel, MachineNotes } from "./Machines.ts"
 import { PeekButton } from "./Peek.ts"
 import { StripMenu } from "./StripMenu.ts"
 import { offers } from "../machines/machines.ts"
+import { hasConnections } from "../settings/rows.ts"
+import { type LibraryPin, libraryPinKey } from "../docs/client.ts"
+import { libraryPinHere, libraryPinRoute, pinnedRows, type PinnedRow } from "../docs/pinned.ts"
 import { Badge } from "../ui/Badge.ts"
 import { Tip } from "../ui/Tip.ts"
 import { BotPicture } from "../ui/BotPicture.ts"
@@ -633,15 +635,51 @@ export const BotRows = (
   )
 }
 
+const libraryIcon = (pin: LibraryPin): IconName => (pin.page === undefined ? "docs" : "browser")
+
+/** A doc or page pinned in the Library: its row opens it, its menu unpins it. */
+const LibraryPinRow = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  pin: LibraryPin,
+  place: Place,
+  move: PinRow,
+) => {
+  const key = libraryPinKey(pin)
+  const here = libraryPinHere(pin, place)
+  const row = Row(h, {
+    key,
+    href: href(libraryPinRoute(pin)),
+    mark: h.span
+      .class("grid place-items-center text-muted [&_svg]:size-3")
+      .attr("aria-hidden", "true")
+      .children(Icon(h, libraryIcon(pin))),
+    title: h.span
+      .class("flex min-w-0 items-center gap-2")
+      .children(
+        h.span.class("min-w-0 truncate-1").children(pin.title),
+        MachineLabel(h, model, pin.page?.replace(/^bot:/, "") ?? pin.id),
+      ),
+    titleText: pin.title,
+    gutter: { fold: move.grip },
+    here,
+    hook: cx("row-library row-pinned", here && "row-here"),
+    context: contextOf(`library:${key}`),
+    movable: move.movable,
+  })
+  return row.on("pointerdown", move.press)
+}
+
 /**
  * Pinned, in the rail between Now and Agents: the bots, agents and terminals
  * the person pinned, in the order they put them in (dragged, or Alt+↑/↓ on a
  * row), kept by throne for every device. Each keeps its own row; an agent names
  * its project, as it has no group here. A row that asks keeps its place, since
- * a list that reorders itself would undo the person's own order.
+ * a list that reorders itself would undo the person's own order. What is pinned
+ * in the Library is among them, after the rest until it is moved.
  */
 export const PinnedRows = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
-  const items = pinnedOf(model.world, model.pins)
+  const items = pinnedRows(model)
   const drag = model.pinDrag
   const drop =
     drag?.active === true
@@ -667,10 +705,12 @@ export const PinnedRows = (h: Html.H<AppMessage>, model: AppModel, place: Place)
   return List(
     h,
     { hook: "rows", label: "Pinned" },
-    ...items.flatMap((one: Pinned) =>
-      one.kind === "bot"
-        ? BotRow(h, model, one.bot, place, "rail", pinOf(one.key))
-        : AgentRow(h, model, one.terminal, place, "rail", true, pinOf(one.key)),
+    ...items.flatMap((one) =>
+      one.kind === "library"
+        ? LibraryPinRow(h, model, one.pin, place, pinOf(one.key))
+        : one.kind === "bot"
+          ? BotRow(h, model, one.bot, place, "rail", pinOf(one.key))
+          : AgentRow(h, model, one.terminal, place, "rail", true, pinOf(one.key)),
     ),
   ).on("pointermove", ({ y }) => (drag !== null ? AppMessage.MovedPinDrag({ y }) : undefined))
 }
@@ -867,48 +907,84 @@ export const jobsMark = (model: AppModel): { readonly count: number; readonly fa
 }
 
 /**
- * The places under the wordmark: Now, the Library and Jobs, one row.
+ * The places under the wordmark, one row of icons: Now, the Library, Connections and Jobs. Each
+ * says its name to a screen reader and in its tooltip.
  */
 const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const jobs = jobsMark(together(model))
   const link = (
     hook: string,
+    icon: IconName,
     label: string,
     to: string,
     here: boolean,
     title: string,
     count = 0,
     tone = "text-accent",
+    /** Drawn as a dot, not a figure, with these words for it. */
+    dot?: string,
   ) =>
     h.a
       .class(
         hook,
-        "rail-place inline-flex h-control min-w-0 flex-auto items-center justify-center gap-1 rounded-control px-1 text-13 font-medium no-underline",
+        "rail-place inline-flex h-control min-w-0 flex-1 items-center justify-center gap-1 rounded-control px-1 no-underline",
         here ? "row-here bg-here text-strong" : "text-ink hover:bg-hover hover:text-strong",
       )
       .attr("href", to)
       .attr("title", title)
-      .attr("aria-label", count > 0 ? `${label}, ${count} failed or waiting` : label)
+      .attr(
+        "aria-label",
+        dot !== undefined
+          ? `${label}, ${dot}`
+          : count > 0
+            ? `${label}, ${count} failed or waiting`
+            : label,
+      )
       .attr("aria-current", here ? "page" : undefined)
       .children(
-        h.span.class("truncate-1").children(label),
-        count > 0 &&
-          h.span.class("rail-place-count font-label text-11 tabular", tone).children(String(count)),
+        Icon(h, icon),
+        dot !== undefined
+          ? h.span.class("rail-place-dot size-mark flex-none rounded-full bg-warn")
+          : count > 0 &&
+              h.span
+                .class("rail-place-count font-label text-11 tabular", tone)
+                .children(String(count)),
       )
   return h.div
     .class("rail-places flex flex-none items-center gap-1 px-2 pb-2")
     .attr("aria-label", "Places")
     .children(
-      link("rail-place-now", "Now", href(nowRoute), place.kind === "now", withKey("Now", "now")),
+      link(
+        "rail-place-now",
+        "now",
+        "Now",
+        href(nowRoute),
+        place.kind === "now",
+        withKey("Now", "now"),
+      ),
       link(
         "rail-docs",
+        "library",
         "Library",
         href(docsRoute),
         place.kind === "docs" || place.kind === "doc" || place.kind === "page",
         "Library · g l",
       ),
+      hasConnections() &&
+        link(
+          "rail-connections",
+          "connections",
+          "Connections",
+          href(connectionsRoute()),
+          place.kind === "connections",
+          model.appsWaiting > 0 ? `Connections · ${appsNeed(model)}` : "Connections · g c",
+          0,
+          "",
+          model.appsWaiting > 0 ? appsNeed(model) : undefined,
+        ),
       link(
         "rail-jobs",
+        "jobs",
         "Jobs",
         href(jobsRoute()),
         inJobs(place),
@@ -918,6 +994,9 @@ const Places = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       ),
     )
 }
+
+/** What the mark on Connections says. */
+const appsNeed = ({ appsWaiting: n }: AppModel) => `${n} ${n === 1 ? "app needs" : "apps need"} you`
 
 /**
  * RUNNING: a row per run going or waiting, its step in place of a project;
@@ -1006,7 +1085,7 @@ const railSection = (
 
 /** What is pinned, the agents, the bots and the terminals: of every machine, where there are several. */
 const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
-  const pinned = pinnedOf(model.world, model.pins)
+  const pinned = pinnedRows(model)
   // Each section counts what it lists: what is pinned has left it for Pinned.
   const unpinned = <A>(items: ReadonlyArray<A>, key: (a: A) => string) =>
     items.filter((one) => !model.pins.includes(key(one)))
@@ -1064,65 +1143,69 @@ const WorkSections = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
 
 export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const all = together(model)
-  return h.nav
-    .class(
-      "rail ground relative isolate flex h-full w-rail flex-none flex-col border-r border-line bg-plate-deep max-md:hidden",
-    )
-    .attr("aria-label", "Throne")
-    .attr("data-front", model.world.front?.id)
-    .children(
-      SideWater(h),
-      h.div.class("rail-band flex flex-none flex-col bg-plate-deep").children(
-        h.div.class("rail-top flex h-bar items-center gap-2 pl-4 pr-2").children(
-          // The wordmark is Now's link, throne's home.
-          h.a
-            .class(
-              "wordmark rail-now font-display text-18 font-bold uppercase tracking-label text-strong no-underline",
-            )
-            .attr("href", href(nowRoute))
-            .attr("aria-label", "Now")
-            .attr("title", withKey("Now", "now"))
-            .attr("aria-keyshortcuts", ariaKeys("now"))
-            .attr("aria-current", place.kind === "now" ? "page" : undefined)
-            .children("Throne"),
-          InboxButton(h, model),
+  return (
+    h.nav
+      .class(
+        "rail ground relative isolate flex h-full w-rail flex-none flex-col border-r border-line bg-plate-deep max-md:hidden",
+      )
+      .attr("aria-label", "Throne")
+      .attr("data-front", model.world.front?.id)
+      // While a pinned row is dragged no row it passes over lights (app.css).
+      .attr("data-dragging", model.pinDrag?.active === true ? "" : undefined)
+      .children(
+        SideWater(h),
+        h.div.class("rail-band flex flex-none flex-col bg-plate-deep").children(
+          h.div.class("rail-top flex h-bar items-center gap-2 pl-4 pr-2").children(
+            // The wordmark is Now's link, throne's home.
+            h.a
+              .class(
+                "wordmark rail-now font-display text-18 font-bold uppercase tracking-label text-strong no-underline",
+              )
+              .attr("href", href(nowRoute))
+              .attr("aria-label", "Now")
+              .attr("title", withKey("Now", "now"))
+              .attr("aria-keyshortcuts", ariaKeys("now"))
+              .attr("aria-current", place.kind === "now" ? "page" : undefined)
+              .children("Throne"),
+            InboxButton(h, model),
+          ),
+          Places(h, model, place),
         ),
-        Places(h, model, place),
-      ),
-      h.div
-        .class("rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden")
-        .children(
-          ...WorkSections(h, all, place),
-          MachineNotes(h, model),
-          (all.jobRuns?.live.length ?? 0) > 0 &&
-            railSection(
-              h,
-              all,
-              "Running",
-              SectionHead(h, all, "running", "Running", all.jobRuns?.live.length ?? 0),
-              RunningRows(h, all, place),
-            ),
-          doneItems(all.world).length > 0 &&
-            railSection(
-              h,
-              all,
-              "Done",
-              SectionHead(h, all, "done", "Done", doneItems(all.world).length),
-              DoneRows(h, all, "rail", place),
-              true,
-            ),
-        ),
-      h.div
-        .class("rail-foot flex h-footer flex-none items-center gap-2 bg-plate-deep px-2")
-        .children(
-          // The rail's fold, first in its foot; folded, it is the strip's last icon.
-          RailToggle(h, true),
-          SettingsLink(h, model, place),
-          h.span.class("flex-1").attr("aria-hidden", "true"),
-          JumpButton(h, model),
-          NewMenuButton(h, model.tip, "rail"),
-        ),
-    )
+        h.div
+          .class("rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden")
+          .children(
+            ...WorkSections(h, all, place),
+            MachineNotes(h, model),
+            (all.jobRuns?.live.length ?? 0) > 0 &&
+              railSection(
+                h,
+                all,
+                "Running",
+                SectionHead(h, all, "running", "Running", all.jobRuns?.live.length ?? 0),
+                RunningRows(h, all, place),
+              ),
+            doneItems(all.world).length > 0 &&
+              railSection(
+                h,
+                all,
+                "Done",
+                SectionHead(h, all, "done", "Done", doneItems(all.world).length),
+                DoneRows(h, all, "rail", place),
+                true,
+              ),
+          ),
+        h.div
+          .class("rail-foot flex h-footer flex-none items-center gap-2 bg-plate-deep px-2")
+          .children(
+            // The rail's fold, first in its foot; folded, it is the strip's last icon.
+            RailToggle(h, true),
+            SettingsLink(h, model, place),
+            h.span.class("flex-1").attr("aria-hidden", "true"),
+            JumpButton(h, model),
+            NewMenuButton(h, model.tip, "rail"),
+          ),
+      )
+  )
 }
 
 /** The keyboard shortcuts, beside the appearance in the rail's foot; ? and ⌘? open them too. */
@@ -1157,11 +1240,12 @@ const loudMarks: ReadonlyArray<string> = ["needs-you", "working", "starting", "e
 export const StripPin = (
   h: Html.H<AppMessage>,
   model: AppModel,
-  one: Pinned,
+  one: PinnedRow,
   place: Place,
   /** Which strip it sits in: both are drawn at once (CSS shows one), so each tip needs its own id. */
   where: "rail" | "now" = "rail",
 ) => {
+  if (one.kind === "library") return StripLibraryPin(h, model, one.pin, place, where)
   const tip = `${where === "rail" ? "" : `${where}-`}pin:${one.key}`
   const label = one.kind === "bot" ? one.bot.name : rowTitleOf(one.terminal)
   const kind =
@@ -1216,6 +1300,45 @@ export const StripPin = (
             h.span.class("strip-pin-mark absolute right-0 top-0 grid").children(Mark(h, kind)),
         ),
     content: label,
+  })
+}
+
+/** A doc or page pinned in the Library, in the same strips: its kind's icon on a tile. */
+const StripLibraryPin = (
+  h: Html.H<AppMessage>,
+  model: AppModel,
+  pin: LibraryPin,
+  place: Place,
+  where: "rail" | "now" = "rail",
+) => {
+  const tip = `${where === "rail" ? "" : `${where}-`}pin:library:${libraryPinKey(pin)}`
+  const here = libraryPinHere(pin, place)
+  return Tip(h, {
+    id: tip,
+    shown: model.tip,
+    onOpen: AppMessage.OpenedTip({ id: tip }),
+    onClose: AppMessage.ClosedTip({ id: tip }),
+    align: "start",
+    trigger: (tooltip) =>
+      tooltip
+        .trigger(
+          h.a.class(
+            "strip-pin relative grid size-8 flex-none place-items-center rounded-control no-underline",
+            here ? "row-here bg-here" : "hover:bg-hover",
+          ),
+        )
+        .attr("href", href(libraryPinRoute(pin)))
+        .attr("aria-label", pin.title)
+        .attr("aria-current", here ? "page" : undefined)
+        .children(
+          h.span
+            .class(
+              "grid size-6 place-items-center rounded-control border border-line bg-fill text-strong",
+            )
+            .attr("aria-hidden", "true")
+            .children(Icon(h, libraryIcon(pin), { small: true })),
+        ),
+    content: pin.title,
   })
 }
 
@@ -1277,7 +1400,7 @@ const StripWork = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
 }
 
 /**
- * The folded rail's places behind one icon: the Library and Jobs, and the
+ * The folded rail's places behind one icon: the Library, Connections and Jobs, and the
  * runs going or waiting. Its mark is for a failed or waiting run.
  */
 const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
@@ -1292,6 +1415,20 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
       icon: "library" as const,
       here: library,
     },
+    ...(hasConnections()
+      ? [
+          {
+            id: "connections",
+            href: href(connectionsRoute()),
+            label: "Connections",
+            icon: "connections" as const,
+            here: place.kind === "connections",
+            ...(model.appsWaiting > 0
+              ? { count: { n: model.appsWaiting, tone: "text-warn" } }
+              : {}),
+          },
+        ]
+      : []),
     {
       id: "jobs",
       href: href(jobsRoute()),
@@ -1314,11 +1451,17 @@ const StripPlaces = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
     h,
     model,
     "places",
-    jobs.count > 0 ? `Places, ${jobs.count} failed or waiting` : "Places",
+    [
+      "Places",
+      jobs.count > 0 && `${jobs.count} failed or waiting`,
+      model.appsWaiting > 0 && appsNeed(model),
+    ]
+      .filter(Boolean)
+      .join(", "),
     "more",
     [{ items: places }, { heading: "Running", items: running, scroll: "Nothing running" }],
-    jobs.failed ? "error" : jobs.count > 0 ? "needs-you" : undefined,
-    library || inJobs(place),
+    jobs.failed ? "error" : jobs.count > 0 || model.appsWaiting > 0 ? "needs-you" : undefined,
+    library || inJobs(place) || place.kind === "connections",
   )
 }
 
@@ -1331,7 +1474,7 @@ const StripRule = (h: Html.H<AppMessage>) =>
 export const RailStrip = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
   const needs = needsCount(model.world)
   const all = together(model)
-  const pinned = pinnedOf(all.world, all.pins)
+  const pinned = pinnedRows(all)
   return h.nav
     .class(
       "rail-strip ground relative isolate flex h-full flex-none flex-col items-center gap-2 border-r border-line bg-plate-deep p-2 max-md:hidden",
@@ -1425,7 +1568,14 @@ export const TabBar = (h: Html.H<AppMessage>, model: AppModel, place: Place) => 
             0,
           ),
           tab(href(jobsRoute()), "Jobs", "jobs", inJobs(place), jobsMark(together(model)).count),
-          tab(href(settingsRoute()), "Settings", "gear", place.kind === "settings", 0),
+          tab(
+            href(settingsRoute()),
+            "Settings",
+            "gear",
+            // Connections is a row of Settings on a phone.
+            place.kind === "settings" || place.kind === "connections",
+            model.appsWaiting,
+          ),
         ),
     )
 }

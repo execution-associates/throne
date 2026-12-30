@@ -21,13 +21,24 @@ let given: Readonly<Record<string, string>> = {}
 
 /** Who is on the internet of a test (door.ts), by host name: each answers as a server of its own. */
 export const hosts = new Map<string, (request: Request) => Response | Promise<Response>>()
-const outside = Bun.serve({
+/** And those that take a WebSocket: how many words came over it, and whether it is open still. */
+export const sockets = new Map<string, { words: number; open: boolean }>()
+const outside = Bun.serve<{ host: string }, never>({
   hostname: "127.0.0.1",
   port: 0,
   idleTimeout: 30,
-  fetch: (request) => {
+  fetch: (request, server) => {
     const host = request.headers.get("x-test-host") ?? ""
+    if (sockets.has(host) && request.headers.get("upgrade") === "websocket")
+      return server.upgrade(request, { data: { host } })
+        ? undefined
+        : new Response("no socket", { status: 500 })
     return hosts.get(host)?.(request) ?? new Response("nobody", { status: 502 })
+  },
+  websocket: {
+    open: (socket) => void (sockets.get(socket.data.host)!.open = true),
+    message: (socket) => void sockets.get(socket.data.host)!.words++,
+    close: (socket) => void (sockets.get(socket.data.host)!.open = false),
   },
 })
 outside.unref()

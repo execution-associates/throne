@@ -6,7 +6,7 @@ import { WorkerEntrypoint } from "cloudflare:workers"
 import { isHookOf } from "../address.ts"
 import { inTime } from "../agents/time.ts"
 import type { Env } from "../guard.ts"
-import { isPublic } from "../public.ts"
+import { among, isPublic, ownHosts, unnamed } from "../public.ts"
 import ipaddr from "ipaddr.js"
 
 const no = (status: number, why: string) => new Response(`throne: ${why}\n`, { status })
@@ -212,9 +212,8 @@ export class BoxNet extends WorkerEntrypoint<
     const url = new URL(request.url)
     const { script } = this.ctx.props
     // The site and its pages know who is signed in by more than what is asked: nothing here is.
-    const own = [this.env.SITE, this.env.PAGES ?? this.env.SITE].map((one) => new URL(one).hostname)
     const host = url.hostname.replace(/\.$/, "").toLowerCase()
-    if (own.includes(host) || isHookOf(script, url))
+    if (among(host, ownHosts(this.env)) || isHookOf(script, url))
       return no(403, "a program of a job does not reach the throne that runs it")
     // Another port is written in what is asked for alone: the container reaches none.
     if (url.port !== "")
@@ -234,7 +233,8 @@ export class BoxNet extends WorkerEntrypoint<
     try {
       const answer = await this.out(url, {
         method,
-        headers,
+        // Nothing that says who asks goes with it.
+        headers: unnamed(headers),
         body:
           request.body === null
             ? null

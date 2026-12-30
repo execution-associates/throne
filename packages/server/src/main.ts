@@ -1021,11 +1021,11 @@ const jobRunner = new JobRunner({
   push: pushTo,
   pipelines: () => pipelines,
   decide: (input) => decisions.decide(input),
-  createAgent: async ({ repo, prompt, title }) => {
+  createAgent: async ({ run: _run, repo, ...asked }) => {
     if (!createAgentAction) throw new Error("agents cannot be started yet")
     const made = (await runAction(
       createAgentAction,
-      repo === "scratch" ? { scratch: true, prompt, title } : { project: repo, prompt, title },
+      repo === "scratch" ? { ...asked, scratch: true } : { ...asked, project: repo },
     )) as { address?: string }
     if (!made.address) throw new Error("create_agent answered no address")
     return { address: made.address }
@@ -2148,6 +2148,12 @@ const everyAction: ReadonlyArray<ThroneAction> = [
         for (const name of job.spec.settings?.secrets ?? [])
           by.set(name, [...(by.get(name) ?? []), job.name])
       }
+      return by
+    },
+    apps: () => {
+      const by = new Map<string, string[]>()
+      for (const { id, secrets } of gateway.registry.all())
+        for (const name of secrets ?? []) by.set(name, [...(by.get(name) ?? []), id])
       return by
     },
     // A dev server (THRONE_RUNNER=0) leaves handing them over to the throne that runs the loops.
