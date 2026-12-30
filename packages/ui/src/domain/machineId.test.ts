@@ -1,7 +1,7 @@
 import type { Terminal } from "@throne/protocol"
 import { expect, test } from "vitest"
 import type { Ask } from "./chat.ts"
-import { aimed, askOn, offMachine, onMachine, terminalOn } from "./machineId.ts"
+import { aimed, askOn, offMachine, onMachine, placeOn, terminalOn } from "./machineId.ts"
 
 const titan = "m_titan0000000001"
 const cloud = "c_cloud0000000001"
@@ -21,6 +21,22 @@ const terminal: Terminal = {
   rows: 24,
   createdMs: 1,
 }
+
+test("an address that names the machine in front is a place on it, and another's is none here", () => {
+  for (const [place, there] of [
+    ["/agent/t7", "/agent/t7"],
+    [`/agent/${titan}!t7`, "/agent/t7"],
+    [`/agent/${titan}!t7/changes`, "/agent/t7/changes"],
+    [`/bot/${encodeURIComponent(`${titan}!my bot`)}/jobs`, "/bot/my%20bot/jobs"],
+    // Never what has the same number here.
+    [`/agent/${cloud}!t7`, "/now"],
+    [`/agent/${cloud}!t7/${titan}!t7`, "/now"],
+    ["/agent/%E0%A4%A", "/now"],
+    ["/jobs/what!now", "/jobs/what!now"],
+    ["", ""],
+  ])
+    expect([place, placeOn(titan, place!)]).toEqual([place, there!])
+})
 
 test("the same address on two machines is two things", () => {
   const [a, b] = [terminalOn(titan, terminal), terminalOn(cloud, terminal)]
