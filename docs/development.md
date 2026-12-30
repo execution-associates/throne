@@ -308,8 +308,9 @@ granted to each caller.
   - What the site does for the extension:
     - `bun packages/cloud/scripts/extension.ts <folder> <the site's origin>` makes the folder, and says
       its id, which is made of the `key` in its manifest. Only pages of that origin may speak to it.
-      `--never <host>` names one that no agent gets to beside it, once for each: where one signs in,
-      where pages' frames are, where pages are shared. `--store` leaves out the `key`, which the store
+      `--never sign-in=<host>`, `frames=` and `shares=` name the site's other hosts, which no agent gets
+      to; without one of them it makes nothing. `made-for.json` in the folder says what it was made for.
+      `--store` leaves out the `key`, which the store
       doesn't take. What the store asks for is drafted in `docs/own-chrome-store.md`.
     - Before it is in the store, a person loads it from a folder: `docs/own-chrome-by-hand.md` says how,
       and what to try. `version` in the manifest has to rise with every upload to the store.

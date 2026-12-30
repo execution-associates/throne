@@ -1,9 +1,11 @@
 // Makes the extension for a person's own Chrome (extension/): a folder that Chrome loads, or that is
 // packed for its store.
-//   bun packages/cloud/scripts/extension.ts <folder> <the site's origin> [another] [--never <host>] [--store]
-// Only pages of these origins may speak to it. --never names a host that no agent gets to beside those:
-// where one signs in, where pages' frames are, where pages are shared. --store leaves out the key, which
-// Chrome's store doesn't take. Its id is what the site gives the Worker as EXTENSION.
+//   bun packages/cloud/scripts/extension.ts <folder> <the site's origin> [another]
+//     --never sign-in=<host> --never frames=<host> --never shares=<host> [--never <host>] [--store]
+// Only pages of these origins may speak to it. --never names the hosts that no agent gets to beside
+// those, whatever the person allows (`needed`), and any other. --store leaves out the key, which Chrome's
+// store doesn't take. made-for.json in the folder says what it was made for. Its id is what the site
+// gives the Worker as EXTENSION.
 import { createHash } from "node:crypto"
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -18,6 +20,35 @@ export const extensionId = createHash("sha256")
   .digest("hex")
   .slice(0, 32)
   .replaceAll(/./g, (digit) => String.fromCharCode(97 + Number.parseInt(digit, 16)))
+
+/** The hosts that go with a site and hold what is the person's: without one agents could get there. */
+const needed = {
+  "sign-in": "where one signs in to it",
+  frames: "where the pages that agents make are shown",
+  shares: "where pages are shared",
+} as const
+/** The hosts that --never names; fails where one that is needed is not. */
+export function hostsNamed(given: ReadonlyArray<string>): ReadonlyArray<string> {
+  const named = new Map<string, string>()
+  const hosts = given.flatMap((one) => {
+    const [, what, said] = /^([a-z-]+)=(.*)$/.exec(one) ?? [undefined, "", one]
+    if (what && !(what in needed)) throw new Error(`--never ${one}: there is no ${what}`)
+    if (what) named.set(what, said!)
+    if (what && said === "none") return []
+    const url = URL.parse(/^https?:/.test(said!) ? said! : `https://${said}`)
+    if (!said || !url) throw new Error(`--never ${one}: that is no host`)
+    return url.hostname
+  })
+  const missing = Object.entries(needed).filter(([what]) => !named.has(what))
+  if (missing.length > 0)
+    throw new Error(
+      [
+        "Agents could get to hosts of the site's own. Name each, or say none where it has no such:",
+        ...missing.map(([what, where]) => `  --never ${what}=<host>   ${where}`),
+      ].join("\n"),
+    )
+  return hosts
+}
 
 /**
  * `played`: an address that a test has its sites at, which counts as one of the net's. `allowed`: they
@@ -77,23 +108,29 @@ export async function extension(
       2,
     ),
   )
+  // Whoever has only the folder can tell what it is for.
+  const made = { site: origins.map((one) => new URL(one).origin), never, store }
+  writeFileSync(join(out, "made-for.json"), `${JSON.stringify(made, null, 2)}\n`)
 }
 
-if (import.meta.main) {
+if (import.meta.main)
+  await made().catch((error: Error) => {
+    console.error(error.message)
+    process.exit(1)
+  })
+async function made(): Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: { never: { type: "string", multiple: true }, store: { type: "boolean" } },
   })
   const [out, ...origins] = positionals
   if (!out || origins.length === 0)
-    throw new Error("usage: extension.ts <folder> <origin> [origin] [--never <host>] [--store]")
-  const never = (values.never ?? []).map((one) => {
-    const url = URL.parse(/^https?:/.test(one) ? one : `https://${one}`)
-    if (!url) throw new Error(`${one} is no host`)
-    return url.hostname
-  })
+    throw new Error(
+      "usage: extension.ts <folder> <origin> [origin] --never <what>=<host> … [--store]",
+    )
+  const never = hostsNamed(values.never ?? [])
   await extension(out, origins, { never, store: values.store === true })
-  if (never.length === 0)
-    console.warn("No --never: a host where one signs in, if that is another, is open to agents.")
-  console.log(`${out}: ${extensionId}`)
+  console.log(
+    `${out}: ${extensionId}\nfor ${origins.join(", ")}, never ${never.join(", ") || "any other"}`,
+  )
 }

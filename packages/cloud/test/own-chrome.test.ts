@@ -243,6 +243,34 @@ test("the number of a payment card is known as one, and other long numbers aren'
     expect([one, cardIn(one)]).toEqual([one, false])
 })
 
+test("its folder is made only once the site's other hosts are named, and says what it is for", async () => {
+  const out = join(folder, "by-hand")
+  const make = async (...more: string[]) => {
+    const script = join(import.meta.dir, "../scripts/extension.ts")
+    const ran = Bun.spawn([process.execPath, script, out, "https://throne.example", ...more], {
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    return { code: await ran.exited, said: await new Response(ran.stderr).text() }
+  }
+  const none = await make()
+  expect(none.code).toBe(1)
+  for (const what of ["sign-in", "frames", "shares"])
+    expect(none.said).toContain(`--never ${what}=`)
+  const one = await make("--never", "sign-in=id.example", "--never", "frames=pages.example")
+  expect([one.code, one.said]).toEqual([1, expect.stringContaining("shares=")])
+  expect(one.said).not.toContain("sign-in=")
+  expect(await Bun.file(join(out, "manifest.json")).exists()).toBe(false)
+  const all = ["sign-in=id.example", "frames=https://pages.example/", "shares=none", "docs.example"]
+  expect((await make(...all.flatMap((host) => ["--never", host]))).code).toBe(0)
+  expect(await Bun.file(join(out, "made-for.json")).json()).toEqual({
+    site: ["https://throne.example"],
+    never: ["id.example", "pages.example", "docs.example"],
+    store: false,
+  })
+  expect(await Bun.file(join(out, "background.js")).text()).toContain("pages.example")
+})
+
 test("Chrome gives it no site by itself, and each that the person lists by name", async () => {
   const out = join(folder, "as-given")
   await extension(out, ["https://throne.example"])

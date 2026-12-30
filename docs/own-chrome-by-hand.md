@@ -107,11 +107,12 @@ When you are done and don't want to keep it: press **Remove** on Throne's card i
 ## For whoever runs the site
 
 - The site has to have the extension turned on: the variable `EXTENSION` of the Worker, with the extension's id.
-- This makes the folder for that site's address alone, and says the id. `--never` names each host that belongs to the site but isn't it: no agent gets there, whatever the person allows. Zip the folder and hand it over:
+- This makes the folder for that site's address alone, and says the id. `--never` names each host that belongs to the site but isn't it, or `none`: no agent gets there, whatever the person allows. `made-for.json` in the folder says which site and which hosts it was made for. Zip the folder and hand it over:
 
   ```
   bun packages/cloud/scripts/extension.ts throne-extension https://<the site> \
-    --never <where one signs in> --never <where pages are shared> --never <where pages' frames are>
+    --never sign-in=<where one signs in> --never frames=<where agents' pages are shown> \
+    --never shares=<where pages are shared>
   ```
 
 - A folder made for another address stays silent: then step 2 only says "Open Throne in this browser and sign in."
