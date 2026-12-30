@@ -2263,3 +2263,19 @@ describe("an ask in an agent's Chat", () => {
     }),
   )
 })
+
+describe("Now with no agent yet", () => {
+  it.effect("names the + where it is, and keys only where there are keys", () =>
+    Effect.gen(function* () {
+      const s = yield* scene(nowRoute)
+      s.subscription('fleet:"live"', AppMessage.ChangedFleet({ fleet: fleetOf() }))
+      const empty = withClass("empty")
+      const on = (hook: string) => Locator.inside(empty, withClass(hook))
+      // A phone has its + at the top, a wide page below; only the latter has keys to speak of.
+      s.expect(Locator.inside(on("max-md:inline"), withClass("max-md:inline"))).toBeAbsent()
+      s.expect(on("max-md:inline")).toHaveText("above")
+      s.expect(on("pointer-coarse:hidden")).toHaveText(/^, or /)
+      s.expect(empty).toHaveText(/No agents yet\. Start one with the \+ belowabove/)
+    }),
+  )
+})

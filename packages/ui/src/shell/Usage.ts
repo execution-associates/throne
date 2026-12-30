@@ -1,3 +1,4 @@
+import { inCloud } from "../linked/marker.ts"
 import { Tide } from "../spindrift/Tide.ts"
 import type { Html } from "effect/ui/html"
 import type { HostStats, HostTopList, UsageLimit, UsageProvider } from "../domain/world.ts"
@@ -471,7 +472,8 @@ export const UsageFooter = (h: Html.H<AppMessage>, model: AppModel) =>
           h.span
             .class("usage-down text-bad")
             .attr("role", "status")
-            .children("herdr-core is not connected"),
+            // A cloud machine has no such part to name.
+            .children(inCloud() ? "Not connected" : "herdr-core is not connected"),
         // The figures are of the machine in front: said where there are several.
         model.world.host !== null &&
           (model.world.others ?? []).length > 0 &&

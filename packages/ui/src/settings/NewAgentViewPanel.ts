@@ -9,6 +9,7 @@ import {
   saveAgentDefaults,
   setNewAgentView,
 } from "../client.ts"
+import { inCloud } from "../linked/marker.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Form, FormRow, Hint } from "../ui/FormRow.ts"
 import { Loading } from "../ui/Loading.ts"
@@ -322,24 +323,26 @@ export const NewAgentViewPanel = Html.component({
               }),
           Hint(h, "Existing agents keep their view. Phones always open Chat."),
         ),
-        FormRow(
-          h,
-          { label: "Throne's tools" },
-          model.serverError !== null && ErrorLine(h, model.serverError),
-          server === null
-            ? model.serverError === null && Loading(h, "Loading…")
-            : Segmented(h, {
-                label: "Whether agents get Throne's own MCP server",
-                items: [
-                  { label: "On", on: server, message: M.PickedServer({ on: true }) },
-                  { label: "Off", on: !server, message: M.PickedServer({ on: false }) },
-                ],
-              }),
-          Hint(
+        // A cloud machine runs neither of those the row is about.
+        !inCloud() &&
+          FormRow(
             h,
-            "Claude Code and Oh My Pi on this machine get Throne's own MCP server, unless they have it already. It counts from an agent's next start.",
+            { label: "Throne's tools" },
+            model.serverError !== null && ErrorLine(h, model.serverError),
+            server === null
+              ? model.serverError === null && Loading(h, "Loading…")
+              : Segmented(h, {
+                  label: "Whether agents get Throne's own MCP server",
+                  items: [
+                    { label: "On", on: server, message: M.PickedServer({ on: true }) },
+                    { label: "Off", on: !server, message: M.PickedServer({ on: false }) },
+                  ],
+                }),
+            Hint(
+              h,
+              "Claude Code and Oh My Pi on this machine get Throne's own MCP server, unless they have it already. It counts from an agent's next start.",
+            ),
           ),
-        ),
       ),
     )
   },
