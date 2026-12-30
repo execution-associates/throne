@@ -137,9 +137,9 @@ export const asksOnScreen = (model: AppModel, page: string | undefined): string 
     ? (page.startsWith("bot:") ? hostOf(model.world, page) : agentById(model.world, page))?.address
     : undefined
 
-/** A page's views: its Files, the browser once its agent has opened a page, and its Asks while it has any open. */
+/** A page's views: its Files (unless closed), the browser once its agent has opened a page, and its Asks while it has any open. */
 const viewsOf = (model: AppModel, page: string): ReadonlyArray<View> => [
-  "files",
+  ...(model.panes[page]?.filesClosed ? [] : ["files" as const]),
   ...(hostOf(model.world, page)?.labels[browserLabel] === undefined ? [] : ["browser" as const]),
   ...(paneAsks(model, page).length > 0 ? ["asks" as const] : []),
 ]
@@ -189,9 +189,25 @@ export const leadOf = (
   return paneShown(model, page) && shownTab(tabs, model.panes[page]) === it.tab ? undefined : it
 }
 
-/** A view tab's name; neither closes from its tab. */
+/** A view tab's name. */
 const viewLabel = (tab: string) =>
   tab === "asks" ? "Asks" : tab === "browser" ? "Browser" : "Files"
+
+/** Whether a tab has a ×: every one but the Asks and the browser. */
+const closable = (tab: string) => !isView(tab) || tab === "files"
+
+/** What + does: a new terminal, or with the Files closed, a menu of what it can open. */
+const addOf = (model: AppModel, page: string, canTerminal: boolean) => {
+  const reopens = model.panes[page]?.filesClosed === true
+  if (!reopens && !canTerminal) return null
+  return {
+    label: reopens ? "New tab" : "New terminal",
+    press: ({ x, y }: { readonly x: number; readonly y: number }) =>
+      reopens
+        ? AppMessage.OpenedMenu({ target: `pane-add:${page}`, x, y })
+        : AppMessage.ClickedNewTerminal({ page }),
+  }
+}
 
 /** A tab bar's buttons, as every icon button is: a glyph, and a fill under the pointer. */
 const barButtonClass =
@@ -213,7 +229,7 @@ const switchClass = (on: boolean) =>
 
 /**
  * One item of a phone's switch: the agent's side or a tab. The tab shown
- * carries its ×, where it has one (its Files and Asks never close), as the
+ * carries its ×, where it has one (its Asks and browser never close), as the
  * side area's tab bar gives each tab.
  */
 const SwitchItem = (
@@ -293,6 +309,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
         })
       : false
   const phone = model.narrow
+  const add = addOf(model, page, o.host !== undefined && hasTerminals())
   const horizontal = !phone && horizontalOf(pane, model.atLeast1024)
   // On a phone one side shows: the agent until a tab is picked. Put away, the agent alone.
   const sideShown = phone ? pane?.phone === "side" : sideOpen(pane, tabs)
@@ -339,7 +356,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                     on: sideShown && tab === selected,
                     pick: AppMessage.PickedPaneTab({ page, tab }),
                     ...(tab === "asks" ? { count: asks.length } : {}),
-                    ...(!isView(tab)
+                    ...(closable(tab)
                       ? {
                           close: {
                             message: AppMessage.ClosedPaneTab({ page, tab }),
@@ -353,18 +370,17 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                 }),
               ),
             sideShown && share(),
-            // Another shell under the agent, as the side area's + starts one.
-            o.host !== undefined &&
-              hasTerminals() &&
+            // Another shell under the agent, or the Files back, as the side area's + does.
+            add !== null &&
               h.button
                 .key("add")
                 .class(
                   "pane-switch-add grid size-control flex-none cursor-pointer place-items-center rounded-control text-muted hover:bg-hover hover:text-strong",
                 )
                 .attr("type", "button")
-                .attr("aria-label", "New terminal")
-                .attr("title", "New terminal")
-                .on("click", AppMessage.ClickedNewTerminal({ page }))
+                .attr("aria-label", add.label)
+                .attr("title", add.label)
+                .on("click", add.press)
                 .children(Icon(h, "plus")),
           ),
       h.div
@@ -411,7 +427,7 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                   asks: asks.length,
                   horizontal,
                   expanded,
-                  canAdd: o.host !== undefined && hasTerminals(),
+                  add,
                   drop: model.tabDrop?.page === page ? model.tabDrop : null,
                 }),
               h.div
@@ -630,13 +646,13 @@ const TabBar = (
     readonly asks: number
     readonly horizontal: boolean
     readonly expanded: "side" | null
-    /** Whether a new terminal can start here (a stopped bot has none to hang from). */
-    readonly canAdd: boolean
+    /** Its +; null where there is nothing to add (a stopped bot has no terminal to hang one from). */
+    readonly add: ReturnType<typeof addOf>
     /** Where a dragged tab would land on this bar. */
     readonly drop: { readonly onto: string; readonly after: boolean } | null
   },
 ) => {
-  const { page, tabs, selected, labelOf, kidOf, asks, horizontal, expanded, canAdd, drop } = o
+  const { page, tabs, selected, labelOf, kidOf, asks, horizontal, expanded, add, drop } = o
   return h.div
     .class(
       "pane-tabs flex min-h-switch flex-none items-center gap-1 border-b border-line bg-surface-deep px-2",
@@ -734,8 +750,8 @@ const TabBar = (
                     h.span.class("truncate-1").children(label),
                     isAsks && Badge(h, String(asks), "accent", "pane-asks-count"),
                   ),
-                // Its Files are always there, its Asks while any are open: no ×.
-                !isView(tab) &&
+                // Its Asks are there while any are open, the browser while it has one: no ×.
+                closable(tab) &&
                   h.button
                     .class(
                       "pane-tab-close grid size-6 flex-none cursor-pointer place-items-center rounded-control text-muted hover:bg-hover hover:text-strong",
@@ -750,14 +766,19 @@ const TabBar = (
           }),
         ),
       o.share(),
-      canAdd &&
+      add !== null &&
         h.button
           .class("pane-add", barButtonClass)
           .attr("type", "button")
-          .attr("aria-label", "New terminal")
+          .attr("aria-label", add.label)
           .attr("aria-keyshortcuts", ariaKeys("pane-terminal"))
-          .attr("title", withKeyInBrackets("New terminal", "pane-terminal"))
-          .on("click", AppMessage.ClickedNewTerminal({ page }))
+          .attr(
+            "title",
+            add.label === "New terminal"
+              ? withKeyInBrackets(add.label, "pane-terminal")
+              : add.label,
+          )
+          .on("click", add.press)
           .children(Icon(h, "plus")),
       h.button
         .class("pane-turn", barButtonClass)

@@ -65,6 +65,19 @@ test("an agent is found by address, name, title or a few of its words; ambiguity
   expect(() => findAgent(twins, "deploy")).toThrow(/t5 .*t6/)
 })
 
+test("an address that nobody has names nobody, whatever another's folder or title says", () => {
+  const all = [
+    terminal("t1", { title: "Fix the login page", cwd: "/w/count-the-gulls-5t3k" }),
+    terminal("t2", { title: "Port it to the t7 board", name: "t8" }),
+  ]
+  for (const gone of ["t3", " t3 ", "T3", "t7", "t5t3k", "macmini/t3"])
+    expect(() => findAgent(all, gone), gone).toThrow("no agent matches")
+  expect(() => findAgent(all, "t3", "local")).toThrow("no agent matches")
+  // A name is a name, and more words than an address are looked for as ever.
+  expect(findAgent(all, "t8").address).toBe("t2")
+  expect(findAgent(all, "the t7 board").address).toBe("t2")
+})
+
 test("a screen reads without its blank lines and the rules a TUI draws", () => {
   expect(plainScreen("\n\n● Hello.\n\n\n────────────\n❯ \n───────\n  ⏵⏵ bypass\n\n")).toBe(
     "● Hello.\n\n❯\n\n  ⏵⏵ bypass",

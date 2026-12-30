@@ -696,6 +696,7 @@ const savePane = (page: string, change: PaneChange) =>
       ...("selected" in change ? { selected: change.selected ?? null } : {}),
       ...("hidden" in change ? { hidden: change.hidden ?? null } : {}),
       ...("filesView" in change ? { filesView: change.filesView ?? null } : {}),
+      ...("filesClosed" in change ? { filesClosed: change.filesClosed ?? null } : {}),
       ...("file" in change
         ? {
             file:
@@ -723,6 +724,8 @@ const showTab = (
     tabs,
     selected: tab,
     ...extra,
+    // Said outright before throne's state is read, which may hold them closed.
+    ...(tab === "files" && (pane?.filesClosed || !model.uiStateRead) ? { filesClosed: false } : {}),
     // Shown from here on, until the person puts it away: closing a tab never does.
     ...(pane?.hidden === false ? {} : { hidden: false }),
   }
@@ -734,8 +737,8 @@ const showTab = (
 }
 
 /**
- * The page's pane without `tab` (never a view's): its neighbour shown, and
- * nothing left expanded once only its Files are left.
+ * The page's pane without `tab` (a view's only when it is the Files): its
+ * neighbour shown, and nothing left expanded once no more than its Files are left.
  */
 const closeTab = (
   model: AppModel,
@@ -743,14 +746,15 @@ const closeTab = (
   tab: string,
 ): { readonly next: AppModel; readonly kept: PaneChange } => {
   const tabs = paneTabs(model, page)
-  if (isView(tab) || !tabs.includes(tab)) return { next: model, kept: {} }
+  if ((isView(tab) && tab !== "files") || !tabs.includes(tab)) return { next: model, kept: {} }
   const pane = model.panes[page]
   const after = withoutTab(tabs, tab, shownTab(tabs, pane))
   const bare = after.tabs.every((one) => one === "files")
   const kept: PaneChange = {
     tabs: after.tabs,
     selected: after.selected,
-    // Shown, it stays shown with its Files: only the person puts it away.
+    ...(tab === "files" ? { filesClosed: true } : {}),
+    // Shown, it stays shown, and its + with it: only the person puts it away.
     ...(sideOpen(pane, tabs) && !sideOpen(pane, after.tabs) ? { hidden: false } : {}),
   }
   const next = withPane(model, page, {
@@ -1010,6 +1014,18 @@ const menuItemsOf = (
   const folded = raw === "agentf" || raw === "botf"
   const kind = folded ? raw.slice(0, -1) : raw
   const here = placeOf(model.route)
+  if (kind === "pane-add") {
+    const host = hostOf(model.world, id)
+    return {
+      label: "New tab",
+      items: [
+        ...(host !== undefined && hasTerminals()
+          ? [{ id: "terminal", label: "New terminal", danger: false }]
+          : []),
+        { id: "files", label: "Files", danger: false },
+      ],
+    }
+  }
   if (kind === "new")
     return {
       label: "New",
@@ -2226,6 +2242,8 @@ export const App = Html.component({
       if (model.narrow)
         return $.set(withPane(base, page, { phone: paneShown(model, page) ? "agent" : "side" }))
       const hidden = paneShown(model, page)
+      // Brought back with no tab left, it shows its Files again.
+      if (!hidden && paneTabs(model, page).length === 0) return openTab(page, "files")
       return $.set(withPane(base, page, { hidden, expanded: undefined })).run(
         savePane(page, { hidden }),
       )
@@ -2714,6 +2732,8 @@ export const App = Html.component({
       case "ChoseMenu": {
         const [raw = "", id = ""] = message.target.split(/:(.*)/s)
         const kind = raw === "agentf" || raw === "botf" ? raw.slice(0, -1) : raw
+        if (kind === "pane-add")
+          return message.id === "files" ? openTab(id, "files") : newTerminal(id)
         if (kind === "new") {
           const closed = { ...model, menu: null }
           const [what = "", on] = message.id.split("@")
@@ -4643,8 +4663,6 @@ export const App = Html.component({
       case "ClosedPaneTab": {
         const address = addressOf(message.tab)
         if (address !== null) return closeChild(address)
-        // Its Files are always there, its Asks while any are open.
-        if (isView(message.tab)) return model
         const { next, kept } = closeTab(model, message.page, message.tab)
         return $.set(next).run(savePane(message.page, kept))
       }
@@ -6848,8 +6866,10 @@ const catchUpPages = (model: AppModel, kept: Readonly<Record<string, PaneKept>> 
     if (!pane.pages) continue
     const known = model.panes[page]?.pages
     let latest: string | undefined
-    for (const id in pane.pages) {
-      const opened = pane.pages[id]!
+    // Oldest first, so the newest ends up at the far left.
+    for (const [id, opened] of Object.entries(pane.pages).toSorted(
+      ([, a], [, b]) => (a.openedAt ?? 0) - (b.openedAt ?? 0),
+    )) {
       if (opened.openedAt === undefined || opened.openedAt <= (known?.[id]?.openedAt ?? -1))
         continue
       const tab = pageTab(id)
