@@ -14,7 +14,6 @@ import { setSaid } from "../machines/machines.ts"
 beforeAll(() => setSaid(["GET agents/allowed-tools"]))
 afterAll(() => setSaid(undefined))
 
-const button = (name: string) => HtmlLocator.role("button", { name })
 const loaded = {
   ask: true,
   tools: ["update_doc"],
