@@ -1229,14 +1229,22 @@ export class Turns {
             })),
           )
         else {
-          const { type, message } = JSON.parse(record) as {
+          const { type, message, asked } = JSON.parse(record) as {
             type: string
             message?: { content: string | Block[] }
+            /** A later release says so of an answer, where one model may stand in for another. */
+            asked?: string
           }
+          // What another model thought is signed for that one, and refused by this.
+          const strange = asked !== undefined && asked !== model.id
           if ((type === "user" || type === "assistant") && message)
             out.add(
               type,
-              typeof message.content === "string" ? [text(message.content)] : message.content,
+              typeof message.content === "string"
+                ? [text(message.content)]
+                : strange
+                  ? message.content.filter((one) => !/^(redacted_)?thinking$/.test(one.type))
+                  : message.content,
             )
         }
       if (rows.length < 20) break
