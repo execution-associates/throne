@@ -302,9 +302,17 @@ export async function run(s: System) {
     const asked = { scratch: true, prompt: "Which servers?" }
     const first = await s.api<Started>("agents", asked)
     await says(first.address, servers(true, false))
-    const { parked } = await s.api<{ parked: { id: string } }>("terminals/park", {
-      agent: first.address,
-    })
+    // It has said so before its turn is over, and is archived only after.
+    const { parked } = await s.until(
+      () =>
+        s
+          .api<{ parked: { id: string } }>("terminals/park", { agent: first.address })
+          .catch((error: unknown) => {
+            if (!String(error).includes("it is working")) throw error
+            return undefined
+          }),
+      "the agent archived",
+    )
     const resumed = await s.api<Started>(`parked/${parked.id}/resume`, {})
     await s.until(async () => {
       const { terminals } = await s.api<{
