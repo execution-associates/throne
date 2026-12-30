@@ -10,6 +10,34 @@ import { isPublic } from "../public.ts"
 import ipaddr from "ipaddr.js"
 
 const no = (status: number, why: string) => new Response(`throne: ${why}\n`, { status })
+/** A piece of a stream at the most, where the stream lets that be said: not the few kilobytes that one comes in else. */
+const pieceBytes = 64 << 10
+function byPieces(body: ReadableStream<Uint8Array>) {
+  let own: ReadableStreamBYOBReader | undefined
+  try {
+    own = body.getReader({ mode: "byob" })
+  } catch {
+    // One that was made of pieces has its own.
+  }
+  if (own) {
+    const reader = own
+    return {
+      read: async () => {
+        const { done, value } = await reader.read(new Uint8Array(pieceBytes))
+        return done ? undefined : (value as Uint8Array)
+      },
+      cancel: (why: unknown) => reader.cancel(why),
+    }
+  }
+  const reader = body.getReader()
+  return {
+    read: async () => {
+      const { done, value } = await reader.read()
+      return done ? undefined : value
+    },
+    cancel: (why: unknown) => reader.cancel(why),
+  }
+}
 /** How long what a name stands for is believed. */
 const believedMs = 60_000
 /** The names asked for of late, and whether all that each stands for is public. */
@@ -27,14 +55,13 @@ const mostBytes = 4 << 20
  * way of each request, while it is counted. Past `most` the next piece waits, which has its sender wait.
  */
 export const held = { now: 0, top: 0, most: 16 << 20 }
-let freed = Promise.withResolvers<void>()
-const free = (bytes: number) => {
-  held.now -= bytes
-  freed.resolve()
-  freed = Promise.withResolvers()
-}
+/**
+ * Looks again by the clock: a request that waits for what another one does is ended by the runtime as one
+ * that hangs, for it has nothing of its own under way.
+ */
+const again = () => new Promise<void>((done) => setTimeout(done, 20 + Math.random() * 60))
 const take = async (bytes: number) => {
-  while (held.now > 0 && held.now + bytes > held.most) await freed.promise
+  while (held.now > 0 && held.now + bytes > held.most) await again()
   held.now += bytes
   held.top = Math.max(held.top, held.now)
 }
@@ -42,7 +69,7 @@ const take = async (bytes: number) => {
 const takenMs = 60_000
 /** How many requests of one container are under way at once; the next one waits for its turn. */
 const mostAtOnce = 32
-const underWay = new Map<string, { n: number; waits: Array<() => void> }>()
+const underWay = new Map<string, number>()
 /** The containers whose run has asked as much as it may, and since when: while they are ended nobody is asked for them. */
 const spent = new Map<string, number>()
 const spentMs = 5_000
@@ -66,17 +93,15 @@ export class BoxNet extends WorkerEntrypoint<
   /** Waits for a turn among the container's own requests; what it answers gives it back, once. */
   private async turn(): Promise<() => void> {
     const { box } = this.ctx.props
-    const its = underWay.get(box) ?? { n: 0, waits: [] }
-    underWay.set(box, its)
-    if (its.n >= mostAtOnce) await new Promise<void>((done) => its.waits.push(done))
-    else its.n++
+    while ((underWay.get(box) ?? 0) >= mostAtOnce) await again()
+    underWay.set(box, (underWay.get(box) ?? 0) + 1)
     let over = false
     return () => {
       if (over) return
       over = true
-      const next = its.waits.shift()
-      if (next) next()
-      else if (--its.n === 0) underWay.delete(box)
+      const n = underWay.get(box)! - 1
+      if (n > 0) underWay.set(box, n)
+      else underWay.delete(box)
     }
   }
   override async fetch(request: Request): Promise<Response> {
@@ -191,7 +216,7 @@ export class BoxNet extends WorkerEntrypoint<
     let next = Number.isSafeInteger(said) && said > 0 ? Math.min(said, mostBytes) : firstBytes
     let left = 0
     const { readable, writable } = new IdentityTransformStream()
-    const reader = body.getReader()
+    const { read, cancel } = byPieces(body)
     const writer = writable.getWriter()
     const pass = async (piece: Uint8Array) => {
       await take(piece.length)
@@ -205,19 +230,19 @@ export class BoxNet extends WorkerEntrypoint<
         }
         await inTime(writer.write(piece), takenMs)
       } finally {
-        free(piece.length)
+        held.now -= piece.length
       }
     }
     const all = async () => {
       try {
         for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          await pass(value)
+          const piece = await read()
+          if (!piece) break
+          await pass(piece)
         }
         await writer.close()
       } catch (error) {
-        await Promise.allSettled([reader.cancel(error), writer.abort(error)])
+        await Promise.allSettled([cancel(error), writer.abort(error)])
       } finally {
         over()
         if (left > 0) await this.counted(0, -left).catch(() => undefined)

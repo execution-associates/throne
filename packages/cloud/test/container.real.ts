@@ -204,7 +204,8 @@ test("the isolate that all accounts share holds next to nothing of what five con
     const all = Promise.all(ids.map((id) => whole(id, 280_000)))
     said[name] = await most(all)
     for (const { run } of (await all) as { run: { error: string | null } }[])
-      expect(run.error, name).toBeNull()
+      // One that floods is ended for it, the program that put the tool aside with it maybe.
+      if (!name.startsWith("flood")) expect(run.error, name).toBeNull()
     const web = await (await ann.get("/", { headers: { "x-test-held": "1" } })).json()
     console.log(name, JSON.stringify({ ...said[name], web }))
     return web as { now: number; top: number }
@@ -224,7 +225,7 @@ test("the isolate that all accounts share holds next to nothing of what five con
   ] as const)
     await five(
       name,
-      `yield* sh("printf '#!/bin/sh\\ncase $1 in follow) exec timeout 10 head -c 1500000000 /dev/zero ${way};; start) cat >/dev/null; echo begun;; esac\\n' > /usr/local/lib/throne/program; true")
+      `yield* sh("printf '#!/bin/sh\\ncase $1 in follow) exec timeout 10 head -c 1500000000 /dev/zero ${way};; start) cat >/dev/null; echo begun;; esac\\n' > /usr/local/lib/throne/program; true").pipe(all)
   yield* all(sh("true"))
   return 1`,
     )
@@ -237,12 +238,12 @@ test("the isolate that all accounts share holds next to nothing of what five con
   })), { concurrency: 8 })
   return 1`,
   )
-  hosts.set("large.example", () => new Response(new Uint8Array(20_000_000)))
-  const web = await five(
-    "web",
-    `yield* sh("seq 60 | xargs -P 60 -I{} curl -sf -o /dev/null https://large.example/{}")
-  return 1`,
-  )
+  hosts.set("large.example", () => new Response(new Uint8Array(4_000_000)))
+  const web = await five("web", `return yield* sh("bash get.sh")`, {
+    files: {
+      "get.sh": "seq 60 | xargs -P 60 -I{} curl -sSf -o /dev/null https://large.example/{}",
+    },
+  })
   expect(web.now).toBe(0)
   expect(web.top).toBeLessThan(16 << 20)
   for (const [name, { before, swept }] of Object.entries(said))

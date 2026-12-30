@@ -13,6 +13,8 @@ const mostPiece = 1 << 16
 /** All that the programs of a run may say, whatever it is; and what each piece counts at least. */
 const mostHeard = 256_000_000
 const leastHeard = 64
+/** How often one that doesn't answer is asked again, each time after a longer pause: a quarter of a minute in all. */
+const mostTries = 6
 const again = "The container that it ran in stopped answering, and was ended."
 const tooMuch = "The programs of this run have said more to throne than they may, and were ended."
 
@@ -120,7 +122,7 @@ export class Hearing {
     const at = { out: 0, err: 0 }
     const goes = () => !into.left && !into.over
     let fails: string | undefined
-    for (let tries = 0; tries < 3 && goes() && fails === undefined; tries++) {
+    for (let tries = 0; tries < mostTries && goes() && fails === undefined; tries++) {
       try {
         const said = await this.deps.follow(run, id, at.out, at.err)
         for await (const { kind, what } of pieces(said, (n) => this.hears(run, n))) {
@@ -168,7 +170,8 @@ export class Hearing {
         into.more.resolve()
         return
       }
-      if (fails === undefined) await new Promise((done) => setTimeout(done, 500))
+      if (fails === undefined)
+        await new Promise((done) => setTimeout(done, Math.min(500 * 2 ** tries, 8000)))
     }
     if (!goes()) return
     // Nothing starts in it any more: too many processes, no memory, no disk. It is of no use.
