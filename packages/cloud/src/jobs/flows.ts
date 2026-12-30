@@ -25,7 +25,7 @@ interface Flow {
   readonly woken: number
   readonly tries: number
   /** Why it waits before it computes: for a place among those that do, or at one of the limits. */
-  readonly held_for: "place" | "runs" | "cpu_minutes" | "storage_mb" | null
+  readonly held_for: "place" | "runs" | "cpu_minutes" | "isolates" | "storage_mb" | null
   readonly held_since: number | null
 }
 /** Those held at a limit look this often, should a deployment have changed it meanwhile. */

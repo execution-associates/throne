@@ -955,7 +955,11 @@ export class Browser extends DurableObject<Env> {
     if (why !== undefined) this.put("why", why)
     if (id !== undefined) {
       this.closed(id)
-      await this.env.BROWSER?.closeSession(id).catch(() => {})
+      await this.env.BROWSER?.closeSession(id).catch((error: unknown) => {
+        console.error("a browser was not closed:", String(error))
+        // Kept, so that a stop can try it again (`shut`).
+        this.put("left", { id, at: Date.now() })
+      })
     }
     socket?.close()
     this.tell()
@@ -991,6 +995,14 @@ export class Browser extends DurableObject<Env> {
     // One that is only just being opened as well.
     await this.opening?.catch(() => {})
     await this.close()
+    await this.closeLeft()
+  }
+  /** One that would not close is asked again; after ten minutes Cloudflare has ended it itself. */
+  private async closeLeft(): Promise<void> {
+    const left = this.get<{ id: string; at: number }>("left")
+    if (!left) return
+    if (Date.now() - left.at < 10 * 60_000) await this.env.BROWSER?.closeSession(left.id)
+    this.put("left", undefined)
   }
   async endViews(): Promise<void> {
     for (const socket of this.ctx.getWebSockets("look")) {

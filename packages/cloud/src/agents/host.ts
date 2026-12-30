@@ -54,7 +54,10 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
 
   /** The public internet alone (jobs/host.ts). */
   private get net() {
-    return this.ctx.exports.Net({}) as { fetch(request: Request): Promise<Response> }
+    const { machine } = this.ctx.props
+    return this.ctx.exports.Net({ props: { machine } }) as {
+      fetch(request: Request): Promise<Response>
+    }
   }
 
   models() {
@@ -81,20 +84,21 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
     // A new isolate for each: nothing of one run is there in another.
     const { machine } = this.ctx.props
     const id = `code:${machine}:${crypto.randomUUID()}`
-    const worker = this.env.LOADER.get(id, () => ({
-      ...foreign,
-      mainModule: "main.js",
-      modules: {
-        "main.js": { js: runner },
-        "program.js": { js: `export default async () => {\n${code}\n}\n` },
-      },
-      env: {},
-      globalOutbound: net ? this.ctx.exports.Net({ props: { script: machine } }) : null,
-      limits: { cpuMs: runMs, subRequests: 50 },
-      tails: [this.ctx.exports.Measured({ props: { machine, isolate: id } })],
-    }))
+    const load = () =>
+      this.env.LOADER.get(id, () => ({
+        ...foreign,
+        mainModule: "main.js",
+        modules: {
+          "main.js": { js: runner },
+          "program.js": { js: `export default async () => {\n${code}\n}\n` },
+        },
+        env: {},
+        globalOutbound: net ? this.ctx.exports.Net({ props: { script: machine } }) : null,
+        limits: { cpuMs: runMs, subRequests: 50 },
+        tails: [this.ctx.exports.Measured({ props: { machine, isolate: id } })],
+      }))
     return counted(this.env.GUARDS, machine, { isolate: id, most: runMs, asks: true }, () =>
-      (worker.getEntrypoint() as { run(): Promise<Ran> }).run(),
+      (load().getEntrypoint() as { run(): Promise<Ran> }).run(),
     )
   }
 
@@ -105,6 +109,10 @@ export class AgentHost extends WorkerEntrypoint<Env, { readonly machine: string 
     return BROWSERS.getByName(this.ctx.props.machine)
   }
   async browserOpen(agent: string, url: string): Promise<Answer> {
+    // A page that is opened is a request like any other, as far as it can be counted from here.
+    const to = URL.parse(url.includes("://") ? url : `https://${url}`)
+    const no = to && (await this.guard.reaches(to.hostname))
+    if (no) return { says: no }
     return this.browser.go(agent, url)
   }
   async browserRead(agent: string): Promise<Answer> {

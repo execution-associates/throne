@@ -82,6 +82,14 @@ export class Door extends WorkerEntrypoint<Env> {
   rest(account: string, on: boolean): Promise<void> {
     return this.env.GUARDS.getByName(accountOf(account)).rest(on)
   }
+  /** Whether it reaches the internet: false stops what reaches out, at once (guard.ts, `network`). */
+  network(account: string, on: boolean): Promise<void> {
+    return this.env.GUARDS.getByName(accountOf(account)).network(on)
+  }
+  /** Where its requests went in the last 14 days: hosts and how many, never more. */
+  async reached(account: string): Promise<Array<{ day: string; host: string; n: number }>> {
+    return this.env.GUARDS.getByName(accountOf(account)).reached()
+  }
   /** Everything it keeps, as a file for its person. */
   everything(account: string): Promise<Response> {
     return this.env.GUARDS.getByName(accountOf(account)).everything()

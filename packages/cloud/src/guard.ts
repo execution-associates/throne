@@ -28,6 +28,11 @@ export interface Env extends ModelEnv, LimitsEnv {
   /** The origin that pages' frames are loaded from, if the site gives them one; it serves nothing else. */
   readonly PAGES?: string
   /**
+   * The other hosts of whoever runs this, with commas between, `*.` before a name for all under it. No
+   * script reaches them, nor the shell; of SITE and PAGES a script reaches webhooks and its own pages.
+   */
+  readonly OWN_HOSTS?: string
+  /**
    * Where the site has the files of the shell that runs in a person's browser (scripts/shell.ts), as a
    * path of its own. Without it there is no shell.
    */
@@ -62,6 +67,8 @@ const version = createHash("sha256")
   .slice(0, 16)
 /** When to look again at a machine that could not say. */
 const againMs = 60_000
+/** When what could not be stopped is tried again. */
+const retryMs = 5_000
 /** How long those who read a model's answer have to say what it used, once it is ended. */
 const haltMs = 2_000
 
@@ -128,7 +135,7 @@ export class Guard extends DurableObject<Env> {
             AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
           },
           // What it fetches is what somebody typed or a connected app said: public addresses alone.
-          globalOutbound: this.ctx.exports.Net({}),
+          globalOutbound: this.ctx.exports.Net({ props: { machine: id } }),
         }),
       )
       return { class: worker.getDurableObjectClass("Machine") }
@@ -140,6 +147,8 @@ export class Guard extends DurableObject<Env> {
     const no = this.no()
     if (no) return no
     if (this.env.SHELL) {
+      if (this.netOff() && new URL(request.url).pathname === "/ws/relay")
+        return new Response("its way to the internet is switched off", { status: 403 })
       const joined = this.shell.join(request)
       if (joined) return joined
     }
@@ -180,7 +189,26 @@ export class Guard extends DurableObject<Env> {
     return this.limits.run(run, begins)
   }
   may(kind: "run" | "compute"): Refusal | null {
-    return this.limits.may(kind)
+    return this.limits.may(kind) ?? this.limits.loaded()
+  }
+  /**
+   * Why no request of the machine's, or of anything that runs for it, may go out to this host now; null
+   * when it may, and then it is counted. Asked for each one (jobs/host.ts, `Net`), and so what is switched
+   * off reaches nobody from then on, whatever still runs.
+   */
+  async reaches(host: string): Promise<string | null> {
+    if (this.no()) return "This machine is switched off."
+    if (this.netOff()) return "This throne's way to the internet is switched off."
+    const no = this.limits.reach(host)
+    if (no) return no.why
+    // So that what is kept of it goes in time, also on a machine that nobody wakes.
+    if ((await this.ctx.storage.getAlarm()) === null)
+      await this.ctx.storage.setAlarm(this.limits.forgets()!)
+    return null
+  }
+  /** Where its requests went in the last 14 days, for whoever has a complaint to look into. */
+  reached(): Array<{ day: string; host: string; n: number }> {
+    return this.gone() ? [] : this.limits.reached14()
   }
   /** The machine is at one of the limits that it sees itself. */
   async atLimit(limit: Seen): Promise<void> {
@@ -201,11 +229,15 @@ export class Guard extends DurableObject<Env> {
   /** Something computes in an isolate of the machine's: answers why it may not, where it is asked. */
   computes(id: string, isolate: string, most: number, ask: boolean): Refusal | null {
     if (this.no()) return { limit: "cpu_minutes", why: "this machine is switched off", until: null }
-    const no = !ask
-      ? null
-      : isolate.startsWith("check:")
-        ? this.limits.check(isolate)
-        : this.limits.may("compute")
+    // A part that was let go on is not asked for its computing, and may load its script a little past
+    // the limit: as many as compute at once can have been let go on before it was reached.
+    const no =
+      (!ask
+        ? null
+        : isolate.startsWith("check:")
+          ? this.limits.check(isolate)
+          : this.limits.may("compute")) ??
+      this.limits.load(isolate, ask ? 0 : mostOf(this.env, this.ctx.id.toString()).runs_at_once)
     if (!no) this.limits.begins(id, isolate, most)
     return no
   }
@@ -219,11 +251,10 @@ export class Guard extends DurableObject<Env> {
   async endStreams(): Promise<void> {
     endLive(this.ctx)
     this.shell.end("shell", "relay")
-    await this.browser
-      ?.endViews()
-      .catch((error: unknown) => console.error("a browser's views went on:", String(error)))
     // One that does nothing has no other, and is not begun for it.
     if (!this.no()) await this.machine().endStreams()
+    // Last: should it fail, all else has ended, and the site asks again.
+    await this.browser?.endViews()
   }
   // ---- its browser (browser/browser.ts) ---------------------------------------------------------
 
@@ -249,6 +280,7 @@ export class Guard extends DurableObject<Env> {
   /** Why nobody opens it now, or null. */
   async browses(): Promise<string | null> {
     if (this.no()) return "This machine is switched off."
+    if (this.netOff()) return "This throne's way to the internet is switched off."
     return this.limits.browser(0)
   }
   /** It was open for so much longer; answers why it may not go on. */
@@ -256,6 +288,7 @@ export class Guard extends DurableObject<Env> {
     this.hours.add(id, ms, over)
     const no = await this.limits.browser(ms)
     await this.hours.tell()
+    if (this.netOff()) return "This throne's way to the internet is switched off."
     return this.no() ? "This machine is switched off." : no
   }
   async browserBack(agent: string): Promise<void> {
@@ -298,6 +331,13 @@ export class Guard extends DurableObject<Env> {
   private gone(): boolean {
     return this.ctx.storage.kv.get<boolean>("gone") === true
   }
+  private netOff(): boolean {
+    return this.ctx.storage.kv.get<boolean>("net-off") === true
+  }
+  /** Something could not be stopped, and is to be tried again. */
+  private unstopped(): boolean {
+    return this.ctx.storage.kv.get<boolean>("unstopped") === true
+  }
   private resting(): boolean {
     return this.ctx.storage.kv.get<boolean>("resting") === true
   }
@@ -310,23 +350,38 @@ export class Guard extends DurableObject<Env> {
   }
 
   /**
-   * Ends all that is under way: what its pages hear, its agents' turns, its jobs. What a model was
-   * asked is counted, as far as it got, and the meter told of it. False while the meter has not heard.
+   * Ends all that is under way: what its pages hear, its agents' turns, its jobs, its browser, the
+   * shell's lines. What a model was asked is counted, as far as it got, and the meter told of it. False
+   * while the meter has not heard. What could not be ended fails it, after all else has ended, and the
+   * alarm tries again until it is (`alarm`).
    */
   private async halt(end: () => void): Promise<boolean> {
-    endLive(this.ctx)
-    this.shell.end("shell", "relay")
+    const failed: string[] = []
+    const step = async (what: string, work: () => unknown) => {
+      try {
+        await work()
+      } catch (error) {
+        console.error(`${what} could not be stopped:`, String(error))
+        failed.push(`${what}: ${String(error)}`)
+      }
+    }
+    await step("the open pages", () => endLive(this.ctx))
+    await step("the shell's lines", () => this.shell.end("shell", "relay"))
     for (const stop of this.calls.values()) stop.abort()
     // Beside the rest, which waits for no page.
-    const shut = this.browser
-      ?.shut()
-      .catch((error: unknown) => console.error("a browser was left:", String(error)))
+    const shut = step("the browser", () => this.browser?.shut())
     // Each is counted by whoever reads it, who has the last word on what it used.
     for (const late = Date.now() + haltMs; this.calls.size > 0 && Date.now() < late;)
       await new Promise((done) => setTimeout(done, 20))
-    end()
+    await step("the machine", end)
     this.limits.cut()
     await shut
+    if (failed.length > 0) {
+      this.ctx.storage.kv.put("unstopped", true)
+      await this.ctx.storage.setAlarm(Date.now() + retryMs)
+      throw new Error(`not all was stopped, and is tried again: ${failed.join("; ")}`)
+    }
+    this.ctx.storage.kv.delete("unstopped")
     await this.ledger.left(undefined, new Set())
     await this.tells()
     return this.owes() === undefined
@@ -342,20 +397,48 @@ export class Guard extends DurableObject<Env> {
 
   /** Stops all that the machine does, or lets it go on; what it keeps stays as it is. */
   async rest(on: boolean): Promise<void> {
-    if (this.gone() || on === this.resting()) return
+    if (this.gone() || (on === this.resting() && !(on && this.unstopped()))) return
     if (on) {
       // First, so that nothing begins meanwhile.
       this.ctx.storage.kv.put("resting", true)
-      const told = await this.halt(() =>
-        this.ctx.facets.abort("throne", new Error("this machine is switched off for now")),
-      )
-      if (told) await this.ctx.storage.deleteAlarm()
-      else await this.ctx.storage.setAlarm(Date.now() + againMs)
+      await this.stopAll()
     } else {
       this.ctx.storage.kv.delete("resting")
       // It says itself what is due, and when to look again.
       await this.ctx.storage.setAlarm(Date.now())
     }
+  }
+  private async stopAll(): Promise<void> {
+    const told = await this.halt(() =>
+      this.ctx.facets.abort("throne", new Error("this machine is switched off for now")),
+    )
+    await this.restedAlarm(told)
+  }
+  /** A machine that rests is woken for the meter alone, and to drop what it keeps no longer. */
+  private async restedAlarm(told: boolean): Promise<void> {
+    const next = Math.min(told ? Infinity : Date.now() + againMs, this.limits.forgets() ?? Infinity)
+    if (next === Infinity) await this.ctx.storage.deleteAlarm()
+    else await this.ctx.storage.setAlarm(next)
+  }
+
+  /**
+   * Whether the machine, its jobs, agents, shell and browser reach the internet. Switched off, what runs
+   * is stopped at once, and goes on without it: the models that the deployment names are still asked.
+   */
+  async network(on: boolean): Promise<void> {
+    if (this.gone()) return
+    if (on) {
+      this.ctx.storage.kv.delete("net-off")
+      return
+    }
+    if (this.netOff() && !this.unstopped()) return
+    // First, so that nothing goes out meanwhile.
+    this.ctx.storage.kv.put("net-off", true)
+    if (this.resting()) return
+    await this.halt(() =>
+      this.ctx.facets.abort("throne", new Error("its way to the internet is switched off")),
+    )
+    await this.ctx.storage.setAlarm(Date.now())
   }
 
   /** All that the machine keeps, as a file for its person (export.ts); also of one that rests. */
@@ -385,18 +468,32 @@ export class Guard extends DurableObject<Env> {
   /** When the machine is to be woken next: its own word alone (jobs/host.ts). */
   async lookAt(at: number | null): Promise<void> {
     if (this.no()) return
-    const soonest = Math.min(at ?? Infinity, this.owes() ?? Infinity)
+    const soonest = Math.min(
+      at ?? Infinity,
+      this.owes() ?? Infinity,
+      this.limits.forgets() ?? Infinity,
+      this.unstopped() ? Date.now() + retryMs : Infinity,
+    )
     if (soonest === Infinity) await this.ctx.storage.deleteAlarm()
     else await this.ctx.storage.setAlarm(soonest)
   }
 
   override async alarm(): Promise<void> {
     if (this.gone()) return
+    this.limits.forgets()
     if (this.resting()) {
+      // What fails of it is said by `halt`, which also sets when it is tried again.
+      if (this.unstopped()) return this.stopAll().catch(() => undefined)
       // The meter alone is still to hear.
       await this.tells()
-      if (this.owes() !== undefined) await this.ctx.storage.setAlarm(Date.now() + againMs)
+      await this.restedAlarm(this.owes() === undefined)
       return
+    }
+    if (this.unstopped()) {
+      const stopped = await this.halt(() => this.ctx.facets.abort("throne", new Error("stopped")))
+        .then(() => true)
+        .catch(() => false)
+      if (!stopped) return
     }
     // Set first: the machine sets its own in the course of it, and this one stands if it cannot.
     await this.ctx.storage.setAlarm(Date.now() + againMs)

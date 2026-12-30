@@ -58,6 +58,8 @@ interface Env {
     rest(account: string, on: boolean): Promise<void>
     everything(account: string): Promise<Response>
     forget(account: string): Promise<void>
+    network(account: string, on: boolean): Promise<void>
+    reached(account: string): Promise<Array<{ day: string; host: string; n: number }>>
   }
   readonly HOSTS: string
   readonly SITE: string
@@ -77,6 +79,9 @@ const does: Record<string, (door: Env["DOOR"], whose: string) => Promise<Respons
   rest: async (door, whose) => (await door.rest(whose, true), new Response("rests")),
   go: async (door, whose) => (await door.rest(whose, false), new Response("goes on")),
   forget: async (door, whose) => (await door.forget(whose), new Response("forgotten")),
+  "net-off": async (door, whose) => (await door.network(whose, false), new Response("off")),
+  "net-on": async (door, whose) => (await door.network(whose, true), new Response("on")),
+  reached: async (door, whose) => Response.json(await door.reached(whose)),
 }
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -155,7 +160,7 @@ export class TestBrowsers extends WorkerEntrypoint<Env> {
     return (await got.json()) as { sessionId: string }
   }
   async closeSession(id: string): Promise<void> {
-    await this.ask(`close/${id}`)
+    if (!(await this.ask(`close/${id}`)).ok) throw new Error("Browser Run did not close it")
   }
   override async fetch(request: Request): Promise<Response> {
     const got = await this.ask(`where/${new URL(request.url).pathname.split("/").at(-1)}`)

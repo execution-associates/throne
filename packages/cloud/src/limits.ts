@@ -15,6 +15,13 @@ export interface Most {
   readonly check_minutes: number
   /** What one part of a run may ask of the network and of throne. */
   readonly requests: number
+  /**
+   * New isolates in a day: each version of a job's script or check that is loaded, and each `run_code`
+   * and code mode's run. Cloudflare asks for each by the day; loading one again that day is free.
+   */
+  readonly isolates: number
+  /** Requests that leave the machine in a day, whatever makes them (guard.ts, `reaches`). */
+  readonly requests_day: number
   /** The shortest time between two firings of a schedule. */
   readonly schedule_seconds: number
   /** How long one part of a run may go on, computing or waiting for an answer, before it is ended. */
@@ -54,7 +61,9 @@ export const careful: Most = {
   runs_at_once: 10,
   cpu_minutes: 30,
   check_minutes: 5,
-  requests: 1000,
+  requests: 500,
+  isolates: 200,
+  requests_day: 20_000,
   schedule_seconds: 60,
   part_minutes: 15,
   agents_at_once: 10,
@@ -167,6 +176,8 @@ const checkOf = (
 const many = (n: number) => n.toLocaleString("en-US")
 const some = (n: number, what: string) => `${many(n)} ${what}${n === 1 ? "" : "s"}`
 const dayMs = 86_400_000
+/** For how many days, today included, the hosts that were reached are kept. */
+const reachedDays = 14
 /** Of the shell's megabytes and the browser's minutes: after so many of them its person hears that they come to an end. */
 const nearly = 0.8
 const dayOf = (at: number) => Math.floor(at / dayMs)
@@ -226,10 +237,15 @@ const tables = [
   "CREATE TABLE IF NOT EXISTS limits_checks (day INTEGER NOT NULL, job TEXT NOT NULL, known INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (day, job, known))",
   // What the meter said last (`asked`).
   "CREATE TABLE IF NOT EXISTS limits_terms (what TEXT PRIMARY KEY, at INTEGER NOT NULL, own TEXT NOT NULL)",
+  // The isolates that were loaded today, by their names.
+  "CREATE TABLE IF NOT EXISTS limits_loads (isolate TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (isolate, day))",
+  // Where requests went, by the day: the host and how many, for whoever has a complaint to look into.
+  // Never a path or anything that was sent.
+  "CREATE TABLE IF NOT EXISTS limits_reached (day INTEGER NOT NULL, host TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, host))",
   "CREATE TABLE IF NOT EXISTS limits_told (name TEXT PRIMARY KEY, day INTEGER NOT NULL)",
 ]
 /** What a day counts beside: added to a table that may be from before it was. */
-const counts = ["bot_turns", "decisions", "browser_ms"]
+const counts = ["bot_turns", "decisions", "browser_ms", "isolates", "requests"]
 interface ShellDay {
   readonly lines: number
   readonly ssh: number
@@ -296,8 +312,9 @@ export class Limits {
     if (row) return { day, ...row }
     // A new day: of those before only the browser's time is asked, which may count for good.
     sql.exec("DELETE FROM limits_days WHERE day<? AND browser_ms=0", day)
-    for (const table of ["limits_runs", "limits_uses", "limits_checks"])
+    for (const table of ["limits_runs", "limits_uses", "limits_checks", "limits_loads"])
       sql.exec(`DELETE FROM ${table} WHERE day<?`, day - 1)
+    this.forgets()
     sql.exec("INSERT INTO limits_days(day) VALUES(?)", day)
     return { day, runs: 0, cpu_ms: 0 }
   }
@@ -353,7 +370,8 @@ export class Limits {
     const { storage } = this
     const known =
       storage.sql.exec("SELECT 1 FROM limits_runs WHERE run=?", run).toArray().length > 0
-    const no = this.why(begins && !known ? ["runs", "cpu_minutes"] : ["cpu_minutes"])
+    const no =
+      this.why(begins && !known ? ["runs", "cpu_minutes"] : ["cpu_minutes"]) ?? this.loaded()
     if (no) return no
     if (begins && !known) {
       const { day } = this.today()
@@ -452,6 +470,86 @@ export class Limits {
   /** Why no run could begin now, or null. Nothing is counted. */
   may(kind: "run" | "compute"): Refusal | null {
     return this.why(kind === "run" ? ["runs", "cpu_minutes"] : ["cpu_minutes"])
+  }
+
+  private loadsSpent(): Reached {
+    const { isolates } = this.most
+    return {
+      limit: "isolates",
+      most: isolates,
+      why: `This throne has loaded ${some(isolates, "new script")} today, which is as many as it may: each version of a job is one, and each run_code. What is due waits, and it goes on at 00:00 UTC.`,
+      until: (dayOf(this.now()) + 1) * dayMs,
+    }
+  }
+  private column(name: "isolates" | "requests"): number {
+    const { day } = this.today()
+    return this.storage.sql
+      .exec<{ n: number }>(`SELECT ${name} AS n FROM limits_days WHERE day=?`, day)
+      .toArray()[0]!.n
+  }
+  /** Why no run may go on for the isolates of today, or null. Nothing is counted. */
+  loaded(): Refusal | null {
+    return this.column("isolates") < this.most.isolates ? null : this.refused(this.loadsSpent())
+  }
+  /**
+   * Why this isolate may not be loaded; null when it may, and then it is counted, once a day however
+   * often it is loaded. `beyond`: how many more than the limit, for the parts of runs that were let go on
+   * before it was reached. Asked and counted in one, so loads at the same time can't pass it.
+   */
+  load(isolate: string, beyond = 0): Refusal | null {
+    const { day } = this.today()
+    const { sql } = this.storage
+    if (sql.exec("SELECT 1 FROM limits_loads WHERE isolate=? AND day=?", isolate, day).toArray()[0])
+      return null
+    if (this.column("isolates") >= this.most.isolates + beyond)
+      return this.refused(this.loadsSpent())
+    sql.exec("INSERT INTO limits_loads(isolate,day) VALUES(?,?)", isolate, day)
+    sql.exec("UPDATE limits_days SET isolates=isolates+1 WHERE day=?", day)
+    return null
+  }
+
+  /** Why no request may go out to this host now; null when it may, and then it is counted. */
+  reach(host: string): Refusal | null {
+    const { requests_day: most } = this.most
+    const { day } = this.today()
+    if (this.column("requests") >= most)
+      return this.refused({
+        limit: "requests_day",
+        most,
+        why: `This throne has made ${some(most, "request")} to the internet today, which is as many as it may. It goes on at 00:00 UTC.`,
+        until: (day + 1) * dayMs,
+      })
+    const { sql } = this.storage
+    sql.exec("UPDATE limits_days SET requests=requests+1 WHERE day=?", day)
+    sql.exec(
+      "INSERT INTO limits_reached(day,host,n) VALUES(?,?,1) ON CONFLICT(day,host) DO UPDATE SET n=n+1",
+      day,
+      host.slice(0, 253),
+    )
+    return null
+  }
+  /** Where requests went in the days that are kept, the newest first. */
+  reached14(): Array<{ day: string; host: string; n: number }> {
+    this.forgets()
+    return this.storage.sql
+      .exec<{ day: number; host: string; n: number }>(
+        "SELECT day,host,n FROM limits_reached ORDER BY day DESC, n DESC, host",
+      )
+      .toArray()
+      .map(({ day, host, n }) => ({
+        day: new Date(day * dayMs).toISOString().slice(0, 10),
+        host,
+        n,
+      }))
+  }
+  /** Drops the hosts that are too old to be kept; answers when the next ones will be. */
+  forgets(): number | undefined {
+    const { sql } = this.storage
+    sql.exec("DELETE FROM limits_reached WHERE day<=?", dayOf(this.now()) - reachedDays)
+    const [row] = sql
+      .exec<{ day: number | null }>("SELECT min(day) AS day FROM limits_reached")
+      .toArray()
+    return row?.day == null ? undefined : (row.day + reachedDays) * dayMs
   }
 
   /**
