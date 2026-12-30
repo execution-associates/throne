@@ -140,6 +140,7 @@ export class Chat {
         ? recorded!
         : (await store.addPerson(who.name || "Somebody")).id
       if (id !== recorded) await this.put(key, id)
+      else await store.db.run("UPDATE chat_people SET name = ? WHERE id = ?", who.name, id)
       const has = new Set(
         overview.grants.filter((one) => one.person_id === id).map((one) => one.bot),
       )
@@ -147,6 +148,22 @@ export class Chat {
         if (!has.has(bot.name)) await store.grant(id, bot.name, false)
       return id
     })
+  }
+
+  /**
+   * Ends what somebody who is not let in any more has in the chat: a bot's open question to them
+   * becomes the owner's, so that none waits for good, and they talk to no bot from now on.
+   */
+  async removePerson(id: string): Promise<void> {
+    const person = await this.store.setting(`person:${id}`)
+    if (!person) return
+    const owner = await this.adminPersonId()
+    const { grants } = await this.store.overview()
+    for (const { bot, person_id } of grants) {
+      if (person_id !== person) continue
+      await this.store.handOverAsks(person, owner, bot)
+      await this.store.revokeGrant(person, bot)
+    }
   }
 
   /** Whoever is at the door as a chat caller: the administrator, or the person of who was let in. */

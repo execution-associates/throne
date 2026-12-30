@@ -4,6 +4,7 @@ import { tmpdir, userInfo } from "node:os"
 import { join } from "node:path"
 import { reach, spawnChannel } from "../../chat/e2e/test/spawn.ts"
 import { AdminUnknown, Chat } from "../src/chat.ts"
+import { fromDoor } from "../src/people.ts"
 import type { Db } from "@throne/chat-server/pg"
 import { memoryStore } from "../src/store.ts"
 import { until } from "./until.ts"
@@ -192,4 +193,42 @@ test("a bot deleted from throne's database takes its grants with it, as chat's c
   expect(await db.get("SELECT 1 FROM chat_grants")).toBeDefined()
   await chat.store.deleteBot("jess")
   expect(await db.get("SELECT 1 FROM chat_grants")).toBeUndefined()
+})
+
+test("somebody removed talks to no bot from now on, and a bot's open question to them becomes the owner's", async () => {
+  const { db, chat } = await throne()
+  await chat.inbox("jess")
+  const ann = { id: "a".repeat(20), name: "Ann", owner: false }
+  const sent = await fromDoor(ann, () =>
+    call(chat, "POST", "/bots/jess/messages", { text: "tide?", client_id: "one" }),
+  )
+  expect(sent.status).toBe(202)
+  const hers = await chat.personFor(ann)
+  const bot = await chat.store.botByName("jess")
+  // Asked of her as of an owner: of anybody else a bot asks only with their message's token.
+  await chat.store.grant(hers, "jess", true)
+  const asked = await chat.store.ask(bot.id, {
+    question: "Ship it?",
+    options: [{ id: "yes", label: "Yes" }],
+    to: hers,
+  })
+  await chat.store.grant(hers, "jess", false)
+  expect(asked.to.person_id).toBe(hers)
+  const owner = await chat.adminPersonId()
+  expect(await chat.store.listAsks(owner, "open")).toEqual([])
+
+  await chat.removePerson(ann.id)
+  await chat.removePerson(ann.id)
+  expect((await chat.store.listAsks(owner, "open")).map((one) => one.id)).toEqual([asked.ask_id])
+  expect(await db.all("SELECT 1 FROM chat_grants WHERE person_id = ?", hers)).toEqual([])
+  expect(
+    await db.all(
+      "SELECT 1 FROM chat_bot_events WHERE person_id = ? AND state IN ('queued', 'claimed')",
+      hers,
+    ),
+  ).toEqual([])
+  // The bot hears the answer of whoever gives it now.
+  expect((await call(chat, "POST", `/asks/${asked.ask_id}/answer`, { choice: "yes" })).status).toBe(
+    200,
+  )
 })
