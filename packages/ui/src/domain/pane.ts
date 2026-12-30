@@ -11,9 +11,9 @@ import type { Terminal } from "@throne/protocol"
 
 /**
  * A view's tab: the agent's Files, which show its folder's tree or what
- * changed in it, or its Asks, the ones it has open.
+ * changed in it, its Asks, the ones it has open, or the browser it uses in the cloud.
  */
-export type View = "files" | "asks"
+export type View = "files" | "asks" | "browser"
 
 /** What the Files tab shows: the folder's tree, or what changed in it (where it is a repository). */
 export const FilesView = Schema.Literals(["tree", "changes"])
@@ -106,7 +106,8 @@ export const pageTab = (id: string): string => `p:${id}`
 /** The page a tab shows, by its id, or null. */
 export const pageIdOf = (tab: string): string | null => (tab.startsWith("p:") ? tab.slice(2) : null)
 
-export const isView = (tab: string): tab is View => tab === "files" || tab === "asks"
+export const isView = (tab: string): tab is View =>
+  tab === "files" || tab === "asks" || tab === "browser"
 
 /** A page's key: an agent's id, or `bot:<name>` for a bot (the same across its restarts). */
 export const botPage = (name: string): string => `bot:${name}`

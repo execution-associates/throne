@@ -9,6 +9,8 @@ import { createHash } from "node:crypto"
 import { sealingKey } from "./address.ts"
 import { Ledger } from "./agents/ledger.ts"
 import { netOf } from "./shell/relay.ts"
+import type { Browser } from "./browser/browser.ts"
+import { Hours } from "./browser/hours.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
 import { Limits, type LimitsEnv, mostOf, type Refusal, type Seen, seen } from "./limits.ts"
 import { endLive, joinLive, type Live, tellLive } from "./agents/pages.ts"
@@ -35,6 +37,12 @@ export interface Env extends ModelEnv, LimitsEnv {
    * (`shell_…`). Without it the shell has no network.
    */
   readonly SHELL_NET?: string
+  /**
+   * Cloudflare's Browser Run, and the objects that hold a machine's browser (browser/browser.ts).
+   * Without both, agents have none.
+   */
+  readonly BROWSER?: BrowserRun
+  readonly BROWSERS?: DurableObjectNamespace<Browser>
   /**
    * How often one caller may knock at one machine unknown, at a webhook or for a page's files.
    * Without them only the machine itself says when it is too much.
@@ -82,6 +90,7 @@ export class Guard extends DurableObject<Env> {
         )
     },
   )
+  private readonly hours = new Hours(this.ctx.storage, this.env, this.ctx.id.toString())
   /** The calls to models under way here, and what ends each. */
   private readonly calls = new Map<string, AbortController>()
 
@@ -100,8 +109,9 @@ export class Guard extends DurableObject<Env> {
       const pages = new URL(this.env.PAGES ?? site).origin
       const shell = this.env.SHELL ?? ""
       const netted = netOf(this.env)
+      const browser = this.browser !== undefined
       const worker = this.env.LOADER.get(
-        `${id}:${version}:${site}:${pages}:${shell}:${netted}`,
+        `${id}:${version}:${site}:${pages}:${shell}:${netted}:${browser}`,
         () => ({
           ...runtime,
           mainModule: "throne.js",
@@ -113,6 +123,7 @@ export class Guard extends DurableObject<Env> {
             PAGES: pages,
             SHELL: shell,
             SHELL_NET: netted,
+            BROWSER: browser,
             HOST: this.ctx.exports.Host({ props: { machine: id } }),
             AGENTS: this.ctx.exports.AgentHost({ props: { machine: id } }),
           },
@@ -202,9 +213,39 @@ export class Guard extends DurableObject<Env> {
   async endStreams(): Promise<void> {
     endLive(this.ctx)
     this.shell.end("shell", "relay")
+    await this.browser?.endViews()
     // One that does nothing has no other, and is not begun for it.
     if (!this.no()) await this.machine().endStreams()
   }
+  // ---- its browser (browser/browser.ts) ---------------------------------------------------------
+
+  private get browser() {
+    const { BROWSER, BROWSERS } = this.env
+    const id = this.ctx.id.toString()
+    return BROWSER && BROWSERS && mostOf(this.env, id).browser_minutes > 0
+      ? BROWSERS.getByName(id)
+      : undefined
+  }
+  /** Why nobody opens it now, or null. */
+  browses(): string | null {
+    if (this.no()) return "This machine is switched off."
+    return this.limits.browser(0)
+  }
+  /** It was open for so much longer; answers why it may not go on. */
+  async browsed(id: string, ms: number, over: boolean): Promise<string | null> {
+    this.hours.add(id, ms, over)
+    const no = this.limits.browser(ms)
+    await this.hours.tell()
+    return this.no() ? "This machine is switched off." : no
+  }
+  async browserBack(agent: string): Promise<void> {
+    if (!this.no()) await this.machine().browserBack(agent)
+  }
+  /** At the door: whether somebody may look at it. */
+  looks(): Response | null {
+    return this.no() ?? (this.browser ? null : new Response("not found", { status: 404 }))
+  }
+
   tell(live: Live, frame: string): number {
     if (this.no()) return 0
     return tellLive(this.ctx, live, frame)
@@ -256,14 +297,25 @@ export class Guard extends DurableObject<Env> {
     endLive(this.ctx)
     this.shell.end("shell", "relay")
     for (const stop of this.calls.values()) stop.abort()
+    await this.browser
+      ?.shut()
+      .catch((error: unknown) => console.error("a browser was left:", String(error)))
     // Each is counted by whoever reads it, who has the last word on what it used.
     for (const late = Date.now() + haltMs; this.calls.size > 0 && Date.now() < late;)
       await new Promise((done) => setTimeout(done, 20))
     end()
     this.limits.cut()
     await this.ledger.left(undefined, new Set())
-    await this.ledger.tell()
-    return this.ledger.owes() === undefined
+    await this.tells()
+    return this.owes() === undefined
+  }
+
+  /** Tells the meter what it has not heard. */
+  private async tells(): Promise<void> {
+    await Promise.all([this.ledger.tell(), this.hours.tell()])
+  }
+  private owes(): number | undefined {
+    return this.ledger.owes() ?? this.hours.owes()
   }
 
   /** Stops all that the machine does, or lets it go on; what it keeps stays as it is. */
@@ -297,18 +349,21 @@ export class Guard extends DurableObject<Env> {
   async forget(): Promise<void> {
     this.ctx.storage.kv.put("gone", true)
     const told = await this.halt(() => this.ctx.facets.delete("throne"))
+    // Also one that is switched off for this machine by now, and has its sign-ins still.
+    await this.env.BROWSERS?.getByName(this.ctx.id.toString()).forget()
     await this.ctx.storage.deleteAlarm()
     if (!told) throw new Error("the meter has not heard yet what the machine used")
     await this.ctx.storage.deleteAll()
     this.ctx.storage.kv.put("gone", true)
     this.ledger.open()
+    this.hours.open()
     this.limits.open()
   }
 
   /** When the machine is to be woken next: its own word alone (jobs/host.ts). */
   async lookAt(at: number | null): Promise<void> {
     if (this.no()) return
-    const soonest = Math.min(at ?? Infinity, this.ledger.owes() ?? Infinity)
+    const soonest = Math.min(at ?? Infinity, this.owes() ?? Infinity)
     if (soonest === Infinity) await this.ctx.storage.deleteAlarm()
     else await this.ctx.storage.setAlarm(soonest)
   }
@@ -317,14 +372,14 @@ export class Guard extends DurableObject<Env> {
     if (this.gone()) return
     if (this.resting()) {
       // The meter alone is still to hear.
-      await this.ledger.tell()
-      if (this.ledger.owes() !== undefined) await this.ctx.storage.setAlarm(Date.now() + againMs)
+      await this.tells()
+      if (this.owes() !== undefined) await this.ctx.storage.setAlarm(Date.now() + againMs)
       return
     }
     // Set first: the machine sets its own in the course of it, and this one stands if it cannot.
     await this.ctx.storage.setAlarm(Date.now() + againMs)
     // The meter is told beside it: one that does not answer holds nothing up.
-    this.ctx.waitUntil(this.ledger.tell())
+    this.ctx.waitUntil(this.tells())
     try {
       await this.machine().tick()
     } catch (error) {

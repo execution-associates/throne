@@ -205,6 +205,9 @@ export const workingFor = (terminal: Terminal): boolean =>
 /** What Claude Code's status says while its "trust this folder" dialog is up. */
 export const trustMessage = "trust this folder"
 
+/** On an agent in the cloud once it has opened a page in its browser: its pane then has that tab. */
+export const browserLabel = "throne.browser"
+
 /**
  * The folder throne launched a terminal in and vouches for: a worktree it made
  * (`throne.checkout`), or (`throne.trusted`) the folder an agent was started

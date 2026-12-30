@@ -38,6 +38,8 @@ export interface PartsDeps {
   readonly most: Most
   readonly net: AgentHost
   readonly shell?: Shell
+  /** Whether agents have a browser. */
+  readonly browser: boolean
   /** Every action the machine serves, which are its agents' tools. */
   readonly actions: () => ReadonlyArray<ThroneAction>
   readonly hold: (work: Promise<unknown>) => void
@@ -201,6 +203,12 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     sealer,
     net: deps.net,
     ...(deps.shell ? { shell: deps.shell } : {}),
+    browser: deps.browser,
+    keepPicture: async (bytes) => {
+      const path = `/files/browser/${new Date().toISOString().replaceAll(/[:.]/g, "-")}.jpg`
+      await files.store.write(path, bytes)
+      return path
+    },
     full: deps.full,
     most: deps.most,
     mayAgent: () => deps.host.mayAgent(),

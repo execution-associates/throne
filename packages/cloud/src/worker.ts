@@ -18,6 +18,7 @@ import {
 import { relay } from "./shell/relay.ts"
 import { heldSocket, stream, streamed } from "./agents/pages.ts"
 export { Guard } from "./guard.ts"
+export { Browser } from "./browser/browser.ts"
 export { AgentHost } from "./agents/host.ts"
 export { Host, Measured, Net } from "./jobs/host.ts"
 
@@ -42,8 +43,18 @@ export class Door extends WorkerEntrypoint<Env> {
       const live = streamed(request, url)
       if (live) return stream(live, guard)
       if (url.pathname === "/ws/net/") return relay(request, guard, this.env)
+      if (url.pathname === "/ws/browser") return this.look(request, to.account)
     }
     return guard.fetch(new Request(to.url, request))
+  }
+
+  /** The person looks at their agents' browser: its pictures pass by nobody else (browser/browser.ts). */
+  private async look(request: Request, account: string): Promise<Response> {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
+      return new Response("expected a websocket", { status: 400 })
+    const no = await this.env.GUARDS.getByName(account).looks()
+    if (no) return no
+    return this.env.BROWSERS!.getByName(this.machine(account)).fetch(request)
   }
 
   /** Ends all that the account's open pages hear, at once: for the site, as somebody signs out. */

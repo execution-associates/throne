@@ -151,6 +151,21 @@ test("the shell reaches so many addresses a day, fewer by SSH, and each again an
   expect(limits.shellSpent()).toBe(false)
 })
 
+test("the browser is open so long a day, and its person hears before that is over; at 0 there is none", () => {
+  const { limits, told, clock } = counting({ browser_minutes: 10 })
+  expect(limits.browser(0)).toBeNull()
+  expect(limits.browser(7 * 60_000)).toBeNull()
+  expect(told).toEqual([])
+  expect(limits.browser(60_000)).toBeNull()
+  expect(told.at(-1)).toMatchObject({ limit: "browser_minutes", nearly: true })
+  expect(limits.browser(2 * 60_000)).toBe(
+    "The browser was open for 10 minutes today, which is as long as it may. It opens again from 00:00 UTC.",
+  )
+  expect(told).toHaveLength(2)
+  clock.now = Date.UTC(2026, 0, 6)
+  expect(limits.browser(0)).toBeNull()
+})
+
 test("what computes is set aside whole, then counts as long as it took, then as it is measured", () => {
   const { limits, clock, told, back } = counting({ cpu_minutes: 1 })
   const may = () => limits.may("compute")
