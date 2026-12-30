@@ -8,7 +8,36 @@ import { Button } from "../ui/Button.ts"
 import { ErrorLine } from "./parts.ts"
 import { Setting, unread } from "./Setting.ts"
 
-const About = Schema.Struct({ minutes: Schema.Number, most: Schema.Number, kept: Schema.Boolean })
+const About = Schema.Struct({
+  minutes: Schema.Number,
+  most: Schema.Number,
+  /** The same for a month, or in all where it never begins anew; null: the day's alone counts. */
+  month: Schema.NullOr(
+    Schema.Struct({
+      minutes: Schema.Number,
+      most: Schema.Number,
+      until: Schema.NullOr(Schema.Number),
+    }),
+  ),
+  kept: Schema.Boolean,
+})
+/** How long it was open and may be, in words for the person. */
+const time = ({ minutes, most, month }: typeof About.Type): string => {
+  if (most === 0) return "It is switched off here."
+  if (month?.most === 0) return "It has no time left here."
+  if (month && month.minutes >= month.most)
+    return month.until === null
+      ? `It was open for the ${month.most} minutes that it has in all. A plan has more.`
+      : `It was open for the ${month.most} minutes that it has this month. It works again on ${new Date(month.until).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric" })}.`
+  const inAll = month
+    ? ` ${month.until === null ? "In all" : "This month"} it was ${month.minutes} of ${month.most}.`
+    : ""
+  return minutes >= most
+    ? byOwnClock(
+        `It was open for as long as it may be today. It works again from 00:00 UTC.${inAll}`,
+      )
+    : `It was open for ${minutes} of the ${most} minutes it has for today.${inAll}`
+}
 export const BrowserMessage = UiSchema.TaggedEnum({
   Read: { about: Schema.NullOr(About) },
   Forgets: {},
@@ -42,7 +71,6 @@ export const BrowserPanel = Html.component({
     Forgets: ($) => $.evolve({ busy: true }).run(ForgetSignIns.make()),
   },
   view: (h, { about, busy, wrong }) => {
-    const spent = about !== null && about.minutes >= about.most
     return Setting(
       h,
       {
@@ -53,21 +81,12 @@ export const BrowserPanel = Html.component({
         summary:
           about === null
             ? unread(wrong ? "no answer" : null)
-            : `${about.kept ? "Keeps sign-ins" : "No sign-ins"} · open ${about.minutes} of ${about.most} minutes today`,
+            : `${about.kept ? "Keeps sign-ins" : "No sign-ins"} · ${about.most === 0 ? "switched off" : `open ${about.minutes} of ${about.most} minutes today`}`,
         description:
           "Your agents open websites in a browser of their own, in a tab beside the chat where you can watch. When a site wants you to sign in, press Take over there, do it yourself, and give the browser back. Throne keeps the sign-in, sealed, so you needn't do it each time, for 30 days after it was last used.",
       },
       about !== null &&
-        h.p
-          .class("text-13 text-strong")
-          .attr("role", "status")
-          .children(
-            spent
-              ? byOwnClock(
-                  "It was open for as long as it may be today. It works again from 00:00 UTC.",
-                )
-              : `It was open for ${about.minutes} of the ${about.most} minutes it has for today.`,
-          ),
+        h.p.class("text-13 text-strong").attr("role", "status").children(time(about)),
       wrong && ErrorLine(h, "Your machine did not answer. Try again in a moment."),
       about !== null &&
         (about.kept

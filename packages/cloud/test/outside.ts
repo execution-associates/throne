@@ -1,6 +1,7 @@
 // What the cloud's agents reach outside, answered by the test itself over HTTP: a model that says what
 // a script has it say, the meter that counts it, and a few web pages.
 import type { Asked, Spent } from "../src/agents/model.ts"
+import type { OwnTerms } from "../src/limits.ts"
 
 /** One answer of the model's: words, tools it uses, or how it goes wrong. */
 export type Step =
@@ -50,6 +51,8 @@ export const meter = {
   limited: [] as Array<{ machine: string; limit: string; most: number; until: number | null }>,
   /** How long each browser was open, by its id: told again, it is no other. */
   browsed: new Map<string, { machine: string; ms: number }>(),
+  /** What a machine's browser may, where that is not for LIMITS to say. */
+  browser: null as OwnTerms | null,
   /** Why nothing more may be spent. */
   no: null as string | null,
   down: false,
@@ -213,7 +216,8 @@ const server = Bun.serve({
       else if (url.pathname.endsWith("browsed")) {
         const { id, ...of } = body as { id: string; machine: string; ms: number }
         meter.browsed.set(id, of)
-      } else meter.asked.push(body as Asked)
+      } else if (url.pathname.endsWith("/browser")) return Response.json(meter.browser)
+      else meter.asked.push(body as Asked)
       return Response.json(url.pathname.endsWith("may") ? meter.no : null)
     }
     const [, host, path] = /^\/web\/([^/]+)(\/.*)$/.exec(url.pathname) ?? []

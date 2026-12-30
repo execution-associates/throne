@@ -968,6 +968,27 @@ test("its hours are told to the deployment, and end with the machine", async () 
   expect((await answers(none))[0]).toContain("There is no browser free just now")
   refuses = false
 
+  // Its plan has none: it opens nothing, and one that is open closes as it is next looked at.
+  const plan = (browser_minutes: number) => ({
+    limits: { browser_minutes, browser_month_minutes: 600 },
+    since: 0,
+    until: null,
+  })
+  meter.browser = plan(0)
+  const off = await does("is it off", [open("shop.example.org"), () => "Off."])
+  await stands(ann, off, "done", 60_000)
+  expect((await answers(off))[0]).toContain("switched off here")
+  meter.browser = plan(300)
+  await does("is it on", [open("shop.example.org"), () => "On."])
+  await until(async () => far.size === 1)
+  expect((await ann.ask("GET", "/api/browser")).body).toMatchObject({
+    most: 300,
+    month: { most: 600, until: null },
+  })
+  meter.browser = plan(0)
+  await until(async () => far.size === 0, 90_000)
+  meter.browser = null
+
   await does("one more", [open("shop.example.org/login"), () => "Open."])
   await until(async () => far.size === 1)
   const ends = (what: string) =>
@@ -981,4 +1002,4 @@ test("its hours are told to the deployment, and end with the machine", async () 
   )
   // Of the other account's alone, which was not deleted.
   expect(left.split('"kept"').length).toBeLessThanOrEqual(2)
-}, 120_000)
+}, 240_000)
