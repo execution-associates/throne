@@ -23,7 +23,7 @@ import ipaddr from "ipaddr.js"
 import { relayDoor } from "../address.ts"
 import { inTime } from "../agents/time.ts"
 import type { Env } from "../guard.ts"
-import { isPublic, standsFor } from "../public.ts"
+import { among, isPublic, ownHosts, standsFor } from "../public.ts"
 import type { Asked, Told } from "./link.ts"
 
 export const kinds = { open: 1, data: 2, taken: 3, close: 4, mark: 5 }
@@ -94,7 +94,7 @@ export async function reach(
   // A name, not an address in any way of writing one: a machine that has only that is no public one.
   if (ipaddr.isValid(host) || /^[\d.]+$|(^|\.)0x/.test(host) || standsFor(host)) return undefined
   const url = URL.parse(`https://${host}/`)
-  if (!url || !isPublic(url) || own.includes(url.hostname)) return undefined
+  if (!url || !isPublic(url) || among(url.hostname, own)) return undefined
   const all = await outside.addresses(host).catch(() => [])
   // One address among them that is not public is enough: whoever wrote it means to get inside.
   const fine = (one: string) => ipaddr.isValid(one) && ipaddr.process(one).range() === "unicast"
@@ -113,7 +113,7 @@ export const frame = (type: number, id: number, payload: Uint8Array = new Uint8A
 export async function relay(
   request: Request,
   guard: { fetch(request: Request): Promise<Response> },
-  env: Pick<Env, "SHELL" | "SHELL_NET" | "SITE" | "PAGES">,
+  env: Pick<Env, "SHELL" | "SHELL_NET" | "SITE" | "PAGES" | "OWN_HOSTS">,
 ): Promise<Response> {
   if (!env.SHELL || !netOf(env)) return new Response("not found", { status: 404 })
   if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
@@ -126,7 +126,7 @@ export async function relay(
   const counted = (got as { webSocket?: WebSocket }).webSocket
   if (!counted) return got
   ;(counted as WebSocket & { accept(): void }).accept()
-  const own = [env.SITE, env.PAGES ?? env.SITE].map((one) => new URL(one).hostname)
+  const own = ownHosts(env)
   return serve(counted, own)
 }
 

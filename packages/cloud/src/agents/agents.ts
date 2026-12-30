@@ -109,7 +109,7 @@ export interface AgentsDeps {
   readonly browser: boolean
   readonly keepPicture: (bytes: Uint8Array) => Promise<string>
   /** What the connected apps give the agent at an address (apps/tools.ts); "" for any agent. */
-  readonly apps: (address: string) => Promise<ReadonlyArray<Tool>>
+  readonly apps: (address: string, bot?: string) => Promise<ReadonlyArray<Tool>>
   /** What agents may (limits.ts). */
   readonly most: Most
   /** Counts one that an agent or a job starts, or answers why it may not. */
@@ -676,13 +676,13 @@ export class Agents {
     if (bot === undefined) return this.toolsFor(address)
     const chat = (await this.deps.bots().tools(bot)).map((one) => [one.name, one] as const)
     // It asks in its chat, and there alone.
-    const rest = [...(await this.toolsFor(address))].filter(
+    const rest = [...(await this.toolsFor(address, bot))].filter(
       ([name]) => !/^(ask_user|get_ask|list_my_asks|withdraw_ask)$/.test(name),
     )
     return new Map([...rest, ...chat])
   }
-  private async toolsFor(address: string): Promise<ReadonlyMap<string, AgentTool>> {
-    const apps = await this.deps.apps(address).catch((error: unknown) => {
+  private async toolsFor(address: string, bot?: string): Promise<ReadonlyMap<string, AgentTool>> {
+    const apps = await this.deps.apps(address, bot).catch((error: unknown) => {
       console.log(`agents: the apps' tools were not read: ${String(error)}`)
       return []
     })

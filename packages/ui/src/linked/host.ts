@@ -3,6 +3,9 @@
 import type { AssistantLevel, PasskeyProof, SessionProve, Times } from "@throne/link/talk"
 import type { OpenSession } from "./wire.ts"
 
+/** In sessionStorage: the request of an assistant's that went to the passkey and is not answered yet. */
+export const passkeyKey = "throne.passkey.assistant"
+
 export interface Machine {
   readonly id: string
   readonly name: string

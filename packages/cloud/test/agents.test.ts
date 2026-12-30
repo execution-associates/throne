@@ -1,5 +1,6 @@
 // Agents on the cloud machine, by the routes and tools that throne's page and an MCP client use, with
 // a scripted model behind them (outside.ts). All of it over HTTP, on Cloudflare's own runtime.
+import { agentNotice } from "@throne/protocol"
 import { beforeAll, expect, test } from "bun:test"
 import { as, cut, start as startAgain, useMachines } from "./running.ts"
 import { meter, pages, release, requests, script, textOf, vars } from "./outside.ts"
@@ -410,6 +411,29 @@ test("code runs in an isolate that holds nothing, and asks before it may reach t
   expect(results[1]).toMatchObject({ is_error: true })
   expect(results[2].content).toBe('[\n  "undefined",\n  "undefined"\n]')
   expect(results[3].content).toBe("41")
+}, 60_000)
+
+test("a secret in what it asks to run goes by its name, on the card and on a lock screen", async () => {
+  const value = "reef-0123456789abcdef"
+  const put = await ann.ask("PUT", "/api/secrets", { name: "LAGOON_KEY", value, note: "" })
+  expect(put.status).toBe(200)
+  script("open the lagoon", [
+    uses("run_code", {
+      code: `// open it\nreturn await fetch("https://data.example.org/${value}")`,
+      network: true,
+    }),
+    "Left it.",
+  ])
+  const address = await start(ann, "open the lagoon")
+  const asked = await stands(ann, address, "blocked")
+  const said = JSON.stringify([asked.status, agentNotice(asked)])
+  expect(said).not.toContain(value)
+  expect(said).toContain("⟨secret LAGOON_KEY⟩")
+  expect(agentNotice(asked)!.notice.body).toStartWith(
+    '(with network access, 1 more line) return await fetch("https://data.example.org/⟨secret',
+  )
+  await answer(ann, address, false)
+  await stands(ann, address, "done")
 }, 60_000)
 
 test("a tool it was not shown is found by what it does", async () => {

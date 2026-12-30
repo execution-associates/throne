@@ -24,6 +24,7 @@ const link = (sockets: Record<string, WebSocket[]>, carried: number[] = []) =>
     {
       shellLine: () => null,
       shellHost: () => null,
+      reach: () => null,
       shellCarried: (bytes) => (carried.push(bytes), false),
       shellSpent: () => false,
     },

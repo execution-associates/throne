@@ -33,7 +33,14 @@ import {
   tokenHash,
 } from "@throne/link"
 import { type Control, Mux } from "@throne/link/mux"
-import type { Assistants, CloudSite, Host, Machine, Seen } from "./host.ts"
+import {
+  type Assistants,
+  type CloudSite,
+  type Host,
+  type Machine,
+  passkeyKey,
+  type Seen,
+} from "./host.ts"
 import {
   dropMachine,
   dropToken,
@@ -478,8 +485,12 @@ const assistants: Assistants = {
   },
   allowCloud: async (request) => {
     const answer = await ask("/api/assistant/allow-cloud", post({ request }))
-    if (answer.ok) return ((await answer.json()) as { url: string }).url
+    if (answer.ok) {
+      sessionStorage.removeItem(passkeyKey)
+      return ((await answer.json()) as { url: string }).url
+    }
     if (answer.status === 403 || answer.status === 423) {
+      sessionStorage.setItem(passkeyKey, request)
       location.assign(
         `/api/signin/start?fresh&to=${encodeURIComponent(location.pathname + location.search)}`,
       )
@@ -487,8 +498,11 @@ const assistants: Assistants = {
     }
     throw new Error(answer.status === 404 ? "cloud-off" : "unreachable")
   },
-  refuse: async (request) =>
-    (await json<{ url: string }>("/api/assistant/refuse", post({ request }))).url,
+  refuse: async (request) => {
+    const { url } = await json<{ url: string }>("/api/assistant/refuse", post({ request }))
+    sessionStorage.removeItem(passkeyKey)
+    return url
+  },
 }
 
 const seen = async (): Promise<ReadonlyArray<Seen>> =>

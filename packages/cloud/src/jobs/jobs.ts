@@ -33,7 +33,7 @@ import { writing } from "../db/room.ts"
 import { speaker } from "../agents/who.ts"
 import { agentJobs, type Most, type Refusal } from "../limits.ts"
 import { type Here, openPath } from "../address.ts"
-import { checkIn, hosted, type Ready, refused, runOn, judgedBy } from "./build.ts"
+import { checkIn, hosted, idOfRevision, type Ready, refused, runOn, judgedBy } from "./build.ts"
 import type { Decided, Questions } from "../../../server/src/decisions/model.ts"
 import type { Decision } from "../../../server/src/decisions/rules.ts"
 import { Flows } from "./flows.ts"
@@ -237,7 +237,8 @@ export class Jobs {
       work: runner,
       atOnce: deps.most.runs_at_once,
       noPlace: () => deps.hold(deps.host.atLimit("runs_at_once").catch(() => undefined)),
-      may: async (run, begins) => this.noRoom() ?? (await deps.host.mayRun(run, begins)),
+      may: async (run, begins) =>
+        this.noRoom() ?? (await deps.host.mayRun(run, begins, await this.codeOf(run))),
       mayBegin: async () => this.noRoom() ?? (await deps.host.may("run")),
       mayCompute: async () => this.noRoom() ?? (await deps.host.may("compute")),
       hold: deps.hold,
@@ -404,6 +405,13 @@ export class Jobs {
     if (!told.has(how.trigger_kind)) return
     const no = this.noRoom() ?? (await this.deps.host.may("run"))
     if (no && !no.soon) throw new JobError(no.why, 429)
+  }
+  /** What a run's script is loaded under, so that one that was loaded today goes on (limits.ts). */
+  private async codeOf(id: string): Promise<string | undefined> {
+    const run = await this.store.run(id)
+    if (!run) return undefined
+    const spec = await this.store.specAt(run.job_id, run.revision)
+    return spec.bot ? undefined : idOfRevision(run.job_id, run.revision, spec)
   }
   private noRoom(): Refusal | null {
     const why = this.deps.full()

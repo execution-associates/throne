@@ -10,6 +10,9 @@ import { meter, release, requests, script, textOf, vars } from "./outside.ts"
 import {
   as,
   base,
+  everyRow,
+  printed,
+  sockets,
   changeWith,
   cut,
   deploy,
@@ -84,6 +87,53 @@ test("what a bot takes up is counted by the day, and rules' questions too", () =
   clock.now = Date.UTC(2026, 0, 6)
   expect(limits.turn()).toBeNull()
   expect(limits.decision()).toBeNull()
+})
+
+test("a new isolate counts once a day, run_code has so much of them, and requests keep some for the person", () => {
+  const { limits, told, clock, kept } = counting({ isolates: 4, requests_day: 20 })
+  for (const name of ["code:1", "code:2", "code:3", "code:1"]) expect(limits.load(name)).toBeNull()
+  expect(limits.load("code:4")?.why).toBe(
+    "This throne has run as much new code today as run_code may, 3 of the 4 new scripts of a day. Jobs go on. It goes on at 00:00 UTC.",
+  )
+  for (const name of ["job:a", "job:a"]) expect(limits.load(name)).toBeNull()
+  expect(counting({ isolates: 4 }, kept).limits.load("job:b")).toMatchObject({
+    limit: "isolates",
+    until: Date.UTC(2026, 0, 6),
+  })
+  // What was loaded today goes on, and what wasn't waits.
+  expect(limits.run("r1", false, "job:a")).toBeNull()
+  expect(limits.run("r2", false, "job:b")).toMatchObject({ limit: "isolates" })
+  // A part that was let go on before the limit may still load, so far and no further.
+  expect(limits.load("job:b", 1)).toBeNull()
+  expect(limits.load("job:c", 1)).toMatchObject({ limit: "isolates" })
+
+  for (let n = 0; n < 18; n++) expect(limits.reach()).toBeNull()
+  expect(limits.reach()?.why).toBe(
+    "This throne has made 18 requests to the internet today, which is as many as it may. It goes on at 00:00 UTC.",
+  )
+  expect(limits.run("r1", false, "job:a")).toMatchObject({ limit: "requests_day" })
+  for (let n = 0; n < 2; n++) expect(limits.reach(true)).toBeNull()
+  expect(limits.reach(true)).toMatchObject({ limit: "requests_day" })
+  expect(told.map((one) => one.limit)).toEqual(["isolates", "requests_day"])
+  clock.now = Date.UTC(2026, 0, 6)
+  expect(limits.reach()).toBeNull()
+  expect(limits.load("code:9")).toBeNull()
+})
+
+test("a guard of v13.19.4 gets what is counted since, and keeps what it had", () => {
+  const kept = storage()
+  // As that release made them.
+  for (const table of [
+    "CREATE TABLE limits_days (day INTEGER PRIMARY KEY, runs INTEGER NOT NULL DEFAULT 0, cpu_ms INTEGER NOT NULL DEFAULT 0, agents INTEGER NOT NULL DEFAULT 0, bot_turns INTEGER NOT NULL DEFAULT 0, decisions INTEGER NOT NULL DEFAULT 0, browser_ms INTEGER NOT NULL DEFAULT 0)",
+    "CREATE TABLE limits_runs (run TEXT PRIMARY KEY, day INTEGER NOT NULL)",
+  ])
+    kept.sql.exec(table)
+  kept.sql.exec(`INSERT INTO limits_days(day,runs) VALUES(${Math.floor(noon / 86_400_000)},2)`)
+  const { limits } = counting({ runs: 2 }, kept)
+  expect(limits.may("run")).toMatchObject({ limit: "runs" })
+  expect(limits.load("job:a")).toBeNull()
+  expect(limits.reach()).toBeNull()
+  expect(limits.browsed(3)).toEqual({ left: 29_997, minute: 3000 })
 })
 
 test("a guard whose table is from before a count was there gets it", () => {
@@ -1014,3 +1064,297 @@ test("strangers' knocks at jobs' own checks spend a part of their own, and leave
   clock.now += 12 * 3600_000
   expect(limits.check(at("tide", "new"))).toBeNull()
 })
+
+const does = (whose: string, what: string) =>
+  fetch(base, { headers: { "x-test-account": whose, "x-test-does": what } })
+const scripted = (n: number) => `import { Effect } from "effect"
+import { Script } from "throne"
+export default Script.make("many-${n}", { run: () => Effect.succeed(${n}) })`
+
+test("so many new scripts are loaded in a day, however many are asked for at once, and what is loaded goes on", async () => {
+  const kim = as("account-kim-101", true)
+  await again({})
+  // One that was saved another day, and isn't loaded today.
+  expect(
+    (await kim.tool("create_job", { name: "old", code: scripted(99).replace("many-99", "old") }))
+      .isError,
+  ).toBe(false)
+  await cut()
+  for (const table of ["limits_days", "limits_loads"])
+    changeWith(table, `UPDATE ${table} SET day=day-1`)
+  deploy({ LIMITS: JSON.stringify({ isolates: 4 }) })
+  await start()
+  const saved = await Promise.all(
+    Array.from({ length: 8 }, (_, n) =>
+      kim.tool("create_job", { name: `many-${n}`, code: scripted(n) }),
+    ),
+  )
+  const sentence = "This throne has loaded 4 new scripts today, which is as many as it may"
+  const good = saved.flatMap((one, n) => (one.text.includes('"ok": true') ? [n] : []))
+  const no = saved.flatMap((one, n) => (one.text.includes(sentence) ? [n] : []))
+  expect([good.length, no.length]).toEqual([4, 4])
+  await until(async () => (await alerts(kim)).some((one) => one.startsWith(sentence)))
+  // What was loaded today runs on; the old one waits for the next day.
+  await run(kim, `many-${good[0]}`)
+  await all(kim, `many-${good[0]}`, "succeeded", 1)
+  await run(kim, "old")
+  await until(async () => onDisk("job_flows").some((one) => one.held_for === "isolates"))
+  // And the loaded one isn't held up by it.
+  await run(kim, `many-${good[1]}`)
+  await all(kim, `many-${good[1]}`, "succeeded", 1)
+  await cut()
+  for (const table of ["limits_days", "limits_loads"])
+    changeWith(table, `UPDATE ${table} SET day=day-1`)
+  changeWith("cloud_sessions", "UPDATE job_flows SET wake_at=0 WHERE held_for='isolates'")
+  await start()
+  await all(kim, "old", "succeeded", 1)
+  // Nor is one that was refused broken.
+  await run(kim, `many-${no[0]}`)
+  await all(kim, `many-${no[0]}`, "succeeded", 1)
+}, 90_000)
+
+test("so many requests go out in a day; what is due then waits, and a webhook says until when", async () => {
+  const lee = as("account-lee-102", true)
+  await again({ requests_day: 5 })
+  let came = 0
+  hosts.set("reef.example", () => (came++, new Response("ok")))
+  await make(
+    lee,
+    "trawl",
+    `return yield* Effect.promise(() => Promise.all(Array.from({ length: 12 }, () =>
+      fetch("https://reef.example/").then(async (one) => one.status === 200 ? "ok" : one.status + " " + await one.text()))))`,
+  )
+  const { webhook } = JSON.parse(
+    (await lee.tool("add_trigger", { job: "trawl", kind: "webhook" })).text,
+  )
+  // One that is under way as the day's requests are used up.
+  await make(
+    lee,
+    "later",
+    `yield* sleep("3 seconds")
+     return yield* Effect.promise(() => fetch("https://reef.example/").then((one) => one.status))`,
+  )
+  await run(lee, "later")
+  await all(lee, "later", "waiting", 1)
+  const { id } = await run(lee, "trawl")
+  await all(lee, "trawl", "succeeded", 1)
+  const { output } = (await lee.ask("GET", `/api/runs/${id}`)).body
+  const sentence =
+    "This throne has made 5 requests to the internet today, which is as many as it may. It goes on at 00:00 UTC."
+  expect(output.filter((one: string) => one === "ok")).toHaveLength(5)
+  expect(output.filter((one: string) => one === `429 throne: ${sentence}`)).toHaveLength(7)
+  expect(came).toBe(5)
+  await until(async () => (await alerts(lee)).includes(sentence))
+  // What is due waits, and doesn't begin to fail.
+  await until(async () => onDisk("job_flows").some((one) => one.held_for === "requests_day"))
+  expect((await runs(lee, "later")).filter((one) => one.status === "failed")).toEqual([])
+  const knocked = await fetch(`${base}${webhook.path}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${webhook.key}` },
+    body: "{}",
+  })
+  expect(knocked.status).toBe(429)
+  const left = 86_400 - ((Date.now() / 1000) % 86_400)
+  expect(Math.abs(Number(knocked.headers.get("retry-after")) - left)).toBeLessThan(5)
+  // What an agent reads of the web is one of them.
+  await allow(lee, ["web_fetch"])
+  script("lantern", [uses("web_fetch", { url: "https://news.example.org/" }), "Read."])
+  const agent = await startAgent(lee, "lantern")
+  await stands(lee, agent, "done")
+  expect(await said(lee, agent)).toContain(sentence)
+}, 60_000)
+
+test("a host that was reached is in no table and no line of the log", async () => {
+  const pat = as("account-pat-106", true)
+  await again({})
+  // Put together as it runs, so that it is in no code that is kept.
+  const name = ["quux", "zzyzx"].join("-") + ".example"
+  let came = 0
+  hosts.set(name, () => (came++, new Response("ok")))
+  await make(
+    pat,
+    "quiet",
+    `return yield* Effect.promise(() => fetch("https://" + ["quux", "zzyzx"].join("-") + ".example/").then((one) => one.status))`,
+  )
+  await run(pat, "quiet")
+  await all(pat, "quiet", "succeeded", 1)
+  expect(came).toBe(1)
+  expect(everyRow()).toContain("quiet")
+  expect(everyRow()).not.toContain("quux-zzyzx")
+  expect(printed() + complained()).not.toContain("quux-zzyzx")
+}, 60_000)
+
+test("a script's request says nothing of who asks, and nothing of the machine's reaches the cloud's own hosts", async () => {
+  const mo = as("account-mo-103", true)
+  await cut()
+  deploy({
+    LIMITS: "{}",
+    OWN_HOSTS: "*.ours.example, more.example",
+    OWN_PUBLIC: "more.example/terms, more.example/static/*",
+  })
+  await start()
+  let heard: Headers | undefined
+  hosts.set("echo.example", (request) => ((heard = request.headers), new Response("ok")))
+  for (const host of ["ours.example", "auth.ours.example", "more.example"])
+    hosts.set(host, () => new Response("there", { status: 202 }))
+  const machine = await idOf("account-mo-103")
+  const other = "0".repeat(64)
+  const mark = "a".repeat(20)
+  await make(
+    mo,
+    "asker",
+    `return yield* Effect.promise(async () => {
+      await fetch("https://echo.example/", { headers: {
+        "x-real-ip": "203.0.113.9", "cf-connecting-ip": "203.0.113.9", "cf-worker": "w",
+        "X-Forwarded-For": "203.0.113.9", "x-forwarded-host": "h", "true-client-ip": "203.0.113.9",
+        forwarded: "for=203.0.113.9", "throne-caller": "c", "throne-machine": "m",
+        "cf-access-client-id": "theirs", authorization: "Bearer theirs" } })
+      return Promise.all(${JSON.stringify([
+        "https://ours.example/",
+        "https://auth.ours.example/api",
+        "https://AUTH.OURS.EXAMPLE./api",
+        "https://more.example/",
+        `https://auth.ours.example/page-files/${other}-${mark}/a/b/c`,
+        `https://auth.ours.example/page-files/${machine}-${mark}/a/b/c`,
+        `https://auth.ours.example/hooks/jobs/trg_abc/${other}-${mark}`,
+        "https://more.example/terms",
+        "https://more.example/static/a.css",
+        "https://more.example/terms/more",
+      ])}.map((to) => fetch(to).then((one) => one.status)).concat(
+        fetch("https://more.example/terms", { method: "POST" }).then((one) => one.status)))
+    })`,
+  )
+  const { id } = await run(mo, "asker")
+  await all(mo, "asker", "succeeded", 1)
+  expect((await mo.ask("GET", `/api/runs/${id}`)).body.output).toEqual([
+    403, 403, 403, 403, 403, 202, 202, 202, 202, 403, 403,
+  ])
+  // What an agent reads is held the same.
+  await allow(mo, ["web_fetch"])
+  script("spyglass", [uses("web_fetch", { url: "https://more.example/account" }), "Looked."])
+  const agent = await startAgent(mo, "spyglass")
+  await stands(mo, agent, "done")
+  expect(await said(mo, agent)).toContain("of the cloud's own is not reached from here")
+  expect(Object.fromEntries(heard!)).toMatchObject({
+    "cf-access-client-id": "theirs",
+    authorization: "Bearer theirs",
+  })
+  for (const header of [
+    "x-real-ip",
+    "true-client-ip",
+    "forwarded",
+    "throne-caller",
+    "throne-machine",
+    "x-forwarded-host",
+  ])
+    expect([header, heard!.get(header)]).toEqual([header, null])
+  expect(heard!.get("cf-worker")).not.toBe("w")
+}, 60_000)
+
+test("switched off, whole or its way out alone, what runs reaches nobody from then on", async () => {
+  await again({})
+  for (const [whose, host, off, on] of [
+    ["account-nia-104", "drum.example", "rest", "go"],
+    ["account-oz-105", "gong.example", "net-off", "net-on"],
+  ] as const) {
+    // Each its own: the first goes on with its run once it is switched on again.
+    let came = 0
+    hosts.set(host, () => (came++, new Response("ok")))
+    const who = as(whose, true)
+    await make(
+      who,
+      "drum",
+      `return yield* Effect.promise(async () => {
+      for (let n = 0; n < 300; n++) {
+        await fetch("https://${host}/").catch(() => undefined)
+        await new Promise((done) => setTimeout(done, 100))
+      }
+    })`,
+    )
+    await run(who, "drum")
+    await until(async () => came > 3)
+    const began = Date.now()
+    expect((await does(whose, off)).status).toBe(200)
+    console.log(`${off} took ${Date.now() - began} ms`)
+    const then = came
+    await Bun.sleep(1500)
+    expect(came).toBe(then)
+    expect((await does(whose, on)).status).toBe(200)
+  }
+}, 60_000)
+
+test("a socket that a script has open ends with its way out, and so does what is streamed to it", async () => {
+  await again({})
+  const rex = as("account-rex-107", true)
+  const wire = { words: 0, open: false }
+  sockets.set("wire.example", wire)
+  let streaming = false
+  let ended = false
+  hosts.set("tap.example", (request) => {
+    streaming = true
+    request.signal.addEventListener("abort", () => (ended = true))
+    return new Response(
+      new ReadableStream({
+        async pull(into) {
+          await Bun.sleep(100)
+          into.enqueue(new TextEncoder().encode("x"))
+        },
+        cancel: () => void (ended = true),
+      }),
+    )
+  })
+  await make(
+    rex,
+    "line",
+    `return yield* Effect.promise(async () => {
+      const got: any = await fetch("https://wire.example/", { headers: { upgrade: "websocket" } })
+      got.webSocket.accept()
+      const tap = await fetch("https://tap.example/")
+      void tap.text().catch(() => undefined)
+      for (let n = 0; n < 300; n++) {
+        got.webSocket.send("word")
+        await new Promise((done) => setTimeout(done, 100))
+      }
+    })`,
+  )
+  await run(rex, "line")
+  await until(async () => wire.words > 3 && streaming)
+  expect((await does("account-rex-107", "net-off")).status).toBe(200)
+  await until(async () => !wire.open && ended, 5000).catch(() => {
+    throw new Error(`socket open: ${wire.open}, stream ended: ${ended}, words ${wire.words}`)
+  })
+  const words = wire.words
+  await Bun.sleep(1000)
+  expect(wire.words).toBe(words)
+}, 60_000)
+
+test("a guard that is begun anew ends nothing that is open, and the cut that comes right after does", async () => {
+  await again({})
+  const sam = as("account-sam-108", true)
+  // A script with a socket goes on though its machine is begun anew, so what ends it is a cut alone.
+  const wire = { words: 0, open: false }
+  sockets.set("vat.example", wire)
+  await make(
+    sam,
+    "sip",
+    `return yield* Effect.promise(async () => {
+      const got: any = await fetch("https://vat.example/", { headers: { upgrade: "websocket" } })
+      got.webSocket.accept()
+      for (let n = 0; n < 300; n++) {
+        got.webSocket.send("word")
+        await new Promise((done) => setTimeout(done, 100))
+      }
+    })`,
+  )
+  await run(sam, "sip")
+  await until(async () => wire.words > 5)
+  expect((await does("account-sam-108", "crash")).status).toBe(200)
+  const then = wire.words
+  await Bun.sleep(2000)
+  expect(wire.open).toBe(true)
+  expect(wire.words).toBeGreaterThan(then + 5)
+  const began = Date.now()
+  expect((await does("account-sam-108", "net-off")).status).toBe(200)
+  await until(async () => !wire.open, 3000)
+  console.log(`the cut arrived after ${Date.now() - began} ms`)
+}, 60_000)
