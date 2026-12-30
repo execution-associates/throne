@@ -72,7 +72,7 @@ const isSet = (calendar: Calendar) =>
   calendar.url !== "" && calendar.user !== "" && calendar.passwordSet
 
 /**
- * Settings › Connections › Calendar: the CalDAV calendar whose next meeting Now shows. The
+ * Connections › Calendar: the CalDAV calendar whose next meeting Now shows. The
  * password is typed into a masked field and kept in throne's database, never
  * shown again: the field says only that one is saved, and a new one replaces
  * it. Saved, the calendar is read at once and the panel says what came back:

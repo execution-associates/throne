@@ -187,7 +187,7 @@ export const ShowBrowser = Mount.makeStream(
                       // Said until there is one; from then on the button that forgets stands here.
                       state?.kept === true
                         ? ""
-                        : " Your agents can use a sign-in you make here until you forget it, in Settings › Connections."
+                        : " Your agents can use a sign-in you make here until you forget it, in Connections."
                     }`
             says.classList.toggle("text-warn", lost)
             address_.placeholder = lost ? "Address unknown" : ""

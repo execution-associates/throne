@@ -172,6 +172,12 @@ const icons = {
   image: [screen, ring(7.2, 7.8, 1.4), line("m4.4 15.4 5.7-5a1.7 1.7 0 0 1 2.2 0l4.7 4.1")],
   docs: written,
   library: [line("M4 4.4v11.2M7.4 4.4v11.2M10.8 4.4v11.2M13.6 5l2.9 10.4")],
+  // Connections: a plug and its lead.
+  connections: [
+    line(
+      "M7.2 2.8v3.6M12.8 2.8v3.6M5.4 6.4h9.2a1.2 1.2 0 0 1 1.2 1.2v1.6a5.8 5.8 0 0 1-11.6 0V7.6a1.2 1.2 0 0 1 1.2-1.2ZM10 15v2.4",
+    ),
+  ],
   list: [
     line("M7.6 5.6h8.8M7.6 10h8.8M7.6 14.4h8.8"),
     dot(4.2, 5.6, 0.9),

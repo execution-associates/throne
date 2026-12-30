@@ -1,6 +1,7 @@
 // Every machine's things as one: what the lists are drawn from on a page of several machines. The
 // thing says which machine it is on, and nothing depends on which one is in front, so that the
 // lists stay as they are when another comes forward.
+import { withLibrary } from "../docs/client.ts"
 import type { Bot, Terminal } from "@throne/protocol"
 import type { AppModel } from "../model.ts"
 import { heldTerminals } from "../model.ts"
@@ -70,7 +71,10 @@ export const together = (model: AppModel): AppModel => {
     ids.flatMap((id) => (id === front ? own : theirs(byId.get(id)!)))
   const hidden = heldTerminals(model)
   const page = world.page
-  const pins = each(model.pins, (one) => one.pins)
+  const pins = withLibrary(
+    each(model.pins, (one) => one.pins),
+    model.libraryPins,
+  )
   const placed = (page?.pins ?? []).map((key) => known(model, key))
   const at = (key: string) => {
     const place = placed.indexOf(key)

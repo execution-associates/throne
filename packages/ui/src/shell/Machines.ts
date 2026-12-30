@@ -45,7 +45,10 @@ export const MachineNotes = (h: Html.H<AppMessage>, model: AppModel) => {
           .attr("data-machine", one.id)
           .attr("data-at", one.at)
           .children(
-            h.span.class("min-w-0 flex-1 truncate-1").attr("role", "status").children(says),
+            h.span
+              .class("min-w-0 flex-1 truncate-1 select-text")
+              .attr("role", "status")
+              .children(says),
             one.at === "locked" &&
               h.button
                 .class(

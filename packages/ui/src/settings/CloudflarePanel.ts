@@ -4,6 +4,7 @@ import { Html } from "effect/ui/html"
 import { Effect, Stream, Schema } from "effect"
 import { request } from "../api.ts"
 import { Button } from "../ui/Button.ts"
+import { PanelStack } from "../ui/Panel.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { SettingsSectionEvents } from "./events.ts"
 import { ServerPanel } from "./ServerPanel.ts"
@@ -211,7 +212,7 @@ export const CloudflarePanel = Html.component({
     },
   },
   view: (h, m) =>
-    SettingRows(
+    (h.props.open === undefined ? PanelStack : SettingRows)(
       h,
       Setting(
         h,
