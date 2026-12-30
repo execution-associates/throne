@@ -27,23 +27,26 @@ export const SettingsSection = Schema.Literals([
   "agents",
   "models",
   "notifications",
-  "connections",
   "server",
 ])
 export type SettingsSection = typeof SettingsSection.Type
 
-/** Where each section Settings used to have went. */
-const oldSettings = {
-  alerts: ["notifications", undefined],
-  machines: ["server", "machines"],
-  gateway: ["connections", "gateway"],
-  calendar: ["connections", "calendar"],
-  cloudflare: ["connections", "cloudflare"],
-  secrets: ["connections", "secrets"],
-} as const satisfies Record<string, readonly [string, string | undefined]>
+/** What a thing to set is under: a section of Settings, or Connections, a place of its own. */
+export const SetUnder = Schema.Literals([...SettingsSection.literals, "connections"])
+export type SetUnder = typeof SetUnder.Type
+
+/** Connections' tabs, in order. */
+export const ConnectionsTab = Schema.Literals(["apps", "secrets", "access", "skills"])
+export type ConnectionsTab = typeof ConnectionsTab.Type
+/** What throne itself connects to, each with a page of its own under Apps. */
+export const BuiltIn = Schema.Literals(["browser", "calendar", "cloudflare"])
+export type BuiltIn = typeof BuiltIn.Type
+
+/** Settings' older addresses that lead somewhere else now. */
 const OldSettingsSection = Schema.Literals([
   "alerts",
   "machines",
+  "connections",
   "gateway",
   "calendar",
   "cloudflare",
@@ -110,6 +113,17 @@ export const AppRoute = Route.union({
   SettingsRow: Route.make("/settings/:section/:row", {
     params: { section: SettingsSection, row: Schema.String },
   }),
+  /** The apps throne connects to (its MCP servers), the secrets, who gets what, and the skills. */
+  Connections: Route.make("/connections"),
+  /** How MCP clients reach throne, and how its gateway behaves. */
+  ConnectionsGateway: Route.make("/connections/gateway"),
+  ConnectionsAt: Route.make("/connections/:tab", { params: { tab: ConnectionsTab } }),
+  ConnectionsApp: Route.make("/connections/apps/:id", { params: { id: Schema.String } }),
+  /** Secrets with one of them searched for. */
+  ConnectionsSecret: Route.make("/connections/secrets/:name", { params: { name: Schema.String } }),
+  ConnectionsBuiltIn: Route.make("/connections/throne/:row", { params: { row: BuiltIn } }),
+  /** Rows of the Connections section Settings had, kept so their links still parse. */
+  OldConnections: Route.make("/settings/connections/:row", { params: { row: Schema.String } }),
   /** The sections that are rows of another now, kept so their links still parse; App.ts redirects them. */
   OldSettings: Route.make("/settings/:old", { params: { old: OldSettingsSection } }),
   NotFound: Route.make("/*"),
@@ -208,9 +222,44 @@ export const oldLinkOf = (route: AppRoute): AppRoute | undefined =>
     ? docsRoute
     : route._tag === "OldDoc"
       ? docRoute(route.params.id)
-      : route._tag === "OldSettings"
-        ? settingsRoute(oldSettings[route.params.old][0], oldSettings[route.params.old][1])
-        : undefined
+      : route._tag === "OldConnections"
+        ? connectionsRow(route.params.row)
+        : route._tag === "OldSettings"
+          ? route.params.old === "alerts"
+            ? settingsRoute("notifications")
+            : route.params.old === "machines"
+              ? settingsRoute("server", "machines")
+              : connectionsRow(route.params.old)
+          : undefined
+
+/** Connections, at one of its tabs; at an app or a secret there. */
+export const connectionsRoute = (tab: ConnectionsTab = "apps", at?: string): AppRoute =>
+  at !== undefined && tab === "apps"
+    ? AppRoute.ConnectionsApp({ params: { id: at } })
+    : at !== undefined && tab === "secrets"
+      ? AppRoute.ConnectionsSecret({ params: { name: at } })
+      : tab === "apps"
+        ? AppRoute.Connections()
+        : AppRoute.ConnectionsAt({ params: { tab } })
+export const gatewayRoute: AppRoute = AppRoute.ConnectionsGateway()
+export const builtInRoute = (row: BuiltIn): AppRoute =>
+  AppRoute.ConnectionsBuiltIn({ params: { row } })
+/** Where a row of Connections is (settings/rows.ts), by its id; Apps for one there is none of. */
+export const connectionsRow = (row: string): AppRoute =>
+  row === "secrets" || row === "vaults"
+    ? connectionsRoute("secrets")
+    : row === "access" || row === "skills"
+      ? connectionsRoute(row)
+      : row === "clients"
+        ? gatewayRoute
+        : row === "shares"
+          ? builtInRoute("cloudflare")
+          : Schema.is(BuiltIn)(row)
+            ? builtInRoute(row)
+            : connectionsRoute()
+/** Where a thing to set is. */
+export const rowRoute = (under: SetUnder, row: string): AppRoute =>
+  under === "connections" ? connectionsRow(row) : settingsRoute(under, row)
 
 /** Settings; at a section; at one of its rows. */
 export const settingsRoute = (section?: SettingsSection, row?: string): AppRoute =>
@@ -250,6 +299,10 @@ export type Place =
       readonly section: SettingsSection | null
       readonly row: string | null
     }
+  /** `at`: the app open, the secret searched for, or null. */
+  | { readonly kind: "connections"; readonly tab: ConnectionsTab; readonly at: string | null }
+  | { readonly kind: "connections"; readonly tab: "gateway"; readonly at: null }
+  | { readonly kind: "connections"; readonly tab: "throne"; readonly at: BuiltIn }
 
 export const placeOf = (route: AppRoute): Place => {
   switch (route._tag) {
@@ -318,10 +371,21 @@ export const placeOf = (route: AppRoute): Place => {
       return { kind: "settings", section: route.params.section, row: null }
     case "SettingsRow":
       return { kind: "settings", section: route.params.section, row: route.params.row }
-    case "OldSettings": {
-      const [section, row] = oldSettings[route.params.old]
-      return { kind: "settings", section, row: row ?? null }
-    }
+    case "Connections":
+      return { kind: "connections", tab: "apps", at: null }
+    case "ConnectionsAt":
+      return { kind: "connections", tab: route.params.tab, at: null }
+    case "ConnectionsApp":
+      return { kind: "connections", tab: "apps", at: route.params.id }
+    case "ConnectionsSecret":
+      return { kind: "connections", tab: "secrets", at: route.params.name }
+    case "ConnectionsGateway":
+      return { kind: "connections", tab: "gateway", at: null }
+    case "ConnectionsBuiltIn":
+      return { kind: "connections", tab: "throne", at: route.params.row }
+    case "OldConnections":
+    case "OldSettings":
+      return placeOf(oldLinkOf(route) ?? nowRoute)
     default:
       return { kind: "now" }
   }

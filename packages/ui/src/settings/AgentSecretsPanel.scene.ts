@@ -29,12 +29,13 @@ const fal = {
 const none = { secrets: [] }
 const one = { secrets: [runpod] }
 
-describe("Settings › Connections › Secrets", () => {
+describe("Connections › Secrets", () => {
   it.effect("adds a secret kept in throne, which the list never shows the value of", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(AgentSecretsPanel, { machine: true })
       s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
       s.expect(Locator.text("No secrets yet.")).toExist()
+      s.click(button("Add secret"))
       s.type(field("Name"), " RUNPOD_API_KEY ")
       s.type(HtmlLocator.label("Value"), "rp-0123456789")
       s.type(field("Note"), "RunPod jobs")
@@ -53,6 +54,7 @@ describe("Settings › Connections › Secrets", () => {
       )
       s.expect(Locator.text("Served 3 times", { exact: false })).toExist()
       s.expect(Locator.text("In Throne")).toExist()
+      s.click(button("Add secret"))
       s.expect(HtmlLocator.label("Value")).toHaveAttribute("type", "password")
     }),
   )
@@ -61,6 +63,7 @@ describe("Settings › Connections › Secrets", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(AgentSecretsPanel, { machine: true })
       s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
+      s.click(button("Add secret"))
       s.type(field("Name"), "STRIPE_API_KEY")
       s.type(HtmlLocator.label("Value"), "sk_live_0123456789")
       s.type(field("Send to host"), "api.stripe.com")
@@ -130,7 +133,7 @@ describe("Settings › Connections › Secrets", () => {
       s.resolve(SaveAgentSecret, M.SucceededSave({ loaded: one, name: "RUNPOD_API_KEY" })).emitted(
         SettingsSectionEvents.Noticed({ text: "Saved RUNPOD_API_KEY." }),
       )
-      s.expect(button("Add")).toExist()
+      s.expect(button("Add secret")).toExist()
     }),
   )
 
@@ -138,6 +141,7 @@ describe("Settings › Connections › Secrets", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(AgentSecretsPanel, { machine: true })
       s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
+      s.click(button("Add secret"))
       s.type(field("Name"), "FAL_KEY")
       s.type(HtmlLocator.label("Value"), "op://Agents/fal/credential")
       s.click(button("Add")).expectExact(SaveAgentSecret)
@@ -190,11 +194,33 @@ describe("Settings › Connections › Secrets", () => {
   )
 
   it.effect(
+    "opens on the secret a link names, says which apps use it, and shows only problems",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(AgentSecretsPanel, { machine: true, find: "FAL_KEY" })
+        const failing = { ...fal, problem: "1Password could not give it", apps: ["fal"] }
+        s.resolve(LoadAgentSecrets, M.Loaded({ loaded: { secrets: [runpod, failing] } }))
+        s.expect(Locator.text("FAL_KEY")).toExist()
+        s.expect(Locator.text("RUNPOD_API_KEY")).toBeAbsent()
+        s.expect(HtmlLocator.role("link", { name: "fal" })).toHaveAttribute(
+          "href",
+          "/connections/apps/fal",
+        )
+        s.type(HtmlLocator.role("searchbox", { name: "Search secrets" }), "")
+        s.expect(Locator.text("RUNPOD_API_KEY")).toExist()
+        s.click(HtmlLocator.role("radio", { name: /^Problems/ }))
+        s.expect(Locator.text("RUNPOD_API_KEY")).toBeAbsent()
+        s.expect(Locator.text("FAL_KEY")).toExist()
+      }),
+  )
+
+  it.effect(
     "on no machine offers neither 1Password, the tap nor a command, and saves the same",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(AgentSecretsPanel, { machine: false })
         s.resolve(LoadAgentSecrets, M.Loaded({ loaded: none }))
+        s.click(button("Add secret"))
         s.expect(field("Send to host")).toBeAbsent()
         for (const text of ["op://", "throne secret exec", "tap", "this machine"])
           s.expect(Locator.text(text, { exact: false })).toBeAbsent()

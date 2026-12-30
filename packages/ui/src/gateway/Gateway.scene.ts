@@ -22,6 +22,7 @@ import {
   LoadTools,
   ApplyGrant,
 } from "./Grants.ts"
+import { reachOf } from "./reach.ts"
 import { GatewaySkills, SkillMessage, LoadSkills, LoadWho } from "./Skills.ts"
 import { DetectAuth, FormMessage, Resubmit, ServerForm, SaveServer } from "./ServerForm.ts"
 import {
@@ -30,6 +31,7 @@ import {
   DetailMessage,
   ServerDetails,
   Servers,
+  ServersEvents,
   LoadServers,
   ServerMessage as M,
   RunAction,
@@ -85,6 +87,8 @@ const button = (name: string) => HtmlLocator.role("button", { name })
 const field = (name: string) => HtmlLocator.role("textbox", { name })
 const combo = (name: string) => HtmlLocator.role("combobox", { name })
 const callback = "https://example.org/gw/oauth/callback"
+/** Apps with none open. */
+const closed = { at: null, principals: people }
 afterEach(() => vi.unstubAllGlobals())
 
 describe("MCP gateway requests", () => {
@@ -151,7 +155,7 @@ describe("MCP gateway requests", () => {
     ])
   })
 })
-describe("Settings › Connections › MCP gateway", () => {
+describe("Connections", () => {
   it.effect("explains skill discovery and identifies broken skills", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(GatewaySkills, { principals: people })
@@ -164,13 +168,15 @@ describe("Settings › Connections › MCP gateway", () => {
           },
         }),
       )
-      s.expect(field("Skill folders")).toExist()
       s.expect(HtmlLocator.role("alert")).toHaveText("Unavailable · Unreadable SKILL.md")
       s.resolve(
         LoadWho,
         SkillMessage.LoadedWho({ who: { policy: open.policy, custom: [], grants: [] } }),
       )
       s.expect(Locator.text("Given to all agents and demo")).toExist()
+      s.expect(field("Skill folders")).toBeAbsent()
+      s.click(button("Folders"))
+      s.expect(field("Skill folders")).toExist()
     }),
   )
   it.effect("opens a skill's folder, SKILL.md first and read-only, and goes back", () =>
@@ -181,7 +187,7 @@ describe("Settings › Connections › MCP gateway", () => {
         .click(button("calendar"))
       s.expect(button("All skills")).toExist()
       s.click(button("All skills"))
-      s.expect(field("Skill folders")).toExist()
+      s.expect(button("calendar")).toExist()
     }),
   )
   it.effect("syncs the cleared catalog once after a successful OAuth callback", () =>
@@ -192,7 +198,7 @@ describe("Settings › Connections › MCP gateway", () => {
         status: "needs_auth" as const,
         secretSet: false,
       }
-      const s = yield* HtmlScene.make(Servers, {})
+      const s = yield* HtmlScene.make(Servers, closed)
       s.resolve(Callback, M.LoadedCallback({ callback })).resolve(
         LoadServers,
         M.Loaded({ servers: [oauth] }),
@@ -218,7 +224,7 @@ describe("Settings › Connections › MCP gateway", () => {
     Effect.gen(function* () {
       const a = { ...server, auth: "oauth", status: "needs_auth", secretSet: false } as const
       const b = { ...a, id: "mail" }
-      const s = yield* HtmlScene.make(Servers, {})
+      const s = yield* HtmlScene.make(Servers, closed)
       s.resolve(Callback, M.LoadedCallback({ callback }))
         .resolve(LoadServers, M.Loaded({ servers: [a, b] }))
         .click(button("Sign in to all"))
@@ -237,7 +243,7 @@ describe("Settings › Connections › MCP gateway", () => {
         .click(button("Continue"))
         .resolve(RunAction, M.AuthorizationStarted({ id: b.id }))
         .click(button("Skip"))
-      s.expect(button("Sign in to all")).toExist()
+      s.expect(button("Sign in to mail")).toExist()
     }),
   )
   it.effect("skips sign-in failures and lists their reasons at the end", () =>
@@ -250,7 +256,7 @@ describe("Settings › Connections › MCP gateway", () => {
         message: "Credentials required",
       } as const
       const b = { ...a, id: "mail" }
-      const s = yield* HtmlScene.make(Servers, {})
+      const s = yield* HtmlScene.make(Servers, closed)
       s.resolve(Callback, M.LoadedCallback({ callback }))
         .resolve(LoadServers, M.Loaded({ servers: [a, b] }))
         .click(button("Sign in to all"))
@@ -298,7 +304,7 @@ describe("Settings › Connections › MCP gateway", () => {
         LoadAccess,
         G.Loaded({ access: { ...open, custom: [id], grants: copied } }),
       )
-      s.expect(button("demo, 1 server · 1 skill")).toExist()
+      s.expect(button("demo, 1 app · 1 skill")).toExist()
       s.click(HtmlLocator.role("radio", { name: "Same as all bots" }))
         .click(button("Cancel"))
         .click(HtmlLocator.role("radio", { name: "Same as all bots" }))
@@ -332,13 +338,12 @@ describe("Settings › Connections › MCP gateway", () => {
   )
   it.effect("refreshes on focus and confirms removal", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(Servers, {})
+      const s = yield* HtmlScene.make(Servers, { ...closed, at: "docs" })
       s.resolve(Callback, M.LoadedCallback({ callback }))
       s.resolve(LoadServers, M.Loaded({ servers: [server] }))
         .fireWindow("focus", {})
         .expectHas(LoadServers)
       s.resolve(LoadServers, M.Loaded({ servers: [server] }))
-        .click(button("Documents, connected: details for docs"))
         .click(button("Actions for docs"))
         .childEmit(Menu, "gateway-menu-1", MenuEvents.Picked({ value: "Remove" }))
       s.click(button("Keep"))
@@ -350,38 +355,96 @@ describe("Settings › Connections › MCP gateway", () => {
         s.pending.find((x) => x.command.name === RunAction.name)?.command.args,
         { action: "Remove", server },
       )
-      s.resolve(RunAction, M.Completed({ error: "" })).resolve(
-        LoadServers,
-        M.Loaded({ servers: [] }),
-      )
+      s.resolve(RunAction, M.Removed()).emitted(ServersEvents.Left())
+      s.resolve(LoadServers, M.Loaded({ servers: [] }))
     }),
   )
-  it.effect("lists trouble first and opens a server beside the list, one line a tool", () =>
+  it.effect(
+    "lists what needs the person first, and what is off only when asked or searched for",
+    () =>
+      Effect.gen(function* () {
+        const broken = {
+          ...server,
+          id: "mail",
+          name: "Mail",
+          status: "error",
+          message: "502",
+        } as const
+        const off = {
+          ...server,
+          id: "old",
+          name: "Old",
+          enabled: false,
+          status: "disabled",
+          message: "disabled",
+        } as const
+        const s = yield* HtmlScene.make(Servers, closed)
+        s.resolve(Callback, M.LoadedCallback({ callback })).resolve(
+          LoadServers,
+          M.Loaded({ servers: [server, broken, off] }),
+        )
+        s.expect(Locator.text("1 connected · 1 error · 1 off")).toExist()
+        s.expect(Locator.text("Needs you · 1")).toExist()
+        s.expect(button("Retry mail")).toExist()
+        s.expect(Locator.text("502")).toExist()
+        const link = (name: string) => HtmlLocator.role("link", { name })
+        s.expect(link("Documents, connected: details for docs")).toHaveAttribute(
+          "href",
+          "/connections/apps/docs",
+        )
+        s.expect(link("Old, disabled: details for old")).toBeAbsent()
+        s.click(button("Off · 1"))
+        s.expect(link("Old, disabled: details for old")).toExist()
+        s.click(button("Off · 1"))
+        s.type(field("Find an app"), "old")
+        s.expect(link("Old, disabled: details for old")).toExist()
+        s.expect(link("Documents, connected: details for docs")).toBeAbsent()
+      }),
+  )
+  it.effect("opens the app in the address beside the list", () =>
     Effect.gen(function* () {
-      const broken = {
-        ...server,
-        id: "mail",
-        name: "Mail",
-        status: "error",
-        message: "502",
-      } as const
-      const s = yield* HtmlScene.make(Servers, {})
+      const s = yield* HtmlScene.make(Servers, { ...closed, at: "docs" })
       s.resolve(Callback, M.LoadedCallback({ callback })).resolve(
         LoadServers,
-        M.Loaded({ servers: [server, broken] }),
+        M.Loaded({ servers: [server] }),
       )
-      s.expect(Locator.text("1 connected · 1 error")).toExist()
-      s.expect(button("Retry mail")).toExist()
-      s.expect(Locator.text("502")).toExist()
-      s.click(button("Documents, connected: details for docs"))
       s.expect(button("Refresh docs")).toExist()
-      s.click(button("All servers"))
-      s.expect(button("Refresh docs")).toBeAbsent()
+      s.expect(HtmlLocator.role("link", { name: "All apps" })).toHaveAttribute(
+        "href",
+        "/connections",
+      )
     }),
   )
+  it("says who can use an app: everybody, then only who gets something else", () => {
+    const rules = {
+      policy: { ...policy, agentsDefault: "all" as const, botsDefault: "all" as const },
+      custom: ["bot:demo", "bot:same", "agent:gone"],
+      grants: [
+        { ...grant, principal: "bot:demo", tools: ["read"] },
+        { ...grant, principal: "bot:same" },
+      ],
+    }
+    const who = [...people, { id: "bot:same", label: "same" }]
+    assert.deepStrictEqual(reachOf(rules, "docs", who), [
+      { who: "Every agent and bot", gets: "All tools" },
+      { who: "Except demo", gets: "Only read" },
+      { who: "Except 1 not running or helping another", gets: "What each was given" },
+    ])
+    assert.deepStrictEqual(
+      reachOf({ ...rules, policy: { ...policy, agentsDefault: "custom" } }, "docs", people),
+      [
+        { who: "Every agent", gets: "Nothing" },
+        { who: "Every bot", gets: "All tools" },
+        { who: "Except demo", gets: "Only read" },
+      ],
+    )
+  })
   it.effect("gives a tool one line, its whole description on a click, and instructions a tab", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ServerDetails, { server })
+      const s = yield* HtmlScene.make(ServerDetails, {
+        server: { ...server, transport: "stdio", secrets: ["DOCS_KEY"] },
+        principals: people,
+      })
       s.resolve(
         Details,
         DetailMessage.Loaded({
@@ -391,9 +454,14 @@ describe("Settings › Connections › MCP gateway", () => {
             tools: [{ name: "read", description: "Read a page. Pass its id." }],
             prompts: [],
           },
-          who: "No explicit grants",
+          rules: { policy: open.policy, custom: [], grants: [] },
         }),
       )
+      s.expect(HtmlLocator.role("link", { name: "DOCS_KEY, a secret" })).toHaveAttribute(
+        "href",
+        "/connections/secrets/DOCS_KEY",
+      )
+      s.expect(Locator.text("Every agent and bot")).toExist()
       s.expect(Locator.text("Read a page.")).toExist()
       s.click(button("read Read a page."))
       s.expect(Locator.text("Read a page. Pass its id.")).toExist()
@@ -405,7 +473,7 @@ describe("Settings › Connections › MCP gateway", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ServerForm, { server, ids: [server.id], callback })
       s.expect(HtmlLocator.label("Bearer token")).toHaveAttribute("type", "password")
-      s.submit(HtmlLocator.role("form", { name: "Edit server" })).expectExact(SaveServer)
+      s.submit(HtmlLocator.role("form", { name: "Edit app" })).expectExact(SaveServer)
       assert.deepStrictEqual(s.pending[0]?.command.args, {
         input: {
           id: "docs",
@@ -463,7 +531,7 @@ describe("Settings › Connections › MCP gateway", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ServerForm, { server, ids: [server.id], callback })
       s.type(field("Server URL"), "https://other.example.org/mcp")
-      s.submit(HtmlLocator.role("form", { name: "Edit server" }))
+      s.submit(HtmlLocator.role("form", { name: "Edit app" }))
       s.expect(Locator.text("This server needs a token.")).toExist()
       assert.strictEqual(s.pending.length, 0)
     }),

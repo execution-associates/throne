@@ -1,3 +1,4 @@
+import { docPin, Pins } from "./pins.ts"
 import type { Db } from "@throne/chat-server/pg"
 import { validateBlocks, markdownOf, claimGuestClients } from "@throne/docs"
 import { randomBytes } from "node:crypto"
@@ -523,6 +524,8 @@ export class DocStore {
         id,
       )
       if (!row) throw new DocError("no such doc", 404)
+      // Its place in the sidebar goes with the pin: pinned again, it comes last.
+      if (!pinned) await new Pins(this.db).set(docPin(id), false)
       const { pinnedAt } = metaOf(row)
       const live = this.live.get(id)
       if (live) live.meta = { ...live.meta, pinnedAt }

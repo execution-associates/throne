@@ -22,7 +22,8 @@ const position = {
   jobNew: 8,
   run: 9,
   log: 10,
-  settings: 11,
+  connections: 11,
+  settings: 12,
   setup: 0,
 } satisfies Record<Place["kind"], number>
 

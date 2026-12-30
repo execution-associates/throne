@@ -144,7 +144,7 @@ export async function run(s: System) {
     assert.ok(await isSame(linked), "the page at the site was not loaded anew")
 
     // Locked at the site.
-    await go("#/settings/connections")
+    await go("#/settings/server")
     await press(linked, "Lock now")
     await shows(linked, "Locked")
     await untouched("it was locked at the site")

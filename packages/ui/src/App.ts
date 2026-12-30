@@ -142,7 +142,6 @@ import { FIELD_GRAIN, FIELD_SURFACE, PLATE, STRENGTH, SURFACE } from "./domain/c
 import {
   agentById,
   botPin,
-  pinnedOf,
   endedById,
   attention,
   rowTitleOf,
@@ -316,7 +315,7 @@ import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
 import { currentQuestion, cardRefs, waitingKey } from "./now/Cards.ts"
 import { Creator, SaveDraft } from "./now/Creator.ts"
 import { inClaude } from "./embed/marker.ts"
-import { createDoc, docsChanged } from "./docs/client.ts"
+import { createDoc, docsChanged, libraryPinKey } from "./docs/client.ts"
 import { DocPage } from "./docs/DocPage.ts"
 import { FilePage } from "./files/FilePage.ts"
 import { LibraryPage } from "./docs/LibraryPage.ts"
@@ -350,7 +349,10 @@ import {
   type Place,
   placeOf,
   type SettingsSection,
+  type SetUnder,
   settingsRoute,
+  rowRoute,
+  connectionsRoute,
   askRoute,
   chatLinkOf,
   href,
@@ -358,7 +360,15 @@ import {
   docsRoute,
   onOther,
 } from "./routes.ts"
-import { sectionLabel, shown as shownSettings, shownSections } from "./settings/rows.ts"
+import {
+  hasConnections,
+  sectionLabel,
+  shown as shownSettings,
+  shownSections,
+} from "./settings/rows.ts"
+import { ConnectionsView } from "./connections/Connections.ts"
+import { watchApps } from "./connections/watch.ts"
+import { libraryPinRoute, pinnedRows, UnpinLibrary, watchLibraryPins } from "./docs/pinned.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { endPeek, leavePeek, peekEnding, peekOpen, turnPeek } from "./domain/peek.ts"
@@ -794,7 +804,12 @@ const waitingRoute = (one: Waiting): AppRoute =>
 /** The pages of one thing, which is on one machine. The lists hold every machine's. */
 const ofOneThing: ReadonlySet<Place["kind"]> = new Set(["doc", "page", "job", "run"])
 /** The pages that every machine has one of: these lead to another machine's. */
-const ofEachMachine: ReadonlySet<Place["kind"]> = new Set(["jobNew", "log", "settings"])
+const ofEachMachine: ReadonlySet<Place["kind"]> = new Set([
+  "jobNew",
+  "log",
+  "settings",
+  "connections",
+])
 /** The same page of another machine. */
 const sameOn = (route: AppRoute): AppRoute => {
   const { kind } = placeOf(route)
@@ -920,11 +935,18 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       group: "Settings",
     })
   }
+  if (hasConnections())
+    items.push({
+      id: "connections",
+      label: "Connections",
+      hint: "Apps, secrets, access and skills",
+      group: "Settings",
+    })
   for (const row of shownSettings()) {
     items.push({
       id: `settings:${row.section}/${row.id}`,
       label: row.id === "advanced" ? `Advanced: ${row.words.join(", ")}` : row.title,
-      hint: `${sectionLabel(row.section)} settings`,
+      hint: row.section === "connections" ? "Connections" : `${sectionLabel(row.section)} settings`,
       group: "Settings",
     })
   }
@@ -1207,6 +1229,18 @@ const menuItemsOf = (
         : [],
     }
   }
+  if (kind === "library") {
+    const pin = model.libraryPins.find((one) => libraryPinKey(one) === id)
+    return {
+      label: pin?.title ?? "Pinned",
+      items: pin
+        ? [
+            { id: "open", label: "Open", danger: false },
+            { id: "unpin", label: "Unpin", danger: false },
+          ]
+        : [],
+    }
+  }
   // A settled ask under Done: the way to who asked, back to life when it has ended.
   if (kind === "ask") {
     const item = doneItems(together(model).world).find(
@@ -1465,6 +1499,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   themeAgents: {},
   importProblems: [],
   jobRuns: null,
+  libraryPins: [],
+  appsWaiting: 0,
   made: 0,
 })
 
@@ -1762,12 +1798,23 @@ export const App = Html.component({
     }
     /** The pins on screen, and how a new order of them is kept: the page's, where there are several machines. */
     const shownPins = () => {
-      const all = together(model)
-      return pinnedOf(all.world, all.pins).map((one) => one.key)
+      return pinnedRows(together(model)).map((one) => one.key)
     }
     const orderPins = (base: AppModel, order: ReadonlyArray<string>) =>
       several(base)
-        ? keepPage(base, { pins: order.map((key) => kept(base, key)) })
+        ? keepPage(base, {
+            // One of a machine that is away for now keeps its place after these.
+            pins: [
+              ...new Set([
+                ...order.map((key) => kept(base, key)),
+                ...(base.world.page?.pins ?? []).filter((key) =>
+                  base.world.others?.some(
+                    (one) => one.at !== "open" && one.id === keyOff(key).machine,
+                  ),
+                ),
+              ]),
+            ],
+          })
         : reorderPins(base, [...order, ...base.pins.filter((one) => !order.includes(one))])
     /** The world's asks once throne learns of `ask`: held while open, kept for Done once settled. */
     const asksWith = (ask: Ask, now: number): Partial<World> => {
@@ -2597,10 +2644,16 @@ export const App = Html.component({
               ? $.set(closed).run(go(doneAskRoute(ask.ask)))
               : $.set(closed)
           }
-          case "settings":
+          case "connections":
+            return $.set(closed).run(go(connectionsRoute()))
+          case "settings": {
+            const [under, row] = rest.split("/") as [SetUnder, string?]
             return $.set(closed).run(
-              go(settingsRoute(...(rest.split("/") as [SettingsSection, string?]))),
+              go(
+                row === undefined ? settingsRoute(under as SettingsSection) : rowRoute(under, row),
+              ),
             )
+          }
           case "ask": {
             const ask = everyAsk(world).find((one) => one.id === rest)
             return ask ? land(askRoute(ask)) : $.set(closed)
@@ -2867,6 +2920,16 @@ export const App = Html.component({
               renaming: { id: `child:${id}`, draft: renameDraft(child) },
             })
           return $.set({ ...model, menu: null })
+        }
+        if (kind === "library") {
+          const chosen = model.libraryPins.find((one) => libraryPinKey(one) === id)
+          if (chosen === undefined) return $.set(model)
+          return message.id === "unpin"
+            ? $.set({
+                ...model,
+                libraryPins: model.libraryPins.filter((one) => one !== chosen),
+              }).run(UnpinLibrary.make({ pin: chosen }))
+            : $.set(model).run(go(libraryPinRoute(chosen)))
         }
         if (kind === "ask") {
           const item = doneItems(together(model).world).find(
@@ -3223,6 +3286,14 @@ export const App = Html.component({
           ),
           readAt: {},
         })
+      case "ReadLibraryPins":
+        return Equal.equals(message.pins, model.libraryPins)
+          ? model
+          : $.set({ ...model, libraryPins: message.pins })
+      case "CountedApps":
+        return message.waiting === model.appsWaiting
+          ? model
+          : $.set({ ...model, appsWaiting: message.waiting })
       case "TickedReads": {
         const rev = world.askRev + 1
         const next = withWorld({ askRev: rev })
@@ -5809,6 +5880,13 @@ export const App = Html.component({
           ),
         ),
       ),
+    model.visible && watchLibraryPins,
+    // The mark on Connections: soon out after the sign-in that clears it, else now and then.
+    model.visible &&
+      hasConnections() &&
+      watchApps(model.appsWaiting > 0 ? "3 seconds" : "30 seconds", (waiting) =>
+        AppMessage.CountedApps({ waiting }),
+      ),
     // So a card dismissed on another device goes away here too.
     model.visible &&
       Subscription.make("reads", readsEvery, (every) =>
@@ -5991,9 +6069,10 @@ export const App = Html.component({
       Subscription.make("record-shortcut", recordingKeys(model)!, (id) => recordShortcut(id)),
     recordingKeys(model) === null &&
       HtmlSubscription.keySequences([
-        // g then a letter: the two places.
+        // g then a letter: the places.
         { keys: ["g", "n"], message: AppMessage.ClickedGo({ route: nowRoute }) },
         { keys: ["g", "l"], message: AppMessage.ClickedGo({ route: docsRoute }) },
+        { keys: ["g", "c"], message: AppMessage.ClickedGo({ route: connectionsRoute() }) },
         { key: "?", message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp() },
         // The ⌘/Ctrl shortcuts, on the person's keys (domain/shortcuts.ts).
         ...shortcutRows(model),
@@ -6332,6 +6411,8 @@ export const App = Html.component({
         }
         case "settings":
           return SettingsView(h, model, place.section, place.row)
+        case "connections":
+          return ConnectionsView(h, model, place)
         case "jobs":
           return JobsIndex(h, {
             key: "jobs",

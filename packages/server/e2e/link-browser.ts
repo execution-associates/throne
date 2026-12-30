@@ -303,7 +303,7 @@ export async function run(s: System) {
         authenticatorId: synced.authenticatorId,
         credential,
       })
-    await go("#/settings/connections")
+    await go("#/settings/server")
     await press(page, "Connect another browser or phone")
     const invited = await page.waitForSelector("[data-testid=invite-code]")
     const second = await invited!.evaluate((node) => node.textContent!)
@@ -422,12 +422,12 @@ export async function run(s: System) {
     await assistant.closed
 
     // Back where it was, without a tap; and so when loaded anew.
-    await page.goto(`${site}/open/#/settings/connections`)
+    await page.goto(`${site}/open/#/settings/server`)
     await isOpen(page)
     // Loaded anew, it is where it was, without a tap; and so is another tab.
     await page.reload()
     await isOpen(page)
-    assert.equal(await page.evaluate(() => location.hash), "#/settings/connections")
+    assert.equal(await page.evaluate(() => location.hash), "#/settings/server")
     assert.equal(own.taps(), 3)
 
     // Longer times take a tap, and the machine keeps them.

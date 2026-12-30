@@ -44,3 +44,21 @@ test("a reorder puts the keys given first, the rest after, and passes over what 
   // A gone pin drops as it reorders.
   expect(await pins.reorder(["bot:ada"], (one) => one === "t3")).toEqual(["bot:ada", "macmini/t2"])
 })
+
+test("what is pinned in the Library takes a place among the pins, and pins nothing by itself", async () => {
+  const pins = new Pins(await fresh())
+  await pins.set("t3", true)
+  await pins.set("bot:ada", true)
+  const library = new Set(["doc:d1"])
+  expect(await pins.reorder(["t3", "doc:d1", "doc:d2"], undefined, library)).toEqual([
+    "t3",
+    "doc:d1",
+    "bot:ada",
+  ])
+})
+
+test("a pin handed on to a key that is there already leaves one of it", async () => {
+  const pins = new Pins(await fresh())
+  for (const key of ["t3", "t4", "t5"]) await pins.set(key, true)
+  expect(await pins.replace("t3", "t5")).toEqual(["t5", "t4"])
+})

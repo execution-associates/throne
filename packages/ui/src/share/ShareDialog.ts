@@ -1,11 +1,13 @@
+import { builtInRoute, href } from "../routes.ts"
 import { shareErrors, shareErrorText } from "@throne/protocol"
 import { Component, Command, UiSchema, Subscription } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema, Stream } from "effect"
 import { docsChanged } from "../docs/client.ts"
 import { request } from "../api.ts"
+import { cx } from "../ui/cx.ts"
 import { Modal } from "../ui/Modal.ts"
-import { Button } from "../ui/Button.ts"
+import { Button, buttonClass } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { Switch } from "../ui/Switch.ts"
 
@@ -160,7 +162,7 @@ export function shareRefresh(
 }
 
 const pageProps = Schema.Struct({ page: S, id: S, title: S, address: B })
-export const docShareTrigger = (id: string) => `doc-share-${id}`
+const docShareTrigger = (id: string) => `doc-share-${id}`
 const shareTarget = ({ page, id }: { page?: string; id: string }) =>
   page === undefined ? { doc: id, id } : { page, id }
 const sharing = new EventTarget()
@@ -216,6 +218,7 @@ export const ShareDialog = Html.component({
     title: S,
     address: Schema.optionalKey(B),
     phone: Schema.optionalKey(B),
+    /** Its button alone, or its dialog alone; both without one, as a header has them. */
     mode: Schema.optionalKey(Schema.Literals(["trigger", "modal"])),
   }),
   events: Events,
@@ -376,6 +379,7 @@ export const ShareDialog = Html.component({
     Subscription.make("share-presence", model.open ? "4 seconds" : "30 seconds", (every) =>
       Stream.tick(every).pipe(
         Stream.drop(1),
+        Stream.filter(() => document.visibilityState !== "hidden"),
         Stream.map(() => M.Refresh()),
       ),
     ),
@@ -389,8 +393,8 @@ export const ShareDialog = Html.component({
     const note = (text: string) => h.p.class("text-12 text-muted").children(text)
     const settings = h.a
       .class("text-13 text-accent hover:underline")
-      .attr("href", "/settings/connections/cloudflare")
-      .children("Settings › Connections › Cloudflare")
+      .attr("href", href(builtInRoute("cloudflare")))
+      .children("Connections › Cloudflare")
     const isDoc = h.props.page === undefined
     const viewOnly = isDoc && d.visibility === "public"
     // The wrapper keeps the select at its own width: a field is full width by itself.
@@ -430,13 +434,16 @@ export const ShareDialog = Html.component({
             ? "Publishing…"
             : "Shared"
     const label = current ? `${state} · ${audience}` : m.error && !data ? "Check sharing" : "Share"
+    const loud = current?.visibility === "public" || current?.status === "failed"
     const trigger = h.button
       .class(
-        "grid flex-none cursor-pointer place-items-center rounded-control border border-transparent px-2 hover:border-faint hover:text-accent",
-        h.props.phone ? "min-h-switch text-13" : "h-6 text-12",
-        current?.visibility === "public" || current?.status === "failed"
-          ? "text-warn"
-          : "text-muted",
+        h.props.mode === undefined
+          ? cx(buttonClass("secondary"), loud && "text-warn")
+          : cx(
+              "grid flex-none cursor-pointer place-items-center rounded-control border border-transparent px-2 hover:border-faint hover:text-accent",
+              h.props.phone ? "min-h-switch text-13" : "h-6 text-12",
+              loud ? "text-warn" : "text-muted",
+            ),
       )
       .attr("type", "button")
       .attr("id", triggerId)

@@ -69,7 +69,7 @@ export async function run(s: System) {
   try {
     const at = s.base
     await s.tool("set_gateway_settings", { redirectBase: at })
-    await page.goto(`${at}/settings/connections/gateway`)
+    await page.goto(`${at}/connections`)
     const press = async (label: string) => {
       await page.waitForFunction(
         (label) => {
@@ -92,12 +92,12 @@ export async function run(s: System) {
       )
       await page.type(`[id="${await id.jsonValue()}"]`, text)
     }
-    await press("Add server")
+    await press("Add app")
     await type("Server ID", "orchard")
     await type("Name", "Orchard")
     await type("Server URL", fake.url)
     await page.waitForFunction(() => document.body.textContent?.includes("Detected: OAuth."))
-    await press("Save server")
+    await press("Save app")
     // Saving signs in by itself, and the list hears of it with no reload.
     await page.waitForSelector("::-p-aria(Orchard, connected: details for orchard)", {
       timeout: 30_000,
