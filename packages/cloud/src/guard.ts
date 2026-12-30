@@ -6,7 +6,7 @@
 // It holds the machine's alarm too: an object inside another (a facet) can set none.
 import { DurableObject } from "cloudflare:workers"
 import { createHash } from "node:crypto"
-import { sealingKey } from "./address.ts"
+import { askerOf, sealingKey } from "./address.ts"
 import { Ledger } from "./agents/ledger.ts"
 import { netOf } from "./shell/relay.ts"
 import type { Browser } from "./browser/browser.ts"
@@ -143,6 +143,8 @@ export class Guard extends DurableObject<Env> {
       const joined = this.shell.join(request)
       if (joined) return joined
     }
+    const about = await this.aboutBrowser(request)
+    if (about) return about
     return (
       (await joinLive(request, this.ctx, () => this.machine().fleet())) ??
       this.machine().fetch(request)
@@ -227,6 +229,18 @@ export class Guard extends DurableObject<Env> {
     return BROWSER && BROWSERS && mostOf(this.env, id).browser_minutes > 0
       ? BROWSERS.getByName(id)
       : undefined
+  }
+  /** What Settings shows of it and does with it, for the person's own page alone. */
+  private async aboutBrowser(request: Request): Promise<Response | undefined> {
+    const url = new URL(request.url)
+    if (!/^\/api\/browser(\/forget)?$/.test(url.pathname)) return undefined
+    const { browser } = this
+    if (!browser || askerOf(url) !== "person") return new Response("not found", { status: 404 })
+    const forgets = url.pathname.endsWith("/forget")
+    if (request.method !== (forgets ? "POST" : "GET"))
+      return Response.json({ error: `${forgets ? "POST" : "GET"} only` }, { status: 405 })
+    if (forgets) await browser.forgetSignIns()
+    return Response.json({ ...this.limits.browserToday(), kept: await browser.keeps() })
   }
   /** Why nobody opens it now, or null. */
   browses(): string | null {

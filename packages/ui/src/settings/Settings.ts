@@ -1,7 +1,7 @@
 import { Icon } from "../icons.ts"
 import type { Html } from "effect/ui/html"
 import { machineOf, ownAgents, isTerminal } from "../domain/fleet.ts"
-import { agentsInTerminals } from "../machines/machines.ts"
+import { agentsInTerminals, says } from "../machines/machines.ts"
 import { GatewaySection } from "../gateway/GatewaySection.ts"
 import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
@@ -13,6 +13,7 @@ import { AgentsSection } from "./AgentsSection.ts"
 import { AllowedToolsPanel } from "./AllowedToolsPanel.ts"
 import { AlertsSection } from "./AlertsSection.ts"
 import { Appearance, ThemeBench, Themes } from "./Appearance.ts"
+import { BrowserPanel } from "./BrowserPanel.ts"
 import { CalendarPanel } from "./CalendarPanel.ts"
 import { CloudflarePanel } from "./CloudflarePanel.ts"
 import { LinkedVaultsPanel } from "./LinkedVaultsPanel.ts"
@@ -106,6 +107,7 @@ const Section = (
       return SettingList(
         h,
         linked() && LinkPanel(h, { props: {} }),
+        says("GET browser") && BrowserPanel(h, { props: {} }),
         ConnectionPages(h, { props: {} }),
         LinkedVaultsPanel(h, { props: { open }, onEmit }),
         CalendarPanel(h, { props: { open, now: model.now }, onEmit }),
