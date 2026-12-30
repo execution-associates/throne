@@ -5,6 +5,7 @@ import { machineUrl, openUrl } from "../src/address.ts"
 import { times } from "../src/browser/browser.ts"
 import { outside } from "../src/shell/relay.ts"
 import type { Asked, Spent } from "../src/agents/model.ts"
+import type { OwnTerms } from "../src/limits.ts"
 import { Net as Real } from "../src/jobs/host.ts"
 export { AgentHost, Browser, Door, Guard, Host, Measured } from "../src/worker.ts"
 
@@ -124,6 +125,9 @@ export class TestMeter extends WorkerEntrypoint<Env> {
   }
   async spent(spent: Spent) {
     await this.tell("spent", spent)
+  }
+  async browser(of: object) {
+    return (await this.tell("browser", of)) as unknown as OwnTerms | null
   }
   async browsed(of: object) {
     await this.tell("browsed", of)

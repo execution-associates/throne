@@ -2,6 +2,7 @@
 // list, the admin's Web Push devices, Access (the Cloudflare connection,
 // admins, session length, each bot's application) and a bot's people. Each
 // is an `/api` route and an MCP tool of the same name (`actions.ts`).
+import { changed } from "./since-read.ts"
 import { keepLibraryPage, moveLibraryPage, rotateLibraryPage } from "./library.ts"
 import { join } from "node:path"
 import type { ClaudeTheme } from "./claude-theme.ts"
@@ -615,14 +616,23 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
     action({
       name: "update_appearance",
       description:
-        "Replace the UI's appearance whole: the mode, the light and dark themes, each theme's preferences. The person's own themes it carries are written to their files in ~/.config/throne/themes when they differ from what throne served; none is deleted here (delete_theme does that).",
+        "Set the UI's appearance: the mode, the light and dark themes, each theme's preferences. The person's own themes it carries are written to their files in ~/.config/throne/themes when they differ from what throne served; none is deleted here (delete_theme does that).",
       method: "PUT",
       path: "appearance",
-      input: S.Struct({ appearance: Appearance, themes: S.Array(Theme) }),
-      run: async ({ appearance: sent, themes }) => {
-        const appearance = inCurrentNames(sent)
+      input: S.Struct({
+        appearance: Appearance,
+        themes: S.Array(Theme),
+        was: S.optional(
+          Appearance.annotate({
+            description:
+              "For a page: the appearance before what it changed. Only what differs from it is changed.",
+          }),
+        ),
+      }),
+      run: async ({ appearance: given, themes, was }) => {
+        const sent = inCurrentNames(given)
         if (themes.length > themesLimit) throw new ActionError(`at most ${themesLimit} themes`)
-        const wrong = textProblem(appearance.text)
+        const wrong = textProblem(sent.text)
         if (wrong) throw new ActionError(wrong)
         const ids = new Set<string>()
         for (const theme of themes) {
@@ -637,15 +647,25 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
           if (ids.has(id)) throw new ActionError(`two themes are ${id}`)
           ids.add(id)
         }
-        const value = JSON.stringify({ appearance })
-        if (value.length > storedLimit) throw new ActionError("the appearance is too large to keep")
         // Themes still in the row (a throne before files) move first, so this write keeps none.
         await readStoredAppearance(store, themeStore)
-        await store.run(
-          "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-          appearanceKey,
-          value,
-        )
+        const appearance = await store.tx(async () => {
+          const now = (await readStoredAppearance(store, themeStore)) as typeof sent
+          // Of one thing changed on two screens the later press holds. A page of an earlier throne
+          // sends all of it, and what isn't there may be meant: a theme's own preferences are not.
+          const next = was
+            ? (changed(inCurrentNames(was), sent, now) as typeof sent)
+            : { ...sent, prefs: { ...now.prefs, ...sent.prefs } }
+          const value = JSON.stringify({ appearance: next })
+          if (value.length > storedLimit)
+            throw new ActionError("the appearance is too large to keep")
+          await store.run(
+            "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            appearanceKey,
+            value,
+          )
+          return next
+        })
         const refused = themeStore.saveFromPage(themes)
         void deps.claudeTheme?.sync()
         if (refused.length > 0) throw new ActionError(`not saved: ${refused.join(" · ")}`)

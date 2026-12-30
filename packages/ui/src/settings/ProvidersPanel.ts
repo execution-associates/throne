@@ -42,7 +42,10 @@ export const ProvidersPanelMessage = UiSchema.TaggedEnum({
   Edited: { slot: Slot, value: Schema.String },
   Submitted: {},
   SucceededSave: { text: Schema.String },
-  Failed: { reason: Schema.String },
+  /** The list that this page is given is another now. */
+  SawProviders: {},
+  /** `moved`: it was changed somewhere else meanwhile, so the list is read again. */
+  Failed: { reason: Schema.String, moved: Schema.optionalKey(Schema.Boolean) },
   ClickedRemove: { name: Schema.String },
   ClickedKeep: {},
   ClickedConfirmRemove: { name: Schema.String },
@@ -52,6 +55,7 @@ export const ProvidersPanelMessage = UiSchema.TaggedEnum({
   ToggledFound: { id: Schema.String },
   ClickedManual: {},
   ClickedRefresh: { name: Schema.String },
+  FailedRefresh: { name: Schema.String },
   SucceededRefresh: { name: Schema.String, added: Schema.Number, gone: Schema.Number },
 })
 const M = ProvidersPanelMessage
@@ -69,22 +73,24 @@ export const SetAvailable = Command.make(
 )
 
 /**
- * Sends the saved providers whole (the detected ones never go, the server keeps
- * them out), then switches off the models a person unticked when adding one.
+ * Sends the saved providers as they are to be, and as they were read: throne changes what
+ * differs, and keeps what was added or read anew elsewhere meanwhile. An earlier throne looks at
+ * the first alone. Then the models that a person unticked when adding one are switched off.
  */
 export const SaveProviders = Command.make(
   "settings/SaveProviders",
   {
     args: {
       providers: Schema.Array(Provider),
+      was: Schema.Array(Provider),
       text: Schema.String,
       off: Schema.optionalKey(Schema.Array(Schema.String)),
     },
   },
-  ({ providers, text, off }) =>
+  ({ providers, was, text, off }) =>
     Effect.promise(async () => {
-      const answer = await request("PUT", "/api/providers", { providers })
-      if (!answer.ok) return M.Failed({ reason: answer.reason })
+      const answer = await request("PUT", "/api/providers", { providers, was })
+      if (!answer.ok) return M.Failed({ reason: answer.reason, moved: answer.status === 409 })
       for (const model of off ?? []) {
         const set = await request("POST", "/api/providers/available", { model, available: false })
         if (!set.ok) return M.Failed({ reason: `${model} stayed on: ${set.reason}` })
@@ -121,7 +127,11 @@ export const RefreshModels = Command.make(
   ({ name, before }) =>
     Effect.promise(async () => {
       const answer = await request("POST", `/api/providers/${encodeURIComponent(name)}/refresh`, {})
-      if (!answer.ok) return M.Failed({ reason: `${name}: ${answer.reason}` })
+      // Throne notes why with the provider, whose row says it; that it didn't answer is said here.
+      if (!answer.ok)
+        return answer.status === 0
+          ? M.Failed({ reason: `${name}: ${answer.reason}` })
+          : M.FailedRefresh({ name })
       const models =
         (answer.body as { provider?: { models?: ReadonlyArray<{ id: string; gone?: boolean }> } })
           .provider?.models ?? []
@@ -133,6 +143,54 @@ export const RefreshModels = Command.make(
       })
     }),
 )
+
+const draftOf = (provider: Provider): Draft => ({
+  name: provider.name,
+  api: provider.api === "anthropic" ? "anthropic" : "openai-chat",
+  baseUrl: provider.baseUrl,
+  key: isKept(provider) ? "" : provider.key,
+  models: "",
+})
+/**
+ * The form once what it was filled from is another: what the person typed stays, and the rest is how
+ * it is now. A key that they typed was for the address that stood over it, and so were the models
+ * found there, so they go where that is another now. One that is gone by now is made anew when it is saved.
+ */
+const refilled = <
+  M extends {
+    editing: string | null
+    read: Provider | null
+    gone: boolean
+    draft: Draft
+    manual: boolean
+    found: ReadonlyArray<unknown> | null
+    findError: string | null
+  },
+>(
+  model: M,
+  providers: ReadonlyArray<Provider>,
+): M => {
+  if (model.editing === null || model.read === null) return model
+  const now = providers.find((one) => one.name === model.read!.name) ?? null
+  if (now === null) {
+    if (model.gone) return model
+    // Its models are as good as typed by hand, so that it can be saved as it stands.
+    const models = [...new Set([model.draft.models, ...model.read.models.map((one) => one.id)])]
+      .filter((one) => one !== "")
+      .join(", ")
+    return { ...model, gone: true, manual: true, draft: { ...model.draft, models } }
+  }
+  const [was, is] = [draftOf(model.read), draftOf(now)]
+  const draft = Object.fromEntries(
+    Object.entries(model.draft).map(([slot, value]) => [
+      slot,
+      value === was[slot as keyof Draft] ? is[slot as keyof Draft] : value,
+    ]),
+  ) as Draft
+  const next = { ...model, read: now, gone: false, draft }
+  if (draft.baseUrl === model.draft.baseUrl && draft.api === model.draft.api) return next
+  return { ...next, draft: { ...draft, key: is.key }, found: null, findError: null }
+}
 
 const blank: Draft = { name: "", api: "openai-chat", baseUrl: "", key: "", models: "" }
 
@@ -153,11 +211,20 @@ const newForDays = 7
 const isNew = (model: { addedAt?: string | undefined }, now: number): boolean =>
   model.addedAt !== undefined && now - Date.parse(model.addedAt) < newForDays * 86_400_000
 
-/** "read 12m ago", or why the last read failed. */
+/** Why its models couldn't be read, in words; what was answered, or wasn't, is behind Details. */
+const troubleOf = (error: string): string =>
+  /could not be reached|did not answer/.test(error)
+    ? "This address can't be reached. Is it right?"
+    : /answered (401|403)\b/.test(error)
+      ? "It doesn't take this key. Is it right?"
+      : /has no model list/.test(error)
+        ? "This address has no list of models. Is it right? If so, name its models by hand."
+        : "Its list of models couldn't be read."
+
+/** "read 12m ago". */
 const refreshedText = (provider: Provider, now: number): string | undefined => {
   const last = provider.refreshed
-  if (!last) return undefined
-  if (last.error) return `Couldn't refresh: ${last.error}`
+  if (!last || last.error) return undefined
   const minutes = Math.max(0, Math.round((now - Date.parse(last.at)) / 60_000))
   return minutes < 1
     ? "List read just now"
@@ -203,6 +270,12 @@ export const ProvidersPanel = Html.component({
     open: Schema.NullOr(Schema.String),
     /** The form: "new", or the name being edited; null when closed. */
     editing: Schema.NullOr(Schema.String),
+    /** What the form was filled from; null for a new one. */
+    read: Schema.NullOr(Provider),
+    /** That one is gone by now: saving makes it anew. */
+    gone: Schema.Boolean,
+    /** It was changed somewhere else meanwhile: the form is to be filled from how it is now. */
+    moved: Schema.Boolean,
     draft: Draft,
     busy: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
@@ -225,6 +298,9 @@ export const ProvidersPanel = Html.component({
     $.set({
       open: null,
       editing: null,
+      read: null,
+      gone: false,
+      moved: false,
       draft: blank,
       busy: false,
       error: null,
@@ -235,6 +311,8 @@ export const ProvidersPanel = Html.component({
       manual: false,
       refreshing: [],
     }),
+  onPropsChange: (props, previous) =>
+    props.providers !== previous.providers ? M.SawProviders() : undefined,
   update: {
     ToggledModels: ($, { name }) => $.evolve({ open: (open) => (open === name ? null : name) }),
     ToggledAvailable: ($, { model, available }) =>
@@ -247,6 +325,9 @@ export const ProvidersPanel = Html.component({
     ClickedAdd: ($) =>
       $.evolve({
         editing: "new",
+        read: null,
+        gone: false,
+        moved: false,
         draft: blank,
         error: null,
         found: null,
@@ -258,17 +339,14 @@ export const ProvidersPanel = Html.component({
       if (!provider || provider.api === "codex" || provider.api === "subscription") return $.model
       return $.evolve({
         editing: name,
+        read: provider,
+        gone: false,
+        moved: false,
         error: null,
         found: null,
         findError: null,
         manual: false,
-        draft: {
-          name: provider.name,
-          api: provider.api,
-          baseUrl: provider.baseUrl,
-          key: isKept(provider) ? "" : provider.key,
-          models: "",
-        },
+        draft: draftOf(provider),
       })
     },
     ClickedCancel: ($) => $.evolve({ editing: null }),
@@ -325,6 +403,10 @@ export const ProvidersPanel = Html.component({
         RefreshModels.make({ name, before }),
       )
     },
+    FailedRefresh: ($, { name }) =>
+      $.evolve({ refreshing: (all) => all.filter((one) => one !== name) }).emit(
+        SettingsSectionEvents.Changed({ what: "providers" }),
+      ),
     SucceededRefresh: ($, { name, added, gone }) =>
       $.evolve({ refreshing: (all) => all.filter((one) => one !== name) }).emit(
         SettingsSectionEvents.Changed({ what: "providers" }),
@@ -347,8 +429,12 @@ export const ProvidersPanel = Html.component({
         return $.evolve({ error: "A name is lowercase letters, digits and hyphens." })
       if (!/^https?:\/\//.test(draft.baseUrl.trim()))
         return $.evolve({ error: "The endpoint is an http:// or https:// address." })
-      const before = saved($.props.providers)
-      const kept = before.find((one) => one.name === editing)
+      const read = $.model.read
+      // The one that is edited as the form was filled from it: what became of it since is throne's to say.
+      const edited = editing === "new" ? undefined : editing
+      const others = saved($.props.providers).filter((one) => one.name !== edited)
+      const kept = read === null || $.model.gone ? undefined : saved([read])[0]
+      const before = kept ? [...others, kept] : others
       const found = $.model.found ?? []
       // Every model found is saved, so a later refresh does not offer it again as
       // new; the unticked ones are switched off. Editing without asking again keeps
@@ -368,18 +454,15 @@ export const ProvidersPanel = Html.component({
         name,
         api: draft.api,
         baseUrl: draft.baseUrl.trim().replace(/\/+$/, ""),
-        key: draft.key.trim() || keptFor(before, editing),
+        key: draft.key.trim() || (kept && isKept(kept) ? kept.key : ""),
         ...(kept?.headers ? { headers: kept.headers } : {}),
         // A model kept keeps what throne knew of it (its window, its reasoning).
         models: ids.map((id) => kept?.models.find((one) => one.id === id) ?? { id }),
       }
-      const providers =
-        editing === "new"
-          ? [...before, provider]
-          : before.map((one) => (one.name === editing ? provider : one))
+      const providers = [...others, provider]
       const off = found.filter((one) => !one.on).map((one) => `${name}/${one.id}`)
       return $.evolve({ busy: true, error: null }).run(
-        SaveProviders.make({ providers, text: `Saved ${name}`, off }),
+        SaveProviders.make({ providers, was: before, text: `Saved ${name}`, off }),
       )
     },
     SucceededSave: ($, { text }) =>
@@ -387,13 +470,25 @@ export const ProvidersPanel = Html.component({
         SettingsSectionEvents.Changed({ what: "providers" }),
         SettingsSectionEvents.Noticed({ text }),
       ),
-    Failed: ($, { reason }) => $.evolve({ busy: false, refreshing: [], error: reason }),
+    Failed: ($, { reason, moved }) => {
+      if (!moved) return $.evolve({ busy: false, refreshing: [], error: reason })
+      return $.set({
+        ...refilled($.model, $.props.providers),
+        busy: false,
+        refreshing: [],
+        error: reason,
+        moved: true,
+      }).emit(SettingsSectionEvents.Changed({ what: "providers" }))
+    },
+    SawProviders: ($) =>
+      $.model.moved ? $.set({ ...refilled($.model, $.props.providers), moved: false }) : $.model,
     ClickedRemove: ($, { name }) => $.evolve({ confirming: name }),
     ClickedKeep: ($) => $.evolve({ confirming: null }),
     ClickedConfirmRemove: ($, { name }) =>
       $.evolve({ confirming: null, busy: true }).run(
         SaveProviders.make({
           providers: saved($.props.providers).filter((one) => one.name !== name),
+          was: saved($.props.providers),
           text: `Removed ${name}`,
         }),
       ),
@@ -463,8 +558,23 @@ export const ProvidersPanel = Html.component({
             rows: providers.map((provider) => {
               const on = provider.models.filter((one) => one.available !== false).length
               const found = provider.api === "subscription" || provider.api === "codex"
+              const error = found ? undefined : provider.refreshed?.error
               return {
                 key: provider.name,
+                ...(error && {
+                  under: h.div
+                    .class("provider-trouble flex flex-col gap-1 text-12")
+                    .children(
+                      h.p.class("text-bad").children(troubleOf(error)),
+                      h.details.children(
+                        h.summary
+                          .class("w-fit cursor-pointer text-muted hover:text-strong")
+                          .attr("aria-label", `Details of ${provider.name}'s error`)
+                          .children("Details"),
+                        h.p.class("pt-1 font-mono wrap-anywhere text-muted").children(error),
+                      ),
+                    ),
+                }),
                 cells: [
                   h.span
                     .class("text-13 font-medium text-strong")
@@ -492,13 +602,7 @@ export const ProvidersPanel = Html.component({
                       Trunc(h, sourceOf(provider), "font-mono text-12 text-muted"),
                       !found &&
                         refreshedText(provider, now) !== undefined &&
-                        h.span
-                          .class(
-                            provider.refreshed?.error
-                              ? "text-12 text-ansi-red"
-                              : "text-12 text-muted",
-                          )
-                          .children(refreshedText(provider, now)!),
+                        h.span.class("text-12 text-muted").children(refreshedText(provider, now)!),
                     ),
                   h.span
                     .class("text-13 whitespace-nowrap")

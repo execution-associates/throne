@@ -339,18 +339,25 @@ export class MachineSetup {
    */
   private async pastFirstRun() {
     const file = '"${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"'
-    const { out } = await this.sh(`cat ${file} 2>/dev/null || true`)
-    let held: Record<string, unknown> = {}
-    try {
-      if (out.trim() !== "") held = JSON.parse(out) as Record<string, unknown>
-    } catch {
-      return
+    // One that runs already writes it too: only what says the same as when it was read is replaced.
+    const sum = `{ cat ${file} 2>/dev/null || true; } | cksum`
+    for (let tries = 0; tries < 10; tries++) {
+      const { out } = await this.sh(`${sum} && { cat ${file} 2>/dev/null || true; }`)
+      const [was = "", ...lines] = out.split("\n")
+      const text = lines.join("\n")
+      let held: Record<string, unknown> = {}
+      try {
+        if (text.trim() !== "") held = JSON.parse(text) as Record<string, unknown>
+      } catch {
+        return
+      }
+      if (held.hasCompletedOnboarding === true) return
+      const { out: said } = await this.sh(
+        `umask 077 && t=${file}.throne.$$ && cat > "$t" && if [ "$(${sum})" = '${was}' ]; then mv -f "$t" ${file} && echo done; else rm -f "$t"; fi`,
+        `${JSON.stringify({ ...held, hasCompletedOnboarding: true }, null, 2)}\n`,
+      )
+      if (said.includes("done")) return
     }
-    if (held.hasCompletedOnboarding === true) return
-    await this.sh(
-      `umask 077 && cat > ${file}.throne && mv -f ${file}.throne ${file}`,
-      `${JSON.stringify({ ...held, hasCompletedOnboarding: true }, null, 2)}\n`,
-    )
   }
 
   // ---- what new agents use ----
@@ -640,12 +647,19 @@ export class MachineSetup {
       // omp's file first: it is the one that can refuse.
       const kept = { name, model: id, secret }
       const next = [...mine.filter((one) => one.name !== name), kept]
-      const all = [...saved.filter((one) => one.name !== name), provider]
-      await this.writeOmp(next, all)
+      const withIt = (list: ReadonlyArray<Provider>) => [
+        ...list.filter((one) => one.name !== name),
+        provider,
+      ]
+      await this.writeOmp(next, withIt(saved))
       await this.deps.secrets.set({ name: secret, value: key, note: `The key for ${to.host}` })
-      await saveProviders(this.deps.db, all)
+      const { db } = this.deps
+      await db.tx(async () => saveProviders(db, withIt(await listProviders(db))))
       forgetKeys(name)
-      await this.change(({ pending: _pending, ...rest }) => ({ ...rest, providers: next }))
+      await this.change(({ pending: _pending, ...rest }) => ({
+        ...rest,
+        providers: [...rest.providers.filter((one) => one.name !== name), kept],
+      }))
       await this.dropKey(pendingSecret)
       this.deps.forgetOmpModels()
       if ((await this.look()).claude.installed) await this.pastFirstRun()
@@ -674,11 +688,12 @@ export class MachineSetup {
     const kept = await this.kept()
     const one = kept.providers.find((each) => each.name === name)
     if (!one) throw new ActionError("no such provider", 404)
-    const next = kept.providers.filter((each) => each.name !== name)
-    const saved = (await listProviders(this.deps.db)).filter((each) => each.name !== name)
-    await this.writeOmp(next, saved)
-    await saveProviders(this.deps.db, saved)
-    await this.change((now) => ({ ...now, providers: next }))
+    const { db } = this.deps
+    const without = <A extends { name: string }>(list: ReadonlyArray<A>) =>
+      list.filter((each) => each.name !== name)
+    await this.writeOmp(without(kept.providers), without(await listProviders(db)))
+    await db.tx(async () => saveProviders(db, without(await listProviders(db))))
+    await this.change((now) => ({ ...now, providers: without(now.providers) }))
     await this.dropKey(one.secret)
     this.deps.forgetOmpModels()
     // Nothing starts on what is gone, even when nothing else is connected.

@@ -679,11 +679,11 @@ test("a one-off whose bot is away waits, its run asleep, and fires once the bot 
     await tool("job_create", {
       name: "later",
       message: "Now.",
-      once_at: new Date(Date.now() + 1500).toISOString(),
+      once_at: new Date(Date.now() + 5000).toISOString(),
       time_zone: "UTC",
     })
   ).json.job.id as string
-  await Bun.sleep(1600)
+  await Bun.sleep(5100)
   await new JobClock(jobs, runner, () => {}).tick()
   const [run] = await jobs.runs({ job: id })
   await eventually(async () => (await jobs.run(run!.id))?.status === "waiting")

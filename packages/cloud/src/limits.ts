@@ -46,6 +46,8 @@ export interface Most {
   readonly shell_mb: number
   /** How long its browser may be open in a day (browser/browser.ts). None at 0: it has no browser. */
   readonly browser_minutes: number
+  /** The same for a month: the smaller of the two holds. */
+  readonly browser_month_minutes: number
 }
 export const careful: Most = {
   runs: 2000,
@@ -70,6 +72,8 @@ export const careful: Most = {
   shell_ssh_hosts: 10,
   shell_mb: 5000,
   browser_minutes: 60,
+  // All of a month: the day's alone holds where nobody says otherwise.
+  browser_month_minutes: 44_640,
 }
 export type Limit = keyof Most
 
@@ -123,8 +127,33 @@ export interface Refusal extends Pick<Reached, "why" | "until"> {
    */
   readonly soon?: true
 }
-/** A method that the deployment's `METER` may have. Nothing of what the machine holds is in it. */
+/** What one account may of something, where that differs by account. */
+export interface OwnTerms {
+  readonly limits: Partial<Record<Limit, number>>
+  /** What was used before this doesn't count, and when what may be used begins anew; null: never. */
+  readonly since: number
+  readonly until: number | null
+}
+/** What an account's own terms may set, by the method of `METER` that says them. */
+const ownLimits = {
+  browser: ["browser_minutes", "browser_month_minutes"],
+} as const satisfies Record<string, ReadonlyArray<Limit>>
+/** For how long what the meter said last holds while it doesn't answer. */
+const holdsMs = 3_600_000
+/** How long the browser was open, and may be, in minutes. */
+export interface BrowserTime {
+  readonly minutes: number
+  readonly most: number
+  readonly month: {
+    readonly minutes: number
+    readonly most: number
+    readonly until: number | null
+  } | null
+}
+/** Methods that the deployment's `METER` may have. Nothing of what the machine holds is in it. */
 interface Reports {
+  /** What this machine's browser may; null for what `LIMITS` says. */
+  browser?(of: { machine: string }): Promise<OwnTerms | null>
   limited?(of: { machine: string; limit: Limit; most: number; until: number | null }): Promise<void>
 }
 
@@ -141,6 +170,8 @@ const dayMs = 86_400_000
 /** Of the shell's megabytes and the browser's minutes: after so many of them its person hears that they come to an end. */
 const nearly = 0.8
 const dayOf = (at: number) => Math.floor(at / dayMs)
+const dateOf = (at: number) =>
+  new Date(at).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric" })
 
 export const atOnce = (most: Most): Reached => ({
   limit: "runs_at_once",
@@ -193,6 +224,8 @@ const tables = [
   // What jobs' own checks of who calls computed (`check`): of which job, and whether for a caller that was
   // let in lately.
   "CREATE TABLE IF NOT EXISTS limits_checks (day INTEGER NOT NULL, job TEXT NOT NULL, known INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (day, job, known))",
+  // What the meter said last (`asked`).
+  "CREATE TABLE IF NOT EXISTS limits_terms (what TEXT PRIMARY KEY, at INTEGER NOT NULL, own TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS limits_told (name TEXT PRIMARY KEY, day INTEGER NOT NULL)",
 ]
 /** What a day counts beside: added to a table that may be from before it was. */
@@ -261,8 +294,8 @@ export class Limits {
       )
       .toArray()
     if (row) return { day, ...row }
-    // A new day: of those before nothing is asked any more.
-    sql.exec("DELETE FROM limits_days WHERE day<?", day)
+    // A new day: of those before only the browser's time is asked, which may count for good.
+    sql.exec("DELETE FROM limits_days WHERE day<? AND browser_ms=0", day)
     for (const table of ["limits_runs", "limits_uses", "limits_checks"])
       sql.exec(`DELETE FROM ${table} WHERE day<?`, day - 1)
     sql.exec("INSERT INTO limits_days(day) VALUES(?)", day)
@@ -640,62 +673,158 @@ export class Limits {
     return true
   }
 
-  /** Its browser was open for so much longer. Why it may not go on, or be opened, now; null when it may. */
-  browser(ms: number): string | null {
-    const { most } = this
-    const { day } = this.today()
+  /**
+   * What this machine may of `what`, by the meter where it says so. While that doesn't answer, what it
+   * said last holds for an hour, and then what `LIMITS` says. A 0 in it holds until the meter says
+   * otherwise: what somebody switched off doesn't come back by a failure.
+   */
+  private async asked(what: keyof typeof ownLimits): Promise<{ may: Most; terms: OwnTerms }> {
     const { sql } = this.storage
-    sql.exec("UPDATE limits_days SET browser_ms=browser_ms+? WHERE day=?", ms, day)
-    const [row] = sql
-      .exec<{ browser_ms: number }>("SELECT browser_ms FROM limits_days WHERE day=?", day)
-      .toArray()
-    const all = most.browser_minutes * 60_000
-    if (row!.browser_ms >= all)
+    const now = this.now()
+    const meter = this.env.METER as Reports | undefined
+    let own: OwnTerms | null = null
+    if (meter)
+      try {
+        own = await inTime(Promise.resolve(meter[what]!({ machine: this.machine })), 10_000)
+        sql.exec(
+          "INSERT INTO limits_terms(what,at,own) VALUES(?,?,?) ON CONFLICT(what) DO UPDATE SET at=excluded.at, own=excluded.own",
+          what,
+          now,
+          JSON.stringify(own),
+        )
+      } catch (error) {
+        // A binding has every name, and says only once it is called that there is none.
+        if (!/does not implement|is not a function/.test(String(error))) {
+          console.error(`the meter did not say what the ${what} may:`, String(error))
+          const [had] = sql
+            .exec<{ at: number; own: string }>("SELECT at,own FROM limits_terms WHERE what=?", what)
+            .toArray()
+          own = had ? (JSON.parse(had.own) as OwnTerms | null) : null
+          if (own && had!.at <= now - holdsMs && !Object.values(own.limits).includes(0)) own = null
+          // Of a time that is over: what was used in it is no part of what may be used now.
+          if (own && own.until !== null && own.until <= now) own = null
+        }
+      }
+    const day = new Date(now)
+    const month = (of: number) => Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + of)
+    const terms = own ?? { limits: {}, since: month(0), until: month(1) }
+    const may: Record<string, number> = { ...this.most }
+    for (const name of ownLimits[what]) {
+      const said = terms.limits[name]
+      if (typeof said === "number" && Number.isFinite(said) && said >= 0) may[name] = said
+    }
+    return { may: may as unknown as Most, terms }
+  }
+
+  /** How long it was open today, and in the days from `since` on. */
+  private browserMs(since: number): { today: number; month: number } {
+    const { day } = this.today()
+    return this.storage.sql
+      .exec<{ today: number; month: number }>(
+        "SELECT coalesce(sum(CASE WHEN day=? THEN browser_ms END),0) AS today, coalesce(sum(CASE WHEN day>=? THEN browser_ms END),0) AS month FROM limits_days",
+        day,
+        dayOf(since),
+      )
+      .toArray()[0]!
+  }
+  /** Its browser was open for so much longer. Why it may not go on, or be opened, now; null when it may. */
+  async browser(ms: number): Promise<string | null> {
+    // Counted before anybody is asked: what is asked may fail.
+    this.storage.sql.exec(
+      "UPDATE limits_days SET browser_ms=browser_ms+? WHERE day=?",
+      ms,
+      this.today().day,
+    )
+    const { may, terms } = await this.asked("browser")
+    const { browser_minutes: ofDay, browser_month_minutes: ofMonth } = may
+    if (ofDay === 0) return "Your agents' browser is switched off here."
+    if (ofMonth === 0) return "Your agents' browser has no time left here."
+    const { today, month } = this.browserMs(terms.since)
+    const period = dayOf(terms.since)
+    const { until } = terms
+    const inAll = until === null ? "in all" : "this month"
+    // First what ends for longer.
+    if (month >= ofMonth * 60_000)
+      return this.refused(
+        {
+          limit: "browser_month_minutes",
+          most: ofMonth,
+          why: `Your agents' browser was open for ${some(ofMonth, "minute")} ${inAll}, and that is all it has. ${until === null ? "A plan has more." : `It works again on ${dateOf(until)}.`}`,
+          until,
+        },
+        period,
+      ).why
+    if (today >= ofDay * 60_000)
       return this.refused({
         limit: "browser_minutes",
-        most: most.browser_minutes,
-        why: `Your agents' browser was open for ${some(most.browser_minutes, "minute")} today, and that is all for one day. It works again from 00:00 UTC.`,
-        until: (day + 1) * dayMs,
+        most: ofDay,
+        why: `Your agents' browser was open for ${some(ofDay, "minute")} today, and that is all for one day. It works again from 00:00 UTC.`,
+        until: (dayOf(this.now()) + 1) * dayMs,
       }).why
-    if (row!.browser_ms >= all * nearly)
+    if (month >= ofMonth * 60_000 * nearly)
+      this.nearlySpent(
+        "browser_month_minutes",
+        `Your agents' browser was open for ${many(Math.floor(month / 60_000))} of the ${some(ofMonth, "minute")} it has ${inAll}. After that it is closed${until === null ? ", and a plan has more" : ` until ${dateOf(until)}`}.`,
+        ofMonth,
+        period,
+      )
+    if (today >= ofDay * 60_000 * nearly)
       this.nearlySpent(
         "browser_minutes",
-        `Your agents' browser was open for ${many(most.browser_minutes * nearly)} of the ${some(most.browser_minutes, "minute")} it has for today. After that it is closed until 00:00 UTC.`,
+        `Your agents' browser was open for ${many(Math.floor(today / 60_000))} of the ${some(ofDay, "minute")} it has for today. After that it is closed until 00:00 UTC.`,
+        ofDay,
       )
     return null
   }
 
-  /** For how many minutes it was open today, and may be. */
-  browserToday(): { minutes: number; most: number } {
-    const { day } = this.today()
-    const [row] = this.storage.sql
-      .exec<{ browser_ms: number }>("SELECT browser_ms FROM limits_days WHERE day=?", day)
-      .toArray()
-    const most = this.most.browser_minutes
-    return { minutes: Math.min(most, Math.ceil((row?.browser_ms ?? 0) / 60_000)), most }
+  /** For how many minutes it was open, and may be: today, and in the month where that is the narrower. */
+  async browserToday(): Promise<BrowserTime> {
+    const { may, terms } = await this.asked("browser")
+    const { browser_minutes: most, browser_month_minutes: ofMonth } = may
+    const used = this.browserMs(terms.since)
+    const minutes = (ms: number, of: number) => Math.min(of, Math.ceil(ms / 60_000))
+    return {
+      minutes: minutes(used.today, most),
+      most,
+      month:
+        ofMonth < most * 31
+          ? { minutes: minutes(used.month, ofMonth), most: ofMonth, until: terms.until }
+          : null,
+    }
   }
 
-  /** The person hears while there is still some left, once a day; the deployment hears of the end alone. */
-  private nearlySpent(limit: Limit, why: string): void {
-    void this.once(`person:${limit}:nearly`, () =>
-      this.tell({ limit, most: this.most[limit], why, until: null, nearly: true }),
+  /**
+   * The person hears while there is still some left, once a day, or in the time that began on `day`; the
+   * deployment hears of the end alone.
+   */
+  private nearlySpent(limit: Limit, why: string, most = this.most[limit], day?: number): void {
+    void this.once(
+      `person:${limit}:nearly`,
+      () => this.tell({ limit, most, why, until: null, nearly: true }),
+      day,
     )
   }
 
-  private refused(no: Reached): Refusal {
-    void this.reached(no)
+  private refused(no: Reached, day?: number): Refusal {
+    void this.reached(no, day)
     return { limit: no.limit, why: no.why, until: no.until }
   }
-  /** A limit is reached: said once a day to the person, and to the deployment. Never rejects. */
-  async reached(of: Reached): Promise<void> {
+  /**
+   * A limit is reached: said once a day, or in the time that began on `day`, to the person and to the
+   * deployment. Never rejects.
+   */
+  async reached(of: Reached, day?: number): Promise<void> {
     await Promise.all([
-      this.once(`person:${of.limit}`, () => this.tell(of)),
-      this.once(`deployment:${of.limit}`, () => this.report(of)),
+      this.once(`person:${of.limit}`, () => this.tell(of), day),
+      this.once(`deployment:${of.limit}`, () => this.report(of), day),
     ])
   }
-  private async once(name: string, work: () => Promise<void>): Promise<void> {
+  private async once(
+    name: string,
+    work: () => Promise<void>,
+    day = dayOf(this.now()),
+  ): Promise<void> {
     const { sql } = this.storage
-    const day = dayOf(this.now())
     if (
       sql.exec("SELECT 1 FROM limits_told WHERE name=? AND day=?", name, day).toArray().length > 0
     )

@@ -29,7 +29,7 @@ import {
   themeJsonSchema,
   themeSchemaPath,
 } from "@throne/protocol"
-import { Effect, type Option, Queue, Schedule, Schema, Stream } from "effect"
+import { Effect, Equal, type Option, Queue, Schedule, Schema, Stream } from "effect"
 import { heardNews, readNow } from "./domain/news.ts"
 import { closeGoneNotifications } from "./domain/notify.ts"
 import { keepHeld } from "./shell/held.ts"
@@ -233,6 +233,7 @@ import {
   UnlockMachine,
 } from "./machines/commands.ts"
 import { hasTerminals, machines, offers } from "./machines/machines.ts"
+import { backTo, wordsFollow } from "./domain/words.ts"
 import { cameForward, noteFront, takeFirst, withKnown } from "./machines/known.ts"
 import { besideChanges, outcomes } from "./machines/watch.ts"
 import {
@@ -498,8 +499,15 @@ const chatCommand = (
   text: string,
   chat: string | null,
   restore: string,
+  owner?: string,
 ) => {
-  const args = { terminal: terminal.address, text, chat, restore }
+  const args = {
+    terminal: terminal.address,
+    text,
+    chat,
+    ...(owner === undefined ? {} : { owner }),
+    restore,
+  }
   if (!shouldQueueChat(terminal)) return SendToTerminal.make(args)
   const transcript = world.transcripts[terminal.address]
   return transcript && !shouldQueueChat(terminal, transcript.records)
@@ -1352,6 +1360,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   pins: [],
   pinRev: 0,
   drafts: {},
+  wordsOf: {},
+  answersOf: {},
   draftMentions: {},
   mention: null,
   mentionModels: {},
@@ -1561,7 +1571,7 @@ export const App = Html.component({
     const fromChanges = first.kind === "agent" && first.tab === "changes"
     const plain: { -readonly [K in keyof AppModel]: AppModel[K] } = {
       // On a page of several machines, what it knows already of the one that has come forward.
-      ...withKnown(initialModel($.props.route, $.props.now)),
+      ...wordsFollow(withKnown(initialModel($.props.route, $.props.now))),
       openAsk: $.props.openAsk ?? null,
       // A reload onto a job's tab is that tab opened, too.
       ...(first.kind === "job" ? { jobTabs: { [first.name]: first.tab } } : {}),
@@ -2238,7 +2248,13 @@ export const App = Html.component({
       const draw = retexture(next)
       const drawn = draw ? $.set(next).run(draw) : $.set(next)
       return next.appearanceStored === "present"
-        ? drawn.run(SaveAppearance.make({ appearance: next.appearance, themes: next.customThemes }))
+        ? drawn.run(
+            SaveAppearance.make({
+              appearance: next.appearance,
+              from: model.appearance,
+              themes: next.customThemes,
+            }),
+          )
         : drawn
     }
 
@@ -3030,7 +3046,7 @@ export const App = Html.component({
           (base, one) => withPane(base, pageOf(one), { selected: "browser", hidden: false }),
           shownKids,
         )
-        const next: AppModel = {
+        const next: AppModel = wordsFollow({
           ...shownSides,
           world: {
             ...world,
@@ -3051,7 +3067,7 @@ export const App = Html.component({
               )
             }),
           ),
-        }
+        })
         const awaiting = model.awaiting
         const arrived =
           awaiting === null
@@ -3118,13 +3134,15 @@ export const App = Html.component({
       case "ChangedMachines": {
         const next = holdCard(
           model,
-          withWorld({
-            others: message.others,
-            machineOrder: message.order,
-            machineNames: message.names,
-            page: message.page,
-            ...(message.front ? { front: message.front } : {}),
-          }),
+          wordsFollow(
+            withWorld({
+              others: message.others,
+              machineOrder: message.order,
+              machineNames: message.names,
+              page: message.page,
+              ...(message.front ? { front: message.front } : {}),
+            }),
+          ),
         )
         // The first word of a machine is what it had already, not what just came.
         const known = new Set((world.others ?? []).filter((one) => one.loaded).map((one) => one.id))
@@ -3294,6 +3312,13 @@ export const App = Html.component({
         }
         return refreshTheme(next)
       }
+      // With what another screen chose since this page read it. Not while there is a newer change
+      // here: that one's answer has both.
+      case "SavedAppearance":
+        return Equal.equals(message.sent, model.appearance) &&
+          !Equal.equals(message.appearance, model.appearance)
+          ? refreshTheme({ ...model, appearance: message.appearance })
+          : model
       case "LostAppearance": {
         const next = message.absent ? { ...model, appearanceStored: "absent" as const } : model
         const draw = retexture(next)
@@ -3719,6 +3744,7 @@ export const App = Html.component({
           ...model,
           picks: clear(model.picks, `${message.id}:`),
           drafts: clear(model.drafts, `answer:${message.id}:`),
+          draftFiles: clear(model.draftFiles, `answer:${message.id}:`),
         }
         return $.set(
           notice(
@@ -4190,8 +4216,8 @@ export const App = Html.component({
       case "ChangedChatFile": {
         const held = model.chatFiles[message.id] ?? []
         const at = held.findIndex((one) => one.key === message.file.key)
-        // A file removed while it was still going stays removed when its upload ends.
-        if (at === -1 && message.file.state !== "sending") return model
+        // A file removed while it was still going stays removed as its upload goes on and ends.
+        if (at === -1 && (message.file.state !== "sending" || message.file.sent > 0)) return model
         const files =
           at === -1
             ? [...held, message.file]
@@ -4241,6 +4267,7 @@ export const App = Html.component({
         }
         const terminal = chatTerminal(world, message.id)
         if (!terminal || text === "") return model
+        const owner = model.wordsOf[message.id]
         return $.set({
           ...sent,
           chatSending: {
@@ -4255,9 +4282,10 @@ export const App = Html.component({
                 terminal: terminal.address,
                 text,
                 chat: message.id,
+                ...(owner === undefined ? {} : { owner }),
                 restore: typed,
               })
-            : chatCommand(world, terminal, text, message.id, typed),
+            : chatCommand(world, terminal, text, message.id, typed, owner),
         )
       }
       case "LoadedOmpCatalog":
@@ -4285,9 +4313,11 @@ export const App = Html.component({
       case "ClickedUnqueue": {
         const terminal = chatTerminal(world, message.id)
         if (!terminal) return model
+        const owner = model.wordsOf[message.id]
         return $.run(
           UnqueueFromTerminal.make({
             id: message.id,
+            ...(owner === undefined ? {} : { owner }),
             terminal: terminal.address,
             queued: message.queued,
             edit: message.edit,
@@ -4296,26 +4326,31 @@ export const App = Html.component({
       }
       case "UnqueuedChat": {
         // Back in the box, before whatever is being written there now.
-        const key = `chat:${message.id}`
-        const draft = draftOf(model, key)
-        const again = draftAgain(model, chatTerminal(world, message.id), key, message.text)
+        const { model: held, id } = backTo(model, message.id, message.owner)
+        const key = `chat:${id}`
+        const draft = draftOf(held, key)
+        const again = draftAgain(held, chatTerminal(world, id), key, message.text)
         const value = draft.trim() === "" ? again.draft : `${again.draft}\n\n${draft}`
-        return $.set({
-          ...model,
-          drafts: { ...model.drafts, [key]: value },
-          draftMentions: { ...model.draftMentions, [key]: again.mentions },
-        })
+        return $.set(
+          wordsFollow({
+            ...held,
+            drafts: { ...held.drafts, [key]: value },
+            draftMentions: { ...held.draftMentions, [key]: again.mentions },
+          }),
+        )
       }
       case "AcceptedChat": {
-        const { [message.id]: _, ...chatSending } = model.chatSending
+        const { id } = backTo(model, message.id, message.owner)
+        const { [id]: _, ...chatSending } = model.chatSending
         return $.set({ ...model, chatSending })
       }
       case "NotSentChat": {
-        const { [message.id]: pending, ...chatSending } = model.chatSending
+        const { model: held, id } = backTo(model, message.id, message.owner)
+        const { [id]: pending, ...chatSending } = held.chatSending
         // Refused (a dialog open, the agent gone): the words go back in the box,
         // before anything typed since, so they can be sent once it is clear.
-        const key = `chat:${message.id}`
-        const draft = draftOf(model, key)
+        const key = `chat:${id}`
+        const draft = draftOf(held, key)
         const value =
           message.text.trim() === ""
             ? draft
@@ -4324,19 +4359,19 @@ export const App = Html.component({
               : `${message.text}\n\n${draft}`
         return $.set(
           notice(
-            {
-              ...model,
+            wordsFollow({
+              ...held,
               chatSending,
-              drafts: { ...model.drafts, [key]: value },
+              drafts: { ...held.drafts, [key]: value },
               draftMentions: {
-                ...model.draftMentions,
-                [key]: { ...pending?.mentions, ...mentionsOf(model, key) },
+                ...held.draftMentions,
+                [key]: { ...pending?.mentions, ...mentionsOf(held, key) },
               },
               chatFiles: {
-                ...model.chatFiles,
-                [message.id]: [...(pending?.files ?? []), ...(model.chatFiles[message.id] ?? [])],
+                ...held.chatFiles,
+                [id]: [...(pending?.files ?? []), ...(held.chatFiles[id] ?? [])],
               },
-            },
+            }),
             message.reason,
             { error: true },
           ),
@@ -5152,6 +5187,7 @@ export const App = Html.component({
           ? $.set(next).run(
               SaveAppearanceThenUsage.make({
                 appearance: next.appearance,
+                from: model.appearance,
                 themes: next.customThemes,
               }),
             )
@@ -5691,8 +5727,16 @@ export const App = Html.component({
         outcomes.pipe(
           Stream.map((one) =>
             one.taken
-              ? AppMessage.AcceptedChat({ id: one.id })
-              : AppMessage.NotSentChat({ id: one.id, text: one.text, reason: one.reason }),
+              ? AppMessage.AcceptedChat({
+                  id: one.id,
+                  ...(one.owner === undefined ? {} : { owner: one.owner }),
+                })
+              : AppMessage.NotSentChat({
+                  id: one.id,
+                  ...(one.owner === undefined ? {} : { owner: one.owner }),
+                  text: one.text,
+                  reason: one.reason,
+                }),
           ),
         ),
       ),
@@ -6158,7 +6202,6 @@ export const App = Html.component({
               : h.div
                   .class("view ground flex min-h-full flex-col p-6")
                   .children(Loading(h, "Loading the bot…"))
-          const session: View.Input<AppMessage, never> = BotSession(h, model, bot.name)
           const botTerminal = terminalOfBot(world.terminals, bot.name)
           const page = botPage(bot.name)
           const state = botState(world, bot)
@@ -6204,7 +6247,6 @@ export const App = Html.component({
               profiles: Object.keys(world.models?.profiles ?? {}),
             },
             slots: {
-              session,
               work,
             },
             onEmit: {

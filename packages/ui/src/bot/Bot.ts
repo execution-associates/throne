@@ -78,13 +78,17 @@ export const BotPageEvents = UiSchema.TaggedEnum({
 })
 
 /** Reads which bots have an inbox in chat. A throne with no chat answers 404. */
-export const LoadChatBots = Command.make("bot/LoadChatBots", {}, () =>
-  Effect.promise(async () => {
-    const read = await loadChatBots()
-    return read.ok
-      ? BotPageMessage.SucceededLoadChatBots({ bots: read.value })
-      : BotPageMessage.FailedLoadChatBots({ absent: read.absent })
-  }),
+export const LoadChatBots = Command.make(
+  "bot/LoadChatBots",
+  { args: { again: Schema.optionalKey(Schema.Boolean) } },
+  ({ again }) =>
+    Effect.gen(function* () {
+      if (again) yield* Effect.sleep("3 seconds")
+      const read = yield* Effect.promise(() => loadChatBots())
+      return read.ok
+        ? BotPageMessage.SucceededLoadChatBots({ bots: read.value })
+        : BotPageMessage.FailedLoadChatBots({ absent: read.absent })
+    }),
 )
 
 export const LoadModels = Command.make("bot/LoadModels", {}, () =>
@@ -209,10 +213,9 @@ export const BotPage = Html.component({
   message: BotPageMessage,
   events: BotPageEvents,
   restore: false,
-  // The bot's own session as a chat, drawn by the App (an agent's Chat view).
   // `work`: its pane, drawn by the App as an agent's: its chat or its terminal, and the
   // side area of tabs (its shells, its Files) beside it.
-  slots: ["session", "work"],
+  slots: ["work"],
 }).make({
   init: ($) =>
     $.set({
@@ -225,7 +228,7 @@ export const BotPage = Html.component({
       models: [],
       error: null,
     })
-      .run(LoadChatBots.make())
+      .run(LoadChatBots.make({}))
       // Of a program a model is typed; one of throne's own agents has a list to pick from.
       .run(...(offers("GET bots/:name/env") ? [] : [LoadModels.make()])),
   update: {
@@ -235,9 +238,13 @@ export const BotPage = Html.component({
         inbox: bots.find((one) => one.name === $.props.bot.name) ?? null,
       }),
     LoadedModels: ($, { models }) => $.evolve({ models }),
-    // No chat, or one that is not answering: either way there is no chat to show now.
+    // One that doesn't answer says nothing of an inbox: what shows stays, and it is asked again.
     FailedLoadChatBots: ($, { absent }) =>
-      $.evolve({ chat: (was) => (absent ? "absent" : was === "unknown" ? "present" : was) }),
+      absent
+        ? $.evolve({ chat: "absent" })
+        : $.model.chat === "unknown"
+          ? $.run(LoadChatBots.make({ again: true }))
+          : $.model,
     ChangedPresence: ($, { connected, lastSeen }) =>
       $.evolve({
         inbox: (inbox) =>
@@ -255,7 +262,7 @@ export const BotPage = Html.component({
           ),
     SucceededConnectBot: ($, { chat }) =>
       $.evolve({ connecting: false })
-        .run(LoadChatBots.make())
+        .run(LoadChatBots.make({}))
         .emit(BotPageEvents.ChangedBot())
         .emit(
           BotPageEvents.Noticed({
@@ -399,16 +406,13 @@ export const BotPage = Html.component({
     // The bot's chat or its terminal, with its tabs beside: the App's pane.
     const body =
       tab === "chat"
-        ? hasInbox
+        ? // Drawn as it stays while it isn't known yet whether it has an inbox: somebody may type by
+          // now, and a box that is made anew under them takes the keys and a phone's keyboard away.
+          hasInbox || model.chat === "unknown"
           ? h.slots.work
-          : model.chat === "unknown"
-            ? // Not known yet whether it has an inbox: its session, or the chat's shape waiting.
-              h.div
-                .class("work chat relative flex min-h-0 min-w-0 flex-1 bg-plate")
-                .children(h.slots.session)
-            : h.div
-                .class("work chat relative flex min-h-0 min-w-0 flex-1 bg-plate px-page py-6")
-                .children(NoInbox("chat"))
+          : h.div
+              .class("work chat relative flex min-h-0 min-w-0 flex-1 bg-plate px-page py-6")
+              .children(NoInbox("chat"))
         : tab === "jobs" || tab === "setup"
           ? settings()
           : tab === "terminal"

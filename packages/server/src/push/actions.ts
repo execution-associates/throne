@@ -486,22 +486,27 @@ export function pushActions(deps: PushDeps): ReadonlyArray<ThroneAction> {
       input: S.Struct({ id: S.String, name: optional(S.String), ...routeInput }),
       run: ({ id, name, ...change }) =>
         said(async () => {
-          const { route, source } = await routeFor(id)
-          byHand(route)
-          if (change.to !== undefined) await mayAim(source)
-          const next = name?.trim() ?? route.name
-          if (!nameRule.test(next)) throw new ActionError("not a push's name")
-          const made = await fields(next, change, route, source)
-          // Held until it is let send in so many words: nothing else that is changed lets go of it.
-          const hold =
-            change.shadow !== undefined
-              ? "release"
-              : made.mode === "shadow" && route.mode === "live"
-                ? { why: modelChanged }
-                : null
-          await store.saveRoute(source.id, made, route.id, hold)
-          deps.poke()
-          return { source: await sourceView(source) }
+          // Where it goes may have to be asked for outside, which no transaction waits for. So it is
+          // done again from the start where somebody else changed the route meanwhile.
+          for (let tries = 0; tries < 5; tries++) {
+            const { route, source } = await routeFor(id)
+            byHand(route)
+            if (change.to !== undefined) await mayAim(source)
+            const next = name?.trim() ?? route.name
+            if (!nameRule.test(next)) throw new ActionError("not a push's name")
+            const made = await fields(next, change, route, source)
+            // Held until it is let send in so many words: nothing else that is changed lets go of it.
+            const hold =
+              change.shadow !== undefined
+                ? "release"
+                : made.mode === "shadow" && route.mode === "live"
+                  ? { why: modelChanged }
+                  : null
+            if (!(await store.saveFrom(route, made, hold))) continue
+            deps.poke()
+            return { source: await sourceView(source) }
+          }
+          throw new ActionError("this route is being changed elsewhere: try again", 409)
         }),
     }),
     action({

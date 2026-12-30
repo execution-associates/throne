@@ -232,7 +232,7 @@ test("whatever puts words before a bot or an agent, no mark of throne's can be f
     const { parked } = await tool(ann, "list_archived", {})
     await tool(program, "resume_archived", { id: String(parked[0].id), message })
   })
-  const soon = () => new Date(Date.now() + 1500).toISOString().slice(0, 19)
+  const soon = () => new Date(Date.now() + 8000).toISOString().slice(0, 19)
   await each("POST bot-jobs/:bot", (message) =>
     byAgent("create_bot_job", {
       bot: "harbor",

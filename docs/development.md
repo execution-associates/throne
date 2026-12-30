@@ -47,7 +47,9 @@ granted to each caller.
     `offers`): no terminals here, but the tools agents need not ask about.
     The one way to an included model is `model.ts`, in the guard: the Worker's
     `MODEL_URL`, `MODEL_KEY` and `MODELS` (`ModelSpec`, as JSON) say which there are, and `METER`, a
-    binding with `may` and `spent`, refuses and counts. Without `METER` none of them is asked.
+    binding with `may` and `spent`, refuses and counts. Without `METER` none of them is asked. `may` answers in words, to
+    which Throne adds that an account of the person's own goes on; or `{ closed: "…" }` where the whole
+    machine may ask nothing, as when it is switched off: then nothing is added and nothing stands in.
   - A person's own model accounts (`agents/own.ts`) are Settings › Models, Providers and Fallbacks, with
     the server's own list, checks and chains (`server/src/llm`). In the cloud the key itself is typed: it
     is sealed with the origin that it was given for, goes to no other, and is shown to nobody. Their
@@ -246,8 +248,8 @@ granted to each caller.
       and in Settings › Connections, which also tells how long it was open today: `/api/browser`), and with
       the machine. A site's are put into that site alone, and none takes the room of the others (`fitting`). A sign-in that a site keeps elsewhere, as in IndexedDB, is gone with the browser.
     - It closes after five minutes without use, ten while its person has it. `browser_minutes` is how
-      long it may be open in a day; its person hears at 80 %. 0 in `machines` of `LIMITS` is the switch
-      for one machine.
+      long it may be open in a day; its person hears at 80 %. `browser_month_minutes` is the same for
+      a month, and the smaller holds. 0 in `machines` of `LIMITS` is the switch for one machine.
     - A page that only turns this browser away is told to the agent as that (`wall.ts`): it says that it
       is Cloudflare's, and some sites let no such one in.
     - What is left open: a page can mislead the agent that reads it, and the agent then acts with the
@@ -256,6 +258,13 @@ granted to each caller.
   - What the site does for the browser:
     - the binding `BROWSER` to Browser Run, `BROWSERS` to the class `Browser`, and a migration that
       adds it under `new_sqlite_classes`; it hands on `/ws/browser` as it does the page's other sockets;
+    - `METER` may have a method `browser({machine})`, which says what this machine's browser may where
+      that differs by account: `{limits: {browser_minutes, browser_month_minutes}, since, until}`
+      (`OwnTerms`, `limits.ts`), or null for what `LIMITS` says. It is asked before one opens and each
+      minute while it is open. What was used before `since` doesn't count, `until` is when it begins
+      anew (both in ms; null: never), and at 0 it is closed. While the meter doesn't answer, what it said
+      last holds for an hour, then `LIMITS`; with a 0 in it, until the meter says otherwise. `LIMITS` has to give it more than 0 for the machine to have
+      a browser at all.
     - `METER` may have a method `browsed({machine, id, since, ms})`: how long the browser `id` was open
       so far, told every ten minutes and at its end, again until it is heard. An id counts once, at
       its largest;
@@ -2596,6 +2605,14 @@ Settings alone, and a dev server never opens it from the shared database
 (`access-listener.ts`).
 
 ### In the database
+
+What a page saves whole (the providers, the fallbacks, the appearance) comes with `was`, how the page
+had read it: `since-read.ts` changes only what differs from that, in one transaction with reading what
+is there now, so a page that was open for an hour undoes nothing of another. Where both changed the
+same thing the answer is 409, with how it is now. Of a model account everything but its list of models
+is one thing, so that a key never goes to an address it wasn't typed for. `was` is what the form was
+filled from, not what the page has read since. A page of an earlier throne sends no `was`: what it
+leaves out stays, and the answer names it (`kept`).
 
 On start, the throne that holds the runner lease brings each setting in from its
 environment when the value there is new: one it has not brought in before (it

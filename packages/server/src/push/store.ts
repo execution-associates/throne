@@ -7,6 +7,7 @@ import type { Decision, Verdict } from "../decisions/rules.ts"
 import type { HookAuth } from "../jobs/store.ts"
 import type { EventLog } from "../log/log.ts"
 import { readSecret, writeSecret } from "../secrets.ts"
+import { same } from "../since-read.ts"
 import { fieldOf, jsonText, oneLine, passes, plain, timeOr, tooDeep } from "./match.ts"
 import {
   type Condition,
@@ -318,39 +319,46 @@ export class PushStore {
      */
     hold: "release" | { readonly why: string } | null = null,
   ): Promise<Route> {
-    return this.db.tx(async () => {
-      const before = hold === "release" ? undefined : await this.route(id)
-      const was = before?.held_to == null ? undefined : before
-      let route = await this.writeRoute(source, was ? { ...fields, mode: "shadow" } : fields, id)
-      const why = was ? was.problem : hold === "release" ? null : hold?.why
-      if (why != null && route.target !== null) {
-        await this.db.run(
-          `UPDATE push_routes SET problem=?,held_to=COALESCE(?::bigint,
+    return this.db.tx(() => this.savedRoute(source, fields, id, hold))
+  }
+
+  /**
+   * The same for a route that was changed from how it was read (`was`): undefined where it is another
+   * by now, and nothing is written. What the change comes to is worked out anew then.
+   */
+  saveFrom(
+    was: Route,
+    fields: RouteFields,
+    hold: Parameters<PushStore["saveRoute"]>[3] = null,
+  ): Promise<Route | undefined> {
+    return this.db.tx(async () =>
+      same(await this.route(was.id), was)
+        ? this.savedRoute(was.source, fields, was.id, hold)
+        : undefined,
+    )
+  }
+
+  private async savedRoute(
+    source: string,
+    fields: RouteFields,
+    id: string,
+    hold: "release" | { readonly why: string } | null,
+  ): Promise<Route> {
+    const before = hold === "release" ? undefined : await this.route(id)
+    const was = before?.held_to == null ? undefined : before
+    let route = await this.writeRoute(source, was ? { ...fields, mode: "shadow" } : fields, id)
+    const why = was ? was.problem : hold === "release" ? null : hold?.why
+    if (why != null && route.target !== null) {
+      await this.db.run(
+        `UPDATE push_routes SET problem=?,held_to=COALESCE(?::bigint,
              (SELECT COALESCE(max(id),0) FROM push_deliveries)) WHERE id=?`,
-          why,
-          was?.held_to ?? null,
-          id,
-        )
-        route = (await this.route(id))!
-        // It waits, whatever else is changed; a digest it no longer gathers for waits with the rest.
-        if (route.digest === null)
-          await this.db.run(
-            "UPDATE push_deliveries SET state='waiting',due=?,waiting_since=? WHERE route=? AND state='digest'",
-            this.now(),
-            this.now(),
-            id,
-          )
-        return route
-      }
-      const ended = route.target === null ? "logged" : route.mode === "shadow" ? "shadow" : null
-      if (ended !== null)
-        await this.db.run(
-          "UPDATE push_deliveries SET state=?,payload=NULL,settled=? WHERE route=? AND state IN ('deciding','waiting','digest')",
-          ended,
-          this.now(),
-          id,
-        )
-      else if (route.digest === null)
+        why,
+        was?.held_to ?? null,
+        id,
+      )
+      route = (await this.route(id))!
+      // It waits, whatever else is changed; a digest it no longer gathers for waits with the rest.
+      if (route.digest === null)
         await this.db.run(
           "UPDATE push_deliveries SET state='waiting',due=?,waiting_since=? WHERE route=? AND state='digest'",
           this.now(),
@@ -358,7 +366,23 @@ export class PushStore {
           id,
         )
       return route
-    })
+    }
+    const ended = route.target === null ? "logged" : route.mode === "shadow" ? "shadow" : null
+    if (ended !== null)
+      await this.db.run(
+        "UPDATE push_deliveries SET state=?,payload=NULL,settled=? WHERE route=? AND state IN ('deciding','waiting','digest')",
+        ended,
+        this.now(),
+        id,
+      )
+    else if (route.digest === null)
+      await this.db.run(
+        "UPDATE push_deliveries SET state='waiting',due=?,waiting_since=? WHERE route=? AND state='digest'",
+        this.now(),
+        this.now(),
+        id,
+      )
+    return route
   }
 
   private async writeRoute(source: string, fields: RouteFields, id: string): Promise<Route> {

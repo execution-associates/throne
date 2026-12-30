@@ -23,6 +23,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs"
@@ -296,24 +297,35 @@ export class ClaudeTheme {
     }
     // A settings file that is a link (dotfiles) stays one: its target is rewritten.
     const real = realpathSync(path)
-    const settings = JSON.parse(readFileSync(real, "utf8")) as Record<string, unknown>
-    if (typeof settings !== "object" || settings === null || Array.isArray(settings)) return
-    const current = settings.theme
-    if (on) {
-      if (current === throneThemeSetting) return
-      // Its own under the former name is not what the person had: that is kept already.
-      if (current !== formerName(throneThemeSetting))
-        await this.setKv(beforeKey, typeof current === "string" ? current : absent)
-      settings.theme = throneThemeSetting
-    } else {
-      if (current !== throneThemeSetting && current !== formerName(throneThemeSetting)) return
-      const before = await this.kv(beforeKey)
-      if (before === undefined || before === absent) delete settings.theme
-      else settings.theme = before
-      await this.setKv(beforeKey, undefined)
+    // Claude Code writes it as well: what it says is read again right before this takes its place.
+    for (let tries = 0; tries < 10; tries++) {
+      const text = readFileSync(real, "utf8")
+      const settings = JSON.parse(text) as Record<string, unknown>
+      if (typeof settings !== "object" || settings === null || Array.isArray(settings)) return
+      const current = settings.theme
+      if (on) {
+        if (current === throneThemeSetting) return
+        // Its own under the former name is not what the person had: that is kept already.
+        if (current !== formerName(throneThemeSetting))
+          await this.setKv(beforeKey, typeof current === "string" ? current : absent)
+        settings.theme = throneThemeSetting
+      } else {
+        if (current !== throneThemeSetting && current !== formerName(throneThemeSetting)) return
+        const before = await this.kv(beforeKey)
+        if (before === undefined || before === absent) delete settings.theme
+        else settings.theme = before
+      }
+      const beside = `${real}.throne.${crypto.randomUUID()}`
+      try {
+        writeFileSync(beside, `${JSON.stringify(settings, null, 2)}\n`)
+        chmodSync(beside, statSync(real).mode & 0o7777)
+        if (readFileSync(real, "utf8") !== text) continue
+        renameSync(beside, real)
+      } finally {
+        rmSync(beside, { force: true })
+      }
+      if (!on) await this.setKv(beforeKey, undefined)
+      return
     }
-    writeFileSync(`${real}.throne`, `${JSON.stringify(settings, null, 2)}\n`)
-    chmodSync(`${real}.throne`, statSync(real).mode & 0o7777)
-    renameSync(`${real}.throne`, real)
   }
 }

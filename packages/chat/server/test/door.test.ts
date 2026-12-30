@@ -264,8 +264,10 @@ describe("a place that says when, and whose word goes first", () => {
     // Chat looks by itself too, every so often: whoever of the two is first drops it.
     const state = async () =>
       (await h.store.db.get<{ state: string }>("SELECT state FROM chat_bot_events"))!.state
+    // The door takes it for a moment, to ask when it may go, and puts it back.
+    for (let tries = 0; tries < 200 && (await state()) !== "queued"; tries++) await Bun.sleep(10)
     await h.store.jobs.dropStale()
-    expect(await state()).toBe("queued")
+    expect(await state()).not.toBe("dropped")
     there = false
     for (let tries = 0; tries < 200 && (await state()) !== "dropped"; tries++) {
       await h.store.jobs.dropStale()
