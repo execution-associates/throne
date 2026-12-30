@@ -45,6 +45,7 @@ export function machineAt(relay: TestRelay, name = "home") {
   const peers: Array<{ peer: Peer; said: string[]; closed: boolean }> = []
   const called: Array<{ name: string; args: Record<string, unknown> }> = []
   const askedBy: string[] = []
+  const whom: string[] = []
   let failing = false
   const tools: Tool[] = ["list_agents", "create_agent", "read_secret", "inbox_answer"].map(
     (name) => ({
@@ -65,8 +66,9 @@ export function machineAt(relay: TestRelay, name = "home") {
         if (failing) throw new Error("no tools just now")
         return tools
       },
-      run: (assistant, work) => {
+      run: (assistant, work, who) => {
         askedBy.push(assistant)
+        whom.push(`assistant ${who.id}`)
         return work()
       },
     },
@@ -97,7 +99,8 @@ export function machineAt(relay: TestRelay, name = "home") {
         run: () => 0,
       }),
     ],
-    serve: async (request, url) => {
+    serve: async (request, url, who) => {
+      whom.push(`${url.pathname} ${who.id}`)
       served.push(`${request.method} ${url.pathname}${url.search}`)
       if (url.searchParams.has("never")) {
         // An answer that would take for ever, and a stream that goes on for ever.
@@ -122,7 +125,8 @@ export function machineAt(relay: TestRelay, name = "home") {
       }
       return Response.json({ docs: ["the-doc-nobody-else-reads"] })
     },
-    connect: (_url, peer) => {
+    connect: (url, peer, who) => {
+      whom.push(`${url.pathname} ${who.id}`)
       const one = { peer, said: [] as string[], closed: false }
       peers.push(one)
       return {
@@ -180,6 +184,8 @@ export function machineAt(relay: TestRelay, name = "home") {
     fail: (now: boolean) => void (failing = now),
     /** Which assistant asked for each of those, by its device. */
     askedBy,
+    /** What was served, and whom it was asked for. */
+    whom,
     /** Where its site's people have their passkeys. */
     passkeys: (origin: string) => void (passkeys = origin),
     served,

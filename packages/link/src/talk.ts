@@ -113,7 +113,7 @@ export type TimesSaid =
 export type TimesTold =
   | { readonly t: "times-prove"; readonly challenge: string; readonly passkey: string }
   | { readonly t: "times-set"; readonly times: Times }
-  | { readonly t: "times-refused"; readonly why: "passkey" | "browsers-only" | "bad" }
+  | { readonly t: "times-refused"; readonly why: "passkey" | "browsers-only" | "bad" | "owner" }
 
 /** Letting another browser or phone in, from a browser that is open, with a fresh tap. */
 export type InviteSaid =

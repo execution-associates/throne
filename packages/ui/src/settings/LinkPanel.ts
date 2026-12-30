@@ -25,6 +25,7 @@ const words: Record<string, string> = {
   fresh:
     "Longer times take a passkey that was just used. Choose Lock now, unlock with your passkey, and choose again.",
   "browsers-only": "Longer times are set at the machine's terminal: throne devices times 24h 90d.",
+  owner: "How long this machine stays open is its owner's to choose.",
 }
 const SetTimes = Command.make(
   "link/SetTimes",

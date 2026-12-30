@@ -29,9 +29,12 @@ import {
   type Times,
   toBase64url,
 } from "@throne/link"
+import { ownerId, type Person, personRule } from "../people.ts"
 
 export interface Device {
   readonly id: string
+  /** Whose it is, of `people`; without one it is the owner's. */
+  readonly person?: string
   readonly name: string
   /** The app's public key, base64url. */
   readonly key: string
@@ -61,6 +64,8 @@ export interface Identity {
   /** The machine's secret key, base64url. */
   readonly secret: string
   readonly devices: ReadonlyArray<Device>
+  /** Who is let in beside the owner. */
+  readonly people?: ReadonlyArray<{ readonly id: string; readonly name: string }>
   /** Browsers and assistants are refused, whatever let them in (`throne devices apps-only on`). */
   readonly appsOnly?: boolean
   /**
@@ -85,6 +90,16 @@ export const newIdentity = (site: string, name: string): Identity => ({
 export const keysOf = (identity: Identity): { secret: Bytes; public: Bytes } => {
   const secret = fromBase64url(identity.secret)
   return { secret, public: publicKeyOf(secret) }
+}
+
+/**
+ * Whose a device is. One that says somebody whom the file doesn't have is nobody's, and never the
+ * owner's: whoever was taken away is not let in as them by what was left of theirs.
+ */
+export const whose = ({ people = [] }: Identity, { person }: Device): Person | undefined => {
+  if (person === undefined) return { id: ownerId, name: "", owner: true }
+  const found = people.find((one) => one.id === person)
+  return found && personRule.test(found.id) ? { ...found, owner: false } : undefined
 }
 
 /** The site's origin, or undefined for one the link may not go to. */

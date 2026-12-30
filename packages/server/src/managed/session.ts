@@ -35,6 +35,7 @@ import {
 import type { ThroneAction } from "../actions.ts"
 import type { Registered } from "../http.ts"
 import type { Connection, Peer } from "../app-bridge.ts"
+import type { Person } from "../people.ts"
 import { type AskAct, refusedAnswer } from "./asks.ts"
 import type { Device, Identity } from "./identity.ts"
 import { masked, maskedEvents } from "./masks.ts"
@@ -49,9 +50,9 @@ export interface ManagedDeps {
   readonly assistant: AssistantDeps
 
   /** Throne's routes for somebody who is not at this machine: the Access listener's own. */
-  readonly serve: (request: Request, url: URL) => Promise<Response>
+  readonly serve: (request: Request, url: URL, who: Person) => Promise<Response>
   /** Opens one of the UI's sockets, or undefined for an address that is none. */
-  readonly connect: (url: URL, peer: Peer) => Connection | undefined
+  readonly connect: (url: URL, peer: Peer, who: Person) => Connection | undefined
   readonly actions: () => ReadonlyArray<ThroneAction>
   /** Throne's own asks whose yes does something the link refuses. */
   readonly acts: ReadonlyArray<AskAct>
@@ -92,6 +93,8 @@ interface Live {
 /** What this machine decided, as it is now: it may have changed since a channel began. */
 export interface Trust {
   readonly devices: () => ReadonlyArray<Device>
+  /** Whose one of them is; undefined for somebody who is not let in. */
+  readonly whose: (device: Device) => Person | undefined
   readonly appsOnly: () => boolean
   /** This machine's own, as they are now: a change counts for what is open too. */
   readonly times: () => Times
@@ -103,7 +106,13 @@ export interface Trust {
   /** Takes the ticket a browser was given as it was let in: once, and soon after. */
   readonly first: (device: Device, ticket: string) => Span | undefined
   /** Lets an assistant in, which the person's passkey has just signed for. */
-  readonly assistant: (one: { key: string; name: string; level: AssistantLevel }) => Device
+  readonly assistant: (one: {
+    key: string
+    name: string
+    level: AssistantLevel
+    /** Whose it is: of whoever let it in. */
+    person?: string | undefined
+  }) => Device
   /** Lets one more in, as `throne join` does, from here; undefined while another is being let in. */
   readonly invite: (screen: PairingScreen, signal: AbortSignal) => Promise<Paired> | undefined
 }
@@ -119,6 +128,8 @@ export interface SessionView {
 export class ManagedSession {
   readonly id = toBase64url(randomBytes(9))
   device: Device | undefined
+  /** Whose that device is: whom all that is asked here is for. */
+  private who: Person | undefined
   /** A browser that has shown its key, and is still to show its person's passkey. */
   private proving:
     | {
@@ -205,7 +216,9 @@ export class ManagedSession {
       over: () => undefined,
       broken: () => this.close(closed.refused),
     })
-    if (!device) return this.end("revoked")
+    const who = device && this.trust.whose(device)
+    if (!device || !who) return this.end("revoked")
+    this.who = who
     if (device.kind && this.trust.appsOnly()) return this.end("apps-only")
     if (device.kind !== "browser") {
       const now = this.now()
@@ -288,7 +301,7 @@ export class ManagedSession {
     if (asked.assistant) {
       // The browser wanted no more than this: nothing of the machine is opened to it.
       try {
-        const { id } = this.trust.assistant(asked.assistant)
+        const { id } = this.trust.assistant({ ...asked.assistant, person: asked.device.person })
         this.mux!.control({ t: "assistant-in", id } satisfies AssistantIn)
       } catch {
         return this.end("unproved")
@@ -437,9 +450,10 @@ export class ManagedSession {
   private times(message: Control) {
     const mux = this.mux!
     const times = readTimes(message)
-    const refuse = (why: "passkey" | "browsers-only" | "bad") =>
+    const refuse = (why: "passkey" | "browsers-only" | "bad" | "owner") =>
       mux.control({ t: "times-refused", why } satisfies TimesTold)
     if (!times) return refuse("bad")
+    if (!this.who!.owner) return refuse("owner")
     const now = this.trust.times()
     if (times.idle <= now.idle && times.longest <= now.longest) return this.setTimes(times)
     const { passkey } = this.device!
@@ -485,6 +499,8 @@ export class ManagedSession {
     const own = this.device!
     const over = (told: Omit<Extract<InviteTold, { t: "invite-over" }>, "t">) =>
       this.over || mux.control({ t: "invite-over", ...told } satisfies InviteTold)
+    // Whom to let in is the owner's to say alone.
+    if (!this.who!.owner) return void over({ why: "owner" })
     if (own.kind !== "browser" || !own.passkey) return void over({ why: "browsers-only" })
     if (this.inviting) return void over({ why: "busy" })
     const inviting: Inviting = { stop: new AbortController() }
@@ -551,7 +567,7 @@ export class ManagedSession {
         this.device!.level ?? "read",
         `${String(asked.method).toUpperCase()} ${path}`,
         body?.bytes,
-        { ...this.deps, device: this.device!.id },
+        { ...this.deps, device: this.device!.id, who: this.who! },
       )
     const run = async (body: Message | undefined) => {
       const { status, answer } = await serve(body).catch(() => ({
@@ -637,7 +653,7 @@ export class ManagedSession {
     signal: AbortSignal,
   ) {
     const mux = this.mux!
-    const response = await masked(action, await this.deps.serve(request, url))
+    const response = await masked(action, await this.deps.serve(request, url, this.who!))
     if (signal.aborted) return letGo(response)
     if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
       // A stream is opened, not requested: nobody would read this one to its end.
@@ -711,7 +727,7 @@ export class ManagedSession {
       headers: { accept: "text/event-stream" },
       signal: stop.signal,
     })
-    const response = await this.deps.serve(request, url)
+    const response = await this.deps.serve(request, url, this.who!)
     const kind = response.headers.get("content-type") ?? ""
     if (!response.ok || !response.body || !kind.startsWith("text/event-stream")) {
       letGo(response)
@@ -768,7 +784,7 @@ export class ManagedSession {
     })
     mux.hear(id)
     mux.control({ t: "began", id })
-    connection = this.deps.connect(url, peer)
+    connection = this.deps.connect(url, peer, this.who!)
     if (!connection) peer.close(1008)
   }
 }

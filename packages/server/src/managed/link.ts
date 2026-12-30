@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto"
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { closed, defaultTimes, type KeyPair, toBase64url, tokenHash } from "@throne/link"
-import { type Device, type Identity, IdentityFile, isSame, keysOf } from "./identity.ts"
+import { type Device, type Identity, IdentityFile, isSame, keysOf, whose } from "./identity.ts"
 import { policyLines } from "./policy.ts"
 import { RelayLink } from "./relay.ts"
 import { admit, pair } from "./pairing.ts"
@@ -105,11 +105,13 @@ export class ManagedLink {
     const before = this.identity
     this.identity = next
     if (before && next && isSame(before, next)) {
-      const kept = new Set(next.devices.map((one) => one.key))
       this.tickets.keep(new Set(next.devices.map((one) => one.id)))
       for (const session of this.sessions.values()) {
         if (!session.device) continue
-        if (!kept.has(session.device.key)) session.end("revoked")
+        const now = next.devices.find((one) => one.key === session.device!.key)
+        // Also where it became another's: whom it asks for is said as it opens.
+        if (!now || now.person !== session.device.person || !whose(next, now))
+          session.end("revoked")
         else if (next.appsOnly && session.device.kind) session.end("apps-only")
       }
       this.relay?.now()
@@ -201,6 +203,7 @@ export class ManagedLink {
       this.look()
       return this.identity?.devices ?? []
     },
+    whose: (device) => this.identity && whose(this.identity, device),
     appsOnly: () => this.identity?.appsOnly === true,
     tickets: this.tickets,
     first: ({ id, first }, ticket) => {
@@ -218,7 +221,7 @@ export class ManagedLink {
       })
       return spent ? { device: id, started: first.at, active: first.at } : undefined
     },
-    assistant: ({ key, name, level }) => {
+    assistant: ({ key, name, level, person }) => {
       const { identity } = this
       if (!identity) throw new Error("this machine is on no site")
       const device: Device = {
@@ -228,6 +231,7 @@ export class ManagedLink {
         addedAt: Date.now(),
         kind: "assistant",
         level,
+        ...(person === undefined ? {} : { person }),
       }
       this.file.admit(identity, identity, device)
       return device

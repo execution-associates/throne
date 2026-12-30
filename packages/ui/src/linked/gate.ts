@@ -135,6 +135,7 @@ const reasons: Record<string, string> = {
     "Your browser held back the window that asks for your passkey. Allow it, and try again.",
   bad: "Those times can't be used here.",
   "browsers-only": "Longer times are set at the machine: throne devices times.",
+  owner: "How long this machine stays open is its owner's to choose.",
   offline: "That machine is offline. Start it, and try again.",
   revoked: "That machine no longer lets this browser in. Run throne join there first.",
   "no-passkey":
@@ -759,6 +760,7 @@ export const letAnotherIn = (link: Link, prove: (asked: SessionProve) => Promise
   const whys: Record<string, string> = {
     busy: "Another one is being let in already. Finish or cancel that first.",
     "browsers-only": "Only a browser can let another in. At the machine, run throne join.",
+    owner: "Only this machine's owner lets anybody in.",
   }
   const heard = (told: InviteTold) => {
     switch (told.t) {

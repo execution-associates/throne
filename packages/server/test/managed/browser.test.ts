@@ -416,6 +416,53 @@ test("an assistant is let in by one tap for exactly it, and gets the tools of it
   expect(await why(TestApp.open(relay.site, actor.as))).toBe("refused: apps-only")
 }, 25_000)
 
+test("each device asks for whose it is, by the machine's own file and nothing it says", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const { pinned, browser } = await letIn(machine, relay.site)
+  const hers = await letIn(machine, relay.site)
+  const ann = "a".repeat(20)
+  const [own, other] = machine.file.read()!.devices
+  machine.file.change(
+    (now) =>
+      now && {
+        ...now,
+        people: [{ id: ann, name: "Ann" }],
+        devices: [own!, { ...other!, person: ann }],
+      },
+  )
+  // What she had open was asked for as the owner's.
+  const [page, herPage] = [await browser.open(pinned), await hers.browser.open(hers.pinned)]
+  for (const app of [page, herPage]) {
+    expect((await app.request("GET", "/api/docs?who=owner&person=owner")).status).toBe(200)
+    app.control({
+      t: "open",
+      id: 999,
+      path: "/ws/term?t=t1&who=owner",
+      who: "owner",
+      person: "owner",
+    })
+  }
+  await until(() => machine.whom.length === 4)
+  expect(machine.whom.toSorted()).toEqual(
+    ["owner", ann].flatMap((id) => [`/api/docs ${id}`, `/ws/term ${id}`]).toSorted(),
+  )
+  // Whom to let in and for how long is not hers.
+  herPage.control({ t: "invite" })
+  herPage.control({ t: "times", idle: 5 * 60_000, longest: 3_600_000 })
+  const told = (t: string) => until(() => herPage.said.find((one) => one.t === t))
+  expect(await told("invite-over")).toMatchObject({ why: "owner" })
+  expect(await told("times-refused")).toMatchObject({ why: "owner" })
+  expect(machine.file.read()!.times).toBeUndefined()
+
+  // Taken away: what is open ends, and her browser is nobody's, never the owner's.
+  machine.file.change((now) => now && { ...now, people: [] })
+  await until(() => herPage.said.some((one) => one.t === "ended" && one.why === "revoked"), 2000)
+  expect(await why(hers.browser.open(hers.pinned))).toContain("revoked")
+  expect((await page.request("GET", "/api/docs")).status).toBe(200)
+  page.close()
+})
+
 test("nothing that comes over the link ends throne", async () => {
   const child = Bun.spawn(["bun", join(import.meta.dir, "outlives.ts")], {
     stdout: "pipe",
