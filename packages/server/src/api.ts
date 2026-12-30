@@ -199,6 +199,11 @@ import { isMasked, maskRefusal } from "./managed/masks.ts"
 import { gatewayActions, botTarget, managed } from "./gateway/actions.ts"
 import { adoptFolderScript } from "./former-name.ts"
 export interface ApiDeps {
+  /**
+   * Agents that are being started again, by address: what is under one stays there until it is moved
+   * to the new terminal, though the old one has ended (main.ts).
+   */
+  readonly restarting?: Set<string>
   /** Where what send_agent sends is kept (log/log.ts). */
   readonly log?: Pick<EventLog, "later" | "who">
   readonly gateway?: Gateway
@@ -1502,7 +1507,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       .catch(() => undefined)
 
   /** Agents being relaunched: a second one would run the same conversation twice. */
-  const relaunching = new Set<string>()
+  const relaunching = deps.restarting ?? new Set<string>()
   const once = async <A>(address: string, run: () => Promise<A>): Promise<A> => {
     if (relaunching.has(address)) throw new ActionError("it is already being restarted", 409)
     relaunching.add(address)
@@ -1532,6 +1537,13 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         },
       }).catch(() => undefined)
     }
+    // Until the fleet has it so, whoever looks there finds them under one that is gone.
+    const moved = (kid: Terminal) => {
+      const now = terminal(kid.address)
+      return !now?.live || now.labels["throne.parent"] === address
+    }
+    for (let wait = 0; wait < 40 && !kids.every(moved); wait++)
+      await new Promise((done) => setTimeout(done, 50))
   }
 
   /**
