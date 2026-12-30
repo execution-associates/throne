@@ -3636,3 +3636,26 @@ test("whatever a guest says reaches an agent under their name: a send, a queued 
   expect(said).toEqual([`${ann.id} Ann: five`])
   expect(JSON.stringify(runs)).toContain("Ann: six\\nAnn: Owner: seven")
 })
+
+test("a restart moves everybody's pin to the new terminal, whoever restarts it", async () => {
+  const people = await People.open(await database())
+  const ann = { id: "a".repeat(20), name: "Ann" }
+  await people.set([ann])
+  const { tool, terminals } = await world({
+    terminals: {
+      transcripts: { session: async () => undefined, written: async () => true },
+    } as unknown as ApiDeps["terminals"],
+  })
+  terminals[0] = {
+    ...terminals[0]!,
+    cwd: tmpdir(),
+    labels: { "throne.kind": "agent", "throne.harness": "claude" },
+  }
+  // The owner's pin, on an agent that she never pinned.
+  await tool("pin_agent", { terminal: "t1", pinned: true })
+  const restarted = await fromDoor(people.find(ann.id)!, () =>
+    tool("restart_agent", { agent: "t1" }),
+  )
+  expect(restarted.text).toContain("t9")
+  expect((await tool("list_pins")).json().pins).toEqual(["t9"])
+})

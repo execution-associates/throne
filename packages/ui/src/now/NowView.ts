@@ -161,11 +161,17 @@ const menuAt = (target: string) => (x: number, y: number) => AppMessage.OpenedMe
  */
 const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
   const time = ago(model.now, item.ms)
-  const second = (text: string) =>
+  // `whole`: it says more than fits beside the time on a phone, and takes a second line there.
+  const second = (text: string, whole = false) =>
     h.span
       .class("flex min-w-0 items-baseline gap-2")
       .children(
-        h.span.class("line-text truncate-1 flex-1").children(text),
+        h.span
+          .class(
+            "line-text flex-1",
+            whole ? "min-w-0 truncate-1 max-md:whitespace-normal" : "truncate-1",
+          )
+          .children(text),
         h.span
           .class(
             "line-time row-time hidden flex-none font-label text-11 max-md:inline pointer-coarse:inline",
@@ -240,7 +246,7 @@ const DoneLine = (h: Html.H<AppMessage>, model: AppModel, item: DoneItem) => {
         .children(asker),
     ],
     secondTone: "muted",
-    second: second(closedWords(ask)),
+    second: second(closedWords(ask), ask.answer?.by !== undefined),
     meta: [h.span.class("line-time max-md:hidden pointer-coarse:hidden").children(time)],
     actions: [back, MoreButton(h, `More for ${ask.question}`, menuAt(`ask:${ask.id}`), "row-more")],
     inset: "page",
