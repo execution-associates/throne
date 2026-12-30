@@ -8,7 +8,7 @@ import { idleStates, type Terminal } from "@throne/protocol"
 import { readUiState } from "../../../server/src/api-settings.ts"
 import { EventDelivery, type EventProvider } from "../../../server/src/event-delivery.ts"
 import type { Runtime } from "../../../server/src/gateway/events/model.ts"
-import { wakeProvider } from "../../../server/src/gateway/events/wakes.ts"
+import { deliverBots, wakeProvider } from "../../../server/src/gateway/events/wakes.ts"
 import { type PageEvents, pageEventProvider } from "../../../server/src/page-events.ts"
 import { pageOwnerAt } from "../../../server/src/page-owner.ts"
 import type { PushDelivery } from "../../../server/src/push/deliver.ts"
@@ -22,6 +22,8 @@ export interface HeardDeps {
   readonly terminals: () => ReadonlyArray<Terminal>
   readonly send: (address: string, text: string, ifState?: string) => Promise<unknown>
   readonly events: Runtime
+  /** Hands a bot what it took, in its chat. */
+  readonly wake: Parameters<typeof deliverBots>[1]
   readonly pages: PageEvents
   readonly pushes: Pick<PushDelivery, "provider">
   readonly hold: (work: Promise<unknown>) => void
@@ -86,6 +88,9 @@ export class Heard {
     this.deps.hold(this.pass())
   }
   async pass(): Promise<void> {
+    await deliverBots(this.deps.events, this.deps.wake).catch((error: unknown) =>
+      console.log(`bots: not told: ${String(error)}`),
+    )
     await this.delivery
       .pass()
       .catch((error: unknown) => console.log(`agents: not told: ${String(error)}`))
@@ -111,7 +116,15 @@ export class Heard {
         now - apartMs,
       ),
     ])
-    const times = [pushed?.at, typeof woken?.at === "number" ? woken.at + apartMs : undefined]
+    // A bot's go into its chat, whatever it is doing.
+    const bots = await this.deps.db.get(
+      "SELECT 1 AS n FROM mcp_event_subscriptions s JOIN mcp_event_items i ON i.subscription=s.id WHERE s.target->>'kind'='bot' AND s.state='active' AND i.delivered IS NULL AND i.abandoned IS NULL LIMIT 1",
+    )
+    const times = [
+      pushed?.at,
+      typeof woken?.at === "number" ? woken.at + apartMs : undefined,
+      bots ? now + againMs : undefined,
+    ]
     if (free.size > 0)
       for (const { address, until } of await this.provider.items())
         if (address && free.has(address)) times.push(Math.max(until ?? 0, now + againMs))

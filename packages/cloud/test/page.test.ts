@@ -5,6 +5,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer-core"
+import { start as startAgent } from "./agent.ts"
+import { plays } from "./bot.ts"
 import { as, base, useMachines } from "./running.ts"
 import { script, vars } from "./outside.ts"
 
@@ -15,6 +17,8 @@ let chrome = ""
 let browser: Browser
 /** What the page asked of throne, in order. */
 const asked: string[] = []
+/** The streams that the page holds open now. */
+const held = new Set<string>()
 
 /** An answer handed on as this server sends it, which is not packed as it came. */
 const passed = (got: Response) =>
@@ -55,6 +59,10 @@ const site = Bun.serve<{ to: string; peer?: WebSocket }>({
       const headers = new Headers({ ...Object.fromEntries(request.headers), ...whose })
       headers.delete("host")
       const { method, body, signal } = request
+      if (request.headers.get("accept")?.includes("text/event-stream")) {
+        held.add(pathname)
+        signal.addEventListener("abort", () => held.delete(pathname))
+      }
       const got = await fetch(to, { method, headers, body, signal }).catch(
         // The page left before it was answered.
         () => new Response(null, { status: 502 }),
@@ -307,5 +315,194 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
   for (const over = Date.now() + 5000; Date.now() < over; await Bun.sleep(50))
     if ((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools.length > 0) break
   expect((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools).toEqual(["create_doc"])
+  await page.close()
+}, 90_000)
+
+test("a bot that an agent made shows, is talked to on its page, asks there, and has its settings", async () => {
+  plays(
+    "how is the sea",
+    () => ({
+      use: [
+        [
+          "ask",
+          {
+            question: "Shall I look at the buoy?",
+            options: [{ id: "yes", label: "Yes, look" }],
+          },
+        ],
+      ],
+    }),
+    () => "I asked you something.",
+  )
+  plays("ask_answered", () => "The buoy says: rough.")
+  const page = await browser.newPage()
+  const wrong: unknown[] = []
+  page.on("pageerror", (error) => wrong.push(error))
+  const at = `http://127.0.0.1:${site.port}`
+  const shots = process.env.SHOTS
+  const shot = async (name: string) => {
+    if (!shots) return
+    await Bun.sleep(700)
+    await page.screenshot({ path: `${shots}/bot-${name}.png` })
+    await page.setViewport({ width: 390, height: 844 })
+    await Bun.sleep(700)
+    await page.screenshot({ path: `${shots}/bot-${name}-phone.png` })
+    await page.setViewport({ width: 1300, height: 850 })
+    await Bun.sleep(300)
+  }
+  await page.goto(`${at}/bots`)
+  await shows(page, "No bots yet. Ask an agent to make you one")
+  await shot("none")
+  // The page has none to press for: an agent makes it, and it shows by itself.
+  plays(
+    "I want a bot for the harbor",
+    () => ({ use: [["find_tools", { words: "create a bot" }]] }),
+    (asked) => {
+      expect(JSON.stringify(asked.body.messages.at(-1))).toContain("create_bot")
+      return { use: [["create_bot", { name: "harbor" }]] }
+    },
+    () => "It is there.",
+  )
+  const ann = as("account-ann-1", true)
+  await ann.ask("PUT", "/api/agents/allowed-tools", { ask: false })
+  await startAgent(ann, "I want a bot for the harbor")
+  await shows(page, "1 running")
+  await page.goto(`${at}/bot/harbor`)
+  await shows(page, "Nothing said yet.")
+  const composer = '[contenteditable="true"],textarea'
+  // It is drawn again as the session's first news comes.
+  await Bun.sleep(1000)
+  await page.locator(composer).click()
+  await page.keyboard.type("how is the sea")
+  await page.keyboard.press("Enter")
+  await shows(page, "Shall I look at the buoy?")
+  await shot("asks")
+  await press(page, "Yes, look")
+  await shows(page, "The buoy says: rough.")
+  await shot("chat")
+  // A browser has six connections to a site over HTTP/1.1, and what a page holds open is taken from
+  // them: only what something is said on, or a message waits behind it.
+  expect([...held].toSorted()).toEqual(["/api/chat/stream", "/api/files/opened", "/api/fleet"])
+
+  await page.goto(`${at}/bot/harbor/setup`)
+  await shows(page, "Keep running")
+  // What a bot is here comes with the fleet, a moment after the page.
+  await page.waitForFunction(() => !document.body.innerText.includes("Environment"), {
+    timeout: 5000,
+  })
+  const tabs = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('.bot-settings [role="tab"]')].map(
+      (one) => one.innerText,
+    ),
+  )
+  expect(tabs).toEqual(["General", "Jobs", "Webhooks"])
+  await shot("general")
+  const open = (name: string) =>
+    page.evaluate(
+      (words) =>
+        [...document.querySelectorAll<HTMLElement>('.bot-settings [role="tab"]')]
+          .find((one) => one.innerText === words)!
+          .click(),
+      name,
+    )
+  await open("Jobs")
+  await Bun.sleep(700)
+  await shot("jobs")
+  await open("Webhooks")
+  await Bun.sleep(700)
+  await shot("webhooks")
+  expect(wrong).toEqual([])
+  await page.close()
+}, 90_000)
+
+test("a pipeline is drawn on its page as on a machine, and its item is seen to go through", async () => {
+  const ann = as("account-ann-1", true)
+  const call = async (name: string, args: object) => {
+    const { isError, text } = await ann.tool(name, args)
+    if (isError) throw new Error(text)
+    return JSON.parse(text)
+  }
+  const files = {
+    "parts.ts": `import { Schema } from "effect"
+import { Script } from "throne"
+export const Row = Schema.Struct({ text: Schema.String })
+export const sort = Script.define("sort", { input: Schema.Unknown, output: Row })
+`,
+  }
+  await call("create_job", {
+    name: "sort",
+    files,
+    code: `import { Effect } from "effect"\nimport { sort } from "./parts.ts"\nexport default sort.handler((item: any) => Effect.succeed(item.data) as never)`,
+  })
+  const { source, secret } = await call("create_push", {
+    name: "letters",
+    from: { webhook: "bearer" },
+    to: null,
+  })
+  await call("create_job", {
+    name: "letterbox",
+    pipeline: true,
+    files,
+    code: `import { Schema } from "effect"
+import { Pipeline } from "throne"
+import { sort } from "./parts.ts"
+export default Pipeline.make("letterbox", [
+  Pipeline.webhook("letters", Schema.Unknown).to(sort).decide("sieve", {
+    rules: [{ item: [{ field: "text", op: "contains", value: "boat" }], outcome: "deliver" }], otherwise: "log" }).on("deliver").to(Pipeline.bot("harbor")),
+])`,
+  })
+  const page = await browser.newPage()
+  const wrong: unknown[] = []
+  page.on("pageerror", (error) => wrong.push(error))
+  const at = `http://127.0.0.1:${site.port}`
+  await page.goto(`${at}/jobs`)
+  await shows(page, "Pipelines")
+  await page.goto(`${at}/jobs/letterbox`)
+  await shows(page, "sieve")
+  await shows(page, "harbor")
+  await fetch(base + new URL(source.url).pathname, {
+    method: "POST",
+    headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+    body: JSON.stringify({ text: "a boat came in" }),
+  })
+  for (const over = Date.now() + 20_000; Date.now() < over; await Bun.sleep(200)) {
+    const { records } = (
+      await ann.ask(
+        "GET",
+        `/api/terminals/${(await ann.ask("GET", "/api/bots")).body.bots[0].terminal}/transcript?tail=1`,
+      )
+    ).body
+    if (JSON.stringify(records).includes("origin=push")) break
+  }
+  // The page shows it go by, and then lies still.
+  await page.waitForFunction(() => !document.body.innerText.includes("nothing has come in yet"), {
+    timeout: 20_000,
+  })
+  for (let quiet = 0, seen = -1; quiet < 8; quiet++) {
+    if (asked.length !== seen) quiet = 0
+    seen = asked.length
+    await Bun.sleep(1000)
+  }
+  if (process.env.SHOTS)
+    for (const [name, width, height] of [
+      ["pipeline", 1300, 850],
+      ["pipeline-phone", 390, 844],
+    ] as const) {
+      await page.setViewport({ width, height })
+      await Bun.sleep(700)
+      await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` })
+    }
+  await page.goto(`${at}/jobs`)
+  await shows(page, "letterbox")
+  // What there is to offer comes with the fleet, a moment after the page.
+  await page.waitForFunction(() => !document.body.innerText.includes("Services"), {
+    timeout: 5000,
+  })
+  if (process.env.SHOTS) {
+    await page.setViewport({ width: 1300, height: 850 })
+    await Bun.sleep(700)
+    await page.screenshot({ path: `${process.env.SHOTS}/jobs.png` })
+  }
+  expect(wrong).toEqual([])
   await page.close()
 }, 90_000)

@@ -5,6 +5,7 @@
 import { Icon } from "../icons.ts"
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { clockOfNews } from "../domain/news.ts"
 import { Effect, Schema, Stream } from "effect"
 import { browserZone } from "../domain/schedule.ts"
 import { describeCron, elapsed, when } from "../domain/time.ts"
@@ -1045,10 +1046,7 @@ export const JobPage = Html.component({
   },
   subscriptions: () => [
     Subscription.make("job-page", "3 seconds", (every) =>
-      Stream.tick(every).pipe(
-        Stream.drop(1),
-        Stream.map(() => JobPageMessage.Ticked()),
-      ),
+      clockOfNews(every).pipe(Stream.map(() => JobPageMessage.Ticked())),
     ),
   ],
   view: (h, model) => {

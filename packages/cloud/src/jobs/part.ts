@@ -44,8 +44,8 @@ function teller(sdk: PartSdk) {
 
 export const scriptWorker = (definition: unknown) =>
   class extends WorkerEntrypoint {
-    read(): string {
-      return JSON.stringify(__read(definition as never, "script"))
+    read(pipeline: boolean): string {
+      return JSON.stringify(__read(definition as never, pipeline === true ? "pipeline" : "script"))
     }
     async part(env: PartEnv, sdk: PartSdk): Promise<number> {
       const told = teller(sdk)

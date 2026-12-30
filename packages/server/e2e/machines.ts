@@ -128,6 +128,11 @@ async function both(a: System, b: System) {
     const front = () =>
       page.evaluate(() => document.querySelector<HTMLElement>(".rail")?.dataset.front ?? "")
     const began = await front()
+    // While the one app goes and the next begins there is no sidebar, and nobody is in front.
+    const another = async () => {
+      const now = await front()
+      return now !== "" && now !== began
+    }
     // One list of both, and only what isn't on the main machine says where it is.
     const both = await rows(page)
     assert.equal(both.length, 2)
@@ -185,7 +190,7 @@ async function both(a: System, b: System) {
         row!.querySelector<HTMLElement>("a.row-link")!.click()
       }, text)
     await open("Survey the harbor")
-    await a.until(async () => (await front()) !== began, "the other machine in front")
+    await a.until(another, "the other machine in front")
     await page.waitForFunction(
       () => document.querySelector<HTMLElement>(".bar-title")?.innerText === "Survey the harbor",
       { timeout: 15_000 },
@@ -227,7 +232,7 @@ async function both(a: System, b: System) {
     assert.equal(await chatOf(), "")
     assert.equal(await files(), 0, "the file is not offered to the other machine's agent")
     await open("Survey the harbor")
-    await a.until(async () => (await front()) !== began, "the first machine in front once more")
+    await a.until(another, "the first machine in front once more")
     await a.until(async () => (await chatOf()) === "Only for the harbor", "what was typed there")
     assert.equal(await files(), 1, "and its file")
 
@@ -277,7 +282,7 @@ async function both(a: System, b: System) {
       "the first machine to have archived it",
     )
     await open("Survey the harbor")
-    await a.until(async () => (await front()) !== began, "the first machine in front")
+    await a.until(another, "the first machine in front")
 
     // An address that names the machine in front is a place on it, pressed or loaded.
     const named = `#/agent/${await front()}!${one}`

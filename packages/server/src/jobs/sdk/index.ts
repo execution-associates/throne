@@ -720,6 +720,8 @@ export interface Rule<A, Q extends string> {
 export interface Decision<A, Q extends string> {
   readonly rules: ReadonlyArray<Rule<A, Q>>
   readonly otherwise: Outcome
+  /** What becomes of an item that the model could not judge; `hold`: it waits, and is asked about again. */
+  readonly unjudged?: Outcome | "hold"
   readonly questions?: Readonly<Record<Q, Question>>
   readonly model?: string
   /** What the model should know beside the item: text, or a script whose last answer is that text. */

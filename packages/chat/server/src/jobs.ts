@@ -401,9 +401,7 @@ export class Jobs {
       bot,
     )
     if (!b) throw notFound()
-    return b.channel_seen_at !== null && this.store.clock() - b.channel_seen_at <= this.offlineMs
-      ? b.id
-      : undefined
+    return this.store.isHere(bot, b.channel_seen_at, this.offlineMs + 1) ? b.id : undefined
   }
 
   /**
@@ -524,15 +522,21 @@ export class Jobs {
 
   /** Drops every job event queued for a bot whose channel has been away the window. */
   async dropStale(): Promise<number> {
-    const now = this.store.clock()
-    return (
-      await this.db.run(
-        `UPDATE chat_bot_events SET state = 'dropped', body = ''
-         WHERE kind = 'job' AND state = 'queued' AND bot_id IN
-           (SELECT id FROM chat_bots WHERE channel_seen_at IS NULL OR channel_seen_at < ?)`,
-        now - this.offlineMs,
-      )
-    ).changes
+    if (this.store.keepsJobs) return 0
+    const waiting = await this.db.all<{ id: string; name: string; channel_seen_at: number | null }>(
+      "SELECT id, name, channel_seen_at FROM chat_bots WHERE id IN (SELECT bot_id FROM chat_bot_events WHERE kind = 'job' AND state = 'queued')",
+    )
+    let dropped = 0
+    for (const bot of waiting) {
+      if (this.store.isHere(bot.name, bot.channel_seen_at, this.offlineMs + 1)) continue
+      dropped += (
+        await this.db.run(
+          "UPDATE chat_bot_events SET state = 'dropped', body = '' WHERE kind = 'job' AND state = 'queued' AND bot_id = ?",
+          bot.id,
+        )
+      ).changes
+    }
+    return dropped
   }
 
   // ---- delivery ----------------------------------------------------------

@@ -20,7 +20,7 @@ import {
   type HistoryReadRequest,
 } from "@throne/chat-protocol"
 import { ApiError, invalid, notFound } from "./errors.ts"
-import { Files } from "./files.ts"
+import { type Blobs, Files } from "./files.ts"
 import { cleanAttr, cleanText, hashToken, neutralizeBody, newId, newToken, oneLine } from "./ids.ts"
 import { Jobs } from "./jobs.ts"
 import { type Db, isConflict } from "./pg.ts"
@@ -61,6 +61,14 @@ export interface StoreOptions {
   jobOfflineMs?: number
   /** One attachment's size cap in bytes (10 MiB). */
   attachmentMaxBytes?: number
+  /** Where attachments' bytes are kept, in the place of `<dataDir>/attachments`. */
+  blobs?: Blobs
+  /** Whether a bot is there to be handed something, where that is known otherwise than by its last claim. */
+  here?: (bot: string) => boolean
+  /** Puts into messages as they are read whose word they are, where that is not only the conversation's person. */
+  signs?: (messages: Message[]) => Promise<Message[]>
+  /** Keeps what a job brought for a bot that is away, however long it is. Default: it is dropped after a while. */
+  keepsJobs?: boolean
   /** What one person's attachments may add up to (500 MiB, 2000 files). */
   quotaBytes?: number
   quotaFiles?: number
@@ -130,6 +138,10 @@ interface AskRow {
   updated_at: string
   closed_at: string | null
 }
+/** Whether an event `e` is the owner's own word from one device, or throne's about an ask. Takes that device. */
+export const comesFirst =
+  "(e.kind NOT IN ('message', 'job', 'external') OR COALESCE(e.device_id, '') = CAST(? AS TEXT))"
+
 export interface BotEventRow {
   id: number
   bot_id: string
@@ -312,6 +324,9 @@ function toAsk(r: AskRow): Ask {
 export class Store {
   private readonly now: () => number
   private readonly passed: StoreOptions["passed"]
+  private readonly here: StoreOptions["here"]
+  private readonly signs: StoreOptions["signs"]
+  readonly keepsJobs: boolean
   private readonly leaseMs: number
   private readonly askUndoMs: number
   private readonly permissionTtlMs: number
@@ -329,6 +344,9 @@ export class Store {
     options: StoreOptions,
   ) {
     this.passed = options.passed
+    this.here = options.here
+    this.signs = options.signs
+    this.keepsJobs = options.keepsJobs === true
     this.now = options.now ?? Date.now
     this.leaseMs = options.leaseMs ?? 60_000
     this.askUndoMs = options.askUndoMs ?? 60_000
@@ -347,6 +365,11 @@ export class Store {
     this.db.afterCommit(() => {
       for (const fn of this.wakes) fn(kind, id)
     })
+  }
+
+  /** Whether a bot's channel, last there at `seen`, is there now. */
+  isHere(bot: string, seen: number | null, within = CONNECTED_MS): boolean {
+    return this.here ? this.here(bot) : seen !== null && this.now() - seen < within
   }
 
   /** The clock, in milliseconds. */
@@ -611,7 +634,6 @@ export class Store {
 
   /** People, bots, grants and devices as an admin reads them: never a token or its hash. */
   async overview(): Promise<AdminOverview> {
-    const now = this.now()
     // One snapshot: nothing changes between the reads.
     const { people, grantsOf, devicesOf, bots, grants } = await this.tx(async () => ({
       people: await this.db.all<{ id: string; name: string; disabled: number }>(
@@ -658,7 +680,7 @@ export class Store {
         id: b.id,
         name: b.name,
         permission_relay: b.permission_relay === 1,
-        connected: b.channel_seen_at !== null && now - b.channel_seen_at < CONNECTED_MS,
+        connected: this.isHere(b.name, b.channel_seen_at),
         ...(b.channel_seen_at !== null
           ? { last_seen_at: new Date(b.channel_seen_at).toISOString() }
           : {}),
@@ -733,7 +755,6 @@ export class Store {
   // ---- a person's own view -----------------------------------------------
 
   private async botInfos(personId: string): Promise<BotInfo[]> {
-    const now = this.now()
     return (
       await this.db.all<{
         id: string
@@ -750,7 +771,7 @@ export class Store {
       id: b.id,
       name: b.name,
       is_owner: b.owner === 1,
-      connected: b.channel_seen_at !== null && now - b.channel_seen_at < CONNECTED_MS,
+      connected: this.isHere(b.name, b.channel_seen_at),
       ...(b.channel_seen_at !== null
         ? { last_seen_at: new Date(b.channel_seen_at).toISOString() }
         : {}),
@@ -971,6 +992,12 @@ export class Store {
 
   // ---- messages ----------------------------------------------------------
 
+  /** Messages as they are read: with their files, and whose word each is. */
+  private async whole(rows: MessageRow[]): Promise<Message[]> {
+    const messages = await this.files.onMessages(rows.map(toMessage))
+    return this.signs ? await this.signs(messages) : messages
+  }
+
   private async page(
     threadId: string,
     q: { limit?: number; before?: string; after?: string },
@@ -983,7 +1010,7 @@ export class Store {
         cursorOf(q.after),
         limit,
       )
-      return { messages: await this.files.onMessages(rows.map(toMessage)), older_cursor: null }
+      return { messages: await this.whole(rows), older_cursor: null }
     }
     const before = q.before !== undefined ? cursorOf(q.before) : Number.MAX_SAFE_INTEGER
     const rows = await this.db.all<MessageRow>(
@@ -995,7 +1022,7 @@ export class Store {
     const more = rows.length > limit
     const pageRows = rows.slice(0, limit).toReversed()
     return {
-      messages: await this.files.onMessages(pageRows.map(toMessage)),
+      messages: await this.whole(pageRows),
       older_cursor: more && pageRows[0] ? String(pageRows[0].seq) : null,
     }
   }
@@ -1078,7 +1105,7 @@ export class Store {
       `SELECT ${MESSAGE_COLS} FROM chat_messages WHERE id = ?`,
       id,
     )
-    return (await this.files.onMessages([toMessage(row as MessageRow)]))[0] as Message
+    return (await this.whole([row as MessageRow]))[0] as Message
   }
 
   // ---- the person stream -------------------------------------------------
@@ -1307,6 +1334,8 @@ export class Store {
     botId: string,
     session: string,
     skip: readonly number[] = [],
+    /** `first`: the device whose messages go before the rest. `only`: nothing but them. */
+    { first, only = false }: { readonly first?: string | undefined; readonly only?: boolean } = {},
   ): Promise<BotEvent | null> {
     const dropped: string[] = []
     const event = await this.tx(async () => {
@@ -1322,11 +1351,15 @@ export class Store {
       )
       for (;;) {
         const e = await this.db.get<BotEventRow>(
-          `SELECT * FROM chat_bot_events WHERE bot_id = ? AND state = 'queued'
-             ${skip.length > 0 ? `AND id NOT IN (${skip.map(() => "?").join(", ")})` : ""}
-             ORDER BY (kind = 'permission') DESC, id LIMIT 1`,
+          // One text however many are passed over: a statement takes only so many values.
+          `SELECT e.* FROM chat_bot_events e WHERE e.bot_id = ? AND e.state = 'queued'
+             ${skip.length > 0 ? "AND CAST(? AS TEXT) NOT LIKE '%,' || e.id || ',%'" : ""}
+             ${only ? `AND ${comesFirst}` : ""}
+             ORDER BY (e.kind = 'permission') DESC, ${first === undefined ? "" : `${comesFirst} DESC,`} e.id LIMIT 1`,
           botId,
-          ...skip,
+          ...(skip.length > 0 ? [`,${skip.join(",")},`] : []),
+          ...(only ? [first ?? ""] : []),
+          ...(first === undefined ? [] : [first]),
         )
         if (!e) return null
         let built: BotEvent | null

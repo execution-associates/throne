@@ -18,7 +18,7 @@ import { match, personActions, statusOf } from "./actions.ts"
 import { ApiError, invalid, notFound, unauthorized } from "./errors.ts"
 import { tooLarge } from "./files.ts"
 import type { Notifier } from "./push.ts"
-import { type BotDoorOptions, createBotDoor } from "./bot-door.ts"
+import { type BotDoor, type BotDoorOptions, createBotDoor } from "./bot-door.ts"
 import type { BotAuth, ChannelBeat, DeviceAuth, ExternalEvent, Store } from "./store.ts"
 import { headerOf } from "@throne/protocol"
 
@@ -101,6 +101,8 @@ export interface App {
    * device token: throne's own door for its administrator.
    */
   person(req: Request, auth: DeviceAuth, path: string[]): Promise<Response>
+  /** The bots' way in, for whoever serves them otherwise than over HTTP. */
+  readonly door: BotDoor
   /** Looks at a bot's queue now (its terminal came up, a dialog cleared), or every bot's. */
   kick(botName?: string): void
   /** Ends every open stream and long-poll. */
@@ -514,6 +516,7 @@ export function createApp(store: Store, notifier: Notifier, options: AppOptions 
   }
 
   return {
+    door,
     async person(req, auth, path) {
       try {
         return await personRoute(req, new URL(req.url), path, auth)

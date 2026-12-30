@@ -22,6 +22,7 @@ import { serveMcp } from "../../server/src/mcp.ts"
 import { Sealer } from "../../server/src/sealer.ts"
 import type { AgentHost } from "./agents/host.ts"
 import { asClient, asPage, asProgram } from "./apps/secrets.ts"
+import type { Offer } from "./shell/link.ts"
 import { Shell } from "./shell/shell.ts"
 import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
@@ -125,6 +126,7 @@ export class Machine extends DurableObject<Env> {
         (one) => !refusedOffLocal("access", one.name, true) && !one.path.startsWith("log/settings"),
       )
       .map((one) => `${one.method} ${one.path}`)
+      .concat(this.parts.bots.offers)
       .concat(this.env.SHELL ? ["GET shell"] : [], this.env.SHELL_NET ? ["GET shell/net"] : [])
     const app = httpHandler([
       route("/api/offers", () => Response.json({ offers })),
@@ -174,6 +176,7 @@ export class Machine extends DurableObject<Env> {
       )
     }
     await this.parts.begin()
+    this.parts.bots.jobs()
     await jobs.begin()
     await this.parts.goOn()
     return {
@@ -209,9 +212,9 @@ export class Machine extends DurableObject<Env> {
     return shell
   }
   /** What the page with the shell says, and that it is gone (guard.ts). */
-  async shellSaid(page: string, said: string): Promise<void> {
+  async shellSaid(offer: Offer, said: string): Promise<void> {
     await this.ready()
-    await this.shell?.heard(page, said)
+    await this.shell?.heard(offer, said)
   }
   async shellLeft(page: string): Promise<void> {
     await this.ready()
@@ -303,9 +306,11 @@ export class Machine extends DurableObject<Env> {
       fullFor: (steps) => this.fullFor(steps),
       here,
       hold: (work) => this.ctx.waitUntil(work),
+      bots: () => this.parts.bots,
       createAgent: (asked, run) => this.parts.agents.start(asked, run),
       began: (run) => this.parts.agents.began(run),
       agentIdle: (address) => this.parts.agents.idle(address),
+      changed: () => this.parts.agents.moved(),
       chores: this.parts.chores,
     }))
     const actions: ReadonlyArray<ThroneAction> = [

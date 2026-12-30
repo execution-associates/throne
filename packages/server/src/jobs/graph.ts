@@ -28,6 +28,7 @@ export const decisionOf = (node: Extract<GraphNode, { kind: "decide" }>): Decisi
   context: typeof node.rules.context === "string" ? node.rules.context : "",
   rules: node.rules.rules as Decision["rules"],
   otherwise: node.rules.otherwise,
+  ...(node.rules.unjudged === undefined ? {} : { unjudged: node.rules.unjudged }),
 })
 
 /** The parts something passes on its way to `id`, itself not among them. */

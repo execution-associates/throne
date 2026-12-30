@@ -59,7 +59,7 @@ function withKit(all: Record<string, Modules[string]>, wanted: string[]): Module
 }
 
 interface Script {
-  read(): Promise<string>
+  read(pipeline: boolean): Promise<string>
   part(env: PartEnv, sdk: PartSdk): Promise<number>
 }
 
@@ -125,6 +125,14 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   atLimit(limit: Seen): Promise<void> {
     return this.guard.atLimit(limit)
   }
+  /** Why a bot begins no turn now that the person didn't ask for; null when it may, and then it is counted. */
+  async mayTurn(): Promise<Refusal | null> {
+    return this.guard.mayTurn()
+  }
+  /** Why no rule asks a model now; null when it may, and then it is counted. */
+  async mayDecide(): Promise<Refusal | null> {
+    return this.guard.mayDecide()
+  }
   /** Why agents and jobs may start no agent now; null when they may, and then it is counted. */
   async mayAgent(): Promise<Refusal | null> {
     return this.guard.mayAgent()
@@ -159,11 +167,16 @@ export class Host extends WorkerEntrypoint<Env, { readonly machine: string }> {
   }
 
   /**
-   * What a script says of itself: its contract, as JSON. It is only loaded, which is computing too:
+   * What a job says of itself, as JSON: a script its contract, a pipeline what it wires. It is only loaded, which is computing too:
    * refused at the limit where it is for a save (`asks`), and not for a run that was let go on.
    */
-  read(id: string, code: () => Promise<Modules>, asks: boolean): Promise<string> {
-    return this.script(id, code, asks, (script) => script.read())
+  read(
+    id: string,
+    code: () => Promise<Modules>,
+    asks: boolean,
+    pipeline: boolean,
+  ): Promise<string> {
+    return this.script(id, code, asks, (script) => script.read(pipeline))
   }
 
   /** Runs one part of a run: 0 done, 1 failed, 75 stopped to wait. */

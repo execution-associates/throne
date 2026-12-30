@@ -4,11 +4,11 @@
 // reads is the stream it reads on any throne: the door, a Worker that is paid by the work it does and
 // not by the hour, turns the one into the other, and says now and then that it is there.
 //
-// Two streams go that way: the fleet, and what agents show and tell the open pages (pages/messages.ts).
-// The second has nothing to say to a page that opens, so that one wakes nobody.
+// Three streams go that way: the fleet, what agents show and tell the open pages (pages/messages.ts),
+// and the bots' chat (bots/bots.ts). The last two have nothing to say to a page that opens, so they wake nobody.
 import { askerOf, personsPage } from "../address.ts"
 
-export type Live = "fleet" | "opened"
+export type Live = "fleet" | "opened" | "chat"
 /**
  * How long a stream lasts. The page opens the next one by itself, with nothing to see, and is let in
  * for it as for any request: who may no longer hear it does not for longer than this.
@@ -16,13 +16,19 @@ export type Live = "fleet" | "opened"
 const lastsMs = 10 * 60_000
 /** How often an open page hears that its stream is there. */
 const beatMs = 20_000
-const sockets: Readonly<Record<string, Live>> = { "/ws/fleet": "fleet", "/ws/opened": "opened" }
+const sockets: Readonly<Record<string, Live>> = {
+  "/ws/fleet": "fleet",
+  "/ws/opened": "opened",
+  "/ws/chat": "chat",
+}
 
 interface Sockets {
   acceptWebSocket(socket: WebSocket, tags: string[]): void
   getWebSockets(tag: string): WebSocket[]
 }
 
+/** How often the pages of a guard were told of the fleet. */
+const told = new WeakMap<Sockets, number>()
 /** In the guard: a page's socket, told the fleet as it is. */
 export async function joinLive(
   request: Request,
@@ -36,11 +42,22 @@ export async function joinLive(
     return new Response("expected a websocket", { status: 400 })
   const { 0: client, 1: server } = new WebSocketPair()
   held.acceptWebSocket(server, [live])
-  if (live === "fleet") server.send(await fleet())
+  if (live === "fleet") {
+    // One that was told meanwhile may be newer than this or older: then it is asked for again, so that
+    // the last that the page hears is how things stand.
+    for (let n = 0; n < 5; n++) {
+      const was = told.get(held)
+      server.send(await fleet())
+      if (was === told.get(held)) break
+    }
+  }
+  // The page reads then what it missed. The machine is not woken for it.
+  if (live === "chat") server.send(`event: hello\ndata: {"events_cursor":"0"}\n\n`)
   return new Response(null, { status: 101, webSocket: client })
 }
 /** In the guard: every open page is sent `frame`, an event of its stream. Answers how many there are. */
 export function tellLive(held: Sockets, live: Live, frame: string): number {
+  if (live === "fleet") told.set(held, (told.get(held) ?? 0) + 1)
   const open = held.getWebSockets(live)
   for (const one of open)
     try {
@@ -53,7 +70,7 @@ export function tellLive(held: Sockets, live: Live, frame: string): number {
 
 /** In the guard: no page hears any more. One that is let in again opens another. */
 export function endLive(held: Sockets): void {
-  for (const one of (["fleet", "opened"] satisfies Live[]).flatMap((live) =>
+  for (const one of (["fleet", "opened", "chat"] satisfies Live[]).flatMap((live) =>
     held.getWebSockets(live),
   ))
     try {
@@ -74,6 +91,7 @@ const beat = new TextEncoder().encode(": beat\n\n")
 const streams: Readonly<Record<string, Live | "quiet">> = {
   "/api/fleet": "fleet",
   "/api/files/opened": "opened",
+  "/api/chat/stream": "chat",
   "/api/themes/stream": "quiet",
 }
 

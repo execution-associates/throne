@@ -170,7 +170,7 @@ test("it is interrupted, in an answer and in a question, and goes on when it is 
   const address = await start(ann, "talk on")
   const at = `/api/terminals/${address}`
   await until(async () =>
-    JSON.stringify((await ann.ask("GET", `${at}/stream`)).body).includes("time"),
+    /\btime\b/.test(JSON.stringify((await ann.ask("GET", `${at}/stream`)).body)),
   )
   const spent = meter.spent.length
   expect((await ann.ask("POST", `${at}/interrupt`)).body).toMatchObject({ outcome: "stopped" })
@@ -564,13 +564,12 @@ test("what needs a machine is refused in one plain sentence, and is not offered"
   expect(await says("/api/agents", { prompt: "x", project: "reef" })).toMatch(plain)
   expect(await says("/api/agents", { prompt: "x", cwd: "/home/ann" })).toMatch(plain)
   expect(await says("/api/terminals", { command: "ls" })).toMatch(plain)
-  expect(await says("/api/bots", { name: "bob", folder: "/bots/bob" })).toMatch(plain)
   expect(await says("/api/agents", { prompt: "x", scratch: true, model: "none" })).toContain(
     "there is no model none here",
   )
   const names = (await ann.rpc("tools/list", {})).result.tools.map((one: any) => one.name)
   for (const name of ["create_agent", "send_agent", "get_replies"]) expect(names).toContain(name)
-  for (const name of ["start_terminal", "create_bot", "list_branches"])
+  for (const name of ["start_terminal", "set_bot_env", "list_branches"])
     expect(names).not.toContain(name)
   expect((await ann.ask("GET", "/api/harnesses")).body.harnesses).toMatchObject([
     {

@@ -44,10 +44,22 @@ const files = [".throne", `.${FORMER_NAME}`].flatMap((dir) =>
   kinds.map((one) => `${dir}/avatar.${one.ext}`),
 )
 
-/** The picture, its type and a tag for revalidation; undefined when it has none. */
-export async function readAvatar(
-  folder: BotFolder,
-): Promise<{ bytes: Uint8Array; mime: string; etag: string } | undefined> {
+/** Where a bot's one picture is kept. */
+export interface Pictures {
+  read(): Promise<Uint8Array | undefined>
+  /** Keeps this one, of this kind of file, and no other. */
+  write(bytes: Uint8Array, ext: string): Promise<void>
+  remove(): Promise<void>
+}
+export const inFolder = (folder: BotFolder): Pictures => ({
+  read: () => bytesOf(folder),
+  write: async (bytes, ext) => {
+    await folder.exec(["rm", "-f", ...files])
+    await folder.write(`.throne/avatar.${ext}`, bytes, 0o644)
+  },
+  remove: async () => void (await folder.exec(["rm", "-f", ...files])),
+})
+async function bytesOf(folder: BotFolder): Promise<Uint8Array | undefined> {
   // One program finds it and hands its bytes back as base64, here or over ssh alike.
   const ran = await folder.exec([
     "sh",
@@ -57,7 +69,14 @@ export async function readAvatar(
     ...files,
   ])
   if (ran.code !== 0) return undefined
-  const bytes = new Uint8Array(Buffer.from(ran.stdout.trim(), "base64"))
+  return new Uint8Array(Buffer.from(ran.stdout.trim(), "base64"))
+}
+/** The picture, its type and a tag for revalidation; undefined when it has none. */
+export async function readAvatar(
+  pictures: Pictures,
+): Promise<{ bytes: Uint8Array; mime: string; etag: string } | undefined> {
+  const bytes = await pictures.read()
+  if (!bytes) return undefined
   const kind = sniffImage(bytes)
   if (!kind) return undefined
   const etag = `"${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}"`
@@ -65,25 +84,19 @@ export async function readAvatar(
 }
 
 /** Makes these bytes the bot's picture, removing one of another type. */
-export async function writeAvatar(folder: BotFolder, bytes: Uint8Array): Promise<void> {
+export async function writeAvatar(pictures: Pictures, bytes: Uint8Array): Promise<void> {
   if (bytes.length === 0 || bytes.length > avatarMax) {
     throw new AvatarError(`the image must be between 1 byte and ${avatarMax >> 20} MB`)
   }
   const kind = sniffImage(bytes)
   if (!kind) throw new AvatarError("the image must be a PNG, JPEG, WebP or GIF")
-  await removeAvatar(folder)
-  await folder.write(`.throne/avatar.${kind.ext}`, bytes, 0o644)
-}
-
-/** Takes the picture away; the bot shows its initial again. */
-export async function removeAvatar(folder: BotFolder): Promise<void> {
-  await folder.exec(["rm", "-f", ...files])
+  await pictures.write(bytes, kind.ext)
 }
 
 /** GET, PUT (the image's bytes) and DELETE of `/api/bots/<name>/avatar`. */
-export async function serveAvatar(request: Request, folder: BotFolder): Promise<Response> {
+export async function serveAvatar(request: Request, pictures: Pictures): Promise<Response> {
   if (request.method === "GET" || request.method === "HEAD") {
-    const found = await readAvatar(folder)
+    const found = await readAvatar(pictures)
     if (!found) return new Response("no picture", { status: 404 })
     const headers = {
       "Content-Type": found.mime,
@@ -106,7 +119,7 @@ export async function serveAvatar(request: Request, folder: BotFolder): Promise<
     if (length > avatarMax) return new Response("the image is over 2 MB", { status: 413 })
     const bytes = new Uint8Array(await request.arrayBuffer())
     try {
-      await writeAvatar(folder, bytes)
+      await writeAvatar(pictures, bytes)
     } catch (error) {
       if (error instanceof AvatarError) return new Response(error.message, { status: 400 })
       throw error
@@ -114,7 +127,7 @@ export async function serveAvatar(request: Request, folder: BotFolder): Promise<
     return Response.json({ ok: true })
   }
   if (request.method === "DELETE") {
-    await removeAvatar(folder)
+    await pictures.remove()
     return Response.json({ ok: true })
   }
   return new Response("method not allowed", { status: 405 })

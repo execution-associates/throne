@@ -15,7 +15,9 @@ import { type AppsPart, cloudApps } from "./apps/apps.ts"
 import type { Shell } from "./shell/shell.ts"
 import { cloudSecrets, type SecretsPart } from "./apps/secrets.ts"
 import { appTools } from "./apps/tools.ts"
+import type { Telling } from "../../server/src/push/trouble.ts"
 import { Chores } from "./chores.ts"
+import { type CloudBots, cloudBots } from "./bots/bots.ts"
 import { cloudFiles } from "./files/files.ts"
 import type { Most } from "./limits.ts"
 import type { Host } from "./jobs/host.ts"
@@ -32,7 +34,7 @@ export interface PartsDeps {
   readonly site: string
   /** The origin that pages' frames are loaded from. */
   readonly pages: string
-  readonly host: Pick<Host, "code" | "schema" | "mayAgent" | "atLimit">
+  readonly host: Pick<Host, "code" | "schema" | "mayAgent" | "mayTurn" | "mayDecide" | "atLimit">
   readonly most: Most
   readonly net: AgentHost
   readonly shell?: Shell
@@ -46,6 +48,7 @@ export interface PartsDeps {
 export interface Parts {
   readonly log: EventLog
   readonly agents: Agents
+  readonly bots: CloudBots
   readonly secrets: SecretsPart
   readonly apps: AppsPart
   /** What jobs have to do with. */
@@ -60,6 +63,9 @@ export interface Parts {
   readonly actions: ReadonlyArray<ThroneAction>
   readonly routes: ReadonlyArray<ReturnType<typeof route>>
 }
+
+/** Who throne's own alerts are from. */
+const throneItself = { address: "", title: "Throne" }
 
 export async function parts(deps: PartsDeps): Promise<Parts> {
   const { db, sealer, here, site, jobs, hold } = deps
@@ -85,6 +91,21 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     ownerAt: (address) => agents.ownerAt(address),
     came,
   })
+  /** Throne's own alerts, in the person's Inbox. */
+  const tell: Telling = {
+    raise: async (ask) => {
+      const made = await agents.asks.asks.create(throneItself, { ...ask, alert: true })
+      if (made.created) agents.asks.filed?.(made.ask.id)
+    },
+    open: (prefix) =>
+      db.all<{ id: string; key: string }>(
+        "SELECT id, dedupe_key AS key FROM agent_asks WHERE terminal='' AND state='open' AND substr(dedupe_key,1,?)=?",
+        prefix.length,
+        prefix,
+      ),
+    withdraw: (id) =>
+      agents.asks.asks.withdraw(throneItself, id, "it goes on").catch(() => undefined),
+  }
   const pushes = cloudPushes({
     db,
     sealer,
@@ -93,7 +114,31 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     here,
     jobs,
     events: () => apps.events,
+    bots: () => bots,
+    tell,
+    decide: (state, questions) => agents.judge(state, questions),
+    badDecision: (decision) => agents.badDecision(decision),
+    unjudged: ({ id, name }, why) =>
+      hold(
+        (async () => {
+          // Said once a day of each: a stranger may send any number.
+          const { changes } = await db.run(
+            "INSERT INTO about(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value WHERE about.value<>excluded.value",
+            `unjudged:${id}`,
+            new Date().toISOString().slice(0, 10),
+          )
+          if (changes === 0) return
+          const { ask, created } = await agents.asks.asks.create(throneItself, {
+            question: `What came in by ${JSON.stringify(name)} could not be judged, and is held`,
+            why: `${why}. Its rule keeps some of what comes from going on, so nothing goes on unjudged. It is asked about again; what is not judged in the end is with that webhook's deliveries as failed, where you can send it on.`,
+            alert: true,
+            dedupe_key: `unjudged:${id}`,
+          })
+          if (created) agents.asks.filed?.(ask.id)
+        })().catch((error: unknown) => console.log(`pushes: not told: ${String(error)}`)),
+      ),
     came,
+    hold,
   })
   const apps = cloudApps({
     db,
@@ -108,10 +153,38 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     came,
     replaced: (server) => agents.replaced(server),
   })
+  const bots = cloudBots({
+    db,
+    files: files.store,
+    agents: () => agents,
+    jobs,
+    mayTurn: () => deps.host.mayTurn(),
+    show: (frame) => deps.net.tell("chat", frame),
+    changing: (work) => jobs().changing(work),
+    hold,
+    asked: () => hold(notices.sweep()),
+    unplug: async (owner) => {
+      for (const one of await pushes.store.sources())
+        if (one.owner === owner) {
+          await db.run("DELETE FROM mcp_event_subscriptions WHERE id=?", `push_${one.id}`)
+          await pushes.store.removeSource(one.id)
+        }
+      // What it took of other servers' events, and which apps it was given.
+      await db.run(
+        "DELETE FROM mcp_event_subscriptions WHERE target->>'kind'='bot' AND 'bot:' || (target->>'name')=?",
+        owner,
+      )
+      await db.run("DELETE FROM gateway_grants WHERE principal=?", owner)
+      await db.run("DELETE FROM gateway_custom WHERE principal=?", owner)
+    },
+    site,
+    sealer,
+    accepts: (device, payload) => notices.accepts(device, payload),
+  })
   const notices = cloudNotices({
     db,
     sealer,
-    site,
+    chat: bots.chat,
     asks: () => agents.asks.asks,
     terminals: () => agents.terminals(),
     hold,
@@ -131,6 +204,8 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     full: deps.full,
     most: deps.most,
     mayAgent: () => deps.host.mayAgent(),
+    mayTurn: () => deps.host.mayTurn(),
+    mayDecide: () => deps.host.mayDecide(),
     crowded: () => hold(deps.host.atLimit("agents_at_once").catch(() => undefined)),
     apps: (address) =>
       appTools(apps.gateway, {
@@ -144,6 +219,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     asking: answering,
     hold,
     idle: (agent) => jobs().happened("agent_idle", agent),
+    bots: () => bots,
     actions: deps.actions,
   })
   const heard = new Heard({
@@ -151,9 +227,11 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
     terminals: () => agents.terminals(),
     send: (address, text, ifState) => agents.send(address, text, ifState),
     events: apps.events,
+    wake: bots.wake,
     pages: pages.events,
     pushes: pushes.delivery,
-    hold: (work) => hold(jobs().changing(() => work)),
+    // It looks for what there is to say. An agent that is told something says so itself.
+    hold: (work) => hold(jobs().during(() => work)),
   })
   /** One that changes when there is next something to do. */
   const timed = (all: ReadonlyArray<ThroneAction>): ReadonlyArray<ThroneAction> =>
@@ -165,9 +243,14 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
   return {
     log,
     agents,
+    bots,
     secrets,
     apps,
     beside: {
+      judge: (state, questions) => agents.judge(state, questions),
+      badDecision: (decision) => agents.badDecision(decision),
+      pushes: pushes.store,
+      tell,
       pushTo: pushes.hooks.pushTo,
       bindHooks: pushes.hooks.bindHooks,
       hookNames: pushes.hooks.names,
@@ -186,22 +269,26 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
           next: async () => (await agents.at()) ?? undefined,
           tick: () => agents.tick(),
         },
+        { name: "chat", next: bots.next, tick: bots.tick },
         { name: "heard", next: () => heard.next(), tick: () => heard.pass() },
         { name: "notices", next: notices.next, tick: notices.tick },
       ],
-      [pushes.prune, () => pruneNative(db), apps.prune],
+      [pushes.prune, () => pruneNative(db), apps.prune, bots.tidy],
     ),
     answering,
     begin: async () => {
       await secrets.begin()
+      await bots.begin()
       await apps.begin()
     },
     goOn: async () => {
       await agents.begin()
+      await bots.finishAll()
       heard.look()
     },
     actions: [
-      ...agents.actions,
+      ...agents.actions.map(bots.served),
+      ...bots.actions,
       ...files.actions,
       ...pages.actions,
       ...apps.actions,
@@ -209,6 +296,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
       ...timed(notices.actions),
     ],
     routes: [
+      ...bots.routes,
       ...secrets.routes,
       ...files.routes,
       ...pages.routes,

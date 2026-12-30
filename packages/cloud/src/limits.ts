@@ -21,6 +21,10 @@ export interface Most {
   readonly agents_at_once: number
   /** Agents that agents and jobs start in a day. */
   readonly agents: number
+  /** What bots take up in a day that the person didn't write: their jobs, and what is pushed to them. */
+  readonly bot_turns: number
+  /** Questions in words that rules ask a model in a day, of what is pushed or goes through a pipeline. */
+  readonly decisions: number
   /** Jobs that agents made, or gave what starts them, and that start by themselves. */
   readonly agent_jobs: number
   /** All that the machine's database holds. */
@@ -48,6 +52,8 @@ export const careful: Most = {
   part_minutes: 15,
   agents_at_once: 10,
   agents: 200,
+  bot_turns: 500,
+  decisions: 1000,
   agent_jobs: 20,
   storage_mb: 1024,
   shell_lines: 32,
@@ -173,6 +179,8 @@ const tables = [
   "CREATE TABLE IF NOT EXISTS limits_shell_hosts (host TEXT NOT NULL, ssh INTEGER NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (host, ssh))",
   "CREATE TABLE IF NOT EXISTS limits_told (name TEXT PRIMARY KEY, day INTEGER NOT NULL)",
 ]
+/** What a day counts beside: added to a table that may be from before it was. */
+const counts = ["bot_turns", "decisions"]
 interface ShellDay {
   readonly lines: number
   readonly ssh: number
@@ -203,7 +211,17 @@ export class Limits {
   }
   /** Makes the tables: again after all of the storage went, as a use may end later. */
   open(): void {
-    for (const one of tables) this.storage.sql.exec(one)
+    const { sql } = this.storage
+    for (const one of tables) sql.exec(one)
+    const has = new Set(
+      sql
+        .exec<{ name: string }>("SELECT name FROM pragma_table_info('limits_days')")
+        .toArray()
+        .map(({ name }) => name),
+    )
+    for (const one of counts)
+      if (!has.has(one))
+        sql.exec(`ALTER TABLE limits_days ADD COLUMN ${one} INTEGER NOT NULL DEFAULT 0`)
   }
 
   private get most(): Most {
@@ -303,6 +321,43 @@ export class Limits {
         until: (day + 1) * dayMs,
       })
     sql.exec("UPDATE limits_days SET agents=agents+1 WHERE day=?", day)
+    return null
+  }
+  /** Why a bot takes up nothing now but what the person writes; null when it may, and then it is counted. */
+  turn(): Refusal | null {
+    const { most } = this
+    const { day } = this.today()
+    const { sql } = this.storage
+    const [row] = sql
+      .exec<{ bot_turns: number }>("SELECT bot_turns FROM limits_days WHERE day=?", day)
+      .toArray()
+    const until = (day + 1) * dayMs
+    if (row!.bot_turns >= most.bot_turns)
+      return this.refused({
+        limit: "bot_turns",
+        most: most.bot_turns,
+        why: `Your bots have taken up ${some(most.bot_turns, "thing")} today beside what you wrote to them, which is as many as they may. What else comes in waits until 00:00 UTC. What you write to them they answer at any time.`,
+        until,
+      })
+    sql.exec("UPDATE limits_days SET bot_turns=bot_turns+1 WHERE day=?", day)
+    return null
+  }
+  /** Why no rule asks a model now; null when it may, and then it is counted. */
+  decision(): Refusal | null {
+    const { most } = this
+    const { day } = this.today()
+    const { sql } = this.storage
+    const [row] = sql
+      .exec<{ decisions: number }>("SELECT decisions FROM limits_days WHERE day=?", day)
+      .toArray()
+    if (row!.decisions >= most.decisions)
+      return this.refused({
+        limit: "decisions",
+        most: most.decisions,
+        why: `Rules have asked a model ${some(most.decisions, "time")} here today, which is as many as they may. What they would ask about waits until 00:00 UTC, unless the rule says otherwise.`,
+        until: (day + 1) * dayMs,
+      })
+    sql.exec("UPDATE limits_days SET decisions=decisions+1 WHERE day=?", day)
     return null
   }
   /** Why no run could begin now, or null. Nothing is counted. */

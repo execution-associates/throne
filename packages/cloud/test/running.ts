@@ -133,6 +133,9 @@ export function onDisk(table: string): Record<string, unknown>[] {
   })
 }
 
+/** The alarms that are set, of every machine: what wakes one that nobody asks anything. */
+export const alarms = () => onDisk("_cf_ALARM")
+
 /** Writes to every machine's database, as it may stand from before; only while none is running. */
 export function change(...statements: string[]): void {
   changeWith("cloud_sessions", ...statements)
@@ -142,6 +145,8 @@ export function changeWith(table: string, ...statements: string[]): void {
   const state = join(kept, "state")
   for (const at of new Bun.Glob("**/*.sqlite").scanSync({ cwd: state, absolute: true })) {
     const db = new Database(at)
+    // What was cut off may hold it for a moment longer on a busy machine.
+    db.run("PRAGMA busy_timeout=5000")
     if (db.query("SELECT 1 FROM sqlite_master WHERE name=?").get(table))
       for (const one of statements) db.run(one)
     db.close()

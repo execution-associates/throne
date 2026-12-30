@@ -1,6 +1,7 @@
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
+import { offers } from "../machines/machines.ts"
 import { request } from "../api.ts"
 import { clockIn, PreviewAnswer } from "../domain/chat.ts"
 import { browserZone, tomorrowAtNine, wallInput, wallValid, zoneKnown } from "../domain/schedule.ts"
@@ -509,16 +510,18 @@ export const JobForm = Html.component({
                   JobFormMessage.UpdatedField({ field: "message", value }),
                 ),
             ),
-            FormRow(
-              h,
-              { label: "Watch", key: "watch" },
-              Switch(h, {
-                on: model.watch,
-                label:
-                  "A watch: run a command first, and tell the bot only when it prints something",
-                message: JobFormMessage.ToggledWatch({ on: !model.watch }),
-              }),
-            ),
+            // Its command is a program's: a bot in the cloud has none to run.
+            offers("GET bots/:name/env") &&
+              FormRow(
+                h,
+                { label: "Watch", key: "watch" },
+                Switch(h, {
+                  on: model.watch,
+                  label:
+                    "A watch: run a command first, and tell the bot only when it prints something",
+                  message: JobFormMessage.ToggledWatch({ on: !model.watch }),
+                }),
+              ),
             model.watch &&
               FormRow(
                 h,

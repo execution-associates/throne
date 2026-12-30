@@ -26,7 +26,9 @@ export const agentTables = [
   "alone" INTEGER NOT NULL DEFAULT 0,
   "depth" INTEGER NOT NULL DEFAULT 0,
   "ratio" REAL NOT NULL DEFAULT 0,
-  "links" INTEGER NOT NULL DEFAULT 0
+  "links" INTEGER NOT NULL DEFAULT 0,
+  "since" INTEGER NOT NULL DEFAULT 0,
+  "summary" TEXT
 )`,
   // Each line of it, as Claude Code writes a transcript's.
   `CREATE TABLE cloud_lines (
@@ -39,7 +41,29 @@ export const agentTables = [
   `CREATE TABLE cloud_inputs (
   "id" INTEGER PRIMARY KEY AUTOINCREMENT,
   "session" TEXT NOT NULL,
-  "text" TEXT NOT NULL
+  "text" TEXT NOT NULL,
+  "by" TEXT NOT NULL DEFAULT ('other'),
+  "depth" INTEGER NOT NULL DEFAULT 0
+)`,
+  // Which conversation is a bot's own (bots/bots.ts).
+  `CREATE TABLE cloud_bots (
+  "bot" TEXT PRIMARY KEY,
+  "session" TEXT NOT NULL
+)`,
+  // Who sent something to a bot, by the name it was sent under (who.ts): as long as what they sent is there.
+  `CREATE TABLE cloud_notes (
+  "sent_as" TEXT PRIMARY KEY,
+  "voice" TEXT NOT NULL,
+  "name" TEXT,
+  "depth" INTEGER NOT NULL,
+  "at" INTEGER NOT NULL
+)`,
+  // The bots that were deleted, and when: what names one and is older doesn't mean one of today. Until it
+  // is `done` something of it is left, which goes before anything else is made of that name.
+  `CREATE TABLE cloud_gone (
+  "bot" TEXT PRIMARY KEY,
+  "at" INTEGER NOT NULL,
+  "done" INTEGER NOT NULL DEFAULT 0
 )`,
   // The web addresses that the person typed to it, and that the pages it read gave it (turns.ts).
   `CREATE TABLE cloud_given (

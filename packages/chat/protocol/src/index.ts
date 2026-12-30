@@ -73,6 +73,8 @@ export const Message = Schema.Struct({
   /** The message's position in that conversation: pass as `before`/`after`. */
   cursor: Schema.String,
   role: MessageRole,
+  /** Who wrote it, where it is in the person's place and is not their word: an agent, a job, a program. */
+  by: Schema.optionalKey(Schema.String),
   text: Schema.String,
   /** False on a bot's interim note; true otherwise. */
   done: Schema.Boolean,

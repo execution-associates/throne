@@ -1,21 +1,26 @@
-// The one machine that a throne in the cloud has: Linux in its person's own browser, with herdr-core
-// in it, while a page that runs it is open. Its terminals are in the fleet as another machine's are on
-// any throne (`browser/t3`), and what throne's actions ask of one is asked of that herdr-core, over
+// The machines that a throne in the cloud has: Linux in its person's own browsers, with herdr-core in
+// it, while a page that runs it is open. Each browser has its own, with files of its own, and goes by
+// the device it is on: its terminals are in the fleet as another machine's are on any throne
+// (`browser-mac/t3`, `browser-iphone/t1`), and what throne's actions ask of one is asked of that herdr-core, over
 // the page's socket (link.ts): {id, method, params} there, {id, result} or {id, error} back, and
 // {fleet} whenever something in it changes.
 //
 // What runs in that Linux may be anybody's program, and can ask its herdr-core for what it likes. So
 // of a terminal only what it looks like is taken from there: how it is labelled, whose child it is,
 // is kept here as throne said it, and no program in it is taken for an agent or for a question.
+import { AsyncLocalStorage } from "node:async_hooks"
 import type { Db } from "@throne/chat-server/pg"
 import { writing } from "../db/room.ts"
 import { toTerminal } from "../../../server/src/fleet.ts"
 import { browserShell, type Terminal } from "@throne/protocol"
+import type { Offer } from "./link.ts"
 
-/** Its name, before the address of each of its terminals. */
-export const browser = "browser"
-const prefix = `${browser}/`
-export const inBrowser = (address: string): boolean => address.startsWith(prefix)
+/** A browser's name comes before the address of each of its terminals. */
+const addressed = /^(browser-[a-z\d-]{1,40})\/(t[\da-z]{1,10})$/
+export const inBrowser = (address: string): boolean => addressed.test(address)
+/** The agent that opens a terminal, where it is not its person who does. */
+const starter = new AsyncLocalStorage<string>()
+export const openedBy = <A>(agent: string, work: () => A): A => starter.run(agent, work)
 
 export const closed =
   "The shell runs in the person's own browser, and needs Throne open there. No page has it open now."
@@ -39,6 +44,10 @@ const startMs = 90_000
 /** How long a page that was only just loaded has to offer its shell, before there is said to be none. */
 const soonMs = 5_000
 const mostTerminals = 50
+/** A page that is awake answers at once, whatever it has to start: one that doesn't is passed over. */
+const aliveMs = 5_000
+/** How many browsers are known by name. */
+const mostBrowsers = 30
 /** How many terminals' labels are kept, of those that may come back when the page does. */
 const mostKept = 300
 
@@ -68,10 +77,17 @@ class PageLeft extends ShellError {
   }
 }
 
+/** It is there, and says nothing. */
+class PageQuiet extends ShellError {
+  constructor() {
+    super("The page with the shell did not answer.", "unavailable")
+  }
+}
+
 export interface ShellDeps {
   readonly db: Db
-  /** The pages that are open and could run it, the newest first. */
-  readonly pages: () => Promise<ReadonlyArray<string>>
+  /** The pages that are open and could run it: the one that its person was at last first (link.ts). */
+  readonly pages: () => Promise<ReadonlyArray<Offer>>
   readonly say: (page: string, text: string) => Promise<boolean>
   readonly changed: () => void
 }
@@ -97,7 +113,12 @@ const looks = (one: Raw): Raw => {
 }
 
 export class Shell {
-  private seen: Seen | undefined
+  /** By browser, those whose Linux runs. */
+  private readonly seen = new Map<string, Seen>()
+  /** What each browser goes by. */
+  private browsers: Readonly<Record<string, { readonly name: string; readonly label: string }>> = {}
+  /** The browser that each agent's person last wrote to it from. */
+  private readonly wroteFrom = new Map<string, string>()
   private labels: Labels = {}
   private readonly waiting = new Map<
     string,
@@ -114,8 +135,11 @@ export class Shell {
       return row && (JSON.parse(row.value) as A)
     }
     this.labels = (await kept<Labels>("cloud:shell-labels")) ?? {}
-    const seen = await kept<Seen>("cloud:shell")
-    if (seen && (await pages()).includes(seen.page)) this.seen = seen
+    this.browsers = (await kept<Shell["browsers"]>("cloud:shell-browsers")) ?? {}
+    const seen = Object.entries((await kept<Record<string, Seen>>("cloud:shell-seen")) ?? {})
+    if (seen.length === 0) return
+    const open = new Set((await pages()).map((one) => one.page))
+    for (const [browser, one] of seen) if (open.has(one.page)) this.seen.set(browser, one)
   }
   private keep(key: string, value: unknown): Promise<unknown> {
     // It says what there is, and is little: a machine that is full writes it down too.
@@ -128,23 +152,52 @@ export class Shell {
     )
   }
 
-  /** Whether Linux runs in a page now. */
-  get open(): boolean {
-    return this.seen !== undefined
+  /** The browsers whose Linux runs now, by name. */
+  get open(): ReadonlyArray<string> {
+    return [...this.seen.keys()].flatMap((one) => this.browsers[one]?.name ?? [])
+  }
+  /** What a person calls the browser that a terminal is in: "Safari on iPhone". */
+  labelOf(address: string): string | undefined {
+    const name = addressed.exec(address)?.[1]
+    return Object.values(this.browsers).find((one) => one.name === name)?.label
+  }
+  /** An agent's person says something to it: what it opens next, it opens before them. */
+  async wrote(agent: string): Promise<void> {
+    const [at] = await this.deps.pages()
+    if (at) this.wroteFrom.set(agent, at.browser)
+  }
+  /** A name for good: the device's, and a number where there are two of a kind. */
+  private async nameOf({ browser, label }: Offer): Promise<string> {
+    const known = this.browsers[browser]
+    if (known?.label === label) return known.name
+    const device = label.split(" on ").at(-1)!.toLowerCase()
+    const slug = device
+      .replaceAll(/[^a-z\d]+/g, "-")
+      .replaceAll(/^-|-$/g, "")
+      .slice(0, 30)
+    const taken = new Set(Object.values(this.browsers).map((one) => one.name))
+    let name = known?.name ?? `browser-${slug || "other"}`
+    for (let n = 2; !known && taken.has(name); n++) name = `browser-${slug || "other"}-${n}`
+    const { [browser]: _, ...rest } = this.browsers
+    this.browsers = Object.fromEntries(
+      [...Object.entries(rest), [browser, { name, label }] as const].slice(-mostBrowsers),
+    )
+    await this.keep("cloud:shell-browsers", this.browsers)
+    return name
   }
   private labelled(core: string, { address, created_ms }: Raw): string {
     return `${core}:${String(address)}:${String(created_ms)}`
   }
-  private raw(one: Raw): Raw {
+  private raw(browser: string, one: Raw): Raw {
     return {
       ...looks(one),
-      address: prefix + String(one.address),
+      address: `${this.browsers[browser]?.name}/${String(one.address)}`,
       name: null,
       state: "live",
       status: null,
       turn: 0,
       labels: {
-        ...(this.labels[this.labelled(this.seen?.core ?? "", one)] ?? {
+        ...(this.labels[this.labelled(this.seen.get(browser)?.core ?? "", one)] ?? {
           "throne.kind": "terminal",
         }),
         ...browserShell,
@@ -154,18 +207,24 @@ export class Shell {
   /** How many are being opened. */
   private opening = 0
   terminals(): ReadonlyArray<Terminal> {
-    const { core, terminals } = this.seen ?? { core: "", terminals: [] }
     return (
-      terminals
+      [...this.seen]
+        .flatMap(([browser, { core, terminals }]) =>
+          terminals.map((one) => ({ browser, core, one })),
+        )
         // The page tells of a new one before it is known whose it is, and a page shows an agent's own
         // beside it as it comes: so it comes once that is known.
-        .filter((one) => this.opening === 0 || this.labels[this.labelled(core, one)] !== undefined)
-        .map((one) => toTerminal(this.raw(one)))
+        .filter(
+          ({ core, one }) =>
+            this.opening === 0 || this.labels[this.labelled(core, one)] !== undefined,
+        )
+        .map(({ browser, one }) => toTerminal(this.raw(browser, one)))
     )
   }
 
   /** What a page said. */
-  async heard(page: string, said: string): Promise<void> {
+  async heard(offer: Offer, said: string): Promise<void> {
+    const { page, browser } = offer
     let message: {
       id?: unknown
       result?: unknown
@@ -194,15 +253,6 @@ export class Shell {
       return
     }
     if (!message.fleet || !Array.isArray(message.fleet.terminals)) return
-    // Another browser has it already, for as long as it is there.
-    if (
-      this.seen &&
-      this.seen.page !== page &&
-      (await this.deps.pages()).includes(this.seen.page)
-    ) {
-      await this.deps.say(page, JSON.stringify({ taken: true }))
-      return
-    }
     const all = message.fleet.terminals as Raw[]
     const terminals = all
       .filter((one) => own.test(String(one?.address)) && one.state === "live")
@@ -210,14 +260,17 @@ export class Shell {
       .map(looks)
     const seen: Seen = { page, core: text(message.fleet.core, 64), terminals }
     // A program that writes its title again and again has nobody told of it.
-    if (JSON.stringify(seen) === JSON.stringify(this.seen)) return
+    const before = this.seen.get(browser)
+    if (JSON.stringify(seen) === JSON.stringify(before)) return
+    const name = await this.nameOf(offer)
+    // It has to know which terminals are its own.
+    if (before?.page !== page) await this.deps.say(page, JSON.stringify({ called: name }))
     const which = (one: Seen | undefined) =>
       JSON.stringify([one?.page, one?.core, one?.terminals.map((of) => this.labelled("", of))])
-    const written = which(seen) === which(this.seen)
-    this.seen = seen
+    this.seen.set(browser, seen)
     // Which terminals there are is written down. How they look now is told, and nothing is written for
     // it: a machine that begins anew has them as they were, until the page says more.
-    if (!written) await this.keep("cloud:shell", this.seen)
+    if (which(seen) !== which(before)) await this.keepSeen()
     this.deps.changed()
   }
 
@@ -228,16 +281,17 @@ export class Shell {
         this.waiting.delete(id)
         one.fail(new PageLeft())
       }
-    if (this.seen?.page !== page) return
-    this.seen = undefined
-    await this.keep("cloud:shell", null)
+    const [browser] = [...this.seen].find(([, one]) => one.page === page) ?? []
+    if (browser === undefined) return
+    this.seen.delete(browser)
+    await this.keepSeen()
     this.deps.changed()
   }
+  private keepSeen(): Promise<unknown> {
+    return this.keep("cloud:shell-seen", Object.fromEntries(this.seen))
+  }
 
-  private async ask(method: string, params: Raw, ms: number): Promise<unknown> {
-    const page = this.seen?.page ?? (await this.deps.pages())[0]
-    const no = new ShellError(closed, "unavailable")
-    if (page === undefined) throw no
+  private async ask(page: string, method: string, params: Raw, ms: number): Promise<unknown> {
     const id = crypto.randomUUID()
     const answer = new Promise<unknown>((done, fail) => this.waiting.set(id, { page, done, fail }))
     answer.catch(() => undefined)
@@ -246,14 +300,10 @@ export class Shell {
       if (!(await this.deps.say(page, JSON.stringify({ id, method, params })))) {
         // It went without a word, as a page does whose computer was shut.
         await this.left(page)
-        throw method === "terminal.run" ? new PageLeft() : no
+        throw new PageLeft()
       }
       const late = new Promise<never>(
-        (_, fail) =>
-          (timer = setTimeout(
-            () => fail(new ShellError("The page with the shell did not answer.", "unavailable")),
-            ms,
-          )),
+        (_, fail) => (timer = setTimeout(() => fail(new PageQuiet()), ms)),
       )
       return await Promise.race([answer, late])
     } finally {
@@ -266,21 +316,30 @@ export class Shell {
   async call(method: string, params: Raw): Promise<unknown> {
     if (!asked.has(method))
       throw new ShellError("a shell in the browser has no such thing", "unsupported")
-    if (!this.seen && (await this.deps.pages()).length > 0 && method !== "terminal.run")
-      throw new ShellError("no such terminal", "not_found", 404)
-    const terminal = String(params.terminal).slice(prefix.length)
-    if (!own.test(terminal)) throw new ShellError("no such terminal", "not_found", 404)
+    const [, name, terminal] = addressed.exec(String(params.terminal)) ?? []
+    const [browser, { label }] = Object.entries(this.browsers).find(
+      ([, one]) => one.name === name,
+    ) ?? ["", { label: "" }]
+    if (label === "") throw new ShellError("no such terminal", "not_found", 404)
+    const seen = this.seen.get(browser)
+    if (!seen)
+      throw new ShellError(
+        (await this.deps.pages()).length === 0
+          ? closed
+          : `That terminal is in Throne in ${label}, and Throne isn't open there now.`,
+        "unavailable",
+      )
     const wait =
       method === "terminal.wait"
         ? Number(params.timeout ?? 45) * 1000
         : method === "terminal.typed"
           ? Number(params.seconds) * 1000
           : 0
-    const got = await this.ask(method, { ...params, terminal }, answerMs + wait)
+    const got = await this.ask(seen.page, method, { ...params, terminal }, answerMs + wait)
     if (method === "terminal.get") {
       const one = got as Raw
       if (one?.address !== terminal) throw new ShellError("no such terminal", "not_found", 404)
-      return this.raw(one)
+      return this.raw(browser, one)
     }
     if (method === "terminal.read") {
       const { text: shown, complete } = got as { text?: unknown; complete?: unknown }
@@ -312,18 +371,71 @@ export class Shell {
       this.deps.changed()
     }
   }
-  /** Loaded anew, a page is gone for a moment, and what it was asked is asked of it again. */
-  private async starts(params: Raw): Promise<Raw> {
+  /**
+   * The page that a new terminal goes to. A person's is where they press for it. An agent's is where its
+   * person last wrote to it, so that they see it come; else where a Linux runs already, else any other.
+   * One that is asleep, as in a phone that lies in a pocket, says nothing, and is passed over.
+   */
+  private async where(): Promise<Offer> {
+    const { pages } = this.deps
+    const agent = starter.getStore()
+    const theirs = agent === undefined ? undefined : this.wroteFrom.get(agent)
+    let open = await pages()
+    // Loaded anew, a page is gone for a moment.
+    const missing = () =>
+      open.length === 0 || (theirs && !open.some((one) => one.browser === theirs))
+    for (const until = Date.now() + soonMs; missing() && Date.now() < until;) {
+      await new Promise((done) => setTimeout(done, 200))
+      open = await pages()
+    }
+    if (open.length === 0) throw new ShellError(closed, "unavailable")
+    const first = open.find((one) => one.browser === theirs) ?? open[0]!
+    const runs = (one: Offer) => this.seen.get(one.browser)?.page === one.page
+    const order = [...new Set([first, ...open.filter(runs), ...open])]
+    const answers = new Map(
+      order.map((one) => [
+        one.page,
+        this.ask(one.page, "shell.ready", {}, aliveMs).then(
+          (got) => (got as { can?: unknown } | null)?.can !== false,
+          // One that has nothing to say to that is awake all the same.
+          (error: unknown) =>
+            error instanceof PageQuiet || error instanceof PageLeft ? undefined : true,
+        ),
+      ]),
+    )
+    let unable: Offer | undefined
+    for (const one of order) {
+      const can = await answers.get(one.page)
+      // Theirs is asked even if it can't: it says so, and why.
+      if (can || (can === false && agent === undefined && one === first)) return one
+      if (can === false) unable ??= one
+    }
+    if (unable) return unable
+    throw new ShellError(
+      `Throne is open in ${[...new Set(order.map((one) => one.label))].join(" and in ")}, but doesn't answer there: the device may be asleep. Ask them to open Throne there, or anywhere else.`,
+      "unavailable",
+    )
+  }
+  /** Said once, in the first terminal of a browser, where they have had one in another. */
+  private greeting({ browser }: Offer): string | undefined {
+    if (this.browsers[browser]) return undefined
+    const others = [...new Set(Object.values(this.browsers).map((one) => one.label))]
+    return others.length === 0
+      ? undefined
+      : `Files you made in ${others.slice(-2).join(" or ")} are not here: each browser has its own.`
+  }
+  private async starts(
+    params: (at: Offer) => Raw,
+  ): Promise<{ readonly at: Offer; readonly got: Raw }> {
     const ask = async () => {
-      for (const until = Date.now() + soonMs; !this.seen && Date.now() < until;) {
-        if ((await this.deps.pages()).length > 0) break
-        await new Promise((done) => setTimeout(done, 200))
-      }
-      return (await this.ask("terminal.run", params, this.seen ? answerMs : startMs)) as Raw
+      const at = await this.where()
+      const ms = this.seen.has(at.browser) ? answerMs : startMs
+      return { at, got: (await this.ask(at.page, "terminal.run", params(at), ms)) as Raw }
     }
     try {
       return await ask()
     } catch (error) {
+      // It was loaded anew meanwhile, and what it was asked is asked of it again.
       if (!(error instanceof PageLeft)) throw error
       return ask()
     }
@@ -333,24 +445,39 @@ export class Shell {
     labels: Readonly<Record<string, string>>,
   ): Promise<{ address: string }> {
     const { argv, cwd, env, stay } = params
-    const got = await this.starts({
-      // A command's shell stays when it has ended, as throne has it on a machine (launch.ts); without
-      // one it is a login shell alone.
-      ...(stay === true
-        ? {
-            argv: ["sh", "-lc", 'eval "$1"; exec "${SHELL:-sh}" -l', "sh", (argv as string[])[2]],
-          }
-        : {}),
-      ...(cwd === undefined ? {} : { cwd }),
-      ...(env === undefined ? {} : { env }),
-      // It is there again when the page is loaded again, and gone when its shell is left.
-      keep: true,
-      rm: true,
+    const { at, got } = await this.starts((at) => {
+      const greeting = this.greeting(at)
+      return {
+        // A command's shell stays when it has ended, as throne has it on a machine (launch.ts); without
+        // one it is a login shell alone.
+        ...(stay === true || greeting !== undefined
+          ? {
+              argv: [
+                "sh",
+                "-lc",
+                '[ -z "$2" ] || printf "%s\\n\\n" "$2"; eval "$1"; exec "${SHELL:-sh}" -l',
+                "sh",
+                stay === true ? (argv as string[])[2] : "",
+                greeting ?? "",
+              ],
+            }
+          : {}),
+        ...(cwd === undefined ? {} : { cwd }),
+        ...(env === undefined ? {} : { env }),
+        // It is there again when the page is loaded again, and gone when its shell is left.
+        keep: true,
+        rm: true,
+      }
     })
     if (!own.test(String(got?.address)))
       throw new ShellError("no terminal was opened", "spawn_failed")
-    const created = (await this.ask("terminal.get", { terminal: got.address }, answerMs)) as Raw
-    const { core = "" } = this.seen ?? {}
+    const created = (await this.ask(
+      at.page,
+      "terminal.get",
+      { terminal: got.address },
+      answerMs,
+    )) as Raw
+    const { core = "" } = this.seen.get(at.browser) ?? {}
     this.labels = Object.fromEntries(
       [
         ...Object.entries(this.labels),
@@ -358,7 +485,7 @@ export class Shell {
       ].slice(-mostKept),
     )
     await this.keep("cloud:shell-labels", this.labels)
-    return { address: prefix + String(got.address) }
+    return { address: `${await this.nameOf(at)}/${String(got.address)}` }
   }
 
   /** The terminals that were opened under an agent end with it, as on any machine. */

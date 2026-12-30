@@ -31,6 +31,11 @@ export interface Decision {
   readonly context_from?: string
   readonly rules: ReadonlyArray<Rule>
   readonly otherwise: Outcome
+  /**
+   * What becomes of an item that could not be judged. `hold`: it waits and is asked about again, and is
+   * put aside as failed in the end. Left out: it is delivered, or as throne has it where it runs.
+   */
+  readonly unjudged?: Outcome | "hold"
 }
 
 /** What was decided and why, kept with the delivery. */
@@ -39,8 +44,10 @@ export interface Verdict {
   /** The rule that held, or null when none did. */
   readonly rule: string | null
   readonly decided?: Decided
-  /** Why the model did not answer. The item was delivered. */
+  /** Why the model did not answer. */
   readonly unclassified?: string
+  /** When it may be asked again, where that is known: it could not be asked at all. */
+  readonly again?: number
 }
 
 const valueOf = (answer: Answer): number | undefined => answer.noul ?? answer.score
@@ -60,6 +67,16 @@ export function answerHolds(test: AnswerTest, answers: Decided["answers"]): bool
 
 const nameOf = (rule: Rule, at: number) => rule.name ?? `rule ${at + 1}`
 
+/** The model could not be asked, and may be `again` (a time). */
+export class NotNow extends Error {
+  constructor(
+    message: string,
+    readonly again: number,
+  ) {
+    super(message)
+  }
+}
+
 export async function decideItem(
   item: PushItem,
   decision: Decision,
@@ -78,6 +95,7 @@ export async function decideItem(
             outcome: "deliver",
             rule: null,
             unclassified: error instanceof Error ? error.message : String(error),
+            ...(error instanceof NotNow ? { again: error.again } : {}),
           }
         }
       }

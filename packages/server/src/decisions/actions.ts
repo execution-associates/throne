@@ -61,6 +61,12 @@ export const DecisionInput = S.Struct({
     }),
   ),
   otherwise: Outcome,
+  unjudged: optional(
+    S.Literals(["deliver", "digest", "log", "hold"]).annotate({
+      description:
+        "What becomes of an item the model could not judge. hold: it waits, is asked about again a few times, and is then put aside as failed, which retry_push_delivery sends on.",
+    }),
+  ),
 })
 const ModelInput = S.Struct({
   name: S.String,

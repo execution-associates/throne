@@ -14,20 +14,27 @@ import { type HookDeps, HookLimiter, serveJobHook } from "../../../server/src/jo
 import type { RunInput } from "../../../server/src/jobs/next.ts"
 import { JobRunner } from "../../../server/src/jobs/runner.ts"
 import { JobError, JobStore, type RunSummary } from "../../../server/src/jobs/store.ts"
+import type { JobSpec } from "../../../server/src/jobs/spec.ts"
 import type { EventLog } from "../../../server/src/log/log.ts"
+import type { PushStore } from "../../../server/src/push/store.ts"
+import type { Telling } from "../../../server/src/push/trouble.ts"
+import type { CloudBots } from "../bots/bots.ts"
+import { CloudPipelines } from "./pipelines.ts"
 import { jobHooks } from "../../../server/src/push/jobs.ts"
 import { readable } from "../../../server/src/push/match.ts"
 import { writing } from "../db/room.ts"
 import { speaker } from "../agents/who.ts"
 import { agentJobs, type Most, type Refusal } from "../limits.ts"
 import { type Here, openPath } from "../address.ts"
-import { refused, runOn } from "./build.ts"
+import { refused, runOn, judgedBy } from "./build.ts"
+import type { Decided, Questions } from "../../../server/src/decisions/model.ts"
+import type { Decision } from "../../../server/src/decisions/rules.ts"
 import { Flows } from "./flows.ts"
 import type { Host } from "./host.ts"
 import { answerWith } from "./process.ts"
 
 const note =
-  "This throne is in the cloud, so of what is said below of a machine this is otherwise: a job is a script (no service, no pipeline). It runs in an isolate of its own, with no disk, no programs (Command) and nothing of Bun's; it has effect, throne, its own files and Node's modules that need none of those (crypto, path, buffer, url, zlib). fetch reaches public addresses only. A save checks its syntax, its imports and its contract, not its types: check those before. What stays in memory may be there or not in a later run, so keep nothing there. agent starts one of Throne's own agents in the cloud, in no repository. tellBot and ask have nobody to reach here yet, and fail."
+  "This throne is in the cloud, so of what is said below of a machine this is otherwise: a job is a script, or a pipeline of scripts, schedules, events and webhooks (no service, no Duet, no project). It runs in an isolate of its own, with no disk, no programs (Command) and nothing of Bun's; it has effect, throne, its own files and Node's modules that need none of those (crypto, path, buffer, url, zlib). fetch reaches public addresses only. A save checks its syntax, its imports and its contract, not its types: check those before. What stays in memory may be there or not in a later run, so keep nothing there. agent starts one of Throne's own agents in the cloud, in no repository. tellBot reaches the bots here."
 
 const nobody = (what: string) => async () => {
   throw new Error(`${what} are not in the cloud yet`)
@@ -48,6 +55,7 @@ export interface JobsDeps {
   /** This machine's name in a webhook's address (address.ts). */
   readonly here: Here
   readonly hold: (work: Promise<unknown>) => void
+  readonly bots: () => CloudBots
   /** The agents here (agents/agents.ts), as a script starts and waits for them. */
   readonly createAgent: (
     asked: { prompt: string; title: string },
@@ -56,12 +64,21 @@ export interface JobsDeps {
   /** A run begins, for whoever counts what led to it. */
   readonly began: (run: string) => Promise<void>
   readonly agentIdle: (address: string) => boolean
+  /** Something that a page may show has changed. */
+  readonly changed: () => void
   readonly beside: Beside
   /** What else of the machine's comes round: when it is next due, and doing what is. */
   readonly chores: { at(): Promise<number | null>; tick(): Promise<void> }
 }
 /** What jobs have to do with beside themselves (parts.ts). */
 export interface Beside extends Pick<ReturnType<typeof jobHooks>, "pushTo" | "bindHooks"> {
+  /** Where the lines of pipelines are kept (server/src/push/store.ts). */
+  readonly pushes: PushStore
+  /** What a rule, or a script, asks a model in words, and why it can't (agents/decisions.ts). */
+  readonly judge: (state: unknown, questions: Questions) => Promise<Decided>
+  readonly badDecision: (decision: Decision) => string | undefined
+  /** Throne's own alerts, in the person's Inbox. */
+  readonly tell: Telling
   readonly hookNames: (ids: ReadonlyArray<string>) => Promise<ReadonlyMap<string, string>>
   readonly alerts: Alerts
   /** Holds the machine until the alerts under way are sent. */
@@ -97,12 +114,13 @@ const underWayMs = 20_000
 export class Jobs {
   readonly store: JobStore
   readonly actions: ReadonlyArray<ThroneAction>
-  private readonly runner: JobRunner
+  readonly runner: JobRunner
   private readonly flows: Flows
   private readonly clock: JobClock
   private readonly asks: AskEventLog
   private readonly hooks: HookDeps
   private readonly alerts: JobAlerts
+  readonly pipelines: CloudPipelines
 
   constructor(private readonly deps: JobsDeps) {
     const { db, log } = deps
@@ -113,18 +131,34 @@ export class Jobs {
     }))
     const { beside } = deps
     this.alerts = new JobAlerts(store, beside.alerts, say)
+    judgedBy(beside.badDecision)
     const runner = (this.runner = new JobRunner({
       store,
       secrets: deps.secrets,
       root: "/jobs",
       localUrl: async () => "",
-      sendToBot: nobody("bots"),
+      sendToBot: async (bot, text, sentAs) => {
+        // The runner names what it sends by the run it is of (runner.ts).
+        const id = /^job-(run_[0-9a-z]+)-/.exec(sentAs)?.[1] ?? ""
+        const run = await store.run(id)
+        if (!run) throw new Error("no run says it")
+        return deps.bots().tell(bot, text, sentAs, { run: id, job: run.job })
+      },
+      botJobs: {
+        fire: (run, due) => deps.bots().jobs().fire(run, due),
+        state: (run) => deps.bots().jobs().state(run),
+        online: (bot) => deps.bots().jobs().online(bot),
+      },
       createAgent: async ({ repo, run, ...asked }) => {
         if (repo !== "scratch") throw new Error("there are no repositories in the cloud")
         return deps.createAgent(asked, run)
       },
       agentIdle: deps.agentIdle,
-      decide: nobody("decision models"),
+      decide: ({ state, questions, model }) => {
+        if (model !== undefined && model !== null)
+          throw new Error("in the cloud Throne's own model judges: name none")
+        return beside.judge(state, questions)
+      },
       push: beside.pushTo,
       ended: async (run) => {
         await this.happened("run_ended", {
@@ -134,7 +168,10 @@ export class Jobs {
           run: run.id,
         })
         await this.alert(run)
+        // What it answered goes on along the lines it is on.
+        if (run.trigger_kind === "pipeline" || run.trigger_kind === "retry") this.pipelines.poke()
       },
+      pipelines: () => this.pipelines,
       unretried: (run) => this.alert(run),
       mayStart: (how) => this.mayStart(how),
       held: (run) => this.flows.held(run),
@@ -151,6 +188,28 @@ export class Jobs {
     }))
     // What a run did is written down, or it would be done again: a machine that is full says so before
     // the next step begins (`mayStep`).
+    this.pipelines = new CloudPipelines({
+      db,
+      jobs: store,
+      push: beside.pushes,
+      start: (job, how) => runner.startRun(job, how),
+      cancel: (run, why) => runner.cancel(run, why),
+      wake: (run) => runner.wake(run),
+      // A script that failed has its own alert; a run of a pipeline is one item's way through it.
+      ended: (run) =>
+        this.happened("run_ended", {
+          job: run.job,
+          job_id: run.job_id,
+          status: run.status,
+          run: run.id,
+        }),
+      bot: async (name) => (await deps.bots().chat.store.botByName(name)).id,
+      project: nobody("Claude projects"),
+      held: () => true,
+      tell: beside.tell,
+      under: (work) => deps.hold(this.changing(() => writing("own", work))),
+      log: say,
+    })
     answerWith(
       (request, op) =>
         writing(op === "step/end" || op === "done" ? "kept" : "own", () =>
@@ -179,7 +238,9 @@ export class Jobs {
       cancel: (run) => flows.cancel(run),
       wake: (run) => flows.wake(run),
     }
-    this.clock = new JobClock(store, runner, say)
+    this.clock = new JobClock(store, runner, say, Date.now, (event) =>
+      this.pipelines.happened(event),
+    )
     // No file is written: an ask's change is only what a job may start on.
     this.asks = new AskEventLog(db, {
       dir: "/tmp/ask-events",
@@ -217,6 +278,7 @@ export class Jobs {
     this.actions = jobActions({
       store,
       runner,
+      pipelines: this.pipelines,
       hooks: this.hooks,
       hookPath: (trigger) => openPath(`/hooks/jobs/${trigger}`, deps.here),
       alerts: this.alerts,
@@ -310,7 +372,8 @@ export class Jobs {
 
   /** An event that jobs may start on; one that none waits for is not kept, or it would be an alarm for nothing. */
   async happened(...[event, fields]: Parameters<JobStore["emit"]>): Promise<void> {
-    if ((await this.store.eventTriggers(event)).length > 0) await this.store.emit(event, fields)
+    if ((await this.store.eventTriggers(event)).length > 0 || (await this.pipelines.hears(event)))
+      await this.store.emit(event, fields)
   }
 
   /** The jobs whose settings name each secret. */
@@ -331,6 +394,10 @@ export class Jobs {
 
   /** Does `work`, an alarm set before it begins, so that nothing it starts is ever left lying. */
   async changing<A>(work: () => Promise<A>): Promise<A> {
+    return this.during(work).finally(() => this.deps.changed())
+  }
+  /** The same for work that shows on a page only by what it leads to, which says so itself. */
+  async during<A>(work: () => Promise<A>): Promise<A> {
     this.changes++
     try {
       await this.look()
@@ -349,7 +416,8 @@ export class Jobs {
     }
     const waited = (await this.store.eventTriggers("ask_changed")).length > 0
     // One that nothing waits for may still run out by itself.
-    return waited ? this.changing(does) : does().finally(() => this.look())
+    // The open pages are not told of this look: it is what follows on telling them.
+    return waited ? this.during(does) : does().finally(() => this.look())
   }
 
   /** Has the machine woken when there is next something to do. */
@@ -380,6 +448,7 @@ export class Jobs {
       fires?.at,
       await this.deps.chores.at(),
       await this.watched(now),
+      await this.pipelines.next(),
       ...(await this.limits()),
     ]
     if ((await this.store.pendingEvents()).length > 0) times.push(now)
@@ -395,8 +464,13 @@ export class Jobs {
   /** When each run that is going has had its time (settings.timeout_seconds). */
   private async limits(): Promise<number[]> {
     const out: number[] = []
+    // Many runs of one job may be going, an item each: its settings are read once.
+    const known = new Map<string, JobSpec["settings"]>()
     for (const run of await this.store.live()) {
-      const { settings } = await this.store.specAt(run.job_id, run.revision)
+      const key = `${run.job_id} ${run.revision}`
+      if (!known.has(key))
+        known.set(key, (await this.store.specAt(run.job_id, run.revision)).settings)
+      const settings = known.get(key)
       // Past it, as the runner counts it.
       if (settings?.timeout_seconds !== undefined)
         out.push(
@@ -423,12 +497,14 @@ export class Jobs {
     await this.runner.expire()
     await this.clock.tick()
     await this.flows.due()
+    await writing("own", () => this.pipelines.due())
     await this.alerts.tick()
     this.deps.beside.alerted()
     await this.look()
     // Not waited for: what a connected server or a webhook has due may take its time, and there is one
     // alarm, which the person's own jobs are not to wait behind.
-    this.deps.hold(this.changing(() => this.deps.chores.tick()))
+    // Each says itself what it changed.
+    this.deps.hold(this.during(() => this.deps.chores.tick()))
   }
 
   /** As the machine starts: goes on with what it was cut off from. */

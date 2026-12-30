@@ -15,6 +15,11 @@ export interface ModelEnv {
   readonly MODEL_KEY?: string
   /** The models as JSON: a list of `ModelSpec`, the first the default. */
   readonly MODELS?: string
+  /**
+   * Which of the models judge what rules ask in words (decisions.ts), with commas between: the first,
+   * and the next where one is busy or gone. None: rules ask nothing in words.
+   */
+  readonly DECIDES?: string
   /** Where a key of the person's own is used. None: they can set none. */
   readonly OWN_MODEL_URL?: string
   /** Who counts what is spent and may refuse it. None: no model is asked but on a person's own key. */
@@ -95,6 +100,10 @@ export const modelsOf = (env: ModelEnv) => ({
     ...(efforts ? { efforts } : {}),
   })),
   own: Boolean(env.OWN_MODEL_URL),
+  decides: (env.DECIDES ?? "")
+    .split(",")
+    .map((one) => one.trim())
+    .filter((one) => specs(env).some(({ id }) => id === one)),
 })
 
 export const usdOf = (tokens: Tokens, price: Tokens | undefined): number | null =>
@@ -109,6 +118,13 @@ export const priceOf = (env: ModelEnv, model: string) =>
 
 const refusal = (error: string, status: number, after?: string | null) =>
   Response.json({ error }, { status, headers: after ? { "retry-after": after } : {} })
+
+/** A provider that takes no more now says so in one of several ways: all of them are one status here. */
+export const busyStatus = 429
+const saysBusy =
+  /concurren\w* (request )?limit|too many (concurrent |simultaneous )?requests|rate.?limit|overloaded|at capacity/i
+export const turnedAway = (status: number, words: string): boolean =>
+  status === 429 || status === 503 || status === 529 || saysBusy.test(words)
 
 /** How long a provider may take to begin its answer, and to say nothing in the middle of one. */
 export const waits = { first: 60_000, silent: 90_000 }
@@ -216,6 +232,8 @@ export async function askModel(
     // A call that a provider refuses costs nothing.
     await end(nothing, false)
     const words = typeof said?.error?.message === "string" ? said.error.message.slice(0, 5000) : ""
+    if (turnedAway(answer.status, words))
+      return refusal("the models are busy", busyStatus, answer.headers.get("retry-after"))
     // The key is the deployment's to put right, not the person's: they are told no more.
     if (!own && (answer.status === 401 || answer.status === 403))
       return refusal("the model provider did not let Throne in", 403)
@@ -272,6 +290,8 @@ class Count {
   private final = false
   private written = 0
   whole = false
+  /** It was turned away before it had begun, though by an answer: nothing was used. */
+  private refused = false
   /** The provider has said what it was sent. */
   get begun(): boolean {
     return this.said !== undefined
@@ -285,7 +305,8 @@ class Count {
         usage?: Record<string, number>
         delta?: Record<string, unknown>
       }
-      if (one.type === "message_start") this.said = { ...one.message?.usage }
+      if (one.type === "error") this.refused = !this.begun && this.written === 0
+      else if (one.type === "message_start") this.said = { ...one.message?.usage }
       else if (one.type === "message_delta") {
         const usage = numbers(one.usage)
         this.said = { ...this.said, ...usage }
@@ -304,6 +325,7 @@ class Count {
    * counted as that, and the rest that is missing as new.
    */
   tokens(about = 0): Tokens {
+    if (this.refused) return { input: 0, output: 0, cache_read: 0, cache_write: 0 }
     const { said } = this
     const cache_read = said?.cache_read_input_tokens ?? 0
     const cache_write = said?.cache_creation_input_tokens ?? 0

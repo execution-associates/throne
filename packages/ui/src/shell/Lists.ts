@@ -1,4 +1,4 @@
-import { hasTerminals } from "../machines/machines.ts"
+import { hasTerminals, says } from "../machines/machines.ts"
 import { panelClass } from "../ui/Panel.ts"
 import type { View } from "effect/ui"
 import type { Html } from "effect/ui/html"
@@ -124,14 +124,19 @@ export const BotsList = (h: Html.H<AppMessage>, own: AppModel, place: Place) => 
         `${model.world.bots.filter((bot) => bot.held).length} stopped`,
       ],
     }),
-    h.div
-      .class(bodyClass)
-      .children(
-        Section(
-          h,
-          { label: "Bots", count: model.world.bots.length },
-          BotRows(h, model, place, "page"),
-        ),
+    h.div.class(bodyClass).children(
+      Section(
+        h,
+        { label: "Bots", count: model.world.bots.length },
+        BotRows(h, model, place, "page"),
       ),
+      // In the cloud nobody has a bot from elsewhere, and there is nothing to press for one.
+      model.world.botsLoaded &&
+        model.world.bots.length === 0 &&
+        says("POST bots") &&
+        h.p
+          .class("empty max-w-prose text-14 text-muted")
+          .children("No bots yet. Ask an agent to make you one, and say what it is for."),
+    ),
   )
 }

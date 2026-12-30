@@ -3,7 +3,7 @@
 // guard refuses cross-site ones). Functions marked OWED call an endpoint the
 // server does not have yet; they answer `absent` (a 404) until it does, and
 // the screen that asked says "not available yet".
-import { offers, type Steady } from "./machines/machines.ts"
+import { offers, steady, type Steady } from "./machines/machines.ts"
 import {
   Bot,
   Changes,
@@ -63,6 +63,28 @@ const done = async (method: string, path: string, body?: unknown, by?: Steady): 
 }
 
 const path = (name: string) => encodeURIComponent(name)
+
+const out = new Map<string, { readonly at: number; readonly answer: Promise<unknown> }>()
+const outMs = 10_000
+/**
+ * What is read again and again is read once at a time: whoever asks for the same while it is on its way
+ * has that answer. A browser gives a site six connections over HTTP/1.1, of which the page's streams
+ * hold most, and reads that a slow throne lets pile up would keep the rest from what comes after them.
+ * One that takes very long is given up on, and asked for anew beside it.
+ */
+export const oneAtATime = <A>(what: string, run: () => Promise<A>): Promise<A> => {
+  const key = `${steady().machine ?? ""} ${what}`
+  const held = out.get(key)
+  if (held && Date.now() - held.at < outMs) return held.answer as Promise<A>
+  const mine = {
+    at: Date.now(),
+    answer: run().finally(() => {
+      if (out.get(key) === mine) out.delete(key)
+    }),
+  }
+  out.set(key, mine)
+  return mine.answer
+}
 
 // ------------------------------------------------------------------ reads
 

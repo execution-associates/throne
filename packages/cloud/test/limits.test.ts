@@ -73,6 +73,29 @@ test("runs are counted by the day, once each, and also by a guard that began ane
   expect(limits.run("c", true)).toBeNull()
 })
 
+test("what a bot takes up is counted by the day, and rules' questions too", () => {
+  const { limits, told, clock, kept } = counting({ bot_turns: 2, decisions: 1 })
+  for (let n = 0; n < 2; n++) expect(limits.turn()).toBeNull()
+  expect(limits.turn()).toMatchObject({ limit: "bot_turns" })
+  expect(limits.decision()).toBeNull()
+  expect(limits.decision()).toMatchObject({ limit: "decisions" })
+  expect(told.map((one) => one.limit)).toEqual(["bot_turns", "decisions"])
+  expect(counting({ bot_turns: 2 }, kept).limits.turn()).toMatchObject({ limit: "bot_turns" })
+  clock.now = Date.UTC(2026, 0, 6)
+  expect(limits.turn()).toBeNull()
+  expect(limits.decision()).toBeNull()
+})
+
+test("a guard whose table is from before a count was there gets it", () => {
+  const kept = storage()
+  kept.sql.exec(
+    "CREATE TABLE limits_days (day INTEGER PRIMARY KEY, runs INTEGER NOT NULL DEFAULT 0, cpu_ms INTEGER NOT NULL DEFAULT 0, agents INTEGER NOT NULL DEFAULT 0)",
+  )
+  const { limits } = counting({}, kept)
+  expect(limits.turn()).toBeNull()
+  expect(limits.decision()).toBeNull()
+})
+
 test("the shell's lines are counted by the minute and the day, and SSH's among them again", () => {
   const most = {
     shell_lines: 2,

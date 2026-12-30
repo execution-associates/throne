@@ -5,7 +5,7 @@ import { shownName } from "./domain/machineId.ts"
 import { lookAgain } from "./machines/follow.ts"
 import { tellOutcome } from "./machines/known.ts"
 import { machines, offers, setSaid, type Steady, steady } from "./machines/machines.ts"
-import { offerShell } from "./linux/shell.ts"
+import { askedHere, hearTrouble, offerShell, tryAgain } from "./linux/shell.ts"
 import { readOffers } from "./machines/offers.ts"
 import { Command, Component } from "effect/ui"
 import { Fleet } from "@throne/protocol"
@@ -284,7 +284,9 @@ export const LoadTranscript = Command.make(
   { args: { address: Schema.String, after: Schema.String } },
   ({ address, after }) =>
     Effect.promise(async () => {
-      const read = await client.loadTranscript(address, after)
+      const read = await client.oneAtATime(`transcript ${address} ${after}`, () =>
+        client.loadTranscript(address, after),
+      )
       return read.ok
         ? AppMessage.LoadedTranscript({
             address,
@@ -789,6 +791,7 @@ export const StartTerminal = Command.make(
   },
   (args) =>
     Effect.promise(async () => {
+      await askedHere()
       const read = await client.startTerminal(args)
       if (read.ok)
         return AppMessage.Started({
@@ -1420,10 +1423,8 @@ export const LoadSdkStream = Command.make(
   { args: { address: Schema.String, after: Schema.Number } },
   ({ address, after }) =>
     Effect.promise(async () => {
-      const answer = await request(
-        "GET",
-        `/api/terminals/${encodeURIComponent(address)}/stream?after=${after}`,
-      )
+      const url = `/api/terminals/${encodeURIComponent(address)}/stream?after=${after}`
+      const answer = await client.oneAtATime(url, () => request("GET", url))
       if (!answer.ok) return Component.noop
       const body = answer.body as {
         events?: ReadonlyArray<unknown>
@@ -1710,4 +1711,20 @@ export const ThemeMenuChoice = Command.make(
                 ? AppMessage.DeletedTheme({ id })
                 : Component.noop,
     ),
+)
+
+/** Why this browser's own terminals aren't there, as that comes and goes. */
+export const shellTroubles = Stream.callback<AppMessage>((queue) =>
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      hearTrouble((trouble) => Queue.offerUnsafe(queue, AppMessage.HeardShellTrouble({ trouble }))),
+    ),
+    (end) => Effect.sync(end),
+  ),
+)
+export const TryShellAgain = Command.make("shell/TryAgain", {}, () =>
+  Effect.sync(() => {
+    tryAgain()
+    return Component.noop
+  }),
 )

@@ -5,7 +5,7 @@
 // processors and shared memory would ask for it, and it would cost the page its sign-in windows and
 // the frames of agents' pages.
 import { Hc } from "./hc.ts"
-import { unreadable } from "./says.ts"
+import { cannot, unreadable } from "./says.ts"
 import type { Asked, Begin, Heard } from "./worker.ts"
 
 export interface Linux {
@@ -18,8 +18,10 @@ export interface Linux {
   readonly end: () => void
 }
 
-export const cannot =
-  "This browser can't run the shell. It needs a current Chrome or Edge (137), Firefox (153) or Safari (27)."
+/** A slow line has twelve megabytes to bring, once. After this long nothing comes any more. */
+const beginMs = 4 * 60_000
+/** How long a Linux that runs may take to answer. */
+const answerMs = 60_000
 
 export async function startLinux(options: Begin): Promise<Linux> {
   const worker = new Worker(new URL("./worker.ts", import.meta.url), {
@@ -44,18 +46,32 @@ export async function startLinux(options: Begin): Promise<Linux> {
   })
   worker.addEventListener("error", (event) => {
     event.preventDefault()
-    begun.reject(new Error(event.message || "the shell could not be started"))
+    begun.reject(new Error(event.message || "its program failed"))
+    if (!alive) return
+    // It may have been the end of Linux, which then says nothing more: whoever waits for it hears so.
+    console.debug(`shell: its worker failed: ${event.message}`)
+    const silent = setTimeout(() => over.resolve("failed"), answerMs)
+    void settle().then(() => clearTimeout(silent))
   })
   void over.promise.then(() => begun.reject(new Error("Linux has stopped.")))
+  let alive = false
+  const settle = () =>
+    new Promise<void>((done) => {
+      settling.set(++settles, done)
+      ask({ settle: settles })
+    })
   ask({ begin: { ...options, files: new URL(options.files, location.href).href } })
+  const late = setTimeout(() => begun.reject(new Error("it took too long")), beginMs)
   try {
     await begun.promise
   } catch (error) {
     worker.terminate()
     throw error
+  } finally {
+    clearTimeout(late)
   }
 
-  let alive = true
+  alive = true
   let connected: Promise<Hc> | undefined
   const connect = async (): Promise<Hc> => {
     const { port1: port, port2 } = new MessageChannel()
@@ -69,7 +85,8 @@ export async function startLinux(options: Begin): Promise<Linux> {
     )
     port.onmessage = ({ data }: MessageEvent<Uint8Array | null>) =>
       data === null ? hc.end() : hc.feed(data)
-    await hc.hello
+    const silent = setTimeout(() => hc.end(), answerMs)
+    await hc.hello.finally(() => clearTimeout(silent))
     return hc
   }
   const exited = over.promise.then((kind) => {
@@ -86,11 +103,7 @@ export async function startLinux(options: Begin): Promise<Linux> {
       return now
     },
     exited,
-    settle: () =>
-      new Promise<void>((done) => {
-        settling.set(++settles, done)
-        ask({ settle: settles })
-      }),
+    settle,
     end: () => over.resolve("ended"),
   }
 }

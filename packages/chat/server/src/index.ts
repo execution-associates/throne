@@ -17,7 +17,8 @@ export {
 } from "./pg.ts"
 export { CronError, nextFire, nextFires, parseCron } from "./cron.ts"
 export { ApiError } from "./errors.ts"
-export { safeName, sniff } from "./files.ts"
+export { type Blobs, safeName, sniff } from "./files.ts"
+export { instructions as botInstructions } from "./instructions.ts"
 export {
   type BotJobDraft,
   type BotJobsBackend,
@@ -39,6 +40,7 @@ export {
 } from "./push.ts"
 export {
   attrValue,
+  botDoorTools,
   type BotDoor,
   type BotDoorOptions,
   type BotPlace,

@@ -6,7 +6,6 @@
 // What is to be told later is a row and an alarm, as everything here is: a timer is gone with the
 // machine. Quiet hours are only that: what comes in them is told as they end, if it still waits.
 import type { Db } from "@throne/chat-server/pg"
-import { Notifier, Store } from "@throne/chat-server"
 import { askLink, inboxItems, type Notice, type PushKind, type Terminal } from "@throne/protocol"
 import { Schema } from "effect"
 import { action, ActionError, type ThroneAction } from "../../../server/src/actions.ts"
@@ -16,6 +15,7 @@ import { alertActions } from "../../../server/src/api-alerts.ts"
 import { settingsActions } from "../../../server/src/api-settings.ts"
 import { route } from "../../../server/src/http.ts"
 import { AdminPush, PushGate, sentTags } from "../../../server/src/push.ts"
+import type { Chat } from "../../../server/src/chat.ts"
 import type { Sealer } from "../../../server/src/sealer.ts"
 
 export const phoneNeedsMachine =
@@ -63,7 +63,8 @@ export function tellAt(quiet: Quiet | undefined, at: number): number {
 export interface NoticesDeps {
   readonly db: Db
   readonly sealer: Sealer
-  readonly site: string
+  /** The bots' chat: the person in it is who has the devices, and its own notifications go to them too. */
+  readonly chat: Chat
   readonly asks: () => AgentAsks
   /** The agents: one that is stopped at a question is in the Inbox as well. */
   readonly terminals: () => ReadonlyArray<Terminal>
@@ -94,21 +95,17 @@ export function cloudNotices(deps: NoticesDeps) {
       key,
       JSON.stringify(value),
     )
-  const store = new Store(db, { dataDir: "/tmp/chat" })
-  const notifier = new Notifier(store, { vapidSubject: deps.site, sealed: deps.sealer })
-  const push = new AdminPush({
-    store,
-    notifier,
-    // One machine is one person's.
-    adminPersonId: () =>
-      db.tx(async () => {
-        const had = await db.get<{ id: string }>("SELECT id FROM chat_people ORDER BY id LIMIT 1")
-        return had?.id ?? (await store.addPerson("you")).id
-      }),
-  })
+  const push = new AdminPush(deps.chat)
   const gate = new PushGate({
     inbox: async () =>
-      inboxItems({ terminals: deps.terminals(), asks: await deps.asks().openForInbox(), bots: [] }),
+      inboxItems({
+        terminals: deps.terminals(),
+        asks: [
+          ...(await deps.chat.store.listAsks(await deps.chat.adminPersonId(), "open")),
+          ...(await deps.asks().openForInbox()),
+        ],
+        bots: [],
+      }),
     send: (kind, notice) => push.send(kind, notice),
     close: (tags) => push.close(tags),
     sent: sentTags(db),
@@ -161,6 +158,11 @@ export function cloudNotices(deps: NoticesDeps) {
         }
         await db.tx(async () => {
           await keep(quietKey, quiet)
+          // What a bot says is told by the chat, which has the hours of each person in it.
+          await deps.chat.store.updateSettings(await deps.chat.adminPersonId(), {
+            time_zone: quiet?.zone ?? null,
+            quiet_hours: quiet ? { start: quiet.from, end: quiet.to } : null,
+          })
           const now = Date.now()
           await keep(
             offersKey,
@@ -191,6 +193,11 @@ export function cloudNotices(deps: NoticesDeps) {
         url: askLink(ask.id),
       })
     },
+    /** Whether a device takes one of the chat's own notifications: by its kind, and only while it waits in the Inbox. */
+    accepts: async (device: string, payload: { type: string; ask_id?: string }): Promise<boolean> =>
+      (await push.accepts(device, payload as never)) &&
+      ((await push.kindsOf(device)) === undefined ||
+        (payload.ask_id !== undefined && (await gate.allows(`ask:${payload.ask_id}`)))),
     /** After an ask was answered or dropped: what left the Inbox is closed on the devices. */
     sweep: () => gate.sweep(),
     /** Alerts are sent beside what set them off, and tried again for a minute. */
