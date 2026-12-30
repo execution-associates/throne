@@ -191,6 +191,18 @@ async function peek(s: System, address: string) {
       document.querySelector<HTMLElement>(".peek")?.innerText.includes("Chart the reef"),
     )
   const gone = () => page.waitForFunction(() => document.querySelector(".peek") === null)
+  // It comes in from a little lower: a press that was aimed at its title on the way, and is made once
+  // it is there, falls beside it.
+  const settled = () =>
+    page.waitForFunction(() => {
+      const box = document.querySelector(".peek:not([data-starting-style])")
+      return box?.getAnimations().every((one) => one.playState === "finished") === true
+    })
+  const pressIn = async (selector: string) => {
+    await page.waitForSelector(selector)
+    await settled()
+    await page.click(selector)
+  }
   // A hand moves on: a single jump can fall between two looks of a busy page, and then none follows.
   const leave = async () => {
     let x = 100
@@ -253,7 +265,7 @@ async function peek(s: System, address: string) {
   // A click in it keeps it, with the keys where the click was.
   await rest()
   await remembered()
-  await page.click(".peek textarea.compose-field")
+  await pressIn(".peek textarea.compose-field")
   await page.waitForSelector('.peek[aria-modal="true"]')
   await page.mouse.move(100, 700)
   await Bun.sleep(600)
@@ -271,7 +283,7 @@ async function peek(s: System, address: string) {
   await remembered()
   await page.waitForFunction(() => document.activeElement?.matches(".peek textarea") === true)
   await page.keyboard.type("Sound the reef")
-  await page.click(".peek .compose-send:not([disabled])")
+  await pressIn(".peek .compose-send:not([disabled])")
   await page.waitForFunction(() =>
     document.querySelector<HTMLElement>(".peek")?.innerText.includes("Received Sound the reef"),
   )
@@ -327,13 +339,14 @@ async function peek(s: System, address: string) {
   await page.waitForFunction(() =>
     document.querySelector<HTMLElement>(".peek .xterm-rows")?.innerText.includes("reef"),
   )
+  await settled()
   const drawn = await page.$eval(".peek .xterm-screen", (node) => ({
     scale: node.getBoundingClientRect().width / (node as HTMLElement).offsetWidth,
     font: getComputedStyle(node.querySelector(".xterm-rows")!).fontSize,
   }))
   assert.equal(drawn.font, "14px")
   assert.ok(Math.abs(drawn.scale - 1) < 0.01, "not shrunk")
-  await page.click(".peek .xterm-screen")
+  await pressIn(".peek .xterm-screen")
   await page.waitForFunction(() => document.activeElement?.matches(".peek textarea") === true)
   // Escape closes it, and never reaches the terminal that has the keys.
   await page.keyboard.press("Escape")
@@ -341,8 +354,7 @@ async function peek(s: System, address: string) {
 
   // Its page is reached by its title, and the page's terminal has the keys.
   await rest()
-  await page.waitForSelector(".peek-title")
-  await page.click(".peek-title")
+  await pressIn(".peek-title")
   await page.waitForFunction(
     () => document.activeElement?.matches(".main .xterm-helper-textarea") === true,
   )
@@ -406,6 +418,7 @@ async function peek(s: System, address: string) {
   row = await page.waitForSelector('[aria-label="Pinned"] a[title="Reef survey"]')
   await rest()
   await page.waitForSelector(".peek:not([aria-modal])")
+  await settled()
   // Safari gives a pressed button no focus: the click alone keeps the peek. With no pointer, as
   // from the keyboard, the menu is still by its button.
   await page.$eval(more, (node) => (node as HTMLElement).click())
