@@ -1,10 +1,11 @@
 // What the person pinned to the sidebar, in the order they put it in, shared
-// by every device: kv `pins`, a list of keys. A terminal's key is its address
+// by every device of theirs: kv `pins` (`ownKey`), a list of keys. A terminal's key is its address
 // (t7, macmini/t2); a bot's is `bot:<name>`. A terminal's pin goes when its
 // terminal does (closed, or marked done: a resumed one is a new terminal); a
 // bot's when the bot is deleted.
 import type { Db } from "@throne/chat-server/pg"
 import { Schema as S } from "effect"
+import { ownKey } from "./people.ts"
 import { action, ActionError, type ThroneAction } from "./actions.ts"
 
 /** A bot's pin key. Addresses never hold a colon, so the two never meet. */
@@ -17,8 +18,12 @@ export const botOfPin = (key: string): string | undefined =>
 export class Pins {
   constructor(private readonly db: Db) {}
 
-  async all(): Promise<ReadonlyArray<string>> {
-    const row = await this.db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'pins'")
+  all(): Promise<ReadonlyArray<string>> {
+    return this.read(ownKey("pins"))
+  }
+
+  private async read(key: string): Promise<ReadonlyArray<string>> {
+    const row = await this.db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
     if (!row) return []
     try {
       const parsed: unknown = JSON.parse(row.value)
@@ -51,11 +56,19 @@ export class Pins {
     })
   }
 
-  /** Hands a pin on to another key, in the same place. */
+  /** Hands a pin on to another key, in the same place, in everybody's: it is done for nobody. */
   replace(from: string, to: string): Promise<ReadonlyArray<string>> {
-    return this.db.tx(async () =>
-      this.write((await this.all()).map((one) => (one === from ? to : one))),
-    )
+    return this.db.tx(async () => {
+      const rows = await this.db.all<{ key: string }>(
+        "SELECT key FROM kv WHERE key = 'pins' OR key LIKE 'pins:%'",
+      )
+      for (const { key } of rows)
+        await this.write(
+          (await this.read(key)).map((one) => (one === from ? to : one)),
+          key,
+        )
+      return this.all()
+    })
   }
 
   /**
@@ -74,9 +87,13 @@ export class Pins {
     })
   }
 
-  private async write(next: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
+  private async write(
+    next: ReadonlyArray<string>,
+    key = ownKey("pins"),
+  ): Promise<ReadonlyArray<string>> {
     await this.db.run(
-      "INSERT INTO kv (key, value) VALUES ('pins', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      key,
       JSON.stringify(next),
     )
     return next

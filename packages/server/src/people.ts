@@ -54,6 +54,13 @@ export const sameAsNow = (): (<A>(work: () => A) => A) => {
   return (work) => asking.run(now, work)
 }
 
+/**
+ * The key that one person's own is kept under: the owner's is `base` itself, as with one person, and
+ * another's stands beside it. Of whoever is at the door, so an agent's doing is the owner's.
+ */
+export const ownKey = (base: string, who: Person = atTheDoor()): string =>
+  who.owner ? base : `${base}:${who.id}`
+
 /** What can work for somebody. */
 export type Worker = "agent" | "job" | "bot" | "command" | "push"
 interface Work {

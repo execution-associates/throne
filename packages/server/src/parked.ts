@@ -62,6 +62,7 @@ export function withArchiveNote(argv: Array<string>): void {
 }
 
 import { ownerIdentity } from "./page-owner.ts"
+import { ownKey } from "./people.ts"
 /** A throne agent parks even once its terminal has ended. */
 const archivableOrEnded = (terminal: Terminal): boolean =>
   terminal.labels["throne.kind"] === "agent" || archivableAgent(terminal)
@@ -276,7 +277,10 @@ export class Seen {
   constructor(private readonly db: Db) {}
 
   async all(): Promise<Record<string, number>> {
-    const row = await this.db.get<{ value: string }>("SELECT value FROM kv WHERE key = 'seen'")
+    const row = await this.db.get<{ value: string }>(
+      "SELECT value FROM kv WHERE key = ?",
+      ownKey("seen"),
+    )
     return row ? (JSON.parse(row.value) as Record<string, number>) : {}
   }
 
@@ -289,7 +293,8 @@ export class Seen {
         if (live.has(key)) next[key] = value
       next[address] = turn
       await this.db.run(
-        "INSERT INTO kv (key, value) VALUES ('seen', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        ownKey("seen"),
         JSON.stringify(next),
       )
       return next

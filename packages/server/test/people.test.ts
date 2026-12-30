@@ -2,6 +2,8 @@
 // database alike (cloud/test/stores.test.ts runs this file there).
 import { expect, test } from "bun:test"
 import { asWorker, atTheDoor, fromDoor, fromHand, ownerId, People, whoAsks } from "../src/people.ts"
+import { Seen } from "../src/parked.ts"
+import { Pins } from "../src/pins.ts"
 import { memoryStore } from "../src/store.ts"
 
 const ann = { id: "a".repeat(20), name: "Ann" }
@@ -164,4 +166,23 @@ test("many at once are each asked for by whom they are", async () => {
   )
   expect(seen).toEqual([ann.id, bo.id, ann.id])
   expect(whoAsks().owner).toBe(true)
+})
+
+test("pins and read marks are each person's own, and a pin handed on is handed on for all", async () => {
+  const db = await memoryStore()
+  const [pins, seen] = [new Pins(db), new Seen(db)]
+  const hers = { ...ann, owner: false }
+  await pins.set("t1", true)
+  await seen.mark("t1", 3, new Set(["t1"]))
+  await fromDoor(hers, async () => {
+    expect([await pins.all(), await seen.all()]).toEqual([[], {}])
+    await pins.set("t1", true)
+    await pins.set("t2", true)
+    await seen.mark("t2", 1, new Set(["t2"]))
+  })
+  await pins.replace("t1", "t7")
+  expect([await pins.all(), await seen.all()]).toEqual([["t7"], { t1: 3 }])
+  await fromDoor(hers, async () => expect(await pins.all()).toEqual(["t7", "t2"]))
+  // An agent that works for her keeps the owner's: she is not at the door.
+  await asWorker(hers, async () => expect(await pins.all()).toEqual(["t7"]))
 })

@@ -2,6 +2,7 @@
 // list, the admin's Web Push devices, Access (the Cloudflare connection,
 // admins, session length, each bot's application) and a bot's people. Each
 // is an `/api` route and an MCP tool of the same name (`actions.ts`).
+import { atTheDoor, ownKey } from "./people.ts"
 import { changed } from "@throne/protocol/since-read"
 import { keepLibraryPage, moveLibraryPage, rotateLibraryPage } from "./library.ts"
 import { join } from "node:path"
@@ -117,10 +118,8 @@ const inCurrentNames = (appearance: typeof Appearance.Type): typeof Appearance.T
  * before the row lets it go).
  */
 const readStoredAppearance = async (store: Db, themes: ThemeStore): Promise<unknown> => {
-  const row = await store.get<{ value: string }>(
-    "SELECT value FROM kv WHERE key = ?",
-    appearanceKey,
-  )
+  const key = ownKey(appearanceKey)
+  const row = await store.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
   if (!row) return defaultAppearance
   let stored: { appearance?: unknown; themes?: unknown }
   try {
@@ -135,7 +134,7 @@ const readStoredAppearance = async (store: Db, themes: ThemeStore): Promise<unkn
       await store.run(
         "UPDATE kv SET value = ? WHERE key = ?",
         JSON.stringify({ appearance: stored.appearance ?? defaultAppearance }),
-        appearanceKey,
+        key,
       )
   }
   return stored.appearance ?? defaultAppearance
@@ -371,8 +370,27 @@ export async function sharedPage(store: Db, page: string, id: string) {
   )
   return row?.source ? (JSON.parse(row.source) as PaneKeptPage) : undefined
 }
+/** What of it is one person's own; the rest is the machine's: the panes hold pages that agents opened. */
+const ownUi = [
+  "draft",
+  "folded",
+  "agentOrder",
+  "agentView",
+  "newAgentView",
+  "minimizedAsks",
+] as const
+/** The machine's, with their own in place of the owner's for somebody else at the door. */
 export const readUiState = async (store: Db): Promise<UiState> => {
-  const row = await store.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", uiStateKey)
+  const machines = await readUiStateAt(store, uiStateKey)
+  if (atTheDoor().owner) return machines
+  const own = await readUiStateAt(store, ownKey(uiStateKey))
+  const rest = Object.fromEntries(
+    Object.entries(machines).filter(([field]) => !(ownUi as ReadonlyArray<string>).includes(field)),
+  )
+  return { ...rest, ...own }
+}
+const readUiStateAt = async (store: Db, key: string): Promise<UiState> => {
+  const row = await store.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
   if (!row) return { folded: {} }
   try {
     const parsed = JSON.parse(row.value) as Partial<UiState> & { readonly sidebars?: unknown }
@@ -409,12 +427,22 @@ export const readUiState = async (store: Db): Promise<UiState> => {
   }
 }
 const writeUiState = async (store: Db, next: UiState): Promise<void> => {
+  if (atTheDoor().owner) return writeUiStateAt(store, uiStateKey, next)
+  const own = (field: string) => (ownUi as ReadonlyArray<string>).includes(field)
+  const part = (mine: boolean, of: UiState) =>
+    Object.fromEntries(Object.entries(of).filter(([field]) => own(field) === mine))
+  const owners = await readUiStateAt(store, uiStateKey)
+  const machines = { ...part(true, owners), ...part(false, next) } as UiState
+  await writeUiStateAt(store, uiStateKey, machines)
+  await writeUiStateAt(store, ownKey(uiStateKey), { folded: {}, ...part(true, next) })
+}
+const writeUiStateAt = async (store: Db, key: string, next: UiState): Promise<void> => {
   const value = JSON.stringify(next)
   if (value.length > 64 * 1024 + draftLimit * 2)
     throw new ActionError("the UI's state is too large to keep")
   await store.run(
     "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    uiStateKey,
+    key,
     value,
   )
 }
@@ -661,7 +689,7 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
             throw new ActionError("the appearance is too large to keep")
           await store.run(
             "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            appearanceKey,
+            ownKey(appearanceKey),
             value,
           )
           return next
@@ -680,6 +708,8 @@ export function settingsActions(deps: SettingsDeps): ReadonlyArray<ThroneAction>
       path: "appearance/scheme",
       input: S.Struct({ scheme: S.Literals(["light", "dark"]), screen: optional(S.String) }),
       run: async ({ scheme, screen }) => {
+        // The machine's programs are restyled for its owner's screens alone.
+        if (!atTheDoor().owner) return { scheme }
         await deps.claudeTheme?.report(scheme)
         if (screen) await deps.claudeTheme?.reportScreen(screen, scheme)
         return { scheme: (await deps.claudeTheme?.scheme()) ?? scheme }
