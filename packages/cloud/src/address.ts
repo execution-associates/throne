@@ -21,6 +21,7 @@
 // Beside the machine is a mark, which only that machine can make for that address (`marked`): the
 // door asks no machine about an address that none of them gave out.
 import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto"
+import { personRule } from "../../server/src/people.ts"
 
 const host = "machine.throne.internal"
 const persons = "person.machine.throne.internal"
@@ -33,6 +34,15 @@ const hook = new RegExp(
   `^(/hooks/(?:(?:jobs/trg|in/src)_[A-Za-z0-9]{1,64}|mcp-events/[A-Za-z0-9_-]{16,64}))/(${machine})-(${mark})$`,
 )
 const frame = new RegExp(`^/page-files/(${machine})-(${mark})((?:/[^/]+){3})(?:/.*)?$`)
+
+/**
+ * Somebody whom the machine's owner lets in (server/src/people.ts) is named before that, by their id there:
+ * the site's own list says who they are. Where nobody is named it is the owner.
+ */
+const somebody = /^([0-9a-f]{20})\.(?=(?:person\.)?(?:machine\.)?throne\.internal$)/
+const hostOf = (url: URL) => url.host.replace(somebody, "")
+/** Who asks, by their id: the owner where it is undefined. */
+export const personOf = (url: URL): string | undefined => somebody.exec(url.host)?.[1]
 
 /** Who a machine is asked by, as the door tells it: the address says so, and nothing in a request can. */
 export type Asker = "person" | "account" | "nobody"
@@ -49,16 +59,24 @@ export const personsPage = `https://${askers.person}`
  */
 export const relayDoor = "https://relay.throne.internal"
 export const askerOf = (url: URL): Asker =>
-  url.host === askers.person ? "person" : url.host === askers.account ? "account" : "nobody"
+  hostOf(url) === askers.person ? "person" : hostOf(url) === askers.account ? "account" : "nobody"
 
 /**
  * Where `account`'s machine answers what was asked at `url`. `person`: the site knows it by the
  * cookie of a person's own sign-in. Anything else that may act for the account, a token above all,
- * is not that.
+ * is not that. `who`: somebody whom the account's owner lets in to it, by their id at the machine
+ * (`Door.people`); the owner themself is not named.
  */
-export function machineUrl(whose: string, url: string | URL, by?: { person: boolean }): string {
+export function machineUrl(
+  whose: string,
+  url: string | URL,
+  by?: { person: boolean; who?: string },
+): string {
   const { pathname, search } = new URL(url)
-  return `https://${by?.person === true ? persons : host}/${accountOf(whose)}${pathname}${search}`
+  // One that is no id is refused, and never the owner.
+  if (by?.who !== undefined && !personRule.test(by.who)) throw new Error("not a person's id")
+  const at = `${by?.who === undefined ? "" : `${by.who}.`}${by?.person === true ? persons : host}`
+  return `https://${at}/${accountOf(whose)}${pathname}${search}`
 }
 
 /** Refused where it is no account's id. */
@@ -70,11 +88,13 @@ export const accountOf = (whose: string): string => {
 /** Whose machine an address names, and what is asked of it; undefined for any other address. */
 export function machineOf(address: string): { account: string; url: string } | undefined {
   const url = new URL(address)
-  if ((url.host !== host && url.host !== persons) || url.protocol !== "https:") return undefined
+  const at = hostOf(url)
+  if ((at !== host && at !== persons) || url.protocol !== "https:") return undefined
   const [, whose = ""] = url.pathname.split("/", 2)
   if (!account.test(whose)) return undefined
   const path = url.pathname.slice(whose.length + 1) || "/"
-  const by = askers[url.host === persons ? "person" : "account"]
+  const who = personOf(url)
+  const by = `${who === undefined ? "" : `${who}.`}${askers[at === persons ? "person" : "account"]}`
   return { account: whose, url: `https://${by}${path}${url.search}` }
 }
 

@@ -58,6 +58,7 @@ interface Env {
     rest(account: string, on: boolean): Promise<void>
     everything(account: string): Promise<Response>
     forget(account: string): Promise<void>
+    people(account: string, people: object): Promise<void>
   }
   readonly HOSTS: string
   readonly SITE: string
@@ -91,6 +92,10 @@ export default {
     }
     const what = does[request.headers.get("x-test-does") ?? ""]
     if (whose && what) return what(env.DOOR, whose)
+    if (whose && request.headers.has("x-test-people")) {
+      await env.DOOR.people(whose, (await request.json()) as object)
+      return new Response("known")
+    }
     if (new URL(request.url).pathname === "/")
       return new Response("<!doctype html><title>throne</title>", {
         headers: { "content-type": "text/html" },
@@ -106,7 +111,10 @@ export default {
       )
     // As its sign-in's cookie says, and a token does not.
     const person = request.headers.has("x-test-person") || cookie !== undefined
-    return env.DOOR.fetch(new Request(machineUrl(whose, request.url, { person }), request))
+    const who = request.headers.get("x-test-who")
+    return env.DOOR.fetch(
+      new Request(machineUrl(whose, request.url, { person, ...(who ? { who } : {}) }), request),
+    )
   },
 }
 

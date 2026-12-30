@@ -6,7 +6,7 @@
 //
 // Three streams go that way: the fleet, what agents show and tell the open pages (pages/messages.ts),
 // and the bots' chat (bots/bots.ts). The last two have nothing to say to a page that opens, so they wake nobody.
-import { askerOf, personsPage } from "../address.ts"
+import { askerOf } from "../address.ts"
 
 export type Live = "fleet" | "opened" | "chat"
 /**
@@ -115,11 +115,13 @@ export function heldSocket(request: Request, url: URL): Response | undefined {
 export async function stream(
   live: Live | "quiet",
   guard: { fetch(request: Request): Promise<Response> },
+  /** Where the page asked: whose it is goes along. */
+  asked: URL,
 ): Promise<Response> {
   let socket: WebSocket | undefined
   if (live !== "quiet") {
     const got = await guard.fetch(
-      new Request(`${personsPage}/ws/${live}`, { headers: { upgrade: "websocket" } }),
+      new Request(`https://${asked.host}/ws/${live}`, { headers: { upgrade: "websocket" } }),
     )
     socket = (got as { webSocket?: WebSocket }).webSocket ?? undefined
     // Its guard's own word: that it is switched off, or deleted.

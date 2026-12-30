@@ -36,6 +36,7 @@ import { type Here, openPath } from "../address.ts"
 import { checkIn, hosted, type Ready, refused, runOn, judgedBy } from "./build.ts"
 import type { Decided, Questions } from "../../../server/src/decisions/model.ts"
 import type { Decision } from "../../../server/src/decisions/rules.ts"
+import { asPerson, type People } from "../../../server/src/people.ts"
 import { Flows } from "./flows.ts"
 import type { Host } from "./host.ts"
 import { answerWith } from "./process.ts"
@@ -50,6 +51,7 @@ const nobody = (what: string) => async () => {
 /** The longest a webhook's caller waits for its job's check, an isolate that has to be loaded included. */
 const checkWaitMs = 5000
 export interface JobsDeps {
+  readonly people: People
   readonly db: Db
   readonly sealer: Seal
   readonly secrets: Pick<AgentSecrets, "values">
@@ -138,12 +140,14 @@ export class Jobs {
     runOn(deps.host)
     const store = (this.store = new JobStore(db, Date.now, deps.sealer, {
       leastSeconds: deps.most.schedule_seconds,
+      made: (id) => deps.people.worksFor("job", id),
     }))
     const { beside } = deps
     this.alerts = new JobAlerts(store, beside.alerts, say)
     judgedBy(beside.badDecision)
     const runner = (this.runner = new JobRunner({
       store,
+      asJob: (job, work) => asPerson(deps.people.whom("job", job), work),
       secrets: deps.secrets,
       root: "/jobs",
       localUrl: async () => "",

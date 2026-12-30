@@ -99,6 +99,8 @@ class CloudTranscripts extends Transcripts {
 }
 
 export interface CoreDeps {
+  /** An agent is there: it works for whoever starts it (people.ts), from its first word on. */
+  readonly began: (address: string) => Promise<void>
   /** Counts an agent that an agent or a job starts, or answers why it may not (limits.ts). */
   readonly mayAgent: () => Promise<{ readonly why: string } | null>
   readonly db: Db
@@ -414,6 +416,7 @@ export class Core implements SdkAgents {
     this.agents.set(agent.address, agent)
     await this.keep(agent)
     this.moved()
+    await this.deps.began(agent.address)
     if (first.trim() !== "") await this.turns.say(session, first)
     return { address: agent.address }
   }

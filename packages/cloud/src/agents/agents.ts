@@ -48,6 +48,7 @@ import { Projects } from "../../../server/src/projects.ts"
 import { ReplyInbox } from "../../../server/src/replies.ts"
 import { voiceActions } from "../../../server/src/voice.ts"
 import { Core, refuses } from "./core.ts"
+import { asPerson, type People } from "../../../server/src/people.ts"
 import { asAgent, type SecretsPart } from "../apps/secrets.ts"
 import { appPrefix } from "../apps/tools.ts"
 import { home } from "../files/store.ts"
@@ -84,6 +85,8 @@ const others = /gateway|_push|^notify$|_access$|_people|bot_person|secret|^(get|
 const keptDays = 30
 
 export interface AgentsDeps {
+  /** Who is let in, and whom each agent works for. */
+  readonly people: People
   readonly db: Db
   readonly log: EventLog
   readonly secrets: Pick<SecretsPart, "secrets" | "hidden">
@@ -248,6 +251,7 @@ export class Agents {
       mayAgent: deps.mayAgent,
       toBot: (bot, text) => deps.bots().hear(bot, text),
       mayTurn: deps.mayTurn,
+      began: (address) => deps.people.worksFor("agent", address),
       changed: () => agents.moved(),
       idle: ({ address, title }, session) => {
         deps.hold(
@@ -280,7 +284,10 @@ export class Agents {
       browser: deps.browser,
       wrote: (session) => {
         const agent = core.agentOf(session)
-        if (agent) void deps.shell?.wrote(agent).catch(() => undefined)
+        if (!agent) return
+        // From now on it works for whoever wrote to it last.
+        deps.hold(deps.people.worksFor("agent", agent))
+        void deps.shell?.wrote(agent).catch(() => undefined)
       },
       tools: (address) => this.toolsAt(address),
       asksFirst: () => this.asksFirst(),
@@ -300,6 +307,7 @@ export class Agents {
     runOn(core)
 
     this.bots = new Bots(db, {
+      made: (name) => deps.people.worksFor("bot", name),
       connected: () => true,
       fleet: () => core.fleet(),
       run: core.run,
@@ -387,6 +395,7 @@ export class Agents {
       fleet: () => core.fleet(),
       call: core.call,
       runProgram: core.run,
+      asAgent: (address, work) => asPerson(deps.people.whom("agent", address), work),
       sdkRunner: ["sdk-run"],
       bots: this.bots,
       parked: this.parked,
@@ -749,7 +758,14 @@ export class Agents {
                     const bot = this.terminals().find((it) => it.address === address)?.labels[
                       "throne.bot"
                     ]
-                    return speakAs({ depth }, () => asAgent(address, () => one.run(input), bot))
+                    // A bot's word is of whom it is of, also where another has it started.
+                    const who =
+                      bot === undefined
+                        ? this.deps.people.whom("agent", address)
+                        : this.deps.people.whom("bot", bot)
+                    return asPerson(who, () =>
+                      speakAs({ depth }, () => asAgent(address, () => one.run(input), bot)),
+                    )
                   },
                 } satisfies AgentTool,
               ] as const,
