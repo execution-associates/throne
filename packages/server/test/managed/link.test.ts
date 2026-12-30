@@ -349,6 +349,42 @@ test("throne is told who is let in, as the machine's file has it, and nothing of
   expect(machine.letIn.at(-1)).toEqual([])
 })
 
+test("a list of who is let in that could not be written is said again", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  await machine.joined()
+  const ann = "a".repeat(20)
+  machine.unwritten.left = 2
+  machine.file.change((now) => now && { ...now, people: [{ id: ann, name: "Ann" }] })
+  await until(() => machine.letIn.filter((list) => list.join() === ann).length === 3)
+  const said = machine.letIn.length
+  await Bun.sleep(700)
+  expect(machine.letIn).toHaveLength(said)
+})
+
+test("all that is said on a guest's socket is heard as theirs, its end too", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const pinned = await machine.joined()
+  const ann = "a".repeat(20)
+  machine.file.change(
+    (now) =>
+      now && {
+        ...now,
+        people: [{ id: ann, name: "Ann" }],
+        devices: now.devices.map((one) => ({ ...one, person: ann })),
+      },
+  )
+  await Bun.sleep(700)
+  const app = await TestApp.open(relay.site, pinned)
+  const terminal = app.open("/ws/term?t=t1")
+  terminal.send("typed")
+  await until(() => machine.peers[0]?.said.includes("typed"))
+  app.close()
+  await until(() => machine.peers[0]?.closed)
+  expect(machine.heard).toEqual([`connect ${ann}`, `message ${ann}`, `closed ${ann}`])
+})
+
 test("a device taken away at the shell: within one second of it, all it had open has ended at both ends", async () => {
   const relay = relayFor()
   const machine = machineAt(relay)

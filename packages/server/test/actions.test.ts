@@ -3578,3 +3578,20 @@ test("an agent is listed throne's tools once, and is known by its terminal", asy
     { fork: true, parent: null, caller: "t4" },
   ])
 })
+
+test("an agent moves to whoever wrote to it once it has what they wrote, and by no refused send", async () => {
+  const moved: string[] = []
+  const { tool, terminals } = await world({
+    terminals: {
+      transcripts: { session: async () => undefined },
+      wrote: async (address: string) => void moved.push(address),
+    } as unknown as ApiDeps["terminals"],
+  })
+  const was = terminals[0]!.status
+  terminals[0] = { ...terminals[0]!, status: { ...was!, state: "blocked" } }
+  expect((await tool("send_terminal", { address: "t1", text: "go" })).error).toBe(true)
+  expect(moved).toEqual([])
+  terminals[0] = { ...terminals[0]!, status: was }
+  expect((await tool("send_terminal", { address: "t1", text: "go" })).error).toBe(false)
+  expect(moved).toEqual(["t1"])
+})

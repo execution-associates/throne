@@ -1,4 +1,5 @@
 // A machine for the link's tests: its file, its shell's `throne join` and the server's end.
+import { atTheDoor } from "../../src/people.ts"
 import { mkdtempSync, rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -48,6 +49,10 @@ export function machineAt(relay: TestRelay, name = "home") {
   const whom: string[] = []
   let failing = false
   const letIn: string[][] = []
+  /** How many of the next lists throne fails to write down. */
+  const unwritten = { left: 0 }
+  /** Who was at the door as each thing on a socket was heard. */
+  const heard: string[] = []
   const tools: Tool[] = ["list_agents", "create_agent", "read_secret", "inbox_answer"].map(
     (name) => ({
       name,
@@ -61,7 +66,10 @@ export function machineAt(relay: TestRelay, name = "home") {
   )
   const deps: ManagedDeps = {
     version: "0.0.0-test",
-    letIn: async (others) => void letIn.push(others.map(({ id }) => id)),
+    letIn: async (others) => {
+      letIn.push(others.map(({ id }) => id))
+      if (unwritten.left > 0 && unwritten.left--) throw new Error("the database is away")
+    },
     registered: () => [],
     assistant: {
       tools: async () => {
@@ -131,9 +139,16 @@ export function machineAt(relay: TestRelay, name = "home") {
       whom.push(`${url.pathname} ${who.id}`)
       const one = { peer, said: [] as string[], closed: false }
       peers.push(one)
+      heard.push(`connect ${atTheDoor().id}`)
       return {
-        message: (data) => void one.said.push(String(data)),
-        closed: () => void (one.closed = true),
+        message: (data) => {
+          heard.push(`message ${atTheDoor().id}`)
+          one.said.push(String(data))
+        },
+        closed: () => {
+          heard.push(`closed ${atTheDoor().id}`)
+          one.closed = true
+        },
       }
     },
   }
@@ -186,6 +201,8 @@ export function machineAt(relay: TestRelay, name = "home") {
     fail: (now: boolean) => void (failing = now),
     /** Each list of who is let in that throne was told. */
     letIn,
+    unwritten,
+    heard,
     /** Which assistant asked for each of those, by its device. */
     askedBy,
     /** What was served, and whom it was asked for. */
