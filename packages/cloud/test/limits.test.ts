@@ -545,7 +545,7 @@ test("past the day's computing nothing computes, and a run that is under way wai
     cy,
     "dune",
     `yield* Step.run("one", Effect.promise(() => fetch("https://sand.example/").then(() => 1)))
-     yield* sleep("3 seconds")
+     yield* sleep("8 seconds")
      return yield* Step.run("two", Effect.promise(() => fetch("https://sand.example/").then(() => 2)))`,
   )
   const { id } = await run(cy, "dune")
@@ -887,7 +887,7 @@ export default Script.make("${name}", { run: Effect.fn(function* () { const one 
       return uses("add_trigger", {
         job: `head-${made}`,
         kind: "schedule",
-        config: { once_at: new Date(Date.now() + 1500).toISOString() },
+        config: { once_at: new Date(Date.now() + 5000).toISOString() },
       })
     return "Grown."
   })

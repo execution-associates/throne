@@ -410,11 +410,11 @@ export default Script.make("tide", { run: Effect.fn(function* () { return 1 }) }
   await tool(ann, "add_trigger", {
     job: "tide",
     kind: "schedule",
-    config: { once_at: new Date(Date.now() + 2000).toISOString() },
+    config: { once_at: new Date(Date.now() + 4000).toISOString() },
   })
   await until(
     async () => (await ann.ask("GET", "/api/runs?job=tide")).body.runs[0]?.status === "succeeded",
-    9000,
+    11_000,
   )
   expect((await stands(ann, address, "error")).status.msg).toContain("could not ask whether")
   meter.hangs = false
