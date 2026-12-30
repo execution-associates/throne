@@ -675,7 +675,8 @@ export class Limits {
 
   /**
    * What this machine may of `what`, by the meter where it says so. While that doesn't answer, what it
-   * said last holds for an hour, and then what `LIMITS` says.
+   * said last holds for an hour, and then what `LIMITS` says. A 0 in it holds until the meter says
+   * otherwise: what somebody switched off doesn't come back by a failure.
    */
   private async asked(what: keyof typeof ownLimits): Promise<{ may: Most; terms: OwnTerms }> {
     const { sql } = this.storage
@@ -696,13 +697,10 @@ export class Limits {
         if (!/does not implement|is not a function/.test(String(error))) {
           console.error(`the meter did not say what the ${what} may:`, String(error))
           const [had] = sql
-            .exec<{ own: string }>(
-              "SELECT own FROM limits_terms WHERE what=? AND at>?",
-              what,
-              now - holdsMs,
-            )
+            .exec<{ at: number; own: string }>("SELECT at,own FROM limits_terms WHERE what=?", what)
             .toArray()
           own = had ? (JSON.parse(had.own) as OwnTerms | null) : null
+          if (own && had!.at <= now - holdsMs && !Object.values(own.limits).includes(0)) own = null
           // Of a time that is over: what was used in it is no part of what may be used now.
           if (own && own.until !== null && own.until <= now) own = null
         }

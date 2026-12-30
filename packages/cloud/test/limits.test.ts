@@ -254,9 +254,15 @@ test("switched off, it closes though it is open; what the meter said last holds 
   expect(await it.limits.browser(minutes(20))).toBeNull()
   it.meter.terms = { limits: { browser_minutes: 0 }, since: 0, until }
   expect(await it.limits.browser(minutes(1))).toBe("Your agents' browser is switched off here.")
+  // What is switched off stays so, however long nobody answers.
+  it.meter.terms = "down"
+  it.clock.now += minutes(120)
+  expect(await it.limits.browser(0)).toBe("Your agents' browser is switched off here.")
+  it.meter.terms = { limits, since: 0, until }
+  expect(await it.limits.browser(0)).toBeNull()
   it.meter.terms = "down"
   it.clock.now += minutes(59)
-  expect(await it.limits.browser(0)).toContain("switched off")
+  expect((await it.limits.browserToday()).most).toBe(30)
   it.clock.now += minutes(2)
   // Fifty by LIMITS; what was open while nobody answered was counted.
   expect(await it.limits.browser(minutes(28))).toBeNull()

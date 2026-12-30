@@ -261,7 +261,7 @@ granted to each caller.
       (`OwnTerms`, `limits.ts`), or null for what `LIMITS` says. It is asked before one opens and each
       minute while it is open. What was used before `since` doesn't count, `until` is when it begins
       anew (both in ms; null: never), and at 0 it is closed. While the meter doesn't answer, what it said
-      last holds for an hour, then `LIMITS`. `LIMITS` has to give it more than 0 for the machine to have
+      last holds for an hour, then `LIMITS`; with a 0 in it, until the meter says otherwise. `LIMITS` has to give it more than 0 for the machine to have
       a browser at all.
     - `METER` may have a method `browsed({machine, id, since, ms})`: how long the browser `id` was open
       so far, told every ten minutes and at its end, again until it is heard. An id counts once, at
