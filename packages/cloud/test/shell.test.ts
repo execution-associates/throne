@@ -467,14 +467,29 @@ test("a line that is typed while the page is turned runs whole, and the page sho
   ] as const)
     for (const round of [0, 1, 2]) {
       await desk.setViewport(first)
-      await press(desk, "sh")
+      // The page hears of its width a moment later. Until then the tab bar is a wide page's, and a
+      // press there leaves the narrow one at the agent's side.
+      await until(() =>
+        desk.evaluate(() => {
+          const shown = document.querySelector(".pane-switch-on")
+          if (shown === null || shown.textContent.trim() === "sh") return shown !== null
+          const one = [...document.querySelectorAll<HTMLElement>(".pane-switch-item button")].find(
+            (b) => b.innerText.trim() === "sh",
+          )
+          one?.click()
+          return false
+        }),
+      )
       // Its terminal is drawn anew for a page of another width.
       await until(() =>
         desk.evaluate(() => {
           const screen = document.querySelector(".xterm-screen")
           return screen?.checkVisibility() === true && screen.textContent.includes("⇒")
         }),
-      )
+      ).catch(async () => {
+        const page = await desk.evaluate(() => `${innerWidth} wide: ${document.body.innerText}`)
+        throw new Error(`round ${round}, no terminal on the page, ${page}`)
+      })
       await type(desk, `clear; echo before; echo ${round}`)
       await shows(desk, new RegExp(`^before\\s*\n${round}\\s*\n.*⇒\\s*$`, "m"))
       for (const [n, key] of [...line].entries()) {
