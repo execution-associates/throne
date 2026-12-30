@@ -845,3 +845,27 @@ test("the tap that lets a browser in opens it too: once, for that browser, withi
   const joining = machine.join()
   expect((await pairWith(relay.site, await joining.code)).ticket).toBeUndefined()
 }, 20_000)
+
+test("whoever is taken away while their passkey is asked for is not let in by the answer", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const hers = await letIn(machine, relay.site)
+  const ann = "a".repeat(20)
+  machine.file.change(
+    (now) =>
+      now && {
+        ...now,
+        people: [{ id: ann, name: "Ann" }],
+        devices: now.devices.map((one) => ({ ...one, person: ann })),
+      },
+  )
+  const opening = TestApp.open(relay.site, hers.pinned, {
+    prove: (asked, app) => {
+      machine.file.change((now) => now && { ...now, people: [] })
+      app.control({ t: "proof", proof: hers.browser.signs(asked) })
+      return undefined
+    },
+  })
+  expect(await why(opening)).toContain("revoked")
+  expect(machine.link.status().sessions).toEqual([])
+})

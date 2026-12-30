@@ -241,7 +241,14 @@ export class ManagedSession {
     } satisfies SessionProve)
   }
 
+  /** Whether what was asked of a device still stands: an answer takes a while, and it may be gone. */
+  private stands({ id, key, person }: Device): boolean {
+    const now = this.trust.devices().find((one) => one.id === id && one.key === key)
+    return now !== undefined && now.person === person && this.trust.whose(now) !== undefined
+  }
+
   private let(device: Device, span: Span) {
+    if (!this.stands(device)) return this.end("revoked")
     this.proving = undefined
     this.device = device
     this.span = span
@@ -304,6 +311,7 @@ export class ManagedSession {
     if (this.over) return
     if (!yes) return this.end("unproved")
     if (asked.assistant) {
+      if (!this.stands(asked.device)) return this.end("revoked")
       // The browser wanted no more than this: nothing of the machine is opened to it.
       try {
         const { id } = this.trust.assistant({ ...asked.assistant, person: asked.device.person })
