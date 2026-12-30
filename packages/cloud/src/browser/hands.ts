@@ -24,12 +24,6 @@ export interface Hands {
   focus(ref: number): boolean
   /** Picks what a list offers by these words. */
   choose(ref: number, words: string): boolean
-  /** Where a plain link leads, for who may only read. */
-  leads(ref: number): string | null
-  // For where there is no real mouse and keyboard: a person's own Chrome (extension/).
-  press(ref: number): boolean
-  write(ref: number, text: string): boolean
-  enter(ref: number): boolean
   /** Where a person can type, for a phone to know when to show its keyboard. */
   fields(): Array<{ x: number; y: number; w: number; h: number; kind: string }>
   /** What the site keeps in the browser beside its cookies, and which site that is. */
@@ -357,56 +351,6 @@ export function hands(): Hands {
     return true
   }
   const ready = () => document.readyState === "complete"
-  const leads = (ref: number) => {
-    const el = at(ref)
-    return el instanceof HTMLAnchorElement && !el.hasAttribute("download") ? el.href : null
-  }
-  const press = (ref: number) => {
-    const el = at(ref)
-    if (!(el instanceof HTMLElement)) return false
-    // A window that no person's press opened is stopped by Chrome: the link stays in this one.
-    if (el instanceof HTMLAnchorElement && el.target) el.target = "_self"
-    HTMLElement.prototype.click.call(el)
-    return true
-  }
-  const write = (ref: number, text: string) => {
-    if (!focus(ref)) return false
-    // As typed: pages that watch their fields hear of it.
-    const done = document.execCommand("insertText", false, text)
-    know(ref)
-    return done
-  }
-  const enter = (ref: number) => {
-    const el = at(ref) as HTMLInputElement | undefined
-    if (!el) return false
-    el.focus()
-    const of = {
-      key: "Enter",
-      code: "Enter",
-      keyCode: 13,
-      which: 13,
-      bubbles: true,
-      cancelable: true,
-    }
-    const go = el.dispatchEvent(new KeyboardEvent("keydown", of))
-    el.dispatchEvent(new KeyboardEvent("keyup", of))
-    if (go && tag(el) === "INPUT") el.form?.requestSubmit()
-    return true
-  }
-  held.__throneHands = {
-    leads,
-    press,
-    write,
-    enter,
-    read,
-    know,
-    ready,
-    what,
-    focus,
-    choose,
-    fields,
-    kept,
-    keep,
-  }
+  held.__throneHands = { read, know, ready, what, focus, choose, fields, kept, keep }
   return held.__throneHands
 }

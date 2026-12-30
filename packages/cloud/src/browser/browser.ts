@@ -627,7 +627,7 @@ export class Browser extends DurableObject<Env> {
     const { at, text } = await this.use(tab, still, "read", tab.theirs)
     const wrong = this.no(URL.parse(at))
     if (wrong) return { says: wrong }
-    const turned = wall(at, text, Boolean(this.env.EXTENSION))
+    const turned = wall(at, text)
     return { page: text, ...(turned ? { says: turned } : {}) }
   }
   go(agent: string, url: string): Promise<Answer> {

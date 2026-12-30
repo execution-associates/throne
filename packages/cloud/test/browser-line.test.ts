@@ -450,10 +450,6 @@ test("a wall is told as one, and a page that only speaks of robots is not", () =
     "Robot or human?\nPress & Hold to confirm you are a human",
   ])
     expect(wall("https://shop.example/", text)).toContain("press its check themselves")
-  // Where their own Chrome can be had, that is said too, and only there.
-  const blocks = "You've been blocked by network security."
-  expect(wall("https://www.reddit.com/", blocks, true)).toContain("browser_open with own true")
-  expect(wall("https://www.reddit.com/", blocks)).not.toContain("own true")
   const blocked = wall("https://www.reddit.com/", "You've been blocked by network security.")
   expect(blocked).toContain("turns this browser away")
   expect(blocked).not.toContain("Take over")

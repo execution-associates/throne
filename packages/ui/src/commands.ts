@@ -5,7 +5,6 @@ import { shownName } from "./domain/machineId.ts"
 import { lookAgain } from "./machines/follow.ts"
 import { tellOutcome } from "./machines/known.ts"
 import { machines, offers, setSaid, type Steady, steady } from "./machines/machines.ts"
-import { offerChrome } from "./browser/own.ts"
 import { askedHere, hearTrouble, offerShell, tryAgain } from "./linux/shell.ts"
 import { readOffers } from "./machines/offers.ts"
 import { Command, Component } from "effect/ui"
@@ -1023,14 +1022,12 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
             if (fleet.news === undefined || machines()) {
               Queue.offerUnsafe(changes, fleet)
               offerShell()
-              offerChrome()
             } else
               void (can ??= readOffers((signal) => fetch("/api/offers", { signal }))).then(
                 (all) => {
                   setSaid(all)
                   Queue.offerUnsafe(changes, fleet)
                   offerShell()
-                  offerChrome()
                 },
               )
           }
