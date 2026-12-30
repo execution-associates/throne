@@ -1665,7 +1665,9 @@ const gateway = Context.get(
 // against the first fleet snapshot until the listener's port is available.
 const listening = Promise.withResolvers<void>()
 const ompCatalogs: OmpCatalogs = new Map()
+const restarting = new Set<string>()
 const deps: ApiDeps = {
+  restarting,
   ompCatalogs,
   tapReady,
   ompProviders: () => machineSetup.tellOmp(),
@@ -2388,6 +2390,8 @@ fleet.watch((current) => {
     // A bot's agents stay under it while throne has the bot, running or not.
     const bot = botParentOf(terminal)
     if (bot !== undefined && bots.names().includes(bot)) continue
+    // Its agent is being started again, and takes it along.
+    if (restarting.has(parent)) continue
     if (bot === undefined && !seen.has(machinePart(parent))) continue
     const host = bot === undefined ? live.get(parent) : undefined
     const sameClock = machinePart(parent) === machinePart(terminal.address)
