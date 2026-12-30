@@ -235,6 +235,24 @@ test("a service is served, keeps its data, and comes back from a crash and a han
   await expect(act("delete_job", { job: "notes" })).rejects.toThrow("turn it off first")
   await act("update_job", { job: "notes", enabled: false })
   await until("it to stop", async () => (await view("notes")).state === "stopped")
+  // A look at how it is and its end come at once: neither writes back what the other has just changed.
+  const { id } = await store.must("notes")
+  const put = (patch: object) =>
+    (services as unknown as { put(job: string, patch: object): Promise<void> }).put(id, patch)
+  for (const n of Array.from({ length: 20 }, (_, n) => n)) {
+    await put({ last_exit: null, restarts: n })
+    await Promise.all([
+      put({ state: "healthy" }),
+      put({ last_exit: `end ${n}` }),
+      put({ restarts: 99 }),
+    ])
+    expect(await view("notes")).toMatchObject({
+      state: "healthy",
+      last_exit: `end ${n}`,
+      restarts: 99,
+    })
+    await put({ state: "stopped" })
+  }
   // Killed with its group: a busy system takes a moment to clear it away.
   await until("its process to be gone", async () => gone(pid))
   expect((await store.runs({ job: "notes" }))[0]).toMatchObject({ status: "cancelled" })
