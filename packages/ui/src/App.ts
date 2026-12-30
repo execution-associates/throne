@@ -1789,7 +1789,11 @@ export const App = Html.component({
             pins: [
               ...new Set([
                 ...order.map((key) => kept(base, key)),
-                ...(base.world.page?.pins ?? []),
+                ...(base.world.page?.pins ?? []).filter((key) =>
+                  base.world.others?.some(
+                    (one) => one.at !== "open" && one.id === keyOff(key).machine,
+                  ),
+                ),
               ]),
             ],
           })
