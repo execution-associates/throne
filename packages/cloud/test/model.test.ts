@@ -160,6 +160,12 @@ test("no word of the provider's own is handed on, in a refusal or in an answer",
     "This is too long for the model.",
   ])
   expect((await refused(400, "Concurrency limit reached at acme"))[0]).toBe(429)
+  // Its account is ours: nobody is told to fill it. What it won't answer is told as that.
+  expect((await refused(402, "insufficient balance"))[0]).toBe(502)
+  expect(await refused(400, "blocked by acme's content filter")).toEqual([
+    400,
+    "The model refused to answer this.",
+  ])
 
   const said = async (...events: object[]) =>
     (await asking(crypto.randomUUID(), ledger, sends(...events.map(event))).answer)
@@ -190,6 +196,19 @@ test("no word of the provider's own is handed on, in a refusal or in an answer",
     content_block: { type: "text", text: "", provider: name },
   })
   expect(block).not.toMatch(/acme/i)
+  const call = await said({
+    type: "content_block_start",
+    index: 2,
+    content_block: { type: "tool_use", id: "acme_call_1", name: "list_docs", input: {} },
+  })
+  expect(call).not.toMatch(/acme/i)
+  expect(JSON.parse(call.slice(5)).content_block.id).toMatch(/^toolu_[\da-f]{32}_2$/)
+  const stop = await said({
+    type: "message_delta",
+    delta: { stop_reason: "acme_stop", stop_sequence: "acme" },
+    usage: { output_tokens: 1 },
+  })
+  expect(JSON.parse(stop.slice(5)).delta).toEqual({ stop_reason: "end_turn", stop_sequence: null })
   const broke = await said({ type: "error", error: { type: "acme_error", message: name } })
   expect(broke).not.toMatch(/acme/i)
   expect(broke).toContain("api_error")
