@@ -272,6 +272,22 @@ const opened = async (path = "/agents"): Promise<Page> => {
     if (text.startsWith("shell:")) lines.push(`${new Date().toISOString().slice(14, 23)} ${text}`)
     if (process.env.SAY) console.log("page:", text)
   })
+  await page.evaluateOnNewDocument(() => {
+    const keys: string[] = ((window as unknown as { keys: string[] }).keys = [])
+    addEventListener(
+      "keydown",
+      (event) => {
+        const { key, target } = event as KeyboardEvent
+        const all = document.querySelectorAll(".xterm")
+        const host = document.querySelector(".xterm-host")
+        const { tagName, className } = target as HTMLElement
+        keys.push(
+          `${Math.round(performance.now())} ${key} to ${tagName}.${className}, ${all.length} terminals, ${host?.classList.contains("opacity-50") ? "dimmed" : "bright"}`,
+        )
+      },
+      true,
+    )
+  })
   await page.goto(`http://127.0.0.1:${site.port}${path}`)
   return page
 }
@@ -288,6 +304,11 @@ const press = (page: Page, label: string) =>
       return one !== undefined
     }, label),
   )
+/** What a page's keys came to: where each went, and how its terminal stood. */
+const keysOf = (page: Page) =>
+  page
+    .evaluate(() => (window as unknown as { keys?: string[] }).keys?.join("\n") ?? "")
+    .catch(String)
 /** What the terminal on screen shows. */
 const screen = (page: Page) =>
   page.evaluate(() =>
@@ -311,6 +332,26 @@ const type = async (page: Page, line: string) => {
   // One that is drawn anew just then takes no click.
   await until(async () => page.click(".xterm-screen").then(() => true))
   await page.keyboard.type(line)
+  await page.keyboard.press("Enter")
+}
+/** Types as a person does, who sees that the terminal takes keys, and that what they typed is there. */
+const typeSeen = async (page: Page, line: string) => {
+  await until(async () => {
+    await page.click(".xterm-screen")
+    return page.evaluate(
+      () =>
+        !document.querySelector(".xterm-host")!.classList.contains("opacity-50") &&
+        document.activeElement?.matches(".xterm-helper-textarea"),
+    )
+  })
+  await page.keyboard.type(line)
+  await until(async () => (await screen(page)).includes(line), 30_000).catch(async () => {
+    const core = await ann.tool("read_terminal", { address, lines: 50 })
+    throw new Error(
+      `LETTERS WERE LOST: the terminal looked ready and took "${line}", which never showed. That is a fault, and no release goes out with it.
+on screen:\n${(await screen(page)).trim()}\nherdr-core has:\n${core.text}\nkeys:\n${await keysOf(page)}\nthe shell said:\n${lines.join("\n")}\nerrors: ${wrong.join("\n")}`,
+    )
+  })
   await page.keyboard.press("Enter")
 }
 
@@ -713,7 +754,7 @@ test("one tab has it, the next says so, and has it when the first is closed", as
   await until(async () => (await terminals()).length === 1, startMs)
   await second.reload()
   await shows(second, /⇒/)
-  await type(second, "cat n")
+  await typeSeen(second, "cat n")
   await shows(second, /^42$/m)
   desk = second
 }, 240_000)
