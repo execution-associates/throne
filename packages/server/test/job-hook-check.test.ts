@@ -414,7 +414,8 @@ test("a service has its turn within its few seconds, whoever else knocks, known 
 }, 30_000)
 
 test("who was let in before waits for nobody's time to come back, until they are refused", async () => {
-  const line = new Line(() => 0)
+  let now = 0
+  const line = new Line(() => now)
   // One check of a stranger's that took long: half a minute's worth of what failed ones may take.
   const slow = line.enter("stranger", false)!
   expect(await slow.turn()).toBe(true)
@@ -429,7 +430,15 @@ test("who was let in before waits for nobody's time to come back, until they are
   known.ran(10)
   const again = line.enter("service", true)!
   expect(await Promise.race([again.turn(), Bun.sleep(200).then(() => "late")])).toBe("late")
-  for (const one of [other, again]) one.leave()
+  again.leave()
+  // Ten milliseconds are made good in a tenth of a second; a stranger's never are.
+  now = 101
+  const later = line.enter("service", true)!
+  expect(await Promise.race([later.turn(), Bun.sleep(200).then(() => "late")])).toBe(true)
+  later.leave()
+  const stranger = line.enter("stranger", false)!
+  expect(await Promise.race([stranger.turn(), Bun.sleep(200).then(() => "late")])).toBe("late")
+  for (const one of [other, stranger]) one.leave()
 })
 
 test("what is let in costs nothing, and what is sent again does", async () => {
