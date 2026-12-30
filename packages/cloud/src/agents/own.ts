@@ -33,6 +33,7 @@ import {
 import { readSecret, writeSecret } from "../../../server/src/secrets.ts"
 import { isPublic } from "../public.ts"
 import type { ModelView } from "./model.ts"
+import { inTime } from "./time.ts"
 import { askOwn, type Own, type Quirks } from "./own-wire.ts"
 
 /** The models that come with Throne, as a provider among the person's own. */
@@ -42,8 +43,9 @@ export const keptKey = "secret:KEPT"
 const secretOf = (name: string) => `cloud:provider:${name}`
 /** What nobody has said of a model: how much it reads. */
 const usualContext = 128_000
-/** The most accounts, and the most of a provider's list of models. */
+/** The most accounts, and the most of a provider's list of models in bytes. */
 const most = { providers: 20, list: 5_000_000 }
+const listMs = 15_000
 
 /** Said where what is included is used up: what lets everything here go on, and where. */
 export const wayOn =
@@ -270,7 +272,9 @@ export class Accounts {
     }
     return all
   }
-  private read = async (input: string, init?: RequestInit): Promise<Response> => {
+  private read = (input: string, init?: RequestInit): Promise<Response> =>
+    inTime(this.page(input, init), listMs)
+  private async page(input: string, init?: RequestInit): Promise<Response> {
     const answer = await this.deps.fetch(new Request(input, { ...init, redirect: "manual" }))
     // A list may be long, and no longer than that; and it isn't somewhere else.
     const reader = answer.body?.getReader()

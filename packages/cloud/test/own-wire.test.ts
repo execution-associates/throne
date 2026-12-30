@@ -266,6 +266,31 @@ test("wrong shapes break nothing, and none of them comes through", async () => {
     }
 })
 
+test("a picture, and what another model thought, are sent as each wire has them", async () => {
+  const data = "aGVsbG8="
+  const seen = JSON.stringify({
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", data } },
+          { type: "text", text: "What is it?" },
+        ],
+      },
+    ],
+  })
+  let sent: any
+  const take = async (request: Request) => {
+    sent = await request.json()
+    return stream("[DONE]")
+  }
+  await ask("openai-chat", take, { body: seen })
+  expect(JSON.stringify(sent.messages)).toContain(`"url":"data:image/png;base64,${data}"`)
+  await ask("anthropic", take, { body: seen })
+  expect(sent.messages[0].content[0].source.data).toBe(data)
+  expect(sent.max_tokens).toBeGreaterThan(0)
+})
+
 test("an answer that comes whole is one too", async () => {
   const chat = await ask("openai-chat", () =>
     Response.json({

@@ -450,7 +450,7 @@ export class Agents {
     return one
   }
 
-  /** What a machine has other ways for: which tools are always fine, and the person's own key. */
+  /** What a machine has other ways for: which tools are always fine. */
   private own(): ReadonlyArray<ThroneAction> {
     const { db } = this.deps
     return [
@@ -805,12 +805,14 @@ export class Agents {
     return badQuestions(decision.questions, "systemone")
   }
   /**
-   * The models that judge: those that the deployment chose for it, and where it has none the first that
-   * agents are on. What stands in for each does so here too (own.ts, `plan`).
+   * The models that judge: those that the deployment chose for it, and where it chose none the first of
+   * the person's own. What stands in for each does so here too (own.ts, `plan`).
    */
   private get judges(): ReadonlyArray<string> {
     const { decides } = this.here
-    return decides.length > 0 ? decides : this.accounts.models.slice(0, 1).map((one) => one.id)
+    if (decides.length > 0) return decides
+    const own = this.accounts.models.find((one) => one.account !== undefined)
+    return own ? [own.id] : []
   }
   /** What a rule asks of an item in words. */
   async judge(state: unknown, questions: Questions): Promise<Decided> {

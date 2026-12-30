@@ -210,7 +210,6 @@ export interface TurnsDeps {
   readonly allowed: () => Promise<ReadonlySet<string>>
   /** What no model may see; it throws when that is not known, and then nothing is sent. */
   readonly masks: () => Promise<ReadonlyArray<Mask>>
-  /** The person's own key, when they set one. */
   /** Why nothing more can be kept now. */
   readonly full: () => string | undefined
   /**

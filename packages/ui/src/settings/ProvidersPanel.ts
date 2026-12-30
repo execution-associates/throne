@@ -3,7 +3,7 @@ import { Html } from "effect/ui/html"
 import { Provider } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
-import { inCloud } from "../linked/marker.ts"
+import { noMachine } from "../machines/machines.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
@@ -288,7 +288,7 @@ export const ProvidersPanel = Html.component({
       const key = draft.key.trim() || keptFor($.props.providers, $.model.editing)
       if (key === "")
         return $.evolve({
-          findError: inCloud()
+          findError: noMachine()
             ? "Give its key first."
             : "Give its key reference first (op://… or env:NAME).",
         })
@@ -438,7 +438,7 @@ export const ProvidersPanel = Html.component({
             : `${count(providers.length, "provider")}, ${count(poolOf(providers).length, "model")} on`,
         title: "Providers",
         hook: "providers",
-        description: inCloud()
+        description: noMachine()
           ? "Where models come from: those that come with Throne, and accounts of your own that you add. What runs on your own account is not counted against your plan."
           : "Where models come from: sign-ins found on this machine, and endpoints you add. Every model but the subscription's is served through throne's gateway.",
         actions:
@@ -612,15 +612,15 @@ export const ProvidersPanel = Html.component({
               "key",
               "API key",
               "key",
-              !inCloud()
+              !noMachine()
                 ? "op://vault/item/credential or env:NAME"
                 : keptFor(providers, model.editing) === ""
                   ? ""
                   : "Kept. Type another to change it",
-              inCloud()
+              noMachine()
                 ? "Sealed, sent to this endpoint alone, and never shown again."
                 : "A reference, never the key itself.",
-              inCloud(),
+              noMachine(),
             ),
             FormRow(
               h,

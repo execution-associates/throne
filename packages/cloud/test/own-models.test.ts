@@ -4,7 +4,17 @@ import { expect, test } from "bun:test"
 import { wayOn } from "../src/agents/own.ts"
 import { fleet, ownAccount, said, send, stands, start, tool, until } from "./agent.ts"
 import { meter, pages, requests, script, textOf, vars } from "./outside.ts"
-import { as, base, complained, hosts, onDisk, printed, useMachines } from "./running.ts"
+import {
+  as,
+  base,
+  complained,
+  cut,
+  hosts,
+  onDisk,
+  printed,
+  start as startAgain,
+  useMachines,
+} from "./running.ts"
 
 useMachines({ ...vars, DECIDES: "model-tiny" })
 const ann = as("account-ann-1", true)
@@ -301,6 +311,49 @@ test("with what is included used up, the person is told what to do; and then eve
   expect(off.body.error).toContain("there is no model mine/big here")
   await ann.ask("POST", "/api/providers/available", { model: "mine/big", available: true })
 }, 120_000)
+
+test("a call on it ends with its turn, and one that a power cut ended is asked anew", async () => {
+  await put(ann, one())
+  script("a long tale", [{ hang: "Once upon" }, "never"])
+  const address = await start(ann, "a long tale", { model: "mine/big" })
+  const at = `/api/terminals/${address}`
+  const begun = () =>
+    until(async () => JSON.stringify((await ann.ask("GET", `${at}/stream`)).body).includes("upon"))
+  await begun()
+  await ann.ask("POST", `${at}/interrupt`)
+  await until(async () => requests.at(-1)!.gone)
+  await send(ann, address, "a long tale, again")
+  await begun()
+  const before = requests.length
+  await cut()
+  script("a long tale", ["The end."])
+  await startAgain()
+  await until(async () => (await said(ann, address)).includes("The end."))
+  expect(requests.slice(before).every((had) => had.host === "own.example.org")).toBe(true)
+}, 90_000)
+
+test("a list of models has an end, and what is none is said", async () => {
+  let pages = 0
+  hosts.set("long.example", () => {
+    pages++
+    const data = Array.from({ length: 1500 }, (_, n) => ({ id: `m-${pages}-${n}` }))
+    return Response.json({ data, has_more: true, last_id: "more" })
+  })
+  const probe = (host: string) =>
+    ann.ask("POST", "/api/providers/probe", { baseUrl: `https://${host}`, api: "anthropic", key })
+  expect((await probe("long.example")).body.models).toHaveLength(1000)
+  expect(pages).toBe(1)
+  hosts.set("big.example", () => new Response("x".repeat(6_000_000)))
+  hosts.set("odd.example", () => Response.json({ models: "none" }))
+  hosts.set("away.example", () => Response.redirect("https://ours.example.org/", 302))
+  hosts.set("rude.example", () => new Response(`no ${key}`, { status: 403 }))
+  for (const host of ["big.example", "odd.example", "away.example", "rude.example"]) {
+    const { status, body } = await probe(host)
+    expect([host, status]).toEqual([host, 400])
+    expect(body.error).toBeTruthy()
+    expect(body.error).not.toContain(key)
+  }
+}, 60_000)
 
 test("an account is its person's: two of one name on two machines know nothing of each other", async () => {
   hosts.set("one.example", async () => {

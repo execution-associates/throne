@@ -2,7 +2,7 @@ import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
-import { inCloud } from "../linked/marker.ts"
+import { noMachine } from "../machines/machines.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
@@ -371,7 +371,7 @@ export const FallbacksPanel = Html.component({
               ),
               Hint(
                 h,
-                inCloud()
+                noMachine()
                   ? "Any model that is on, of any provider, the included ones too."
                   : "Any model in the pool, across providers, the subscription's included.",
               ),
@@ -425,7 +425,7 @@ export const FallbacksPanel = Html.component({
           ),
           Hint(
             h,
-            inCloud()
+            noMachine()
               ? "A conversation that is too long never falls back: its older part is summed up instead."
               : "A context that is too long never falls back: Claude Code compacts instead.",
           ),

@@ -210,6 +210,8 @@ export const says = (what: string): boolean => offered()?.includes(what) ?? fals
 export const hasTerminals = (): boolean => offers("POST terminals")
 /** Whether an agent runs in one, to be looked at beside its Chat: on a machine, and nowhere else. */
 export const agentsInTerminals = (): boolean => hasTerminals() && !says("GET shell")
+/** Whether the throne in front is on no machine: only such a one asks before its own tools act. */
+export const noMachine = (): boolean => says("PUT agents/allowed-tools")
 
 /** The browser's own, whatever stands in their place on a page of several machines (front.ts). */
 export const NativeSocket = globalThis.WebSocket

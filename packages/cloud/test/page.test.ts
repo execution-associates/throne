@@ -7,7 +7,7 @@ import { join } from "node:path"
 import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer-core"
 import { start as startAgent } from "./agent.ts"
 import { plays } from "./bot.ts"
-import { as, base, useMachines } from "./running.ts"
+import { as, base, hosts, useMachines } from "./running.ts"
 import { script, vars } from "./outside.ts"
 
 const whose = { "x-test-account": "account-ann-1", "x-test-person": "1" }
@@ -315,6 +315,42 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
   for (const over = Date.now() + 5000; Date.now() < over; await Bun.sleep(50))
     if ((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools.length > 0) break
   expect((await ann.ask("GET", "/api/agents/allowed-tools")).body.tools).toEqual(["create_doc"])
+
+  // An account of their own is added as on a machine, but with the key itself.
+  hosts.set("models.example", () =>
+    Response.json({ data: [{ id: "deep-reef" }, { id: "low-tide" }] }),
+  )
+  const key = "sk-typed-on-the-page-1"
+  const press = (label: string) =>
+    page.evaluate(
+      (label) =>
+        [...document.querySelectorAll("button")].find((one) => one.textContent === label)!.click(),
+      label,
+    )
+  await page.goto(`${at}/settings/models/providers`)
+  await shows(page, "accounts of your own")
+  expect(await page.evaluate(() => document.body.innerText)).not.toContain("Claude API")
+  await press("Add a provider")
+  for (const [field, text] of [
+    ["name", "reef"],
+    ["base", "https://models.example/v1"],
+    ["key", key],
+  ] as const) {
+    const input = await page.waitForSelector(`.provider-form input[id$="${field}"]`)
+    await input!.type(text)
+  }
+  await press("Find its models")
+  await shows(page, "2 of 2 on")
+  if (shots) await page.screenshot({ path: `${shots}/provider-form.png` })
+  await press("Add provider")
+  await shows(page, "2 of 2 on")
+  await shows(page, "https://models.example/v1")
+  if (shots) await page.screenshot({ path: `${shots}/provider-added.png` })
+  expect(await page.content()).not.toContain(key)
+  expect((await ann.ask("GET", "/api/harnesses")).body.harnesses[0].models).toContain(
+    "reef/deep-reef",
+  )
+  await ann.ask("PUT", "/api/providers", { providers: [] })
   await page.close()
 }, 90_000)
 
