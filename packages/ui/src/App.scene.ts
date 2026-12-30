@@ -43,6 +43,7 @@ import {
   LoadProjects,
   LoadUiState,
   LoadSeen,
+  SaveRail,
   LoadSdkStream,
   LoadTranscript,
   QueueToTerminal,
@@ -345,6 +346,7 @@ describe("the app on screen", () => {
         }),
       )
       s.click(button("Hide the sidebar"))
+      s.resolve(SaveRail, AppMessage.SavedRail({}))
       const strip = withClass("rail-strip")
       // Nothing to list, no icon; terminals and runs have none of their own.
       s.expect(Locator.inside(strip, button("Bots"))).toBeAbsent()
@@ -1044,6 +1046,7 @@ describe("pinned", () => {
       s.subscription('fleet:"live"', fleet())
       s.expectMount(NowCarousel({ index: 0 })).expectMount(SwipeAway())
       s.click(button("Hide the sidebar"))
+      s.resolve(SaveRail, AppMessage.SavedRail({}))
       s.expect(HtmlLocator.role("link", { name: "cy" })).toExist()
       s.expect(HtmlLocator.role("link", { name: "Busy one" })).toExist()
       // The working one says so at its corner.

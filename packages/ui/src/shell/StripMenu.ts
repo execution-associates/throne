@@ -8,7 +8,9 @@ import { AppMessage } from "../messages.ts"
 import type { AppModel } from "../model.ts"
 import { buttonClass } from "../ui/Button.ts"
 import { Mark, type MarkKind } from "../ui.ts"
+import { peekHolds } from "../domain/peek.ts"
 import { menuMargin } from "./Menu.ts"
+import { PeekButton } from "./Peek.ts"
 
 export interface StripItem {
   readonly id: string
@@ -20,6 +22,8 @@ export interface StripItem {
   readonly here: boolean
   /** What a place counts, and how loud. */
   readonly count?: { readonly n: number; readonly tone: string }
+  /** An agent's, terminal's or bot's: what its row's peek button shows. */
+  readonly peek?: string
 }
 
 /** A menu's items under one heading; a group with none is left out. */
@@ -49,10 +53,11 @@ export const StripMenu = (
   const items = shown.flatMap((group) => group.items)
   const id = `strip:${section}`
   const scrolls = shown.some((group) => group.scroll !== undefined)
+  const peeks = items.some((item) => item.peek !== undefined)
   return Menu(h, {
     key: id,
     props: {
-      open: model.tip === id,
+      open: model.tip === id || peekHolds(model.peek, section),
       items: items.map((item) => ({ value: item.id, label: item.label })),
       openOnHover: true,
       modal: false,
@@ -72,13 +77,14 @@ export const StripMenu = (
     },
     view: (menu) => {
       const rows = (group: StripGroup) =>
-        group.items.map((item) =>
-          menu
+        group.items.map((item) => {
+          const row = menu
             .linkItem({
               element: h.a
                 .key(item.id)
                 .class(
                   "menu-item flex h-menu-item items-center gap-3 px-3 text-13 no-underline cursor-pointer outline-none",
+                  item.peek !== undefined && "pr-8",
                   item.here ? "bg-here text-strong" : "text-strong",
                 )
                 .attr("href", item.href)
@@ -89,13 +95,28 @@ export const StripMenu = (
             .children(
               item.mark !== undefined && Mark(h, item.mark),
               item.icon !== undefined && Icon(h, item.icon),
-              h.span.class("menu-item-label min-w-0 flex-1 truncate-1").children(item.label),
+              h.span
+                .class("menu-item-label min-w-0 flex-1 truncate-1")
+                .attr("title", item.label)
+                .children(item.label),
               item.count !== undefined &&
                 h.span
                   .class("font-label text-11 tabular", item.count.tone)
                   .children(String(item.count.n)),
-            ),
-        )
+            )
+          // As in the open rail, the page on screen has none.
+          if (item.peek === undefined || item.here) return row
+          return h.div
+            .key(`peek-${item.id}`)
+            .class("strip-menu-row relative")
+            .attr("role", "presentation")
+            .children(
+              row,
+              h.span
+                .class("absolute right-0 top-1/2 grid -translate-y-1/2")
+                .children(PeekButton(h, item.label, item.peek, item.href, section)),
+            )
+        })
       return h.span.class("strip-menu-anchor contents").children(
         menu
           .trigger({
@@ -118,12 +139,13 @@ export const StripMenu = (
           menu
             .popup(
               h.div.class(
-                "menu clip-rows flex max-h-menu min-w-menu flex-col rounded-surface border border-faint bg-surface-deep text-ink shadow-float outline-none",
-                // A fixed width too: a long run's name must not widen it.
-                scrolls && "w-64",
+                "strip-menu-popup menu clip-rows flex max-h-menu min-w-menu flex-col rounded-surface border border-faint bg-surface-deep text-ink shadow-float outline-none",
+                // Fixed widths: a long name must not widen it, and a peek stands beside it.
+                (peeks || scrolls) && "w-strip-menu",
               ),
             )
             .attr("aria-label", label)
+            .attr("data-section", section)
             .children(
               h.div.class("menu-scroll min-h-0 overflow-y-auto overscroll-contain py-1").children(
                 shown.flatMap((group, at) => [
