@@ -7,7 +7,7 @@ import {
   groupOf,
   harnessOf,
   insertMention,
-  leadingModel,
+  mainModel,
   matchMentions,
   type Mention,
   mentionAt,
@@ -199,9 +199,22 @@ describe("models and their harness", () => {
   it("a model opens a prompt with nothing but repositories before it", () => {
     const [throne] = repoMentions([{ name: "throne", path: "/w/throne" }])
     const all = { ...mentions, throne: throne! }
-    expect(leadingModel("@throne @sonnet fix it", all)).toBe(sonnet)
-    expect(leadingModel("Have @sonnet fix it", all)).toBeUndefined()
-    expect(leadingModel("fix it", all)).toBeUndefined()
+    expect(mainModel("@throne @sonnet fix it", all)).toEqual({ model: sonnet, at: 8 })
+    expect(mainModel("Have @sonnet fix it", all)).toBeUndefined()
+    expect(mainModel("fix it", all)).toBeUndefined()
+  })
+
+  it("a prompt's only model runs it from its end too, unless the sentence leans on it", () => {
+    const [throne] = repoMentions([{ name: "throne", path: "/w/throne" }])
+    const all = { ...mentions, throne: throne! }
+    const runs = (draft: string) => mainModel(draft, all)?.model
+    expect(runs("@throne implement and /wrap @sonnet")).toBe(sonnet)
+    expect(runs("fix it. @sonnet.")).toBe(sonnet)
+    expect(runs("fix it @sonnet @throne")).toBe(sonnet)
+    expect(runs("Plan it, then hand it to @sonnet")).toBeUndefined()
+    expect(runs("Review it with @sonnet")).toBeUndefined()
+    expect(runs(`Have @${astra.label} review it @sonnet`)).toBeUndefined()
+    expect(runs(`@${astra.label} fix it @sonnet`)).toBe(astra)
   })
 
   it("gives the Model field's value for each kind of token", () => {

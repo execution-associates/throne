@@ -40,7 +40,7 @@ import {
   draftSegments,
   harnessOf,
   insertMention,
-  leadingModel,
+  mainModel,
   mapMentions,
   matchMentions,
   Mention,
@@ -72,7 +72,7 @@ import { linked } from "../linked/marker.ts"
 // An agent's prompt says where it works: a repository named in it with "@" makes a
 // Git agent, and none a Scratch one, in a new empty folder. Of several it gets a
 // worktree each, linked from such a folder. A model named fixes the harness, since
-// it is Claude Code's or omp's, and one the prompt opens with runs the agent.
+// it is Claude Code's or omp's, and one the prompt opens or closes with runs the agent.
 
 export const AgentKind = Schema.Literals(["git", "scratch", "terminal"])
 export type AgentKind = typeof AgentKind.Type
@@ -794,20 +794,20 @@ const withRepo = (
   return { ...model, prompt: made.draft, mentions: made.mentions, edits: model.edits + 1 }
 }
 
-/** The prompt without the model it opens with: that one is who reads it. */
+/** The prompt without the model it opens or closes with: that one is who reads it. */
 const unled = (model: CreatorModel): CreatorModel => {
-  const lead = leadingModel(model.prompt, model.mentions)
-  if (!lead) return model
-  let found = false
-  const prompt = mapMentions(model.prompt, model.mentions, (one) => {
-    if (found || one.token !== lead.token) return `@${one.label}`
-    found = true
-    return undefined
-  })
-  return { ...model, prompt: prompt.replace(/^((?:@\S+\s+)*)[,:]\s*/, "$1") }
+  const main = mainModel(model.prompt, model.mentions)
+  if (!main) return model
+  const prompt = mapMentions(model.prompt, model.mentions, (one) =>
+    one.at === main.at ? undefined : `@${one.label}`,
+  )
+  return {
+    ...model,
+    prompt: prompt.replace(/^((?:@\S+\s+)*)[,:]\s*/, "$1").replace(/\s+([.!]*)\s*$/, "$1"),
+  }
 }
 
-/** The prompt's words for a title and a branch, without its files: what it opens with to say where and who is not among them. */
+/** The prompt's words for a title and a branch, without its files: what it says of where and who is not among them. */
 const wordsOf = (given: CreatorModel) => {
   const model = unled(given)
   const words = mapMentions(model.prompt, model.mentions, (one) =>
@@ -879,7 +879,8 @@ const machineProblem = (model: CreatorModel, props: typeof CreatorProps.Type) =>
 }
 
 const launchProblem = (model: CreatorModel, props: typeof CreatorProps.Type) => {
-  const lead = props.kind === "terminal" ? undefined : leadingModel(model.prompt, model.mentions)
+  const lead =
+    props.kind === "terminal" ? undefined : mainModel(model.prompt, model.mentions)?.model
   // From a kept draft, by its token alone: without its list, which model that is is not known.
   const unknown =
     lead && modelValue(lead) === undefined
@@ -968,7 +969,7 @@ const placedIn = (given: CreatorModel, again: boolean): CreatorModel => {
 
 /**
  * What runs it, as the prompt says: a model named is one harness's, and one it
- * opens with is the model. With none, the form's own choice is back.
+ * opens or closes with is the model. With none, the form's own choice is back.
  */
 const runOn = (model: CreatorModel): CreatorModel => {
   const named = modelsIn(model.prompt, model.mentions)
@@ -987,7 +988,7 @@ const runOn = (model: CreatorModel): CreatorModel => {
           { ...model, ompModel: chosen.ompModel, chosen: null }
         : { ...model, ...chosen, chosen: null }
   const harness = harnessOf(named[0]!.token)
-  const lead = leadingModel(model.prompt, model.mentions)
+  const lead = mainModel(model.prompt, model.mentions)?.model
   const same = chosen.harness === harness
   const switched = model.harness !== harness
   return {
@@ -1056,7 +1057,7 @@ const askOf = (model: CreatorModel, props: { readonly kind: AgentKind }) => {
   const prompt = mapMentions(model.prompt, mentions, (one) => one.label).trim()
   const repositories = reposIn(model.prompt, mentions).map((path) => labelOf(model, path))
   if (repositories.length < 2 && prompt.split(/\s+/).length < 3) return undefined
-  const lead = leadingModel(model.prompt, mentions)?.token
+  const lead = mainModel(model.prompt, mentions)?.model.token
   const helpers = modelsIn(model.prompt, mentions)
     .filter((one) => one.token !== lead)
     .map((one) => one.label)
@@ -1935,13 +1936,13 @@ export const Creator = Html.component({
     PickedProfile: ($, { value }) =>
       $.evolve({
         profile: value,
-        ...(leadingModel($.model.prompt, $.model.mentions) ? {} : { ompModel: "" }),
+        ...(mainModel($.model.prompt, $.model.mentions) ? {} : { ompModel: "" }),
         chosen: $.model.chosen && { ...$.model.chosen, ompModel: "" },
         touched: touch($.model, "profile", "ompModel"),
       }),
     // Models and efforts are each harness's own (claude's "opus" means nothing to omp): a switch
     // goes back to the new one's default effort, and a model the prompt names of the other one
-    // back to words. The one it opens with gives way to the one picked here. Both hold for
+    // back to words. The one that runs it gives way to the one picked here. Both hold for
     // this opening only: the default harness is Settings'.
     PickedRunner: ($, { value }) => {
       const { harness, model: picked } = readRunner(value)
@@ -1949,7 +1950,8 @@ export const Creator = Html.component({
       const switched = harness !== was.harness
       const own = (one: Mention) =>
         one.kind !== "model" || (harness !== "claude-sdk" && harnessOf(one.token) === harness)
-      const lead = leadingModel(was.prompt, was.mentions)
+      const main = mainModel(was.prompt, was.mentions)
+      const lead = main?.model
       const dropped = modelsIn(was.prompt, was.mentions).filter(
         (one) => !own(one) && one.token !== lead?.token,
       )
@@ -1958,12 +1960,9 @@ export const Creator = Html.component({
         lead && harness !== "claude-sdk"
           ? offered.find((one) => modelValue(one) === picked)
           : undefined
-      let led = false
-      const prompt = mapMentions(was.prompt, was.mentions, (one) => {
-        if (led || one.token !== lead?.token) return `@${one.label}`
-        led = true
-        return next && `@${next.label}`
-      })
+      const prompt = mapMentions(was.prompt, was.mentions, (one) =>
+        one.at !== main?.at ? `@${one.label}` : next && `@${next.label}`,
+      )
       const mentions = Object.fromEntries(
         Object.entries({ ...was.mentions, ...(next ? { [next.label]: next } : {}) }).filter(
           ([, one]) => own(one),
@@ -2449,7 +2448,7 @@ export const Creator = Html.component({
       description: "",
     }
     const helpers = modelsIn(model.prompt, model.mentions).filter(
-      (one) => one.token !== leadingModel(model.prompt, model.mentions)?.token,
+      (one) => one.token !== mainModel(model.prompt, model.mentions)?.model.token,
     )
     const runnerRow = row(
       "runner",

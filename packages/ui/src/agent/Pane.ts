@@ -614,10 +614,12 @@ const TabBar = (
               : opened
                 ? `${label} · a page the agent opened · drag to move`
                 : isAsks
-                  ? `${asks} open ${asks === 1 ? "ask" : "asks"} · drag to move`
+                  ? `${asks} open ${asks === 1 ? "ask" : "asks"}`
                   : `${label} · drag to move`
             const marked = drop?.onto === tab ? (drop.after ? "after" : "before") : null
-            return h.div
+            // The Asks stay first: they don't move, and a tab dropped on them lands after.
+            const after = (x: number, width: number) => isAsks || x > width / 2
+            const one = h.div
               .key(tab)
               .class(
                 tabClass(on),
@@ -629,17 +631,26 @@ const TabBar = (
                 marked === "after" && "before:-right-1",
               )
               .attr("data-tab", tab)
-              .draggable({ [tabType]: `${page}\n${tab}` }, { effectAllowed: "move" })
-              .on("dragend", AppMessage.EndedPaneTabDrag())
+            const movable = isAsks
+              ? one
+              : one
+                  .draggable({ [tabType]: `${page}\n${tab}` }, { effectAllowed: "move" })
+                  .on("dragend", AppMessage.EndedPaneTabDrag())
+            return movable
               .dropTarget({ accepts: [tabType], dropEffect: "move" })
               .on("dragover", ({ x, width }) =>
-                AppMessage.DraggedPaneTab({ page, onto: tab, after: x > width / 2 }),
+                AppMessage.DraggedPaneTab({ page, onto: tab, after: after(x, width) }),
               )
               .on("dragleave", AppMessage.LeftPaneTab({ page, onto: tab }))
               .on("drop", ({ data, x, width }) => {
                 const [from, moved] = (data[tabType] ?? "").split("\n")
                 return from === page && moved !== undefined && moved !== ""
-                  ? AppMessage.DroppedPaneTab({ page, tab: moved, onto: tab, after: x > width / 2 })
+                  ? AppMessage.DroppedPaneTab({
+                      page,
+                      tab: moved,
+                      onto: tab,
+                      after: after(x, width),
+                    })
                   : AppMessage.EndedPaneTabDrag()
               })
               .children(

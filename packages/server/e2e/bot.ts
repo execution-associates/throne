@@ -127,6 +127,8 @@ export async function run(s: System) {
     await button!.click()
   }
   const answered = await askOf("Which tide should we sail on?")
+  // Its Asks are the pane's first tab, ahead of its Files.
+  await page.waitForSelector('.pane-tablist > [data-tab="asks"]:first-child', { visible: true })
   await press('xpath///button[contains(normalize-space(.),"Alpha")]')
   await s.until(async () => !(await page.$("button.ask-drop")), "answered ask to leave the pane")
   const dropped = await askOf("Should we paint the hull?")

@@ -280,13 +280,33 @@ export const modelsIn = (draft: string, mentions: DraftMentions): ReadonlyArray<
     typeof one !== "string" && one.kind === "model" ? [mentions[one.label]!] : [],
   )
 
-/** The model a prompt opens with, which runs it: only repositories may come before. */
-export const leadingModel = (draft: string, mentions: DraftMentions): Mention | undefined => {
-  for (const one of draftSegments(draft, mentions)) {
-    if (typeof one === "string" ? one.trim() === "" : one.kind === "repo") continue
-    return typeof one !== "string" && one.kind === "model" ? mentions[one.label] : undefined
+/** Words that leave a model named after them part of the sentence: "hand it to @sonnet". */
+const leansOn =
+  /(?:^|[^\p{L}\p{N}_/-])(?:to|by|with|from|for|on|in|at|as|via|using|use|through|than|like|and|or|of|ask|have|let|tell|the|a|an)$/iu
+
+/**
+ * The model that runs a prompt, and where it is named: the one the prompt opens
+ * with, or the only one it names when that closes it, apart from its sentence
+ * ("fix the login @sonnet"). Only repositories may stand outside it. Any other is a
+ * helper the agent hands work to.
+ */
+export const mainModel = (
+  draft: string,
+  mentions: DraftMentions,
+): { readonly model: Mention; readonly at: number } | undefined => {
+  const all = draftSegments(draft, mentions)
+  const said = all.filter((one) =>
+    typeof one === "string" ? /[^\s.!]/.test(one) : one.kind !== "repo",
+  )
+  const found = (one: Segment | undefined) => {
+    const model = one === undefined || typeof one === "string" ? undefined : mentions[one.label]
+    return model?.kind === "model" && typeof one === "object" ? { model, at: one.at } : undefined
   }
-  return undefined
+  const opening = found(said[0])
+  if (opening) return opening
+  const closing = found(said.at(-1))
+  if (!closing || modelsIn(draft, mentions).length > 1) return undefined
+  return leansOn.test(draft.slice(0, closing.at).trimEnd()) ? undefined : closing
 }
 
 /** The list's groups: each kind's, each harness's models apart, and omp's roles apart from its models. */
