@@ -8,7 +8,7 @@ import { ModelProfile, Project, Provider } from "@throne/protocol"
 import { request } from "../api.ts"
 import * as client from "../client.ts"
 import { Switch } from "../ui.ts"
-import { unreadable } from "../linux/says.ts"
+import { unopened, unreadable } from "../linux/says.ts"
 import { beginAnew } from "../linux/shell.ts"
 import { Button, buttonClass } from "../ui/Button.ts"
 import { Loading } from "../ui/Loading.ts"
@@ -3254,7 +3254,7 @@ export const Creator = Html.component({
                     .class("creator-refused basis-full text-12 text-bad")
                     .attr("role", "alert")
                     .children(`Could not start it: ${h.props.refused}`),
-                h.props.refused?.includes(unreadable) &&
+                [unreadable, unopened].some((one) => h.props.refused?.includes(one)) &&
                   h.button
                     .class("creator-anew", buttonClass("danger"))
                     .attr("type", "button")

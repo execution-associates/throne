@@ -154,6 +154,7 @@ export class Machine extends DurableObject<Env> {
             route("/api/own-chrome", () =>
               Response.json({ id: this.env.EXTENSION, machine: this.env.MACHINE }),
             ),
+            route("/api/own-chrome/asks", ({ request }) => agents.ownAnswers(request)),
           ]
         : []),
       route("/mcp", ({ request }) =>

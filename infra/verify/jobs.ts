@@ -19,6 +19,8 @@ interface Job {
   /** A bash command line, run from the checkout's root. */
   readonly command: string
   readonly env?: Record<string, string>
+  /** Runs when the others are done: its tests have a limit that can't be set, and a full computer passes it. */
+  readonly last?: true
 }
 
 const checks = (): Array<Job> => [
@@ -106,6 +108,7 @@ const tests = (database: string | undefined): Array<Job> => [
   {
     kind: "test",
     name: "test-mod",
+    last: true,
     command: "cd mod && bunx --package @anthropic-ai/claude-code@2.1.348 claude plugin test .",
   },
   { kind: "test", name: "test-infra", command: "bun test infra/src" },
@@ -236,7 +239,12 @@ if (testing)
   console.log(
     `${cpus} CPUs, ${Math.round(free)} free: ${journeysAtOnce} journeys, ${serverWorkers} server and ${cloudWorkers} cloud test files at once`,
   )
-const results = [...early, ...(await Promise.all(jobs.map((job) => runJob(job, cwd))))]
+const together = (some: ReadonlyArray<Job>) => Promise.all(some.map((job) => runJob(job, cwd)))
+const results = [
+  ...early,
+  ...(await together(jobs.filter((job) => !job.last))),
+  ...(await together(jobs.filter((job) => job.last))),
+]
 
 if (database !== undefined) {
   const sql = new Bun.SQL(database, { max: 1 })

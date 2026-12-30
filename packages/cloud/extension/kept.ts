@@ -36,8 +36,10 @@ export interface Wanted {
   /** Any site: the limit is turned off. */
   readonly any?: true
 }
+/** How long a wish waits for Chrome's answer: sites given in Chrome's own settings later are none. */
+const wantedMs = 60_000
 export async function grant(wanted: Wanted): Promise<boolean> {
-  await chrome.storage.session.set({ wanted })
+  await chrome.storage.session.set({ wanted: { ...wanted, at: Date.now() } })
   const yes = await chrome.permissions.request({
     origins: wanted.site === undefined ? everywhere : hostsOf(wanted.site),
   })
@@ -47,8 +49,8 @@ export async function grant(wanted: Wanted): Promise<boolean> {
 }
 /** Chrome lets the extension have what was asked for last: now it counts. */
 export async function granted(): Promise<void> {
-  const wanted = await forNow<Wanted | undefined>("wanted", undefined)
-  if (!wanted) return
+  const wanted = await forNow<(Wanted & { readonly at: number }) | undefined>("wanted", undefined)
+  if (!wanted || Date.now() - wanted.at > wantedMs) return
   const { site, reach } = wanted
   const all = site === undefined ? everywhere : hostsOf(site)
   if (!(await chrome.permissions.contains({ origins: all }))) return

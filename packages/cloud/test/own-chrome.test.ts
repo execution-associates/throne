@@ -208,6 +208,8 @@ test("which sites an agent may have, whatever anybody says", () => {
     "fe80::1",
     "fd00::2",
     "::ffff:192.168.0.1",
+    "64:ff9b::c0a8:101",
+    "64:ff9b::a00:8",
   ])
     expect([ip, atHome(ip)]).toEqual([ip, true])
   for (const ip of [
@@ -216,6 +218,8 @@ test("which sites an agent may have, whatever anybody says", () => {
     "100.128.0.1",
     "2606:2800:21f:cb07::1",
     "::ffff:93.184.215.14",
+    // Where a network has IPv6 alone.
+    "64:ff9b::5db8:d70e",
   ])
     expect([ip, atHome(ip)]).toEqual([ip, false])
 })
@@ -293,6 +297,11 @@ test("with May act it types and presses; passwords stay the person's, and a site
   await allows("read")
   expect(text(await inside)).toContain("at home or at work")
   expect(text(await says({ do: "read" }))).not.toContain("router")
+  // Its name is known now, also where Chrome has the page itself and says no address: and it is left.
+  expect(text(await says({ do: "open", url: "http://home.example.org" }))).toContain(
+    "at home or at work",
+  )
+  expect((await browser.pages()).some((one) => one.url().includes("home.example.org"))).toBe(false)
   // The person says no: it isn't asked again at once, nor for another site, and one at a time.
   const again = says({ do: "open", url: "http://other.example.org" })
   await Bun.sleep(300)

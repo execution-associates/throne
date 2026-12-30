@@ -101,6 +101,12 @@ export function atHome(ip: string): boolean {
     )
   }
   const six = ip.replace(/^\[|\]$/g, "").toLowerCase()
+  // Where a network has IPv6 alone, an address of the old kind stands in the last two parts of this one.
+  const old = /^64:ff9b::(?:([\da-f]{1,4}):)?([\da-f]{1,4})$/.exec(six)
+  if (old) {
+    const [high, low] = [Number.parseInt(old[1] ?? "0", 16), Number.parseInt(old[2]!, 16)]
+    return atHome([high >> 8, high & 255, low >> 8, low & 255].join("."))
+  }
   // Nothing of the net is outside 2000::/3.
   return !/^[23][\da-f]{3}:/.test(six)
 }

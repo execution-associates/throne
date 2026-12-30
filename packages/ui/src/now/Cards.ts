@@ -1,3 +1,5 @@
+import { says } from "../machines/machines.ts"
+import { OwnChromeLine } from "./OwnChromeLine.ts"
 import { Html } from "effect/ui/html"
 import type { View } from "effect/ui"
 import type { Bot, Terminal } from "@throne/protocol"
@@ -15,7 +17,7 @@ import {
 } from "../domain/fleet.ts"
 import { shownName } from "../domain/machineId.ts"
 import { everyAsk, machineNameOf } from "../domain/others.ts"
-import { elapsed } from "../domain/time.ts"
+import { elapsed, byOwnClock } from "../domain/time.ts"
 import { enterKeyHint, sends, touchKeyboard } from "../domain/sendKey.ts"
 import { AppMessage } from "../messages.ts"
 import { type AppModel, draftOf } from "../model.ts"
@@ -701,7 +703,7 @@ export const AskCard = (
         h.p
           .class("ask-question truncate-1 min-w-0 text-13 font-medium text-strong")
           .attr("title", ask.question)
-          .children(ask.question),
+          .children(byOwnClock(ask.question)),
       !minimized &&
         dialog !== undefined &&
         DialogQuestions(h, model, dialog, { who, machine, focused }),
@@ -719,8 +721,8 @@ export const AskCard = (
                   .attr("target", newTab(link))
                   .attr("rel", newTab(link) && "noopener noreferrer")
                   .attr("title", `Open ${who}`)
-                  .children(ask.question)
-              : ask.question,
+                  .children(byOwnClock(ask.question))
+              : byOwnClock(ask.question),
           ),
           ask.why
             ? isPermissionAsk(ask)
@@ -735,6 +737,10 @@ export const AskCard = (
               "Answer it in the agent's own terminal: this session is not one throne can type into.",
             ),
         ),
+      !minimized &&
+        !ask.alert &&
+        says("GET own-chrome") &&
+        OwnChromeLine(h, { key: `own-${ask.id}`, props: { ask: ask.id } }),
       !minimized &&
         dialog === undefined &&
         !ask.alert &&

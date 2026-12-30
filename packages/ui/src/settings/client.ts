@@ -337,11 +337,6 @@ const Allowed = Schema.Struct({ ask: Schema.Boolean, tools: Schema.Array(Schema.
 export const saveAllowedTools = (to: typeof Allowed.Type) =>
   send(Schema.decodeUnknownSync(Allowed))("PUT", "/api/agents/allowed-tools", to)
 
-/** Whether those agents run on a key of the person's own; never the key. */
-const KeyState = Schema.decodeUnknownSync(Schema.Struct({ set: Schema.Boolean }))
-export const loadModelKey = () => send(KeyState)("GET", "/api/agents/model-key")
-export const saveModelKey = (key: string) => send(KeyState)("PUT", "/api/agents/model-key", { key })
-
 /** A vault throne links (list_secret_links): served from, and kept in step with. */
 export const SecretLink = Schema.Struct({
   id: Schema.String,

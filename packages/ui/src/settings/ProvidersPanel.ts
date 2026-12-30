@@ -3,6 +3,7 @@ import { Html } from "effect/ui/html"
 import { Provider } from "@throne/protocol"
 import { Effect, Schema } from "effect"
 import { request } from "../api.ts"
+import { noMachine } from "../machines/machines.ts"
 import { Button } from "../ui/Button.ts"
 import { fieldClass } from "../ui/Field.ts"
 import { FormRow, Hint } from "../ui/FormRow.ts"
@@ -144,6 +145,10 @@ const saved = (providers: ReadonlyArray<Provider>): Array<Provider> =>
     }))
     .map(({ refreshed: _refreshed, ...one }) => one)
 
+/** The key that the one being edited has, where only its being there is known. */
+const keptFor = (providers: ReadonlyArray<Provider>, editing: string | null): string =>
+  providers.find((one) => one.name === editing && isKept(one))?.key ?? ""
+
 const newForDays = 7
 const isNew = (model: { addedAt?: string | undefined }, now: number): boolean =>
   model.addedAt !== undefined && now - Date.parse(model.addedAt) < newForDays * 86_400_000
@@ -161,13 +166,23 @@ const refreshedText = (provider: Provider, now: number): string | undefined => {
       : `List read ${Math.round(minutes / 60)}h ago`
 }
 
+/** In the cloud: the models that come with Throne, among the person's own accounts. */
+const isIncluded = (provider: Provider): boolean =>
+  provider.api === "subscription" && provider.name === "included"
+/** And what stands for a key there, which is typed, kept sealed and never sent back. */
+const isKept = ({ key }: Provider): boolean => /^secret:KEPT(-|$)/.test(key)
+
 /** Where a provider's models come from, in words. */
 const sourceOf = (provider: Provider): string =>
-  provider.api === "subscription"
-    ? "this machine's Claude Code sign-in"
-    : provider.api === "codex"
-      ? "the ChatGPT login in ~/.codex/auth.json"
-      : `${provider.baseUrl} · ${provider.key}`
+  isIncluded(provider)
+    ? "part of your plan"
+    : provider.api === "subscription"
+      ? "this machine's Claude Code sign-in"
+      : provider.api === "codex"
+        ? "the ChatGPT login in ~/.codex/auth.json"
+        : isKept(provider)
+          ? provider.baseUrl
+          : `${provider.baseUrl} · ${provider.key}`
 
 /**
  * Settings › Models › Providers: where models come from. The Claude Code
@@ -251,7 +266,7 @@ export const ProvidersPanel = Html.component({
           name: provider.name,
           api: provider.api,
           baseUrl: provider.baseUrl,
-          key: provider.key,
+          key: isKept(provider) ? "" : provider.key,
           models: "",
         },
       })
@@ -270,13 +285,18 @@ export const ProvidersPanel = Html.component({
       if (finding) return $.model
       if (!/^https?:\/\//.test(draft.baseUrl.trim()))
         return $.evolve({ findError: "The endpoint is an http:// or https:// address." })
-      if (draft.key.trim() === "")
-        return $.evolve({ findError: "Give its key reference first (op://… or env:NAME)." })
+      const key = draft.key.trim() || keptFor($.props.providers, $.model.editing)
+      if (key === "")
+        return $.evolve({
+          findError: noMachine()
+            ? "Give its key first."
+            : "Give its key reference first (op://… or env:NAME).",
+        })
       return $.evolve({ finding: true, findError: null, error: null }).run(
         ProbeModels.make({
           baseUrl: draft.baseUrl.trim().replace(/\/+$/, ""),
           api: draft.api,
-          key: draft.key.trim(),
+          key,
         }),
       )
     },
@@ -348,7 +368,7 @@ export const ProvidersPanel = Html.component({
         name,
         api: draft.api,
         baseUrl: draft.baseUrl.trim().replace(/\/+$/, ""),
-        key: draft.key.trim(),
+        key: draft.key.trim() || keptFor(before, editing),
         ...(kept?.headers ? { headers: kept.headers } : {}),
         // A model kept keeps what throne knew of it (its window, its reasoning).
         models: ids.map((id) => kept?.models.find((one) => one.id === id) ?? { id }),
@@ -390,6 +410,7 @@ export const ProvidersPanel = Html.component({
       slot: typeof Slot.Type,
       placeholder: string,
       hint?: string,
+      secret = false,
     ) =>
       FormRow(
         h,
@@ -397,7 +418,8 @@ export const ProvidersPanel = Html.component({
         h.input
           .id(h.id(id))
           .class(fieldClass("font-mono"))
-          .attr("autocomplete", "off")
+          .attr("type", secret ? "password" : "text")
+          .attr("autocomplete", secret ? "new-password" : "off")
           .attr("spellcheck", "false")
           .attr("placeholder", placeholder)
           .value(draft[slot])
@@ -416,8 +438,9 @@ export const ProvidersPanel = Html.component({
             : `${count(providers.length, "provider")}, ${count(poolOf(providers).length, "model")} on`,
         title: "Providers",
         hook: "providers",
-        description:
-          "Where models come from: sign-ins found on this machine, and endpoints you add. Every model but the subscription's is served through throne's gateway.",
+        description: noMachine()
+          ? "Where models come from: those that come with Throne, and accounts of your own that you add. What runs on your own account is not counted against your plan."
+          : "Where models come from: sign-ins found on this machine, and endpoints you add. Every model but the subscription's is served through throne's gateway.",
         actions:
           model.editing === null
             ? [Button(h, { label: "Add a provider" }).on("click", M.ClickedAdd())]
@@ -446,18 +469,26 @@ export const ProvidersPanel = Html.component({
                   h.span
                     .class("text-13 font-medium text-strong")
                     .children(
-                      provider.api === "subscription"
-                        ? "Claude Code subscription"
-                        : provider.api === "codex"
-                          ? "ChatGPT / Codex"
-                          : provider.name,
+                      isIncluded(provider)
+                        ? "Comes with Throne"
+                        : provider.api === "subscription"
+                          ? "Claude Code subscription"
+                          : provider.api === "codex"
+                            ? "ChatGPT / Codex"
+                            : provider.name,
                     ),
                   h.span
                     .class("flex min-w-0 flex-col")
                     .children(
                       h.span
                         .class("text-13")
-                        .children(found ? "Detected on this machine" : "Added"),
+                        .children(
+                          isIncluded(provider)
+                            ? "Included"
+                            : found
+                              ? "Detected on this machine"
+                              : "Added",
+                        ),
                       Trunc(h, sourceOf(provider), "font-mono text-12 text-muted"),
                       !found &&
                         refreshedText(provider, now) !== undefined &&
@@ -537,7 +568,7 @@ export const ProvidersPanel = Html.component({
                         ? Tag(h, "not offered anymore", { hook: "model-gone" })
                         : isNew(one, now) && Tag(h, "new", { tone: "accent", hook: "model-new" }),
                     ),
-                  h.span.class("font-mono text-12").children(id),
+                  h.span.class("font-mono text-12").children(isIncluded(open) ? one.id : id),
                   h.input
                     .attr("type", "checkbox")
                     .attr("aria-label", `${id} available`)
@@ -581,8 +612,15 @@ export const ProvidersPanel = Html.component({
               "key",
               "API key",
               "key",
-              "op://vault/item/credential or env:NAME",
-              "A reference, never the key itself.",
+              !noMachine()
+                ? "op://vault/item/credential or env:NAME"
+                : keptFor(providers, model.editing) === ""
+                  ? ""
+                  : "Kept. Type another to change it",
+              noMachine()
+                ? "Sealed, sent to this endpoint alone, and never shown again."
+                : "A reference, never the key itself.",
+              noMachine(),
             ),
             FormRow(
               h,

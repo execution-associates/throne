@@ -654,13 +654,13 @@ export class Limits {
       return this.refused({
         limit: "browser_minutes",
         most: most.browser_minutes,
-        why: `The browser was open for ${some(most.browser_minutes, "minute")} today, which is as long as it may. It opens again from 00:00 UTC.`,
+        why: `Your agents' browser was open for ${some(most.browser_minutes, "minute")} today, and that is all for one day. It works again from 00:00 UTC.`,
         until: (day + 1) * dayMs,
       }).why
     if (row!.browser_ms >= all * nearly)
       this.nearlySpent(
         "browser_minutes",
-        `The browser was open for ${many(most.browser_minutes * nearly)} of the ${some(most.browser_minutes, "minute")} that it may today. After that it is closed until 00:00 UTC.`,
+        `Your agents' browser was open for ${many(most.browser_minutes * nearly)} of the ${some(most.browser_minutes, "minute")} it has for today. After that it is closed until 00:00 UTC.`,
       )
     return null
   }

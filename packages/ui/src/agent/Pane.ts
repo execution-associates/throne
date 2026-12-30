@@ -11,15 +11,19 @@ import {
   isView,
   pageIdOf,
   pageOf,
+  pageTab,
   paneShare,
   shownTab,
   sideOpen,
   tabsOf,
+  terminalTab,
   type View,
 } from "../domain/pane.ts"
 import { askOrder, openAsksOf } from "../domain/agentAsks.ts"
 import type { Ask } from "../domain/chat.ts"
 import { agentById, childrenOf, machineOf, starterOf, titleOf } from "../domain/fleet.ts"
+import type { ChatEvent } from "../domain/transcript.ts"
+import { leadsTo } from "../domain/turns.ts"
 import { ShowBrowser } from "./Browser.ts"
 import { FilesFace } from "../files/FilesFace.ts"
 import { Icon, type IconName } from "../icons.ts"
@@ -151,6 +155,38 @@ export const paneTabs = (model: AppModel, page: string): ReadonlyArray<string> =
     viewsOf(model, page),
     Object.keys(pane?.pages ?? {}),
   )
+}
+
+/**
+ * The tab that the agent's last turn leads to, and what its button says; undefined where there is
+ * none, or where it is on screen already.
+ */
+export const leadOf = (
+  model: AppModel,
+  page: string,
+  events: ReadonlyArray<ChatEvent>,
+): { readonly tab: string; readonly label: string } | undefined => {
+  const lead = leadsTo(events)
+  if (!lead) return undefined
+  const tabs = paneTabs(model, page)
+  const found = (): { tab: string; label: string } | undefined => {
+    if (lead.to === "browser") return { tab: "browser", label: "Open the browser" }
+    if (lead.to === "page") {
+      const [id, one] =
+        Object.entries(model.panes[page]?.pages ?? {})
+          .filter(([, one]) => one.title === lead.title)
+          .toSorted(([, a], [, b]) => (b.openedAt ?? 0) - (a.openedAt ?? 0))[0] ?? []
+      return id === undefined ? undefined : { tab: pageTab(id), label: `Open ${one!.title}` }
+    }
+    const host = hostOf(model.world, page)
+    const kids =
+      host === undefined ? [] : childrenOf(model.world, host.address).filter((one) => one.live)
+    const kid = kids.find((one) => one.address === lead.address) ?? kids.at(-1)
+    return kid && { tab: terminalTab(kid.address), label: "Open the shell" }
+  }
+  const it = found()
+  if (!it || !tabs.includes(it.tab)) return undefined
+  return paneShown(model, page) && shownTab(tabs, model.panes[page]) === it.tab ? undefined : it
 }
 
 /** A view tab's name; neither closes from its tab. */

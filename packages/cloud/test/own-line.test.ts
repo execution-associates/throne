@@ -64,6 +64,49 @@ test("the extension hears whether it is the person's word that an agent goes on"
   expect(asked.at(-1)).toMatchObject({ agent: child, alone: true })
 })
 
+test("an answer to a question asked at what the person didn't begin lets it act there, and the person hears that and can leave it out", async () => {
+  script("may I sum it up", [
+    uses("ask_user", { question: "Shall I sum this up?", options: [{ id: "yes", label: "Yes" }] }),
+    "I asked.",
+  ])
+  script("[throne inbox]", [opens(), "I went on."])
+  const lets = async () =>
+    (await ann.ask("GET", "/api/own-chrome/asks")).body.asks as Record<string, boolean>
+  const open = async () =>
+    (await ann.ask("GET", "/api/agent-asks")).body.asks.filter((one: any) => one.state === "open")
+  const asks = async (agent: string, by: "person" | "client") => {
+    if (by === "person")
+      await ann.ask("POST", `/api/terminals/${agent}/send`, { text: "may I sum it up" })
+    else await tool(ann, "send_agent", { agent, text: "may I sum it up" })
+    return (await until(async () => (await open())[0])).id as string
+  }
+  const answers = async (id: string) => {
+    const before = asked.length
+    await ann.ask("POST", `/api/agent-asks/${id}/answer`, { choice: "yes" })
+    await until(async () => asked.length > before)
+    return asked.at(-1)!.alone as boolean
+  }
+  script("wait for me", ["I wait."])
+  const agent = await start(ann, "wait for me")
+  await stands(ann, agent, "done")
+  // Asked in the person's own turn there is nothing to say.
+  const first = await asks(agent, "person")
+  expect(await lets()).toEqual({})
+  expect(await answers(first)).toBe(false)
+  // At somebody else's it is said, and holds.
+  await stands(ann, agent, "done")
+  const second = await asks(agent, "client")
+  expect(await lets()).toEqual({ [second]: true })
+  expect(await answers(second)).toBe(false)
+  // Left out, the answer is one all the same, and lets it only read there. Only the person says so.
+  await stands(ann, agent, "done")
+  const third = await asks(agent, "client")
+  const leave = { ask: third, lets: false }
+  expect((await as(whose).ask("POST", "/api/own-chrome/asks", leave)).status).toBe(403)
+  expect((await ann.ask("POST", "/api/own-chrome/asks", leave)).body.asks[third]).toBe(false)
+  expect(await answers(third)).toBe(true)
+})
+
 test("no picture is made there, and what is asked as the page goes is answered at once", async () => {
   script("a picture of it", [opens(), uses("browser_picture", {}), "None."])
   const agent = await start(ann, "a picture of it")

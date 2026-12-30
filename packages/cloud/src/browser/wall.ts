@@ -25,7 +25,7 @@ export function wall(at: string, text: string, own = false): string | undefined 
   const asks = known || checks.test(text) || frames.test(text)
   if (!asks && !refusals.test(text)) return undefined
   const way = asks
-    ? "They can press its check themselves with Take over in the browser's tab, or open the site in their own browser."
+    ? "They can press its check themselves with Take over in the tab Browser of this chat, or open the site in their own browser."
     : "They can open it in their own browser."
   return `This site turns this browser away. Tell the person so in one sentence, and don't try to get around it. ${way}${own ? " If it has to be you, their own Chrome may do: with Throne's extension in it, browser_open with own true opens the site there, and they are asked first." : ""}`
 }

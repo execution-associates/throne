@@ -79,10 +79,15 @@ async function draw(): Promise<void> {
           name,
           [
             reach === "act" ? "May act" : "Read only",
-            async () =>
-              change({
-                sites: { ...(await settings()).sites, [name]: reach === "act" ? "read" : "act" },
-              }),
+            async () => {
+              const now = await settings()
+              // To act there without them is given once more, if it is to be again.
+              const { [name]: _, ...alone } = now.alone
+              await change({
+                sites: { ...now.sites, [name]: reach === "act" ? "read" : "act" },
+                alone,
+              })
+            },
           ],
           ...(reach === "act"
             ? [

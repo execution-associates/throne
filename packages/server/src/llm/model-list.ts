@@ -216,7 +216,7 @@ const noteStatus = (db: Db, name: string, error?: string): Promise<void> =>
     )
   })
 
-const running = new Map<string, Promise<Provider>>()
+const running = new WeakMap<Db, Map<string, Promise<Provider>>>()
 
 /**
  * Reads one saved provider's models from its endpoint and saves the merge.
@@ -228,7 +228,11 @@ export function refreshProvider(
   name: string,
   options: { fetch?: Fetch; key?: (provider: Provider) => Promise<string>; now?: Date } = {},
 ): Promise<Provider> {
-  const already = running.get(name)
+  // By its database: where many machines are one process, a name is another's too.
+  let mine = running.get(db)
+  if (!mine) running.set(db, (mine = new Map()))
+  const own = mine
+  const already = own.get(name)
   if (already) return already
   const work = (async () => {
     const provider = (await listProviders(db)).find((one) => one.name === name)
@@ -259,8 +263,8 @@ export function refreshProvider(
     })
     await noteStatus(db, name)
     return updated
-  })().finally(() => running.delete(name))
-  running.set(name, work)
+  })().finally(() => own.delete(name))
+  own.set(name, work)
   return work
 }
 
@@ -274,7 +278,7 @@ export async function refreshStale(db: Db, now: number = Date.now()): Promise<vo
   for (const provider of await listProviders(db)) {
     const last = status[provider.name]
     const at = last ? Date.parse(last.at) : 0
-    if (running.has(provider.name) || now - at < staleMs) continue
+    if (running.get(db)?.has(provider.name) || now - at < staleMs) continue
     refreshProvider(db, provider.name).catch(() => undefined)
   }
 }

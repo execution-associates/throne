@@ -114,11 +114,16 @@ const acting = new Set<string>()
 
 /** The address that Chrome had each tab's page from, and of which site that page was. */
 type Came = Readonly<Record<string, { readonly site: string; readonly ip?: string }>>
+/** Sites that were at home once, by their names: a step back shows such a page with no address at all. */
+const homes = () => forNow<ReadonlyArray<string>>("homes", [])
 let coming: Promise<unknown> = Promise.resolve()
 const comes = (id: number, how: Came[string] | undefined) =>
   (coming = coming.then(async () => {
     const { [id]: _, ...others } = await forNow<Came>("came", {})
     await session.set({ came: how ? { ...others, [id]: how } : others })
+    if (how?.ip === undefined || !atHome(how.ip) || how.ip === PLAYED) return
+    const known = await homes()
+    if (!known.includes(how.site)) await session.set({ homes: [...known, how.site].slice(-500) })
   }))
 chrome.webRequest.onResponseStarted.addListener(
   ({ tabId, url, ip }) =>
@@ -212,9 +217,12 @@ async function place(of: Turn): Promise<Place> {
   const site = siteOf(url)
   const reach = reachOf(now, site, of.alone)
   await coming
-  const had = (await forNow<Came>("came", {}))[tab.id!]
-  if (had?.ip && had.site === site && atHome(had.ip) && had.ip !== PLAYED)
-    throw new No(`${site} is at an address at home or at work, and is not for agents.`)
+  if ((await homes()).includes(site)) {
+    await chrome.tabs.update(tab.id!, { url: "about:blank" }).catch(() => {})
+    throw new No(
+      `${site} is at an address at home or at work, and is not for agents. Where this Chrome goes through a proxy or a company's network every site can look like that: tell the person so if it is a public one.`,
+    )
+  }
   if (!reach)
     throw new No(
       `The page went on to ${site}, which is not on the person's list for their own Chrome, so you see nothing of it. Open that site with browser_open if you need it: they are asked then.`,

@@ -1,6 +1,6 @@
 {
   "name": "throne",
-  "version": "13.16.0",
+  "version": "13.18.0",
   "private": true,
   "workspaces": [
     "packages/docs",
@@ -29,6 +29,7 @@
     "format:check": "oxfmt --check",
     "test": "bun infra/verify/verify.ts test",
     "verify": "bun infra/verify/verify.ts",
+    "soak": "bun infra/verify/soak.ts",
     "layout": "scripts/isb.ts up -d && scripts/isb.ts exec dev -- bash -lc 'cd packages/ui && bun scripts/layout-check.ts'",
     "desktop:dev": "bun desktop/scripts/dev-mac.ts",
     "desktop:release": "bun infra/release.ts mac",

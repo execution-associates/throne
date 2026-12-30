@@ -159,7 +159,7 @@ test("the browser is open so long a day, and its person hears before that is ove
   expect(limits.browser(60_000)).toBeNull()
   expect(told.at(-1)).toMatchObject({ limit: "browser_minutes", nearly: true })
   expect(limits.browser(2 * 60_000)).toBe(
-    "The browser was open for 10 minutes today, which is as long as it may. It opens again from 00:00 UTC.",
+    "Your agents' browser was open for 10 minutes today, and that is all for one day. It works again from 00:00 UTC.",
   )
   expect(told).toHaveLength(2)
   clock.now = Date.UTC(2026, 0, 6)

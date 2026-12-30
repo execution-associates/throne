@@ -3,7 +3,10 @@
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
+import { byOwnClock } from "../domain/time.ts"
 import { Button } from "../ui/Button.ts"
+import { ErrorLine } from "./parts.ts"
+import { Setting, unread } from "./Setting.ts"
 
 const About = Schema.Struct({ minutes: Schema.Number, most: Schema.Number, kept: Schema.Boolean })
 export const BrowserMessage = UiSchema.TaggedEnum({
@@ -23,7 +26,7 @@ export const ForgetSignIns = Command.make("browser/Forget", {}, () =>
 
 export const BrowserPanel = Html.component({
   name: "BrowserPanel",
-  props: Schema.Struct({}),
+  props: Schema.Struct({ open: Schema.optional(Schema.NullOr(Schema.String)) }),
   model: Schema.Struct({
     about: Schema.NullOr(About),
     busy: Schema.Boolean,
@@ -38,31 +41,42 @@ export const BrowserPanel = Html.component({
       $.set({ about: about ?? $.model.about, busy: false, wrong: about === null }),
     Forgets: ($) => $.evolve({ busy: true }).run(ForgetSignIns.make()),
   },
-  view: (h, { about, busy, wrong }) =>
-    h.section.class("mb-4 flex flex-col gap-3 border-b border-line pb-4").children(
-      h.h3.class("text-14 font-medium text-strong").children("Your agents' browser"),
-      h.p
-        .class("text-13 text-muted")
-        .children(
-          "Your agents open websites in a browser of their own, in a tab beside them that you can watch. Take over there to sign in to a site: passwords, codes and card numbers are yours to type. The sign-ins are kept sealed, and go after 30 days without use.",
-        ),
+  view: (h, { about, busy, wrong }) => {
+    const spent = about !== null && about.minutes >= about.most
+    return Setting(
+      h,
+      {
+        section: "connections",
+        row: "browser",
+        open: h.props.open,
+        title: "Your agents' browser",
+        summary:
+          about === null
+            ? unread(wrong ? "no answer" : null)
+            : `${about.kept ? "Keeps sign-ins" : "No sign-ins"} · open ${about.minutes} of ${about.most} minutes today`,
+        description:
+          "Your agents open websites in a browser of their own, in a tab beside the chat where you can watch. When a site wants you to sign in, press Take over there, do it yourself, and give the browser back. Throne keeps the sign-in, sealed, so you needn't do it each time, for 30 days after it was last used.",
+      },
       about !== null &&
         h.p
           .class("text-13 text-strong")
           .attr("role", "status")
           .children(
-            `Open for ${about.minutes} of ${about.most} minutes today. ${about.kept ? "It keeps sign-ins of yours." : "It keeps no sign-ins."}`,
+            spent
+              ? byOwnClock(
+                  "It was open for as long as it may be today. It works again from 00:00 UTC.",
+                )
+              : `It was open for ${about.minutes} of the ${about.most} minutes it has for today.`,
           ),
-      wrong &&
-        h.p
-          .class("text-13 text-bad")
-          .attr("role", "alert")
-          .children("Your machine did not answer. Try again in a moment."),
-      about?.kept === true &&
-        h.div.children(
-          Button(h, { kind: "secondary", label: "Forget sign-ins", pending: busy })
-            .disabled(busy)
-            .on("click", BrowserMessage.Forgets()),
-        ),
-    ),
+      wrong && ErrorLine(h, "Your machine did not answer. Try again in a moment."),
+      about !== null &&
+        (about.kept
+          ? h.div.children(
+              Button(h, { kind: "secondary", label: "Forget sign-ins", pending: busy })
+                .disabled(busy)
+                .on("click", BrowserMessage.Forgets()),
+            )
+          : h.p.class("text-13 text-muted").children("It keeps no sign-ins.")),
+    )
+  },
 })

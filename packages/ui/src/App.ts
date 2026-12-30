@@ -4565,7 +4565,9 @@ export const App = Html.component({
       }
       case "PickedPaneTab": {
         if (message.tab === null) return $.set(withPane(model, message.page, { phone: "agent" }))
-        const change = { selected: message.tab }
+        // From the chat it may be picked while the side area is put away: then it comes back.
+        const put = !model.narrow && !paneShown(model, message.page)
+        const change = { selected: message.tab, ...(put ? { hidden: false } : {}) }
         const picked = $.set(
           withPane(model, message.page, {
             ...change,

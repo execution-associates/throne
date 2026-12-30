@@ -2,7 +2,8 @@
 // have a session of their own, so ending a process group misses them, and no
 // finalizer runs. So a guard, a process of its own, waits for the one that asked for
 // it to end, however it ends, and then ends whatever still carries its mark: for a
-// run of the suite `THRONE_TEST_RUN` (infra/verify/jobs.ts), for the journeys the
+// run of the suite `THRONE_TEST_RUN` (infra/verify/jobs.ts), for a few of them
+// `THRONE_SOAK` (infra/verify/soak.ts), for the journeys the
 // path of their home folders, since what they start is given an environment anew.
 import { readdirSync, readFileSync, rmSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
@@ -56,7 +57,7 @@ export function ownHomes(dir: string): string {
 if (import.meta.main) {
   const mark = process.argv[2] ?? ""
   const homes = /\/throne-e2e-[0-9a-f]{8}-$/.test(mark)
-  if (!homes && !/^THRONE_TEST_RUN=[0-9a-f]{8}$/.test(mark)) throw new Error("no run named")
+  if (!homes && !/^THRONE_(TEST_RUN|SOAK)=[0-9a-f]{8}$/.test(mark)) throw new Error("no run named")
   for await (const _ of Bun.stdin.stream()) {
     // Nothing is written: this ends when the run does.
   }
