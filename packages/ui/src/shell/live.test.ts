@@ -1,0 +1,199 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest"
+
+/** A server that says what it is let: over sockets, over streams of their own, or over neither. */
+class Wire {
+  sockets: FakeSocket[] = []
+  streams: FakeStream[] = []
+  takes = { sockets: true, streams: true }
+}
+let wire: Wire
+
+class FakeSocket extends EventTarget {
+  sent: Array<Record<string, unknown>> = []
+  open = false
+  constructor(readonly url: string) {
+    super()
+    wire.sockets.push(this)
+    setTimeout(() => {
+      if (!wire.takes.sockets) return this.end()
+      this.open = true
+      this.dispatchEvent(new Event("open"))
+    }, 10)
+  }
+  send(text: string) {
+    this.sent.push(JSON.parse(text) as Record<string, unknown>)
+  }
+  says(text: string) {
+    this.dispatchEvent(new MessageEvent("message", { data: text }))
+  }
+  end() {
+    this.open = false
+    this.dispatchEvent(new CloseEvent("close"))
+  }
+  close() {
+    this.open = false
+  }
+}
+class FakeStream extends EventTarget {
+  static readonly CLOSED = 2
+  readyState = 0
+  onopen: (() => void) | null = null
+  onerror: (() => void) | null = null
+  readonly url: string
+  constructor(at: string | URL) {
+    super()
+    this.url = String(at)
+    wire.streams.push(this)
+    setTimeout(() => (wire.takes.streams ? this.begin() : this.lost()), 10)
+  }
+  begin() {
+    this.readyState = 1
+    this.onopen?.()
+  }
+  says(data: string, lastEventId = "") {
+    this.dispatchEvent(new MessageEvent("message", { data, lastEventId }))
+  }
+  lost(refused = false) {
+    this.readyState = refused ? 2 : 0
+    this.onerror?.()
+  }
+  close() {
+    this.readyState = 2
+  }
+}
+const live = () => wire.streams.filter((one) => one.readyState !== 2)
+
+let liveStream: (path: string) => EventSource
+let protocol = "http/1.1"
+beforeEach(async () => {
+  vi.useFakeTimers()
+  vi.resetModules()
+  wire = new Wire()
+  protocol = "http/1.1"
+  vi.stubGlobal("WebSocket", FakeSocket)
+  vi.stubGlobal("EventSource", FakeStream)
+  vi.spyOn(performance, "getEntriesByType").mockImplementation(
+    () => [{ nextHopProtocol: protocol }] as unknown as PerformanceEntryList,
+  )
+  ;({ liveStream } = await import("./live.ts"))
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+const heard = (source: EventSource) => {
+  const all: string[] = []
+  // Not by `on…`: this DOM's EventTarget calls those itself, which a browser's doesn't.
+  source.addEventListener("message", ({ data }) => all.push(data as string))
+  source.addEventListener("error", () => all.push(`lost ${source.readyState}`))
+  return all
+}
+
+test("all of a page's streams go over one socket, each whole however it is cut", async () => {
+  const fleet = heard(liveStream("/api/fleet"))
+  const chat = liveStream("/api/chat/stream")
+  const asks: string[] = []
+  chat.addEventListener("ask", (event) => asks.push((event as MessageEvent<string>).data))
+  await vi.advanceTimersByTimeAsync(20)
+  expect(wire.sockets).toHaveLength(1)
+  expect(wire.streams).toHaveLength(0)
+  const [socket] = wire.sockets
+  expect(socket!.sent).toEqual([
+    { open: "fleet", id: 1 },
+    { open: "chat", id: 2 },
+  ])
+  for (const said of [
+    "1+",
+    "2+",
+    "1:data: o",
+    "2:id: 7\nevent: ask\nda",
+    "1:ne\n\n",
+    "2:ta: hers\n\n",
+  ])
+    socket!.says(said)
+  expect([fleet, asks]).toEqual([["one"], ["hers"]])
+  // Lost, both begin as an EventSource would: from the last id, where there was one.
+  socket!.end()
+  await vi.advanceTimersByTimeAsync(600)
+  expect(wire.sockets[1]!.sent).toEqual([
+    { open: "fleet", id: 1 },
+    { open: "chat", id: 2, last: "7" },
+  ])
+  expect(fleet).toEqual(["one", "lost 0"])
+  chat.close()
+  expect(wire.sockets[1]!.sent.at(-1)).toEqual({ shut: 2 })
+})
+
+test("a stream that ends is asked for again, and one that is refused is over", async () => {
+  const opened = heard(liveStream("/api/files/opened"))
+  const themes = liveStream("/api/themes/stream")
+  const said = heard(themes)
+  await vi.advanceTimersByTimeAsync(20)
+  const [socket] = wire.sockets
+  socket!.says("1+")
+  socket!.says("1-200")
+  socket!.says("2-404")
+  expect([opened, said]).toEqual([["lost 0"], ["lost 2"]])
+  await vi.advanceTimersByTimeAsync(2100)
+  expect(socket!.sent.slice(2)).toEqual([{ open: "opened", id: 1 }])
+})
+
+test("where no socket gets through the streams are the browser's own, until one does", async () => {
+  wire.takes.sockets = false
+  const chat = liveStream("/api/chat/stream")
+  const said = heard(chat)
+  const fleet = heard(liveStream("/api/fleet"))
+  await vi.advanceTimersByTimeAsync(30)
+  expect(live().map((one) => new URL(one.url).pathname)).toEqual(["/api/chat/stream", "/api/fleet"])
+  live()[0]!.says("one", "4")
+  live()[1]!.says("state")
+  // One that comes later is as the others are.
+  heard(liveStream("/api/themes/stream"))
+  await vi.advanceTimersByTimeAsync(30)
+  expect(live()).toHaveLength(3)
+  // It is tried now and then, and less and less.
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(wire.sockets.length).toBeLessThan(7)
+  wire.takes.sockets = true
+  await vi.advanceTimersByTimeAsync(300_000)
+  const socket = wire.sockets.at(-1)!
+  expect(socket.sent[0]).toEqual({ open: "chat", id: 1, last: "4" })
+  // The browser's own goes only once the other has begun.
+  live()[1]!.says("still")
+  expect(live()).toHaveLength(3)
+  for (const id of [1, 2, 3]) socket.says(`${id}+`)
+  expect(live()).toHaveLength(0)
+  socket.says("2:data: now\n\n")
+  expect([said, fleet]).toEqual([["one"], ["state", "still", "now"]])
+})
+
+test("a server that is away for a while is on the socket again, not left with the browser's own", async () => {
+  const fleet = heard(liveStream("/api/fleet"))
+  await vi.advanceTimersByTimeAsync(20)
+  wire.sockets[0]!.says("1+")
+  wire.takes = { sockets: false, streams: false }
+  wire.sockets[0]!.end()
+  await vi.advanceTimersByTimeAsync(20_000)
+  // Between a socket's try and its own the browser's comes through first.
+  wire.takes.streams = true
+  await vi.advanceTimersByTimeAsync(3000)
+  wire.takes.sockets = true
+  await vi.advanceTimersByTimeAsync(300_000)
+  expect(live()).toHaveLength(1)
+  wire.sockets.at(-1)!.says("1+")
+  expect(live()).toHaveLength(0)
+  wire.sockets.at(-1)!.says("1:data: back\n\n")
+  expect(fleet.at(-1)).toBe("back")
+})
+
+test("over HTTP/2 each stream is the browser's own, and so it is where something stands in for it", async () => {
+  protocol = "h2"
+  liveStream("/api/fleet")
+  protocol = "http/1.1"
+  class Seat extends FakeStream {}
+  vi.stubGlobal("EventSource", Seat)
+  expect(liveStream("/api/fleet")).toBeInstanceOf(Seat)
+  await vi.advanceTimersByTimeAsync(20)
+  expect([wire.sockets.length, wire.streams.length]).toEqual([0, 2])
+})

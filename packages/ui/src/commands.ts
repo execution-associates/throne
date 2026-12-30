@@ -21,6 +21,7 @@ import {
 } from "./agent/page-bridge.ts"
 import { request } from "./api.ts"
 import * as client from "./client.ts"
+import { liveStream } from "./shell/live.ts"
 import { Saver } from "./domain/saver.ts"
 import { drawGrain } from "./domain/character.ts"
 import { openOptionLink } from "./domain/chat.ts"
@@ -1079,7 +1080,7 @@ export const fleetChanges: Stream.Stream<Fleet | null> = Stream.callback<Fleet |
           }
         }
         const open = () => {
-          const next = new EventSource("/api/fleet")
+          const next = liveStream("/api/fleet")
           next.onmessage = (event) => {
             clearTimeout(down)
             down = undefined
@@ -1341,7 +1342,7 @@ export const openFileAsks: Stream.Stream<
         let source: EventSource
         let again: ReturnType<typeof setTimeout> | undefined
         const open = () => {
-          source = new EventSource("/api/files/opened")
+          source = liveStream("/api/files/opened")
           source.onerror = () => {
             // EventSource retries dropped connections, but not a refused stream.
             if (source.readyState === EventSource.CLOSED) again = setTimeout(open, 2000)
@@ -1629,7 +1630,7 @@ export const themeChanges: Stream.Stream<ReturnType<typeof AppMessage.ThemesChan
     Effect.fnUntraced(function* (changes) {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
-          const source = new EventSource("/api/themes/stream")
+          const source = liveStream("/api/themes/stream")
           source.onmessage = (event) => {
             try {
               const read = JSON.parse(event.data) as {

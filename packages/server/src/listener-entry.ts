@@ -32,7 +32,7 @@ export async function listenerEntry(
     /** Whether this job's webhook has a check of its own that is asked by GET too (jobs/hook.ts). */
     takesGet?: (trigger: string) => Promise<boolean>
   },
-): Promise<Response | { caller: AccessIdentity | undefined; socket?: DocSocketData }> {
+): Promise<Response | { caller: AccessIdentity | undefined; socket?: DocSocketData; live?: true }> {
   const refusal = refuse(request, role === "local", deps.assetTokens)
   if (refusal) return refusal
   let caller: AccessIdentity | undefined
@@ -84,6 +84,13 @@ export async function listenerEntry(
     const doc = /^\/ws\/docs\/([^/]+)$/.exec(url.pathname)?.[1]
     if (role === "bots" || !doc) return new Response("not found", { status: 404 })
     return { caller, socket: { doc, caller: caller?.email || "owner" } }
+  }
+  // The page's streams over one socket (live-socket.ts). Only throne's own page opens it, and a browser
+  // always says whose page asks: `refuse` has held that to this address, and here it has to be said.
+  if (url.pathname === "/ws/live") {
+    if (role === "bots") return new Response("not found", { status: 404 })
+    if (!request.headers.has("origin")) return new Response("cross-site request", { status: 403 })
+    return { caller, live: true }
   }
   return { caller }
 }

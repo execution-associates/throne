@@ -6,7 +6,7 @@ import type { Bridge } from "./bridge.ts"
 const ours = (url: URL) => url.host === window.location.host
 
 /** `on<event>` beside addEventListener, as the browser's classes have both. */
-abstract class Target extends EventTarget {
+export abstract class Target extends EventTarget {
   onopen: ((event: Event) => void) | null = null
   onmessage: ((event: MessageEvent) => void) | null = null
   onerror: ((event: Event) => void) | null = null

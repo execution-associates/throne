@@ -103,6 +103,7 @@ import { pageQuietMs, serverSettings, setSettings, settingsView } from "./server
 import { readCalendar, writeCalendar } from "./calendar.ts"
 import { modelTimeoutMs, Namer } from "./naming.ts"
 import { namingBy } from "./naming-source.ts"
+import { liveSocketData, type LiveSocketData, liveSockets } from "./live-socket.ts"
 import { modFeed, type ModFeedData } from "./mod-feed.ts"
 import { ModPanes } from "./mod-panes.ts"
 import {
@@ -235,7 +236,7 @@ adoptFolders()
 useOnePasswordCli()
 const modPanes = new ModPanes()
 
-type Socket = Viewer | DocSocketData | ModFeedData
+type Socket = Viewer | DocSocketData | ModFeedData | LiveSocketData
 
 interface Viewer {
   readonly terminal: string
@@ -2932,6 +2933,12 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
           ? undefined
           : new Response("expected a websocket", { status: 400 })
       if (entry.socket) return upgrade(entry.socket)
+      if (entry.live)
+        return upgrade(
+          liveSocketData(async (asked) =>
+            handlers[role]({ request: asked, url: new URL(asked.url), caller: entry.caller }),
+          ),
+        )
       if (events(request)) bunServer.timeout(request, 0)
       if (role !== "bots" && url.pathname === "/ws/term") {
         const viewer = viewerOf(url)
@@ -2954,6 +2961,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       async open(ws) {
         if ("doc" in ws.data) return docSockets.open(ws as ServerWebSocket<DocSocketData>)
         if ("modsOf" in ws.data) return modFeeds.open(ws as ServerWebSocket<ModFeedData>)
+        if ("live" in ws.data) return
         return attachViewer(ws.data, {
           get open() {
             return ws.readyState === 1
@@ -2969,6 +2977,8 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
         if ("doc" in ws.data)
           return docSockets.message(ws as ServerWebSocket<DocSocketData>, message)
         if ("modsOf" in ws.data) return
+        if ("live" in ws.data)
+          return liveSockets.message(ws as ServerWebSocket<LiveSocketData>, message)
         onViewerMessage(ws.data, message)
       },
       drain(ws) {
@@ -2977,6 +2987,7 @@ const listen = (role: Role, hostname: string, listenPort: number) =>
       close(ws) {
         if ("doc" in ws.data) return docSockets.close(ws as ServerWebSocket<DocSocketData>)
         if ("modsOf" in ws.data) return modFeeds.close(ws as ServerWebSocket<ModFeedData>)
+        if ("live" in ws.data) return liveSockets.close(ws as ServerWebSocket<LiveSocketData>)
         detachViewer(ws.data)
       },
     },

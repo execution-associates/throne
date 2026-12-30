@@ -36,3 +36,47 @@ test("Docs upgrades use the listener's origin guard and Access identity and neve
   })
   expect(await route("local")).toMatchObject({ socket: { doc: "doc_A", caller: "owner" } })
 })
+
+test("the page's streams over one socket: throne's own page alone, on the listeners a page is on", async () => {
+  const at = "/ws/live"
+  const status = async (...args: Parameters<typeof route>) => {
+    const got = await route(...args)
+    return got instanceof Response ? got.status : got
+  }
+  const valid = { [accessHeader]: "valid" }
+  expect(await status("local", {}, at)).toEqual({ caller: undefined, live: true })
+  expect(await status("access", valid, at)).toEqual({ caller: identity, live: true })
+  expect(await status("bots", {}, at)).toBe(404)
+  for (const [role, more] of [
+    ["local", {}],
+    ["access", valid],
+  ] as const) {
+    // Another site's page, another program's on this machine, one in a frame without an origin.
+    for (const origin of [
+      "https://elsewhere.example",
+      "http://localhost:9999",
+      "null",
+      "no address",
+    ])
+      expect(await status(role, { ...more, origin }, at)).toBe(403)
+    // Nobody says whose page it is.
+    const bare = new Request(`http://localhost:8290${at}`, {
+      headers: { host: "localhost:8290", upgrade: "websocket", ...more },
+    })
+    const got = await listenerEntry(bare, new URL(bare.url), role, {
+      health,
+      verify: async (token) => (token === "valid" ? identity : undefined),
+    })
+    expect(got).toMatchObject({ status: 403 })
+  }
+  // A name of somebody else's that leads here (DNS rebinding): its page's origin is that name, too.
+  const rebound = { host: "elsewhere.example:8290", origin: "http://elsewhere.example:8290" }
+  expect(await status("local", rebound, at)).toBe(421)
+  expect(await status("bots", rebound, at)).toBe(404)
+  // Behind Access the name is no wall, and the assertion is.
+  expect(await status("access", rebound, at)).toBe(403)
+  expect(await status("access", {}, at)).toBe(403)
+  // And no other address is it.
+  for (const path of ["/ws/live/", "/ws/live/x", "/ws/lives"])
+    expect(await status("local", {}, path)).toEqual({ caller: undefined })
+})
