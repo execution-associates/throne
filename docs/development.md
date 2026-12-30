@@ -2607,8 +2607,9 @@ Settings alone, and a dev server never opens it from the shared database
 ### In the database
 
 What a page saves whole (the providers, the fallbacks, the appearance) comes with `was`, how the page
-had read it: `since-read.ts` changes only what differs from that, in one transaction with reading what
-is there now, so a page that was open for an hour undoes nothing of another. Where both changed the
+had read it: `since-read.ts` (`packages/protocol`) changes only what differs from that, in one transaction with reading what
+is there now, so a page that was open for an hour undoes nothing of another. What is pressed before the page
+has read the appearance is done to it in the same way as it comes, and saved then. Where both changed the
 same thing the answer is 409, with how it is now. Of a model account everything but its list of models
 is one thing, so that a key never goes to an address it wasn't typed for. `was` is what the form was
 filled from, not what the page has read since. A page of an earlier throne sends no `was`: what it

@@ -166,7 +166,7 @@ export const Themes = (h: Html.H<AppMessage>, model: AppModel) => {
           ),
         ],
         description:
-          model.appearanceStored === "present"
+          model.appearanceStored !== "absent"
             ? `Click a theme to use it; right-click it to edit, duplicate or delete it. Throne's own are built in; your own are files in ${model.themesDir}, one JSON file each. A file added there shows up here.`
             : "Not saved yet: the server cannot store the appearance, so it lasts until this page reloads.",
       },

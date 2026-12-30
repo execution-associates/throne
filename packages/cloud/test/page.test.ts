@@ -434,14 +434,44 @@ test("the page offers what a machine in the cloud can do, and nothing of what it
   await page.waitForSelector(mark)
   const was = await looks()
   await ann.ask("PUT", "/api/appearance", { appearance: { ...was, mode: "dark" }, was, themes: [] })
-  // Pressed once it is on screen for good: the list is drawn anew as the page has read what it shows.
-  await until(() => page.click(mark).then(() => true))
+  await page.click(mark)
   await until(async () => (await looks()).exaMark === false)
   expect(await looks()).toMatchObject({ mode: "dark", exaMark: false })
   // And this page is dark now as well.
   await until(() =>
     page.evaluate(() => document.documentElement.style.colorScheme.includes("dark")),
   )
+  // What is pressed before a slow page has read how it looks holds as well, and nothing else is touched.
+  const dark = await looks()
+  await ann.ask("PUT", "/api/appearance", {
+    appearance: { ...dark, exaMark: true },
+    was: dark,
+    themes: [],
+  })
+  const read = Promise.withResolvers<void>()
+  let asked = false
+  await page.setRequestInterception(true)
+  page.on("request", (request) => {
+    const holds = request.method() === "GET" && request.url().endsWith("/api/appearance")
+    asked ||= holds
+    void (holds ? read.promise : Promise.resolve()).then(() => request.continue())
+  })
+  await page.goto(`${at}/settings/appearance`)
+  await page.waitForSelector(mark)
+  await until(async () => asked)
+  const shown = () =>
+    page.$eval("[aria-label='Show EXA wordmark']", (one) => (one as HTMLInputElement).checked)
+  expect(await shown()).toBe(true)
+  await page.click(mark)
+  await until(async () => !(await shown()))
+  expect((await looks()).exaMark).toBe(true)
+  read.resolve()
+  await until(async () => (await looks()).exaMark === false)
+  expect(await looks()).toMatchObject({ mode: "dark", exaMark: false })
+  await until(() =>
+    page.evaluate(() => document.documentElement.style.colorScheme.includes("dark")),
+  )
+  expect(await shown()).toBe(false)
   await ann.ask("PUT", "/api/providers", { providers: [], remove: ["tide"] })
   await page.close()
 }, 90_000)
