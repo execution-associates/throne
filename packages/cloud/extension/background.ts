@@ -5,16 +5,16 @@
 // number and gives no file.
 import type { Answer } from "../src/browser/browser.ts"
 import type { Hands, What } from "../src/browser/hands.ts"
-import { type Did, forNow, log, own, settings } from "./kept.ts"
-import { careful, never, type Reach, reachOf, type Settings, siteOf } from "./rules.ts"
+import { type Did, forNow, granted, log, origins, own, settings } from "./kept.ts"
+import { atHome, careful, never, type Reach, reachOf, type Settings, siteOf } from "./rules.ts"
 
 /** What Throne's page asks: `agent` is its address there, and `title` what its person calls it. */
 type Asked = { readonly machine: string; readonly account: string } & (
   | { readonly do: "hello" }
-  | ({ readonly agent: string; readonly title: string } & (
+  // `alone`: neither the person nor their answer began what it is at. Unsaid, it is taken for that.
+  | ({ readonly agent: string; readonly title: string; readonly alone?: boolean } & (
       | { readonly do: "open"; readonly url: string }
       | { readonly do: "read" }
-      | { readonly do: "picture" }
       | { readonly do: "press"; readonly ref: number }
       | {
           readonly do: "type"
@@ -50,16 +50,16 @@ async function letGo(): Promise<void> {
     for (const tab of await chrome.tabs.query({ groupId: id }).catch(() => []))
       await chrome.tabs.ungroup(tab.id!).catch(() => {})
 }
-// Who closes the group has had enough of it.
 chrome.tabGroups.onRemoved.addListener(({ id }) => {
   void (async () => {
     const groups = await forNow<number[]>("groups", [])
-    if (!groups.includes(id)) return
-    await session.set({ groups: groups.filter((one) => one !== id) })
-    turn++
-    await chrome.storage.local.set({ settings: { ...(await settings()), on: false } })
+    if (groups.includes(id)) await session.set({ groups: groups.filter((one) => one !== id) })
   })()
 })
+// It may have closed the window that the person pressed in, as it asked them.
+chrome.permissions.onAdded.addListener(() => void granted())
+// Taken back in Chrome's own settings: what was begun looks again.
+chrome.permissions.onRemoved.addListener(() => void turn++)
 void show()
 
 // ---- which tabs ------------------------------------------------------------------------------------
@@ -93,7 +93,8 @@ async function tabOf(agent: string): Promise<chrome.Tab> {
   if (mine) return mine
   const given = await ours(await forNow<number | undefined>("given", undefined))
   if (!given) throw new No("There is no tab for you there. Open a page first with browser_open.")
-  await session.set({ given: undefined, tabs: { ...(await tabs()), [agent]: given.id! } })
+  await session.remove("given")
+  await session.set({ tabs: { ...(await tabs()), [agent]: given.id! } })
   return given
 }
 /** A window that a page of theirs opened goes with it. */
@@ -108,43 +109,73 @@ chrome.tabs.onCreated.addListener((tab) => {
     await session.set({ tabs: { ...all, [agent]: tab.id! } })
   })()
 })
-/** The agents that do something just now. */
+/** The agents that press or type just now. */
 const acting = new Set<string>()
+
+/** The address that Chrome had each tab's page from, and of which site that page was. */
+type Came = Readonly<Record<string, { readonly site: string; readonly ip?: string }>>
+let coming: Promise<unknown> = Promise.resolve()
+const comes = (id: number, how: Came[string] | undefined) =>
+  (coming = coming.then(async () => {
+    const { [id]: _, ...others } = await forNow<Came>("came", {})
+    await session.set({ came: how ? { ...others, [id]: how } : others })
+  }))
+chrome.webRequest.onResponseStarted.addListener(
+  ({ tabId, url, ip }) =>
+    void comes(tabId, { site: siteOf(new URL(url)), ...(ip === undefined ? {} : { ip }) }),
+  { urls: ["http://*/*", "https://*/*"], types: ["main_frame"] },
+)
+chrome.tabs.onRemoved.addListener((id) => void comes(id, undefined))
+/** An address that a test's sites are at; none in what is given to anybody. */
+declare const PLAYED: string
 
 // ---- which sites -------------------------------------------------------------------------------------
 
-const waiting = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>()
+/** The one that the person is asked for now. There is one window at a time, or one could press them to a yes. */
+let asking:
+  | { readonly site: string; readonly window?: number; readonly said: { resolve: () => void } }
+  | undefined
+const pauseMs = 5 * 60_000
 /** The person is asked for a site that is on no list, in a window of this extension's own. */
-async function ask(site: string, title: string): Promise<void> {
+async function ask(site: string, agent: string, title: string): Promise<void> {
   if (careful(site))
     throw new No(
       `${site} is a place for sign-ins, mail or money: the person has to type it into the list of Throne's extension themselves. Tell them so in one sentence, or do without it.`,
     )
+  // Who was told no asks for nothing else for a while, by whatever name.
   const no = await forNow<Record<string, number>>("no", {})
-  if ((no[site] ?? 0) > Date.now() - 5 * 60_000) return
-  let asks = waiting.get(site)
-  if (!asks) {
-    waiting.set(site, (asks = Promise.withResolvers<void>()))
+  if ((no[agent] ?? 0) > Date.now() - pauseMs) return
+  if (asking)
+    throw new No(
+      `The person is being asked for ${asking.site} just now. Do something else, or end your turn.`,
+    )
+  const said = Promise.withResolvers<void>()
+  asking = { site, said }
+  try {
     const of = new URLSearchParams({ site, agent: title })
-    await chrome.windows.create({
+    const { id } = await chrome.windows.create({
       url: `allow.html?${of}`,
       type: "popup",
       width: 440,
       height: 330,
       focused: true,
     })
+    asking = { site, said, ...(id === undefined ? {} : { window: id }) }
+    await Promise.race([said.promise, new Promise((done) => setTimeout(done, 90_000))])
+    if (!Object.hasOwn((await settings()).sites, site))
+      await session.set({ no: { ...(await forNow("no", {})), [agent]: Date.now() } })
+  } finally {
+    asking = undefined
   }
-  await Promise.race([asks.promise, new Promise((done) => setTimeout(done, 90_000))])
 }
+chrome.windows.onRemoved.addListener((id) => {
+  // Chrome's own question may still stand: its answer comes to the worker (kept.ts, `granted`).
+  if (asking?.window === id) setTimeout(() => asking?.window === id && asking.said.resolve(), 3000)
+})
 // Only this extension's own window says it, and it has put the site on the list itself.
 chrome.runtime.onMessage.addListener((said, from) => {
-  const { answered, no } = said as { answered?: string; no?: boolean }
-  if (from.id !== chrome.runtime.id || !answered) return
-  void (async () => {
-    if (no) await session.set({ no: { ...(await forNow("no", {})), [answered]: Date.now() } })
-    waiting.get(answered)?.resolve()
-    waiting.delete(answered)
-  })()
+  const { answered } = said as { answered?: string }
+  if (from.id === chrome.runtime.id && answered === asking?.site) asking?.said.resolve()
 })
 
 // ---- one step ----------------------------------------------------------------------------------------
@@ -157,6 +188,7 @@ interface Place {
 }
 interface Turn {
   readonly agent: string
+  readonly alone: boolean
   readonly machine: string
   readonly number: number
 }
@@ -178,7 +210,11 @@ async function place(of: Turn): Promise<Place> {
   const no = url ? never(url, own()) : "That page has no address."
   if (no || !url) throw new No(no ?? "")
   const site = siteOf(url)
-  const reach = reachOf(now, site)
+  const reach = reachOf(now, site, of.alone)
+  await coming
+  const had = (await forNow<Came>("came", {}))[tab.id!]
+  if (had?.ip && had.site === site && atHome(had.ip) && had.ip !== PLAYED)
+    throw new No(`${site} is at an address at home or at work, and is not for agents.`)
   if (!reach)
     throw new No(
       `The page went on to ${site}, which is not on the person's list for their own Chrome, so you see nothing of it. Open that site with browser_open if you need it: they are asked then.`,
@@ -278,7 +314,8 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
   }
   const { agent } = asked
   const title = asked.title.replaceAll(/\s+/g, " ").slice(0, 60) || "An agent"
-  const of: Turn = { agent, machine: asked.machine, number: turn }
+  const alone = asked.alone !== false
+  const of: Turn = { agent, alone, machine: asked.machine, number: turn }
   await still(of)
   const says = (site: string, what: string) => note({ at: Date.now(), agent: title, site, what })
   const seen = async (did: string): Promise<Answer> => {
@@ -289,7 +326,6 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
     const how = at.reach === "read" ? "where you may only read" : "signed in as they are there"
     return { says: `${at.site} in the person's own Chrome, ${how}.`, page: text }
   }
-  acting.add(agent)
   try {
     if (asked.do === "open") {
       const url = URL.parse(
@@ -300,11 +336,15 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
       if (no) throw new No(no)
       const site = siteOf(url)
       let turned = of
-      if (!reachOf(now, site)) {
-        await ask(site, title)
+      if (!reachOf(now, site, alone)) {
+        if (alone)
+          throw new No(
+            `${site} is not on the person's list for their own Chrome, and what you are at was not begun by them, so they aren't asked for it now. Tell them with ask_user what you need it for.`,
+          )
+        await ask(site, agent, title)
         // The person's yes is a change as well.
         turned = { ...of, number: turn }
-        if (!reachOf(await still(turned), site))
+        if (!reachOf(await still(turned), site, alone))
           throw new No(
             `The person didn't put ${site} on the list for their own Chrome. Ask them, or do without it.`,
           )
@@ -330,24 +370,6 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
       void says(at.site, "read the page")
       return await seen("reads this page")
     }
-    if (asked.do === "picture") {
-      const at = await place(of)
-      const tab = await chrome.tabs.get(at.id)
-      if (!tab.active)
-        return {
-          no: "A picture can only be made while the person looks at that tab. browser_read reads it at any time.",
-        }
-      const picture = await chrome.tabs.captureVisibleTab(tab.windowId, {
-        format: "jpeg",
-        quality: 80,
-      })
-      // They may have gone to another tab as it was made.
-      const after = await chrome.tabs.get(at.id)
-      if (!after.active || (await place(of)).origin !== at.origin)
-        return { no: "The page changed. Try again." }
-      void says(at.site, "made a picture")
-      return { picture: picture.slice(picture.indexOf(",") + 1) }
-    }
     const at = await place(of)
     const what = (await hand(at, "what", asked.ref)) as What | null
     if (!what) return { says: "That isn't on the page any more. Read it again." }
@@ -362,7 +384,11 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
       await still(of)
       await chrome.tabs.update(at.id, { url: to.href })
       void says(at.site, `followed "${what.label.slice(0, 80)}"`)
-    } else if (at.reach === "read")
+    } else if (at.reach === "read" && alone && now.sites[at.site] === "act")
+      return {
+        says: `You may only read ${at.site} now, as neither the person nor their answer began what you are at. Tell them with ask_user what you would do there, and end your turn.`,
+      }
+    else if (at.reach === "read")
       return {
         says: `The person lets you only read ${at.site}. Tell them so in one sentence if more is needed: they can change that in Throne's extension.`,
       }
@@ -370,7 +396,9 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
       await frame(at, title, `presses "${what.label.slice(0, 60)}"`)
       await still(of)
       void says(at.site, `pressed "${what.label.slice(0, 80)}"`)
-      await hand(await place(of), "press", asked.ref)
+      const there = await place(of)
+      acting.add(agent)
+      await hand(there, "press", asked.ref)
     } else {
       if (what.theirs === "secret")
         return { says: `Only the person types passwords, codes and card numbers. ${theirs}` }
@@ -385,7 +413,9 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
       if (!did) return { says: "That could not be typed there." }
       if (asked.enter) {
         await still(of)
-        await hand(await place(of), "enter", asked.ref)
+        const there = await place(of)
+        acting.add(agent)
+        await hand(there, "enter", asked.ref)
       }
     }
     // It may have opened a window, which is the agent's tab then.
@@ -399,8 +429,10 @@ async function answer(asked: Asked, from: string): Promise<unknown> {
   }
 }
 chrome.runtime.onMessageExternal.addListener((asked, from, reply) => {
-  // Chrome lets in only the pages that the manifest names; a frame inside one is no such page.
-  if (from.frameId !== 0 || !from.origin) return undefined
+  // Chrome lets in the pages at the addresses that the manifest names. A frame inside one is no such
+  // page, nor is one that is only kept there: an agent's own page at Throne's address has the origin
+  // "null", as it is shut off from the site.
+  if (from.frameId !== 0 || !from.origin || !origins().includes(from.origin)) return undefined
   answer(asked as Asked, from.origin).then(
     (value) => reply({ value }),
     (error: unknown) => {

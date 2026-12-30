@@ -245,6 +245,10 @@ export class Machine extends DurableObject<Env> {
   async ownSaid(page: string, said: string): Promise<void> {
     this.own?.heard(page, said)
   }
+  /** What it was asked is not answered any more. */
+  async ownLeft(page: string): Promise<void> {
+    this.own?.left(page)
+  }
   /** The person gave the browser back (browser/browser.ts). */
   async browserBack(agent: string): Promise<void> {
     await (await this.ready()).agents.browserBack(agent)

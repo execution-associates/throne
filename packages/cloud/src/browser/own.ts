@@ -6,7 +6,7 @@ import { askerOf } from "../address.ts"
 
 /** How long a page is taken for its person's without having been let in again: it opens anew before. */
 const freshMs = 12 * 60_000
-/** Longer than a page read whole, or a picture of one. */
+/** Longer than a page read whole. */
 const mostSaid = 8 << 20
 /** The person may be asked for a site first, in a window there. */
 const answerMs = 120_000
@@ -23,7 +23,7 @@ interface Held {
   acceptWebSocket(socket: WebSocket, tags: string[]): void
   getWebSockets(tag: string): WebSocket[]
 }
-const tag = "own-chrome"
+export const tag = "own-chrome"
 
 /** The guard's end. */
 export class OwnLink {
@@ -75,6 +75,14 @@ export class OwnLink {
     if (!page || typeof said !== "string" || said.length > mostSaid) return undefined
     return Date.now() - page.opened < freshMs ? page.page : undefined
   }
+  /** Whether that page is gone, now that this socket of it is: it opens a new one before it closes an old. */
+  left(socket: WebSocket): string | undefined {
+    const page = (socket as Attached).deserializeAttachment()?.page
+    const still = this.held
+      .getWebSockets(tag)
+      .some((one) => one !== socket && (one as Attached).deserializeAttachment()?.page === page)
+    return still ? undefined : page
+  }
   end(): void {
     for (const one of this.held.getWebSockets(tag))
       try {
@@ -88,7 +96,6 @@ export class OwnLink {
 export type OwnAsked =
   | { readonly do: "open"; readonly url: string }
   | { readonly do: "read" }
-  | { readonly do: "picture" }
   | { readonly do: "press"; readonly ref: number }
   | { readonly do: "type"; readonly ref: number; readonly text: string; readonly enter: boolean }
 
@@ -107,7 +114,12 @@ export class Own {
       readonly say: (page: string, text: string) => Promise<boolean>
     },
   ) {}
-  async ask(agent: string, title: string, asked: OwnAsked): Promise<unknown> {
+  /** `alone`: neither the person nor their answer began what the agent is at. */
+  async ask(
+    agent: string,
+    title: string,
+    asked: OwnAsked & { readonly alone: boolean },
+  ): Promise<unknown> {
     const page = await this.deps.page()
     if (page === null) throw new Error(missing)
     const id = crypto.randomUUID()

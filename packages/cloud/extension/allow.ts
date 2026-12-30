@@ -1,5 +1,5 @@
 // The window that asks for a site which an agent wants and the list has not.
-import { change, settings } from "./kept.ts"
+import { grant } from "./kept.ts"
 
 const of = new URLSearchParams(location.search)
 const site = of.get("site") ?? ""
@@ -9,9 +9,11 @@ let said = false
 const say = async (answer: string) => {
   if (said) return
   said = true
-  if (answer === "read" || answer === "act")
-    await change({ sites: { ...(await settings()).sites, [site]: answer } })
-  await chrome.runtime.sendMessage({ answered: site, no: answer === "no" })
+  // Chrome asks as well, and its own no is one.
+  const yes =
+    (answer === "read" || answer === "act") &&
+    (await grant({ site, reach: answer }).catch(() => false))
+  await chrome.runtime.sendMessage({ answered: site, no: !yes })
   close()
 }
 for (const button of document.querySelectorAll("button")) {

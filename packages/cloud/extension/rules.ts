@@ -10,11 +10,13 @@ export interface Settings {
   /** Only the sites of the list, and not any site in Throne's tabs. */
   readonly limited: boolean
   readonly sites: Readonly<Record<string, Reach>>
+  /** Those of them on which agents may act also when it isn't the person's word that they go on. */
+  readonly alone: Readonly<Record<string, true>>
   /** Whose agents: the machine of the account that the person said yes to, and what that is called. */
   readonly machine?: string
   readonly account?: string
 }
-export const fresh: Settings = { on: false, limited: true, sites: {} }
+export const fresh: Settings = { on: false, limited: true, sites: {}, alone: {} }
 
 /** A site as the list has it: a host, and its port if it is no usual one. */
 export const siteOf = (url: URL): string => url.host.replace(/^www\./, "").replace(/\.(?=:|$)/, "")
@@ -38,8 +40,9 @@ export function never(url: URL, own: ReadonlyArray<string>): string | undefined 
 }
 
 /**
- * Where one opens everything else, or money: such a site comes on the list only as its person types it
- * in, and never by a press on a window that an agent's wish has opened.
+ * Known places for sign-ins, mail or money: such a site comes on the list only as its person types it
+ * in, and never by a press on a window that an agent's wish has opened. There are many more than are
+ * known here, so nobody is promised that.
  */
 export const careful = (site: string): boolean =>
   /^(accounts|login|signin|auth|sso|id|identity|account|myaccount|appleid|passwords?|vault|mail|webmail|email|outlook|inbox)\./.test(
@@ -56,6 +59,48 @@ export function typedSite(text: string, own: ReadonlyArray<string>): string | un
   return url && never(url, own) === undefined ? siteOf(url) : undefined
 }
 
-/** How far an agent gets on a site now; undefined where it doesn't. */
-export const reachOf = ({ limited, sites }: Settings, site: string): Reach | undefined =>
-  Object.hasOwn(sites, site) ? sites[site] : limited ? undefined : "act"
+/**
+ * How far an agent gets on a site now; undefined where it doesn't. `alone`: neither the person nor
+ * their answer began what it is at. Then it is the list alone that counts, and to read is the most,
+ * but where the person said otherwise.
+ */
+export const reachOf = (
+  { limited, sites, alone: also }: Settings,
+  site: string,
+  alone: boolean,
+): Reach | undefined => {
+  const listed = Object.hasOwn(sites, site) ? sites[site] : undefined
+  if (alone) return listed && (Object.hasOwn(also, site) ? listed : "read")
+  return listed ?? (limited ? undefined : "act")
+}
+
+/** What Chrome itself is to let this extension have for a site: that host, by either name. */
+export const hostsOf = (site: string): string[] => {
+  const host = site.replace(/:\d+$/, "")
+  return ["http", "https"].flatMap((how) => [`${how}://${host}/*`, `${how}://www.${host}/*`])
+}
+export const everywhere = ["http://*/*", "https://*/*"]
+
+/**
+ * Whether an address that Chrome connected to is at home or at work, whatever name led there: any name
+ * may lead to any address (192.168.1.1.nip.io, a router's own name).
+ */
+export function atHome(ip: string): boolean {
+  const four = /(?:^|:)(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(ip)
+  if (four) {
+    const [a, b] = [Number(four[1]), Number(four[2])]
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      a >= 224 ||
+      (a === 100 && b >= 64 && b < 128) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b < 32) ||
+      (a === 192 && b === 168)
+    )
+  }
+  const six = ip.replace(/^\[|\]$/g, "").toLowerCase()
+  // Nothing of the net is outside 2000::/3.
+  return !/^[23][\da-f]{3}:/.test(six)
+}

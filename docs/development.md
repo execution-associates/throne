@@ -232,22 +232,35 @@ granted to each caller.
     `src/browser/own.ts`), the page to the extension (`ui/src/browser/own.ts`), and neither decides
     anything. What holds is the extension's own (`rules.ts`), looked at before each step:
     - Only tabs of the group Throne, with a frame around the page while an agent is at it. Only sites of
-      the person's list, each Read only or May act; one that is wanted and not listed is asked for in a
-      window of the extension's. Places for sign-ins, mail and money come on the list only as they are
-      typed in.
-    - The list can be turned off, in the extension's window and by a press there alone: nothing that
-      Throne, an agent or a page says turns it. Also then there are no addresses at home or at work, no
-      page of Throne's own or the browser's, and no password, code or card number is typed.
-    - Stop agents in this browser ends it at once, and takes the tabs out of the group. So does closing
-      the group. What was done there is listed in the window, and kept in that browser alone.
-    - `test/own-chrome.test.ts` does all this in a whole Chrome. Settings › Connections tells how it
-      stands (`OwnChromePanel.ts`).
+      the person's list, each Read only or May act. Chrome itself lets it have no other: each site is
+      asked for with Chrome's own question as it comes on the list, and given back as it goes.
+    - A site that is wanted and not listed is asked for in a window of the extension's, one at a time;
+      after a no that agent asks for none for five minutes. Known places for sign-ins, mail and money
+      come on the list only as they are typed in; there are more than are known (`careful`).
+    - At what neither the person nor their answer began (a message to a bot, a mail, a job, another
+      agent) an agent only reads, on listed sites, and asks for none. The machine says whose word it is
+      (`Turns.byPerson`), and what isn't said counts as nobody's. A site can say "Also without you".
+    - The list can be turned off, by a press in the extension's window and Chrome's question after it:
+      nothing that Throne, an agent or a page says does it. It opens any site at the person's word alone.
+    - Never: addresses at home or at work, by what Chrome connected to and not by their name
+      (`atHome`; the request itself has gone by then), pages of Throne's own or the browser's, and typing
+      a password, code or card number. No picture is made there, as what the person typed would be on it.
+    - Only a page whose origin is Throne's may ask. A page that an agent made and that is kept at
+      Throne's address is shut off from the site (`sandbox`), and has the origin "null".
+    - Stop agents in this browser ends it at once, and takes the tabs out of the group. What was done
+      there is listed in the window, and kept in that browser alone. Disconnect leaves nothing.
+    - What is left open: with Read only, links are still followed as the person, so one that signs them
+      out does that; and a site can offer a download.
+    - `test/own-chrome.test.ts` does all this in a whole Chrome but Chrome's own question, which nobody
+      can answer there; `test/own-line.test.ts` is the way from the agent to it. Settings › Connections
+      tells how it stands (`OwnChromePanel.ts`).
   - What the site does for the extension:
     - `bun packages/cloud/scripts/extension.ts <folder> <the site's origin>` makes the folder, and says
       its id, which is made of the `key` in its manifest. Only pages of that origin may speak to it.
       The folder is packed and put into Chrome's store, whose review wants a sentence on each
       permission: `scripting` reads and presses in the tabs of the group, `tabs` and `tabGroups` find
-      and mark them, `storage` keeps the list, and the hosts are all as the person names the sites.
+      and mark them, `storage` keeps the list, `webRequest` tells which address a page came from, and
+      the hosts are optional: each is asked for as the person lists it.
     - The store gives a new item a key of its own: that one's public half then goes into the manifest,
       or the id is another than the one here.
     - `EXTENSION` is the id, as a variable of the Worker. Without it nothing of this is offered. The site

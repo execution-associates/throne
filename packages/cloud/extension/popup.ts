@@ -1,6 +1,6 @@
 // The extension's own window: what agents may do in this browser is said here, and nowhere else.
-import { change, forNow, log, own, settings } from "./kept.ts"
-import { careful, never, type Reach, siteOf, typedSite } from "./rules.ts"
+import { change, forNow, grant, log, own, settings, tidy } from "./kept.ts"
+import { careful, hostsOf, never, type Reach, siteOf, typedSite } from "./rules.ts"
 
 const at = <A extends HTMLElement>(id: string) => document.getElementById(id) as A
 /** By the person's own hand alone. */
@@ -70,7 +70,7 @@ async function draw(): Promise<void> {
   at<HTMLInputElement>("limited").checked = now.limited
   at("limit-says").textContent = now.limited
     ? "Only these sites."
-    : "Off: agents may open any site in the group Throne and act there, signed in as you are."
+    : "Off: at your word agents may open any site in the group Throne and act there, signed in as you are."
   at("sites").replaceChildren(
     ...Object.entries(now.sites)
       .toSorted(([a], [b]) => a.localeCompare(b))
@@ -84,11 +84,25 @@ async function draw(): Promise<void> {
                 sites: { ...(await settings()).sites, [name]: reach === "act" ? "read" : "act" },
               }),
           ],
+          ...(reach === "act"
+            ? [
+                [
+                  now.alone[name] ? "Also without you" : "Only at your word",
+                  async () => {
+                    const { [name]: had, ...rest } = (await settings()).alone
+                    await change({ alone: had ? rest : { ...rest, [name]: true } })
+                  },
+                ] as const,
+              ]
+            : []),
           [
             "Remove",
             async () => {
-              const { [name]: _, ...sites } = (await settings()).sites
-              await change({ sites })
+              const now = await settings()
+              const { [name]: _, ...sites } = now.sites
+              const { [name]: __, ...alone } = now.alone
+              await change({ sites, alone })
+              await tidy()
             },
           ],
         ),
@@ -107,8 +121,7 @@ async function draw(): Promise<void> {
           )),
   )
 }
-const put = (name: string, reach: Reach) => async () =>
-  change({ sites: { ...(await settings()).sites, [name]: reach } })
+const put = (site: string, reach: Reach) => () => grant({ site, reach })
 
 pressed("connect", async () => {
   const offer = await forNow<Offer | undefined>("offer", undefined)
@@ -121,12 +134,15 @@ pressed("connect", async () => {
     on: true,
     limited: true,
     sites: {},
+    alone: {},
   })
+  await tidy()
 })
 pressed("start", () => change({ on: true }))
 pressed("stop", () => change({ on: false }))
 pressed("leave", async () => {
-  await chrome.storage.local.set({ log: [], settings: undefined })
+  await chrome.storage.local.remove(["log", "settings"])
+  await tidy()
 })
 pressed("share", async () => {
   if (tab?.id === undefined) return
@@ -146,7 +162,17 @@ if (site !== undefined) {
 }
 // By its click: the change that follows is trusted whoever made that.
 at("limited").addEventListener("click", (event) => {
-  if (event.isTrusted) void change({ limited: at<HTMLInputElement>("limited").checked }).then(draw)
+  if (!event.isTrusted) return
+  void (async () => {
+    if (at<HTMLInputElement>("limited").checked) {
+      await change({ limited: true })
+      await tidy()
+      // Chrome may have taken back what the list has, too. It was given once: nobody is asked again.
+      const origins = Object.keys((await settings()).sites).flatMap(hostsOf)
+      if (origins.length > 0) await chrome.permissions.request({ origins }).catch(() => false)
+    } else await grant({ any: true })
+    await draw()
+  })()
 })
 at<HTMLFormElement>("add").addEventListener("submit", (event) => {
   event.preventDefault()

@@ -1,5 +1,5 @@
 // What the extension keeps in this browser, for its worker and its windows.
-import { fresh, type Settings } from "./rules.ts"
+import { everywhere, fresh, hostsOf, type Reach, type Settings } from "./rules.ts"
 
 export const settings = async (): Promise<Settings> => ({
   ...fresh,
@@ -21,7 +21,53 @@ export const log = async (): Promise<ReadonlyArray<Did>> =>
 export const forNow = async <A>(name: string, otherwise: A): Promise<A> =>
   ((await chrome.storage.session.get(name))[name] as A | undefined) ?? otherwise
 
-/** The hosts of Throne, which alone may speak to this extension. */
+/** Throne's own addresses, whose pages alone may speak to this extension. */
+export const origins = (): ReadonlyArray<string> =>
+  (chrome.runtime.getManifest().externally_connectable?.matches ?? []).map((one) =>
+    one.replace(/\/\*$/, ""),
+  )
+/**
+ * What the person pressed and Chrome asks them for: it may close the window that they pressed it in, so
+ * the worker does it once they have said yes (background.ts).
+ */
+export interface Wanted {
+  readonly site?: string
+  readonly reach?: Reach
+  /** Any site: the limit is turned off. */
+  readonly any?: true
+}
+export async function grant(wanted: Wanted): Promise<boolean> {
+  await chrome.storage.session.set({ wanted })
+  const yes = await chrome.permissions.request({
+    origins: wanted.site === undefined ? everywhere : hostsOf(wanted.site),
+  })
+  if (yes) await granted()
+  await chrome.storage.session.remove("wanted")
+  return yes
+}
+/** Chrome lets the extension have what was asked for last: now it counts. */
+export async function granted(): Promise<void> {
+  const wanted = await forNow<Wanted | undefined>("wanted", undefined)
+  if (!wanted) return
+  const { site, reach } = wanted
+  const all = site === undefined ? everywhere : hostsOf(site)
+  if (!(await chrome.permissions.contains({ origins: all }))) return
+  await chrome.storage.session.remove("wanted")
+  if (site !== undefined && reach)
+    await change({ sites: { ...(await settings()).sites, [site]: reach } })
+  else if (wanted.any) await change({ limited: false })
+}
+/** What is on no list is Chrome's to refuse again. */
+export async function tidy(): Promise<void> {
+  const { limited, sites } = await settings()
+  if (!limited) return
+  const kept = new Set(Object.keys(sites).flatMap(hostsOf))
+  const { origins: has = [] } = await chrome.permissions.getAll()
+  for (const one of has)
+    if (!kept.has(one)) await chrome.permissions.remove({ origins: [one] }).catch(() => false)
+}
+
+/** The hosts of Throne. */
 export const own = (): ReadonlyArray<string> =>
   (chrome.runtime.getManifest().externally_connectable?.matches ?? []).flatMap(
     (one) => URL.parse(one.replace(/\*$/, ""))?.hostname ?? [],

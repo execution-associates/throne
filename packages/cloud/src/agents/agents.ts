@@ -641,9 +641,12 @@ export class Agents {
       ...(own
         ? {
             own: {
-              ask: (asked: OwnAsked) => {
+              ask: async (asked: OwnAsked) => {
                 const its = agent()
-                return own.ask(address, its ? titleOf(its) : "An agent", asked)
+                const session = this.core.sessionAt(address)
+                // Whoever writes to a bot or an agent would else have it act there as the person.
+                const alone = !session || !(await this.turns.byPerson(session))
+                return own.ask(address, its ? titleOf(its) : "An agent", { ...asked, alone })
               },
               is: () => agent()?.labels[ownLabel] !== undefined,
               set: async (on: boolean) => {

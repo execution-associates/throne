@@ -6,16 +6,32 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import puppeteer, { type Browser, type Page } from "puppeteer-core"
-import { careful, fresh, never, reachOf, siteOf, typedSite } from "../extension/rules.ts"
+import {
+  atHome,
+  careful,
+  fresh,
+  hostsOf,
+  never,
+  reachOf,
+  siteOf,
+  typedSite,
+} from "../extension/rules.ts"
 import { extension, extensionId } from "../scripts/extension.ts"
 
 const html = (title: string, body: string) =>
   new Response(`<!doctype html><title>${title}</title><h1>${title}</h1>${body}`, {
     headers: { "content-type": "text/html" },
   })
+/** Where the test's sites are: another address than this machine's own, which is one at home. */
+const played = "127.0.0.2"
 const shop = { orders: 0, asked: [] as string[] }
-const sites = Bun.serve({
+const home = Bun.serve({
   hostname: "127.0.0.1",
+  port: 0,
+  fetch: () => html("Router", "<p>The router's own page.</p>"),
+})
+const sites = Bun.serve({
+  hostname: played,
   port: 0,
   async fetch(request) {
     const { pathname } = new URL(request.url)
@@ -41,7 +57,13 @@ const sites = Bun.serve({
 const site = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
-  fetch: () => html("Throne", ""),
+  // A page that an agent made and its person opens is at Throne's address too, shut off from the site.
+  fetch: (request) => {
+    const page = html("Throne", "")
+    if (new URL(request.url).pathname === "/api/jobs/report/ui")
+      page.headers.set("content-security-policy", "sandbox allow-scripts")
+    return page
+  },
 })
 const [executablePath] = new Bun.Glob("chrome/*/*/chrome").scanSync({
   cwd: join(homedir(), "browsers"),
@@ -53,7 +75,7 @@ let throne: Page
 beforeAll(async () => {
   if (!executablePath) throw new Error("Missing sandbox Chrome; run bun run setup")
   folder = mkdtempSync(join(tmpdir(), "throne-own-"))
-  await extension(join(folder, "extension"), [`http://127.0.0.1:${site.port}`])
+  await extension(join(folder, "extension"), [`http://127.0.0.1:${site.port}`], played)
   browser = await puppeteer.launch({
     executablePath,
     userDataDir: join(folder, "chrome"),
@@ -62,7 +84,7 @@ beforeAll(async () => {
       "--no-sandbox",
       // The test's sites are plain ones, which Chrome would ask its person about.
       "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode,HttpsFirstBalancedModeAutoEnable",
-      `--host-resolver-rules=MAP *.example.org 127.0.0.1:${sites.port}`,
+      `--host-resolver-rules=MAP home.example.org 127.0.0.1:${home.port}, MAP *.example.org ${played}:${sites.port}`,
     ],
   })
   throne = await browser.newPage()
@@ -71,6 +93,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await browser?.close()
   void sites.stop(true)
+  void home.stop(true)
   void site.stop(true)
   if (folder) rmSync(folder, { recursive: true, force: true })
 })
@@ -88,7 +111,14 @@ const sends = (page: Page, message: object) =>
     message,
   )
 const says = (what: object, agent = "t1") =>
-  sends(throne, { machine: "m1", account: "ann@example.org", agent, title: "Lamps", ...what })
+  sends(throne, {
+    machine: "m1",
+    account: "ann@example.org",
+    agent,
+    title: "Lamps",
+    alone: false,
+    ...what,
+  })
 const text = ({ value, error }: Got) => error ?? [value.says, value.page, value.no].join("\n")
 const refOf = (got: Got, name: string) =>
   Number([...text(got).matchAll(/\[(\d+)\] [^\n]*?"([^"]*)"/g)].find((one) => one[2] === name)?.[1])
@@ -151,9 +181,53 @@ test("which sites an agent may have, whatever anybody says", () => {
     "https://evil-example.org/",
     "https://a.example.org/",
   ])
-    expect(reachOf({ ...fresh, sites }, siteOf(new URL(one)))).toBeUndefined()
-  expect(reachOf({ ...fresh, sites }, siteOf(new URL("https://www.example.org/")))).toBe("act")
-  expect(reachOf(fresh, "constructor")).toBeUndefined()
+    expect(reachOf({ ...fresh, sites }, siteOf(new URL(one)), false)).toBeUndefined()
+  expect(reachOf({ ...fresh, sites }, siteOf(new URL("https://www.example.org/")), false)).toBe(
+    "act",
+  )
+  expect(reachOf(fresh, "constructor", false)).toBeUndefined()
+  // At what the person didn't begin it is the list alone, and to read, but where they said more.
+  const any = { ...fresh, sites, limited: false }
+  expect([reachOf(any, "b.example", false), reachOf(any, "b.example", true)]).toEqual([
+    "act",
+    undefined,
+  ])
+  expect(reachOf(any, "example.org", true)).toBe("read")
+  expect(reachOf({ ...any, alone: { "example.org": true } }, "example.org", true)).toBe("act")
+  // Whatever name led there.
+  for (const ip of [
+    "127.0.0.1",
+    "192.168.1.1",
+    "10.0.0.8",
+    "172.20.1.1",
+    "169.254.169.254",
+    "100.100.1.1",
+    "0.0.0.0",
+    "::1",
+    "[::1]",
+    "fe80::1",
+    "fd00::2",
+    "::ffff:192.168.0.1",
+  ])
+    expect([ip, atHome(ip)]).toEqual([ip, true])
+  for (const ip of [
+    "93.184.215.14",
+    "172.32.0.1",
+    "100.128.0.1",
+    "2606:2800:21f:cb07::1",
+    "::ffff:93.184.215.14",
+  ])
+    expect([ip, atHome(ip)]).toEqual([ip, false])
+})
+
+test("Chrome gives it no site by itself, and each that the person lists by name", async () => {
+  const out = join(folder, "as-given")
+  await extension(out, ["https://throne.example"])
+  const manifest = await Bun.file(join(out, "manifest.json")).json()
+  expect(manifest.host_permissions).toBeUndefined()
+  expect(manifest.optional_host_permissions).toEqual(["http://*/*", "https://*/*"])
+  expect(hostsOf("shop.example.org:8080")).toContain("https://shop.example.org/*")
+  expect(await Bun.file(join(out, "background.js")).text()).not.toContain(played)
 })
 
 test("nobody's agents get anywhere until the person says whose, and then on the sites they press", async () => {
@@ -214,10 +288,20 @@ test("with May act it types and presses; passwords stay the person's, and a site
   expect(text(await says({ do: "open", url: "https://shop.example.org" }))).toContain(
     "did not open",
   )
-  // The person says no: it isn't asked again at once.
+  // An address at home is none for an agent, whatever name led there.
+  const inside = says({ do: "open", url: "http://home.example.org" })
+  await allows("read")
+  expect(text(await inside)).toContain("at home or at work")
+  expect(text(await says({ do: "read" }))).not.toContain("router")
+  // The person says no: it isn't asked again at once, nor for another site, and one at a time.
   const again = says({ do: "open", url: "http://other.example.org" })
+  await Bun.sleep(300)
+  expect(text(await says({ do: "open", url: "http://a1.example.org" }, "t3"))).toContain(
+    "is being asked for other.example.org",
+  )
   await allows("no")
   expect(text(await again)).toContain("didn't put other.example.org on the list")
+  expect(text(await says({ do: "open", url: "http://a2.example.org" }))).toContain("didn't put a2")
   expect(text(await says({ do: "open", url: "http://other.example.org" }))).toContain("didn't put")
 }, 90_000)
 
@@ -228,6 +312,15 @@ test("only tabs of the group, no page but throne's asks, and nobody but the pers
   expect(await sends(other, { do: "hello", machine: "m1", account: "x" })).toEqual({
     error: expect.stringMatching(/no way to it|no answer/),
   })
+  // Nor has a page that an agent made and that is kept at Throne's own address.
+  const made = await browser.newPage()
+  await made.goto(`http://127.0.0.1:${site.port}/api/jobs/report/ui`)
+  expect(await made.evaluate(() => origin)).toBe("null")
+  for (const what of [{ do: "hello" }, { do: "read", agent: "t1", title: "Lamps", alone: false }])
+    expect(await sends(made, { machine: "m1", account: "somebody", ...what })).toEqual({
+      error: expect.stringMatching(/no way to it|no answer/),
+    })
+  await made.close()
   expect(text(await says({ do: "read" }, "t2"))).toContain("no tab for you")
   // What isn't one of the things to ask changes nothing.
   for (const what of [
@@ -242,9 +335,16 @@ test("only tabs of the group, no page but throne's asks, and nobody but the pers
     await Bun.sleep(200)
   })
   expect((await settings()).limited).toBe(true)
+  // Theirs is not enough by itself: Chrome asks for every site, and nobody has said yes to that.
   await popup((page) => page.click("#limited"))
-  expect((await settings()).limited).toBe(false)
-  // Off, any site: but never what is at home, throne's own or the browser's own.
+  expect((await settings()).limited).toBe(true)
+  // As once they have. Any site then, but never what is at home, throne's own or the browser's own.
+  await popup((page) =>
+    page.evaluate(async () => {
+      const { local } = (globalThis as any).chrome.storage
+      await local.set({ settings: { ...(await local.get("settings")).settings, limited: false } })
+    }),
+  )
   expect(text(await says({ do: "open", url: "http://other.example.org" }))).toContain(
     "What only its person",
   )
@@ -258,7 +358,11 @@ test("only tabs of the group, no page but throne's asks, and nobody but the pers
       url,
       expect.stringMatching(/Only (sites on the public web|web pages)|own pages/),
     ])
+  expect(text(await says({ do: "open", url: "http://other.example.org", alone: true }))).toContain(
+    "wasn't begun by them".replace("wasn't", "was not"),
+  )
   await popup((page) => page.click("#limited"))
+  expect((await settings()).limited).toBe(true)
   await other.close()
 }, 90_000)
 
@@ -272,5 +376,50 @@ test("stopped by one press, at once, also in the middle of something", async () 
     expect(text(await says(what))).toContain("turned agents off")
   // Turned on again it has no tab any more: the person's tabs are theirs alone.
   await popup((page) => page.click("#start"))
+  expect(text(await says({ do: "read" }))).toContain("no tab for you")
+}, 60_000)
+
+test("at what the person didn't begin an agent only reads, on listed sites, unless they said otherwise for one", async () => {
+  const got = await says({ do: "open", url: "http://shop.example.org", alone: true })
+  expect(text(got)).toContain("where you may only read")
+  const before = shop.orders
+  expect(text(await says({ do: "press", ref: refOf(got, "Order"), alone: true }))).toContain(
+    "only read",
+  )
+  expect(
+    text(
+      await says({ do: "type", ref: refOf(got, "How many"), text: "2", enter: true, alone: true }),
+    ),
+  ).toContain("neither the person nor their answer began")
+  // One that doesn't say is taken for that.
+  expect(text(await says({ do: "press", ref: refOf(got, "Order"), alone: undefined }))).toContain(
+    "only read",
+  )
+  // A site that isn't listed is not asked for.
+  expect(
+    text(await says({ do: "open", url: "http://other.example.org", alone: true }, "t5")),
+  ).toContain("aren't asked for it")
+  expect(shop.orders).toBe(before)
+  await popup(async (page) => {
+    for (const one of await page.$$("#sites button"))
+      if ((await one.evaluate((of) => of.textContent)) === "Only at your word") return one.click()
+  })
+  const now = await says({ do: "read", alone: true })
+  await says({ do: "press", ref: refOf(now, "Order"), alone: true })
+  expect(shop.orders).toBe(before + 1)
+}, 60_000)
+
+test("disconnected, nothing of it is left on: not the account, the list, the log or the tabs", async () => {
+  await says({ do: "open", url: "http://shop.example.org" })
+  await popup((page) => page.click("#leave"))
+  expect(await settings()).toBeUndefined()
+  expect((await says({ do: "hello" })).value).toMatchObject({ connected: false, on: false })
+  expect(text(await says({ do: "read" }))).toContain("turned agents off")
+  await popup(async (page) => {
+    expect(await page.$eval("#log", (one) => one.textContent)).toContain("Nothing yet")
+    // The same account begins with an empty list.
+    await page.click("#connect")
+  })
+  expect((await settings()).sites).toEqual({})
   expect(text(await says({ do: "read" }))).toContain("no tab for you")
 }, 60_000)

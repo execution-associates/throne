@@ -11,7 +11,7 @@ import { Ledger } from "./agents/ledger.ts"
 import { netOf } from "./shell/relay.ts"
 import type { Browser } from "./browser/browser.ts"
 import { Hours } from "./browser/hours.ts"
-import { OwnLink } from "./browser/own.ts"
+import { OwnLink, tag as ownTag } from "./browser/own.ts"
 import { askModel, type ModelCall, type ModelEnv } from "./agents/model.ts"
 import { Limits, type LimitsEnv, mostOf, type Refusal, type Seen, seen } from "./limits.ts"
 import { endLive, joinLive, type Live, tellLive } from "./agents/pages.ts"
@@ -299,7 +299,12 @@ export class Guard extends DurableObject<Env> {
   }
   /** A page that left: only of the shell's is there more to do than to be told. */
   async webSocketClose(socket: WebSocket): Promise<void> {
-    if (!this.ctx.getTags(socket).includes("shell")) return
+    const tags = this.ctx.getTags(socket)
+    if (tags.includes(ownTag)) {
+      const left = this.own.left(socket)
+      if (left !== undefined && !this.no()) await this.machine().ownLeft(left)
+    }
+    if (!tags.includes("shell")) return
     const page = this.shell.left(socket)
     if (page !== undefined && !this.no()) await this.machine().shellLeft(page)
   }

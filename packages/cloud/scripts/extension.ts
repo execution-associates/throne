@@ -16,7 +16,15 @@ export const extensionId = createHash("sha256")
   .slice(0, 32)
   .replaceAll(/./g, (digit) => String.fromCharCode(97 + Number.parseInt(digit, 16)))
 
-export async function extension(out: string, origins: ReadonlyArray<string>): Promise<void> {
+/**
+ * `played`: an address that a test has its sites at, which counts as one of the net's. They are let in
+ * from the start then, as nobody is there to answer Chrome.
+ */
+export async function extension(
+  out: string,
+  origins: ReadonlyArray<string>,
+  played = "",
+): Promise<void> {
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
   const built = await Bun.build({
@@ -24,6 +32,7 @@ export async function extension(out: string, origins: ReadonlyArray<string>): Pr
     outdir: out,
     target: "browser",
     format: "esm",
+    define: { PLAYED: JSON.stringify(played) },
   })
   if (!built.success) throw new AggregateError(built.logs, "the extension does not build")
   for (const name of ["allow.html", "popup.html", "look.css"])
@@ -41,6 +50,9 @@ export async function extension(out: string, origins: ReadonlyArray<string>): Pr
     JSON.stringify(
       {
         ...manifest,
+        ...(played === ""
+          ? {}
+          : { host_permissions: ["http://*.example.org/*", "https://*.example.org/*"] }),
         icons,
         externally_connectable: { matches: origins.map((one) => `${new URL(one).origin}/*`) },
       },

@@ -5,8 +5,8 @@
   "version": "0.1.0",
   "minimum_chrome_version": "126",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArrgPU6pY3UFZtyMnfOZ4iXd6pWpXXzXmuQpl+cO9XpdZlmYsQ6LvnKnkiIWGYvWFqCuVVepDVVsLrragwVTrXi0JMk9JGbi7Iuu2aTRPbObyvQ/a7Dnr83qRsyJqTUxiONhAKm8bnckCwVyTCCuCmOtwR9muMrRHO00n7V4+LVAUNqur24+/mHv7bkNWvwgBVaXmszL9Vm7jN6W6+1RodIZho0z5pwv/KtSOf7LxkRixDk6XW77I8fdhqXu23B7RT2NWcQXLQSotUPe6RkjLBgXV1NIts2vY+iOcwIJxiT2SJni9w0xKYVENVfZfAHHtJsspoHSdei8+wOjJEsQbUQIDAQAB",
-  "permissions": ["scripting", "storage", "tabs", "tabGroups"],
-  "host_permissions": ["http://*/*", "https://*/*"],
+  "permissions": ["scripting", "storage", "tabs", "tabGroups", "webRequest"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
   "incognito": "not_allowed",
   "background": { "service_worker": "background.js", "type": "module" },
   "action": { "default_popup": "popup.html", "default_title": "Throne" }

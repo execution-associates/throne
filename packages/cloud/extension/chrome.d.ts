@@ -22,6 +22,7 @@ declare namespace chrome {
   interface Area {
     get(name: string): Promise<Record<string, unknown>>
     set(what: Record<string, unknown>): Promise<void>
+    remove(names: string | string[]): Promise<void>
   }
   namespace runtime {
     const id: string
@@ -56,16 +57,33 @@ declare namespace chrome {
       createProperties?: { windowId: number }
     }): Promise<number>
     function ungroup(ids: number | number[]): Promise<void>
-    function captureVisibleTab(
-      window: number,
-      of: { format: "jpeg"; quality: number },
-    ): Promise<string>
+    const onRemoved: Event<(id: number) => void>
     const onCreated: Event<(tab: Tab) => void>
   }
   namespace tabGroups {
     function get(id: number): Promise<{ id: number; windowId: number }>
     function update(id: number, of: { title?: string; color?: string }): Promise<unknown>
     const onRemoved: Event<(group: { id: number }) => void>
+  }
+  namespace permissions {
+    interface Hosts {
+      origins: string[]
+    }
+    function contains(of: Hosts): Promise<boolean>
+    /** Chrome asks the person; only on a press of theirs, in a window of the extension's. */
+    function request(of: Hosts): Promise<boolean>
+    function remove(of: Hosts): Promise<boolean>
+    function getAll(): Promise<{ origins?: string[] }>
+    const onAdded: Event<() => void>
+    const onRemoved: Event<() => void>
+  }
+  namespace webRequest {
+    const onResponseStarted: {
+      addListener(
+        hear: (of: { tabId: number; url: string; ip?: string }) => void,
+        which: { urls: string[]; types: ["main_frame"] },
+      ): void
+    }
   }
   namespace windows {
     function create(of: {
@@ -74,7 +92,8 @@ declare namespace chrome {
       width: number
       height: number
       focused: boolean
-    }): Promise<unknown>
+    }): Promise<{ id?: number }>
+    const onRemoved: Event<(id: number) => void>
   }
   namespace scripting {
     function executeScript<A extends unknown[]>(of: {

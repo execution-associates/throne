@@ -361,6 +361,18 @@ export class Turns {
    * Whether an address may be read without the person's yes: one that they typed always, and a link
    * while there are any left for their last message. That one is counted here, before it is followed.
    */
+  /**
+   * Whether what it is at goes on the person's own word: they or their answer began it, and nobody
+   * else has said anything in it since but throne, that they gave the browser back.
+   */
+  async byPerson(session: string): Promise<boolean> {
+    if ((await this.session(session))?.alone !== 0) return false
+    const last = await this.deps.db.get<{ by: string }>(
+      "SELECT record->>'by' AS by FROM cloud_lines WHERE session=? AND record->>'by' IS NOT NULL AND coalesce(record->'message'->>'content','') NOT LIKE '[throne browser]%' ORDER BY n DESC LIMIT 1",
+      session,
+    )
+    return last !== undefined && persons.has(last.by)
+  }
   private async given(session: string, address: string): Promise<"typed" | "link" | undefined> {
     const { db } = this.deps
     const url = URL.parse(address)?.href
