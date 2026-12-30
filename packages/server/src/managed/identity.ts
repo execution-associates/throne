@@ -28,6 +28,7 @@ import {
   publicKeyOf,
   type Times,
   toBase64url,
+  tokenHash,
 } from "@throne/link"
 import { ownerId, type Person, personRule } from "../people.ts"
 
@@ -75,6 +76,54 @@ export interface Identity {
   readonly passkeys?: string
   /** How long it stays open, when its person chose other than the usual (talk.ts). */
   readonly times?: Times
+}
+
+/**
+ * What somebody else than the owner has here, in a file of its own. An older throne doesn't read it,
+ * so it knows none of their keys and refuses them; were they in `identity.json`, it would take them
+ * for the owner's. It says which identity it is of: after `throne leave` and a new `throne join`,
+ * also by an older throne, it is another's and counts for nothing.
+ */
+interface Guests {
+  readonly version: 1
+  readonly machine: string
+  /** A hash of the identity's secret. */
+  readonly of: string
+  readonly people: NonNullable<Identity["people"]>
+  readonly devices: ReadonlyArray<Device>
+}
+
+/** The two files of one identity, as the one that they are read as. */
+const together = (own: Identity, guests: Guests | undefined): Identity => {
+  const { people: _none, ...identity } = own
+  // One that says whose it is has no place in this file, and is never taken for the owner's.
+  const devices = identity.devices.filter((one) => one.person === undefined)
+  const theirs =
+    guests && guests.machine === own.machine && guests.of === tokenHash(own.secret)
+      ? guests
+      : undefined
+  return theirs
+    ? { ...identity, people: theirs.people, devices: [...devices, ...theirs.devices] }
+    : { ...identity, devices }
+}
+
+/** What goes into each file: whose a thing is says where it is written. */
+const apart = (identity: Identity): { own: Identity; guests: Guests | undefined } => {
+  const { people = [], devices, ...rest } = identity
+  const theirs = devices.filter((one) => one.person !== undefined)
+  return {
+    own: { ...rest, devices: devices.filter((one) => one.person === undefined) },
+    guests:
+      people.length === 0 && theirs.length === 0
+        ? undefined
+        : {
+            version: 1,
+            machine: identity.machine,
+            of: tokenHash(identity.secret),
+            people,
+            devices: theirs,
+          },
+  }
 }
 
 export const newIdentity = (site: string, name: string): Identity => ({
@@ -131,25 +180,56 @@ const tryLock = (fd: number): boolean => {
 export const isSame = (a: Identity, b: Identity): boolean =>
   a.site === b.site && a.machine === b.machine && a.token === b.token && a.secret === b.secret
 
+/** A file's content, or undefined where there is none. One that cannot be read throws. */
+const readJson = <A>(file: string): A | undefined => {
+  let text: string
+  try {
+    text = readFileSync(file, "utf8")
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return undefined
+    throw error
+  }
+  return JSON.parse(text) as A
+}
+
+/** Puts a file there whole, the person's alone. */
+const write = (file: string, content: object) => {
+  const next = `${file}.new`
+  rmSync(next, { force: true })
+  const fd = openSync(next, "wx", 0o600)
+  try {
+    writeFileSync(fd, `${JSON.stringify(content, null, 2)}\n`)
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+  renameSync(next, file)
+}
+
 export class IdentityFile {
   private readonly file: string
+  private readonly guests: string
   constructor(private readonly dir: string) {
     this.file = join(dir, "identity.json")
+    this.guests = join(dir, "guests.json")
   }
 
-  /** The identity, or undefined when this machine has none. A file that cannot be read throws. */
+  /**
+   * The identity, with its guests, or undefined when this machine has none. Where either file is
+   * there and cannot be read it throws: what is in one is nothing to go by without the other.
+   */
   read(): Identity | undefined {
-    let text: string
-    try {
-      text = readFileSync(this.file, "utf8")
-    } catch (error) {
-      if ((error as { code?: string }).code === "ENOENT") return undefined
-      throw error
-    }
-    const kept = JSON.parse(text) as Identity
-    if (kept.version !== 1 || siteOf(kept.site) !== kept.site || !Array.isArray(kept.devices))
+    const own = readJson<Identity>(this.file)
+    if (own === undefined) return undefined
+    if (own.version !== 1 || siteOf(own.site) !== own.site || !Array.isArray(own.devices))
       throw new Error("the link's identity file is not one this throne can read")
-    return kept
+    const guests = readJson<Guests>(this.guests)
+    if (
+      guests !== undefined &&
+      (guests.version !== 1 || !Array.isArray(guests.devices) || !Array.isArray(guests.people))
+    )
+      throw new Error("the link's file of guests is not one this throne can read")
+    return together(own, guests)
   }
 
   /**
@@ -172,17 +252,15 @@ export class IdentityFile {
       const now = this.read()
       const then = next(now)
       if (then === now) return
-      if (then === undefined) return rmSync(this.file, { force: true })
-      const file = `${this.file}.new`
-      rmSync(file, { force: true })
-      const fd = openSync(file, "wx", 0o600)
-      try {
-        writeFileSync(fd, `${JSON.stringify(then, null, 2)}\n`)
-        fsyncSync(fd)
-      } finally {
-        closeSync(fd)
+      if (then === undefined) {
+        rmSync(this.guests, { force: true })
+        return rmSync(this.file, { force: true })
       }
-      renameSync(file, this.file)
+      const { own, guests } = apart(then)
+      // The guests first: cut off between the two, a new identity has nobody's guests.
+      if (guests) write(this.guests, guests)
+      else rmSync(this.guests, { force: true })
+      write(this.file, own)
     } finally {
       closeSync(lock)
     }
@@ -207,13 +285,17 @@ export class IdentityFile {
     })
   }
 
-  /** Changes whenever the file does. */
+  /** Changes whenever either file does. */
   stamp(): string {
-    try {
-      const { ino, mtimeMs, size } = statSync(this.file)
-      return `${ino}:${mtimeMs}:${size}`
-    } catch {
-      return ""
+    const of = (file: string) => {
+      try {
+        const { ino, mtimeMs, size } = statSync(file)
+        return `${ino}:${mtimeMs}:${size}`
+      } catch {
+        return ""
+      }
     }
+    const [own, guests] = [of(this.file), of(this.guests)]
+    return own === "" && guests === "" ? "" : `${own} ${guests}`
   }
 }

@@ -248,6 +248,10 @@ function linkNow(dir: string) {
   return { state: status.connected ? "connected" : "not connected", sessions: status.sessions }
 }
 
+/** Whose a device is, where it is not the owner's. */
+const whoseIs = ({ people = [] }: Identity, { person }: Device) =>
+  person === undefined ? "" : ` (${people.find((one) => one.id === person)?.name ?? "nobody"}'s)`
+
 function devices(file: IdentityFile, dir: string, rest: ReadonlyArray<string>) {
   const kept = file.read()
   if (rest[0] === "remove") {
@@ -319,7 +323,7 @@ function devices(file: IdentityFile, dir: string, rest: ReadonlyArray<string>) {
   for (const one of kept.devices) {
     const now = sessions.filter((session) => session.device === one.id).length
     say(
-      `${one.id}  ${one.name}  ${one.kind === "assistant" ? `assistant (${one.level})` : (one.kind ?? "app")}  since ${new Date(one.addedAt).toISOString().slice(0, 10)}${now > 0 ? "  open now" : ""}`,
+      `${one.id}  ${one.name}${whoseIs(kept, one)}  ${one.kind === "assistant" ? `assistant (${one.level})` : (one.kind ?? "app")}  since ${new Date(one.addedAt).toISOString().slice(0, 10)}${now > 0 ? "  open now" : ""}`,
     )
   }
   if (kept.devices.length === 0) say("Nothing is let in.")

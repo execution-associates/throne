@@ -2313,9 +2313,13 @@ No header, argument or tool names a person.
   throne's own user. A bot's token and an agent's terminal (`x-throne-terminal`,
   which the agent says itself) tell whom the work is for, and all else is the
   owner's.
-- **Over the link**, each device in `identity.json` says whose it is; one without
-  is the owner's. A device of somebody who is not in the file's `people` is
-  refused, never taken for the owner's. A socket is heard as whoever opened it, to
+- **Over the link**, the owner's devices are in `identity.json`, and everybody
+  else's in `guests.json` beside it, which says whose each is and which identity
+  it belongs to. An older throne reads the first alone, so it refuses a guest's
+  keys instead of taking them for the owner's; after it has joined anew, the
+  guests are another identity's and count for nothing. Both are read and written
+  together (`IdentityFile`), under one lock and stamp. A device of somebody who
+  is not among the `people` there is refused, never taken for the owner's. A socket is heard as whoever opened it, to
   its end. As the file is read, throne is told that list (`ManagedDeps.letIn`),
   again if it could not be written; of a file that cannot be read it is told
   nothing, and the link lets nobody in meanwhile.
