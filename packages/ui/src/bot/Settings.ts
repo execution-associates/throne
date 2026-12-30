@@ -710,7 +710,7 @@ export const BotSettings = Html.component({
               {
                 title: "Gateway skills",
                 description:
-                  "Skills throne serves from Settings › Connections › MCP gateway › Skills. A tick saves at once. Restart the bot to apply changes.",
+                  "Skills throne serves from Connections › Skills. A tick saves at once. Restart the bot to apply changes.",
               },
               GrantEditor(h, {
                 key: `gateway-${name}`,

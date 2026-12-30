@@ -242,6 +242,32 @@ export async function run(s: System) {
   await page.goto(`${base}/now`)
   await press(".rail-toggle")
   await page.waitForSelector(".rail-strip")
+  // The fold is throne's: a page read afresh comes up folded.
+  await s.until(
+    async () => (await s.api<{ railFolded?: boolean }>("ui-state")).railFolded,
+    "the fold kept",
+  )
+  await page.reload()
+  await page.waitForSelector(".rail-strip")
+  await page.hover('.strip-menu[data-section="agents"]')
+  // A row's eye peeks from the menu, which stays open with the peek to its right.
+  const eye = `.strip-menu-popup .row-peek[href="/agent/${address}"]`
+  await page.waitForSelector(eye, { visible: true })
+  await page.hover(eye)
+  await page.waitForSelector(".peek .peek-body", { visible: true })
+  await Bun.sleep(600)
+  const [menuRight, peekLeft] = await page.evaluate(() => [
+    document.querySelector(".strip-menu-popup")!.getBoundingClientRect().right,
+    document.querySelector(".peek")!.getBoundingClientRect().left,
+  ])
+  assert.ok(peekLeft! >= menuRight!, `the peek (${peekLeft}) is beside the menu (${menuRight})`)
+  // Into the peek: the menu it came from stays, and the way back to its eyes with it.
+  await page.hover(".peek .peek-title")
+  await Bun.sleep(600)
+  await page.waitForSelector(eye, { visible: true })
+  await page.hover(eye)
+  await page.mouse.move(1000, 5)
+  await page.waitForFunction(() => !document.querySelector(".peek"))
   await page.hover('.strip-menu[data-section="agents"]')
   const row = await page.waitForSelector(`.menu a[href="/agent/${address}"]`, { visible: true })
   await row!.click()
@@ -346,6 +372,25 @@ export async function run(s: System) {
     ] === true
   // The pane beside shows the ask in the Chat's place until it shows its Files.
   await press('button[role="tab"][title^="Files"]')
+  // Its Files close and stay closed over a reload; + brings them back, after the Asks.
+  await press('.pane-tab-close[aria-label="Close Files"]')
+  await page.waitForSelector('.pane-tablist > [data-tab="files"]', { hidden: true })
+  await s.until(
+    async () =>
+      Object.values(
+        (await s.api<{ panes?: Record<string, { filesClosed?: boolean }> }>("ui-state")).panes ??
+          {},
+      ).some((pane) => pane.filesClosed === true),
+    "throne keeping the Files closed",
+  )
+  await page.reload()
+  await page.waitForSelector('.pane-add[aria-label="New tab"]', { visible: true })
+  assert.equal(await page.$('.pane-tablist > [data-tab="files"]'), null)
+  await press(".pane-add")
+  await press('xpath///*[@role="menuitem"][normalize-space()="Files"]')
+  await page.waitForSelector('.pane-tablist > [data-tab="asks"] + [data-tab="files"]', {
+    visible: true,
+  })
   await offered(true)
   await press('.chat-ask .ask-minimize[aria-expanded="true"]')
   await offered(false)

@@ -1,3 +1,4 @@
+import { pinnedRows } from "../docs/pinned.ts"
 import { offers } from "../machines/machines.ts"
 import { Mount, type View } from "effect/ui"
 import { keyLabel } from "../domain/shortcuts.ts"
@@ -8,7 +9,6 @@ import {
   finished,
   idOf,
   parkable,
-  pinnedOf,
   quiet,
   statusLine,
   rowTitleOf,
@@ -418,7 +418,7 @@ export const NowView = (h: Html.H<AppMessage>, model: AppModel) => {
   const loading = !world.fleetLoaded
   const focus = Math.min(model.focusCard, Math.max(0, count - 1))
   const meeting = shownMeeting(model)
-  const pinned = pinnedOf(world, model.pins)
+  const pinned = pinnedRows(model)
   const nowBody = h.div.class("now flex w-full max-w-page min-w-0 flex-col gap-4 px-page pt-4 pb-6")
   return h.div.class("view view-now ground flex min-h-full min-w-0 flex-col").children(
     // On a phone Now gets an app bar, for search, its "+" and what is pinned: each a tap away when the app opens.

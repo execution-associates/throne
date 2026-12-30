@@ -1,4 +1,4 @@
-// Settings › Connections, in the linked page alone: what this browser or app does with the machine
+// Settings › Server, in the linked page alone: what this browser or app does with the machine
 // it has open. Everything else about who gets in is decided at the machine's own terminal.
 import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"

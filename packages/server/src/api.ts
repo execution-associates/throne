@@ -165,7 +165,7 @@ import {
 } from "./parked.ts"
 import { channelArgs, channelsFromLabels, confirmDevChannels } from "./dev-channels.ts"
 import type { ParkedAgents, Seen } from "./parked.ts"
-import { botOfPin, pinActions, Pins } from "./pins.ts"
+import { botOfPin, libraryPins, pinActions, Pins } from "./pins.ts"
 import { gatewayEndpoint, ProfileError, profileEnv, Profiles } from "./profiles.ts"
 import { resolveRef } from "./secrets.ts"
 import { newSdkId, prepareSdkAgent } from "./sdk/agents.ts"
@@ -3220,6 +3220,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
       live: (address) => fleet().terminals.some((one) => one.live && one.address === address),
       bots: () => bots.names(),
       gone: unpinnable,
+      library: () => libraryPins(deps.store),
     }),
 
     // ---- parked agents ----------------------------------------------------------

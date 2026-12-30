@@ -44,7 +44,7 @@ const Draft = S.Struct({
   args: S.String,
   /** NAME=value a line. */
   env: S.String,
-  /** Names from Settings › Connections › Secrets, separated by spaces or commas. */
+  /** Names from Connections › Secrets, separated by spaces or commas. */
   secrets: S.String,
   cwd: S.String,
   host: S.String,
@@ -370,7 +370,7 @@ export const ServerForm = Html.component({
       s?.auth === auth && s.secretSet ? "Set. Leave blank to keep or enter a replacement. " : ""
     return h.form
       .class("flex min-w-0 flex-col gap-3")
-      .attr("aria-label", s ? "Edit server" : "Add server")
+      .attr("aria-label", s ? "Edit app" : "Add app")
       .on("submit", M.Submitted(), { preventDefault: true })
       .children(
         h.fieldset
@@ -426,7 +426,7 @@ export const ServerForm = Html.component({
                 field(
                   "secrets",
                   "Secrets",
-                  "Names from Settings › Connections › Secrets, separated by spaces. Each one reaches the command as the variable of that name.",
+                  "Names from Connections › Secrets, separated by spaces. Each one reaches the command as the variable of that name.",
                 ),
               stdio && field("cwd", "Working folder", "An absolute path. Blank: the home folder."),
               stdio &&
@@ -580,7 +580,7 @@ export const ServerForm = Html.component({
         h.div
           .class("flex gap-2")
           .children(
-            Button(h, { kind: "primary", type: "submit", label: "Save server", pending: m.saving }),
+            Button(h, { kind: "primary", type: "submit", label: "Save app", pending: m.saving }),
             Button(h, { kind: "quiet", label: "Cancel" })
               .disabled(m.saving)
               .on("click", M.ClickedCancel()),

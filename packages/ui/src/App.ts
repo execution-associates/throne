@@ -116,6 +116,7 @@ import {
   StartTerminal,
   TrustFolder,
   agentOrderKey,
+  SaveRail,
   LoadRemote,
   LoadRemotes,
   LoadSdkStream,
@@ -141,7 +142,6 @@ import { FIELD_GRAIN, FIELD_SURFACE, PLATE, STRENGTH, SURFACE } from "./domain/c
 import {
   agentById,
   botPin,
-  pinnedOf,
   endedById,
   attention,
   rowTitleOf,
@@ -315,7 +315,7 @@ import { ChatLoading, ChatOrLoading } from "./agent/ChatLoading.ts"
 import { currentQuestion, cardRefs, waitingKey } from "./now/Cards.ts"
 import { Creator, SaveDraft } from "./now/Creator.ts"
 import { inClaude } from "./embed/marker.ts"
-import { createDoc, docsChanged } from "./docs/client.ts"
+import { createDoc, docsChanged, libraryPinKey } from "./docs/client.ts"
 import { DocPage } from "./docs/DocPage.ts"
 import { FilePage } from "./files/FilePage.ts"
 import { LibraryPage } from "./docs/LibraryPage.ts"
@@ -349,7 +349,10 @@ import {
   type Place,
   placeOf,
   type SettingsSection,
+  type SetUnder,
   settingsRoute,
+  rowRoute,
+  connectionsRoute,
   askRoute,
   chatLinkOf,
   href,
@@ -357,7 +360,15 @@ import {
   docsRoute,
   onOther,
 } from "./routes.ts"
-import { sectionLabel, shown as shownSettings, shownSections } from "./settings/rows.ts"
+import {
+  hasConnections,
+  sectionLabel,
+  shown as shownSettings,
+  shownSections,
+} from "./settings/rows.ts"
+import { ConnectionsView } from "./connections/Connections.ts"
+import { watchApps } from "./connections/watch.ts"
+import { libraryPinRoute, pinnedRows, UnpinLibrary, watchLibraryPins } from "./docs/pinned.ts"
 import { SettingsView } from "./settings/Settings.ts"
 import { Help } from "./shell/Help.ts"
 import { endPeek, leavePeek, peekEnding, peekOpen, turnPeek } from "./domain/peek.ts"
@@ -696,6 +707,7 @@ const savePane = (page: string, change: PaneChange) =>
       ...("selected" in change ? { selected: change.selected ?? null } : {}),
       ...("hidden" in change ? { hidden: change.hidden ?? null } : {}),
       ...("filesView" in change ? { filesView: change.filesView ?? null } : {}),
+      ...("filesClosed" in change ? { filesClosed: change.filesClosed ?? null } : {}),
       ...("file" in change
         ? {
             file:
@@ -723,6 +735,8 @@ const showTab = (
     tabs,
     selected: tab,
     ...extra,
+    // Said outright before throne's state is read, which may hold them closed.
+    ...(tab === "files" && (pane?.filesClosed || !model.uiStateRead) ? { filesClosed: false } : {}),
     // Shown from here on, until the person puts it away: closing a tab never does.
     ...(pane?.hidden === false ? {} : { hidden: false }),
   }
@@ -734,8 +748,8 @@ const showTab = (
 }
 
 /**
- * The page's pane without `tab` (never a view's): its neighbour shown, and
- * nothing left expanded once only its Files are left.
+ * The page's pane without `tab` (a view's only when it is the Files): its
+ * neighbour shown, and nothing left expanded once no more than its Files are left.
  */
 const closeTab = (
   model: AppModel,
@@ -743,14 +757,15 @@ const closeTab = (
   tab: string,
 ): { readonly next: AppModel; readonly kept: PaneChange } => {
   const tabs = paneTabs(model, page)
-  if (isView(tab) || !tabs.includes(tab)) return { next: model, kept: {} }
+  if ((isView(tab) && tab !== "files") || !tabs.includes(tab)) return { next: model, kept: {} }
   const pane = model.panes[page]
   const after = withoutTab(tabs, tab, shownTab(tabs, pane))
   const bare = after.tabs.every((one) => one === "files")
   const kept: PaneChange = {
     tabs: after.tabs,
     selected: after.selected,
-    // Shown, it stays shown with its Files: only the person puts it away.
+    ...(tab === "files" ? { filesClosed: true } : {}),
+    // Shown, it stays shown, and its + with it: only the person puts it away.
     ...(sideOpen(pane, tabs) && !sideOpen(pane, after.tabs) ? { hidden: false } : {}),
   }
   const next = withPane(model, page, {
@@ -789,7 +804,12 @@ const waitingRoute = (one: Waiting): AppRoute =>
 /** The pages of one thing, which is on one machine. The lists hold every machine's. */
 const ofOneThing: ReadonlySet<Place["kind"]> = new Set(["doc", "page", "job", "run"])
 /** The pages that every machine has one of: these lead to another machine's. */
-const ofEachMachine: ReadonlySet<Place["kind"]> = new Set(["jobNew", "log", "settings"])
+const ofEachMachine: ReadonlySet<Place["kind"]> = new Set([
+  "jobNew",
+  "log",
+  "settings",
+  "connections",
+])
 /** The same page of another machine. */
 const sameOn = (route: AppRoute): AppRoute => {
   const { kind } = placeOf(route)
@@ -915,11 +935,18 @@ export const paletteItems = (model: AppModel): ReadonlyArray<PaletteItem> => {
       group: "Settings",
     })
   }
+  if (hasConnections())
+    items.push({
+      id: "connections",
+      label: "Connections",
+      hint: "Apps, secrets, access and skills",
+      group: "Settings",
+    })
   for (const row of shownSettings()) {
     items.push({
       id: `settings:${row.section}/${row.id}`,
       label: row.id === "advanced" ? `Advanced: ${row.words.join(", ")}` : row.title,
-      hint: `${sectionLabel(row.section)} settings`,
+      hint: row.section === "connections" ? "Connections" : `${sectionLabel(row.section)} settings`,
       group: "Settings",
     })
   }
@@ -1010,6 +1037,18 @@ const menuItemsOf = (
   const folded = raw === "agentf" || raw === "botf"
   const kind = folded ? raw.slice(0, -1) : raw
   const here = placeOf(model.route)
+  if (kind === "pane-add") {
+    const host = hostOf(model.world, id)
+    return {
+      label: "New tab",
+      items: [
+        ...(host !== undefined && hasTerminals()
+          ? [{ id: "terminal", label: "New terminal", danger: false }]
+          : []),
+        { id: "files", label: "Files", danger: false },
+      ],
+    }
+  }
   if (kind === "new")
     return {
       label: "New",
@@ -1190,6 +1229,18 @@ const menuItemsOf = (
         : [],
     }
   }
+  if (kind === "library") {
+    const pin = model.libraryPins.find((one) => libraryPinKey(one) === id)
+    return {
+      label: pin?.title ?? "Pinned",
+      items: pin
+        ? [
+            { id: "open", label: "Open", danger: false },
+            { id: "unpin", label: "Unpin", danger: false },
+          ]
+        : [],
+    }
+  }
   // A settled ask under Done: the way to who asked, back to life when it has ended.
   if (kind === "ask") {
     const item = doneItems(together(model).world).find(
@@ -1340,6 +1391,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   now,
   narrow: false,
   railOpen: true,
+  railSaving: 0,
   beforeSettings: null,
   beforeLibrary: null,
   jobTabs: {},
@@ -1447,6 +1499,8 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   themeAgents: {},
   importProblems: [],
   jobRuns: null,
+  libraryPins: [],
+  appsWaiting: 0,
   made: 0,
 })
 
@@ -1744,12 +1798,23 @@ export const App = Html.component({
     }
     /** The pins on screen, and how a new order of them is kept: the page's, where there are several machines. */
     const shownPins = () => {
-      const all = together(model)
-      return pinnedOf(all.world, all.pins).map((one) => one.key)
+      return pinnedRows(together(model)).map((one) => one.key)
     }
     const orderPins = (base: AppModel, order: ReadonlyArray<string>) =>
       several(base)
-        ? keepPage(base, { pins: order.map((key) => kept(base, key)) })
+        ? keepPage(base, {
+            // One of a machine that is away for now keeps its place after these.
+            pins: [
+              ...new Set([
+                ...order.map((key) => kept(base, key)),
+                ...(base.world.page?.pins ?? []).filter((key) =>
+                  base.world.others?.some(
+                    (one) => one.at !== "open" && one.id === keyOff(key).machine,
+                  ),
+                ),
+              ]),
+            ],
+          })
         : reorderPins(base, [...order, ...base.pins.filter((one) => !order.includes(one))])
     /** The world's asks once throne learns of `ask`: held while open, kept for Done once settled. */
     const asksWith = (ask: Ask, now: number): Partial<World> => {
@@ -1861,10 +1926,10 @@ export const App = Html.component({
     }
 
     /** Puts a peek on screen. One that is kept counts at once as having looked at its agent. */
-    const showPeek = (stage: "shown" | "kept", target: string) => {
+    const showPeek = (stage: "shown" | "kept", target: string, from = model.peek?.from) => {
       const next: AppModel = {
         ...model,
-        peek: { target, stage },
+        peek: { target, stage, ...(from === undefined ? {} : { from }) },
         peekSaw: model.peek === null ? {} : model.peekSaw,
         menu: null,
       }
@@ -2226,6 +2291,8 @@ export const App = Html.component({
       if (model.narrow)
         return $.set(withPane(base, page, { phone: paneShown(model, page) ? "agent" : "side" }))
       const hidden = paneShown(model, page)
+      // Brought back with no tab left, it shows its Files again.
+      if (!hidden && paneTabs(model, page).length === 0) return openTab(page, "files")
       return $.set(withPane(base, page, { hidden, expanded: undefined })).run(
         savePane(page, { hidden }),
       )
@@ -2525,9 +2592,21 @@ export const App = Html.component({
         const back = world.usageAvailable === "absent" ? seen : seen.run(LoadUsage.make())
         return world.chat === "absent" ? back : back.run(LoadAsks.make({ rev }))
       }
+      case "SavedRail": {
+        const saved = { ...model, railSaving: model.railSaving - 1 }
+        return message.error === undefined
+          ? $.set(saved)
+          : notice(saved, `The sidebar's state was not kept: ${message.error}`)
+      }
       case "ToggledRail": {
         // An open menu or tip goes with the sidebar it was on.
-        const step = $.set({ ...model, railOpen: !model.railOpen, tip: null })
+        const step = $.set({
+          ...model,
+          railOpen: !model.railOpen,
+          railSaving: model.railSaving + 1,
+          tip: null,
+          peek: leavePeek(model.peek),
+        }).run(SaveRail.make({ folded: model.railOpen }))
         return model.narrow
           ? step
           : step.viewTransition([model.railOpen ? "rail-close" : "rail-open"])
@@ -2565,10 +2644,16 @@ export const App = Html.component({
               ? $.set(closed).run(go(doneAskRoute(ask.ask)))
               : $.set(closed)
           }
-          case "settings":
+          case "connections":
+            return $.set(closed).run(go(connectionsRoute()))
+          case "settings": {
+            const [under, row] = rest.split("/") as [SetUnder, string?]
             return $.set(closed).run(
-              go(settingsRoute(...(rest.split("/") as [SettingsSection, string?]))),
+              go(
+                row === undefined ? settingsRoute(under as SettingsSection) : rowRoute(under, row),
+              ),
             )
+          }
           case "ask": {
             const ask = everyAsk(world).find((one) => one.id === rest)
             return ask ? land(askRoute(ask)) : $.set(closed)
@@ -2622,7 +2707,12 @@ export const App = Html.component({
           ? model
           : $.set({
               ...model,
-              peek: { target: message.target, stage: "waiting" },
+              ...(message.from === undefined ? {} : { tip: `strip:${message.from}` }),
+              peek: {
+                target: message.target,
+                stage: "waiting",
+                ...(message.from === undefined ? {} : { from: message.from }),
+              },
               peekSaw: model.peek === null ? {} : model.peekSaw,
             })
       case "RestedOnPeek":
@@ -2633,9 +2723,14 @@ export const App = Html.component({
         return model.peek?.target === message.target && model.peek.stage !== "kept"
           ? $.set({
               ...model,
+              ...(message.from === undefined ? {} : { tip: `strip:${message.from}` }),
               peek:
                 message.onto !== null
-                  ? { target: message.onto, stage: "waiting" }
+                  ? {
+                      target: message.onto,
+                      stage: "waiting",
+                      ...(message.from === undefined ? {} : { from: message.from }),
+                    }
                   : leavePeek(model.peek),
             })
           : model
@@ -2655,11 +2750,12 @@ export const App = Html.component({
         return $.set({ ...model, menu: { target, x, y, n, keys }, menus: n })
       }
       case "KeptPeek": {
-        const kept = showPeek("kept", message.target)
+        const kept = showPeek("kept", message.target, message.from)
         return kept.run(FocusLanding.make({ key: peekLanding(message.target), pane: null }))
       }
       case "LeftForPeeked": {
         const { target } = message
+        const tip = model.tip?.startsWith("strip:") === true ? null : model.tip
         // Put away until the pointer has left the button, which it is still on: neither this
         // peek nor another row's shows under it before that. One not on screen has no way out.
         const peek: AppModel["peek"] =
@@ -2669,13 +2765,13 @@ export const App = Html.component({
         const open = (step: ReturnType<typeof $.set>, route: AppRoute) =>
           AppRoute.print(route) === AppRoute.print(model.route) ? step : step.run(go(route))
         if (target.startsWith("bot:"))
-          return open($.set({ ...model, peek }), botRoute(target.slice("bot:".length)))
+          return open($.set({ ...model, peek, tip }), botRoute(target.slice("bot:".length)))
         const terminal = agentById(world, target.slice("agent:".length))
-        if (terminal === undefined) return $.set({ ...model, peek })
+        if (terminal === undefined) return $.set({ ...model, peek, tip })
         const host = splitHost(model, terminal)
         return host === undefined
-          ? open($.set({ ...model, peek }), agentRoute(idOf(terminal)))
-          : open(openChild({ ...model, peek }, host, terminal.address), agentRoute(idOf(host)))
+          ? open($.set({ ...model, peek, tip }), agentRoute(idOf(terminal)))
+          : open(openChild({ ...model, peek, tip }, host, terminal.address), agentRoute(idOf(host)))
       }
       case "SawPeeked": {
         const terminal = model.peek?.target === message.target ? peekUnread(model) : undefined
@@ -2714,6 +2810,8 @@ export const App = Html.component({
       case "ChoseMenu": {
         const [raw = "", id = ""] = message.target.split(/:(.*)/s)
         const kind = raw === "agentf" || raw === "botf" ? raw.slice(0, -1) : raw
+        if (kind === "pane-add")
+          return message.id === "files" ? openTab(id, "files") : newTerminal(id)
         if (kind === "new") {
           const closed = { ...model, menu: null }
           const [what = "", on] = message.id.split("@")
@@ -2822,6 +2920,16 @@ export const App = Html.component({
               renaming: { id: `child:${id}`, draft: renameDraft(child) },
             })
           return $.set({ ...model, menu: null })
+        }
+        if (kind === "library") {
+          const chosen = model.libraryPins.find((one) => libraryPinKey(one) === id)
+          if (chosen === undefined) return $.set(model)
+          return message.id === "unpin"
+            ? $.set({
+                ...model,
+                libraryPins: model.libraryPins.filter((one) => one !== chosen),
+              }).run(UnpinLibrary.make({ pin: chosen }))
+            : $.set(model).run(go(libraryPinRoute(chosen)))
         }
         if (kind === "ask") {
           const item = doneItems(together(model).world).find(
@@ -3178,6 +3286,14 @@ export const App = Html.component({
           ),
           readAt: {},
         })
+      case "ReadLibraryPins":
+        return Equal.equals(message.pins, model.libraryPins)
+          ? model
+          : $.set({ ...model, libraryPins: message.pins })
+      case "CountedApps":
+        return message.waiting === model.appsWaiting
+          ? model
+          : $.set({ ...model, appsWaiting: message.waiting })
       case "TickedReads": {
         const rev = world.askRev + 1
         const next = withWorld({ askRev: rev })
@@ -3684,6 +3800,9 @@ export const App = Html.component({
           minimizedAsks: { ...message.minimizedAsks, ...minimizing },
           folded: message.folded,
           agentOrder: message.agentOrder ?? "priority",
+          // A fold made here and not yet kept stays as it was made.
+          railOpen:
+            model.railSaving > 0 || several(model) ? model.railOpen : message.railFolded !== true,
           agentView: { ...message.agentView, ...saving },
           newAgentView: message.newAgentView ?? "chat",
           panes,
@@ -4643,8 +4762,6 @@ export const App = Html.component({
       case "ClosedPaneTab": {
         const address = addressOf(message.tab)
         if (address !== null) return closeChild(address)
-        // Its Files are always there, its Asks while any are open.
-        if (isView(message.tab)) return model
         const { next, kept } = closeTab(model, message.page, message.tab)
         return $.set(next).run(savePane(message.page, kept))
       }
@@ -5763,6 +5880,13 @@ export const App = Html.component({
           ),
         ),
       ),
+    model.visible && watchLibraryPins,
+    // The mark on Connections: soon out after the sign-in that clears it, else now and then.
+    model.visible &&
+      hasConnections() &&
+      watchApps(model.appsWaiting > 0 ? "3 seconds" : "30 seconds", (waiting) =>
+        AppMessage.CountedApps({ waiting }),
+      ),
     // So a card dismissed on another device goes away here too.
     model.visible &&
       Subscription.make("reads", readsEvery, (every) =>
@@ -5871,7 +5995,7 @@ export const App = Html.component({
       Subscription.make(
         `peek-left-${model.peek.stage === "shown" ? "shown" : "button"}`,
         model.peek.target,
-        (target) => leftPeek(target, model.peek?.stage === "shown"),
+        (target) => leftPeek(target, model.peek?.stage === "shown", model.peek?.from),
       ),
     peekOpen(model.peek) && Subscription.make("peek-escape", model.peek.target, () => escapedPeek),
     // A finished turn it has shown for a few seconds is seen; one that ends meanwhile has its own.
@@ -5945,9 +6069,10 @@ export const App = Html.component({
       Subscription.make("record-shortcut", recordingKeys(model)!, (id) => recordShortcut(id)),
     recordingKeys(model) === null &&
       HtmlSubscription.keySequences([
-        // g then a letter: the two places.
+        // g then a letter: the places.
         { keys: ["g", "n"], message: AppMessage.ClickedGo({ route: nowRoute }) },
         { keys: ["g", "l"], message: AppMessage.ClickedGo({ route: docsRoute }) },
+        { keys: ["g", "c"], message: AppMessage.ClickedGo({ route: connectionsRoute() }) },
         { key: "?", message: model.help ? AppMessage.ClosedHelp() : AppMessage.OpenedHelp() },
         // The ⌘/Ctrl shortcuts, on the person's keys (domain/shortcuts.ts).
         ...shortcutRows(model),
@@ -6286,6 +6411,8 @@ export const App = Html.component({
         }
         case "settings":
           return SettingsView(h, model, place.section, place.row)
+        case "connections":
+          return ConnectionsView(h, model, place)
         case "jobs":
           return JobsIndex(h, {
             key: "jobs",
@@ -6848,8 +6975,10 @@ const catchUpPages = (model: AppModel, kept: Readonly<Record<string, PaneKept>> 
     if (!pane.pages) continue
     const known = model.panes[page]?.pages
     let latest: string | undefined
-    for (const id in pane.pages) {
-      const opened = pane.pages[id]!
+    // Oldest first, so the newest ends up at the far left.
+    for (const [id, opened] of Object.entries(pane.pages).toSorted(
+      ([, a], [, b]) => (a.openedAt ?? 0) - (b.openedAt ?? 0),
+    )) {
       if (opened.openedAt === undefined || opened.openedAt <= (known?.[id]?.openedAt ?? -1))
         continue
       const tab = pageTab(id)

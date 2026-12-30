@@ -1,3 +1,4 @@
+import { LibraryPin } from "./docs/client.ts"
 import { StoredPage } from "./docs/client.ts"
 import { UiSchema } from "effect/ui"
 import {
@@ -50,11 +51,15 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChoseMenu: { target: Schema.String, id: Schema.String },
   DismissedMenu: { n: Schema.Number },
   /** The pointer came onto a sidebar row's peek button (shell/Peek.ts). */
-  EnteredPeek: { target: Schema.String },
+  EnteredPeek: { target: Schema.String, from: Schema.optionalKey(Schema.String) },
   /** It stayed there long enough. */
   RestedOnPeek: { target: Schema.String },
   /** The pointer left it, for another row's peek button when `onto` names one. */
-  LeftPeek: { target: Schema.String, onto: Schema.NullOr(Schema.String) },
+  LeftPeek: {
+    target: Schema.String,
+    onto: Schema.NullOr(Schema.String),
+    from: Schema.optionalKey(Schema.String),
+  },
   /** Something in it was clicked or took the focus: it is kept. */
   UsedPeek: { target: Schema.String },
   /** The peek's ☰ was pressed: it is kept, with its row's menu open over it. At 0, 0 from the keyboard. */
@@ -65,7 +70,7 @@ export const AppMessage = UiSchema.TaggedEnum({
     keys: Schema.optionalKey(Schema.Boolean),
   },
   /** The button was tapped, or pressed from the keyboard: the peek stays until it is closed. */
-  KeptPeek: { target: Schema.String },
+  KeptPeek: { target: Schema.String, from: Schema.optionalKey(Schema.String) },
   /** The button was clicked with a mouse: its page opens, as from the rest of its row. */
   LeftForPeeked: { target: Schema.String },
   /** A finished turn was on screen in the peek long enough to have been read. */
@@ -132,6 +137,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** Opens one that waits for the person's passkey. */
   UnlockedMachine: { machine: Schema.String },
   TickedReads: {},
+  ReadLibraryPins: { pins: Schema.Array(LibraryPin) },
+  CountedApps: { waiting: Schema.Number },
   /** `pins`: what is pinned to the sidebar, when it was read too. */
   LoadedSeen: {
     marks: Schema.Number,
@@ -199,9 +206,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedHelp: {},
   ChangedHelpQuery: { value: Schema.String },
   ToggledAgentOrder: {},
+  /** The sidebar's fold is kept. */
+  SavedRail: { error: Schema.optionalKey(Schema.String) },
   LoadedUiState: {
     folded: Schema.Record(Schema.String, Schema.Boolean),
     agentOrder: Schema.NullOr(Schema.Literals(["priority", "grouped"])),
+    railFolded: Schema.optionalKey(Schema.Boolean),
     /** Each agent's Chat or Terminal as throne keeps it, by agent id. */
     agentView: Schema.optionalKey(
       Schema.Record(Schema.String, Schema.Literals(["chat", "terminal"])),

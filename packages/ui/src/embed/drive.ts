@@ -12,7 +12,7 @@ import { differs, picture } from "./picture.ts"
 import { elementOf, glow, inView, outline, scroller, stage, withText } from "./outline.ts"
 
 const paths =
-  "/now, /agents, /agent/ID (a machine's: /agent/laptop~t7), /agent/ID/changes, /bots, /bot/NAME, /bot/NAME/(chat|jobs|setup), /jobs, /jobs/NAME (its UI when it has one, else its overview), /jobs/NAME/(ui|overview|code|runs|triggers|settings), /jobs/webhooks, /scripts, /services, /runs, /library, /library/ID (a doc), /library/page/OWNER/ID (a page an agent opened), /log, /settings, /settings/(appearance|agents|models|notifications|connections|server)"
+  "/now, /agents, /agent/ID (a machine's: /agent/laptop~t7), /agent/ID/changes, /bots, /bot/NAME, /bot/NAME/(chat|jobs|setup), /jobs, /jobs/NAME (its UI when it has one, else its overview), /jobs/NAME/(ui|overview|code|runs|triggers|settings), /jobs/webhooks, /scripts, /services, /runs, /library, /library/ID (a doc), /library/page/OWNER/ID (a page an agent opened), /connections, /connections/(apps|secrets|access|skills|gateway), /connections/apps/ID, /connections/throne/(browser|calendar|cloudflare), /log, /settings, /settings/(appearance|agents|models|notifications|server)"
 
 const reads = { readOnlyHint: true, openWorldHint: false } as const
 const tool = (
@@ -86,12 +86,17 @@ const pages: ReadonlyArray<Named> = (
     ["Library", "/library"],
     ["Docs", "/library"],
     ["Log", "/log"],
+    ["Connections", "/connections"],
+    ["Apps", "/connections"],
+    ["MCP gateway", "/connections"],
+    ["Secrets", "/connections/secrets"],
+    ["Access", "/connections/access"],
+    ["Skills", "/connections/skills"],
     ["Settings", "/settings"],
     ["Appearance settings", "/settings/appearance"],
     ["Agents settings", "/settings/agents"],
     ["Models settings", "/settings/models"],
     ["Notifications settings", "/settings/notifications"],
-    ["Connections settings", "/settings/connections"],
     ["Server settings", "/settings/server"],
   ] as const
 ).map(([name, path]) => ({ kind: "page", name, path }))

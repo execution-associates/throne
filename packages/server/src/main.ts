@@ -2210,6 +2210,12 @@ const everyAction: ReadonlyArray<ThroneAction> = [
       }
       return by
     },
+    apps: () => {
+      const by = new Map<string, string[]>()
+      for (const { id, secrets } of gateway.registry.all())
+        for (const name of secrets ?? []) by.set(name, [...(by.get(name) ?? []), id])
+      return by
+    },
     // A dev server (THRONE_RUNNER=0) leaves handing them over to the throne that runs the loops.
     changed: () => (runsLoops ? networkSecrets.changed() : Promise.resolve()),
   }),

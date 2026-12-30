@@ -295,6 +295,8 @@ test("whoever was let in has settings, devices and a chat of their own, and the 
   await hers(() => http("PATCH", "ui-state", { draft: "hers", folded: { agents: true } }))
   expect((await hers(read)).draft).toBe("hers")
   expect(await read()).toMatchObject({ draft: "mine", folded: {} })
+  await hers(() => http("PATCH", "ui-state", { railFolded: true }))
+  expect([(await hers(read)).railFolded, (await read()).railFolded]).toEqual([true, undefined])
 
   const appearance = async () => (await http("GET", "appearance")).json.appearance
   const was = await appearance()

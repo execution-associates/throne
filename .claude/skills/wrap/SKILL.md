@@ -65,7 +65,20 @@ For behavior changes, include in the review whether the changed workflow is cove
 bun run verify
 ```
 
-This is the single release gate. It includes the browser journeys in the server tests and prints the output of failed jobs. Do not run a separate end-to-end suite or substitute a subset. If anything fails, fix it here, commit, and run verification again. Never on main. It ends with `verified: <hash>`. When the same files were verified while the work was being finished (CLAUDE.md asks for that), it takes seconds: a commit, the version and the release notes do not undo it, while a review's fix or anything new from main does. The stamp is also what lets step 5 build without running them a second time, so nothing but those is committed after it.
+This is the release gate (or, on a busy titan, ci: below). It includes the browser journeys in the server tests and prints the output of failed jobs. Do not run a separate end-to-end suite or substitute a subset. If anything fails, fix it here, commit, and run verification again. Never on main. It ends with `verified: <hash>`. When the same files were verified while the work was being finished (CLAUDE.md asks for that), it takes seconds: a commit, the version and the release notes do not undo it, while a review's fix or anything new from main does. The stamp is also what lets step 5 build without running them a second time, so nothing but those is committed after it.
+
+### When titan is too busy to pass it
+
+A starved titan fails the suite with timeouts, in tests the change never touched and different ones from run to run. Don't run it a third time: once a second run fails that way, let GitHub be the gate. Its `ci` workflow runs the same jobs, in four parts side by side on machines of their own.
+
+```bash
+git push -u origin "$feature"
+gh pr create --base main --head "$feature" --title "<one line>" --body "<what changed>"   # or the one already open
+gh pr checks "$feature" --watch --fail-fast   # in the background, about 15 minutes; "no checks reported" right after a push: wait a minute
+bun run verify --from-ci                      # stamps this tree, so step 5 builds without the suite
+```
+
+A failure in ci is a real one until shown otherwise: read it (`gh run view <id> --log-failed`), fix it, commit and push. `--from-ci` refuses a branch that lacks main's latest, so after a merge of main, push and wait again. An assertion that fails the same way on titan is not starvation: fix it before opening the pull request. Step 4's merge closes the pull request.
 
 ## 4. Land, under the lock
 
@@ -86,7 +99,7 @@ git fetch origin
 git merge-base --is-ancestor origin/main HEAD && echo current
 ```
 
-Anything `git status` lists was part of what was verified and would not land: release the lock, commit it or move it away, and verify again. When it prints `current`, main has not moved since step 1 and what was verified is final: merge it. Otherwise main moved, and the tree must be merged and verified again. Release the lock first (`rm -rf "$LOCK"`), so the wraps behind this one land while it verifies. Then `git merge origin/main`, make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted (another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists), commit, `bun run verify`, and take the lock again from the top of this step. Review again only a conflict resolved by hand. After two such misses, the third pass keeps the lock while it merges and verifies, so a busy main cannot starve this wrap. Then:
+Anything `git status` lists was part of what was verified and would not land: release the lock, commit it or move it away, and verify again. When it prints `current`, main has not moved since step 1 and what was verified is final: merge it. Otherwise main moved, and the tree must be merged and verified again. Release the lock first (`rm -rf "$LOCK"`), so the wraps behind this one land while it verifies. Then `git merge origin/main`, make the version the bump of `origin/main`'s version again, as step 1 says, whether or not `package.json` conflicted (another wrap may have landed the very version this one picked, and then the merge is clean but the tag already exists), commit, `bun run verify` (or push for ci, as above), and take the lock again from the top of this step. Review again only a conflict resolved by hand. After two such misses, the third pass keeps the lock while it merges and verifies, so a busy main cannot starve this wrap. Then:
 
 ```bash
 git -C "$MAIN" merge --no-ff "$feature" -m "Merge $feature: <one line>"   # the hook pushes main

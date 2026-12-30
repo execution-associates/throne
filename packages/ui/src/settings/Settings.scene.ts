@@ -9,44 +9,30 @@ import {
   SettingsFindEvents,
   SettingsFindMessage,
 } from "./SettingsFind.ts"
-import {
-  ConnectionPages,
-  ConnectionPagesMessage,
-  CountWaiting,
-  ReadConnections,
-  SettingsNav,
-  SettingsNavMessage,
-} from "./SettingsNav.ts"
+import { SettingsNav } from "./SettingsNav.ts"
 
 const link = (name: string | RegExp) => HtmlLocator.role("link", { name })
 
 describe("Settings › the sections", () => {
-  it.effect("six in order, the open one from the route, a dot where something needs you", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(SettingsNav, { section: "agents" })
-      s.expect(HtmlLocator.role("navigation", { name: "Settings sections" })).toHaveText(
-        "AppearanceAgentsModelsNotificationsConnectionsServer",
-      )
-      s.expect(link("Agents")).toHaveAttribute("aria-current", "page")
-      s.expect(link("Agents")).toHaveAttribute("href", "/settings/agents")
-      s.expect(link("Models")).toHaveAttribute("aria-current", false)
-      s.expect(HtmlLocator.label("Needs you")).toBeAbsent()
-      s.resolve(CountWaiting, SettingsNavMessage.Counted({ waiting: 1 }))
-      s.expect(link(/^Connections/)).toHaveText("Connections")
-      s.expect(HtmlLocator.label("Needs you")).toExist()
-    }),
+  it.effect(
+    "Connections first, for a phone, with a dot where an app needs you, then five in order",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(SettingsNav, { section: "agents", waiting: 1 })
+        s.expect(HtmlLocator.role("navigation", { name: "Settings sections" })).toHaveText(
+          "ConnectionsAppearanceAgentsModelsNotificationsServer",
+        )
+        s.expect(link("Agents")).toHaveAttribute("aria-current", "page")
+        s.expect(link("Agents")).toHaveAttribute("href", "/settings/agents")
+        s.expect(link("Models")).toHaveAttribute("aria-current", false)
+        s.expect(link(/^Connections/)).toHaveAttribute("href", "/connections")
+        s.expect(HtmlLocator.label("Needs you")).toExist()
+      }),
   )
-
-  it.effect("the gateway and Secrets lead to pages of their own, and say what waits", () =>
+  it.effect("no dot while every app works", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ConnectionPages, {})
-      s.resolve(
-        ReadConnections,
-        ConnectionPagesMessage.Read({ servers: { total: 31, waiting: 1 }, secrets: 1 }),
-      )
-      s.expect(link(/^MCP gateway/)).toHaveText("MCP gateway31 servers, 1 needs attention")
-      s.expect(link(/^MCP gateway/)).toHaveAttribute("href", "/settings/connections/gateway")
-      s.expect(link(/^Secrets/)).toHaveText("Secrets1 secret")
+      const s = yield* HtmlScene.make(SettingsNav, { section: "agents", waiting: 0 })
+      s.expect(HtmlLocator.label("Needs you")).toBeAbsent()
     }),
   )
 })
@@ -67,6 +53,9 @@ describe("Settings › the search", () => {
     assert.deepStrictEqual(names("team access"), ["server/advanced: Access team"])
     assert.deepStrictEqual(names("dimming"), ["appearance/background: Dimming"])
     assert.strictEqual(names("naming")[0], "agents/naming")
+    // What is in Connections is found from here too.
+    assert.strictEqual(names("calendar")[0], "connections/calendar")
+    assert.deepStrictEqual(names("code mode"), ["connections/clients: Code mode"])
     assert.deepStrictEqual(names("  "), [])
   })
 

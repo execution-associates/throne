@@ -243,7 +243,7 @@ Chat show it as it is written. It is the same binary, run as its own process
   are kept in `~/.throne/state/tap`, and only the agents and bots throne starts
   are told to trust them (`NODE_EXTRA_CA_CERTS`). Every other host is passed
   through encrypted and unread.
-- **Secrets:** in Settings › Connections › Secrets, each secret is a name, a note and a
+- **Secrets:** in Connections › Secrets, each secret is a name, a note and a
   value (or an `op://` reference). A command gets one with `throne secret exec
   NAME -- command`, a job by naming it. Give one a host and a header and the
   tap adds it to every request an agent or bot sends to that host, so they
@@ -288,7 +288,7 @@ it reaches the port.
 3. Let throne set up Access, or do it by hand:
    - **With a Cloudflare API token:** make an account token with Access: Apps
      and Policies Edit, put it and your account id in **Cloudflare API token**
-     and **Cloudflare account** under Settings › Connections › Cloudflare,
+     and **Cloudflare account** under Connections › Cloudflare,
      save, and press **Set up with Cloudflare** under Remote access.
      Throne finds the self-hosted Access application at your host name, or
      makes one whose one policy admits the admins (and keeps it in step when
