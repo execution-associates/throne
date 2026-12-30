@@ -47,6 +47,7 @@ export function machineAt(relay: TestRelay, name = "home") {
   const askedBy: string[] = []
   const whom: string[] = []
   let failing = false
+  const letIn: string[][] = []
   const tools: Tool[] = ["list_agents", "create_agent", "read_secret", "inbox_answer"].map(
     (name) => ({
       name,
@@ -60,6 +61,7 @@ export function machineAt(relay: TestRelay, name = "home") {
   )
   const deps: ManagedDeps = {
     version: "0.0.0-test",
+    letIn: async (others) => void letIn.push(others.map(({ id }) => id)),
     registered: () => [],
     assistant: {
       tools: async () => {
@@ -182,6 +184,8 @@ export function machineAt(relay: TestRelay, name = "home") {
     called,
     /** From now on its list of tools cannot be made. */
     fail: (now: boolean) => void (failing = now),
+    /** Each list of who is let in that throne was told. */
+    letIn,
     /** Which assistant asked for each of those, by its device. */
     askedBy,
     /** What was served, and whom it was asked for. */

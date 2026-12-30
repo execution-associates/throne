@@ -46,6 +46,11 @@ import { type Decision, decide, linkSocket, type Refusal } from "./routes.ts"
 import type { Span, Tickets } from "./tickets.ts"
 
 export interface ManagedDeps {
+  /**
+   * Says who is let in beside the owner, as the machine's file has it now. It holds as this is called:
+   * what one of them asks may be served in the same turn.
+   */
+  readonly letIn: (others: NonNullable<Identity["people"]>) => Promise<void>
   /** Throne's own MCP tools, for an assistant. */
   readonly assistant: AssistantDeps
 

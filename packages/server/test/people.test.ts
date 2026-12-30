@@ -57,6 +57,23 @@ test("what somebody starts works for them, and for the owner once they are gone,
   expect(people.whom("agent", "t9").owner).toBe(true)
 })
 
+test("who is let in is so at once, before it is written down, and lists said at once end as the last", async () => {
+  const db = await memoryStore()
+  const people = await People.open(db)
+  const first = people.set([ann])
+  // A door serves her in the same turn.
+  expect(people.find(ann.id)?.name).toBe("Ann")
+  const starts = asPerson(people.find(ann.id)!, () => people.worksFor("agent", "t1"))
+  const second = people.set([ann, bo])
+  const third = people.set([bo])
+  expect([people.find(ann.id), people.find(bo.id)?.name]).toEqual([undefined, "Bo"])
+  expect(people.whom("agent", "t1").owner).toBe(true)
+  await Promise.all([first, starts, second, third])
+  const again = await People.open(db)
+  expect([again.find(ann.id), again.find(bo.id)?.name]).toEqual([undefined, "Bo"])
+  expect(again.whom("agent", "t1").owner).toBe(true)
+})
+
 test("no name and no id is taken as it comes", async () => {
   const people = await People.open(await memoryStore())
   for (const id of ["", ownerId, "a", "A".repeat(20), `${ann.id}0`])

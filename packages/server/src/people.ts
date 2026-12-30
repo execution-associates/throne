@@ -41,6 +41,7 @@ export class People {
   private readonly gone = new Map<string, Person>()
   private readonly works = new Map<string, string>()
   private self = nobodyElse
+  private written: Promise<unknown> = Promise.resolve()
 
   private constructor(private readonly db: Db) {}
 
@@ -54,16 +55,12 @@ export class People {
     const rows = await this.db.all<{ id: string; name: string; gone_at: number | null }>(
       "SELECT id, name, gone_at FROM people",
     )
-    this.here.clear()
-    this.gone.clear()
-    this.self = nobodyElse
     for (const { id, name, gone_at } of rows)
       if (id === ownerId) this.self = { ...nobodyElse, name }
       else (gone_at === null ? this.here : this.gone).set(id, { id, name, owner: false })
     const works = await this.db.all<{ kind: string; ref: string; person: string }>(
       "SELECT kind, ref, person FROM works_for",
     )
-    this.works.clear()
     for (const { kind, ref, person } of works) this.works.set(`${kind} ${ref}`, person)
   }
 
@@ -91,35 +88,53 @@ export class People {
   /**
    * All who are let in from now on, beside the owner: the door's own list, whole. What works for
    * somebody who is on it no more works for the owner from then on, also should they come back.
+   *
+   * Who is let in is so as this returns, before it is written down: a door may serve somebody in the
+   * same turn, and what they start by then must be theirs. Answers once it is written.
    */
-  async set(
+  set(
     others: ReadonlyArray<{ readonly id: string; readonly name: string }>,
     owner = "",
   ): Promise<void> {
-    if (others.some(({ id }) => !personRule.test(id))) throw new Error("that is nobody's id")
+    if (others.some(({ id }) => !personRule.test(id)))
+      return Promise.reject(new Error("that is nobody's id"))
     const now = Date.now()
-    await this.db.tx(async () => {
-      const keep = async (id: string, name: string) =>
-        this.db.run(
-          `INSERT INTO people(id, name, added_at, gone_at) VALUES(?, ?, ?, NULL)
-           ON CONFLICT(id) DO UPDATE SET name = excluded.name, gone_at = NULL`,
-          id,
-          name,
+    const named = owner !== "" || this.self.name !== ""
+    if (named) this.self = { ...nobodyElse, name: owner === "" ? "" : plainName(owner) }
+    const stay = new Set([ownerId, ...others.map(({ id }) => id)])
+    for (const [id, was] of this.here) if (!stay.has(id)) this.gone.set(id, was)
+    this.here.clear()
+    for (const { id, name } of others) {
+      this.gone.delete(id)
+      this.here.set(id, { id, name: plainName(name), owner: false })
+    }
+    for (const [key, person] of this.works) if (!stay.has(person)) this.works.delete(key)
+    const self = this.self
+    const here = [...this.here.values()]
+    // One list after another, in the order they were said.
+    const written = this.written.then(() =>
+      this.db.tx(async () => {
+        const keep = async (id: string, name: string) =>
+          this.db.run(
+            `INSERT INTO people(id, name, added_at, gone_at) VALUES(?, ?, ?, NULL)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, gone_at = NULL`,
+            id,
+            name,
+            now,
+          )
+        if (named) await keep(ownerId, self.name)
+        for (const { id, name } of here) await keep(id, name)
+        const marks = [...stay].map(() => "?").join(", ")
+        await this.db.run(
+          `UPDATE people SET gone_at = ? WHERE gone_at IS NULL AND id NOT IN (${marks})`,
           now,
+          ...stay,
         )
-      if (owner !== "" || this.self.name !== "")
-        await keep(ownerId, owner === "" ? "" : plainName(owner))
-      for (const { id, name } of others) await keep(id, plainName(name))
-      const stay = [ownerId, ...others.map(({ id }) => id)]
-      const marks = stay.map(() => "?").join(", ")
-      await this.db.run(
-        `UPDATE people SET gone_at = ? WHERE gone_at IS NULL AND id NOT IN (${marks})`,
-        now,
-        ...stay,
-      )
-      await this.db.run(`DELETE FROM works_for WHERE person NOT IN (${marks})`, ...stay)
-    })
-    await this.read()
+        await this.db.run(`DELETE FROM works_for WHERE person NOT IN (${marks})`, ...stay)
+      }),
+    )
+    this.written = written.catch(() => undefined)
+    return written
   }
 
   /** Whom an agent, a job or a bot works for: the owner, unless somebody who is let in started it. */

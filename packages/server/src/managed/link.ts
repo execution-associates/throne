@@ -6,6 +6,7 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { closed, defaultTimes, type KeyPair, toBase64url, tokenHash } from "@throne/link"
 import { type Device, type Identity, IdentityFile, isSame, keysOf, whose } from "./identity.ts"
+import { personRule } from "../people.ts"
 import { policyLines } from "./policy.ts"
 import { RelayLink } from "./relay.ts"
 import { admit, pair } from "./pairing.ts"
@@ -74,6 +75,8 @@ export class ManagedLink {
     this.trust = this.trustOf()
     this.publish()
     this.look()
+    // Also a machine that left its site while throne was down: whoever was let in is so no more.
+    this.sayIfGone()
     this.timers = [
       setInterval(() => this.look(), 500),
       setInterval(() => {
@@ -98,6 +101,7 @@ export class ManagedLink {
     let next: Identity | undefined
     try {
       next = this.file.read()
+      this.say(next)
     } catch (error) {
       // One that cannot be read lets nobody in.
       console.error(`throne: ${error instanceof Error ? error.message : "no identity"}`)
@@ -122,6 +126,25 @@ export class ManagedLink {
     this.keys = next && keysOf(next)
     this.relay = next && this.dial(next)
     this.tell()
+  }
+
+  /**
+   * Who is let in beside the owner, for whom throne counts what they start. Never said of a file that
+   * cannot be read, which would make all of theirs the owner's for good.
+   */
+  private say(identity: Identity | undefined) {
+    const others = (identity?.people ?? []).filter(({ id }) => personRule.test(id))
+    this.deps.letIn(others).catch((error: unknown) => {
+      console.error(`throne: who is let in was not written down: ${String(error)}`)
+    })
+  }
+
+  private sayIfGone() {
+    try {
+      if (this.file.read() === undefined) this.say(undefined)
+    } catch {
+      // look() has said that it cannot be read.
+    }
   }
 
   /**

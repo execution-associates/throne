@@ -322,6 +322,26 @@ test("one owner's app opens no other owner's machine", async () => {
 
 // ---- the ends of a session --------------------------------------------------------------------
 
+test("throne is told who is let in, as the machine's file has it, and nothing of a file it cannot read", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  // A machine on no site has nobody but its owner.
+  expect(machine.letIn).toEqual([[]])
+  await machine.joined()
+  const ann = "a".repeat(20)
+  machine.file.change(
+    (now) => now && { ...now, people: [{ id: ann, name: "Ann" }, { id: "no", name: "x" }] },
+  )
+  await until(() => machine.letIn.at(-1)?.join() === ann)
+  const told = machine.letIn.length
+  writeFileSync(join(machine.dir, "identity.json"), "not a file")
+  await Bun.sleep(700)
+  expect(machine.letIn).toHaveLength(told)
+  rmSync(join(machine.dir, "identity.json"))
+  await until(() => machine.letIn.length > told)
+  expect(machine.letIn.at(-1)).toEqual([])
+})
+
 test("a device taken away at the shell: within one second of it, all it had open has ended at both ends", async () => {
   const relay = relayFor()
   const machine = machineAt(relay)

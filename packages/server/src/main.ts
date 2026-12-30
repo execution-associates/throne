@@ -2927,6 +2927,7 @@ const appBridge = new AppBridge({
 const named = (who: Person): Person => (who.owner ? people.owner : (people.find(who.id) ?? who))
 const managedLink = runsLoops
   ? new ManagedLink(join(stateDir(), "managed"), {
+      letIn: (others) => people.set(others),
       serve: (request, url, who) =>
         Promise.resolve(
           url.pathname.startsWith("/api/")
