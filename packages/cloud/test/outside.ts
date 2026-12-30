@@ -1,6 +1,6 @@
 // What the cloud's agents reach outside, answered by the test itself over HTTP: a model that says what
 // a script has it say, the meter that counts it, and a few web pages.
-import type { Asked, Spent } from "../src/agents/model.ts"
+import type { Asked, Meter, Spent } from "../src/agents/model.ts"
 
 /** One answer of the model's: words, tools it uses, or how it goes wrong. */
 export type Step =
@@ -51,7 +51,7 @@ export const meter = {
   /** How long each browser was open, by its id: told again, it is no other. */
   browsed: new Map<string, { machine: string; ms: number }>(),
   /** Why nothing more may be spent. */
-  no: null as string | null,
+  no: null as Awaited<ReturnType<Meter["may"]>>,
   down: false,
   /** It has the question, and never answers. */
   hangs: false,

@@ -25,6 +25,7 @@ import { judge } from "./decisions.ts"
 import { isBusy } from "./line.ts"
 import { Accounts, wayOn } from "./own.ts"
 import { inOurWords } from "./named.ts"
+import { closedStatus } from "./model.ts"
 import { askOnce, NoAnswer } from "./once.ts"
 import { AgentAsks } from "../../../server/src/agent-asks.ts"
 import type { Seal } from "../../../server/src/agent-secrets.ts"
@@ -913,6 +914,8 @@ export class Agents {
         throw new NotNow("the models are busy", Date.now() + busyAgainMs)
       if (error instanceof NoAnswer && error.status === 402)
         throw new NotNow(`${error.message} ${wayOn}`, Date.now() + spentAgainMs)
+      if (error instanceof NoAnswer && error.status === closedStatus)
+        throw new NotNow(error.message, Date.now() + spentAgainMs)
       throw error
     })
   }

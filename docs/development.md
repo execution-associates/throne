@@ -47,7 +47,9 @@ granted to each caller.
     `offers`): no terminals here, but the tools agents need not ask about.
     The one way to an included model is `model.ts`, in the guard: the Worker's
     `MODEL_URL`, `MODEL_KEY` and `MODELS` (`ModelSpec`, as JSON) say which there are, and `METER`, a
-    binding with `may` and `spent`, refuses and counts. Without `METER` none of them is asked.
+    binding with `may` and `spent`, refuses and counts. Without `METER` none of them is asked. `may` answers in words, to
+    which Throne adds that an account of the person's own goes on; or `{ closed: "…" }` where the whole
+    machine may ask nothing, as when it is switched off: then nothing is added and nothing stands in.
   - A person's own model accounts (`agents/own.ts`) are Settings › Models, Providers and Fallbacks, with
     the server's own list, checks and chains (`server/src/llm`). In the cloud the key itself is typed: it
     is sealed with the origin that it was given for, goes to no other, and is shown to nobody. Their

@@ -53,6 +53,22 @@ test("what is used up of Throne's is asked of none of Throne's, and that is what
   expect(asked).toEqual(["large", "mine/big"])
 })
 
+test("where the whole machine may ask nothing, nothing else is asked", async () => {
+  const { asked, rested, all } = ways({ large: () => no(423), "mine/big": () => says("Yes.") })
+  const went = askOnce(
+    all,
+    "aside",
+    [
+      { asked: "large", plan: [large, mine] },
+      { asked: "mine/big", plan: [mine] },
+    ],
+    call,
+    "{}",
+  )
+  await expect(went).rejects.toThrow("no: 423")
+  expect([asked, rested]).toEqual([["large"], []])
+})
+
 test("what refused once rests once, however often the account that stands in for it is busy", async () => {
   let n = 0
   const { asked, rested, all } = ways({
