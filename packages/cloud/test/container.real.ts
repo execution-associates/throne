@@ -151,14 +151,15 @@ test("the machine and the container’s own object fall over while a program goe
 
 test("a program is ended with all that it started; a fork bomb and a full disk end no more than their run", async () => {
   expect(
-    await does(`const late = yield* sh("(sleep 600 &); (setsid sleep 601 &); sleep 602").pipe(Effect.timeout("3 seconds"), Effect.catchCause(() => Effect.succeed("late")))
+    await does(`const late = yield* sh("(sleep 600 &); (setsid sleep 601 &); (setsid setsid nohup sleep 603 >/dev/null 2>&1 &); sleep 602").pipe(Effect.timeout("3 seconds"), Effect.catchCause(() => Effect.succeed("late")))
   yield* Effect.promise(() => new Promise((done) => setTimeout(done, 1000)))
-  return { late: late === "late", left: yield* sh("ps -eo args | grep -c '^sleep 60[02]' || true") }`),
+  return { late: late === "late", left: yield* sh("ps -eo args | grep -c '^sleep 60' || true") }`),
   ).toEqual({ late: true, left: "0\n" })
   const full = (await does(
     `return yield* all(sh("fallocate -l 100G /big 2>&1 || dd if=/dev/zero of=/dev/full bs=1M count=1 2>&1; echo after; exit 1"))`,
   )) as { failed: string }
-  expect(full.failed).toContain("after")
+  // Where there is no room for its words either, that is what is said of it.
+  expect(full.failed).toMatch(/after|could not be kept: No space left/)
   // It has at most what its machine has; what is asked of it then fails, and it is ended.
   await make(
     "bomb",

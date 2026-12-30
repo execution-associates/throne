@@ -3,6 +3,7 @@
 again, to say what it says, to end it with all that it started, and to take in and give out files.
 Whatever runs here is root and can change this as it likes: throne believes nothing that is said here
 but as the word of the run that it is for."""
+import ctypes
 import json
 import os
 import selectors
@@ -25,29 +26,60 @@ def ready():
     sys.exit("the container did not get ready")
 
 
+ROOM = 1024
+
+
+def room(at):
+    """What says how a program ended has its place on the disk before it begins: it may fill the disk."""
+    with open(f"{at}/over.new", "wb") as out:
+        out.write(b" " * ROOM)
+        out.flush()
+        os.fsync(out.fileno())
+
+
 def done(at, code, why=None):
-    with open(f"{at}/over.new", "w") as out:
-        json.dump({"code": code, "why": why}, out)
+    said = json.dumps({"code": code, "why": why and why[:150]}).encode()
+    with open(f"{at}/over.new", "r+b") as out:
+        out.write(said.ljust(ROOM))
     os.rename(f"{at}/over.new", f"{at}/over")
 
 
-def session(leader):
-    """Every process of the session that a program was given."""
+def under(keeper):
+    """Every living process that a program's keeper has under it, however it was started: what is left
+    behind by the one that started it, in a session of its own or not, becomes the keeper's."""
+    children = {}
     for name in os.listdir("/proc"):
         if name.isdigit():
             try:
                 with open(f"/proc/{name}/stat") as of:
                     # The name before it is in brackets, and may have anything in it.
-                    if int(of.read().rsplit(")", 1)[1].split()[3]) == leader:
-                        yield int(name)
+                    state, parent = of.read().rsplit(")", 1)[1].split()[:2]
+                children.setdefault(int(parent), []).append((int(name), state))
             except (OSError, ValueError, IndexError):
                 pass
+    look = [keeper]
+    while look:
+        for one, state in children.get(look.pop(), []):
+            look.append(one)
+            if state not in "ZX":
+                yield one
 
 
-def end(leader):
-    # One may start another while it is looked through.
-    for _ in range(20):
-        found = list(session(leader))
+def end(keeper):
+    # Stopped first, all of them: what goes on would start others while it is looked through.
+    seen = set()
+    for _ in range(200):
+        found = set(under(keeper))
+        for one in found - seen:
+            try:
+                os.kill(one, signal.SIGSTOP)
+            except OSError:
+                pass
+        if found <= seen:
+            break
+        seen |= found
+    for _ in range(100):
+        found = list(under(keeper))
         if not found:
             return
         for one in found:
@@ -58,9 +90,23 @@ def end(leader):
         time.sleep(0.02)
 
 
+def bury(program):
+    """What was left to the keeper and is over; not the program itself, whose end is asked for elsewhere."""
+    try:
+        while (one := os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)) and one.si_pid != program:
+            os.waitpid(one.si_pid, 0)
+    except ChildProcessError:
+        pass
+
+
 def look_after(at, asked):
     """The program's own keeper: it goes on when whoever asked is gone."""
     env = {**asked["env"]}
+    # PR_SET_CHILD_SUBREAPER: what a program leaves behind is this one's, and not the container's first's.
+    ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)
+    with open(f"{at}/keeper.new", "w") as out:
+        out.write(str(os.getpid()))
+    os.rename(f"{at}/keeper.new", f"{at}/keeper")
     try:
         program = subprocess.Popen(
             asked["argv"],
@@ -73,8 +119,6 @@ def look_after(at, asked):
         )
     except (OSError, ValueError) as error:
         return done(at, 127, f"{asked['argv'][0]}: {getattr(error, 'strerror', None) or error}")
-    with open(f"{at}/leader", "w") as out:
-        out.write(str(program.pid))
     if asked["stdin"] is not None:
 
         def feed():
@@ -106,14 +150,13 @@ def look_after(at, asked):
                 left[name] -= len(said)
                 if left[name] < 0 and why is None:
                     why = f"it said more than {asked['most'] // 1000000} MB: have it write that to a file"
-                    end(program.pid)
-            # What it started may have left its session and holds these open: nobody hears that any more.
-            told = os.path.exists(f"{at}/ended")
-            if (told or why) and program.poll() is not None:
+                    end(os.getpid())
+            if program.poll() is None:
+                bury(program.pid)
+            # Here too: it may have been told before there was anything to end.
+            if os.path.exists(f"{at}/ended"):
+                end(os.getpid())
                 break
-            if told:
-                # It was told before there was anything to end.
-                end(program.pid)
     code = program.wait()
     done(at, code if code >= 0 else 128 - code, why)
 
@@ -127,8 +170,13 @@ def start(name):
         os.mkdir(at)
     except FileExistsError:
         return print("there")
-    for file in ("out", "err"):
-        open(f"{at}/{file}", "w").close()
+    try:
+        room(at)
+        for file in ("out", "err"):
+            open(f"{at}/{file}", "w").close()
+    except OSError as error:
+        shutil.rmtree(at, ignore_errors=True)
+        sys.exit(f"it could not be begun: {error.strerror}")
     if os.fork() == 0:
         os.setsid()
         nothing = os.open("/dev/null", os.O_RDWR)
@@ -225,13 +273,15 @@ def get(path, size):
 def kill(name):
     try:
         open(f"{HOME}/{name}/ended", "w").close()
-        with open(f"{HOME}/{name}/leader") as of:
+        with open(f"{HOME}/{name}/keeper") as of:
             end(int(of.read()))
     except (OSError, ValueError):
         pass
 
 
 if __name__ == "__main__":
-    {"start": start, "follow": follow, "kill": kill, "forget": forget, "put": put, "files": files, "get": get}[
-        sys.argv[1]
-    ](*sys.argv[2:])
+    what = {"start": start, "follow": follow, "kill": kill, "forget": forget, "put": put, "files": files, "get": get}
+    try:
+        what[sys.argv[1]](*sys.argv[2:])
+    except OSError as error:
+        sys.exit(error.strerror or str(error))
