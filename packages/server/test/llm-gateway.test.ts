@@ -3,6 +3,7 @@ import type { Json } from "../src/llm/anthropic.ts"
 import { type ServeOptions, serveLlm } from "../src/llm/gateway.ts"
 import { forgetKeys, saveProviders } from "../src/llm/providers.ts"
 import { memoryStore } from "../src/store.ts"
+import { until } from "./until.ts"
 
 // Not a real key: it only has to be recognisable wherever it must not appear.
 const KEY = "sk-test-0f9e8d7c6b5a-provider-key"
@@ -769,7 +770,7 @@ test("an Anthropic-format provider: key swapped, model renamed, the answer passe
   expect(sent.body.model).toBe("claude-like")
   expect(JSON.stringify(sent.body)).not.toContain("lasso-llm:")
   expect(JSON.stringify(sent)).not.toContain("the-callers-own")
-  await Bun.sleep(10)
+  await until(() => lines.length > 0)
   expect(lines[0]).toMatch(
     /^llm provider=claudish model=claude-like status=200 ms=\d+ stream=1 in=3 out=4 cached=0$/,
   )

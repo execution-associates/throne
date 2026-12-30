@@ -38,6 +38,7 @@ import { DOC_TOOLS } from "../../../mod/hooks/docs.ts"
 import { ReplyInbox } from "../src/replies.ts"
 import { memoryStore } from "../src/store.ts"
 import type { Db } from "@throne/chat-server/pg"
+import { until } from "./until.ts"
 
 const terminal = (address: string, more: Partial<Terminal> = {}): Terminal => ({
   address,
@@ -3073,7 +3074,7 @@ test("an agent launched with development channels resumes with them and answers 
     "--dangerously-load-development-channels=server:proto-notes",
     "--dangerously-load-development-channels=plugin:notes@market",
   ])
-  await Bun.sleep(30)
+  await until(() => pressed.length > 0)
   expect(pressed).toEqual(['t9 ["enter"]'])
   const parked = (await deps.parked.park(terminals[0]!, {
     id: "abc",

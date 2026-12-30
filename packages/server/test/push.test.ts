@@ -791,16 +791,21 @@ test("a route changed while a send to it fails leaves nothing that stops its tar
   const { secret, source } = await make()
   const route = source.routes[0]!.id
   const going = Promise.withResolvers<void>()
+  const began = Promise.withResolvers<void>()
+  const bot = () => {
+    began.resolve()
+    return going.promise
+  }
   delivery = new PushDelivery(
     store,
-    { bot: () => going.promise, duet: async () => {}, project: async () => {} },
+    { bot, duet: async () => {}, project: async () => {} },
     () => true,
     () => now,
   )
   await post(source.id, secret, "one")
   now += burstMs + 1
   const tick = delivery.tick()
-  await Bun.sleep(50)
+  await began.promise
   await call("update_push_route", { id: route, shadow: true })
   going.reject(new Error("HTTP 500"))
   await tick

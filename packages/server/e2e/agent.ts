@@ -181,6 +181,7 @@ export async function run(s: System) {
   await page.keyboard.press("Tab")
   await page.keyboard.type(`review it on @${core}`)
   await page.click(`xpath///button[@role="option" and contains(.,"This machine")]`)
+  await page.waitForFunction(() => !document.querySelector(".mention-list"))
   assert.equal(await drafted(), `Have @tide-reader review it on @${core} `)
   await press(".compose-send:not([disabled])")
   await page.waitForSelector(".chat-user .mention::-p-text(tide-reader)")
@@ -1119,6 +1120,7 @@ async function repositories(s: System) {
   await page.keyboard.type("into @ap")
   await page.waitForSelector('.creator .mention-item[aria-selected="true"]::-p-text(app)')
   await page.keyboard.press("Enter")
+  await page.waitForFunction(() => !document.querySelector(".creator .mention-list"))
   assert.equal(await written(), "Port the retry from @old/lib into @app ")
   // A pasted picture reads "[Image 1]", Backspace takes it whole, and the agent is sent its path.
   const paste = () =>

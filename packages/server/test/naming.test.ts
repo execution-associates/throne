@@ -336,7 +336,7 @@ const titleOf = (run: Record<string, unknown> | undefined): string | undefined =
 
 /** Lets the background naming finish. */
 const settle = async (until: () => boolean) => {
-  for (let i = 0; i < 100 && !until(); i++) await Bun.sleep(10)
+  for (let i = 0; i < 2000 && !until(); i++) await Bun.sleep(10)
 }
 
 test("GET and PUT /api/naming keep the settings in the database, and never a key itself", async () => {

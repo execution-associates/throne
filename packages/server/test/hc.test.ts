@@ -4,6 +4,7 @@ import { createServer, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { HcClient, HcError, isFocusReport, Kind } from "../src/hc.ts"
+import { until } from "./until.ts"
 
 // A stand-in core: plain-mode hello, then frames.
 const dir = mkdtempSync(join(tmpdir(), "throne-hc-"))
@@ -93,14 +94,14 @@ test("hello, calls, errors, streams and control frames", async () => {
   expect(got).toEqual(["early"])
   peer?.write(frame(7, Kind.Data, "later"))
   peer?.write(frame(7, Kind.Close, JSON.stringify({ reason: "exited" })))
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  await until(() => closed !== undefined)
   expect(got).toEqual(["early", "later"])
   expect(closed).toEqual({ reason: "exited" })
 
   hc.resize(7, 120, 40)
   hc.credit(7, 1024)
   hc.focus(7, true)
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  await until(() => sent.some((one) => one.kind === Kind.Focus))
   const resize = sent.find((one) => one.kind === Kind.Resize)
   expect([resize?.payload.readUInt16LE(0), resize?.payload.readUInt16LE(2)]).toEqual([120, 40])
   expect(sent.find((one) => one.kind === Kind.Credit)?.payload.readUInt32LE(0)).toBe(1024)
@@ -112,7 +113,7 @@ test("hello, calls, errors, streams and control frames", async () => {
   let disconnected = false
   hc.onDisconnect = () => (disconnected = true)
   peer?.destroy()
-  await new Promise((resolve) => setTimeout(resolve, 30))
+  await until(() => dropped && disconnected)
   expect(dropped).toBe(true)
   expect(disconnected).toBe(true)
   expect(hc.call("terminal.list")).rejects.toThrow()

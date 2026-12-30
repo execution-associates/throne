@@ -112,7 +112,7 @@ test("periodic snapshots, before and after writes, numbered reads, restore and s
   })
   time += snapshotEvery
   await append("!")
-  for (let attempt = 0; attempt < 100 && (await docs.snapshots(id)).length < 2; attempt++)
+  for (let attempt = 0; attempt < 2000 && (await docs.snapshots(id)).length < 2; attempt++)
     await Bun.sleep(10)
   expect((await docs.snapshots(id)).at(-1)?.reason).toBe("edited")
   await append("?")

@@ -6,6 +6,7 @@ import { reach, spawnChannel } from "../../chat/e2e/test/spawn.ts"
 import { AdminUnknown, Chat } from "../src/chat.ts"
 import type { Db } from "@throne/chat-server/pg"
 import { memoryStore } from "../src/store.ts"
+import { until } from "./until.ts"
 
 const made: Array<{ chat: Chat; db: Db; dir: string; server?: ReturnType<typeof Bun.serve> }> = []
 afterEach(async () => {
@@ -167,12 +168,15 @@ describe("delivery to a bot's terminal, through throne", () => {
         return await claim(...args)
       }
       // The sweep claims every 0.1 s here; the failed one is tried again 0.5 s later.
-      await new Promise((resolve) => setTimeout(resolve, 1_500))
+      const seenAt = async () =>
+        (
+          await db.get<{ channel_seen_at: number }>(
+            "SELECT channel_seen_at FROM chat_bots WHERE name = 'jess'",
+          )
+        )?.channel_seen_at ?? 0
+      await until(async () => failures > 1 && (await seenAt()) > failedAt)
       expect(failures).toBeGreaterThan(1)
-      const seen = await db.get<{ channel_seen_at: number }>(
-        "SELECT channel_seen_at FROM chat_bots WHERE name = 'jess'",
-      )
-      expect(seen?.channel_seen_at ?? 0).toBeGreaterThan(failedAt)
+      expect(await seenAt()).toBeGreaterThan(failedAt)
       const sent = await call(chat, "POST", "/bots/jess/messages", { text: "still there?" })
       expect(sent.status).toBe(202)
       expect((await channel.next()).content).toBe("still there?")
