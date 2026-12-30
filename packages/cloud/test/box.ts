@@ -160,7 +160,7 @@ class Stand implements Container {
 
   /** The programs that there are. */
   private async does({ argv, cwd, env, stdin, most }: Asked, to: Program): Promise<number> {
-    const [name, first = "", second = ""] = argv
+    const [name, first = "", second = "", third = ""] = argv
     const at = (path: string) => (path.startsWith("/") ? path : `${cwd}/${path}`)
     switch (name) {
       case "echo":
@@ -226,6 +226,26 @@ class Stand implements Container {
           }),
         )
         to.out += each.reduce((sum, one) => sum + one, 0)
+        return 0
+      }
+      case "flood-web": {
+        // Asks for so many at once, gives each up after so long where that is said, and says what became of them.
+        const became = await Promise.all(
+          Array.from({ length: Number(second) }, async () => {
+            try {
+              const got = await this.net!.fetch(
+                new Request(first, third ? { signal: AbortSignal.timeout(Number(third)) } : {}),
+              )
+              await got.arrayBuffer()
+              return String(got.status)
+            } catch {
+              return "broke"
+            }
+          }),
+        )
+        const tally: Record<string, number> = {}
+        for (const one of became) tally[one] = (tally[one] ?? 0) + 1
+        to.out += JSON.stringify(tally)
         return 0
       }
       case "break": {

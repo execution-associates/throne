@@ -61,6 +61,19 @@ const file = async (who: Who, path: string) =>
 /** The containers that a guard has on its books and nobody said the end of. */
 const open = () => onDisk("limits_boxes").filter((one) => one.ended === null)
 
+/** How many requests each run's container has counted. */
+const asked = () =>
+  onDisk("_cf_KV")
+    .filter((one) => one.key === "asked")
+    .map((one) => {
+      const bytes = Buffer.from(one.value as Uint8Array)
+      let at = bytes.indexOf("requests") + "requests".length + 1
+      let n = 0
+      for (let by = 1; ; by *= 128) {
+        n += (bytes[at]! & 127) * by
+        if (bytes[at++]! < 128) return n / 2
+      }
+    })
 test("Command.run is what it is on a machine: words, input, folder, variables, and its failures", async () => {
   expect(
     await does(
@@ -439,18 +452,6 @@ test("past what it may ask of the web nothing more is counted, the container end
   hosts.set("tides.example", () => new Response("low"))
   only({ container_requests: 5 })
   /** The number of requests that is written down, as V8 writes one: after its name an I, and seven bits a byte. */
-  const asked = () =>
-    onDisk("_cf_KV")
-      .filter((one) => one.key === "asked")
-      .map((one) => {
-        const bytes = Buffer.from(one.value as Uint8Array)
-        let at = bytes.indexOf("requests") + "requests".length + 1
-        let n = 0
-        for (let by = 1; ; by *= 128) {
-          n += (bytes[at]! & 127) * by
-          if (bytes[at++]! < 128) return n / 2
-        }
-      })
   try {
     await make(
       who,
@@ -526,6 +527,78 @@ test("what many ask of the web at once has room of so much in all, and a little 
     meter.terms = null
   }
 }, 90_000)
+
+test("few wait for a turn at the web, each is counted before it does, and nothing is waited for without end", async () => {
+  const who = as("account-web-14", true)
+  const webs = async () =>
+    (await (await ann.get("/", { headers: { "x-test-held": "1" } })).json()) as { waiting: number }
+  const turns = async (more: object) =>
+    (await ann.get("/", { headers: { "x-test-turns": JSON.stringify(more) } })).json()
+  const was = await turns({})
+  // Answers that begin, and say no more until they are let; and ones that never begin.
+  let comes = Promise.withResolvers<void>()
+  hosts.set(
+    "slow.example",
+    () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          async start(to) {
+            to.enqueue(new Uint8Array(1))
+            await comes.promise
+            to.close()
+          },
+        }),
+      ),
+  )
+  hosts.set("never.example", () => comes.promise.then(() => new Response("late")))
+  only({})
+  try {
+    await turns({ waiting: 8, waitingInAll: 12 })
+    for (const [name, url] of [
+      ["slow", "https://slow.example/"],
+      ["never", "https://never.example/"],
+    ])
+      await make(
+        who,
+        name!,
+        `return JSON.parse((yield* Command.run(["flood-web", "${url}", "100"])).out)`,
+      )
+    // 32 are under way, 8 wait, and the others are told at once.
+    const one = await begun(who, "slow")
+    await until(async () => (await webs()).waiting === 8)
+    // Of all here no more than 12 wait.
+    const two = await begun(who, "slow")
+    await until(async () => (await webs()).waiting === 12)
+    // All hundred of each are counted already, the twelve that wait too.
+    await until(async () => asked().filter((one) => one === 100).length === 2)
+    comes.resolve()
+    expect((await ended(who, one)).output).toEqual({ "200": 40, "429": 60 })
+    expect((await ended(who, two)).output).toEqual({ "200": 36, "429": 64 })
+    expect((await webs()).waiting).toBe(0)
+
+    // One that waited too long is told; an answer that doesn't begin, or stops, is broken off.
+    comes = Promise.withResolvers()
+    await turns({ waitMs: 1000, answerMs: 4000, readMs: 4000 })
+    expect((await ended(who, await begun(who, "never"))).output).toEqual({ "429": 68, "502": 32 })
+    expect((await ended(who, await begun(who, "slow"))).output).toEqual({ "429": 68, broke: 32 })
+
+    // One that the program gave up waits no more.
+    await turns({ waitMs: 60_000, answerMs: 20_000 })
+    await make(
+      who,
+      "leaves",
+      `return JSON.parse((yield* Command.run(["flood-web", "https://never.example/", "40", "1500"])).out)`,
+    )
+    const gone = await begun(who, "leaves")
+    await until(async () => (await webs()).waiting === 8)
+    await until(async () => (await webs()).waiting === 0, 8000)
+    await ended(who, gone)
+  } finally {
+    comes.resolve()
+    await turns(was)
+    meter.terms = null
+  }
+}, 120_000)
 
 test("what is broken off is counted, and another port is none of the web's", async () => {
   const who = as("account-web-12", true)

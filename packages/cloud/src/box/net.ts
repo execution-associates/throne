@@ -61,20 +61,51 @@ const mostBytes = 4 << 20
  * `most`. So it is `most`, and `smallPiece` for each way under way, however many accounts' there are.
  */
 export const held = { now: 0, top: 0, most: 8 << 20 }
-/**
- * Looks again by the clock: a request that waits for what another one does is ended by the runtime as one
- * that hangs, for it has nothing of its own under way.
- */
-const again = () => new Promise<void>((done) => setTimeout(done, 20 + Math.random() * 60))
 const hold = (bytes: number) => {
   held.now += bytes
   held.top = Math.max(held.top, held.now)
 }
 /** How long a piece may wait for whoever it is for. */
 const takenMs = 60_000
-/** How many requests of one container are under way at once; the next one waits for its turn. */
-const mostAtOnce = 32
+/**
+ * How many requests of one container are under way at once; how many more wait for their turn, of one and
+ * of all here, past which one is refused at once; how long one waits; and how long an answer, and each
+ * piece of a body, may take to come.
+ */
+export const turns = {
+  atOnce: 32,
+  waiting: 64,
+  waitingInAll: 512,
+  waitMs: 60_000,
+  answerMs: 300_000,
+  readMs: 60_000,
+}
 const underWay = new Map<string, number>()
+/** Those that wait, of each container, the longest first. `until`: one still here then will never come. */
+interface Waiter {
+  readonly wake: () => void
+  readonly until: number
+}
+const queues = new Map<string, Waiter[]>()
+export const waitingNow = (): number => {
+  let all = 0
+  const now = Date.now()
+  for (const [box, queue] of queues) {
+    // One whose request the runtime dropped whole would hold its place for good.
+    while (queue[0] && queue[0].until < now) queue.shift()
+    if (queue.length === 0) queues.delete(box)
+    all += queue.length
+  }
+  return all
+}
+/** Gives a turn that is free to the one of this container that waited longest, or else back. */
+const passOn = (box: string): void => {
+  const next = queues.get(box)?.shift()
+  if (next) return next.wake()
+  const n = underWay.get(box)! - 1
+  if (n > 0) underWay.set(box, n)
+  else underWay.delete(box)
+}
 /** The containers whose run has asked as much as it may, and since when: while they are ended nobody is asked for them. */
 const spent = new Map<string, number>()
 const spentMs = 5_000
@@ -95,22 +126,56 @@ export class BoxNet extends WorkerEntrypoint<
     }
     return how === "fine"
   }
-  /** Waits for a turn among the container's own requests; what it answers gives it back, once. */
-  private async turn(): Promise<() => void> {
+  /**
+   * A turn among the container's own requests; what it answers gives it back, once. "full" where as many
+   * wait as may, and "no" for one that was given up or waited too long. One that waits is woken by whoever
+   * gives a turn back, and has a timer under way all the while: one with nothing of its own is ended by the
+   * runtime as one that hangs.
+   */
+  private async turn(signal: AbortSignal): Promise<(() => void) | "full" | "no"> {
     const { box } = this.ctx.props
-    while ((underWay.get(box) ?? 0) >= mostAtOnce) await again()
-    underWay.set(box, (underWay.get(box) ?? 0) + 1)
+    if (signal.aborted) return "no"
+    const now = underWay.get(box) ?? 0
+    if (now < turns.atOnce) underWay.set(box, now + 1)
+    else {
+      if (waitingNow() >= turns.waitingInAll) return "full"
+      const queue = queues.get(box) ?? []
+      if (queue.length >= turns.waiting) return "full"
+      queues.set(box, queue)
+      const { promise, resolve } = Promise.withResolvers<void>()
+      const mine = { wake: () => resolve(), until: Date.now() + turns.waitMs + 5000 }
+      queue.push(mine)
+      const timer = setTimeout(mine.wake, turns.waitMs)
+      signal.addEventListener("abort", mine.wake)
+      await promise
+      clearTimeout(timer)
+      signal.removeEventListener("abort", mine.wake)
+      // Still in the queue: nobody gave it a turn.
+      const at = queue.indexOf(mine)
+      if (at >= 0) {
+        queue.splice(at, 1)
+        if (queue.length === 0 && queues.get(box) === queue) queues.delete(box)
+        return "no"
+      }
+      if (signal.aborted) {
+        passOn(box)
+        return "no"
+      }
+    }
     let over = false
     return () => {
       if (over) return
       over = true
-      const n = underWay.get(box)! - 1
-      if (n > 0) underWay.set(box, n)
-      else underWay.delete(box)
+      passOn(box)
     }
   }
   override async fetch(request: Request): Promise<Response> {
-    const back = await this.turn()
+    // Counted before it waits, so that what waits is of what its run may ask.
+    if (!(await this.counted(1, 0)))
+      return no(429, "the programs of this run have asked as much of the web as they may")
+    const back = await this.turn(request.signal)
+    if (back === "full") return no(429, "too many requests of this run wait at once: ask fewer")
+    if (back === "no") return no(429, "it waited too long for its turn, or was given up")
     // One that the program gave up holds no turn.
     request.signal.addEventListener("abort", back)
     let streams = false
@@ -127,8 +192,6 @@ export class BoxNet extends WorkerEntrypoint<
   private async answer(request: Request, streams: () => () => void): Promise<Response> {
     const url = new URL(request.url)
     const { script } = this.ctx.props
-    if (!(await this.counted(1, 0)))
-      return no(429, "the programs of this run have asked as much of the web as they may")
     // The site and its pages know who is signed in by more than what is asked: nothing here is.
     const own = [this.env.SITE, this.env.PAGES ?? this.env.SITE].map((one) => new URL(one).hostname)
     const host = url.hostname.replace(/\.$/, "").toLowerCase()
@@ -146,6 +209,9 @@ export class BoxNet extends WorkerEntrypoint<
     if (request.headers.has("upgrade"))
       return no(501, "a program here speaks HTTP and HTTPS, and opens no WebSocket")
     const { method, headers, signal } = request
+    // An answer that doesn't begin is not waited for; what follows it has a limit of its own, by the piece.
+    const late = new AbortController()
+    const timer = setTimeout(() => late.abort(), turns.answerMs)
     try {
       const answer = await this.out(url, {
         method,
@@ -154,7 +220,7 @@ export class BoxNet extends WorkerEntrypoint<
           request.body === null
             ? null
             : this.counting(request.body, headers.get("content-length"), signal),
-        signal,
+        signal: AbortSignal.any([signal, late.signal]),
         redirect: "manual",
         cache: "no-store",
         cf: { cacheEverything: false },
@@ -167,6 +233,8 @@ export class BoxNet extends WorkerEntrypoint<
           )
     } catch {
       return no(502, `${url.host} did not answer`)
+    } finally {
+      clearTimeout(timer)
     }
   }
   /**
@@ -245,7 +313,7 @@ export class BoxNet extends WorkerEntrypoint<
           let room = held.now + largePiece <= held.most ? largePiece : smallPiece
           hold(room)
           try {
-            const piece = await read(room)
+            const piece = await inTime(read(room), turns.readMs)
             if (!piece) break
             // One that came in pieces of its own may be larger.
             if (piece.length > room) {

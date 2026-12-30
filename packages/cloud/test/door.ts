@@ -11,7 +11,7 @@ import { reached } from "./reached.ts"
 import { Box as RealBox } from "../src/worker.ts"
 import { boxOf } from "../src/box/box.ts"
 import { how } from "./box.ts"
-import { held } from "../src/box/net.ts"
+import { held, turns, waitingNow } from "../src/box/net.ts"
 export { BoxNet, StandBox } from "./box.ts"
 import { Guard as RealGuard } from "../src/worker.ts"
 export { AgentHost, Browser, Door, Host, Measured } from "../src/worker.ts"
@@ -110,8 +110,11 @@ export default {
     if (request.headers.has("x-test-held")) {
       const { now, top, most } = held
       held.top = now
-      return Response.json({ now, top, most })
+      return Response.json({ now, top, most, waiting: waitingNow() })
     }
+    // How many may wait for the web and how long, from here on (box/net.ts).
+    if (request.headers.has("x-test-turns"))
+      return Response.json(Object.assign(turns, JSON.parse(request.headers.get("x-test-turns")!)))
     // How the stand-ins of containers are from here on (box.ts).
     if (request.headers.has("x-test-how"))
       return Response.json(Object.assign(how, JSON.parse(request.headers.get("x-test-how")!)))

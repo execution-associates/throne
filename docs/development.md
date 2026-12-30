@@ -120,7 +120,10 @@ granted to each caller.
     the piece: the rest stays in the container until it is asked for. Of its web, which is counted in the
     shared one, each way of each request under way reads into room of its own, which is memory from
     before anything comes: large rooms while all of them together stay under `held.most`, past that a
-    small one each, so that none waits for another (`box/net.ts`).
+    small one each, so that none waits for another (`box/net.ts`). Of one
+    container only so many requests are under way at once, and only so many more wait for their turn, of
+    one and of all here (`turns`); each is counted before it does, one past that is told at once (429), and
+    neither an answer that doesn't begin nor one that stops is waited for without end.
     How long, how many and how large is in `LIMITS` (`container_…`), or by account from `METER`'s
     `containers({machine})`, which answers and holds as `browser({machine})` below does; `contained({machine, id, since,
     seconds, size})` tells it how long each was there. `Door.endContainers(account)` ends those that run.
