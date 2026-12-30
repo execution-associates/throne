@@ -232,6 +232,15 @@ export const serverSettings: ReadonlyArray<ServerSetting> = [
     check: (value) => (/^[A-Za-z0-9.-]+$/.test(value.trim()) ? null : "a bundle id"),
   },
   {
+    name: "THRONE_OWNER_NAME",
+    section: "machines",
+    label: "Your first name",
+    hint: "What others see where you did something, on a machine that others use too; else Owner.",
+    kind: "text",
+    localOnly: false,
+    live: true,
+  },
+  {
     name: "THRONE_LAUNCH_SHELL",
     section: "machines",
     label: "Start in a login shell",

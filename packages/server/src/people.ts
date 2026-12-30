@@ -132,7 +132,8 @@ export class People {
   private readonly works = new Map<string, Work>()
   /** When the terminal at an address was made, as the fleet has it now; undefined where it has none. */
   born: (address: string) => number | undefined = () => undefined
-  private self = nobodyElse
+  /** The owner's first name, as Settings has it now; "" where they gave none. */
+  ownerName: () => string = () => ""
   private written: Promise<unknown> = Promise.resolve()
   /** Ends what somebody who is not let in any more has here. Told again each time: it does no harm twice. */
   removed: (ids: ReadonlyArray<string>) => Promise<void> = async () => {}
@@ -150,8 +151,7 @@ export class People {
       "SELECT id, name, gone_at FROM people",
     )
     for (const { id, name, gone_at } of rows)
-      if (id === ownerId) this.self = { ...nobodyElse, name }
-      else (gone_at === null ? this.here : this.gone).set(id, { id, name, owner: false })
+      (gone_at === null ? this.here : this.gone).set(id, { id, name, owner: false })
     const works = await this.db.all<Work & { kind: string; ref: string }>(
       "SELECT kind, ref, person, since, born FROM works_for",
     )
@@ -163,7 +163,11 @@ export class People {
       })
   }
 
-  /** The owner, by name where there is somebody else. */
+  private get self(): Person {
+    const name = this.ownerName().trim()
+    return name === "" ? nobodyElse : { ...nobodyElse, name: plainName(name) }
+  }
+  /** The owner. */
   get owner(): Person {
     return this.self
   }
@@ -191,15 +195,10 @@ export class People {
    * Who is let in is so as this returns, before it is written down: a door may serve somebody in the
    * same turn, and what they start by then must be theirs. Answers once it is written.
    */
-  set(
-    others: ReadonlyArray<{ readonly id: string; readonly name: string }>,
-    owner = "",
-  ): Promise<void> {
+  set(others: ReadonlyArray<{ readonly id: string; readonly name: string }>): Promise<void> {
     if (others.some(({ id }) => !personRule.test(id)))
       return Promise.reject(new Error("that is nobody's id"))
     const now = Date.now()
-    const named = owner !== "" || this.self.name !== ""
-    if (named) this.self = { ...nobodyElse, name: owner === "" ? "" : plainName(owner) }
     const stay = new Set([ownerId, ...others.map(({ id }) => id)])
     for (const [id, was] of this.here) if (!stay.has(id)) this.gone.set(id, was)
     const before = new Map(this.here)
@@ -219,7 +218,6 @@ export class People {
       this.here.set(id, { id, name: own, owner: false })
     }
     for (const [key, { person }] of this.works) if (!stay.has(person)) this.works.delete(key)
-    const self = this.self
     const here = [...this.here.values()]
     // One list after another, in the order they were said.
     const written = this.written.then(() =>
@@ -232,7 +230,6 @@ export class People {
             name,
             now,
           )
-        if (named) await keep(ownerId, self.name)
         for (const { id, name } of here) await keep(id, name)
         const marks = [...stay].map(() => "?").join(", ")
         await this.db.run(
@@ -311,7 +308,7 @@ export class People {
   // ---- names, shown only where there is somebody to tell from ----------------------------------
 
   private nameOf(who: Person): string {
-    return who.name || (who.owner ? theOwner : "Somebody")
+    return who.owner ? this.self.name || theOwner : who.name || "Somebody"
   }
   /** The name a person's own word goes by; undefined with one person, and for what a program says. */
   signature(): string | undefined {

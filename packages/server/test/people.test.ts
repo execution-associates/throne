@@ -30,7 +30,8 @@ test("with nobody let in there is the owner alone, and nothing is written down",
 test("what somebody starts works for them, and for the owner once they are gone, for good", async () => {
   const db = await memoryStore()
   const people = await People.open(db)
-  await people.set([ann, bo], "Stephan")
+  people.ownerName = () => "Stephan"
+  await people.set([ann, bo])
   expect(people.all().map(({ name, owner }) => [name, owner])).toEqual([
     ["Stephan", true],
     ["Ann", false],
@@ -51,14 +52,15 @@ test("what somebody starts works for them, and for the owner once they are gone,
   await people.worksFor("agent", "t3")
   expect(people.whom("agent", "t3").owner).toBe(true)
 
-  await people.set([bo], "Stephan")
+  await people.set([bo])
   expect([people.find(ann.id), people.known(ann.id)?.name]).toEqual([undefined, "Ann"])
   expect([people.whom("agent", "t1").owner, people.whom("job", "job_1").owner]).toEqual([
     true,
     true,
   ])
   // Back again, what was hers is the owner's still.
-  await people.set([ann, bo], "Stephan")
+  people.ownerName = () => "Stephan"
+  await people.set([ann, bo])
   expect(people.whom("agent", "t1").owner).toBe(true)
   // One who is gone meanwhile takes nothing on.
   await asWorker({ ...ann, id: "c".repeat(20), owner: false }, () => people.worksFor("agent", "t9"))
@@ -145,6 +147,24 @@ test("who is at the door and whom work is for are told apart", async () => {
     )
   })
   asWorker(hers, () => expect([atTheDoor().owner, whoAsks().id]).toEqual([true, ann.id]))
+})
+
+test("the owner goes by the first name Settings has, and by Owner while it has none", async () => {
+  const db = await memoryStore()
+  const people = await People.open(db)
+  let name = ""
+  people.ownerName = () => name
+  await people.set([ann])
+  const said = () => fromHand(people.owner, () => people.sign("go"))
+  expect(said()).toBe("Owner: go")
+  name = "Sam"
+  expect([said(), people.named("owner"), people.all()[0]!.name]).toEqual(["Sam: go", "Sam", "Sam"])
+  // Nobody else may go by it from then on, nor by Owner.
+  await people.set([{ id: "b".repeat(20), name: "sam" }])
+  expect(people.all().at(-1)!.name).toBe("sam 2")
+  fromDoor(people.all().at(-1)!, () => expect(people.sender("Sam")).toBeUndefined())
+  await asWorker(people.owner, async () => expect(people.sender("Sam")).toBe("a program"))
+  expect(await db.all("SELECT * FROM people WHERE id = 'owner'")).toEqual([])
 })
 
 test("no name and no id is taken as it comes", async () => {

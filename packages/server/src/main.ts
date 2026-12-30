@@ -398,6 +398,7 @@ const { runtime, store, settingsStart, runsLoops, runner } = started
 // What agents' chats hold while they work (chat-queue.ts): on the fleet, so the UI shows it.
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
 const people = await People.open(store)
+people.ownerName = () => process.env.THRONE_OWNER_NAME ?? ""
 // An address is given out again: what is said of an agent holds for the terminal it was said of.
 people.removed = async (ids) => {
   await chatQueue.drop(ids)
