@@ -148,7 +148,11 @@ export const tabsOf = (
     return address === null ? allowed.has(tab) : there.has(address)
   })
   const placed = new Set(known)
-  const all = [...known, ...kids.map(terminalTab).filter((tab) => !placed.has(tab))]
+  const all = [
+    ...known,
+    ...views.filter((view) => view !== "asks" && view !== "files" && !placed.has(view)),
+    ...kids.map(terminalTab).filter((tab) => !placed.has(tab)),
+  ]
   return [
     ...(views.includes("asks") ? ["asks"] : []),
     ...(all.includes("files") ? all : ["files", ...all]),
