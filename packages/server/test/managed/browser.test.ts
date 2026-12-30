@@ -869,3 +869,38 @@ test("whoever is taken away while their passkey is asked for is not let in by th
   expect(await why(opening)).toContain("revoked")
   expect(machine.link.status().sessions).toEqual([])
 })
+
+test("whoever is taken away while their passkey is asked for lets no assistant in either", async () => {
+  const relay = relayFor()
+  const machine = machineAt(relay)
+  const hers = await letIn(machine, relay.site)
+  const ann = "a".repeat(20)
+  machine.file.change(
+    (now) =>
+      now && {
+        ...now,
+        people: [{ id: ann, name: "Ann" }],
+        devices: now.devices.map((one) => ({ ...one, person: ann })),
+      },
+  )
+  let asked = false
+  let app: TestApp | undefined
+  const opening = TestApp.open(relay.site, hers.pinned, {
+    prove: (challenge, one) => {
+      app = one
+      if (!asked) {
+        asked = true
+        const key = toBase64url(newKeyPair().public)
+        return { t: "assistant", key, name: "Claude", level: "act" } as never
+      }
+      machine.file.change((now) => now && { ...now, people: [] })
+      return { t: "proof", proof: hers.browser.signs(challenge) }
+    },
+  })
+  opening.catch(() => undefined)
+  const told = await until(() =>
+    app?.said.find((one) => one.t === "assistant-in" || one.t === "ended"),
+  )
+  expect(told).toMatchObject({ t: "ended", why: "revoked" })
+  expect(machine.file.read()!.devices.filter((one) => one.kind === "assistant")).toEqual([])
+})

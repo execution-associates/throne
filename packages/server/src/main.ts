@@ -177,7 +177,7 @@ import { asWorker, fromDoor, People, type Person, whoAsks } from "./people.ts"
 import { guarded, refusedHere, socketPath, socketsHere } from "./people-routes.ts"
 import { Projects } from "./projects.ts"
 import { Apns, apnsTransport } from "./apns.ts"
-import { AdminPush, AgentNotices, PushGate, sentTags } from "./push.ts"
+import { AdminPush, AgentNotices, eachPerson, PushGate, sentTags } from "./push.ts"
 import {
   chatServer,
   heldChatToken,
@@ -726,16 +726,12 @@ const toldOf = async (tag: string): Promise<Person> => {
   return ask && !ask.alert ? people.whom("agent", ask.agent.address) : people.owner
 }
 /** The open asks of bots in everybody's threads, for what may be pushed. */
-const botAsksOpen = async () => {
-  // The owner's trouble is the Inbox's; somebody else's is theirs, and stops nobody's notice.
-  const [owners, ...others] = people.all()
-  const asked = async (one: Person) => chat.store.listAsks(await chat.personFor(one), "open")
-  const rest = await Promise.allSettled(others.map(asked))
-  return [
-    ...(await asked(owners!)),
-    ...rest.flatMap((one) => (one.status === "fulfilled" ? one.value : [])),
-  ]
-}
+const botAsksOpen = async () =>
+  (
+    await eachPerson(people.all(), async (one) =>
+      chat.store.listAsks(await chat.personFor(one), "open"),
+    )
+  ).flat()
 // Agents' asks (agent-asks.ts): throne's own, in the Inbox beside the bots'.
 // A change reaches the UI on chat's stream as an `ask` event, as a bot's does.
 // Set once the transcripts it reads sessions from exist; until then nothing is pushed.

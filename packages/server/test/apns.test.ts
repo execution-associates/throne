@@ -11,7 +11,7 @@ import { settingsActions } from "../src/api-settings.ts"
 import { Chat } from "../src/chat.ts"
 import { Access } from "../src/cloudflare.ts"
 import { Projects } from "../src/projects.ts"
-import { AdminPush, PushGate } from "../src/push.ts"
+import { AdminPush, eachPerson, PushGate } from "../src/push.ts"
 import { decide } from "../src/managed/routes.ts"
 import { fromDoor } from "../src/people.ts"
 import { memoryStore } from "../src/store.ts"
@@ -391,4 +391,37 @@ test("quiet hours are each person's own, and hold what is told about their agent
   await Bun.sleep(150)
   expect(told).toEqual(["ask:a1"])
   quietUntil = 0
+})
+
+test("one person's trouble stops nobody's push", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "throne-apns-"))
+  const db = await memoryStore()
+  const sent: string[] = []
+  const fake: Transport = { send: async (one) => (sent.push(one.endpoint), "sent") }
+  const chat = new Chat({ db, dataDir: dir, runnerTickMs: 0, transports: { apns: fake } })
+  made.push({ chat, dir, db })
+  const [owner, ann, bo] = [
+    { id: "owner", name: "", owner: true },
+    { id: "a".repeat(20), name: "Ann", owner: false },
+    { id: "b".repeat(20), name: "Bo", owner: false },
+  ]
+  const personFor = async (who: { id: string; name: string; owner: boolean }) => {
+    if (who.id === ann.id) throw new Error("her chat person is broken")
+    return chat.personFor(who)
+  }
+  const push = new AdminPush(
+    {
+      store: chat.store,
+      notifier: chat.notifier,
+      adminPersonId: () => chat.adminPersonId(),
+      personFor,
+    },
+    () => [owner, ann, bo],
+  )
+  const device = { environment: "production" as const, origin: "https://throne.example" }
+  await push.addApns({ ...device, token, name: "owner's" })
+  await fromDoor(bo, () => push.addApns({ ...device, token: "b2".repeat(32), name: "Bo's" }))
+  expect(await push.close(["ask:a1"])).toBe(2)
+  expect(sent).toHaveLength(2)
+  expect(await eachPerson([owner, ann, bo], personFor)).toHaveLength(2)
 })

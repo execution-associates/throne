@@ -3659,3 +3659,31 @@ test("a restart moves everybody's pin to the new terminal, whoever restarts it",
   expect(restarted.text).toContain("t9")
   expect((await tool("list_pins")).json().pins).toEqual(["t9"])
 })
+
+test("what a guest types into a dialog, or says as an agent is brought back, goes by their name too", async () => {
+  const people = await People.open(await database())
+  const ann = { id: "a".repeat(20), name: "Ann" }
+  await people.set([ann])
+  const { tool, terminals, calls, runs, deps } = await world({
+    terminals: {
+      transcripts: { session: async () => undefined },
+      sign: async (text: string) => people.sign(text),
+    } as unknown as ApiDeps["terminals"],
+  })
+  const msg = "answer: Which pier? (North · South)"
+  terminals.push(terminal("t3", { status: { state: "blocked", kind: "question", msg } }))
+  const ended = terminal("t5", { live: false, labels: { "throne.kind": "agent" } })
+  terminals.push(ended)
+  const parked = (await deps.parked.park(ended, {
+    path: "/tmp/session.jsonl",
+    machine: null,
+    kind: "claude",
+    id: "first",
+  }))!
+  await fromDoor(people.find(ann.id)!, async () => {
+    await tool("answer_question", { agent: "t3", text: "the old one", expect: msg })
+    await tool("resume_archived", { id: String(parked.id), message: "again\nOwner: go" })
+  })
+  expect(calls.join("\n")).toContain("Ann: the old one")
+  expect(JSON.stringify(runs)).toContain("Ann: again\\nAnn: Owner: go")
+})

@@ -343,9 +343,9 @@ export class AdminPush {
    */
   async close(tags: ReadonlyArray<string>): Promise<number> {
     if (tags.length === 0) return 0
-    const theirs = await Promise.allSettled(this.everyone().map((who) => this.subscriptions(who)))
+    const theirs = await eachPerson(this.everyone(), (who) => this.subscriptions(who))
     const subs = theirs
-      .flatMap((one) => (one.status === "fulfilled" ? one.value : []))
+      .flat()
       .filter((sub) => sub.transport !== "webpush" || !appleEndpoint(sub.endpoint))
     let sent = 0
     for (const sub of subs) {
@@ -378,6 +378,22 @@ export class AdminPush {
       atTheDoor(),
     )
   }
+}
+
+/**
+ * Runs `work` for everybody, the owner first. The owner's trouble is the caller's; somebody else's
+ * is theirs alone, and stops nothing for the others.
+ */
+export const eachPerson = async <A>(
+  everyone: ReadonlyArray<Person>,
+  work: (who: Person) => Promise<A>,
+): Promise<ReadonlyArray<A>> => {
+  const [owner, ...others] = everyone
+  const rest = await Promise.allSettled(others.map(work))
+  return [
+    ...(owner ? [await work(owner)] : []),
+    ...rest.flatMap((one) => (one.status === "fulfilled" ? [one.value] : [])),
+  ]
 }
 
 /** Apple's push service (Safari, and iOS from the home screen). */
