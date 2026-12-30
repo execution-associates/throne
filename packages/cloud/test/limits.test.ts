@@ -1075,7 +1075,10 @@ test("so many new scripts are loaded in a day, however many are asked for at onc
   const kim = as("account-kim-101", true)
   await again({})
   // One that was saved another day, and isn't loaded today.
-  expect((await kim.tool("create_job", { name: "old", code: scripted(99).replace("many-99", "old") })).isError).toBe(false)
+  expect(
+    (await kim.tool("create_job", { name: "old", code: scripted(99).replace("many-99", "old") }))
+      .isError,
+  ).toBe(false)
   await cut()
   for (const table of ["limits_days", "limits_loads"])
     changeWith(table, `UPDATE ${table} SET day=day-1`)

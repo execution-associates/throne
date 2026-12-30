@@ -25,7 +25,8 @@ interface Flow {
   readonly woken: number
   readonly tries: number
   /** Why it waits before it computes: for a place among those that do, or at one of the limits. */
-  readonly held_for: | "place"
+  readonly held_for:
+    | "place"
     | "runs"
     | "cpu_minutes"
     | "isolates"

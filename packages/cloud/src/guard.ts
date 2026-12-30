@@ -512,11 +512,7 @@ export class Guard extends DurableObject<Env> {
   /** When the machine is to be woken next: its own word alone (jobs/host.ts). */
   async lookAt(at: number | null): Promise<void> {
     if (this.no()) return
-    const soonest = Math.min(
-      at ?? Infinity,
-      this.owes() ?? Infinity,
-      this.again(),
-    )
+    const soonest = Math.min(at ?? Infinity, this.owes() ?? Infinity, this.again())
     if (soonest === Infinity) await this.ctx.storage.deleteAlarm()
     else await this.ctx.storage.setAlarm(soonest)
   }

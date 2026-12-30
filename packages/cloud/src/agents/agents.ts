@@ -683,10 +683,7 @@ export class Agents {
     )
     return new Map([...rest, ...chat])
   }
-  private async toolsFor(
-    address: string,
-    bot?: string,
-  ): Promise<ReadonlyMap<string, AgentTool>> {
+  private async toolsFor(address: string, bot?: string): Promise<ReadonlyMap<string, AgentTool>> {
     const apps = await this.deps.apps(address, bot).catch((error: unknown) => {
       console.log(`agents: the apps' tools were not read: ${String(error)}`)
       return []

@@ -253,14 +253,7 @@ const tables = [
   "CREATE TABLE IF NOT EXISTS limits_told (name TEXT PRIMARY KEY, day INTEGER NOT NULL)",
 ]
 /** What a day counts beside: added to a table that may be from before it was. */
-const counts = [
-  "bot_turns",
-  "decisions",
-  "browser_ms",
-  "isolates",
-  "requests",
-  "browser_requests",
-]
+const counts = ["bot_turns", "decisions", "browser_ms", "isolates", "requests", "browser_requests"]
 interface ShellDay {
   readonly lines: number
   readonly ssh: number

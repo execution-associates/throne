@@ -141,7 +141,10 @@ const sites = Bun.serve({
         `<script>setInterval(() => { for (let n = 0; n < 10; n++) fetch("/tick?x" + Math.random()) }, 100)</script>`,
       )
     if (pathname === "/beats")
-      return html("Beats", `<script>setInterval(() => fetch("/tick?b" + Math.random()), 200)</script>`)
+      return html(
+        "Beats",
+        `<script>setInterval(() => fetch("/tick?b" + Math.random()), 200)</script>`,
+      )
     if (pathname === "/tick") {
       ticks.push(new URL(request.url).host + request.url.slice(request.url.indexOf("?")))
       return new Response("ok")
@@ -1072,9 +1075,9 @@ test("what its pages ask for is counted, frames and workers too, and the cloud's
   const [, refused, read] = await answers(own, dee)
   expect(refused).toContain("Throne's own pages can't be opened here.")
   expect(read).toContain("What anybody reads.")
-  expect([...new Set(ours)].filter((one) => !one.startsWith("GET www.ours.example.org/terms"))).toEqual(
-    [],
-  )
+  expect(
+    [...new Set(ours)].filter((one) => !one.startsWith("GET www.ours.example.org/terms")),
+  ).toEqual([])
 }, 120_000)
 
 test("a page that asks one site without end closes the browser, and so does switching off its way out", async () => {

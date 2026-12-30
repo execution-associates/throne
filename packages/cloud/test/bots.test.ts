@@ -1,7 +1,17 @@
 // Bots on the cloud machine and their chat: made, written to, answering, remembering, stopped and gone,
 // by the same HTTP and MCP as on any throne, on Cloudflare's own runtime.
 import { expect, test } from "bun:test"
-import { allow, fleet, said, send, stands, start as startAgent, tool, until, uses } from "./agent.ts"
+import {
+  allow,
+  fleet,
+  said,
+  send,
+  stands,
+  start as startAgent,
+  tool,
+  until,
+  uses,
+} from "./agent.ts"
 import { chat, heard, lineOf, make, plays, reply, say } from "./bot.ts"
 import { requests, script, textOf, vars } from "./outside.ts"
 import { alarms, as, cut, hosts, onDisk, start, useMachines } from "./running.ts"
@@ -424,7 +434,8 @@ test("a bot has the apps that it was granted and no other, and so has an agent",
   const offered = (word: string) =>
     requests
       .findLast(
-        (one) => textOf(one).includes(word) && one.body.tools?.some((of) => of.name === "read_file"),
+        (one) =>
+          textOf(one).includes(word) && one.body.tools?.some((of) => of.name === "read_file"),
       )!
       .body.tools.map((one) => one.name)
   plays(

@@ -167,12 +167,11 @@ export function everyRow(): string {
           try {
             const rows = db.query(`SELECT * FROM "${name}"`).all()
             if (rows.some((row) => "trace_id" in (row as object))) return []
-            return rows
-              .map((row) =>
-                JSON.stringify(row, (_, value) =>
-                  value?.type === "Buffer" ? Buffer.from(value.data).toString("latin1") : value,
-                ),
-              )
+            return rows.map((row) =>
+              JSON.stringify(row, (_, value) =>
+                value?.type === "Buffer" ? Buffer.from(value.data).toString("latin1") : value,
+              ),
+            )
           } catch {
             return []
           }

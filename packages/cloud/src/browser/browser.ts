@@ -194,11 +194,7 @@ export class Browser extends DurableObject<Env> {
       one.startsWith("*.") ? [one, one.slice(2)] : [one],
     )
     const patterns = names.flatMap((name) => [`*://${name}/*`, `*://${name}:*/*`])
-    this.fire(
-      "Fetch.enable",
-      { patterns: patterns.map((urlPattern) => ({ urlPattern })) },
-      session,
-    )
+    this.fire("Fetch.enable", { patterns: patterns.map((urlPattern) => ({ urlPattern })) }, session)
     // A socket is not stopped that way.
     const urls = patterns.flatMap((one) => [`ws${one.slice(1)}`, `wss${one.slice(1)}`])
     this.fire("Network.setBlockedURLs", { urls }, session)
@@ -464,8 +460,7 @@ export class Browser extends DurableObject<Env> {
       const { requestId, request } = params
       if (this.mayAsk(request.url, request.method))
         this.fire("Fetch.continueRequest", { requestId }, sessionId)
-      else
-        this.fire("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, sessionId)
+      else this.fire("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, sessionId)
     } else if (method === "Page.screencastFrame") this.picture(params, sessionId)
     else if (method === "Target.targetCreated") {
       // A window that a page opened is in front of it, and one that hides who opened it as well.
