@@ -38,7 +38,11 @@ import type { TapReader } from "./tap-client.ts"
 
 export interface TerminalDeps {
   /** What a person types, with their name where there is somebody to tell them from (people.ts). */
-  readonly sign?: (text: string) => string
+  readonly sign?: (text: string, address?: string) => Promise<string>
+  /** Who a message says it is from, by the sender's own word (people.ts). */
+  readonly sender?: (from: string | undefined) => string | undefined
+  /** Somebody else than the owner who writes now. */
+  readonly guest?: () => string | undefined
   /** Somebody wrote to it: from now on it works for them (people.ts), where that is a person's own word. */
   readonly wrote?: (address: string) => Promise<void>
   readonly fleet: () => Fleet
@@ -516,7 +520,7 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
       input: S.Struct({ address: S.String, text: S.String, fromChat: optional(S.Boolean) }),
       run: async ({ address, text: typed, fromChat }) => {
         if (typed.trim() === "") throw new ActionError("text is required")
-        const text = deps.sign?.(typed) ?? typed
+        const text = (await deps.sign?.(typed, address)) ?? typed
         const found = find(address) ?? (await currentTerminal(call, address))
         if (!found?.live) throw new ActionError("no such terminal", 404)
         // Whoever wrote to it last is whom it works for, once it has what they wrote.
@@ -581,7 +585,8 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
         // idle would take it: send_terminal, which its own queue takes mid-turn.
         if (address.includes("/"))
           throw new ActionError("send it: an agent on another machine takes it mid-turn", 409)
-        const queued = await deps.queue.add(address, deps.sign?.(text) ?? text)
+        const signed = (await deps.sign?.(text, address)) ?? text
+        const queued = await deps.queue.add(address, signed, deps.guest?.())
         await deps.wrote?.(address)
         return { ok: true, queued }
       },
@@ -760,7 +765,8 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
           await call("terminal.keys", { terminal: found.address, keys: [String(choice)] })
           return { ok: true }
         }
-        await refusing(() => answerInWords(keysOf(found.address), first.options.length, text ?? ""))
+        const words = (await deps.sign?.(text ?? "")) ?? text ?? ""
+        await refusing(() => answerInWords(keysOf(found.address), first.options.length, words))
         return { ok: true }
       },
     }),
@@ -780,7 +786,17 @@ export function terminalActions(deps: TerminalDeps): ReadonlyArray<ThroneAction>
           // Looked at once more just before the first key: a dialog that went
           // while its questions were read gets no keys.
           blockedOn(agent, "question", expect)
-          await answerDialog(keysOf(found.address), questions, answers)
+          // Their own words go by their name; an option's label is the agent's own.
+          const signed = await Promise.all(
+            answers.map((list, at) =>
+              Promise.all(
+                list.map(async (one) =>
+                  questions[at]?.options.includes(one) ? one : ((await deps.sign?.(one)) ?? one),
+                ),
+              ),
+            ),
+          )
+          await answerDialog(keysOf(found.address), questions, signed)
         })
         return { ok: true }
       },

@@ -324,9 +324,9 @@ export class AdminPush {
    */
   async close(tags: ReadonlyArray<string>): Promise<number> {
     if (tags.length === 0) return 0
-    const theirs = await Promise.all(this.everyone().map((who) => this.subscriptions(who)))
+    const theirs = await Promise.allSettled(this.everyone().map((who) => this.subscriptions(who)))
     const subs = theirs
-      .flat()
+      .flatMap((one) => (one.status === "fulfilled" ? one.value : []))
       .filter((sub) => sub.transport !== "webpush" || !appleEndpoint(sub.endpoint))
     let sent = 0
     for (const sub of subs) {

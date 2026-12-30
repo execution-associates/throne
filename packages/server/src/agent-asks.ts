@@ -459,7 +459,14 @@ export class AgentAsks {
       state,
       question: row.question,
       choice: state === "answered" ? (answer?.choice ?? null) : null,
-      text: state === "answered" ? (answer?.label ?? answer?.text ?? null) : null,
+      // Words somebody typed go by their name, where there is somebody to tell them from.
+      text:
+        state === "answered"
+          ? (answer?.label ??
+            (answer?.text !== undefined && answer.by !== undefined
+              ? `${answer.by}: ${answer.text}`
+              : (answer?.text ?? null)))
+          : null,
       ...(state === "answered" && answer?.url ? { url: answer.url } : {}),
       answered_at: state === "answered" ? iso(answer?.at) : null,
       created_at: iso(row.created_ms) as string,

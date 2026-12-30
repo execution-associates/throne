@@ -2040,7 +2040,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
               : named,
           scratch: given.scratch === true || given.type === "scratch",
         }
-        const prompt = (args.prompt ?? "").trim()
+        const typed = (args.prompt ?? "").trim()
+        const prompt = (await deps.terminals?.sign?.(typed)) ?? typed
         const harness = args.harness ?? "claude"
         const omp = harness === "omp"
         const sdk = harness === "claude-sdk"
@@ -2891,7 +2892,9 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           throw new ActionError("wait_seconds requires an enabled reply inbox and expect_reply")
         const found = find(agent, machine)
         const entry = agentEntry(found)
-        const header = from?.trim() ? `Message from ${from.trim()}:\n` : ""
+        const sender = deps.terminals?.sender ? deps.terminals.sender(from?.trim()) : from?.trim()
+        const header = sender ? `Message from ${sender}:\n` : ""
+        const said = (await deps.terminals?.sign?.(message, found.address)) ?? message
         const opened =
           expect_reply !== false && deps.replies
             ? await deps.replies.open({
@@ -2904,7 +2907,7 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
             : undefined
         const sent = await call<{ status?: string }>("terminal.send", {
           terminal: found.address,
-          text: `${header}${message}${opened ? `\n${replyFooter(opened.token, deps.here === undefined)}` : ""}`,
+          text: `${header}${said}${opened ? `\n${replyFooter(opened.token, deps.here === undefined)}` : ""}`,
         })
         await deps.terminals?.wrote?.(found.address)
         deps.log?.later({
@@ -3344,7 +3347,6 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
               one.labels["throne.parent"] === found.address &&
               [undefined, "", String(found.createdMs)].includes(one.labels[parentMsLabel]),
           )
-          const pinned = await pins.all()
           const queue = deps.terminals.queue
           let queued: Awaited<ReturnType<NonNullable<typeof queue>["take"]>> = []
           let address: string
@@ -3370,7 +3372,8 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
           }
           if (address !== found.address) {
             await deps.asks?.withdrawTerminal(found.address)
-            if (pinned.includes(found.address)) await pins.replace(found.address, address)
+            // Everybody's, whoever restarted it.
+            await pins.replace(found.address, address)
           }
           await adopt(under, address)
           await queue?.restore(address, queued)
@@ -3419,7 +3422,10 @@ export function throneActions(deps: ApiDeps): ReadonlyArray<ThroneAction> {
         )
         if (waiting && waiting.machine === null && waiting.cwd)
           await deps.devServers?.settled(waiting.cwd)
-        const taken = await deps.parked.take(Number(id), message?.trim() || undefined)
+        const said = message?.trim()
+          ? ((await deps.terminals?.sign?.(message.trim())) ?? message.trim())
+          : undefined
+        const taken = await deps.parked.take(Number(id), said)
         if (!taken) throw new ActionError("not found", 404)
         try {
           const selected =

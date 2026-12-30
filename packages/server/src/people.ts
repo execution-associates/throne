@@ -62,7 +62,7 @@ export const ownKey = (base: string, who: Person = atTheDoor()): string =>
   who.owner ? base : `${base}:${who.id}`
 
 /** What can work for somebody. */
-export type Worker = "agent" | "job" | "bot" | "command" | "push"
+export type Worker = "agent" | "job" | "bot"
 interface Work {
   readonly person: string
   readonly since: number
@@ -75,10 +75,55 @@ const clockSlack = 60_000
 const plainName = (given: string) =>
   given
     .normalize("NFKC")
+    .replaceAll(/\p{Default_Ignorable_Code_Point}/gu, "")
     .replaceAll(/\s+/g, " ")
     .replaceAll(/[^\p{L}\p{M}\p{N} .,'()_-]/gu, "")
     .trim()
-    .slice(0, 60) || "Somebody"
+    .slice(0, 60)
+    // Cut before trimmed, or a long one would end in a space, which the chat takes for no name.
+    .trim() || "Somebody"
+/** Letters of other alphabets that read as these. */
+const alike: Readonly<Record<string, string>> = {
+  а: "a",
+  е: "e",
+  о: "o",
+  р: "p",
+  с: "c",
+  х: "x",
+  у: "y",
+  і: "i",
+  ѕ: "s",
+  ԝ: "w",
+  ո: "n",
+  г: "r",
+  ο: "o",
+  ν: "v",
+  ρ: "p",
+  α: "a",
+  ε: "e",
+  ι: "i",
+  "0": "o",
+}
+/** What two names that read as one have the same: no case, space, mark or look-alike tells them apart. */
+const readsAs = (name: string): string =>
+  [
+    ...name
+      .normalize("NFKD")
+      .toLowerCase()
+      .replaceAll(/[^\p{L}\p{N}]/gu, ""),
+  ]
+    .map((letter) => alike[letter] ?? letter)
+    .join("")
+/** The name an owner goes by who has given none, and nobody else may. */
+const theOwner = "Owner"
+/** The slash commands every session of Claude Code takes. */
+const usualCommands = new Set(
+  `add-dir agents bashes bug clear compact config context cost doctor effort exit export fast feedback
+  help hooks ide init login logout mcp memory model output-style permissions plugin pr-comments
+  release-notes resume review rewind security-review status statusline tasks terminal-setup theme
+  todos upgrade usage vim`.split(/\s+/),
+)
+const lineBreaks = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/
 
 export class People {
   private readonly here = new Map<string, Person>()
@@ -89,6 +134,8 @@ export class People {
   born: (address: string) => number | undefined = () => undefined
   private self = nobodyElse
   private written: Promise<unknown> = Promise.resolve()
+  /** Ends what somebody who is not let in any more has here. Told again each time: it does no harm twice. */
+  removed: (ids: ReadonlyArray<string>) => Promise<void> = async () => {}
 
   private constructor(private readonly db: Db) {}
 
@@ -155,10 +202,21 @@ export class People {
     if (named) this.self = { ...nobodyElse, name: owner === "" ? "" : plainName(owner) }
     const stay = new Set([ownerId, ...others.map(({ id }) => id)])
     for (const [id, was] of this.here) if (!stay.has(id)) this.gone.set(id, was)
+    const before = new Map(this.here)
     this.here.clear()
-    for (const { id, name } of others) {
-      this.gone.delete(id)
-      this.here.set(id, { id, name: plainName(name), owner: false })
+    for (const { id } of others) this.gone.delete(id)
+    // Names are one each. Whoever has one keeps it; the others are given theirs after.
+    const taken = new Set(
+      [theOwner, this.self.name, ...[...this.gone.values()].map((one) => one.name)].map(readsAs),
+    )
+    for (const { id, name } of others.toSorted(
+      (a, b) => Number(before.has(b.id)) - Number(before.has(a.id)),
+    )) {
+      const asked = plainName(name)
+      let own = asked
+      for (let n = 2; taken.has(readsAs(own)); n++) own = `${asked} ${n}`
+      taken.add(readsAs(own))
+      this.here.set(id, { id, name: own, owner: false })
     }
     for (const [key, { person }] of this.works) if (!stay.has(person)) this.works.delete(key)
     const self = this.self
@@ -186,7 +244,8 @@ export class People {
       }),
     )
     this.written = written.catch(() => undefined)
-    return written
+    const left = [...this.gone.keys()]
+    return left.length === 0 ? written : written.then(() => this.removed(left))
   }
 
   /** Whom an agent, a job or a bot works for: the owner, unless somebody who is let in started it. */
@@ -252,18 +311,56 @@ export class People {
   // ---- names, shown only where there is somebody to tell from ----------------------------------
 
   private nameOf(who: Person): string {
-    return who.name || (who.owner ? "Owner" : "Somebody")
+    return who.name || (who.owner ? theOwner : "Somebody")
   }
   /** The name a person's own word goes by; undefined with one person, and for what a program says. */
   signature(): string | undefined {
     return this.several && byHand() ? this.nameOf(whoAsks()) : undefined
   }
-  /** What a person types to an agent, with their name before it; a command of the program's is left as it is. */
-  sign(text: string): string {
+  /**
+   * What a person says to an agent, with their name before each of its lines, so that no line of it
+   * reads as anybody else's. One line that is a command of the session's (`commands`) stays as it is.
+   */
+  sign(text: string, commands: ReadonlySet<string> = new Set()): string {
     const name = this.signature()
-    return name === undefined || text.startsWith("/") || text.startsWith(`${name}: `)
-      ? text
-      : `${name}: ${text}`
+    if (name === undefined || text.trim() === "") return text
+    const command = /^\/([\w:-]+)(?:[ \t]|$)/.exec(text)?.[1]
+    if (command && !lineBreaks.test(text) && (usualCommands.has(command) || commands.has(command)))
+      return text
+    const lines = text
+      // What is no letter could move about on the screen that it is typed into.
+      // oxlint-disable-next-line no-control-regex
+      .replaceAll(/[\u0000-\u0008\u000e-\u001f\u007f]/g, "")
+      .split(lineBreaks)
+    // Signed already, as a queued message that was taken back is: every line of it has the name.
+    if (lines.every((line) => line === `${name}:` || line.startsWith(`${name}: `))) return text
+    return lines.map((line) => `${name}: ${line}`.trimEnd()).join("\n")
+  }
+  /** Who a message is from, by the sender's own word: never a person's name that is not signed. */
+  sender(from: string | undefined): string | undefined {
+    if (!this.several) return from
+    if (this.signature() !== undefined || from === undefined) return undefined
+    const said = from.split(lineBreaks).join(" ").trim()
+    const names = new Set([theOwner, ...this.all().map((one) => one.name)].map(readsAs))
+    return names.has(readsAs(said)) ? "a program" : said
+  }
+  /** Somebody else than the owner, saying something themselves. */
+  guest(): string | undefined {
+    const who = whoAsks()
+    return byHand() && !who.owner ? who.id : undefined
+  }
+  /**
+   * Whom a program's asking is for, by a bot's token or an agent's terminal. With one person nothing
+   * is looked up.
+   */
+  async asker(
+    by: { readonly token?: string | undefined; readonly terminal?: string | undefined },
+    botOf: (token: string) => Promise<string | undefined>,
+  ): Promise<Person> {
+    if (!this.several) return this.self
+    const bot = by.token ? await botOf(by.token) : undefined
+    if (bot !== undefined) return this.whom("bot", bot)
+    return by.terminal ? this.whom("agent", by.terminal) : this.self
   }
   /** Who is written down as having done something: `caller` as it was, for the owner. */
   writer(caller: string): string {

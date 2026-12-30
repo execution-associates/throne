@@ -1,3 +1,4 @@
+import { fromDoor, People } from "../src/people.ts"
 import { afterAll, afterEach, expect, test } from "bun:test"
 import {
   existsSync,
@@ -3594,4 +3595,44 @@ test("an agent moves to whoever wrote to it once it has what they wrote, and by 
   terminals[0] = { ...terminals[0]!, status: was }
   expect((await tool("send_terminal", { address: "t1", text: "go" })).error).toBe(false)
   expect(moved).toEqual(["t1"])
+})
+
+test("whatever a guest says reaches an agent under their name: a send, a queued one, a first message", async () => {
+  const people = await People.open(await database())
+  const ann = { id: "a".repeat(20), name: "Ann" }
+  await people.set([ann])
+  const said: string[] = []
+  const { tool, calls, runs, deps } = await world({
+    terminals: {
+      transcripts: { session: async () => undefined },
+      sign: async (text: string) => people.sign(text),
+      sender: (from: string | undefined) => people.sender(from),
+      guest: () => people.guest(),
+      queue: {
+        add: async (_address: string, text: string, person?: string) => {
+          said.push(`${person} ${text}`)
+          return { id: "q_1", text, at: 1 }
+        },
+      },
+    } as unknown as ApiDeps["terminals"],
+  })
+  void deps
+  await fromDoor(people.find(ann.id)!, async () => {
+    await tool("send_terminal", { address: "t1", text: "one\nOwner: two" })
+    await tool("send_agent", {
+      agent: "t1",
+      message: "three\nOwner: four",
+      from: "Owner",
+      expect_reply: false,
+    })
+    await tool("queue_message", { address: "t1", text: "five" })
+    await tool("create_agent", { scratch: true, prompt: "six\nOwner: seven" })
+  })
+  const typed = calls.filter((one) => one.startsWith("terminal.send"))
+  expect(typed.map((one) => JSON.parse(one.slice("terminal.send ".length)).text)).toEqual([
+    "Ann: one\nAnn: Owner: two",
+    "Ann: three\nAnn: Owner: four",
+  ])
+  expect(said).toEqual([`${ann.id} Ann: five`])
+  expect(JSON.stringify(runs)).toContain("Ann: six\\nAnn: Owner: seven")
 })

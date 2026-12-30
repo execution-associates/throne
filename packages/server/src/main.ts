@@ -399,6 +399,11 @@ const { runtime, store, settingsStart, runsLoops, runner } = started
 const chatQueue = new ChatQueue(store, () => fleet.refresh())
 const people = await People.open(store)
 // An address is given out again: what is said of an agent holds for the terminal it was said of.
+people.removed = async (ids) => {
+  await chatQueue.drop(ids)
+  for (const id of ids) await chat.removePerson(id)
+}
+chatQueue.stays = (person) => people.find(person) !== undefined
 people.born = (address) =>
   fleet.snapshot().terminals.find((one) => one.address === address)?.createdMs || undefined
 fleet.watch(() => people.look())
@@ -429,7 +434,6 @@ const commands = new Commands(store, {
       ? terminal.createdMs
       : undefined
   },
-  made: (id) => people.worksFor("command", id),
   notify: async (address, id) => {
     const current = fleet.snapshot()
     if (
@@ -721,12 +725,16 @@ const toldOf = async (tag: string): Promise<Person> => {
   return ask && !ask.alert ? people.whom("agent", ask.agent.address) : people.owner
 }
 /** The open asks of bots in everybody's threads, for what may be pushed. */
-const botAsksOpen = async () =>
-  (
-    await Promise.all(
-      people.all().map(async (one) => chat.store.listAsks(await chat.personFor(one), "open")),
-    )
-  ).flat()
+const botAsksOpen = async () => {
+  // The owner's trouble is the Inbox's; somebody else's is theirs, and stops nobody's notice.
+  const [owners, ...others] = people.all()
+  const asked = async (one: Person) => chat.store.listAsks(await chat.personFor(one), "open")
+  const rest = await Promise.allSettled(others.map(asked))
+  return [
+    ...(await asked(owners!)),
+    ...rest.flatMap((one) => (one.status === "fulfilled" ? one.value : [])),
+  ]
+}
 // Agents' asks (agent-asks.ts): throne's own, in the Inbox beside the bots'.
 // A change reaches the UI on chat's stream as an `ask` event, as a bot's does.
 // Set once the transcripts it reads sessions from exist; until then nothing is pushed.
@@ -747,11 +755,12 @@ const agentAsks = new AgentAsks(store, {
   changed: (ask) => {
     void permissionAsks?.settled(ask).catch(() => undefined)
     askDelivery?.kick()
-    void chat
-      .adminPersonId()
-      .then((person) => chat.store.emit(person, "", "ask", { ask }))
-      // No admin person yet: the UI reads the asks when it loads.
-      .catch(() => {})
+    for (const one of people.all())
+      void chat
+        .personFor(one)
+        .then((person) => chat.store.emit(person, "", "ask", { ask }))
+        // No chat person yet: the UI reads the asks when it loads.
+        .catch(() => {})
   },
 })
 const agentAskDeps: AgentAskDeps = {
@@ -1496,7 +1505,6 @@ const contextFrom = async (job: string): Promise<string> => {
     throw new Error("the script that gives its context has answered no text yet")
   return last.output.slice(0, 60_000)
 }
-pushStore.made = (id) => people.worksFor("push", id)
 const pushDelivery = new PushDelivery(
   pushStore,
   {
@@ -1763,7 +1771,14 @@ const deps: ApiDeps = {
   terminals: {
     modPanes,
     // An agent's, a bot's or an assistant's word moves nobody to another.
-    sign: (text) => people.sign(text),
+    sign: async (text, address) => {
+      if (people.signature() === undefined) return text
+      const session = address ? await transcripts.session(address) : undefined
+      const commands = session ? modPanes.commandsOf(session.id) : []
+      return people.sign(text, new Set(commands.map((one) => one.name)))
+    },
+    sender: (from) => people.sender(from),
+    guest: () => people.guest(),
     wrote: async (address) => {
       if (gatewayContext.getStore()?.principal || overAssistant()) return
       await people.wrote(address)
@@ -2681,15 +2696,16 @@ function routesFor(role: Role) {
   const whoOf = async ({ request, who }: Admitted): Promise<Person> => {
     if (who) return who
     if (role === "access") return people.owner
-    const token = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1]
-    if (token) {
-      const bot = token.startsWith("pb_")
-        ? (await chat.store.authBot(token))?.botName
-        : await botToolTokens.botOf(token)
-      if (bot !== undefined) return people.whom("bot", bot)
-    }
-    const terminal = local ? headerOf(request.headers, "x-throne-terminal")?.trim() : undefined
-    return terminal ? people.whom("agent", terminal) : people.owner
+    return people.asker(
+      {
+        token: /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1],
+        terminal: local ? headerOf(request.headers, "x-throne-terminal")?.trim() : undefined,
+      },
+      async (token) =>
+        token.startsWith("pb_")
+          ? (await chat.store.authBot(token))?.botName
+          : await botToolTokens.botOf(token),
+    )
   }
 
   // Effect wildcards include their bare prefix. Keep /gw distinct from /gw/,
