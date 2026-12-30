@@ -384,20 +384,26 @@ async function frame({ id }: Place, title: string, what: string): Promise<void> 
     .catch(() => {})
 }
 let logging: Promise<unknown> = Promise.resolve()
-/** Looking at a page changes nothing: the rest was done as the person. */
-const looks = ({ what }: Did) => /^(opened |read the page$)/.test(what)
+/** A press or what was typed is kept each time it is done, but where it was done again at once. */
+const acts = ({ what }: Did) => /^(pressed|typed|followed) /.test(what)
+/** Reading a page changes nothing, and is counted apart: it can push no deed out. */
+const reads = ({ what }: Did) => what === "read the page"
 const note = (did: Did) =>
   (logging = logging.then(async () => {
     const kept = await log()
-    // Reading the same over and over, or two pages in turns, would push out what was done. A look is
-    // there once since the last thing that was done, and a deed once where it is done again at once.
-    const deed = kept.findIndex((one) => !looks(one))
-    const since = looks(did) ? (deed < 0 ? kept.length : deed) : 1
+    // Reading the same over and over, or two pages in turns, would fill the list: what was read or
+    // opened is there once since the last press or typing.
+    const acted = kept.findIndex(acts)
+    const since = acts(did) ? 1 : acted < 0 ? kept.length : acted
     const rest = kept.filter(
       (one, at) =>
         at >= since || one.agent !== did.agent || one.site !== did.site || one.what !== did.what,
     )
-    await chrome.storage.local.set({ log: [did, ...rest].slice(0, 300) })
+    let read = 0
+    let done = 0
+    await chrome.storage.local.set({
+      log: [did, ...rest].filter((one) => (reads(one) ? ++read <= 100 : ++done <= 300)),
+    })
   }))
 
 async function settle(id: number, first: number): Promise<void> {

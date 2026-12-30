@@ -269,6 +269,20 @@ test("its folder is made only once the site's other hosts are named, and says wh
     store: false,
   })
   expect(await Bun.file(join(out, "background.js")).text()).toContain("pages.example")
+  // A host is a plain one with a dot: a pattern, or a dot at its end, would be baked in and match nothing.
+  for (const host of [
+    "*.pages.example",
+    "pages.example.",
+    "localhost",
+    "https://*.pages.example/",
+  ]) {
+    const odd = await make("--never", "none")
+    expect(odd.code).toBe(0)
+    const refused = await make(
+      ...["sign-in=id.example", `frames=${host}`, "shares=none"].flatMap((one) => ["--never", one]),
+    )
+    expect([host, refused.code]).toEqual([host, 1])
+  }
   // A site that has no such hosts says so in a word, and only by itself: beside a host it is no name.
   const beside = await make("--never", "none", "--never", "docs.example")
   expect([beside.code, beside.said]).toEqual([1, expect.stringContaining("none")])
@@ -478,6 +492,36 @@ test("looking at two pages in turns pushes nothing that was done out of the log"
     ])
   })
 }, 60_000)
+
+test("reading, however much of it, pushes no deed out of the log", async () => {
+  const deed = { at: 0, agent: "Lamps", site: "shop.example.org", what: 'pressed "Order"' }
+  await popup((page) =>
+    page.evaluate((deed) => {
+      const looks = Array.from({ length: 299 }, (_, n) => ({
+        ...deed,
+        at: 1,
+        site: `s${n}.example.org`,
+        what: "read the page",
+      }))
+      return (globalThis as any).chrome.storage.local.set({ log: [...looks, deed] })
+    }, deed),
+  )
+  await says({ do: "open", url: "http://shop.example.org" })
+  await says({ do: "read" })
+  const kept = await popup_log()
+  expect(kept.filter((one) => one.what === deed.what)).toHaveLength(1)
+  expect(kept.filter((one) => one.what === "read the page")).toHaveLength(100)
+}, 60_000)
+
+const popup_log = async () => {
+  let kept: Array<{ what: string }> = []
+  await popup(async (page) => {
+    kept = await page.evaluate(
+      async () => (await (globalThis as any).chrome.storage.local.get("log")).log,
+    )
+  })
+  return kept
+}
 
 test("stopped by one press, at once, also in the middle of something", async () => {
   await says({ do: "open", url: "http://shop.example.org" })

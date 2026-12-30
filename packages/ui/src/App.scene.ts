@@ -1393,52 +1393,78 @@ describe("where somebody else has said something to an agent", () => {
   const lets = (s: { pending: ReadonlyArray<{ command: { args?: unknown } }> }) =>
     (s.pending.at(-1)?.command.args as { lets?: boolean } | undefined)?.lets
 
-  it.effect("what the person writes says that it lets it act in their Chrome, by a tick", () =>
+  const always = HtmlLocator.role("checkbox", {
+    name: "Always let my messages to Login fix act in my Chrome",
+  })
+  const chat = { ...done("t1", 1), title: "Login fix", labels: others }
+  const opened = Effect.gen(function* () {
+    const { s } = yield* openAgentChat(chat)
+    s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
+    s.resolve(
+      LoadTranscript,
+      AppMessage.LoadedTranscript({ address: "t1", from: "", cursor: "s:1", records: [] }),
+    )
+    return s
+  })
+  const box = HtmlLocator.role("textbox", { name: "Message Login fix" })
+
+  it.effect("a tick above the box is for the one message that is sent", () =>
     Effect.gen(function* () {
-      const { s } = yield* openAgentChat({ ...done("t1", 1), title: "Login fix", labels: others })
-      s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
-      s.resolve(
-        LoadTranscript,
-        AppMessage.LoadedTranscript({ address: "t1", from: "", cursor: "s:1", records: [] }),
-      )
-      const box = HtmlLocator.role("textbox", { name: "Message Login fix" })
-      // Above the box it starts off; what is sent then is in the next case.
+      const s = yield* opened
+      // It starts off, and ticking it remembers nothing.
       s.expect(tick).toBeChecked(false)
-      s.click(tick).expectHas(RememberOwnChrome)
-      s.resolve(RememberOwnChrome, Component.noop)
-      s.expect(tick).toBeChecked()
+      s.expect(always).toBeChecked(false)
+      s.click(tick).expect(tick).toBeChecked()
       s.type(box, "Go on")
       s.click(button("Send")).expectHas(SendToTerminal)
       assert.isTrue(lets(s))
+      s.expect(tick).toBeChecked(false)
       s.resolve(SendToTerminal, Component.noop)
     }),
   )
   it.effect(
-    "the box's tick is remembered for this agent, and for no other that has its address",
+    "to have it on for every message is a setting of its own, which says what it does",
     () =>
       Effect.gen(function* () {
-        const chat = { ...done("t1", 1), title: "Login fix", labels: others }
-        localStorage.setItem(`throne.own-chrome:agent:/t1:${chat.createdMs}`, "1")
-        const kept = yield* openAgentChat(chat)
-        kept.s.expect(tick).toBeChecked()
-        const another = yield* openAgentChat({ ...chat, createdMs: chat.createdMs + 1 })
-        another.s.expect(tick).toBeChecked(false)
-        localStorage.clear()
+        const s = yield* opened
+        s.click(always).expectHas(RememberOwnChrome)
+        s.resolve(RememberOwnChrome, Component.noop)
+        s.expect(always).toBeChecked()
+        s.expect(tick).toBeChecked()
+        s.type(box, "Go on")
+        s.click(button("Send")).expectHas(SendToTerminal)
+        assert.isTrue(lets(s))
+        s.expect(tick).toBeChecked()
+        s.resolve(SendToTerminal, Component.noop)
       }),
+  )
+  it.effect("the setting is remembered for this account and agent, and for no other", () =>
+    Effect.gen(function* () {
+      localStorage.setItem("throne-open-user", "u1")
+      localStorage.setItem(`throne.own-chrome:u1:agent:/t1:${chat.createdMs}:always`, "1")
+      const kept = yield* openAgentChat(chat)
+      kept.s.expect(tick).toBeChecked()
+      const later = yield* openAgentChat({ ...chat, createdMs: chat.createdMs + 1 })
+      later.s.expect(tick).toBeChecked(false)
+      localStorage.setItem("throne-open-user", "u2")
+      const another = yield* openAgentChat(chat)
+      another.s.expect(tick).toBeChecked(false)
+      localStorage.clear()
+    }),
   )
   it.effect("and without the tick, or without the line, it doesn't", () =>
     Effect.gen(function* () {
       for (const labels of [others, thrones]) {
-        const { s } = yield* openAgentChat({ ...done("t1", 1), title: "Login fix", labels })
+        const { s } = yield* openAgentChat({ ...chat, labels })
         s.subscription('transcript:"2 seconds"', AppMessage.TickedTranscript())
         s.resolve(
           LoadTranscript,
           AppMessage.LoadedTranscript({ address: "t1", from: "", cursor: "s:1", records: [] }),
         )
         if (labels !== others) s.expect(tick).toBeAbsent()
-        s.type(HtmlLocator.role("textbox", { name: "Message Login fix" }), "Go on")
+        s.type(box, "Go on")
         s.click(button("Send")).expectHas(SendToTerminal)
-        // A tick that was taken away is said; where there is no line, nothing is.
+        // A tick that isn't set is said; where there is no line, nothing is.
         assert.strictEqual(lets(s), labels === others ? false : undefined)
         s.resolve(SendToTerminal, Component.noop)
       }

@@ -44,7 +44,9 @@ export function hostsNamed(given: ReadonlyArray<string>): ReadonlyArray<string> 
     if (what) named.set(what, said!)
     if (what && said === "none") return []
     const url = URL.parse(/^https?:/.test(said!) ? said! : `https://${said}`)
-    if (!said || !url) throw new Error(`--never ${one}: that is no host`)
+    // It is compared as it stands: a pattern, or a dot at its end, would match no address.
+    if (!url || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(url.hostname))
+      throw new Error(`--never ${one}: that is no plain host, such as id.example.com`)
     return url.hostname
   })
   const missing = Object.entries(needed).filter(([what]) => !named.has(what))

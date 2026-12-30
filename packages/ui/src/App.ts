@@ -236,7 +236,7 @@ import {
 } from "./machines/commands.ts"
 import { hasTerminals, machines, offers } from "./machines/machines.ts"
 import { backTo, wordsFollow } from "./domain/words.ts"
-import { letsByAnswer, letsByChat } from "./now/OwnChromeLine.ts"
+import { chromeSent, chromeSpent, letsByAnswer, letsByChat } from "./now/OwnChromeLine.ts"
 import { cameForward, noteFront, takeFirst, withKnown } from "./machines/known.ts"
 import { besideChanges, outcomes } from "./machines/watch.ts"
 import {
@@ -4325,6 +4325,7 @@ export const App = Html.component({
         const lets = letsByChat(model, terminal)
         return $.set({
           ...sent,
+          chromeOff: chromeSent(model, terminal),
           chatSending: {
             ...model.chatSending,
             [message.id]: { text, files, mentions: mentionsOf(model, key) },
@@ -4382,7 +4383,8 @@ export const App = Html.component({
       }
       case "TurnedOwnChrome": {
         const { key, on, keep } = message
-        const turned = $.set({ ...model, chromeOff: { ...model.chromeOff, [key]: !on } })
+        const was = keep ? chromeSpent(model.chromeOff, key) : model.chromeOff
+        const turned = $.set({ ...model, chromeOff: { ...was, [key]: !on } })
         return keep ? turned.run(RememberOwnChrome.make({ key, on })) : turned
       }
       case "UnqueuedChat": {

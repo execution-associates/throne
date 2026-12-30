@@ -27,7 +27,7 @@ import { Own } from "./browser/own.ts"
 import { Shell } from "./shell/shell.ts"
 import { askerOf, type Here } from "./address.ts"
 import { asked } from "./ask.ts"
-import { letsMark } from "./agents/who.ts"
+import { letsMark, letsYes } from "./agents/who.ts"
 import { beyond, type Room, writing } from "./db/room.ts"
 import { opened } from "./db/sqlite.ts"
 import { asFile, everythingOf } from "./export.ts"
@@ -214,7 +214,7 @@ export class Machine extends DurableObject<Env> {
         const answer = await agents.said(
           entry.person === true && entry.url.pathname.startsWith("/api/"),
           () => answered(entry),
-          lets === "1" ? true : lets === "0" ? false : undefined,
+          lets === null ? undefined : lets === letsYes,
         )
         if (entry.request.method !== "GET" && !silent.test(entry.url.pathname)) agents.moved()
         return answer

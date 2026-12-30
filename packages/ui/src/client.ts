@@ -362,7 +362,7 @@ export const loadOlderTranscript = (address: string, before: string) =>
  * who.ts): nothing is said where the page showed them nothing of it.
  */
 const letsIn = (lets: boolean | undefined) =>
-  lets === undefined ? "" : `?own_chrome=${lets ? 1 : 0}`
+  lets === undefined ? "" : `?own_chrome=${lets ? 2 : 0}`
 /**
  * OWED: `POST /api/terminals/<address>/send {text}` types a message into the
  * session: a bracketed paste of the text, then Enter, as today's throne's

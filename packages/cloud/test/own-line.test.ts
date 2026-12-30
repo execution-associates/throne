@@ -50,7 +50,7 @@ afterAll(() => page?.close())
 /** Whether throne's page shows its line for that agent: that others have said something to it. */
 const others = async (agent: string) =>
   (await fleet(ann)).find((one) => one.address === agent)?.labels["throne.browser.others"] === "1"
-const lets = "?own_chrome=1"
+const lets = "?own_chrome=2"
 const refuses = "?own_chrome=0"
 const opens = () => uses("browser_open", { url: "http://shop.example.org", own: true })
 
@@ -77,6 +77,11 @@ test("the extension hears whether it is the person's word that an agent goes on"
   await until(async () => (await said(ann, agent)).includes("I did."))
   expect(asked.at(-1)).toMatchObject({ do: "open", alone: true })
   expect(await others(agent)).toBe(true)
+  // A page from before it marked its buttons says 1 of a tick that showed nothing: that lets nothing.
+  script("from an old tab", [opens(), "Old."])
+  await ann.ask("POST", `/api/terminals/${agent}/send?own_chrome=1`, { text: "from an old tab" })
+  await until(async () => (await said(ann, agent)).includes("Old."))
+  expect(asked.at(-1)).toMatchObject({ do: "open", alone: true })
   script("go on with it", [opens(), "I went."])
   // A client that says the same is no page of theirs.
   await as(whose).ask("POST", `/api/terminals/${agent}/send${lets}`, { text: "go on with it" })
