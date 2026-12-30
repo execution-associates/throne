@@ -302,7 +302,8 @@ const terminals = async (who = ann) =>
     one.address.startsWith("browser-"),
   )
 const type = async (page: Page, line: string) => {
-  await page.click(".xterm-screen")
+  // One that is drawn anew just then takes no click.
+  await until(async () => page.click(".xterm-screen").then(() => true))
   await page.keyboard.type(line)
   await page.keyboard.press("Enter")
 }
@@ -610,7 +611,7 @@ test("a disk that is still held is waited for; held for long, the terminal says 
   await until(() =>
     desk.evaluate(() =>
       document.body.innerText.includes(
-        "The shell didn't start: the disk is open elsewhere. Your files are safe in this browser",
+        "The shell didn't start: the disk is open elsewhere. It is tried again by itself. Your files are kept in this browser",
       ),
     ),
   )
@@ -620,6 +621,37 @@ test("a disk that is still held is waited for; held for long, the terminal says 
   await shows(desk, /⇒/)
   await type(desk, "cat n letter.txt")
   await shows(desk, /^42$[^]*^Dear$/m)
+}, 240_000)
+
+/** The page is ended by its browser, without a word to it, and comes again. */
+const ended = async () => {
+  const at = new URL(desk.url()).pathname
+  const devtools = await desk.createCDPSession()
+  void devtools.send("Page.crash" as never).catch(() => undefined)
+  await Bun.sleep(300)
+  void desk.close().catch(() => undefined)
+  desk = await opened(at)
+  await shows(desk, /⇒/)
+}
+test("what an agent's tool has answered is there, and a closed terminal stays closed, though the page is ended in the same moment", async () => {
+  const [kept] = await terminals()
+  const { address: closed } = await tool(ann, "start_terminal", { title: "to be closed" })
+  await until(async () => (await terminals()).length === 2)
+  // As long as it takes to be on the disk itself.
+  await Bun.sleep(1000)
+  expect((await ann.tool("close_terminal", { address: closed })).isError).toBe(false)
+  await ended()
+  expect((await terminals()).map((one: any) => one.address)).toEqual([kept.address])
+  for (const n of [1, 2, 3]) {
+    does(`note down ${n}`, [
+      () => uses("send_terminal", { address: kept.address, text: `echo told-${n} > told` }),
+      "Noted.",
+    ])
+    await stands(ann, await start(ann, `note down ${n}`), "done")
+    await ended()
+    await type(desk, "clear; cat told")
+    await shows(desk, new RegExp(`^told-${n}\\s*$`, "m"), 60_000)
+  }
 }, 240_000)
 
 test("one tab has it, the next says so, and has it when the first is closed", async () => {
@@ -1097,10 +1129,22 @@ test("connections, SSH and bytes a day are counted for the account, and the depl
     return two.there.has(id)
   })
   two.socket.close()
-  await Bun.sleep(300)
-
-  // SSH is three in a minute here, by whichever name and relay.
   const three = await relay()
+  // The lines of the one that was closed are given back.
+  await until(async () => {
+    const id = 70 + Object.keys(three.closed).length
+    three.socket.send(to(id))
+    await Bun.sleep(200)
+    if (!three.there.delete(id)) return false
+    three.socket.send(packet(4, id))
+    return true
+  })
+  for (const id of Object.keys(three.closed)) delete three.closed[Number(id)]
+
+  // SSH is three in a minute here, by whichever name and relay. It is counted by the clock's minutes:
+  // one that turned between these would begin to count anew.
+  const left = 60_000 - (Date.now() % 60_000)
+  if (left < 10_000) await Bun.sleep(left + 100)
   for (const id of [11, 12, 13, 14]) three.socket.send(to(id, `n-${id}.example.org`, 22))
   await until(async () => Object.keys(three.closed).length + three.there.size === 4)
   expect([three.there.size, three.closed[14]]).toEqual([3, throttled])
@@ -1581,10 +1625,9 @@ test("a terminal comes in the browser where it was asked for, and one that sleep
     await shows(phone, /⇒/)
     expect(await its()).toEqual(["browser-iphone/t1", "browser-linux/t1"])
     // They are told once, before they look for their files.
-    const plain = async () => (await screen(phone)).replaceAll("\n", "")
-    expect(await plain()).toContain(
-      "Files you made in Chrome on Linux are not here: each browser has its own.",
-    )
+    // Their terminal is drawn anew as it gets the phone's width, and is empty for a moment.
+    const told = "Files you made in Chrome on Linux are not here: each browser has its own."
+    await until(async () => (await screen(phone)).replaceAll("\n", "").includes(told))
     if (process.env.SHOTS) await phone.screenshot({ path: `${process.env.SHOTS}/greeting.png` })
     await type(phone, "clear; ls; echo looked")
     await shows(phone, /^looked$/m)
