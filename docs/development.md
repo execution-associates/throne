@@ -1856,6 +1856,7 @@ bun run setup
 bun run check      # tsc, oxlint, oxfmt --check
 bun run test       # includes the Chrome journeys, server, chat, mod, desktop and UI tests
 bun run verify     # both at once; a pass on a checkout with nothing uncommitted lets deploy:script skip them
+bun run soak       # by hand before a release: the slowest tests three times on a busy machine; not a gate
 bun run build      # the UI, then one binary with the UI inside: dist/throne, and the model gateway's bundle
 bun run dev        # the UI with hot reload at https://<tailnet name>:<port>/, talking to the throne on 127.0.0.1:8390
 bun run dev --server       # the same, plus this checkout's server with hot reload (bun --watch)
@@ -1897,6 +1898,11 @@ committed or not, so the wrap's own `bun run verify` takes seconds: it runs only
 checks that read the release's version and notes. Any other change, one merged from
 main included, needs a full run again; `bun run verify --again` forces one.
 A focused run during development is not a release gate.
+
+`bun run soak` (`infra/verify/soak.ts`) runs the slowest of those jobs three times over on
+four processors that are busy with something else too, and lists what failed in any
+round. It is for tests that fail only on a busy machine: run it by hand before a
+release is named, when the computer is free for an hour. It isn't a gate, and nothing waits for it.
 
 `bun run dev` (`scripts/dev.ts`) runs Vite in a sandbox of its own
 (`isb.dev-web.yaml`, so ending it never stops the build sandbox), published
