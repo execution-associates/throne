@@ -2,7 +2,7 @@
 // has the link proves it and shows a passkey, and waits with nothing open until the owner says yes.
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { createHmac } from "node:crypto"
-import { fromBase64url, newKeyPair, sixWords, toBase64url, toJson } from "@throne/link"
+import { fromBase64url, newKeyPair, toBase64url, toJson } from "@throne/link"
 import { runLinkCli } from "../../src/managed/cli.ts"
 import { answer, invite, remove } from "../../src/managed/guests.ts"
 import { newIdentity } from "../../src/managed/identity.ts"
