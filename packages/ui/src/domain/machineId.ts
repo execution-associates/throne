@@ -170,3 +170,17 @@ export const aimed = (
   if (machines.size > 1) throw new Error("This names things on two machines.")
   return { machine: [...machines][0], path: plain + asked, body: sent }
 }
+
+/**
+ * A place of the page as the machine in front has it. An address may name its machine, as a link in the
+ * sidebar does while another is in front: once that one is in front it is only the place on it. What is
+ * another's has none here, and never its namesake's: Now.
+ */
+export const placeOn = (front: string, place: string): string => {
+  try {
+    const { machine, path } = aimed(place, undefined)
+    return machine === undefined ? place : machine === front ? path : "/now"
+  } catch {
+    return "/now"
+  }
+}

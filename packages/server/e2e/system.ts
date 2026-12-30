@@ -229,6 +229,9 @@ const live = (motion: boolean) =>
         THRONE_CHECKOUTS_DIR: join(home, "checkouts"),
         THRONE_PROJECT_ROOTS: join(home, "projects"),
         THRONE_TAP: "0",
+        // Journeys run side by side: a sound schema may take longer than the second a peer's gets
+        // (gateway/events/schema-isolate.ts), as for the server's tests (infra/verify/jobs.ts).
+        THRONE_TEST_SCHEMA_MS: process.env.THRONE_TEST_SCHEMA_MS ?? "5000",
         THRONE_UI_DIR: resolve(root, ".dev/e2e/ui"),
         THRONE_DEV_MOD_DIR: join(root, "mod"),
         THRONE_RUNNER: "1",

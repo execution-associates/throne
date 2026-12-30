@@ -174,6 +174,9 @@ granted to each caller.
     opens, and the page keeps it nowhere: after a sign-out nobody reads the disk,
     and it is there again when its person comes back. A disk that can't be read
     is left as it is: New terminal says so, and offers to delete it.
+    The worker of a page that has gone may hold its files a moment longer than the page held the
+    lock, so they are waited for. A Linux that didn't start is tried again while its terminals are
+    wanted, and the page says why they aren't there (`hearTrouble`, `ui/src/shell/toasts.ts`).
   - Each browser of a person's has a Linux of its own, with its own files, and goes by its device
     (`browser-mac`, `browser-iphone`, `browser-mac-2`), for good. A page tells the guard when its person
     is at it (`{here}`, by their own presses and keys), so a terminal comes in the browser where they
@@ -1863,7 +1866,8 @@ listeners as a normal session. `bun run setup` supplies Chrome and copies
 `bun run test` is the full suite (`bun test` at the root is bun's own runner,
 not this).
 `bun run verify` adds the static checks. CI and an unstamped deploy call the
-same job list, `infra/verify/jobs.ts` (`bun infra/verify/jobs.ts all`). It is run in
+same job list, `infra/verify/jobs.ts` (`bun infra/verify/jobs.ts all`), CI in parts, each on a runner
+of its own (`all test-cloud`, `all but test-cloud …`). It is run in
 the background as soon as a change is finished, beside `bun run dev`, whose sandbox
 is another. A pass stamps the files it ran on (`content`, `infra/src/checkout.ts`),
 committed or not, so the wrap's own `bun run verify` takes seconds: it runs only the

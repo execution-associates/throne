@@ -131,6 +131,8 @@ import {
   PostPageEvent,
   themeChanges,
   CopyText,
+  shellTroubles,
+  TryShellAgain,
 } from "./commands.ts"
 import { remembered } from "./storage.ts"
 import { FIELD_GRAIN, FIELD_SURFACE, PLATE, STRENGTH, SURFACE } from "./domain/character.ts"
@@ -1374,6 +1376,7 @@ export const initialModel = (route: AppRoute, now: number): AppModel => ({
   notice: null,
   toasts: [],
   unmaskedSeen: {},
+  shellTrouble: null,
   held: {},
   awaiting: null,
   creator: {
@@ -2366,15 +2369,19 @@ export const App = Html.component({
         const route = message.route
         // Another machine's: it comes to the front, and opens there.
         const there = onOther(route)
+        if (there && there.machine === world.front?.id)
+          // The one in front, named all the same: it is a place here.
+          return $.set(model).run(replace(there.route))
         if (there) {
           const one = (world.others ?? []).find((other) => other.id === there.machine)
-          if (one?.at === "open") return $.run(BringForward.make(there))
+          const { machine, to } = there
+          if (one?.at === "open") return $.run(BringForward.make({ machine, to }))
           // Back where it was: the way there opens first, or there is none.
           const back = $.set(one?.at === "locked" ? model : awayNotice(model, one)).run(
             replace(model.route),
           )
           return one?.at === "locked"
-            ? back.run(BringForward.make({ ...there, unlock: true, step: true }))
+            ? back.run(BringForward.make({ machine, to, unlock: true, step: true }))
             : back
         }
         // Leaving the page stops waiting for a shortcut's keys.
@@ -2911,6 +2918,10 @@ export const App = Html.component({
       case "TickedToast":
       case "ClosedToast":
         return $.set({ ...model, toasts: model.toasts.filter((one) => one.n !== message.n) })
+      case "HeardShellTrouble":
+        return $.set({ ...model, shellTrouble: message.trouble })
+      case "TriedShellAgain":
+        return $.set({ ...model, shellTrouble: null }).run(TryShellAgain.make())
       case "ClosedUnmasked":
         return $.set({
           ...model,
@@ -5703,6 +5714,7 @@ export const App = Html.component({
     HtmlSubscription.onVisibility((visible) => AppMessage.ChangedVisibility({ visible })),
     // Files agents ask to show (open_file).
     Subscription.make("open-file", "live", () => openFileAsks),
+    Subscription.make("shell-trouble", "live", () => shellTroubles),
     // Where no folder of themes is watched, nothing would ever come: a stream less to hold open.
     offers("GET themes/stream") && Subscription.make("themes", "live", () => themeChanges),
     Subscription.make("send-key", model.appearance.send ?? "enter", (send) => keepSendKey(send)),
