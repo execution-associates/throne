@@ -2,7 +2,7 @@
 // binding of Cloudflare's, at an address that names the account it has verified (`machineUrl`), or
 // the machine that a webhook or a page's frame is on (`openUrl`). A person's request handed on as it came names
 // neither, and is refused.
-import { WorkerEntrypoint } from "cloudflare:workers"
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers"
 import { refuseCrossSite } from "../../server/src/guard.ts"
 import type { Env } from "./guard.ts"
 import {
@@ -22,6 +22,14 @@ export { AgentHost } from "./agents/host.ts"
 export { Host, Measured, Net } from "./jobs/host.ts"
 
 const missing = () => new Response("not found", { status: 404 })
+
+/**
+ * Nothing yet: classes of later releases, by their names, for agents' browsers and for the containers
+ * that jobs' programs run in. Cloudflare takes no Worker without a class that objects of its were made
+ * of, so with them one can go back from such a release to this one.
+ */
+export class Browser extends DurableObject<Env> {}
+export class Box extends DurableObject<Env> {}
 
 export class Door extends WorkerEntrypoint<Env> {
   override fetch(request: Request): Response | Promise<Response> {
@@ -74,7 +82,10 @@ export class Door extends WorkerEntrypoint<Env> {
   private async open(request: Request, to: Open): Promise<Response> {
     // Said here: no machine is woken to say it.
     if (!to.method.includes(request.method))
-      return Response.json({ error: `${to.method.join(" or ")} only` }, { status: 405 })
+      return Response.json(
+        { error: `${to.frame ? to.method.join(" or ") : "POST"} only` },
+        { status: 405 },
+      )
     const { GUARDS, SEALING_KEY, FRAMES_LIMIT, HOOKS_LIMIT } = this.env
     if (!marked(SEALING_KEY, to)) return missing()
     const limit = to.frame ? FRAMES_LIMIT : HOOKS_LIMIT

@@ -29,6 +29,8 @@ export async function listenerEntry(
     health: Health
     registry?: Registry
     assetTokens?: PageTokens
+    /** Whether this job's webhook has a check of its own that is asked by GET too (jobs/hook.ts). */
+    takesGet?: (trigger: string) => Promise<boolean>
   },
 ): Promise<Response | { caller: AccessIdentity | undefined; socket?: DocSocketData }> {
   const refusal = refuse(request, role === "local", deps.assetTokens)
@@ -44,6 +46,13 @@ export async function listenerEntry(
   ) {
     return { caller: undefined }
   }
+  // By GET only a job's webhook whose own check takes it. To whoever asks for any other, or for one that
+  // isn't there, all of them are what every address here is to a stranger.
+  const asked = /^(GET|HEAD)$/.test(request.method)
+    ? jobHookPath.exec(url.pathname)?.[1]
+    : undefined
+  if (role === "access" && asked !== undefined && (await deps.takesGet?.(asked)) === true)
+    return { caller: undefined }
   // A page's own files, which its frame asks for without Access's cookie: the token in the path
   // opens them, and only a GET or HEAD of that page's files (page-assets.ts). A caller is named
   // only when the request proves one: the page's document needs it (main.ts).

@@ -1,6 +1,6 @@
 // The shell in the person's browser, in a real Chrome over a cloud machine: an agent and its person
 // are at the same terminals, by throne's own tools and its own terminal face.
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, expect, onTestFinished, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -448,6 +448,60 @@ test("what a command comes to is one answer, also of a slow one, and programs ar
   expect(await run("cat /etc/apk/repositories")).toMatch(/(v[\d.]+)\/main\n[^]*\1\/community$/)
 }, 240_000)
 
+test("a line that is typed while the page is turned runs whole, and the page shows what herdr-core has", async () => {
+  await desk.goto(`http://127.0.0.1:${site.port}/agent/${parent}`)
+  await shows(desk, /⇒/)
+  onTestFinished(() => desk.setViewport({ width: 1300, height: 850 }))
+  const line = "echo one two three four five six seven eight | wc -w; echo and it is whole"
+  const flat = (text: string) => text.replaceAll(/\s/g, "")
+  for (const [first, then] of [
+    // A phone's keyboard, which takes half of the page and gives it back; and a phone that is turned.
+    [
+      { width: 390, height: 844 },
+      { width: 390, height: 480 },
+    ],
+    [
+      { width: 600, height: 390 },
+      { width: 390, height: 700 },
+    ],
+  ] as const)
+    for (const round of [0, 1, 2]) {
+      await desk.setViewport(first)
+      await press(desk, "sh")
+      // Its terminal is drawn anew for a page of another width.
+      await until(() =>
+        desk.evaluate(() => {
+          const screen = document.querySelector(".xterm-screen")
+          return screen?.checkVisibility() === true && screen.textContent.includes("⇒")
+        }),
+      )
+      await type(desk, `clear; echo before; echo ${round}`)
+      await shows(desk, new RegExp(`^before\\s*\n${round}\\s*\n.*⇒\\s*$`, "m"))
+      for (const [n, key] of [...line].entries()) {
+        // Early in it, as it begins a second row, and near its end.
+        if (n === [6, 45, 68][round]) await desk.setViewport(then)
+        await desk.keyboard.type(key)
+        await Bun.sleep(20)
+      }
+      await desk.keyboard.press("Enter")
+      // And back as its output comes.
+      await desk.setViewport(first)
+      // It ran once and whole, and the page shows what herdr-core has, line for line: nothing is wiped
+      // out in the page alone. The line itself may stand there twice, as busybox's shell draws it anew.
+      // On a busy computer that shell may hear of the size a key late, and herdr-core's own screen
+      // then loses the line above: that is between those two, and not looked at here.
+      const read = async () => flat((await tool(ann, "read_terminal", { address })).text)
+      const same = await until(async () => {
+        const [shown, kept] = [flat(await screen(desk)), await read()]
+        return shown.endsWith("8anditiswhole~⇒") && kept === shown && kept
+      }, 20_000).catch(async () => {
+        throw new Error(`round ${round}: it shows\n${await screen(desk)}\n${await read()}`)
+      })
+      expect(same).toContain("~⇒echoone")
+      expect(same).not.toContain("notfound")
+    }
+}, 240_000)
+
 test("a program that takes the whole screen is used by keys", async () => {
   does("write a letter", [
     () => uses("send_terminal", { address, text: "vi letter.txt" }),
@@ -496,6 +550,59 @@ test("files and terminals are there again when the page is loaded again", async 
   ])
   await shows(desk, /⇒/)
   if (process.env.SAY) console.log("there again after", Date.now() - began, "ms")
+  await type(desk, "cat n letter.txt")
+  await shows(desk, /^42$[^]*^Dear$/m)
+}, 240_000)
+
+/** Holds the head of every disk in this browser, as the worker of a page that has just gone may. */
+const holds = async (ms: number) => {
+  const holder = await browser.newPage()
+  // A page with nothing of throne's in it.
+  await holder.goto(`http://127.0.0.1:${site.port}/api/me`)
+  await holder.evaluate(
+    (ms) =>
+      new Promise<void>((done, fail) => {
+        const code = `(async () => {
+          const all = await (await navigator.storage.getDirectory()).getDirectoryHandle("throne-shell")
+          for await (const one of all.values()) {
+            const held = await (await one.getFileHandle("meta")).createSyncAccessHandle()
+            setTimeout(() => held.close(), ${ms})
+          }
+          postMessage("held")
+        })().catch((error) => postMessage(String(error)))`
+        const worker = new Worker(URL.createObjectURL(new Blob([code])))
+        worker.onmessage = ({ data }) => (data === "held" ? done() : fail(new Error(data)))
+      }),
+    ms,
+  )
+  return holder
+}
+test("a disk that is still held is waited for; held for long, the terminal says so and comes back", async () => {
+  const at = desk.url()
+  const away = async () => {
+    await Bun.sleep(1500)
+    await desk.goto(`http://127.0.0.1:${site.port}/api/me`)
+    await until(async () => (await terminals()).length === 0)
+  }
+  await away()
+  let holder = await holds(5000)
+  await desk.goto(at)
+  await shows(desk, /⇒/)
+  await holder.close()
+  await away()
+  holder = await holds(600_000)
+  await desk.goto(at)
+  await until(() =>
+    desk.evaluate(() =>
+      document.body.innerText.includes(
+        "The shell didn't start: the disk is open elsewhere. Your files are safe in this browser",
+      ),
+    ),
+  )
+  if (process.env.SHOTS) await desk.screenshot({ path: `${process.env.SHOTS}/held.png` })
+  await holder.close()
+  await press(desk, "Try again")
+  await shows(desk, /⇒/)
   await type(desk, "cat n letter.txt")
   await shows(desk, /^42$[^]*^Dear$/m)
 }, 240_000)
@@ -1280,7 +1387,8 @@ test("a disk that can't be read is left as it is, and the person chooses to begi
       disk,
       spoil,
     )
-  const had = await files(true)
+  // The worker of the page before may still have it for a moment.
+  const had = await until(() => files(true))
   expect(had.length).toBeGreaterThan(1)
   before = joined
   await page.goto(`${at}/agents`)

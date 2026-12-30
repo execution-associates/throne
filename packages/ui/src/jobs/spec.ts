@@ -61,11 +61,13 @@ const eventWords: Record<string, string> = {
 export const triggerLine = (trigger: Pick<Trigger, "kind" | "config" | "auth">): string => {
   const config = (trigger.config ?? {}) as Record<string, unknown>
   if (trigger.kind === "webhook")
-    return trigger.auth === "standard"
-      ? "Webhook, signed (Standard Webhooks)"
-      : trigger.auth === "github"
-        ? "Webhook, signed by GitHub"
-        : "Webhook"
+    return config.check === true
+      ? "Webhook, checked by webhook.ts"
+      : trigger.auth === "standard"
+        ? "Webhook, signed (Standard Webhooks)"
+        : trigger.auth === "github"
+          ? "Webhook, signed by GitHub"
+          : "Webhook"
   if (trigger.kind === "event") {
     const match = Object.entries((config.match as Record<string, string>) ?? {})
       .map(([key, value]) => `${key} ${value}`)

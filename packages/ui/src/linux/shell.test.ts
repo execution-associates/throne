@@ -94,6 +94,68 @@ test("a page whose first request failed offers its shell all the same, though no
   expect(asked).toBe(3)
 })
 
+/** A Linux that begins, whose herdr-core answers as it is told. */
+const aLinux = (hc: () => Promise<unknown>) => {
+  const over = Promise.withResolvers<string>()
+  return {
+    hc,
+    exited: over.promise,
+    settle: async () => {},
+    end: vi.fn(() => over.resolve("ended")),
+    over,
+  }
+}
+const answers = () => ({
+  hello: Promise.resolve("core"),
+  call: async (method: string) =>
+    method === "terminal.list" ? { terminals: [{ address: "t1", created_ms: 1 }] } : { channel: 1 },
+  open: () => {},
+  credit: () => {},
+})
+test("terminals that were there are there again, however often their Linux did not start or stopped", async () => {
+  const startLinux = vi.fn()
+  vi.doMock("./boot.ts", () => ({ startLinux }))
+  localStorage.setItem(`throne-${"a".repeat(24)}:live`, "1")
+  // One that begins and answers nobody would keep the disk from the next.
+  const mute = aLinux(() => Promise.reject(new Error("the shell has stopped")))
+  const good = aLinux(async () => answers())
+  startLinux
+    .mockRejectedValueOnce(new Error("the disk is open elsewhere"))
+    .mockResolvedValueOnce(mute)
+    .mockResolvedValueOnce(good)
+    .mockResolvedValue(aLinux(async () => answers()))
+  const { setSaid } = await import("../machines/machines.ts")
+  const { hearTrouble, offerShell } = await import("./shell.ts")
+  const said: Array<string | undefined> = []
+  hearTrouble((one) => said.push(one?.text))
+  setSaid(["GET shell"])
+  offerShell()
+  await vi.advanceTimersByTimeAsync(10)
+  Socket.all[0]!.letIn()
+  await vi.advanceTimersByTimeAsync(500)
+  expect(startLinux).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(startLinux).toHaveBeenCalledTimes(2)
+  expect(mute.end).toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(startLinux).toHaveBeenCalledTimes(3)
+  await vi.advanceTimersByTimeAsync(5 * minute)
+  expect(startLinux).toHaveBeenCalledTimes(3)
+  expect(good.end).not.toHaveBeenCalled()
+  // The page says why, once it is no matter of a moment, until it is there.
+  expect(said).toEqual([
+    undefined,
+    expect.stringMatching(/^The shell didn't start: the shell has stopped\. Your files are safe/),
+    undefined,
+  ])
+  // It stops by itself, and is begun once more.
+  good.over.resolve("panic")
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(startLinux).toHaveBeenCalledTimes(4)
+  localStorage.clear()
+  vi.doUnmock("./boot.ts")
+})
+
 test("what goes on changing is told at once, then ever more seldom, and at once again after a rest", () => {
   const pace = new Pace(2_000, 60_000, 5_000)
   const told: number[] = []

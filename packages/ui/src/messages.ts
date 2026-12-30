@@ -93,6 +93,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   TickedToast: { n: Schema.Number },
   ClosedToast: { n: Schema.Number },
   OpenedToast: { n: Schema.Number, ask: Schema.String },
+  /** Why this browser's own terminals aren't there, or that they are. */
+  HeardShellTrouble: {
+    trouble: Schema.NullOr(Schema.Struct({ text: Schema.String, again: Schema.Boolean })),
+  },
+  TriedShellAgain: {},
   /** The toast that says nothing masks the session on screen: its time up, or dismissed. */
   ClosedUnmasked: { address: Schema.String, text: Schema.String },
   ClickedUndo: {},
