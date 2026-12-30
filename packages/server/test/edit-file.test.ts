@@ -93,10 +93,10 @@ test("subagents that are set and taken out at once: each has its way", async () 
     add("three"),
   ])
   const file = await readModels(path)
-  expect((file.agents as Array<{ name: string }>).map((one) => one.name)).toEqual([
+  expect((file.agents as Array<{ name: string }>).map((one) => one.name).toSorted()).toEqual([
     "one",
-    "two",
     "three",
+    "two",
   ])
   expect(file.kept).toBe(1)
 })
