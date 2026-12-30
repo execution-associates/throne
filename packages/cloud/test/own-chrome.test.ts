@@ -458,6 +458,27 @@ test("only tabs of the group, no page but throne's asks, and nobody but the pers
   await other.close()
 }, 90_000)
 
+test("looking at two pages in turns pushes nothing that was done out of the log", async () => {
+  // One thing done before, and nothing else.
+  await popup((page) =>
+    page.evaluate(() =>
+      (globalThis as any).chrome.storage.local.set({
+        log: [{ at: 0, agent: "Lamps", site: "shop.example.org", what: 'pressed "Order"' }],
+      }),
+    ),
+  )
+  for (let n = 0; n < 4; n++)
+    await says({ do: "open", url: `http://shop.example.org/${n % 2 ? "more" : ""}` })
+  await popup(async (page) => {
+    const rows = await page.$$eval("#log li", (all) => all.map((one) => one.textContent!))
+    expect(rows.map((one) => one.slice(one.lastIndexOf(": ") + 2))).toEqual([
+      "opened /more",
+      "opened /",
+      'pressed "Order"',
+    ])
+  })
+}, 60_000)
+
 test("stopped by one press, at once, also in the middle of something", async () => {
   await says({ do: "open", url: "http://shop.example.org" })
   const reads = says({ do: "open", url: "http://shop.example.org/more" })

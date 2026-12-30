@@ -384,14 +384,20 @@ async function frame({ id }: Place, title: string, what: string): Promise<void> 
     .catch(() => {})
 }
 let logging: Promise<unknown> = Promise.resolve()
+/** Looking at a page changes nothing: the rest was done as the person. */
+const looks = ({ what }: Did) => /^(opened |read the page$)/.test(what)
 const note = (did: Did) =>
   (logging = logging.then(async () => {
-    const [last, ...before] = await log()
-    // Reading the same over and over would push out what was done.
-    const same = last?.agent === did.agent && last.site === did.site && last.what === did.what
-    await chrome.storage.local.set({
-      log: [did, ...(last && !same ? [last] : []), ...before].slice(0, 300),
-    })
+    const kept = await log()
+    // Reading the same over and over, or two pages in turns, would push out what was done. A look is
+    // there once since the last thing that was done, and a deed once where it is done again at once.
+    const deed = kept.findIndex((one) => !looks(one))
+    const since = looks(did) ? (deed < 0 ? kept.length : deed) : 1
+    const rest = kept.filter(
+      (one, at) =>
+        at >= since || one.agent !== did.agent || one.site !== did.site || one.what !== did.what,
+    )
+    await chrome.storage.local.set({ log: [did, ...rest].slice(0, 300) })
   }))
 
 async function settle(id: number, first: number): Promise<void> {
