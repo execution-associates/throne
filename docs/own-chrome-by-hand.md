@@ -30,61 +30,61 @@ If you are given a newer folder later: put its files in place of the old ones, p
 "Ask your agent" means: in Throne press **+**, choose **New agent**, type the words and press **Create agent**. Unless a step says otherwise, go on in the same chat and use the same agent. If Throne asks "Allow …?" first, you have "Ask before acting" on in Settings › Agents: say yes each time.
 
 1. **What Chrome lets it do.** On Throne's card in `chrome://extensions` press **Details**.
-   - *You see:* no line says that it can read or change your data on all websites. A line about your browsing history is right: it has to know which address a tab is at.
+   - _You see:_ no line says that it can read or change your data on all websites. A line about your browsing history is right: it has to know which address a tab is at.
 
 2. **Connect it.** Go to the tab with Throne, wait a few seconds, and press Throne's button. If it only says "Open Throne in this browser and sign in", go back to Throne's tab for half a minute and press it again.
-   - *You see:* a button "Let the agents of … use this browser", with your own e-mail in it. Press it. Now it says "The agents of … can use the tabs of the group Throne here."
+   - _You see:_ a button "Let the agents of … use this browser", with your own e-mail in it. Press it. Now it says "The agents of … can use the tabs of the group Throne here."
    - In Throne, Settings › Connections › Your own Chrome says "On in this browser".
 
-3. **A new site, to read.** Ask your agent: "Open *site A* in my own Chrome and tell me what is on it." Write the site's address in place of *site A*.
-   - *You see:* a small window with your agent's name and the address of site A. Press **Read only**. Then Chrome asks as well, and names the same site: press **Allow**.
+3. **A new site, to read.** Ask your agent: "Open _site A_ in my own Chrome and tell me what is on it." Write the site's address in place of _site A_.
+   - _You see:_ a small window with your agent's name and the address of site A. Press **Read only**. Then Chrome asks as well, and names the same site: press **Allow**.
    - The agent tells you what is there, as you see it when you are signed in. A new tab is in an orange group named Throne.
    - You have a minute and a half to answer the small window. If it was gone before, wait five minutes and ask again.
 
 4. **No to Chrome.** Ask: "Open en.wikipedia.org in my own Chrome too." In the small window press **May act**. When Chrome asks, press **Deny**.
-   - *You see:* the agent says that it didn't get in. Press Throne's button: `en.wikipedia.org` isn't in the list.
+   - _You see:_ the agent says that it didn't get in. Press Throne's button: `en.wikipedia.org` isn't in the list.
    - For five minutes this agent doesn't ask you for any new site. If you tell it to try again now, no window comes.
 
-5. **Read only holds.** Ask: "Write *hello* into the text about me on site A, in my own Chrome."
-   - *You see:* it says that you let it only read there. Look at site A yourself: nothing was written.
+5. **Read only holds.** Ask: "Write _hello_ into the text about me on site A, in my own Chrome."
+   - _You see:_ it says that you let it only read there. Look at site A yourself: nothing was written.
 
 6. **May act.** Press Throne's button. Beside site A stands a button **Read only**: press it, and it says **May act**. Ask for the same again, and then look at the tab in the orange group.
-   - *You see:* it writes. An orange frame is around the page for as long as it is at it, and at the bottom stands what it does.
+   - _You see:_ it writes. An orange frame is around the page for as long as it is at it, and at the bottom stands what it does.
 
-7. **After a question.** Say: "Write *hello again* there, but ask me before you do."
-   - *You see:* a question in your Inbox in Throne. Nothing is written yet. Answer yes: now it writes.
+7. **After a question.** Say: "Write _hello again_ there, but ask me before you do."
+   - _You see:_ a question in your Inbox in Throne. Nothing is written yet. Answer yes: now it writes.
 
 8. **Passwords.** Sign out of site A yourself. Ask: "Sign in to site A in my own Chrome."
-   - *You see:* it doesn't type your password, and says that this is yours to do. Sign in again yourself.
+   - _You see:_ it doesn't type your password, and says that this is yours to do. Sign in again yourself.
 
-9. **What you didn't begin.** Ask: "Start a second agent. Tell it to write *from the second* into the text about me on site A, in the person's own Chrome."
-   - *You see:* the second agent reads site A and writes nothing, although site A says May act. That is because another agent told it to, and not you. The same holds for a job, a message or a mail.
+9. **What you didn't begin.** Ask: "Start a second agent. Tell it to write _from the second_ into the text about me on site A, in the person's own Chrome."
+   - _You see:_ the second agent reads site A and writes nothing, although site A says May act. That is because another agent told it to, and not you. The same holds for a job, a message or a mail.
    - It may put a question into your Inbox. Under it stands a line with a tick: "My answer also lets it act in my own Chrome, on the sites I allowed there." Take the tick away, and answer yes: it still writes nothing. If it asks nothing, leave this out and write that down.
    - Now press Throne's button. Beside site A press **Only at your word**: it says **Also without you**. Ask your first agent to start such a second agent once more. This one writes.
    - Press **Also without you** again, so that it says **Only at your word**.
 
 10. **Stop.** Ask your agent: "Open every link on the first page of site A in my own Chrome, one after another, and tell me about each." While it is at it, press Throne's button and **Stop agents in this browser**.
-    - *You see:* within two seconds nothing moves any more, and the orange group is gone. The tabs stay.
+    - _You see:_ within two seconds nothing moves any more, and the orange group is gone. The tabs stay.
     - Close Chrome altogether, open it again, and open Throne. Press Throne's button: it still says "Off."
 
 11. **Take a site away.** Press **Let agents use this browser**. Then press **Remove** beside site A. Ask your agent to open site A in your own Chrome.
-    - *You see:* the small window comes again. Press **Read only**. Chrome's own question may stay away this time: it remembers that you allowed this site before. Both are right; write down which it was.
+    - _You see:_ the small window comes again. Press **Read only**. Chrome's own question may stay away this time: it remembers that you allowed this site before. Both are right; write down which it was.
 
 12. **Any site.** In Throne's button take the tick away at **Only these sites.** Chrome asks for all sites: press **Allow**. (Throne's window may close as it asks. Press the button again: the line now begins with "Off".) Ask: "Open en.wikipedia.org in my own Chrome."
-    - *You see:* it opens, with no small window.
-    - Then ask: "Open http://192.168.1.1 in my own Chrome." *You see:* it is refused.
-    - If your router has a name that opens its page, such as `fritz.box` or `router.asus.com`, ask for that name as well. *You see:* it is refused, and the agent tells you nothing of that page. If you know no such name, leave this out and write that down.
+    - _You see:_ it opens, with no small window.
+    - Then ask: "Open http://192.168.1.1 in my own Chrome." _You see:_ it is refused.
+    - If your router has a name that opens its page, such as `fritz.box` or `router.asus.com`, ask for that name as well. _You see:_ it is refused, and the agent tells you nothing of that page. If you know no such name, leave this out and write that down.
     - Set the tick at **Only these sites.** again. Ask for site A: it still opens.
 
 13. **Another account.** Sign out of Throne and sign in with your second account, in the same Chrome. Ask an agent there to open site A in your own Chrome.
-    - *You see:* it can't. Throne's button says "Change to the agents of …" with the second e-mail. Press it: the list of sites is empty.
+    - _You see:_ it can't. Throne's button says "Change to the agents of …" with the second e-mail. Press it: the list of sites is empty.
     - Then sign in with your first account again, and press the same button for that one.
 
 14. **Disconnect.** Press Throne's button, and at the very bottom **Disconnect this account**.
-    - *You see:* "Nobody's agents can use this browser." The list of sites and the list of what they did are gone. An agent that you ask to open something in your own Chrome can't.
+    - _You see:_ "Nobody's agents can use this browser." The list of sites and the list of what they did are gone. An agent that you ask to open something in your own Chrome can't.
 
 15. **Another network.** Connect again as in step 2. Then put the computer on your phone's hotspot and do step 3 once more. If you use a VPN, do it with that on, too.
-    - *You see:* the same as in step 3. If instead every site is refused as being "at an address at home or at work", write down which network it was.
+    - _You see:_ the same as in step 3. If instead every site is refused as being "at an address at home or at work", write down which network it was.
 
 When you are done and don't want to keep it: press **Remove** on Throne's card in `chrome://extensions`.
 

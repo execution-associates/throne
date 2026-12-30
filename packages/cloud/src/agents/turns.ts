@@ -218,13 +218,13 @@ export interface TurnsDeps {
   readonly masks: () => Promise<ReadonlyArray<Mask>>
   /** Why nothing more can be kept now. */
   readonly full: () => string | undefined
+  /** Whether an answer of the person's also lets it act in their own Chrome (browser/own-asks.ts). */
+  readonly lets: (line: string) => Promise<boolean>
   /**
    * What the bot that a conversation is of is told beside what every agent is; undefined for one that is
    * no bot's. A bot's conversation goes on for as long as the bot does: it is not stopped for having
    * gone on alone, and is made shorter by itself.
    */
-  /** Whether an answer of the person's also lets it act in their own Chrome (browser/own-asks.ts). */
-  readonly lets: (line: string) => Promise<boolean>
   readonly about: (session: string) => Promise<string | undefined>
   /** How many may be at work at the same time, and that as many are. */
   readonly atOnce: number
@@ -412,10 +412,6 @@ export class Turns {
       )
   }
   /**
-   * Whether an address may be read without the person's yes: one that they typed always, and a link
-   * while there are any left for their last message. That one is counted here, before it is followed.
-   */
-  /**
    * Whether what it is at goes on the person's own word: they or their answer began it, and nobody
    * else has said anything in it since but throne, that they gave the browser back.
    */
@@ -428,6 +424,10 @@ export class Turns {
     if (last === undefined || !persons.has(last.by)) return false
     return last.by !== "answer" || (await this.deps.lets(last.words))
   }
+  /**
+   * Whether an address may be read without the person's yes: one that they typed always, and a link
+   * while there are any left for their last message. That one is counted here, before it is followed.
+   */
   private async given(session: string, address: string): Promise<"typed" | "link" | undefined> {
     const { db } = this.deps
     const url = URL.parse(address)?.href
