@@ -251,7 +251,11 @@ function accountAfter(
   // A page of another version may not know all that there is of one: what it doesn't is left out. But
   // never what goes along to the address: a header that was added meanwhile may be a token.
   const known = new Set([
-    ...["name", "api", "baseUrl", "key", "headers"],
+    "name",
+    "api",
+    "baseUrl",
+    "key",
+    "headers",
     ...Object.keys(was ?? {}),
     ...Object.keys(sent ?? {}),
   ])
