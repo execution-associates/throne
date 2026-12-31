@@ -48,6 +48,7 @@ import { Services } from "./jobs/services.ts"
 import { Pipelines } from "./jobs/pipeline.ts"
 import { JobError, JobStore } from "./jobs/store.ts"
 import { serveJobUi } from "./jobs/ui.ts"
+import { agentMachine, workParams } from "./agent-machine.ts"
 import { AgentAsks } from "./agent-asks.ts"
 import { AskCloudDelivery, reachable } from "./ask-cloud-delivery.ts"
 import { AskDelivery } from "./ask-delivery.ts"
@@ -362,16 +363,22 @@ async function staticFile(pathname: string): Promise<Response> {
   return new Response("the UI is not built", { status: 404 })
 }
 
-const call = <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+const coreCall = <T>(method: string, params: Record<string, unknown>): Promise<T> => {
   const hc = fleet.client()
   return hc ? hc.call<T>(method, params) : Promise.reject(new Error("herdr-core is not connected"))
 }
 
+const call = <T>(method: string, params: Record<string, unknown>): Promise<T> =>
+  coreCall<T>(method, workParams(method, params))
+
 /** Starts a program in a new terminal, from the person's login shell. */
-const runProgram = async (params: Record<string, unknown>): Promise<{ address?: string }> => {
+const runProgram = async (
+  params: Record<string, unknown>,
+  invoke = call,
+): Promise<{ address?: string }> => {
   // `stay`: a shell takes the program's place when it exits (agents).
-  const { stay, ...rest } = await resolveTrusted(call, params)
-  return call<{ address?: string }>("terminal.run", {
+  const { stay, ...rest } = await resolveTrusted(invoke, params)
+  return invoke<{ address?: string }>("terminal.run", {
     ...rest,
     env: programEnv(rest.env as Record<string, string> | undefined),
     argv: fromLoginShell(rest.argv as ReadonlyArray<string>, {
@@ -829,7 +836,7 @@ const sessionMod = makeSessionMod(call)
 const bots = new Bots(store, {
   connected: () => fleet.client() !== undefined,
   fleet: () => fleet.snapshot(),
-  run: runProgram,
+  run: (params) => runProgram(params, coreCall),
   kill: async (terminal) => {
     await call("terminal.kill", { terminal })
     // Nobody reads a stopped bot's finished record, and they would pile up.
@@ -940,7 +947,7 @@ const claudeUpdates = new ClaudeUpdates({
     return record.foreground ?? undefined
   },
   exec: async (machine, argv) => {
-    const ran = await call<{ code: number | null; stdout: string }>("machine.exec", {
+    const ran = await coreCall<{ code: number | null; stdout: string }>("machine.exec", {
       argv,
       timeout: 30,
       ...(machine === null ? {} : { on: machine }),
@@ -2000,7 +2007,10 @@ const machineSetup = new MachineSetup({
       await Bun.sleep(100)
     return bots.names().length > 0 || usedBefore(store, fleet.snapshot())
   },
-  gateway: () => sessionGateway(gatewayUrl(), llmService.current()) ?? gatewayUrl(),
+  gateway: () =>
+    agentMachine
+      ? `${llmService.url}/llm`
+      : (sessionGateway(gatewayUrl(), llmService.current()) ?? gatewayUrl()),
   ownPorts: () => [server.port ?? 0, Number(process.env.THRONE_LLM_PORT ?? defaultLlmPort)],
   createAgent: async (args) => {
     if (!createAgentAction) throw new Error("agents cannot be started yet")

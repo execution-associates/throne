@@ -93,6 +93,10 @@ const answers = async (url: string): Promise<boolean> => {
 }
 
 main(async () => {
+  if (process.argv.includes("--agents")) {
+    const { installAgents } = await import("./src/agent-install.ts")
+    return installAgents()
+  }
   await sshToSelf()
   deployEnv()
   loadDeployEnv()
