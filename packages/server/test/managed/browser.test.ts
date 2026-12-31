@@ -905,27 +905,28 @@ test("whoever is taken away while their passkey is asked for lets no assistant i
   expect(machine.file.read()!.devices.filter((one) => one.kind === "assistant")).toEqual([])
 })
 
-test("a private machine accepts a signed update without enabling any sharing controls", async () => {
+test("with sharing off the owner can remove remaining guests and sign updates", async () => {
   const relay = relayFor()
   const machine = machineAt(relay)
   const { pinned, browser } = await letIn(machine, relay.site)
-  // Turning sharing off leaves existing people in place. It still disables every sharing command.
-  machine.file.change(
-    (now) => now && { ...now, sharing: false, people: [{ id: "a".repeat(20), name: "Ann" }] },
-  )
+  const guest = { id: "a".repeat(20), name: "Ann" }
+  machine.file.change((now) => now && { ...now, sharing: false, people: [guest] })
   const app = await browser.open(pinned)
+  expect(openedOf(app)).toMatchObject({ sharing: true, removalOnly: true })
   const send = async (message: Record<string, unknown> & { t: string }) => {
     const n = app.said.length
     app.control(message)
     await until(() => app.said.length > n)
     return app.said.at(-1)!
   }
+  expect(await send({ t: "owner", action: "list_people" })).toMatchObject({
+    t: "owner-result",
+    value: { sharing: false, people: [{ ...guest, browsers: 0, assistants: 0 }] },
+  })
   for (const action of [
-    "list_people",
     "invite_person",
     "invite_browser",
     "answer_person",
-    "remove_person",
     "cancel_invitation",
     "access_view",
     "set_access_settings",
@@ -933,6 +934,18 @@ test("a private machine accepts a signed update without enabling any sharing con
   ]) {
     expect((await send({ t: "owner", action })).t).toBe("owner-error")
   }
+  const remove = { t: "owner", action: "remove_person", args: { id: guest.id } }
+  const removal = await send(remove)
+  expect(removal.t).toBe("owner-prove")
+  expect(machine.file.read()!.people).toEqual([guest])
+  const signed = browser.signs({ challenge: String(removal.challenge) })
+  expect(await send({ t: "owner-proof", proof: signed })).toMatchObject({
+    t: "owner-result",
+    value: { sharing: false, people: [] },
+  })
+  expect(machine.file.read()!.people ?? []).toEqual([])
+  expect((await send({ t: "owner", action: "list_people" })).t).toBe("owner-error")
+  expect((await send(remove)).t).toBe("owner-error")
   const args = { action: "save", enabled: false }
   expect((await app.request("POST", "/api/throne-updates", args)).status).toBe(403)
   const asked = await send({ t: "owner", action: "throne_updates", args })

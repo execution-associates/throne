@@ -56,7 +56,9 @@ export type PairingTold =
 
 /** A session: the first thing the machine says on it. */
 export interface SessionOpened {
+  /** The owner can open People, even when only removing existing guests. */
   readonly sharing?: boolean
+  readonly removalOnly?: boolean
   readonly t: "opened"
   readonly session: string
   /** Epoch ms, by the machine's clock, and how long that is from now. */

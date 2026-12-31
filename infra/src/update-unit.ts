@@ -2,9 +2,10 @@
 // privileges before opening the script. Even a replaced binary or a symlink
 // under HOME therefore runs with exactly the same rights as the server.
 export const updateStart = "/usr/bin/systemctl start --no-block throne-update.service"
+export const supportsUpdateAccount = (user: string, home: string): boolean =>
+  /^[a-z_][a-z0-9_-]*$/.test(user) && user !== "root" && /^\/[\w./-]+$/.test(home)
 export function updateFiles(user: string, home: string) {
-  if (!/^[a-z_][a-z0-9_-]*$/.test(user) || user === "root" || !/^\/[\w./-]+$/.test(home))
-    throw new Error("Unsupported update account")
+  if (!supportsUpdateAccount(user, home)) throw new Error("Unsupported update account")
   return [
     {
       id: "Script",
@@ -39,6 +40,8 @@ Environment=PATH=/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=/etc/throne.env
 ExecStart=/usr/local/sbin/throne-update
 TimeoutStartSec=14min
+Restart=on-failure
+RestartSec=5s
 
 [Install]
 WantedBy=multi-user.target

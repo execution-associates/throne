@@ -1,16 +1,21 @@
 import type { UpdateState } from "@throne/protocol"
 import { localBase } from "./local-base.ts"
 
-const usage = "Usage: throne update [--check]"
+const usage = "Usage: throne update [--check | --unverified]"
 class Unreachable extends Error {}
 
 /** Ask the installed server. It owns the update lock and stays in charge across CLI exits. */
 export async function runUpdateCli(args: string[]): Promise<number> {
   if (args.length === 1 && ["-h", "--help"].includes(args[0]!)) {
-    console.log(`${usage}\nUse --check to see the latest release without installing it.`)
+    console.log(
+      `${usage}\nUse --check to see the latest release without installing it. Use --unverified to accept a missing proof. A bad proof always stops the install.`,
+    )
     return 0
   }
-  if (args.length > 1 || (args.length === 1 && args[0] !== "--check")) {
+  if (
+    args.length > 1 ||
+    (args.length === 1 && args[0] !== "--check" && args[0] !== "--unverified")
+  ) {
     console.error(usage)
     return 2
   }
@@ -68,7 +73,11 @@ export async function runUpdateCli(args: string[]): Promise<number> {
       if (state.url) console.log(state.url)
       if (args[0] === "--check") return 0
       console.error(`Updating Throne to ${state.latest}…`)
-      state = await ask({ action: "update", version: state.latest })
+      state = await ask({
+        action: "update",
+        version: state.latest,
+        unverified: args[0] === "--unverified",
+      })
     }
     const until = Date.now() + 15 * 60_000
     let last: string | null = null
@@ -84,6 +93,10 @@ export async function runUpdateCli(args: string[]): Promise<number> {
         if (!(error instanceof Unreachable)) throw error
       }
     }
+    if (state.failed && state.unverified && state.unverified === state.latest)
+      throw new Error(
+        `No proof for ${state.latest}. If you trust this release, run throne update --unverified.`,
+      )
     if (state.failed) throw new Error(state.result || "The update failed.")
     console.log(state.result || `Installed version ${state.current}`)
     return 0

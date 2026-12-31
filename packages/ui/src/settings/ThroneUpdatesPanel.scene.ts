@@ -14,6 +14,8 @@ const release: UpdateState = {
   notes: "Faster search.",
   url: "https://example.org/releases/v13.10.0",
   mode: "service",
+  checks: true,
+  unverified: null,
   enabled: false,
   days: [1, 2, 3, 4, 5],
   time: "04:00",
@@ -98,21 +100,73 @@ describe("Throne updates", () => {
     }),
   )
 
-  it.effect(
-    "unavailable verification prevents enabling automatic updates but leaves manual updates available",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ThroneUpdatesPanel, { open: "updates" })
-        s.resolve(
-          Request,
-          M.Loaded({
-            view: { ...release, verificationError: "Check the clock and try Check now." },
-          }),
-        )
-        s.expect(automatic).toBeDisabled()
-        s.expect(row).toHaveText(/Check the clock/)
-        s.expect(button("Update now")).toExist()
-      }),
+  it.effect("turning checks off hides cached releases and disables updates", () =>
+    Effect.gen(function* () {
+      const checks = HtmlLocator.role("switch", { name: /Check for new versions/ })
+      const s = yield* HtmlScene.make(ThroneUpdatesPanel, { open: "updates" })
+      s.resolve(Request, M.Loaded({ view: { ...release, enabled: true } }))
+      s.click(checks).expectExact(Request)
+      assert.deepStrictEqual(body(s.pending[0]!.command.args), { action: "save", checks: false })
+      const view = { ...release, checks: false }
+      s.resolve(Request, M.Loaded({ view }))
+      s.expect(row).toHaveText(/won’t contact GitHub/)
+      s.expect(button("Check now")).toBeDisabled()
+      s.expect(automatic).toBeDisabled()
+      s.expect(button("Update now")).toBeAbsent()
+      s.expect(HtmlLocator.role("link", { name: "Release notes" })).toBeAbsent()
+      const note = yield* HtmlScene.make(ThroneUpdatesPanel, { note: true })
+      note.resolve(Request, M.Loaded({ view }))
+      note.expect(HtmlLocator.role("link", { name: "View update" })).toBeAbsent()
+      s.click(checks).expectExact(Request)
+      assert.deepStrictEqual(body(s.pending[0]!.command.args), { action: "save", checks: true })
+      s.resolve(Request, M.Loaded({ view: release }))
+    }),
+  )
+
+  it.effect("Now and Settings let the owner retry automatic updates after a failed probe", () =>
+    Effect.gen(function* () {
+      for (const note of [true, false]) {
+        const s = yield* HtmlScene.make(ThroneUpdatesPanel, { open: "updates", note })
+        s.resolve(Request, M.Loaded({ view: release }))
+        assert.strictEqual(s.pending.length, 0)
+        s.click(automatic).expectExact(Request)
+        const view = { ...release, verificationError: "Check the clock and try again." }
+        s.resolve(Request, M.Loaded({ view }))
+        s.expect(HtmlLocator.role("alert")).toHaveText(/Check the clock/)
+        if (!note) s.expect(button("Update now")).toExist()
+        s.click(automatic).expectExact(Request)
+        assert.deepStrictEqual(body(s.pending[0]!.command.args), { action: "save", enabled: true })
+        s.resolve(Request, M.Loaded({ view: { ...release, enabled: true } }))
+        s.expect(HtmlLocator.role("alert")).toBeAbsent()
+      }
+    }),
+  )
+
+  it.effect("missing proof requires a fresh confirmation for that version", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThroneUpdatesPanel, { open: "updates" })
+      s.resolve(Request, M.Loaded({ view: release }))
+      s.click(button("Update now"))
+      s.expect(row).toHaveText(/Verify and install/)
+      s.click(button("Update now")).expectExact(Request)
+      assert.deepStrictEqual(body(s.pending[0]!.command.args), {
+        action: "update",
+        version: release.latest,
+      })
+      s.resolve(Request, M.Loaded({ view: { ...release, unverified: release.latest } }))
+      assert.strictEqual(s.pending.length, 0)
+      s.expect(row).toHaveText(/could run malicious code/)
+      s.click(button("Cancel"))
+      assert.strictEqual(s.pending.length, 0)
+      s.click(button("Update now"))
+      s.click(button(`Install unverified ${release.latest}`)).expectExact(Request)
+      assert.deepStrictEqual(body(s.pending[0]!.command.args), {
+        action: "update",
+        version: release.latest,
+        unverified: true,
+      })
+      s.resolve(Request, M.Loaded({ view: { ...release, busy: true } }))
+    }),
   )
 
   it.effect("only an owner with a supported install can update", () =>
@@ -122,6 +176,7 @@ describe("Throne updates", () => {
         { ...release, mode: "source" as const },
         { ...release, mode: "readonly" as const },
         { ...release, mode: "legacy" as const },
+        { ...release, mode: "unsupported" as const },
         { ...release, mode: "cloud" as const },
       ]) {
         const s = yield* HtmlScene.make(ThroneUpdatesPanel, { open: "updates" })
@@ -129,6 +184,8 @@ describe("Throne updates", () => {
         s.expect(button("Update now")).toBeAbsent()
         s.expect(automatic).toBeAbsent()
         if (view.mode === "legacy") s.expect(row).toHaveText(/install.sh/)
+        if (view.mode === "unsupported")
+          s.expect(row).toHaveText(/service account name or home path/)
         if (view.mode === "cloud")
           s.expect(HtmlLocator.role("status")).toHaveText("Kept up to date for you")
       }

@@ -103,12 +103,16 @@ async function unpack(archive: string, root: string, stage: string, bundle: bool
   }
 }
 
+export class MissingProof extends Error {}
+export class DownloadUnavailable extends Error {}
+
 /** Stage a new executable, or a complete release in an existing empty directory. */
 export async function downloadUpdate(
   version: string,
   destination: string,
   automatic: boolean,
   bundle = false,
+  unverified = false,
 ): Promise<void> {
   if (!/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version)) {
     throw new Error("Invalid update version.")
@@ -130,16 +134,33 @@ export async function downloadUpdate(
   const archive = `${root}.tar.gz`
   const temp = await mkdtemp(join(dirname(resolve(destination)), ".throne-download-"))
   async function download(name: string, limit: number) {
-    const res = await fetch(`${base}/${tag}/${name}`, { signal: AbortSignal.timeout(300_000) })
-    if (!res.ok || !res.body) throw new Error(`Could not download ${name} (HTTP ${res.status}).`)
-    return save(res.body, join(temp, name), limit)
+    let res: Response
+    try {
+      res = await fetch(`${base}/${tag}/${name}`, { signal: AbortSignal.timeout(180_000) })
+    } catch {
+      throw new DownloadUnavailable("Could not reach GitHub. Try again later.")
+    }
+    if (res.status === 404 && name === "checksums.txt.sigstore.json") {
+      if (!automatic && unverified) return undefined
+      throw new MissingProof("No proof was published for this release. Nothing was installed.")
+    }
+    if (!res.ok || !res.body)
+      throw new DownloadUnavailable(`Could not download ${name} (HTTP ${res.status}).`)
+    return save(res.body, join(temp, name), limit).catch((error: unknown) => {
+      if (
+        error instanceof TypeError ||
+        error instanceof DOMException ||
+        (error instanceof Error && "code" in error)
+      )
+        throw new DownloadUnavailable("The download was interrupted. Try again later.")
+      throw error
+    })
   }
   try {
     await download("checksums.txt", 64 * 1024)
     const checksums = join(temp, "checksums.txt")
     const manifest = Buffer.from(await Bun.file(checksums).arrayBuffer())
-    if (automatic) {
-      await download("checksums.txt.sigstore.json", mib)
+    if (await download("checksums.txt.sigstore.json", mib)) {
       await verifyRelease(manifest, await Bun.file(`${checksums}.sigstore.json`).text(), tag)
     }
     const matches = manifest

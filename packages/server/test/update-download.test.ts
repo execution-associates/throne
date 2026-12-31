@@ -60,7 +60,7 @@ test("stages only the executable or the complete bundle, without replacing an ex
   fixture(async (dir, assets) => {
     await publish(assets, release)
     const target = join(dir, "new")
-    await downloadUpdate(version, target, false)
+    await downloadUpdate(version, target, false, false, true)
     expect(await readdir(dir)).toEqual(["new"])
     expect(await Bun.file(target).text()).toBe("program")
     expect((await stat(target)).mode & 0o777).toBe(0o755)
@@ -68,28 +68,35 @@ test("stages only the executable or the complete bundle, without replacing an ex
     const link = join(dir, "link")
     await symlink(target, link)
     for (const path of [target, link]) {
-      await expect(downloadUpdate(version, path, false)).rejects.toThrow()
+      await expect(downloadUpdate(version, path, false, false, true)).rejects.toThrow()
     }
     expect(await Bun.file(target).text()).toBe("old")
     const bundle = join(dir, "bundle")
     await mkdir(bundle)
-    await downloadUpdate(version, bundle, false, true)
+    await downloadUpdate(version, bundle, false, true, true)
     expect(await Bun.file(join(bundle, "throne")).text()).toBe("program")
     expect(await Bun.file(join(bundle, "mod/.claude-plugin/plugin.json")).text()).toBe("{}")
     for (const command of ["throne-ask", "throne-ask-wait"]) {
       expect(await readlink(join(bundle, command))).toBe("throne")
     }
-    await expect(downloadUpdate(version, bundle, false, true)).rejects.toThrow("empty")
+    await expect(downloadUpdate(version, bundle, false, true, true)).rejects.toThrow("empty")
   }))
 
 test("rejects invalid versions, unsigned automatic updates and ambiguous or mismatched checksums", () =>
   fixture(async (dir, assets) => {
     const target = join(dir, "new")
     for (const bad of ["v1.2.3", "1.2", "01.2.3", "1.2.3-rc", "1.2.3/..", "1.2.3\n"]) {
-      await expect(downloadUpdate(bad, target, false)).rejects.toThrow("version")
+      await expect(downloadUpdate(bad, target, false, false, true)).rejects.toThrow("version")
     }
     await publish(assets, release)
-    await expect(downloadUpdate(version, target, true)).rejects.toThrow("sigstore")
+    await expect(downloadUpdate(version, target, true)).rejects.toThrow("No proof")
+    await expect(downloadUpdate(version, target, false)).rejects.toThrow("No proof")
+    await expect(downloadUpdate(version, target, true, false, true)).rejects.toThrow("No proof")
+    assets.set(`${checksums}.sigstore.json`, "malformed")
+    await expect(downloadUpdate(version, target, false, false, true)).rejects.toThrow(
+      "could not verify",
+    )
+    assets.delete(`${checksums}.sigstore.json`)
     const original = String(assets.get(checksums))
     for (const invalid of [
       original.repeat(2),
@@ -97,7 +104,7 @@ test("rejects invalid versions, unsigned automatic updates and ambiguous or mism
       original.trim() + ".old",
     ]) {
       assets.set(checksums, invalid)
-      await expect(downloadUpdate(version, target, false)).rejects.toThrow("checksum")
+      await expect(downloadUpdate(version, target, false, false, true)).rejects.toThrow("checksum")
     }
     expect(await readdir(dir)).toEqual([])
   }))
@@ -114,7 +121,7 @@ test("rejects paths outside the mod, links, duplicate files and incomplete bundl
       [binary],
     ]) {
       await publish(assets, entries)
-      await expect(downloadUpdate(version, bundle, false, true)).rejects.toThrow()
+      await expect(downloadUpdate(version, bundle, false, true, true)).rejects.toThrow()
       expect(await readdir(bundle)).toEqual([])
       expect(await readdir(dir)).toEqual(["bundle"])
     }

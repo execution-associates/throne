@@ -2856,12 +2856,17 @@ server release. `throne update` installs it through the running server. The dail
 uses the public GitHub releases list with a fixed user agent. GitHub's Latest label is for
 the desktop apps. A failed check leaves the previous notes in Settings. Dismissal applies
 to one version. There is no Inbox or push notification.
+Turning off Check for new versions stops automatic updates and all update requests to
+GitHub, including manual checks. Opening Settings or Now reads only local state.
 
 The runner checks the schedule every minute. `kv.throne_release_updates` keeps the
 chosen weekdays (Sunday is zero), local clock, IANA zone, release information and pending
 attempt across restarts. Automatic updates start off. The default time is 04:00 in the
 machine's zone. `dueDay` in `claude-updates.ts` gives the three-hour window and the day
 it belongs to, even past midnight. Throne waits for herdr-core to report a quiet fleet.
+It also waits for queued and running jobs. Service jobs run continuously and are
+supervised, and parked workflows have no active step. Both may stay up. Throne
+checks again just before the switch. Network and deploy lock failures can be retried.
 A failed version waits for a manual retry. Only the owner can install or change the
 schedule. Linked browsers prove each change with a fresh passkey. On a shared machine
 use the paired browser, since guests' programs can reach the local HTTP listener too.
@@ -2874,7 +2879,7 @@ use that account. The worker takes the same nonblocking file lock as a deploy. I
 exchanges the whole install directory with a staged sibling in one filesystem operation.
 The command links still point into that directory. Throne and its model gateway restart
 under systemd. The tap and herdr-core continue. A program-only installation takes effect
-on the next start. Source deployments only report updates. The host updates cloud machines.
+on the next start and has no health check or automatic rollback. Source deployments only report updates. The host updates cloud machines.
 
 The release workflow checks out the full history. `scripts/compile-server.ts` records
 the last change to host deployment inputs and the last change affecting migrations.
@@ -2886,19 +2891,21 @@ installer. It refreshes the source checkout, then Alchemy reconciles the actual 
 The checkout and Alchemy state record the last full deploy. They are never edited by
 the updater. Add new host inputs to `hostInputs` alongside their deploy rules.
 
-Every download must match `checksums.txt`. The release job uses `id-token: write` and
+Every download must match `checksums.txt`. The separate signing job uses `id-token: write` and
 `attestations: write` to sign that manifest with GitHub Actions OIDC. The built-in
 `sigstore` verifier checks the GitHub issuer, exact repository, workflow and tag,
 GitHub-hosted runner, transparency log and signed SLSA subject digest. It starts
 with the library’s bundled TUF root and authenticates fresh metadata and the
 `trusted_root.json` target from `tuf-repo-cdn.sigstore.dev`. Settings checks this
 before enabling automatic updates. Neither a CLI nor a login is needed. If signing
-fails the release can still be installed manually using its SHA-256 checksum.
+fails and no proof exists, the owner may confirm a second time or use
+`throne update --unverified`. An invalid proof always stops installation.
 Automatic installation always requires verification.
 
 The previous bundle stays beside the installation. A boot during a switch uses the
-saved worker and pending attempt. The worker waits up to 90 seconds for the expected
-version and `/healthz`. Chat and Throne apply numbered SQL steps in separate transactions
+saved worker and pending attempt. The worker waits for Postgres and systemd restarts
+it on failure. It then waits up to 90 seconds for the expected
+version, `/healthz` and the model gateway. Chat and Throne apply numbered SQL steps in separate transactions
 (`packages/chat/server/src/pg.ts`). A failed start may already have committed some of
 them. There are no down migrations, and DBOS also manages its own schema. Automatic
 rollback therefore requires matching migration history. If that history changed,

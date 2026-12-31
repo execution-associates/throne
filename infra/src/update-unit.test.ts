@@ -8,6 +8,7 @@ test("the grant starts exactly one fixed unprivileged unit", () => {
   )
   const unit = files.find((f) => f.id === "Unit")!.content
   expect(unit).toContain("User=worker\n")
+  expect(unit).toContain("Restart=on-failure\nRestartSec=5s\n")
   expect(unit).toContain("NoNewPrivileges=yes\n")
   expect(unit).toContain("ExecStart=/usr/local/sbin/throne-update\n")
   expect(() => updateFiles("root", "/root")).toThrow()

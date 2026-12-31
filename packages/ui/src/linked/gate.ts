@@ -1237,7 +1237,9 @@ export function managePeople(
               ),
             ]
           : []),
-        button("Refresh", () => run("list_people")),
+        ...(list.sharing || list.people.length
+          ? [button("Refresh", () => run("list_people"))]
+          : []),
         done,
       ),
       wrong,

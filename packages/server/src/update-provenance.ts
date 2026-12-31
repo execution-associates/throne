@@ -4,7 +4,7 @@ import { createHash } from "node:crypto"
 const repository = "https://github.com/execution-associates/throne"
 const issuer = "https://token.actions.githubusercontent.com"
 const problem =
-  "Throne cannot verify releases. Allow access to tuf-repo-cdn.sigstore.dev, check the machine’s clock and try Check now."
+  "Throne cannot verify releases. Allow access to tuf-repo-cdn.sigstore.dev, check the machine’s clock and try turning automatic updates on again."
 
 /** Sigstore treats certificateIdentityURI as a pattern. Match the whole URI.
  * Fulcio extensions bind the runner, source, ref and build configuration too. */
@@ -23,26 +23,15 @@ export function releasePolicy(tag: string): VerifyOptions {
   }
 }
 
-// Constructing a verifier refreshes the signed TUF metadata and checks the
-// trusted root target. Share only the readiness probe, never an install verdict.
-let probe: Promise<string | null> | undefined
-let until = 0
-export function verificationProblem(refresh = false): Promise<string | null> {
-  if (probe && (!until || (!refresh && Date.now() < until))) return probe
-  until = 0
-  probe = import("sigstore")
-    .then(({ createVerifier }) => createVerifier({ retry: 0, timeout: 4000 }))
-    .then(
-      () => {
-        until = Date.now() + 3600000
-        return null
-      },
-      () => {
-        until = Date.now() + 60000
-        return problem
-      },
-    )
-  return probe
+// Sigstore refreshes TUF metadata only when enabling automatic updates or verifying an install.
+export async function verificationProblem(): Promise<string | null> {
+  try {
+    const { createVerifier } = await import("sigstore")
+    await createVerifier({ retry: 0, timeout: 4000 })
+    return null
+  } catch {
+    return problem
+  }
 }
 
 /** DSSE signatures cover the in-toto statement. Bind its subject to the exact
@@ -63,6 +52,7 @@ export function matchesManifest(
   )
 }
 
+export class TrustUnavailable extends Error {}
 export async function verifyRelease(manifest: Buffer, proof: string, tag: string) {
   try {
     const { verify } = await import("sigstore")
@@ -71,7 +61,9 @@ export async function verifyRelease(manifest: Buffer, proof: string, tag: string
     }
     await verify(bundle, releasePolicy(tag))
     if (matchesManifest(bundle.dsseEnvelope, manifest)) return
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && "code" in error && String(error.code).startsWith("TUF_"))
+      throw new TrustUnavailable(problem)
     /* Never pass remote errors back to Settings. */
   }
   throw new Error("Throne could not verify the release. Nothing was installed.")

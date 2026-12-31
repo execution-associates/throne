@@ -5,6 +5,7 @@ import { dirname, join } from "node:path"
 import { homedir } from "node:os"
 import { defaultTime, dueDay, localZone, newer, timeRule, validZone } from "./claude-updates.ts"
 import { throneVersion } from "./version.ts"
+import type { RunSummary } from "./jobs/store.ts"
 import { verificationProblem } from "./update-provenance.ts"
 
 const repo = "execution-associates/throne"
@@ -27,6 +28,7 @@ export const selectedDay = (
 export const installFolder = () => dirname(process.execPath)
 function installMode(): UpdateState["mode"] {
   if (process.env.THRONE_INSTALL_KIND === "source" || !releaseBuild()) return "source"
+  if (process.env.THRONE_INSTALL_KIND === "unsupported") return "unsupported"
   if (process.env.THRONE_INSTALL_KIND === "service") return existsSync(unit) ? "service" : "legacy"
   if (
     process.env.INVOCATION_ID &&
@@ -62,6 +64,7 @@ export interface Attempt {
   version: string
   from: string
   automatic: boolean
+  unverified: boolean
   started: number
   stage?: string
   safe?: boolean
@@ -80,6 +83,7 @@ export async function readUpdates(db: Db): Promise<RecordState> {
   const row = await db.get<{ value: string }>("SELECT value FROM kv WHERE key = ?", key)
   const s: RecordState = {
     ...cloudUpdates(),
+    checks: true,
     time: defaultTime,
     zone: localZone(),
     ...(row ? JSON.parse(row.value) : {}),
@@ -102,6 +106,7 @@ export async function writeUpdates(db: Db, s: RecordState) {
   )
 }
 async function check(s: RecordState) {
+  if (!s.checks) return
   s.checkedAt = Date.now()
   try {
     const response = await fetch(
@@ -158,7 +163,7 @@ export function configureUpdates(db: Db) {
   database = db
 }
 let changing = false
-async function start(db: Db, s: RecordState, automatic: boolean, day?: string) {
+async function start(db: Db, s: RecordState, automatic: boolean, day?: string, unverified = false) {
   const version = automatic ? s.automaticVersion : s.latest
   if (
     !version ||
@@ -167,7 +172,13 @@ async function start(db: Db, s: RecordState, automatic: boolean, day?: string) {
     !["service", "program"].includes(installMode())
   )
     throw new Error("This update needs the installer.")
-  s.pending = { version, automatic, from: throneVersion, started: Date.now() }
+  s.pending = {
+    version,
+    automatic,
+    from: throneVersion,
+    unverified: !automatic && unverified,
+    started: Date.now(),
+  }
   s.busy = true
   s.failed = false
   s.result = `Downloading Throne ${version}.`
@@ -198,18 +209,13 @@ async function start(db: Db, s: RecordState, automatic: boolean, day?: string) {
   } catch {
     s.busy = false
     s.failed = true
-    s.failedVersions = [...(s.failedVersions ?? []), version]
     delete s.pending
     s.result = "Could not start the update. Run the installer."
     if (installMode() === "service") s.installer = version
     await writeUpdates(db, s)
   }
 }
-async function publicState(s: RecordState, owner: boolean, refresh = false): Promise<UpdateState> {
-  s.verificationError =
-    owner && !s.busy && ["service", "program"].includes(s.mode)
-      ? await verificationProblem(refresh)
-      : null
+function publicState(s: RecordState, owner: boolean): UpdateState {
   const out = cloudUpdates()
   for (const key of Object.keys(out) as (keyof UpdateState)[]) Object.assign(out, { [key]: s[key] })
   return { ...out, owner }
@@ -222,7 +228,12 @@ export async function throneUpdates(owner: boolean, body?: unknown): Promise<Upd
   try {
     const s = await readUpdates(database)
     if (s.busy) throw new Error("An update is already running.")
-    const b = body as Partial<UpdateState> & { action?: string; version?: string }
+    const b = body as Partial<Omit<UpdateState, "unverified">> & { unverified?: boolean } & {
+      action?: string
+      version?: string
+    }
+    if (!s.checks && b?.action !== "save")
+      throw new Error("Turn on Check for new versions in Settings first.")
     switch (b?.action) {
       case "check":
         await check(s)
@@ -232,6 +243,25 @@ export async function throneUpdates(owner: boolean, body?: unknown): Promise<Upd
         s.dismissed = s.latest
         break
       case "save": {
+        if (b.checks !== undefined) {
+          if (
+            typeof b.checks !== "boolean" ||
+            Object.keys(b).some((name) => name !== "checks" && name !== "action")
+          )
+            throw new Error("Choose whether to check for new versions.")
+          s.checks = b.checks
+          if (!s.checks) {
+            s.enabled = false
+            s.latest = null
+            s.checkedAt = null
+            s.checkingError = null
+            s.verificationError = null
+            s.unverified = null
+            delete s.automaticVersion
+          }
+          break
+        }
+        if (!s.checks) throw new Error("Turn on Check for new versions first.")
         if (!["service", "program"].includes(installMode()))
           throw new Error("This installation does not manage updates.")
         const { enabled = s.enabled, time = s.time, zone = s.zone, days = s.days } = b
@@ -249,33 +279,42 @@ export async function throneUpdates(owner: boolean, body?: unknown): Promise<Upd
           throw new Error("Choose days, a time and a time zone.")
         if (enabled && !s.enabled) {
           const error = await verificationProblem()
-          if (error) throw new Error(error)
+          s.verificationError = error
+          if (error) break
         }
         Object.assign(s, { enabled, time, zone, days: [...new Set(days)] })
         break
       }
       case "update":
         if (!s.latest || s.latest !== b.version) throw new Error("Check for updates again.")
-        await start(database, s, false)
+        await start(database, s, false, undefined, b.unverified === true)
         return publicState(s, owner)
       default:
         throw new Error("Unknown update action.")
     }
     await writeUpdates(database, s)
-    return publicState(s, owner, b.action === "check")
+    return publicState(s, owner)
   } finally {
     changing = false
   }
 }
-export async function tickUpdates(quiet: () => boolean) {
+// Service jobs run continuously and resume under their supervisor. A parked
+// workflow waits for input and has no active step to interrupt.
+export const jobsQuiet = (runs: ReadonlyArray<Pick<RunSummary, "status" | "trigger_kind">>) =>
+  !runs.some(
+    (run) =>
+      run.trigger_kind !== "service" && (run.status === "queued" || run.status === "running"),
+  )
+export async function tickUpdates(quiet: () => Promise<boolean>) {
   if (changing || (!releaseBuild() && !testApi && process.env.THRONE_INSTALL_KIND !== "source"))
     return
   changing = true
   try {
     const s = await readUpdates(database)
     if (s.busy) {
+      // A pending exchange belongs to the recovery worker even after a long power cut.
+      if (s.pending?.stage && installMode() === "service") return
       if (s.pending && Date.now() - s.pending.started > 15 * 60_000) {
-        s.failedVersions = [...(s.failedVersions ?? []), s.pending.version]
         s.failed = true
         s.busy = false
         delete s.pending
@@ -284,6 +323,7 @@ export async function tickUpdates(quiet: () => boolean) {
       }
       return
     }
+    if (!s.checks) return
     if (!s.checkedAt || Date.now() - s.checkedAt >= 86400000) {
       await check(s)
       await writeUpdates(database, s)
@@ -300,7 +340,7 @@ export async function tickUpdates(quiet: () => boolean) {
       upgrades(v, s.current, true) &&
       (!s.staged || upgrades(v, s.staged, true)) &&
       ["program", "service"].includes(installMode()) &&
-      quiet()
+      (await quiet())
     )
       await start(database, s, true, day)
   } finally {
