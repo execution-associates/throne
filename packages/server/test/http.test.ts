@@ -100,7 +100,8 @@ async function withoutCore(
       HOME: home,
       PATH: process.env.PATH,
       THRONE_DATABASE_URL: address,
-      ...(split ? { THRONE_AGENT_MACHINE: "home" } : {}),
+      // No systemd holds a test server's sockets (main.ts).
+      ...(split ? { THRONE_AGENT_MACHINE: "home", NODE_ENV: "test" } : {}),
       THRONE_RUNNER: "0",
       THRONE_PORT: "0",
       THRONE_LISTEN_BOTS: "127.0.0.1:0",

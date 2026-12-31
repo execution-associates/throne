@@ -1,3 +1,6 @@
+import { accessListenerWant } from "../src/access-listener.ts"
+import { agentLayout, agentPorts, missingSockets } from "../src/agent-layout.ts"
+import { checkedLayout } from "../src/agent-update.ts"
 import { join } from "node:path"
 import { expect, test } from "bun:test"
 import { agentLauncher, localWrite, supervisedWork, workParams } from "../src/agent-machine.ts"
@@ -61,4 +64,42 @@ test("only the owner can write to local terminals on a split machine", () => {
     expect(localWrite(method, { terminal: "t4" }, true, "home")).toBe(false)
     expect(localWrite(method, { terminal: "t4" }, false, null)).toBe(false)
   }
+})
+
+test("a split install's sockets are all four systemd ones, the Access port's among them", () => {
+  expect(missingSockets(() => true)).toEqual([])
+  expect(missingSockets((unit) => unit !== "throne-access-proxy.socket")).toEqual([
+    "throne-access-proxy.socket",
+  ])
+  const files = new Map(agentLayout("1001", "1002").map((file) => [file.path, file.content]))
+  for (const [role, port] of Object.entries(agentPorts)) {
+    const socket = files.get(`/etc/systemd/system/throne-${role}-proxy.socket`)!
+    expect(socket).toContain(`ListenStream=127.0.0.1:${port}\n`)
+    expect(socket).toContain(`ListenStream=[::1]:${port}\n`)
+  }
+  expect(files.get("/etc/throne.nft")).toContain("tcp dport { 8290, 8096, 8380, 5432 } reject")
+  // What the updater accepts from a release is what the release writes.
+  const layout = { version: "1.2.3", build: "a.b.c", files: agentLayout("1001", "1002") }
+  expect(checkedLayout(JSON.stringify(layout), "1.2.3")).toEqual(layout)
+  const elsewhere = [{ path: "/etc/passwd", mode: 0o644, content: "" }]
+  for (const bad of [
+    { ...layout, version: "1.2.4" },
+    { ...layout, files: elsewhere },
+  ])
+    expect(() => checkedLayout(JSON.stringify(bad), "1.2.3")).toThrow()
+})
+
+test("with two accounts Access listens on the port systemd holds, whatever is asked", () => {
+  const split = { THRONE_AGENT_MACHINE: "home" }
+  const fixed = { hostname: "127.0.0.1", port: 8096 }
+  expect(accessListenerWant({ ...split, THRONE_ACCESS_PORT: "8096" }, true, true)).toEqual({
+    at: fixed,
+    from: "settings",
+    configured: true,
+  })
+  const moved = accessListenerWant({ ...split, THRONE_ACCESS_PORT: "9000" }, true, true)
+  expect(moved.at).toEqual(fixed)
+  expect(moved.note).toContain("8096")
+  expect(accessListenerWant(split, true, true).at).toBeUndefined()
+  expect(accessListenerWant({ THRONE_ACCESS_PORT: "9000" }, true, true).at?.port).toBe(9000)
 })

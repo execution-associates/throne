@@ -99,7 +99,14 @@ import { useOnePasswordCli } from "./onepassword-cli.ts"
 import { alertActions } from "./api-alerts.ts"
 import { ClaudeUpdates, latestUrl } from "./claude-updates.ts"
 import { updateHost } from "./update-host.ts"
-import { configureUpdates, throneUpdates, tickUpdates, jobsQuiet } from "./throne-updates.ts"
+import { missingSockets } from "./agent-layout.ts"
+import {
+  configureUpdates,
+  throneUpdates,
+  tickUpdates,
+  jobsQuiet,
+  maySwitch,
+} from "./throne-updates.ts"
 import { idleStates } from "@throne/protocol"
 import { claudeUpdateActions } from "./api-claude-updates.ts"
 import { calendarActions } from "./api-calendar.ts"
@@ -450,6 +457,18 @@ const runProgram = async (
 // a dev server beside it (THRONE_RUNNER=0) connects to production's. The
 // database and settings are production Effect layers; each later resource is
 // acquired into the same runtime and released in reverse order.
+// With two accounts systemd holds every port and passes it on to a socket of
+// throne's own. Without them it would be deaf, or `agents` could listen in its
+// place. A test runs this server with no systemd.
+if (agentMachine && Bun.env.NODE_ENV !== "test") {
+  const missing = missingSockets()
+  if (missing.length > 0) {
+    console.error(
+      `throne: this machine runs agents under their own account, and systemd does not hold ${missing.join(", ")}. Throne does not start without them. Start them, or install the machine anew: bun infra/install.ts --agents --release`,
+    )
+    process.exit(1)
+  }
+}
 const started = await startRuntime().catch((error: unknown) => {
   // Said plainly: it says what to do about it.
   console.error(`throne: ${error instanceof Error ? error.message : error}`)
@@ -2970,6 +2989,12 @@ function routesFor(role: Role) {
         new URL(request.url).searchParams.get("quiet") === "1"
       )
         return json({ quiet: await quietForUpdate() })
+      if (
+        request.method === "GET" &&
+        local &&
+        new URL(request.url).searchParams.get("switch") === "1"
+      )
+        return json({ ready: await maySwitch(quietForUpdate) })
       // A local program can be acting for a guest. On a shared machine require a
       // proved sign-in. Linked writes go through the owner's passkey in session.ts.
       const owner =
@@ -3235,7 +3260,8 @@ const appViews = [
   }),
 ]
 const listen = (role: Role, hostname: string, listenPort: number) => {
-  const unix = agentMachine && role !== "access" ? join(stateDir(), `${role}.sock`) : undefined
+  // systemd holds the loopback port of each and passes it on here (agent-layout.ts).
+  const unix = agentMachine ? join(stateDir(), `${role}.sock`) : undefined
   if (unix) rmSync(unix, { force: true })
   const bound = Bun.serve<Socket>({
     ...(unix ? { unix } : { hostname, port: listenPort, idleTimeout: 0 }),

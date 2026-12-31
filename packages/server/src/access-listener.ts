@@ -9,6 +9,8 @@
 // It is open only while Access is set up (a team and an audience): without
 // them there is nothing to check an assertion against.
 
+import { agentPorts } from "./agent-layout.ts"
+
 export interface Opened {
   readonly stop: (closeActiveConnections?: boolean) => void
 }
@@ -20,6 +22,8 @@ export interface AccessListenerWant {
   readonly from: "environment" | "settings" | null
   /** Whether Access is set up: a team and an audience. */
   readonly configured: boolean
+  /** Why it listens elsewhere than was asked. */
+  readonly note?: string
 }
 
 export interface AccessListenerStatus {
@@ -70,6 +74,7 @@ export class AccessListener {
     if (key !== null && !want.configured) {
       problem = "Waiting for the Access team and an application audience."
     }
+    problem ??= want.note ?? null
     this.current = { address: key, listening: this.opened !== undefined, from: want.from, problem }
     return this.current
   }
@@ -104,6 +109,22 @@ export function accessListenerWant(
   fromSettings: boolean,
 ): AccessListenerWant {
   const listen = env.THRONE_LISTEN_ACCESS?.trim()
+  // With two accounts systemd holds one port for it, so `agents` can never
+  // take it while throne restarts. Any port asked for is that one.
+  const fixed = env.THRONE_AGENT_MACHINE ? agentPorts.access : undefined
+  const asked = listen || (fromSettings ? env.THRONE_ACCESS_PORT?.trim() : undefined)
+  if (fixed && asked) {
+    const note =
+      loopback(asked).port === fixed
+        ? {}
+        : { note: `This machine takes Access on port ${fixed} only: point the tunnel there.` }
+    return {
+      at: { hostname: "127.0.0.1", port: fixed },
+      from: listen ? "environment" : "settings",
+      configured,
+      ...note,
+    }
+  }
   if (listen) return { at: loopback(listen), from: "environment", configured }
   const port = env.THRONE_ACCESS_PORT?.trim()
   if (fromSettings && port) {
