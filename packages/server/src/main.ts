@@ -947,7 +947,7 @@ const claudeUpdates = new ClaudeUpdates({
     return record.foreground ?? undefined
   },
   exec: async (machine, argv) => {
-    const ran = await call<{ code: number | null; stdout: string }>("machine.exec", {
+    const ran = await coreCall<{ code: number | null; stdout: string }>("machine.exec", {
       argv,
       timeout: 30,
       ...(machine === null ? {} : { on: machine }),

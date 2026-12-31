@@ -1,15 +1,17 @@
 // A root-only first boot on Ubuntu. There is no SSH deploy key or elevated
 // deploy account here. The bootstrap supplies pinned bun and herdr-core.
 import { createHash, randomBytes } from "node:crypto"
-import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs"
+import { chmodSync, existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { attempt, fail, must, output, root } from "./checkout.ts"
 import { platformOf } from "./published.ts"
 
 const bin = "/usr/local/bin"
 const units = "/etc/systemd/system"
-const write = (path: string, text: string, mode = 0o644) =>
+const write = (path: string, text: string, mode = 0o644) => {
   writeFileSync(path, text, { mode, flag: "wx" })
+  chmodSync(path, mode)
+}
 const service = (name: string, text: string) => write(`${units}/${name}.service`, text)
 
 export async function installAgents() {
@@ -21,6 +23,12 @@ export async function installAgents() {
   }
   for (const path of [
     "/etc/throne.env",
+    `${bin}/mod`,
+    `${bin}/throne-as-agents`,
+    "/etc/throne.nft",
+    `${units}/throne-core.service`,
+    `${units}/throne-boundary.service`,
+    `${units}/throne-llm.service`,
     `${units}/throne.service`,
     `${bin}/throne`,
     "/etc/sudoers.d/throne-agents",
@@ -55,6 +63,7 @@ export async function installAgents() {
     rmSync(stage, { force: true, recursive: true })
   }
   await must(["cp", "-R", join(root, "mod"), `${bin}/mod`])
+  await must(["chmod", "-R", "a+rX", `${bin}/mod`])
   for (const user of ["throne", "agents"]) {
     await must(["useradd", "-m", "-U", "-s", "/bin/bash", user])
     await must(["chmod", "0700", `/home/${user}`])
@@ -168,8 +177,14 @@ KillMode=process
   await must(["systemctl", "enable", "--now", "throne", "throne-llm"])
   for (let i = 0; i < 360; i++) {
     if (
-      await fetch("http://127.0.0.1:8290/healthz").then(
-        (r) => r.ok,
+      await fetch("http://127.0.0.1:8290/api/machines", { signal: AbortSignal.timeout(2000) }).then(
+        async (response) => {
+          if (!response.ok) return false
+          const { machines } = (await response.json()) as {
+            machines: { name: string; state: string }[]
+          }
+          return machines.some((m) => m.name === "home" && m.state === "connected")
+        },
         () => false,
       )
     )
