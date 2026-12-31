@@ -56,10 +56,13 @@ export async function run(s: System) {
         "x-test-person": "1",
         "sec-fetch-site": "same-origin",
       })
+      const accept = request.headers.get("accept")
+      if (accept) headers.set("accept", accept)
       const type = request.headers.get("content-type")
       if (type) headers.set("content-type", type)
       const got = await fetch(to, {
         method: request.method,
+        signal: request.signal,
         headers,
         ...(["GET", "HEAD"].includes(request.method) ? {} : { body: await request.arrayBuffer() }),
       })
