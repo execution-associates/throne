@@ -98,6 +98,10 @@ export const talker = (options: {
   }
 }
 
+/** How loud it is, from 0 to 1, as the ring around the button (app.css). */
+export const showLevel = (button: HTMLElement | null, level: number): void =>
+  button?.style.setProperty("--level", level.toFixed(2))
+
 /** A press of the button shorter than this is a tap. */
 const tapMs = 400
 

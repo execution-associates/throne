@@ -10,7 +10,7 @@ import { Button, buttonClass } from "../ui/Button.ts"
 import { cx } from "../ui/cx.ts"
 import { Modal } from "../ui/Modal.ts"
 import { writeClipboard } from "./clipboard.ts"
-import { talkPresses } from "./talk.ts"
+import { showLevel, talkPresses } from "./talk.ts"
 import {
   afterKey,
   type DockKeyId,
@@ -81,6 +81,7 @@ export const DockPresses = Mount.makeStream(
             const withdraw = offerDock(address, {
               spent: () => report({ spent: true }),
               typing: (on) => report({ typing: on }),
+              level: (level) => showLevel(node.querySelector("[data-talk]"), level),
               talking: (on) => {
                 talking = on
                 report({ talking: on })
@@ -468,7 +469,10 @@ export const TouchDock = Html.component({
             h.props.voice !== null &&
               h.button
                 .key("talk")
-                .class(buttonClass("icon", model.talking), "dock-talk min-h-touch touch-none")
+                .class(
+                  buttonClass("icon", model.talking),
+                  "talk-button dock-talk min-h-touch touch-none",
+                )
                 .attr("type", "button")
                 .attr("data-talk", "")
                 .attr("aria-pressed", model.talking ? "true" : "false")

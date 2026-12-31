@@ -164,6 +164,8 @@ export interface DockEars {
   /** A typed character took what was held. */
   readonly spent: () => void
   readonly talking: (on: boolean) => void
+  /** How loud what is said to it is, from 0 to 1. */
+  readonly level: (level: number) => void
   readonly typing: (on: boolean) => void
 }
 

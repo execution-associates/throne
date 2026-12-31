@@ -265,9 +265,18 @@ export async function run(s: System) {
         words,
       )
     await chatSays("later Survey the reef")
-    // The words show as they are heard, and then as they were meant.
+    // The words show as they are heard, and then as they were meant, none of them cut off,
+    // and the button to stop it stays under the thumb.
+    const place = async () => (await (await phone.$(".chat-talk"))!.boundingBox())!
+    const was = await place()
     await phone.tap(".chat-talk")
     await chatSays("later Survey the reef Survey the wreath")
+    await phone.waitForFunction(() => {
+      const one = document.querySelector<HTMLTextAreaElement>("textarea[data-chat-draft]")!
+      return one.clientHeight >= one.scrollHeight
+    })
+    const now = await place()
+    assert.ok(Math.abs(now.x - was.x) < 2 && Math.abs(now.y - was.y) < 2, "the button moved")
     await phone.tap(".chat-talk")
     await chatSays("later Survey the reef Survey the reef")
     await phone.waitForFunction(() => document.querySelector(".chat-talking") === null)

@@ -66,11 +66,10 @@ export const fit = (field: HTMLTextAreaElement): void => {
   field.style.height = `${height}px`
   const capped = want > height
   field.style.overflowY = capped ? "auto" : "hidden"
-  // Setting the height lost the field's scroll; typing at the end follows the end.
+  // Setting the height lost the field's scroll; typing at the end, or speaking, follows the end.
+  const atEnd = document.activeElement === field && field.selectionEnd >= field.value.length - 1
   field.scrollTop =
-    capped && document.activeElement === field && field.selectionEnd >= field.value.length - 1
-      ? field.scrollHeight
-      : scrolled
+    capped && (atEnd || field.dataset.said !== undefined) ? field.scrollHeight : scrolled
 }
 
 let raf = 0
@@ -158,7 +157,8 @@ export const followKeyboard = (): void => {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["rows", "class", "disabled"],
+    // `data-said`: words the app writes in as they are spoken (agent/Chat.ts).
+    attributeFilter: ["rows", "class", "disabled", "data-said"],
   })
   window.addEventListener("resize", fitAll)
 }

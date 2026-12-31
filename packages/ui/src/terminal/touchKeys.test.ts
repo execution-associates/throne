@@ -140,7 +140,12 @@ test("a dock and its terminal find each other whichever comes first", () => {
     text: () => "",
     docked: (on) => docked.push(on),
   }
-  const ears = { spent: () => undefined, talking: () => undefined, typing: () => undefined }
+  const ears = {
+    spent: () => undefined,
+    talking: () => undefined,
+    level: () => undefined,
+    typing: () => undefined,
+  }
   const undock = offerDock("t1", ears)
   const withdraw = offerTerminal("t1", reach)
   expect(docked).toEqual([true])

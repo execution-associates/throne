@@ -12,11 +12,21 @@ type Pane = {
   send: (message: TerminalControl) => void
   buffered: () => number
   show: (status: string) => void
+  /** How loud what it records is, from 0 to 1. */
+  level?: (level: number) => void
 }
 type Recording = { pane: Pane; id: string; since: number; live: boolean }
 
 const embedded = "The page containing this terminal blocks the microphone."
 const insecure = "Open this page over HTTPS to use the microphone."
+/** Speech at an arm's length fills most of the range, a quiet room next to none of it. */
+const loudness = (pcm: ArrayBuffer): number => {
+  const samples = new Int16Array(pcm, 0, pcm.byteLength >> 1)
+  if (samples.length === 0) return 0
+  let sum = 0
+  for (const one of samples) sum += (one / 32768) ** 2
+  return Math.min(1, Math.max(0, Math.sqrt(sum / samples.length) * 4 - 0.03))
+}
 export const refusal = (error: unknown, framed: boolean) => {
   if (error instanceof Error && (error.message === embedded || error.message === insecure))
     return error.message
@@ -95,6 +105,7 @@ export function microphone(source: Source = browser, now = () => performance.now
   let release: ReturnType<typeof setTimeout> | undefined
   let asking: ReturnType<typeof setTimeout> | undefined
   let generation = 0
+  let loud = 0
 
   function close() {
     clearTimeout(release)
@@ -114,6 +125,7 @@ export function microphone(source: Source = browser, now = () => performance.now
           : { type: "mic", id, state: "ended" },
       )
       pane.show(reason ?? "")
+      pane.level?.(0)
     }
     if (warm && seen && active?.live) {
       warmed = active.pane
@@ -135,6 +147,9 @@ export function microphone(source: Source = browser, now = () => performance.now
       pane.send({ type: "mic", id, state: "live" })
       pane.show("Recording")
     }
+    // It rises at once and falls slowly, as a meter does.
+    loud = Math.max(loudness(frame.pcm), loud * 0.85)
+    pane.level?.(loud)
     pane.send({ type: "audio", id, pcm: btoa(String.fromCharCode(...new Uint8Array(frame.pcm))) })
   }
   function open() {

@@ -1587,6 +1587,8 @@ select.caret {
 /* Held to talk: a thumb that slips scrolls nothing, and ends no recording. */
 .touch-dock .dock-talk {
   touch-action: none;
+  aspect-ratio: 1;
+  width: auto;
 }
 /* A notice at the foot would lie on the keys: it comes under the header and the switch instead. */
 @media (width < 860px) {
@@ -2098,13 +2100,54 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
     flex-basis: 100%;
     padding-inline: var(--words-pad);
   }
-  .compose-tall > .compose-send {
+  .compose-tall > :is(.chat-talk, .compose-words:not(:has(~ .chat-talk)) ~ .compose-send) {
     margin-left: auto;
   }
 }
-/* Nothing written, nothing attached: no button to send it. */
-.compose-words:has(> .compose-field:placeholder-shown) ~ .compose-send:disabled {
+/* Nothing written, nothing attached: no button to send it. Beside a microphone it keeps its
+   place: coming as the first word is said, it would be where the thumb is about to stop it. */
+.compose-words:not(:has(~ .chat-talk)):has(> .compose-field:placeholder-shown)
+  ~ .compose-send:disabled {
   display: none;
+}
+
+/* The microphone, on: filled, a ring that swells with what it hears (--level, terminal/talk.ts)
+   and another that leaves it again and again, so it is seen to be on in silence too. */
+.talk-button {
+  position: relative;
+}
+.talk-button[aria-pressed="true"] {
+  background: var(--color-accent);
+  color: var(--color-surface);
+}
+.talk-button[aria-pressed="true"]::before,
+.talk-button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.talk-button[aria-pressed="true"]::before {
+  box-shadow: 0 0 0 calc(3px + var(--level, 0) * 9px)
+    color-mix(in srgb, var(--color-accent) 35%, transparent);
+  transition: box-shadow 80ms linear;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .talk-button[aria-pressed="true"]::after {
+    border: 2px solid var(--color-accent);
+    animation: talk-ring 1400ms ease-out infinite;
+  }
+}
+@keyframes talk-ring {
+  from {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.7);
+  }
 }
 /* With no Send beside it, the hint ends as far from the box's edge as attach's plus begins. */
 .compose-words:has(> .compose-field:placeholder-shown):has(~ .compose-send:disabled) {

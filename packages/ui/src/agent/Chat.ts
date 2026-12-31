@@ -1729,6 +1729,8 @@ const mentionRows = (model: AppModel, terminal: Terminal, key: string): Readonly
 /** A session's model and effort, each switchable, and how full its context is. */
 /** The most characters a narrow composer keeps in one row with its buttons. */
 const oneRow = 34
+/** With a microphone among them. */
+const oneRowTalking = 20
 
 const SessionBar = (h: Html.H<AppMessage>, model: AppModel, terminal: Terminal, id: string) => {
   const omp = isOmpAgent(terminal)
@@ -2204,7 +2206,13 @@ export const ChatView = (
               .key("talking")
               .class("chat-talking mb-2 text-13 text-strong")
               .attr("role", "status")
-              .children(talking.status),
+              .children(
+                talking.on &&
+                  h.span.class(
+                    "mr-2 inline-block size-2 rounded-full bg-accent motion-safe:animate-pulse",
+                  ),
+                talking.status,
+              ),
           OwnChromeChatLine(h, model, terminal),
           files.length > 0 && ChatFiles(h, id, terminal.address, files),
           // What is queued for the agent and not yet taken: each can be pulled
@@ -2251,7 +2259,9 @@ export const ChatView = (
               cx(
                 "compose-box flex items-end gap-2 rounded-box p-2",
                 // Longer than a narrow box's one row (app.css); a wide one just grows.
-                (draft.includes("\n") || draft.length > oneRow) && "compose-tall",
+                (draft.includes("\n") ||
+                  draft.length > (voice === null ? oneRow : oneRowTalking)) &&
+                  "compose-tall",
               ),
             )
             .children(
@@ -2279,7 +2289,11 @@ export const ChatView = (
                   .attr("data-chat-draft", id)
                   .attr("aria-busy", transfer === "pending" ? "true" : "false")
                   // Its end is still being spoken.
-                  .attrs(talking?.busy === true ? { readonly: "" } : {})
+                  .attrs(
+                    talking?.busy === true
+                      ? { readonly: "", "data-said": `${talking.words.length}` }
+                      : {},
+                  )
                   .class(
                     cx(
                       "compose-field min-h-control min-w-0 flex-1 resize-none border-0 bg-transparent text-14 text-strong placeholder:text-muted focus:outline-none",
@@ -2344,7 +2358,7 @@ export const ChatView = (
                   .key("talk")
                   .class(
                     buttonClass("icon", talking?.on === true),
-                    "chat-talk flex-none touch-none select-none",
+                    "talk-button chat-talk flex-none touch-none select-none",
                   )
                   .attr("type", "button")
                   .attr("data-talk", "")

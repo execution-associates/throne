@@ -7,7 +7,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { editorDraft } from "../client.ts"
 import { termSocket } from "../linux/shell.ts"
 import { pageMicrophone } from "../terminal/microphone.ts"
-import { talker, talkPresses, unheard, writingMs } from "../terminal/talk.ts"
+import { showLevel, talker, talkPresses, unheard, writingMs } from "../terminal/talk.ts"
 
 export type VoiceReport =
   | {
@@ -66,11 +66,6 @@ export const ChatVoice = Mount.makeStream(
               if (text === words) return
               words = text
               tell()
-              // The newest words are the ones to see, in a field that is full.
-              requestAnimationFrame(() => {
-                const field = node.closest("form")?.querySelector("textarea")
-                if (field) field.scrollTop = field.scrollHeight
-              })
             }
             const readPrompt = async () => {
               const read = await editorDraft(address)
@@ -108,6 +103,7 @@ export const ChatVoice = Mount.makeStream(
               send,
               buffered: () =>
                 socket && "bufferedAmount" in socket ? Number(socket.bufferedAmount) : 0,
+              level: (level) => showLevel(node, level),
               show: (status) => {
                 if (!on || !status) return
                 if (status !== "Recording" && status !== "Starting microphone") missed = status
