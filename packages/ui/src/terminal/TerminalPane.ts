@@ -979,9 +979,7 @@ export const TerminalPane = Html.component({
             .attr("role", "status")
             .children(
               model.microphone === "Recording" &&
-                h.span.class(
-                  "mr-1 inline-block size-2 rounded-full bg-accent motion-safe:animate-pulse",
-                ),
+                h.span.class("mr-1 inline-block size-2 rounded-full bg-accent"),
               model.microphone,
             ),
         model.stream === "reconnecting" &&

@@ -2111,43 +2111,14 @@ html.keyboard-up :is(.tabbar, .usage-strip) {
   display: none;
 }
 
-/* The microphone, on: filled, a ring that swells with what it hears (--level, terminal/talk.ts)
-   and another that leaves it again and again, so it is seen to be on in silence too. */
-.talk-button {
-  position: relative;
-}
+/* The microphone, on: filled, with one soft ring that follows what it hears (--level,
+   terminal/talk.ts). Nothing else moves: it is beside the words being read. */
 .talk-button[aria-pressed="true"] {
   background: var(--color-accent);
   color: var(--color-surface);
-}
-.talk-button[aria-pressed="true"]::before,
-.talk-button[aria-pressed="true"]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-}
-.talk-button[aria-pressed="true"]::before {
-  box-shadow: 0 0 0 calc(3px + var(--level, 0) * 9px)
-    color-mix(in srgb, var(--color-accent) 35%, transparent);
-  transition: box-shadow 80ms linear;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .talk-button[aria-pressed="true"]::after {
-    border: 2px solid var(--color-accent);
-    animation: talk-ring 1400ms ease-out infinite;
-  }
-}
-@keyframes talk-ring {
-  from {
-    opacity: 0.8;
-    transform: scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: scale(1.7);
-  }
+  box-shadow: 0 0 0 calc(1px + var(--level, 0) * 4px)
+    color-mix(in srgb, var(--color-accent) 25%, transparent);
+  transition: box-shadow 220ms ease-out;
 }
 /* With no Send beside it, the hint ends as far from the box's edge as attach's plus begins. */
 .compose-words:has(> .compose-field:placeholder-shown):has(~ .compose-send:disabled) {

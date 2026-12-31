@@ -2207,10 +2207,7 @@ export const ChatView = (
               .class("chat-talking mb-2 text-13 text-strong")
               .attr("role", "status")
               .children(
-                talking.on &&
-                  h.span.class(
-                    "mr-2 inline-block size-2 rounded-full bg-accent motion-safe:animate-pulse",
-                  ),
+                talking.on && h.span.class("mr-2 inline-block size-2 rounded-full bg-accent"),
                 talking.status,
               ),
           OwnChromeChatLine(h, model, terminal),
