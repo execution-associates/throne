@@ -43,12 +43,29 @@ function siteFor(
   const closed: { why?: { title: string; text: string; path?: string; label?: string } } = {}
   const relay = new TestRelay(async (request, url) => {
     const own = await more(request, url)
-    if (own) return own
+    if (own && url.pathname !== "/api/link/addresses") return own
     // This site has no cloud machines, unless a journey brings one.
     if (url.pathname === "/api/cloud") return Response.json({ machine: null })
     if (url.pathname === "/blank")
       return new Response("<!doctype html><title>x</title>", {
         headers: { "content-type": "text/html" },
+      })
+    if (url.pathname === "/api/link/addresses")
+      return Response.json({
+        addresses: [
+          ...(own ? ((await own.json()) as { addresses: unknown[] }).addresses : []),
+          ...[...machines].map(([machineId, name], index) => ({
+            slug: `desk-${index + 1}-abc123`,
+            machineId,
+            name,
+            cloud: false,
+            owner: true,
+          })),
+        ],
+      })
+    if (/^\/(?:desk-\d+-abc123|sky--blue-abc123)\//.test(url.pathname))
+      return new Response(Bun.file(join(built, "index.html")), {
+        headers: { "content-security-policy": `${policy}; frame-src ${frames()}` },
       })
     if (url.pathname.startsWith("/open/")) {
       const asked = url.pathname.slice("/open/".length)
@@ -66,6 +83,8 @@ function siteFor(
       return Response.json({
         name: "Claude",
         host: "claude.example",
+        machineId: relay.rooms()[0],
+        machineName: "Desk",
         machines: request.headers.get("cookie")?.includes("guest=yes") ? [] : relay.rooms(),
       })
     if (url.pathname === "/api/assistant/allow") {
@@ -271,6 +290,7 @@ export async function openInBrowser(
   await isOpen(page)
   if (adding) {
     assert.equal(new URL(page.url()).search, "")
+    assert.equal(new URL(page.url()).pathname, "/desk-1-abc123/")
     assert.match(
       await page.evaluate(() => sessionStorage.getItem("throne-open-machine") ?? ""),
       /^m_/,
@@ -527,7 +547,7 @@ export async function run(s: System) {
     const reader = await connectReader(s, site)
     // An assistant is let in from here with one tap, and works on the machine by its own key.
     await page.goto(`${site}/open/connect?request=r1`)
-    await shows(page, "Let Claude into your machine?")
+    await shows(page, "Let Claude into Desk?")
     await shows(page, "You go back to claude.example")
     assert.equal(await page.$('input[name="level"]'), null)
     await press(page, "Allow with your passkey")

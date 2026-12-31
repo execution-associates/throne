@@ -11,6 +11,11 @@ export interface Machine {
   readonly id: string
   readonly name: string
 }
+export interface Address {
+  readonly machineId: string
+  readonly slug: string
+  readonly cloud: boolean
+}
 /** One to open, and what a browser that was just let in opens it with: its passkey was shown. */
 export interface Chosen extends Machine {
   readonly ticket?: string
@@ -54,6 +59,8 @@ export type SignIn =
 
 /** Who asks to be let in: what the sign-in says of it. */
 export interface Asking {
+  readonly machineId: string
+  readonly machineName: string
   /** The machines this account owns, when the site lists them. */
   readonly machines?: ReadonlyArray<string>
   /** What it calls itself. */
@@ -82,6 +89,7 @@ export interface CloudSite {
   /** The machine, when this account has one; fails where the site can't be reached. */
   readonly about: () => Promise<
     | (Machine & {
+        readonly slug: string
         /** Whether it is open to this browser; else it takes the passkey, at the sign-in. */
         readonly open: boolean
         readonly times: Times
@@ -106,6 +114,7 @@ export interface Host {
   readonly name: "app" | "browser"
   readonly signIn: SignIn
   readonly state: () => Promise<Told>
+  readonly addresses?: () => Promise<ReadonlyArray<Address>>
   /** Fails where the site still knows somebody here. */
   readonly signOut: () => Promise<unknown>
   /** Told when another tab of this browser has signed out. */

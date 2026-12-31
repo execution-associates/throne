@@ -197,11 +197,23 @@ export const printed = () => readFileSync(join(kept, "log"), "utf8")
 /** What went wrong there, by their own word. */
 export const complained = () => readFileSync(join(kept, "errors"), "utf8")
 
+/** The runtime closes a machine's database when it likes, and for that moment its files can't be opened. */
+function reading(at: string): Database {
+  for (let tried = 1; ; tried++) {
+    try {
+      return new Database(at, { readonly: true })
+    } catch (error) {
+      if (tried === 40 || (error as { code?: string }).code !== "SQLITE_CANTOPEN") throw error
+      Bun.sleepSync(25)
+    }
+  }
+}
+
 /** What the machines' databases hold in `table`, as whoever got at the disk would read it. */
 export function onDisk(table: string): Record<string, unknown>[] {
   const state = join(kept, "state")
   return [...new Bun.Glob("**/*.sqlite").scanSync({ cwd: state, absolute: true })].flatMap((at) => {
-    const db = new Database(at, { readonly: true })
+    const db = reading(at)
     try {
       return db.query(`SELECT * FROM ${table}`).all() as Record<string, unknown>[]
     } catch {
@@ -221,7 +233,7 @@ export function everyRow(): string {
   const state = join(kept, "state")
   return [...new Bun.Glob("**/*.sqlite").scanSync({ cwd: state, absolute: true })]
     .flatMap((at) => {
-      const db = new Database(at, { readonly: true })
+      const db = reading(at)
       try {
         const tables = db.query("SELECT name FROM sqlite_master WHERE type='table'").all()
         return (tables as Array<{ name: string }>).flatMap(({ name }) => {

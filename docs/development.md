@@ -449,7 +449,7 @@ granted to each caller.
       `connect-src 'self' blob:`; `assets/worker-*.js`, where Linux runs, has its
       own from the headers that it is sent with, if any. It needs the same, and
       `https://registry.npmjs.org` in `connect-src`, which the page must not have.
-    - `/m/cloud/ws/shell` and `/m/cloud/ws/net/` go to `Door` as every socket of
+    - `/<slug>/ws/shell` and `/<slug>/ws/net/` go to `Door` as every socket of
       the machine's does, their query with them, with `person: true`, and close
       codes from 4000 on come back as they are. A page with a shell has these two
       beside its others, for a moment three.
@@ -2381,7 +2381,9 @@ on` leaves only that one.
   that the tap opened, since one of the two who had it stole it. "Lock now" ends
   it too. Pairing ends with a ticket, so the tap that lets a browser in also
   opens it the first time.
-- **Assistants** (`managed/assistant.ts`) reach a machine through the site's `/mcp`.
+- **Assistants** (`managed/assistant.ts`) can reach one machine at `/<slug>/mcp`.
+  `POST /api/assistant/ask` names the machine with `machineId` and `machineName`.
+  Consent requires that target and offers that machine alone.
   A paired browser asks the machine to admit the client's key. The passkey confirms
   the key, name and access level. The machine advertises `fullAssistant` when it
   supports full access. A client the owner connects has the local MCP tools,
@@ -2440,6 +2442,11 @@ on` leaves only that one.
   machine's; the others are followed (`follow.ts`) for the sidebar, the Inbox, the Library
   and Jobs, which show them as one (`domain/together.ts`). They come together in the page
   and nowhere else: no server learns what another machine holds.
+  - The browser opens `/<slug>/` on the machine that `GET /api/link/addresses` names
+    (`{addresses: [{slug, machineId, name, cloud, owner}]}`). The address chooses among
+    the browser's paired machines and its cloud machine. The site serves the same page
+    at `/open/`, where its assets live. `/<slug>/agent/t1` and `/<slug>/#/agent/t1`
+    open the same agent. A switch changes the address and Back restores the machine.
   - Every machine numbers its own things, so what belongs to one that isn't in front
     carries that machine's id (`m_…!t7`, `domain/machineId.ts`), and a request that names it
     goes to that machine (`aimed`). One that names two machines goes nowhere. A new route
@@ -2457,14 +2464,15 @@ on` leaves only that one.
     anew comes back to each by its own ticket. Touching the page counts for the machine in
     front, and an answer sent to another counts for that one. Lock now locks them all.
 - **A cloud machine** (`machines/cloud.ts`) is one more of them, on a page whose site has it
-  (`Host.cloud`). It has no link and no key: the page asks the site at `/m/cloud/…`, which knows its
+  (`Host.cloud`). It has no link and no key: the page asks the site at `/<slug>/…`, which knows its
   person by their sign-in. A site answers:
-  - `GET /api/cloud`: `{machine: null}`, or `{machine: {id: "c_…", name, open, times}}`. With one, the
-    page begins with it, also for somebody who has no other machine.
+  - `GET /api/cloud`: `{machine: null}`, or `{machine: {id: "c_…", slug, name, open, times}}`.
+    A browser at `/open/` with no machine selected begins with the cloud machine.
   - `POST /api/cloud/touch`, `/lock` and `/times` (`{idle, longest}`, 403 when longer ones need the
     passkey first). The site keeps the times and the lock. The way to open it again is
     `/api/signin/start?fresh&to=…`.
-  - `/m/cloud/api/…` and `/m/cloud/ws/…`: the machine's own. The page names the machine it was
+  - `/<slug>/api/…` and `/<slug>/ws/…` use the slug from `/api/cloud` even while a linked
+    machine is in front. The page names the machine it was
     opened for, by the id that `/api/cloud` gave it: a request in the header `throne-machine`, a socket in
     its query, `throne-machine=c_…`. The site compares it with the machine of whoever is signed in now,
     before anything reaches a machine, and refuses any other with 409 and `throne-site: another_machine`,
@@ -2476,7 +2484,7 @@ on` leaves only that one.
     `too_large`), and nothing else may have it.
 
   - `/api/assistant/ask` returns `cloud: true` for the cloud machine. For a machine of the person's
-    own it returns the IDs they own in `machines`. The page offers only paired machines in that list.
+    own the browser checks the target against its paired machines and the site’s owner list.
     `/api/assistant/allow-cloud` records full access when the consent page sends `level: "full"`.
     Without that field the connection stays limited. A 403 or 423 asks for the passkey first.
 

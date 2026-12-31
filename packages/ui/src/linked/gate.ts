@@ -157,7 +157,8 @@ const reasons: Record<string, string> = {
   "old-browser":
     "This browser can't keep a key that stays unreadable, which opening a machine needs. A current Chrome, Edge, Safari or Firefox can.",
   "signed-out": "You are signed out of the site. Sign in again to go on.",
-  "cloud-off": "Your cloud machine is switched off, or this request has expired.",
+  machine_address: "This address isn't a machine you own. Copy the current one from Machines.",
+  expired: "This request has expired. Start connecting again from the assistant.",
   "other-account": "That machine is in somebody else's account at the site.",
   differ:
     "The words don’t match. Nothing was connected. Run throne join again. If the words still differ, stop and check that you’re on the right site.",
@@ -265,6 +266,19 @@ export const setupMachine = async (
     )
   }
 }
+
+export const missingMachine = () =>
+  show(
+    "page",
+    title("This machine is unavailable"),
+    words("Check the address or open another machine."),
+    element(
+      "div",
+      { className: "row" },
+      button("Try again", () => location.reload(), true),
+      button("Your machines", () => location.replace("/open/")),
+    ),
+  )
 
 /** Resolves with the machine the person opens. */
 export const choose = (
@@ -964,9 +978,11 @@ export const letAssistantIn = async (host: Host, request: string) => {
     return stop(
       text === "signed-out"
         ? "You have been signed out. Start connecting again from the assistant."
-        : "This request has expired. Start connecting again from the assistant.",
+        : said(error),
     )
   }
+  if (!asking.machineId || !asking.machineName)
+    return stop("Start connecting again from the machine’s address.")
   const wrong = problem()
   const refuse = button("Don't allow", () => {
     void assistants!.refuse(request).then(go, (error: unknown) => (wrong.textContent = said(error)))
@@ -987,7 +1003,7 @@ export const letAssistantIn = async (host: Host, request: string) => {
     )
     return show(
       "page",
-      title(`Let ${asking.name} into your cloud machine?`),
+      title(`Let ${asking.name} into ${asking.machineName}?`),
       words(back),
       words("It can use everything in this Throne, your secrets included."),
       wrong,
@@ -1004,31 +1020,28 @@ export const letAssistantIn = async (host: Host, request: string) => {
       element("div", { className: "row" }, allow, refuse),
     )
   }
-  let told = await host.state()
-  // A browser that has no machine yet is let in to one first, and then goes on here.
-  if (!told.signed_in || told.machines.length === 0) {
-    await choose(host)
-    told = await host.state()
-    try {
-      asking = await assistants!.ask(request)
-    } catch {
-      return stop("This request has expired. Start connecting again from the assistant.")
-    }
-  }
-  if (asking.machines) {
-    const owned = new Set(asking.machines)
-    told = { ...told, machines: told.machines.filter((one) => owned.has(one.id)) }
-    if (!told.machines.length)
-      return stop("Only the owner can connect an assistant to this machine.")
-  }
-  const which = element("select", { id: "machine", className: fieldClass() })
-  which.append(
-    ...told.machines.map((one) => element("option", { value: one.id, textContent: one.name })),
-  )
+  if (asking.machines && !asking.machines.includes(asking.machineId))
+    return stop("Only the owner can connect an assistant to this machine.")
+  const told = await host.state()
+  const machine = told.machines.find((one) => one.id === asking.machineId)
+  if (!told.signed_in || !machine)
+    return show(
+      "page",
+      title(`Connect this browser to ${asking.machineName}`),
+      words(
+        `Enter the code from ${asking.machineName}. Then start connecting again from your assistant.`,
+      ),
+      element(
+        "div",
+        { className: "row" },
+        button("Enter the code", () => location.assign("/open/?add=1"), true),
+        refuse,
+      ),
+      wrong,
+    )
   const allow = button(
     "Allow with your passkey",
     () => {
-      const machine = told.machines.find((one) => one.id === which.value)!
       allow.disabled = refuse.disabled = true
       wrong.textContent = ""
       void assistants!.allow(request, machine, asking.name, "full").then(go, (error: unknown) => {
@@ -1040,12 +1053,9 @@ export const letAssistantIn = async (host: Host, request: string) => {
   )
   show(
     "page",
-    title(`Let ${asking.name} into your machine?`),
+    title(`Let ${asking.name} into ${asking.machineName}?`),
     words(back),
     words("It can use everything in this Throne, your secrets included."),
-    ...(told.machines.length > 1
-      ? [element("div", {}, element("label", { htmlFor: "machine", textContent: "On" }), which)]
-      : [words(`On ${told.machines[0]?.name ?? ""}.`)]),
     words(
       "Our server can read what it asks and what your machine answers as they pass through, and neither keeps nor logs them.",
     ),
