@@ -1,3 +1,4 @@
+import { ClipUnderHeads } from "./underHeads.ts"
 import { stateMark } from "../claude/panel.ts"
 import { type SectionKey, sectionDragKey, sectionKeys, sectionOrderOf } from "../domain/pinOrder.ts"
 import type { Chat } from "../claude/client.ts"
@@ -1413,6 +1414,7 @@ export const Rail = (h: Html.H<AppMessage>, model: AppModel, place: Place) => {
         ),
         h.div
           .class("rail-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden")
+          .onMount(ClipUnderHeads())
           .children(
             ...WorkSections(h, all, place),
             MachineNotes(h, model),
