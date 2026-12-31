@@ -38,6 +38,9 @@ export const limits = {
 /** The folder all of them are in, which is also what `~` and a relative path are from. */
 export const home = "/files"
 
+// Outside /files, so a person cannot name, move or overwrite a partial upload.
+const staging = "/keeping"
+
 export class NoRoom extends Error {}
 const failure = (code: string, path: string) =>
   Object.assign(new Error(`${code}: ${path}`), { code })
@@ -131,6 +134,25 @@ export class FileStore {
   /** Later than it was, or a page would not be seen to have changed. */
   private stamp(had: FileRow | undefined): number {
     return Math.max(this.now(), (had?.modified ?? 0) + 1)
+  }
+
+  /** An empty file to fill with patch() and publish with replace(). */
+  async stage(): Promise<string> {
+    const id = crypto.randomUUID()
+    const path = `${staging}/${id}`
+    await this.db.tx(async () => {
+      await this.room(path, 0, 0, true)
+      await this.db.run(
+        "INSERT INTO cloud_files(path,id,size,modified) VALUES(?,?,0,?)",
+        path,
+        id,
+        this.now(),
+      )
+    })
+    return path
+  }
+  async discardStaged(): Promise<void> {
+    await this.remove(staging)
   }
 
   /** Writes a file whole, in the place of one that is there unless it is to be a new one. */

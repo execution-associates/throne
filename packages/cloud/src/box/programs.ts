@@ -39,8 +39,6 @@ const placeMs = 3000
 /** The run's own folder in its container, where the job's files are. */
 const work = "/work"
 const id = /^[\w-]{1,64}$/
-/** Where a file that is kept is until all of it is there. */
-const keeping = `${home}/.throne-keep`
 
 /** Said to the script as the program's own failure, and not as throne's. */
 class Failed extends Error {}
@@ -237,7 +235,7 @@ export class Programs {
     const heard = await this.hearing.wait(run, name, count(out), count(err), count(ms))
     if (heard.over?.code !== 0 || heard.over.why !== undefined) return heard
     // Said to have ended once what it leaves is kept: cut off in between, it is kept again.
-    for (const path of paths(keep, "keep")) await this.kept(run, path)
+    await this.kept(run, paths(keep, "keep"))
     return heard
   }
 
@@ -272,21 +270,27 @@ export class Programs {
       },
     } as unknown as UnderlyingDefaultSource<Uint8Array>)
   }
-  /** Keeps what a program left at this path, a piece at a time, and only once it is all there. */
-  private async kept(run: string, path: string): Promise<void> {
+  /** Check all the requested files together before publishing even the first one. */
+  private async kept(run: string, paths: string[]): Promise<void> {
     const { files, host } = this.deps
-    const left = await sure(async () => filesIn(await host.boxFiles(run, path, mostFiles)))
-    if (left.length === 0) throw new Failed(`it left no ${path}`)
-    tooMuch(left, "keep")
-    for (const one of left) {
-      // It is said from the container: nothing is kept that is not where it was asked for.
-      const at = posix.normalize(one.path)
-      if (at !== path && !at.startsWith(`${path}/`)) throw new Failed(`it left no ${path}`)
-      if (one.size > limits.file)
-        throw new NoRoom(`a file here is at most ${limits.file >> 20} MB: ${at}`)
-      const aside = `${keeping}/${crypto.randomUUID()}`
+    const found = new Map<string, BoxFile>()
+    for (const path of new Set(paths)) {
+      const left = await sure(async () => filesIn(await host.boxFiles(run, path, mostFiles)))
+      if (left.length === 0) throw new Failed(`it left no ${path}`)
+      tooMuch(left, "keep")
+      for (const one of left) {
+        // Nothing is kept outside the path the script asked for.
+        const at = posix.normalize(one.path)
+        if (at !== path && !at.startsWith(`${path}/`)) throw new Failed(`it left no ${path}`)
+        if (one.size > limits.file)
+          throw new NoRoom(`a file here is at most ${limits.file >> 20} MB: ${at}`)
+        found.set(at, one)
+      }
+      tooMuch([...found.values()], "keep")
+    }
+    for (const [at, one] of found) {
+      const aside = await files.stage()
       try {
-        await files.write(aside, new Uint8Array())
         let size = 0
         let piece = new Uint8Array(partSize)
         let filled = 0
@@ -333,8 +337,7 @@ export class Programs {
   }
   /** What a machine that fell had not kept whole. */
   async tidy(): Promise<void> {
-    const { files } = this.deps
-    for (const { path } of await files.under(keeping)) await files.remove(path)
+    await this.deps.files.discardStaged()
   }
 }
 

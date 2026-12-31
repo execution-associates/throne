@@ -176,6 +176,9 @@ class Stand implements Container {
       case "write":
         this.files.set(at(first), bytes.encode(second))
         return 0
+      case "lots":
+        for (let i = 0; i < Number(second); i++) this.files.set(`${first}/${i}`, new Uint8Array())
+        return 0
       case "big":
         this.files.set(at(first), new Uint8Array(Number(second)).fill(7))
         return 0

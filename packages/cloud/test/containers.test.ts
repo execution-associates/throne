@@ -133,6 +133,17 @@ test("the job's own files are there, and the machine's that are named; what is t
   expect(text).not.toMatch(/lost|huge|throne-keep/)
 }, 60_000)
 
+test("all the folders kept by one program share the file limit", async () => {
+  expect(
+    await does(
+      ann,
+      `yield* Command.run(["lots", "/files/a", "501"])
+  return yield* all(Command.run(["lots", "/files/b", "500"], { keep: ["/files/a", "/files/b"] }))`,
+    ),
+  ).toMatchObject({ failed: expect.stringContaining("at most 1000") })
+  expect((await ann.tool("read_file", { path: "/files/a/0" })).isError).toBe(true)
+}, 60_000)
+
 test("a file that is missing is said before a container is begun", async () => {
   const before = onDisk("limits_boxes").length
   expect(
@@ -820,7 +831,7 @@ test("much that is said comes whole, also to whoever asks again; pieces of nothi
   }
 }, 120_000)
 
-test("of a run that waited and was cancelled nothing is left, and nothing of a file half kept", async () => {
+test("a restart leaves user files alone while a waiting run is cancelled", async () => {
   const who = as("account-left-1", true)
   await make(
     who,
@@ -835,8 +846,7 @@ test("of a run that waited and was cancelled nothing is left, and nothing of a f
   await doors(who, "fall")
   await who.tool("cancel_run", { run: id })
   await until(async () => rows(id)[0]!.kept === 0)
-  const { text } = await who.tool("list_files", { path: "/files" })
-  expect(text).not.toContain("half")
+  expect(await file(who, "/files/.throne-keep/half")).toBe("of it")
 }, 60_000)
 
 test("without containers a job is told that it runs no programs, and what it is told of itself says so", async () => {
