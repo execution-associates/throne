@@ -6,7 +6,7 @@ import { Schema } from "effect"
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
 import { action, ActionError, type ThroneAction } from "../../../server/src/actions.ts"
-import type { AgentAsks, Asker } from "../../../server/src/agent-asks.ts"
+import { AskError, type AgentAsks, type Asker } from "../../../server/src/agent-asks.ts"
 import { readUiState } from "../../../server/src/api-settings.ts"
 import { type Admitted, route } from "../../../server/src/http.ts"
 import type { DocStore } from "../../../server/src/docs.ts"
@@ -534,15 +534,32 @@ export class CloudShares {
     for (const [id, pending] of Object.entries(await this.pending())) {
       if (this.key(pending) !== page) continue
       cancelled = true
-      // Nothing can replay after this point, even if the caller has to retry the revocation.
-      await this.keep(id, undefined)
-      if (!id.startsWith(direct)) {
-        const ask = await this.deps.asks().get(id)
-        if (ask.state === "open" || ask.state === "dropped")
-          await this.deps.asks().withdraw(ask.agent, id, "Sharing was cancelled.")
+      if (id.startsWith(direct)) await this.keep(id, undefined)
+      else {
+        // Nothing can replay after this point. The question is seen to now, or later (`settled`).
+        const { finishing: _, retryAt: __, attempts: ___, ...rest } = pending
+        await this.keep(id, { ...rest, ended: true })
+        await this.tidy(id)
       }
     }
     return cancelled
+  }
+  /** The question of what was ended: taken back, or told why its yes shared nothing. Never throws. */
+  private async tidy(id: string): Promise<void> {
+    try {
+      const asks = this.deps.asks()
+      const gone = (error: unknown) => {
+        if (error instanceof AskError && error.status === 404) return undefined
+        throw error
+      }
+      const ask = await asks.get(id).catch(gone)
+      if (ask && (ask.state === "open" || ask.state === "dropped"))
+        await asks.withdraw(ask.agent, id, "Sharing was cancelled.")
+      await this.keep(id, undefined)
+    } catch (error) {
+      console.error("the question of an ended page was not seen to:", String(error))
+      this.wake(Date.now() + 60_000)
+    }
   }
   private async end(page: string) {
     const waited = (await this.waitingNow([])).some((one) => one.page === page)
@@ -704,6 +721,7 @@ export class CloudShares {
     return this.go(async () => {
       const of = (await this.pending())[ask]
       if (!of) return
+      if (of.ended) return this.tidy(ask)
       if (of.retryAt && of.retryAt > Date.now()) {
         this.wake(of.retryAt)
         return
@@ -715,7 +733,6 @@ export class CloudShares {
         if (state !== "answered" || answer?.choice !== "share") return this.keep(ask, undefined)
       }
       try {
-        if (of.ended) throw new ActionError("Sharing ended after this question was asked.", 409)
         if (of.finishing) await this.finish(ask, of)
         else await this.publish(of, of.sum, undefined, of, ask)
       } catch (error) {

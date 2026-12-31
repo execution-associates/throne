@@ -1,7 +1,7 @@
 // A page shared by a link: asked about by an agent, shared by the person, changed, ended. The place
 // that shows it is played here, as far as a machine sees of it (src/share/line.ts).
 import { afterAll, beforeEach, expect, test } from "bun:test"
-import { as, begin, onDisk, over, start as startAgain, stop } from "./running.ts"
+import { as, begin, changeWith, onDisk, over, start as startAgain, stop } from "./running.ts"
 import { script, type Step, textOf, vars } from "./outside.ts"
 import { fleet, said, start, stands, tool, until, uses, type Who } from "./agent.ts"
 import { bytes, place, placed, shown, uploading } from "./place.ts"
@@ -563,3 +563,44 @@ test("a first publish that waits is listed with its title, and cancelled while t
   await Bun.sleep(5500)
   expect(mine("Slow")).toBeUndefined()
 }, 60000)
+
+test("a question that can't be read never keeps a link from being made private or ended", async () => {
+  const who = as("account-broken-37", true)
+  const { doc } = await tool(who, "create_doc", { title: "Stuck", text: "Words" })
+  const ask = () => tool(who, "share", { doc: doc.id, visibility: "public" })
+  await answers(who, { id: (await ask()).ask_id }, "share")
+  await until(async () => mine("Stuck"))
+  const broken: string[] = []
+  const options = new Map<string, string>()
+  const spoil = async () => {
+    const { ask_id } = await ask()
+    const row = onDisk("agent_asks").find((one) => one.id === ask_id)!
+    options.set(ask_id, String(row.options))
+    broken.push(ask_id)
+    await stop()
+    changeWith("agent_asks", `UPDATE agent_asks SET options='{' WHERE id='${ask_id}'`)
+    await startAgain()
+    return ask_id
+  }
+  const first = await spoil()
+  expect(await tool(who, "share", { doc: doc.id, visibility: "private" })).toMatchObject({
+    private: true,
+  })
+  expect(mine("Stuck")?.private).toBe(true)
+  const second = await spoil()
+  expect(await tool(who, "unshare", { doc: doc.id })).toEqual({ ok: true })
+  expect(mine("Stuck")).toBeUndefined()
+  expect([pending(first), pending(second)]).toEqual([true, true])
+  await stop()
+  changeWith(
+    "agent_asks",
+    ...broken.map((id) => `UPDATE agent_asks SET options='${options.get(id)}' WHERE id='${id}'`),
+  )
+  await startAgain()
+  // Tidied once it can be read again.
+  await who.ask("GET", "/api/agent-asks")
+  await until(async () => !pending(first) && !pending(second), 90000)
+  const open = (await who.ask("GET", "/api/agent-asks")).body.asks
+  expect(open.filter((one: any) => broken.includes(one.id))).toEqual([])
+  expect(mine("Stuck")).toBeUndefined()
+}, 180000)
