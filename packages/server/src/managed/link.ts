@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto"
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { closed, defaultTimes, type KeyPair, toBase64url, tokenHash } from "@throne/link"
+import { snapshot } from "./owner.ts"
 import { invitationFor, wait } from "./guests.ts"
 import { type Device, type Identity, IdentityFile, isSame, keysOf, whose } from "./identity.ts"
 import { personRule } from "../people.ts"
@@ -59,6 +60,33 @@ export class ManagedLink {
   private told = 0
   private inviting = false
   private telling: ReturnType<typeof setTimeout> | undefined
+  private syncAfter = 0
+  private syncing = false
+  private async syncGuests(identity: Identity) {
+    if (this.syncing || (!identity.sharing && !identity.people?.length && !this.syncAfter)) return
+    this.syncing = true
+    const guests = snapshot(identity)
+    this.syncAfter = Date.now() + 15000
+    try {
+      const result = await fetch(`${identity.site}/api/link/machine/guests`, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          authorization: `Bearer ${identity.machine}.${identity.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ guests }),
+      })
+      if (result.ok) this.syncAfter = identity.sharing || guests.length ? Date.now() + 60000 : 0
+      await result.body?.cancel()
+    } catch {
+      /* The next tick retries. */
+    } finally {
+      this.syncing = false
+      if (this.identity !== identity) this.syncAfter = 1
+    }
+  }
   private askedGone = 0
   /** Who is let in as throne has yet to write it down. */
   private unsaid: Identity | "none" | undefined
@@ -85,6 +113,7 @@ export class ManagedLink {
       setInterval(() => this.look(), 500),
       setInterval(() => {
         for (const session of this.sessions.values()) session.tick()
+        if (this.identity && Date.now() >= this.syncAfter) void this.syncGuests(this.identity)
         if (this.relay?.connected && Date.now() - this.askedGone >= goneMs) void this.letGo()
       }, 1000),
     ]
@@ -114,6 +143,8 @@ export class ManagedLink {
     }
     const before = this.identity
     this.identity = next
+    if (next && (next.sharing || before?.sharing || before?.people?.length || next.people?.length))
+      void this.syncGuests(next)
     if (before && next && isSame(before, next)) {
       this.tickets.keep(new Set(next.devices.map((one) => one.id)))
       for (const session of this.sessions.values()) {
@@ -268,6 +299,17 @@ export class ManagedLink {
       }
       this.file.admit(identity, identity, device)
       return device
+    },
+    current: () => {
+      this.look()
+      return this.identity
+    },
+    change: (apply) => {
+      this.file.change((now) => {
+        if (!now) throw new Error()
+        return apply(now)
+      })
+      this.look()
     },
     invited: () => {
       this.look()

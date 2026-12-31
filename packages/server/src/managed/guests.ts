@@ -27,25 +27,57 @@ export const invite = (
   identity: Identity,
   name: string,
   now = Date.now(),
+  email?: string,
+  person?: string,
 ): { identity: Identity; id: string; secret: string } => {
   sharingOn(identity)
   const invitations = standing(identity, now)
+  if (email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254))
+    throw new IdentityError("Give an email address.")
+  const others = identity.people ?? []
+  const waiting = (identity.waiting ?? []).filter((one) => !one.until || one.until > now)
+  if (
+    person &&
+    !others.some((one) => one.id === person && one.email === email && one.name === name)
+  )
+    throw new IdentityError("That person is gone.")
+  if (
+    email &&
+    [...others.filter((one) => one.id !== person), ...invitations, ...waiting].some(
+      (one) => one.email === email,
+    )
+  )
+    throw new IdentityError("That address is already on the list.")
   const taken = [
     "Owner",
-    ...(identity.people ?? []).map((one) => one.name),
+    ...others.filter((one) => one.id !== person).map((one) => one.name),
     ...invitations.map((one) => one.name),
-    ...(identity.waiting ?? []).map((one) => one.name),
+    ...waiting.map((one) => one.name),
   ]
   if (readsAs(name) === "" || taken.some((one) => readsAs(one) === readsAs(name)))
     throw new IdentityError(`${name} is taken, or is no name: give them one of their own.`)
-  if (taken.length - 1 >= mostGuests)
+  if (
+    !person &&
+    others.length + [...invitations, ...waiting].filter((one) => !one.person).length >= mostGuests
+  )
     throw new IdentityError(`A machine takes ${mostGuests} others. Remove one first.`)
   const id = `i_${toBase64url(randomBytes(6))}`
   const secret = toBase64url(randomBytes(32))
   return {
     identity: {
       ...identity,
-      invitations: [...invitations, { id, name, secret, until: now + invitationMs }],
+      waiting,
+      invitations: [
+        ...invitations,
+        {
+          id,
+          name,
+          secret,
+          until: now + invitationMs,
+          ...(email ? { email } : {}),
+          ...(person ? { person } : {}),
+        },
+      ],
     },
     id,
     secret,
@@ -79,12 +111,47 @@ export const wait = (
   if (!found) throw new IdentityError("That invitation is gone.")
   if (identity.devices.some((one) => one.key === asked.key))
     throw new IdentityError("That browser is known here already.")
+  if (
+    found.person &&
+    identity.devices.some(
+      (one) =>
+        one.person === found.person &&
+        one.passkey?.id === asked.passkey.id &&
+        one.passkey.publicKey === asked.passkey.publicKey,
+    )
+  ) {
+    return {
+      ...identity,
+      invitations: standing(identity, now).filter((one) => one.id !== invitation),
+      devices: [
+        ...identity.devices,
+        {
+          id: `d_${toBase64url(randomBytes(6))}`,
+          name: `${found.name}'s browser`,
+          key: asked.key,
+          addedAt: now,
+          kind: "browser",
+          person: found.person,
+          passkey: asked.passkey,
+        },
+      ],
+    }
+  }
   return {
     ...identity,
     invitations: standing(identity, now).filter((one) => one.id !== invitation),
     waiting: [
       ...(identity.waiting ?? []),
-      { id: `w_${toBase64url(randomBytes(6))}`, name: found.name, ...asked, at: now },
+      {
+        id: `w_${toBase64url(randomBytes(6))}`,
+        name: found.name,
+        invitation,
+        until: found.until,
+        ...(found.email ? { email: found.email } : {}),
+        ...(found.person ? { person: found.person } : {}),
+        ...asked,
+        at: now,
+      },
     ],
   }
 }
@@ -101,10 +168,28 @@ export const answer = (
   const rest = { ...identity, waiting: identity.waiting!.filter((one) => one !== found) }
   if (!yes) return rest
   sharingOn(identity)
-  const person = randomBytes(10).toString("hex")
+  if (
+    (found.until && found.until <= now) ||
+    identity.devices.some((one) => one.key === found.key) ||
+    (found.person && !identity.people?.some((one) => one.id === found.person))
+  )
+    throw new IdentityError("That invitation is gone.")
+  const person = found.person ?? randomBytes(10).toString("hex")
   return {
     ...rest,
-    people: [...(identity.people ?? []), { id: person, name: found.name }],
+    people: [
+      ...(identity.people ?? []),
+      ...(found.person
+        ? []
+        : [
+            {
+              id: person,
+              name: found.name,
+              ...(found.email ? { email: found.email } : {}),
+              ...(found.invitation ? { invitation: found.invitation } : {}),
+            },
+          ]),
+    ],
     devices: [
       ...identity.devices,
       {

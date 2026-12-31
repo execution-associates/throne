@@ -1,6 +1,5 @@
-// Who this machine is on the link, and which apps may open it: one file, the person's alone.
-// `throne join`, `throne leave` and `throne devices` write it from the machine's own shell, and
-// the server reads it. Nothing that arrives over the link or from the site changes it.
+// The machine keeps its own devices and its guests in separate files. The shell and the
+// server share one lock. A linked browser changes the roster only with the owner’s passkey.
 //
 // Agents run as the same user as throne, so an agent here can read this file and write it. Until
 // they run as another user, the link protects this machine from everybody but its own agents.
@@ -55,6 +54,8 @@ export interface Device {
   readonly first?: { readonly hash: string; readonly at: number }
 }
 export interface Invitation {
+  readonly email?: string
+  readonly person?: string
   readonly id: string
   /** Whom the owner says it is for, as the others will read them. */
   readonly name: string
@@ -63,6 +64,10 @@ export interface Invitation {
   readonly until: number
 }
 export interface Waiting {
+  readonly email?: string
+  readonly person?: string
+  readonly invitation?: string
+  readonly until?: number
   readonly id: string
   readonly name: string
   readonly key: string
@@ -83,7 +88,12 @@ export interface Identity {
   readonly secret: string
   readonly devices: ReadonlyArray<Device>
   /** Who is let in beside the owner. */
-  readonly people?: ReadonlyArray<{ readonly id: string; readonly name: string }>
+  readonly people?: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly email?: string
+    readonly invitation?: string
+  }>
   /** Whether anybody else may be invited (guests.ts); off unless the machine's shell turned it on. */
   readonly sharing?: boolean
   readonly invitations?: ReadonlyArray<Invitation>

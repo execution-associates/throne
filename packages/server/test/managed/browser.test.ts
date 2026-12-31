@@ -904,3 +904,41 @@ test("whoever is taken away while their passkey is asked for lets no assistant i
   expect(told).toMatchObject({ t: "ended", why: "revoked" })
   expect(machine.file.read()!.devices.filter((one) => one.kind === "assistant")).toEqual([])
 })
+
+test("the owner's decision is single-use, bound to this session and the current roster", async () => {
+  const relay = relayFor(),
+    machine = machineAt(relay)
+  const { pinned, browser } = await letIn(machine, relay.site)
+  machine.file.change((now) => now && { ...now, sharing: true })
+  const first = await browser.open(pinned),
+    second = await browser.open(pinned)
+  const ask = async (app: TestApp, email: string) => {
+    const n = app.said.length
+    app.control({ t: "owner", action: "invite_person", args: { email } })
+    await until(() => app.said.length > n)
+    const told = app.said.at(-1)!
+    expect(told.t).toBe("owner-prove")
+    return { t: "owner-proof", proof: browser.signs({ challenge: String(told.challenge) }) }
+  }
+  const send = async (
+    app: TestApp,
+    proof: Awaited<ReturnType<typeof ask>>,
+    result = "owner-error",
+  ) => {
+    const n = app.said.length
+    app.control(proof)
+    await until(() => app.said.length > n)
+    expect(app.said.at(-1)!.t).toBe(result)
+  }
+  const email = "ann@example.test"
+  const one = await ask(first, email)
+  await ask(second, email)
+  await send(second, one)
+  const stale = await ask(second, "bo@example.test")
+  await send(first, one, "owner-result")
+  await send(first, one)
+  await send(second, stale)
+  expect(machine.file.read()!.invitations?.map((one) => one.email)).toEqual([email])
+  first.close()
+  second.close()
+})

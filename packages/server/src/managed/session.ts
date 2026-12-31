@@ -35,7 +35,10 @@ import {
   sixWords,
   type Passkey,
 } from "@throne/link"
-import type { ThroneAction } from "../actions.ts"
+import { changePeople, roster } from "./owner.ts"
+import { IdentityError, isSame } from "./identity.ts"
+import { fromProof } from "../people.ts"
+import { runAction, type ThroneAction } from "../actions.ts"
 import type { Registered } from "../http.ts"
 import type { Connection, Peer } from "../app-bridge.ts"
 import { fromDoor, type Person } from "../people.ts"
@@ -109,6 +112,8 @@ interface Live {
 
 /** What this machine decided, as it is now: it may have changed since a channel began. */
 export interface Trust {
+  readonly current: () => Identity | undefined
+  readonly change: (apply: (now: Identity) => Identity) => void
   readonly devices: () => ReadonlyArray<Device>
   /** Whose one of them is; undefined for somebody who is not let in. */
   readonly whose: (device: Device) => Person | undefined
@@ -273,7 +278,11 @@ export class ManagedSession {
     } catch {
       return this.end("revoked")
     }
-    this.mux!.control({ t: "waiting" } satisfies JoinTold)
+    this.mux!.control({
+      t: "waiting",
+      name: this.identity.name,
+      admitted: this.trust.devices().some((one) => one.key === toBase64url(appKey)),
+    } satisfies JoinTold)
     this.close(closed.gone)
   }
 
@@ -289,7 +298,7 @@ export class ManagedSession {
       broken: () => this.close(closed.refused),
     })
     const who = device && this.trust.whose(device)
-    if (!device && asksToJoin(message) && this.trust.invited()) {
+    if (!device && asksToJoin(message) && this.trust.invited() && !this.trust.appsOnly()) {
       this.joining = { until: this.now() + challengeMs }
       return
     }
@@ -324,8 +333,14 @@ export class ManagedSession {
     this.device = device
     this.span = span
     this.admitted = this.now()
+    const current = this.trust.current()
     this.mux!.control({
       t: "opened",
+      ...(this.who?.owner &&
+      device.kind === "browser" &&
+      (current?.sharing || current?.people?.length)
+        ? { sharing: true }
+        : {}),
       session: this.id,
       until: span.started + this.trust.times().longest,
       lasts: span.started + this.trust.times().longest - this.now(),
@@ -472,6 +487,127 @@ export class ManagedSession {
     work.catch(() => this.close(closed.refused))
   }
 
+  private pendingOwner?:
+    | {
+        challenge: string
+        until: number
+        action: string
+        args: Record<string, unknown>
+        state: string
+      }
+    | undefined
+
+  /** Only the owner's linked browser sees these fields. Never expose the process environment. */
+  private async accessView() {
+    const get = this.deps.actions().find((one) => one.name === "get_server_settings")
+    if (!get) return this.mux!.control({ t: "owner-error" })
+    const view = (await runAction(get, {})) as {
+      settings: Array<{ localOnly: boolean }>
+      accessListener?: unknown
+    }
+    if (!this.over)
+      this.mux!.control({
+        t: "owner-result",
+        value: {
+          settings: view.settings.filter((one) => one.localOnly),
+          accessListener: view.accessListener,
+          process: [],
+        },
+      })
+  }
+
+  private async owner(message: Control) {
+    const reply = (value: unknown) => this.mux!.control({ t: "owner-result", value })
+    const refuse = (error = "Only the owner's paired browser can do this.") =>
+      this.mux!.control({ t: "owner-error", error })
+    const device = this.device!
+    const current = this.trust.current()
+    if (
+      this.over ||
+      !current ||
+      !this.who?.owner ||
+      device.kind !== "browser" ||
+      !device.passkey ||
+      !this.stands(device) ||
+      !isSame(current, this.identity) ||
+      (!current.sharing && !current.people?.length)
+    )
+      return refuse()
+    const stateOf = (identity: Identity) =>
+      JSON.stringify([
+        identity.sharing,
+        identity.people,
+        identity.waiting,
+        identity.invitations?.map((one) => one.id),
+        identity.devices.find((one) => one.id === device.id),
+      ])
+    const state = stateOf(current)
+    const pending = this.pendingOwner
+    this.pendingOwner = undefined
+    if (message.t === "owner") {
+      const action = String(message.action)
+      if (action === "list_people") return reply(roster(current))
+      if (action === "access_view") return this.accessView()
+      const args = (message.args ?? {}) as Record<string, unknown>
+      const challenge = newChallenge(
+        "owner",
+        current.machine,
+        this.secure!.binding,
+        action,
+        JSON.stringify(args),
+        state,
+      )
+      this.pendingOwner = { challenge, action, args, state, until: this.now() + challengeMs }
+      return this.mux!.control({ t: "owner-prove", challenge, passkey: device.passkey.id })
+    }
+    if (
+      !pending ||
+      pending.state !== state ||
+      pending.until <= this.now() ||
+      !(await provesPasskey(message.proof as PasskeyProof, {
+        challenge: pending.challenge,
+        passkey: device.passkey,
+        site: current.site,
+        passkeys: current.passkeys,
+      }))
+    )
+      return refuse("The passkey was not accepted.")
+    const latest = this.trust.current()
+    if (
+      this.over ||
+      !latest ||
+      !isSame(latest, current) ||
+      stateOf(latest) !== state ||
+      pending.until <= this.now()
+    )
+      return refuse()
+    const { action, args } = pending
+    try {
+      if (action === "set_access_settings" || action === "connect_access") {
+        const one = this.deps.actions().find((one) => one.name === action)
+        if (!one) return refuse()
+        await fromProof(this.who, () => runAction(one, args))
+        if (!this.over) await this.accessView()
+        return
+      }
+      let link: string | undefined
+      this.trust.change((now) => {
+        if (!isSame(current, now) || stateOf(now) !== state)
+          throw new IdentityError("The list changed. Check it again.")
+        const changed = changePeople(now, action, args)
+        link = changed.link
+        return changed.identity
+      })
+      return reply({ link, ...roster(this.trust.current()!) })
+    } catch (error) {
+      return refuse(
+        error instanceof IdentityError
+          ? error.message
+          : "The change failed. Check the settings and try again.",
+      )
+    }
+  }
+
   private control(message: Control) {
     if (this.joining) return this.follow(this.join(message))
     if (!this.device) return this.follow(this.shown(message))
@@ -488,6 +624,9 @@ export class ManagedSession {
         return this.times(message)
       case "times-proof":
         return this.follow(this.longer(message.proof as PasskeyProof))
+      case "owner":
+      case "owner-proof":
+        return this.follow(this.owner(message))
       case "invite":
         return this.invite()
       case "let-in":

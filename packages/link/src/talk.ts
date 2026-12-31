@@ -56,6 +56,7 @@ export type PairingTold =
 
 /** A session: the first thing the machine says on it. */
 export interface SessionOpened {
+  readonly sharing?: boolean
   readonly t: "opened"
   readonly session: string
   /** Epoch ms, by the machine's clock, and how long that is from now. */
@@ -87,7 +88,7 @@ export type JoinSaid =
     }
 export type JoinTold =
   | { readonly t: "join-prove"; readonly challenge: string }
-  | { readonly t: "waiting" }
+  | { readonly t: "waiting"; readonly name?: string; readonly admitted?: boolean }
 
 /** Before that, to a browser: the passkey that opens it, over this channel and no other. */
 export interface SessionProve {

@@ -7,7 +7,7 @@ import { hostname } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { defaultTimes, inFours, readTimes, toBase64url } from "@throne/link"
-import { stateDir } from "../store.ts"
+import { openStore, stateDir } from "../store.ts"
 import {
   type Device,
   type Identity,
@@ -75,8 +75,9 @@ throne devices times <idle> <longest>   how long it stays open: 12h 30d, say
 throne devices routes             everything of this throne, and what they may ask of it
 throne leave                      take them all away, and leave the site
 throne people                     who else is let in, invited or waiting
+throne people access <setting>    change one Access setting at the terminal, then restart throne
 throne people on|off              let others be invited to this machine, or nobody new
-throne people invite <name>       a link for them, which you send yourself; good for seven days
+throne people invite <email>      a link for them, which you send yourself; good for seven days
 throne people yes <id>            let in who waits, once their six words are yours; or no <id>
 throne people remove <name>       take somebody off: all of theirs ends
 
@@ -101,7 +102,7 @@ export async function runLinkCli(
   const [verb] = rest
   const changes =
     command === "people"
-      ? verb !== undefined && verb !== "off" && verb !== "no"
+      ? verb !== undefined
       : (command === "join" ||
           command === "leave" ||
           verb === "remove" ||
@@ -304,12 +305,67 @@ async function people(file: IdentityFile, [verb, ...rest]: ReadonlyArray<string>
       return 1
     }
   }
+  if (verb === "access") {
+    const { serverSettings, setSettings } = await import("../server-settings.ts")
+    const setting = serverSettings.find((one) => one.localOnly && one.name === given)
+    if (!setting) {
+      console.error(
+        "Choose one Access setting: " +
+          serverSettings
+            .filter((one) => one.localOnly)
+            .map((one) => one.name)
+            .join(", "),
+      )
+      return 1
+    }
+    const reader = answers()
+    try {
+      const value = await reader.ask(
+        `${setting.label}${setting.kind === "secret" ? " (op:// reference only)" : ""}, blank to clear: `,
+      )
+      if (setting.kind === "secret" && value !== "" && !value.startsWith("op://")) {
+        console.error("Use an op:// reference.")
+        return 1
+      }
+      if ((await reader.ask(`Change ${given}? [y/N] `)).trim().toLowerCase() !== "y") return 1
+      let saved = value
+      if (setting.kind === "secret" && value !== "") {
+        const read = Bun.spawnSync(["op", "read", "--no-newline", value], {
+          stderr: "ignore",
+          stdout: "pipe",
+          timeout: 30000,
+        })
+        if (!read.success || !read.stdout.length) {
+          console.error("That reference could not be read.")
+          return 1
+        }
+        saved = read.stdout.toString()
+      }
+      const db = await openStore({ owner: false })
+      try {
+        await setSettings(db, process.env, { [given]: saved })
+      } finally {
+        await db.close()
+      }
+      say("Saved. Restart throne to apply it.")
+      return 0
+    } catch {
+      console.error("Check THRONE_DATABASE_URL and the setting value.")
+      return 1
+    } finally {
+      reader.close()
+    }
+  }
   if (verb === "on" || verb === "off") {
-    const code = change((now) => ({ ...now, sharing: verb === "on" }))
+    const code = change((now) =>
+      verb === "on"
+        ? { ...now, sharing: true }
+        : { ...now, sharing: false, invitations: [], waiting: [] },
+    )
     if (code === 0)
       say(
         verb === "on"
-          ? "Others can be invited: throne people invite <name>. Whoever you let in can do here what you can, also change this list from a terminal."
+          ? "Others can be invited: throne people invite <email>. Whoever you let in can do here what you can, also change this list from a terminal."
           : "Nobody new can be invited or let in. Those who are in stay until you remove them.",
       )
     return code
@@ -317,7 +373,8 @@ async function people(file: IdentityFile, [verb, ...rest]: ReadonlyArray<string>
   if (verb === "invite" && given !== "") {
     let secret = ""
     const code = change((now) => {
-      const made = invite(now, plainName(given))
+      const email = given.includes("@") ? given.toLowerCase() : undefined
+      const made = invite(now, plainName(email?.split("@")[0] ?? given), Date.now(), email)
       secret = made.secret
       return made.identity
     })

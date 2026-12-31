@@ -9,7 +9,7 @@ import { fromBase64url, newKeyPair, toBase64url, toJson } from "@throne/link"
 import { action, runAction } from "../../src/actions.ts"
 import { atOwnTerminal } from "../../src/managed/at-terminal.ts"
 import { runLinkCli } from "../../src/managed/cli.ts"
-import { answer, invite, remove } from "../../src/managed/guests.ts"
+import { answer, invite, remove, wait } from "../../src/managed/guests.ts"
 import { IdentityFile, newIdentity } from "../../src/managed/identity.ts"
 import { asWorker, fromHand, fromProof, People } from "../../src/people.ts"
 import { memoryStore } from "../../src/store.ts"
@@ -119,9 +119,21 @@ test("somebody invited waits with nothing open until the owner says yes, and is 
   const ann = machine.file.read()!.people![0]!.id
   expect((await hers.request("GET", "/api/docs")).status).toBe(200)
   expect(machine.whom).toContain(`/api/docs ${ann}`)
+  hers.control({ t: "owner", action: "invite_person", args: { email: "other@example.test" } })
+  await until(() => hers.said.some((one) => one.t === "owner-error"))
+  expect(machine.file.read()!.invitations).toBeUndefined()
+  hers.control({ t: "invite" })
+  await until(() => hers.said.some((one) => one.t === "invite-over" && one.why === "owner"))
   await until(() => machine.letIn.at(-1)?.join() === ann)
 
+  const socket = hers.open("/ws/term?t=t1")
+  const stream = hers.open("/api/docs?never=stream")
+  await until(() => stream.heard().includes("tick"))
+  await until(() => machine.peers.length > 0)
   expect((await shell(machine, "people", "remove", "ann")).code).toBe(0)
+  await Promise.all([socket.over, stream.over])
+  await until(() => machine.stopped.includes("?never=stream"))
+  expect(machine.peers.at(-1)?.closed).toBe(true)
   await until(() => hers.said.some((one) => one.t === "ended" && one.why === "revoked"))
   await expect(TestApp.open(relay.site, pinned)).rejects.toThrow()
   // The owner's is as it was.
@@ -175,6 +187,7 @@ test("a bot or an agent told to invite is refused: who has access changes by the
   for (const env of [{ CLAUDECODE: "1", THRONE_SESSION: "1" }, {}] as Record<string, string>[])
     for (const args of [
       ["people", "invite", "Eve"],
+      ["people", "access", "THRONE_ACCESS_TEAM"],
       ["people", "yes", "w_1"],
       ["people", "remove", "Ann"],
       ["leave"],
@@ -215,4 +228,28 @@ test("with others let in, no agent, bot or unproved page changes who has access"
     await expect(run()).rejects.toThrow("only its owner changes who has access")
   expect(await fromProof(people.owner, () => runAction(invites, {}))).toBe("invited")
   await people.set([])
+})
+
+test("more browsers need that person's own passkey or a fresh decision", () => {
+  const start = { ...newIdentity("http://localhost:4321", "home"), sharing: true }
+  const email = "ann@example.test"
+  const first = invite(start, "Ann", Date.now(), email)
+  const proof = { key: "first", passkey: new TestPasskey().passkey, words: ["one"] }
+  const pending = wait(first.identity, first.id, proof)
+  const active = answer(pending, pending.waiting![0]!.id, true)
+  const person = active.people![0]!.id
+  const more = invite(active, "Ann", Date.now(), email, person)
+  const second = wait(more.identity, more.id, { ...proof, key: "second" })
+  expect(second.devices.map((one) => one.person)).toEqual([person, person])
+  const third = invite(second, "Ann", Date.now(), email, person)
+  const waiting = wait(third.identity, third.id, {
+    ...proof,
+    key: "third",
+    passkey: new TestPasskey().passkey,
+  })
+  expect(waiting.devices).toHaveLength(2)
+  const id = waiting.waiting![0]!.id
+  expect(() => answer(remove(waiting, "Ann"), id, true)).toThrow()
+  expect(answer(waiting, id, true).people).toHaveLength(1)
+  expect(() => answer(waiting, id, true, Date.now() + 8 * 86400000)).toThrow()
 })
