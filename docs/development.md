@@ -2589,11 +2589,18 @@ a reboot. A socket that will not start means a program of `agents` has its port:
 are ended and it is started once more. A release without herdr-core is passed over.
 Bun is not updated. A two-user install made before this has no updater: install it anew.
 
+An automatic update takes the newest release that is three days old (`settleDays`), so that a
+bad or forged one can be found and deleted first. Throne picks it by GitHub's date and looks
+again as the hour comes. The root updater then passes on when the release was signed, from the
+certificate of its proof, and Throne refuses one signed later than that: the files of an old
+release can be replaced. The Update button doesn't wait. To take a release back, delete it at
+GitHub.
+
 The updater on a machine is the old release's, so **every later release must keep**:
 
 - ports 8290, 8390, 8381 and 8096, and the four `throne-<role>-proxy.socket` names;
 - on port 8290 without sign-in, `GET /api/throne-updates` (`current`, and `?switch=1` answering
-  `ready`), `GET /api/machines` and `/healthz`;
+  `ready`, with `&signed=<ms>` for an automatic one), `GET /api/machines` and `/healthz`;
 - `/healthz` on port 8381 starting `throne-llm `;
 - `throne agent-layout <uid> <uid>` printing `version`, `build` and `files`, each path one
   that `owned` allows, each mode 0644, 0755 or 0440;

@@ -1,5 +1,5 @@
 import type { Bundle, VerifyOptions } from "sigstore"
-import { createHash } from "node:crypto"
+import { createHash, X509Certificate } from "node:crypto"
 
 const repository = "https://github.com/execution-associates/throne"
 const issuer = "https://token.actions.githubusercontent.com"
@@ -52,7 +52,26 @@ export function matchesManifest(
   )
 }
 
+/** When a verified release was signed: its certificate was made for that one signing. GitHub's own
+ * date says less, since the files of an old release can be replaced. */
+export function signedAt(bundle: unknown) {
+  const material = (
+    bundle as {
+      verificationMaterial?: {
+        certificate?: { rawBytes?: string }
+        x509CertificateChain?: { certificates?: { rawBytes?: string }[] }
+      }
+    }
+  ).verificationMaterial
+  const raw =
+    material?.certificate?.rawBytes ?? material?.x509CertificateChain?.certificates?.[0]?.rawBytes
+  const at = Date.parse(new X509Certificate(Buffer.from(raw ?? "", "base64")).validFrom)
+  if (!Number.isFinite(at)) throw new Error("No signing time.")
+  return at
+}
+
 export class TrustUnavailable extends Error {}
+/** Answers when it was signed. */
 export async function verifyRelease(manifest: Buffer, proof: string, tag: string) {
   try {
     const { verify } = await import("sigstore")
@@ -60,7 +79,7 @@ export async function verifyRelease(manifest: Buffer, proof: string, tag: string
       dsseEnvelope: { payloadType: string; payload: string }
     }
     await verify(bundle, releasePolicy(tag))
-    if (matchesManifest(bundle.dsseEnvelope, manifest)) return
+    if (matchesManifest(bundle.dsseEnvelope, manifest)) return signedAt(bundle)
   } catch (error) {
     if (error instanceof Error && "code" in error && String(error.code).startsWith("TUF_"))
       throw new TrustUnavailable(problem)

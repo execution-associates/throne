@@ -32,6 +32,10 @@ export const selectedDay = (
   const day = dueDay({ ...s, timezone: s.zone }, now)
   return day && s.days.includes(new Date(day).getUTCDay()) ? day : undefined
 }
+/** A machine with two accounts takes a release by itself only once it is this old: time to find
+ * out that one is bad or not ours, and to take it back. A press on Update doesn't wait. */
+const settleDays = 3
+const settled = (at: number, now = Date.now()) => now - at >= settleDays * 86_400_000
 export const installFolder = () => updateHost.folder
 // The split install's root worker verifies and installs the release independently.
 // Only the version crosses the privilege boundary, never the server's update record.
@@ -123,6 +127,7 @@ export async function readUpdates(db: Db, worker = false): Promise<RecordState> 
     zone: localZone(),
     ...(row ? JSON.parse(row.value) : {}),
     current: throneVersion,
+    waitDays: splitHost.machine ? settleDays : 0,
     mode: installMode(),
   }
   // The worker may already be the staged binary while its server still runs the old one.
@@ -142,12 +147,24 @@ export async function writeUpdates(db: Db, s: RecordState) {
     JSON.stringify(s),
   )
 }
-async function check(s: RecordState) {
-  if (!s.checks) return
-  s.checkedAt = Date.now()
-  try {
+interface Release {
+  tag_name: string
+  draft: boolean
+  prerelease: boolean
+  published_at?: string
+  body?: string
+  assets?: { name: string }[]
+}
+const usable = (r: Release) =>
+  !r.draft && !r.prerelease && r.tag_name.startsWith("v") && stable(r.tag_name.slice(1))
+const old = (r: Release) => settled(Date.parse(r.published_at ?? ""))
+/** The newest releases. For a machine that waits, as many pages as it takes to reach an old one. */
+async function published(): Promise<Release[]> {
+  const all: Release[] = []
+  const size = splitHost.machine ? 100 : 30
+  for (let page = 1; page <= 5; page++) {
     const response = await fetch(
-      testApi ?? `https://api.github.com/repos/${repo}/releases?per_page=30`,
+      testApi ?? `https://api.github.com/repos/${repo}/releases?per_page=${size}&page=${page}`,
       {
         headers: { "user-agent": "Throne" },
         signal: AbortSignal.timeout(12000),
@@ -155,19 +172,20 @@ async function check(s: RecordState) {
       },
     )
     if (!response.ok) throw new Error()
-    const releases = (await response.json()) as {
-      tag_name: string
-      draft: boolean
-      prerelease: boolean
-      body?: string
-      assets?: { name: string }[]
-    }[]
-    const candidates = releases
-      .filter(
-        (r) =>
-          !r.draft && !r.prerelease && r.tag_name.startsWith("v") && stable(r.tag_name.slice(1)),
-      )
-      .sort((a, b) => Bun.semver.order(b.tag_name.slice(1), a.tag_name.slice(1)))
+    const some = (await response.json()) as Release[]
+    all.push(...some)
+    if (testApi || !splitHost.machine || some.length < size || all.some((r) => usable(r) && old(r)))
+      break
+  }
+  return all.filter(usable)
+}
+async function check(s: RecordState) {
+  if (!s.checks) return
+  s.checkedAt = Date.now()
+  try {
+    const candidates = (await published()).sort((a, b) =>
+      Bun.semver.order(b.tag_name.slice(1), a.tag_name.slice(1)),
+    )
     const release = candidates[0]
     if (!release) throw new Error()
     const v = release.tag_name.slice(1)
@@ -183,7 +201,12 @@ async function check(s: RecordState) {
     if (mode === "service" && !fits(release)) s.installer = v
     s.mode = mode === "service" && s.installer === v ? "legacy" : mode
     s.automaticVersion = candidates
-      .find((r) => fits(r) && upgrades(r.tag_name.slice(1), s.current, true))
+      .find(
+        (r) =>
+          fits(r) &&
+          (!splitHost.machine || old(r)) &&
+          upgrades(r.tag_name.slice(1), s.current, true),
+      )
       ?.tag_name.slice(1)
     s.url = `https://github.com/${repo}/releases/tag/v${v}`
     s.notes = (release.body ?? "")
@@ -199,11 +222,16 @@ async function check(s: RecordState) {
 }
 let database: Db
 /** Whether the root updater may switch now: it asks once the release is fetched and checked. */
-export async function maySwitch(quiet: () => Promise<boolean>) {
+export async function maySwitch(
+  quiet: () => Promise<boolean>,
+  signed?: number,
+): Promise<{ ready: boolean; young?: boolean }> {
   const s = await readUpdates(database)
-  if (!s.busy || !s.pending) return false
-  if (!s.pending.automatic) return true
-  return !!s.day && s.day === selectedDay(s, Date.now()) && (await quiet())
+  if (!s.busy || !s.pending) return { ready: false }
+  if (!s.pending.automatic) return { ready: true }
+  // By its signature, whatever date it was listed with.
+  if (splitHost.machine && !settled(signed ?? NaN)) return { ready: false, young: true }
+  return { ready: !!s.day && s.day === selectedDay(s, Date.now()) && (await quiet()) }
 }
 export function configureUpdates(db: Db) {
   database = db
@@ -401,6 +429,17 @@ export async function tickUpdates(quiet: () => Promise<boolean>) {
       await writeUpdates(database, s)
     }
     const day = selectedDay(s, Date.now())
+    // Asked again as its hour comes: a release may have been taken back since the daily look.
+    if (
+      splitHost.machine &&
+      day &&
+      day !== s.day &&
+      s.automaticVersion &&
+      Date.now() - (s.checkedAt ?? 0) >= 600_000
+    ) {
+      await check(s)
+      await writeUpdates(database, s)
+    }
     const v = s.automaticVersion
     if (
       day &&

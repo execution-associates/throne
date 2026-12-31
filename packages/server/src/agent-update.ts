@@ -574,12 +574,13 @@ export function refusal(error: unknown) {
     : `${why.slice(0, 200)} Nothing was changed.`
 }
 
-/** Whether throne says the switch may happen now. No answer is no. */
+/** Whether throne says the switch may happen now, or that the release is too new to take by
+ * itself. No answer is no. */
 export async function switchReady(ask: () => Promise<Response | undefined>) {
   const answer = (await (await ask())?.json().catch(() => undefined)) as
-    | { ready?: boolean }
+    | { ready?: boolean; young?: boolean }
     | undefined
-  return answer?.ready === true
+  return answer?.ready === true ? "ready" : answer?.young === true ? "young" : "later"
 }
 
 async function install(version: string) {
@@ -590,9 +591,10 @@ async function install(version: string) {
   const release = join(work, "release")
   mkdirSync(release)
   let layout: Layout
+  let signed: number | undefined
   try {
     // Never without its proof: the signature is what lets root run it.
-    await downloadUpdate(version, release, false, true, false)
+    signed = await downloadUpdate(version, release, false, true, false)
     const uid = account("throne")
     const agents = account("agents")
     layout = checkedLayout(run([join(release, "throne"), "agent-layout", uid, agents]), version)
@@ -610,8 +612,17 @@ async function install(version: string) {
     return report(version, { ok: false, message: refusal(error) })
   }
   // Asked again now the release is here: work may have begun during the download.
-  if (!(await switchReady(() => answers(agentPorts.local, "/api/throne-updates?switch=1")))) {
+  const may = await switchReady(() =>
+    answers(agentPorts.local, `/api/throne-updates?switch=1&signed=${signed ?? ""}`),
+  )
+  if (may !== "ready") {
     rmSync(work, { recursive: true, force: true })
+    if (may === "young")
+      return report(version, {
+        ok: false,
+        bad: true,
+        message: "This release was signed too recently to install by itself. Nothing was changed.",
+      })
     return report(version, {
       ok: false,
       later: true,

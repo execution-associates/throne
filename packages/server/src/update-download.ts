@@ -125,7 +125,8 @@ export class NoCore extends Error {}
 export class DownloadUnavailable extends Error {}
 
 /** Stage a new executable, or a complete release in an existing empty directory.
- * `core` is the herdr-core the same signed release carries, staged the same way. */
+ * `core` is the herdr-core the same signed release carries, staged the same way.
+ * Answers when the release was signed. */
 export async function downloadUpdate(
   version: string,
   destination: string,
@@ -133,7 +134,7 @@ export async function downloadUpdate(
   bundle = false,
   unverified = false,
   core = false,
-): Promise<void> {
+): Promise<number | undefined> {
   if (!/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version)) {
     throw new Error("Invalid update version.")
   }
@@ -177,6 +178,7 @@ export async function downloadUpdate(
       throw error
     })
   }
+  let signed: number | undefined
   try {
     await download("checksums.txt", 64 * 1024)
     const checksums = join(temp, "checksums.txt")
@@ -184,9 +186,10 @@ export async function downloadUpdate(
     if (await download("checksums.txt.sigstore.json", mib)) {
       const proof = await Bun.file(`${checksums}.sigstore.json`).text()
       // A test's stand-in signs nothing: its proof is the digest, spelled out.
-      if (!standIn()) await verifyRelease(manifest, proof, tag)
+      if (!standIn()) signed = await verifyRelease(manifest, proof, tag)
       else if (proof.trim() !== `stand-in ${createHash("sha256").update(manifest).digest("hex")}`)
         throw new Error("Throne could not verify the release. Nothing was installed.")
+      else signed = 1
     }
     const matches = manifest
       .toString("utf8")
@@ -204,6 +207,7 @@ export async function downloadUpdate(
     await unpack(join(temp, archive), root, stage, bundle, core)
     if (bundle || core) await rename(stage, destination)
     else await link(join(stage, "throne"), destination)
+    return signed
   } finally {
     await rm(temp, { recursive: true, force: true })
   }
