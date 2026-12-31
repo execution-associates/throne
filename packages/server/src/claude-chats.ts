@@ -55,7 +55,20 @@ export interface ClaudeItem {
   readonly title: string
   /** One line on where it stands. */
   readonly line: string
-  readonly group: "waiting" | "working" | "open" | "done"
+  /** The list's heading it is under: a thread's by where it stands, a task's as Duet ranks it. */
+  readonly group:
+    | "waiting"
+    | "working"
+    | "open"
+    | "done"
+    | "important"
+    | "later"
+    | "resolved"
+    | "archived"
+  /** Where it stands, for its ring. */
+  readonly state: "waiting" | "review" | "working" | "open" | "done"
+  /** A task's word for that (Needs input, Ready for review); empty for a thread. */
+  readonly status: string
   readonly at: string
   readonly unread: boolean
   /** The message its thread starts at; empty when it has none. */
@@ -107,18 +120,21 @@ export function threadItem(status: string, row: Row): ClaudeItem {
     status === "working" && total > 0
       ? `Step ${at} of ${total} · ${text(session.current_step)}`
       : ""
+  const group =
+    status === "needs_input" || status === "failed"
+      ? "waiting"
+      : status === "working"
+        ? "working"
+        : status === "idle"
+          ? "open"
+          : "done"
   return {
     id,
     title: text(session.title) || text(row.body).split("\n")[0]!.slice(0, 120),
     line: progress || text(row.thread_preview),
-    group:
-      status === "needs_input" || status === "failed"
-        ? "waiting"
-        : status === "working"
-          ? "working"
-          : status === "idle"
-            ? "open"
-            : "done",
+    group,
+    state: group,
+    status: "",
     at: text(row.last_reply_at) || text(row.created_at),
     unread: row.has_unread === true,
     thread: id,
@@ -128,35 +144,73 @@ export function threadItem(status: string, row: Row): ClaudeItem {
   }
 }
 
-/** A Duet channel's task. */
-export function taskItem(row: Row): ClaudeItem {
+/**
+ * A Duet channel's task, under the heading claude.ai puts it: Important is what is picked for
+ * today, or ranked high and asking to be chosen between, and waits on nobody else; a done one
+ * is Resolved until it is retired, then Archived. One retired undone is gone.
+ */
+export function taskItem(row: Row): ClaudeItem | undefined {
   const data = record(row.data)
-  const blocked = record(data.blocked)
-  const state = record(row.card).state
+  const card = record(row.card)
+  const done = data.done === true
+  const retired = Boolean(data.retired)
+  if (retired && !done) return undefined
+  const asks = record(row.decision).why === "asks" && text(card.question) !== ""
   const steps = rows(data.steps).map((step) => ({
     text: text(step.content) || text(step.step),
     state: text(step.state),
   }))
-  const waiting = text(blocked.waitingOn)
+  const waiting = text(record(data.blocked).waitingOn)
+  const working = record(data.threadState).status === "working"
+  const [state, status] = done
+    ? (["done", "Done"] as const)
+    : asks
+      ? card.offers_done === true
+        ? (["review", "Ready for review"] as const)
+        : (["waiting", "Needs input"] as const)
+      : waiting
+        ? (["open", `Waiting on ${waiting}`] as const)
+        : working
+          ? (["working", "Working"] as const)
+          : (["open", steps.some((step) => step.state !== "pending") ? "" : "Not started"] as const)
+  const latest = text(rows(record(data.noted).updates)[0]?.text)
+  const picked =
+    record(row.today_pick).high === true ||
+    (data.priorityBand === "high" && card.state === "pick_one")
   return {
     id: text(row.id),
     title: text(data.title),
-    line: waiting ? `Waiting on ${waiting}` : text(record(data.note).next) || text(blocked.reason),
-    group:
-      data.done === true
-        ? "done"
-        : state === "needs_input" || data.section === "now"
-          ? "waiting"
-          : steps.some((step) => step.state === "in_progress") && state !== "blocked"
-            ? "working"
-            : "open",
+    line: done
+      ? text(data.outcome)
+      : asks
+        ? text(card.question)
+        : waiting
+          ? text(record(data.blocked).reason)
+          : latest || text(record(data.note).next),
+    group: done
+      ? retired
+        ? "archived"
+        : "resolved"
+      : picked && row.waits_on_others !== true
+        ? "important"
+        : "later",
+    state,
+    status,
     at: text(row.updated_at) || text(data.updatedAt),
-    unread: false,
+    unread: record(data.threadState).hasUnread === true,
     thread: /^cmsg_[A-Za-z0-9]+$/.test(text(data.threadRootId)) ? text(data.threadRootId) : "",
     about: text(data.description),
     steps,
     outputs: 0,
   }
+}
+
+/** Duet's own order: those not yet placed in today's list, then by their place; else the newest. */
+export function taskOrder(tasks: ReadonlyArray<Row>): ReadonlyArray<ClaudeItem> {
+  const place = (row: Row) => Number(record(row.today_pick).place ?? 0)
+  return tasks
+    .toSorted((a, b) => place(a) - place(b) || text(b.updated_at).localeCompare(text(a.updated_at)))
+    .flatMap((row) => taskItem(row) ?? [])
 }
 
 /** One message as the page draws it; undefined for a record that shows nothing. */
@@ -325,15 +379,17 @@ export function claudeChats(deps: {
       if (!one) throw new ActionError("not a chat", 404)
       if (one.kind === "project") {
         const got = await read("The threads", `/v1/code/channels/${id}/threads`)
-        return rows(got.sections).flatMap((section) =>
-          rows(section.data).map((row) => threadItem(text(section.status), row)),
-        )
+        return rows(got.sections)
+          .flatMap((section) =>
+            rows(section.data).map((row) => threadItem(text(section.status), row)),
+          )
+          .toSorted((a, b) => b.at.localeCompare(a.at))
       }
       // Today, where the person is: the machine's own day.
       const today = /^\d{4}-\d\d-\d\d$/.test(day) ? day : new Date().toLocaleDateString("sv")
       const query = `limit=200&include_today=true&today_on=${today}`
       const got = await read("The tasks", `/v1/code/aibo/channels/${id}/tasks?${query}`)
-      return rows(got.tasks).map(taskItem)
+      return taskOrder(rows(got.tasks))
     },
     async thread(chat: string, root: string): Promise<ClaudePage> {
       const path = `/v1/code/channels/${channelId(chat)}/threads/${messageId(root)}?limit=200`

@@ -23,7 +23,7 @@ export const ClaudePageMessage = UiSchema.TaggedEnum({
   ThreadFailed: { reason: Schema.String },
   ToggledBeside: {},
   Picked: { id: Schema.String },
-  ToggledDone: {},
+  ToggledGroup: { group: Schema.String },
   Listed: { chats: Schema.Array(Chat) },
   ListFailed: { reason: Schema.String },
   Read: { messages: Schema.Array(Said), before: Schema.String },
@@ -185,7 +185,7 @@ export const ClaudePage = Html.component({
     beside: Schema.Boolean,
     /** The task open in the panel. */
     picked: Schema.String,
-    done: Schema.Boolean,
+    toggled: Schema.Array(Schema.String),
   }),
   message: ClaudePageMessage,
   restore: false,
@@ -209,7 +209,7 @@ export const ClaudePage = Html.component({
       itemsError: "",
       beside: besideOpen.has(chat),
       picked: "",
-      done: false,
+      toggled: [],
     }).run(ListClaudeChats.make())
     if (chat === "") return set
     const read = set
@@ -264,7 +264,12 @@ export const ClaudePage = Html.component({
       return $.evolve({ beside: !$.model.beside })
     },
     Picked: ($, { id }) => $.evolve({ picked: id }),
-    ToggledDone: ($) => $.evolve({ done: !$.model.done }),
+    ToggledGroup: ($, { group }) =>
+      $.evolve({
+        toggled: $.model.toggled.includes(group)
+          ? $.model.toggled.filter((one) => one !== group)
+          : [...$.model.toggled, group],
+      }),
     ListTicked: ($) => $.evolve({ listError: $.model.listError }).run(ListClaudeChats.make()),
     Listed: ($, { chats }) => $.evolve({ chats, listError: "" }),
     ListFailed: ($, { reason }) => $.evolve({ listError: reason }),
@@ -450,7 +455,7 @@ export const ClaudePage = Html.component({
             "↳",
             // Passing the words on is all this one says: one line.
             one.note === "Sent to" && "Sent to",
-            thread_ !== undefined && stateMark(h, thread_.group),
+            thread_ !== undefined && stateMark(h, thread_.state),
             h.span.class("truncate-1 min-w-0").children(thread_?.title ?? "A thread"),
           )
       if (one.note === "Sent to" && tag)
@@ -585,7 +590,7 @@ export const ClaudePage = Html.component({
         )
 
     const beside = open?.kind === "duet" ? "Tasks" : "Threads"
-    const waiting = (model.items ?? []).filter((one) => one.group === "waiting").length
+    const waiting = (model.items ?? []).filter((one) => one.state === "waiting").length
     return h.div.class(pageClass, "claude-page h-full").children(
       Bar(h, {
         title: chat === "" ? "Claude" : (open?.name ?? "Claude"),
@@ -639,11 +644,11 @@ export const ClaudePage = Html.component({
                     items: model.items,
                     error: model.itemsError,
                     picked: model.picked,
-                    done: model.done,
+                    toggled: model.toggled,
                     chat,
                     now,
                     pick: (id) => M.Picked({ id }),
-                    toggleDone: M.ToggledDone(),
+                    toggle: (group) => M.ToggledGroup({ group }),
                   })
                 : [
                     h.div

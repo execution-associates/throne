@@ -603,9 +603,7 @@ async function chats(s: System, posted: ReadonlyArray<Record<string, string>>) {
       one.group,
       one.thread,
     ])
-  assert.deepEqual(await beside("chan_doors"), [
-    ["Oil the hinges", "Waiting on Sam", "open", "cmsg_1"],
-  ])
+  assert.deepEqual(await beside("chan_doors"), [["Oil the hinges", "", "later", "cmsg_1"]])
   assert.deepEqual(await beside("chan_ticket"), [["Seats", "Which seat?", "waiting", "cmsg_9"]])
   assert.equal((await say("/chan_doors", "Thanks")).status, 200)
   assert.equal((await say("/chan_doors/cmsg_1", "Good")).status, 200)

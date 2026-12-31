@@ -7,20 +7,33 @@ import { Loading } from "../ui/Loading.ts"
 import type { Item } from "./client.ts"
 import { unreadDot } from "./mark.ts"
 
+/** The headings, in order; a `shut` one starts closed. */
 const groups = [
-  ["waiting", "Waiting on you"],
-  ["working", "Working"],
-  ["open", "Idle"],
-  ["done", "Done"],
+  { group: "important", title: "Important", shut: false },
+  { group: "waiting", title: "Waiting on you", shut: false },
+  { group: "working", title: "Working", shut: false },
+  { group: "open", title: "Idle", shut: false },
+  { group: "later", title: "Can wait", shut: true },
+  { group: "done", title: "Done", shut: true },
+  { group: "resolved", title: "Resolved", shut: true },
+  { group: "archived", title: "Archived", shut: true },
 ] as const
 
+const stateWords = {
+  waiting: "Needs you",
+  review: "Ready for review",
+  working: "Working",
+  open: "Idle",
+  done: "Done",
+}
+
 /** Where a thread or task stands, as a small ring: it turns while it is being worked on. */
-export const stateMark = <M>(h: Html.H<M>, group: Item["group"]) =>
+export const stateMark = <M>(h: Html.H<M>, state: Item["state"]) =>
   h.span
     .class("claude-state inline-block size-3 flex-none rounded-full")
-    .attr("data-state", group)
+    .attr("data-state", state)
     .attr("role", "img")
-    .attr("aria-label", groups.find(([one]) => one === group)![1])
+    .attr("aria-label", stateWords[state])
 
 /** A step's mark: done, being done or waiting, not begun. */
 const stepMark = (state: string) =>
@@ -68,11 +81,12 @@ export const Panel = <M>(
     readonly items: ReadonlyArray<Item> | null
     readonly error: string
     readonly picked: string
-    readonly done: boolean
+    /** The headings opened or closed by hand. */
+    readonly toggled: ReadonlyArray<string>
     readonly chat: string
     readonly now: number
     readonly pick: (id: string) => M
-    readonly toggleDone: M
+    readonly toggle: (group: string) => M
   },
 ) => {
   const picked = o.items?.find((one) => one.id === o.picked)
@@ -103,7 +117,7 @@ export const Panel = <M>(
       h.span
         .class("flex min-w-0 items-center gap-2")
         .children(
-          stateMark(h, one.group),
+          stateMark(h, one.state),
           h.span
             .class("truncate-1 min-w-0 flex-1 text-13", one.unread && "font-medium text-strong")
             .children(one.title),
@@ -111,7 +125,15 @@ export const Panel = <M>(
           one.at !== "" &&
             h.span.class("flex-none text-11 text-muted").children(ago(o.now, Date.parse(one.at))),
         ),
-      one.line !== "" && h.span.class("truncate-1 pl-6 text-12 text-muted").children(one.line),
+      (one.status !== "" || one.line !== "") &&
+        h.span
+          .class("truncate-1 pl-6 text-12 text-muted")
+          .children(
+            one.status !== "" &&
+              h.span.class("claude-status").attr("data-state", one.state).children(one.status),
+            one.status !== "" && one.line !== "" && " · ",
+            one.line,
+          ),
       one.outputs > 0 &&
         h.span
           .class("claude-outputs ml-6 self-start rounded-control bg-plate px-2 text-11 text-muted")
@@ -145,27 +167,23 @@ export const Panel = <M>(
           ? o.error === "" && Loading(h, "Loading…")
           : o.items.length === 0
             ? h.p.class("px-2 text-13 text-muted").children(`No ${o.name.toLowerCase()} here.`)
-            : groups.map(([group, title]) => {
-                const of = o
-                  .items!.filter((one) => one.group === group)
-                  .toSorted((a, b) => b.at.localeCompare(a.at))
+            : groups.map(({ group, title, shut }) => {
+                const of = o.items!.filter((one) => one.group === group)
                 if (of.length === 0) return false
-                const shut = group === "done" && !o.done
+                const open = shut === o.toggled.includes(group)
                 return h.section
                   .key(group)
                   .class("flex flex-col")
                   .children(
-                    group === "done"
-                      ? h.button
-                          .class(
-                            "claude-done cursor-pointer px-2 text-left text-12 text-muted hover:text-ink",
-                          )
-                          .attr("type", "button")
-                          .attr("aria-expanded", shut ? "false" : "true")
-                          .on("click", o.toggleDone)
-                          .children(`${title} · ${of.length}`)
-                      : h.h3.class("px-2 text-12 text-muted").children(`${title} · ${of.length}`),
-                    ...(shut ? [] : of.map(row)),
+                    h.button
+                      .class(
+                        "claude-group cursor-pointer px-2 text-left text-12 text-muted hover:text-ink",
+                      )
+                      .attr("type", "button")
+                      .attr("aria-expanded", open ? "true" : "false")
+                      .on("click", o.toggle(group))
+                      .children(`${title} · ${of.length}`),
+                    ...(open ? of.map(row) : []),
                   )
               }),
       ),

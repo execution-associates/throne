@@ -453,3 +453,12 @@
     animation: none;
   }
 }
+.claude-state[data-state="review"] {
+  border: 1.5px solid oklch(0.6 0.15 150);
+}
+.claude-status[data-state="waiting"] {
+  color: color-mix(in oklab, oklch(0.62 0.15 75) 80%, var(--ink));
+}
+.claude-status[data-state="review"] {
+  color: color-mix(in oklab, oklch(0.6 0.15 150) 80%, var(--ink));
+}
