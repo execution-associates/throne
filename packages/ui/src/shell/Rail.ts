@@ -1212,6 +1212,8 @@ const ChatRow = (
     title: h.span.class("flex min-w-0 items-center gap-2").children(
       h.span.class("min-w-0 truncate-1").children(title),
       pin &&
+        // Claude Duet says what it is by its name and mark.
+        !isClaude(chat) &&
         h.span
           .class("claude-kind flex-none text-11 text-muted")
           .attr("role", "img")
