@@ -66,6 +66,8 @@ export interface PaneOptions<R = never> {
   readonly host: Terminal | undefined
   /** What the agent's side is called on a phone's switch. */
   readonly mainLabel: string
+  /** Which it shows of its Chat and its Terminal, where it has both: a phone's switch then has the two. */
+  readonly view?: "chat" | "terminal"
   /** The agent's side: its chat or its terminal. */
   readonly main: Drawn.Input<AppMessage, R>
   /** Where its Files are rooted, on which machine; null while throne does not know the folder. */
@@ -342,12 +344,23 @@ export const PaneWork = <R = never>(h: Html.H<AppMessage>, model: AppModel, o: P
                 "pane-switch-tabs -m-1 flex min-w-0 flex-1 gap-1 overflow-x-auto p-1 scrollbar-none",
               )
               .children(
-                SwitchItem(h, {
-                  key: "main",
-                  label: o.mainLabel,
-                  on: !sideShown,
-                  pick: AppMessage.PickedPaneTab({ page, tab: null }),
-                }),
+                ...(o.view === undefined
+                  ? [
+                      SwitchItem(h, {
+                        key: "main",
+                        label: o.mainLabel,
+                        on: !sideShown,
+                        pick: AppMessage.PickedPaneTab({ page, tab: null }),
+                      }),
+                    ]
+                  : (["chat", "terminal"] as const).map((view) =>
+                      SwitchItem(h, {
+                        key: view,
+                        label: view === "chat" ? "Chat" : "Terminal",
+                        on: !sideShown && o.view === view,
+                        pick: AppMessage.PickedPaneView({ page, view }),
+                      }),
+                    )),
                 ...tabs.map((tab) => {
                   const label = labelOf(tab)
                   return SwitchItem(h, {

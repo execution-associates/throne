@@ -2877,8 +2877,8 @@ throne's email and Telegram channels are not here.
 
 An agent's or a bot's page is one pane: the agent (its chat or its terminal:
 the one last switched to, kept in throne's UI state, else what Settings ›
-Agents › New agents says, the Chat unless set; a phone always shows the
-chat) and, once anything is open beside it, one side area of tabs with a divider
+Agents › New agents says, the Chat unless set; a phone opens on the Chat and
+keeps its own pick, under `phone:<id>`) and, once anything is open beside it, one side area of tabs with a divider
 between them (`ui/src/agent/Pane.ts`, `ui/src/domain/pane.ts`). The side area
 sits beside the agent from 1024px wide, below it under that, until the person
 turns it (its tab bar's turn button or ⌘⇧D). Its tabs are its Files, always
@@ -2895,11 +2895,27 @@ tabs kept and its terminals running, or shows it, and that choice is kept. While
 it is away the button carries a number only for open asks. ⌘⇧Enter from a
 tab's terminal expands the tabs over the agent, and the divider drags or takes
 the arrow keys (the agent keeps 30% to 80%). On a phone the page shows the
-agent or one tab at a time, picked from a bar over them. Each page's
+agent's Chat, its Terminal or one tab at a time, picked from a bar over them. Each page's
 orientation, divider, tabs and their order, tab shown, whether it is shown,
 what its Files show and its pages are kept in the UI state (`panes`, by an
 agent's id or `bot:<name>`), read once as a page loads, so another tab or
 device never moves a pane live.
+
+On a phone a terminal has a dock under it (`ui/src/terminal/TouchDock.ts`):
+Esc, Tab, Ctrl, the arrows, ^C and Enter, more keys behind the ⋯ button, and a
+text field that is sent whole, so dictation and autocorrect work. Beside a Chat
+the field holds the Chat's draft. A modifier is held for one key, locked by a
+second tap and let go by a third; the arrows, Backspace and paging repeat while
+held. The keyboard button types straight into the program instead. While the
+program waits for an answer the field does not send, and the keys still work.
+A key is dispatched as a keyboard event on xterm's own field (`touchKeys.ts`),
+so xterm writes it for the mode the program is in, and it never takes the focus.
+
+A terminal has one size, and the screen in use sets it: opening a terminal on a
+screen, or a press, scroll, key or focus there, gives it that screen's size
+(`claim` in `TerminalPane.ts`). A stream that is only rejoined asks for no size,
+so a phone left open does not take it back, and a phone that leaves puts back
+the size it found.
 
 Files is the folder of the agent or of its focused terminal tab (a bot's own
 folder), on its machine through herdr-core (`list_files`, `find_path`,

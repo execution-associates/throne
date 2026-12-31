@@ -1751,15 +1751,30 @@ describe("the app", () => {
       }),
   )
 
-  it.effect("a phone keeps no Chat or Terminal pick: the desktop's stays as it was", () =>
+  it.effect("a phone's Chat or Terminal pick is its own: the desktop's stays as it was", () =>
     Effect.gen(function* () {
       const s = yield* story(undefined, {}, { t1: "terminal", "bot:jessica": "terminal" })
       s.send(AppMessage.ChangedFleet({ fleet: fleetOf(terminal("t1", { program: "claude" })) }))
+      const shown = () => viewOf(s.model, s.model.world.terminals[0]!)
+      assert.strictEqual(shown(), "terminal")
+      // A phone opens on the Chat, whatever a desk picked.
       s.send(AppMessage.ChangedNarrow({ narrow: true }))
-      s.send(AppMessage.ToggledAgentView({ id: "t1", view: "chat" }))
+      assert.strictEqual(shown(), "chat")
+      s.expectNone()
+      s.send(AppMessage.PickedPaneView({ page: "t1", view: "terminal" }))
+      s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id: "phone:t1", ok: true }))
+      assert.strictEqual(shown(), "terminal")
+      s.send(AppMessage.PickedPaneView({ page: "t1", view: "chat" }))
+      s.resolve(SaveAgentView, AppMessage.SavedAgentView({ id: "phone:t1", ok: true }))
       s.send(AppMessage.ChangedRoute({ route: botRoute("jessica", "chat") }))
       s.expectNone()
-      assert.deepStrictEqual(s.model.agentView, { t1: "terminal", "bot:jessica": "terminal" })
+      assert.deepStrictEqual(s.model.agentView, {
+        t1: "terminal",
+        "bot:jessica": "terminal",
+        "phone:t1": "chat",
+      })
+      s.send(AppMessage.ChangedNarrow({ narrow: false }))
+      assert.strictEqual(shown(), "terminal")
     }),
   )
 
@@ -1818,14 +1833,14 @@ describe("the app", () => {
         s.model.world.transcripts.t1?.events.map((event) => event.text),
         ["Fix it", "Done."],
       )
-      // A desktop opens it on its Chat until Settings says the Terminal; a phone always does.
+      // A desktop opens it on its Chat until Settings says the Terminal; a phone does whatever that says.
       assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "chat")
       s.send(AppMessage.ChangedNarrow({ narrow: true }))
       assert.strictEqual(viewOf(s.model, s.model.world.terminals[0]!), "chat")
     }),
   )
 
-  it.effect("an omp agent has a chat as a Claude Code one does, the only view on a phone", () =>
+  it.effect("an omp agent has a chat as a Claude Code one does, the first view on a phone", () =>
     Effect.gen(function* () {
       const s = yield* story()
       const omp = done("t5", 5, {

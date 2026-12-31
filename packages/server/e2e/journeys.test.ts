@@ -24,6 +24,7 @@ import { run as push } from "./push.ts"
 import { run as formerName } from "./former-name.ts"
 import { run as gatewaySignIn } from "./gateway-signin.ts"
 import { run as tabs } from "./tabs.ts"
+import { run as phoneTerminal } from "./phone-terminal.ts"
 
 // Each has a home, database, herdr-core, ports and Chrome of its own (system.ts).
 describe.concurrent("Throne through Chrome and its public listeners", () => {
@@ -159,6 +160,11 @@ describe.concurrent("Throne through Chrome and its public listeners", () => {
     "three tabs of one browser each show their agent and hear it, over plain HTTP and a restart",
     () => journey("tabs", tabs),
     120_000,
+  )
+  test(
+    "a phone works a terminal by its keys and its text field, and a terminal takes the size of the screen in use",
+    () => journey("phone-terminal", phoneTerminal),
+    180_000,
   )
   test("two editors share a document and reload it", () => journey("docs", docs), 90_000)
   test(

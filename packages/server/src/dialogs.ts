@@ -153,6 +153,11 @@ const ruleLine = /^\s*─{8,}\s*$/
 const dashLine = /^\s*╌{8,}\s*$/
 /** A dialog's question: "Do you want to proceed?", "Do you want to create notes.txt?". */
 const questionLine = /^\s*(?:Do you want|Would you like)\b.*\?\s*$/
+/** Its first row, where a narrow terminal (a phone's) wraps it onto more. */
+const questionStart = /^\s*(?:Do you want|Would you like)\b/
+const firstOption = /^\s*❯?\s*1\.\s/
+/** The most rows a question takes: a long path at a phone's width. */
+const questionRows = 8
 /** The most of a dialog's body a card is sent. A terminal shows fewer: only a dialog of throne's own comes near. */
 const bodyLines = 400
 
@@ -178,11 +183,26 @@ export function permissionDialog(screen: string): PermissionDialog | undefined {
   // The question is the one its numbered options follow: a question in the
   // chat above ("Would you like me to…?") has none under it.
   let asks = -1
+  let question = ""
   for (let at = lines.length - 1; at >= 0; at -= 1) {
-    if (!questionLine.test(lines[at]!)) continue
-    const next = lines.slice(at + 1).find((line) => line.trim() !== "")
-    if (next !== undefined && /^\s*❯?\s*1\.\s/.test(next)) {
+    if (!questionStart.test(lines[at]!)) continue
+    // Its rows run to the blank row or the options under it.
+    const rows: Array<string> = []
+    let below = at
+    while (
+      rows.length < questionRows &&
+      below < lines.length &&
+      lines[below]!.trim() !== "" &&
+      !firstOption.test(lines[below]!)
+    ) {
+      rows.push(lines[below]!.trim())
+      below += 1
+    }
+    const whole = rows.join(" ")
+    const next = lines.slice(below).find((line) => line.trim() !== "")
+    if (questionLine.test(whole) && next !== undefined && firstOption.test(next)) {
       asks = at
+      question = whole
       break
     }
   }
@@ -207,5 +227,5 @@ export function permissionDialog(screen: string): PermissionDialog | undefined {
   while (rest.length > 0 && rest[0]!.trim() === "") rest.shift()
   const cut = rest.length > bodyLines
   const body = [...rest.slice(0, bodyLines), ...(cut ? ["…"] : [])].join("\n")
-  return { title: title.trim(), body, question: lines[asks]!.trim() }
+  return { title: title.trim(), body, question }
 }

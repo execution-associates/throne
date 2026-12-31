@@ -2077,9 +2077,9 @@ export const ChatView = (
                       h.span
                         .class("mono muted font-mono text-12 text-muted")
                         .children(elapsed(model.now - (terminal.statusMs ?? model.now))),
-                      // A phone shows no terminal and has no Esc: neither is offered there. Where the
-                      // chat is all there is (throne inside Claude), Esc alone.
-                      !chatOnly(model) &&
+                      // A phone has no Esc in its chat. Where the chat is all there is (throne
+                      // inside Claude), Esc alone.
+                      !chatOnly() &&
                         Button(h, { kind: "link", hook: "link-button", label: "Terminal" }).on(
                           "click",
                           AppMessage.ToggledAgentView({ id, view: "terminal" }),

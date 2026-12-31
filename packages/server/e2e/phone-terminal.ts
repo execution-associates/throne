@@ -1,0 +1,236 @@
+// A phone works an agent's terminal and a shell's by its keys and its text field, and
+// the screen somebody uses, the phone or a desk, is the one the terminal is sized to.
+import assert from "node:assert/strict"
+import type { ElementHandle, Page } from "puppeteer-core"
+import { installCli, installThrone, type System } from "./system.ts"
+
+interface Row {
+  readonly address: string
+  readonly cols: number
+  readonly rows: number
+  readonly parent?: string | null
+  readonly status: { readonly state: string } | null
+}
+
+export async function run(s: System) {
+  await installCli(s.home, "agent")
+  await installThrone(s.home)
+  const { address } = await s.tool<{ address: string }>("create_agent", {
+    scratch: true,
+    prompt: "Survey the harbor",
+  })
+  const rows = async () => (await s.api<{ terminals: Array<Row> }>("fleet")).terminals
+  const row = async (of = address) => (await rows()).find((one) => one.address === of)!
+  const drawn = (page: Page, text: string) =>
+    page.waitForFunction(
+      (needle) =>
+        [...document.querySelectorAll(".xterm-rows > div")]
+          .map((one) => one.textContent)
+          .join("")
+          .replaceAll(/\s/g, "")
+          .includes(needle),
+      {},
+      text.replaceAll(/\s/g, ""),
+    )
+
+  // The desk has it open first, wide.
+  const desk = s.page
+  await desk.setViewport({ width: 1400, height: 900 })
+  await desk.goto(`${s.base}/agent/${address}`)
+  const deskTerminal = '.mode-toggle button[aria-label="Terminal"]'
+  await desk.waitForSelector(deskTerminal, { visible: true })
+  await desk.click(deskTerminal)
+  await drawn(desk, "Echo Survey the harbor")
+  // It starts at a size of its own: the desk's is the one that stands.
+  let wide = 0
+  await s.until(async () => {
+    const was = wide
+    wide = (await row()).cols
+    await Bun.sleep(500)
+    return wide > 90 && was === wide
+  }, "the desk's width")
+  const isWide = async (why: string) => {
+    let now = 0
+    await s
+      .until(async () => (now = (await row()).cols) === wide, why)
+      .catch((error: Error) => {
+        throw new Error(`${error.message}: ${now} columns, not ${wide}`)
+      })
+  }
+  const isNarrow = (why: string) => s.until(async () => (await row()).cols < 60, why)
+
+  const context = await s.browser.createBrowserContext()
+  try {
+    const phone = await context.newPage()
+    phone.setDefaultTimeout(15_000)
+    await phone.evaluateOnNewDocument(() => {
+      const opened: Array<WebSocket> = []
+      Object.assign(window, { throneSockets: opened })
+      const Native = window.WebSocket
+      window.WebSocket = class extends Native {
+        constructor(url: string | URL, protocols?: string | Array<string>) {
+          super(url, protocols)
+          opened.push(this)
+        }
+      }
+    })
+    await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    const tapText = async (selector: string, text: string) => {
+      const found = await phone.waitForFunction(
+        (at, wanted) =>
+          [...document.querySelectorAll<HTMLElement>(at)].find(
+            (one) => one.textContent?.trim() === wanted && one.offsetParent !== null,
+          ),
+        {},
+        selector,
+        text,
+      )
+      await (found as ElementHandle<HTMLElement>).tap()
+    }
+    const key = (id: string) => phone.tap(`button[data-dock-key="${id}"]`)
+    const field = ".dock-field"
+
+    // An agent opens on its Chat, whatever the desk picked, and has its Terminal beside it.
+    await phone.goto(`${s.base}/agent/${address}`)
+    await phone.waitForSelector("textarea[data-chat-draft]", { visible: true })
+    await phone.type("textarea[data-chat-draft]", "Report the weather")
+    await tapText(".pane-switch-item button", "Terminal")
+    await drawn(phone, "Echo Survey the harbor")
+    await isNarrow("the phone's width")
+    assert.equal(await phone.$(".mode-toggle"), null)
+
+    // What was being written is in the terminal's field too, and goes in from there.
+    await phone.waitForSelector(".dock-send:not([disabled])", { visible: true })
+    assert.equal(
+      await phone.$eval(field, (one) => (one as HTMLTextAreaElement).value),
+      "Report the weather",
+    )
+    await phone.tap(".dock-send")
+    await drawn(phone, "Echo Report the weather")
+    await phone.waitForFunction(
+      (at) => document.querySelector<HTMLTextAreaElement>(at)!.value === "",
+      {},
+      field,
+    )
+    // A tap on the terminal brings up no keyboard until it is asked to type there.
+    const mode = () =>
+      phone.$eval(".xterm-helper-textarea", (one) => (one as HTMLTextAreaElement).inputMode)
+    assert.equal(await mode(), "none")
+
+    // A dialog is open: text would answer it, so none goes. A key does.
+    await phone.type(field, "PERMIT: ls")
+    await phone.tap(".dock-send")
+    await s.until(async () => (await row()).status?.state === "blocked", "the dialog")
+    await phone.type(field, "1")
+    await phone.waitForSelector(".dock-line")
+    assert.equal(
+      await phone.$eval(".dock-send", (one) => (one as HTMLButtonElement).disabled),
+      true,
+    )
+    assert.equal((await row()).status?.state, "blocked")
+    await phone.tap("button[data-dock-type]")
+    await phone.waitForSelector('button[data-dock-type][aria-pressed="true"]')
+    assert.equal(await mode(), "text")
+    await phone.keyboard.press("1")
+    await drawn(phone, "Allowed ls")
+    // Its own field takes the keyboard back.
+    await phone.tap(field)
+    await phone.waitForSelector('button[data-dock-type][aria-pressed="false"]')
+    assert.equal(await mode(), "none")
+
+    // Used at the desk, by a click, a scroll or a key, it is the desk's size again at once,
+    // with the phone still open on it; touched on the phone, the phone's.
+    const middle = async (page: Page): Promise<[number, number]> => {
+      const box = (await (await page.waitForSelector(".xterm-host"))!.boundingBox())!
+      return [box.x + box.width / 2, box.y + box.height / 2]
+    }
+    const touchScreen = async () => phone.touchscreen.tap(...(await middle(phone)))
+    const uses: ReadonlyArray<readonly [string, () => Promise<unknown>]> = [
+      ["a click", async () => desk.mouse.click(...(await middle(desk)))],
+      [
+        "a scroll",
+        async () => {
+          await desk.mouse.move(...(await middle(desk)))
+          await desk.mouse.wheel({ deltaY: -100 })
+        },
+      ],
+      ["a key", () => desk.keyboard.press("ArrowUp")],
+    ]
+    for (const [what, use] of uses) {
+      await use()
+      await isWide(`the desk's width after ${what}`)
+      await touchScreen()
+      await isNarrow(`the phone's width after ${what}`)
+    }
+
+    // The phone's stream dropped and rejoined: the desk keeps its size.
+    await desk.mouse.click(...(await middle(desk)))
+    await isWide("the desk's width before the phone rejoins")
+    await phone.evaluate(() => {
+      const live = (window as unknown as { throneSockets: Array<WebSocket> }).throneSockets
+      for (const one of live) if (one.url.includes("/ws/term")) one.close()
+    })
+    await phone.waitForSelector(".xterm-note")
+    await phone.waitForFunction(() => document.querySelector(".xterm-note") === null)
+    await Bun.sleep(1500)
+    assert.equal((await row()).cols, wide)
+
+    // Back on its Chat the phone has put the size back, and the desk's pick is as it was.
+    await touchScreen()
+    await isNarrow("the phone's width again")
+    await phone.type(field, "later")
+    await tapText(".pane-switch-item button", "Chat")
+    await isWide("the size the phone found")
+    assert.match(
+      await phone.$eval("textarea[data-chat-draft]", (one) => (one as HTMLTextAreaElement).value),
+      /later$/,
+    )
+    const { agentView } = await s.api<{ agentView: Record<string, string> }>("ui-state")
+    const views = Object.entries(agentView)
+    assert.equal(views.find(([id]) => id.startsWith("phone:"))?.[1], "chat")
+    assert.equal(views.find(([id]) => !id.startsWith("phone:"))?.[1], "terminal")
+
+    // A shell has the same keys. `cat -v` shows the bytes each of them is.
+    await phone.tap(".pane-switch-add")
+    await s.until(async () => (await rows()).some((one) => one.parent === address), "the shell")
+    await phone.waitForSelector(field, { visible: true })
+    await phone.type(field, "cat -v")
+    await phone.tap(".dock-send")
+    await drawn(phone, "cat -v")
+    await Bun.sleep(300)
+    await key("esc")
+    await key("up")
+    await key("enter")
+    await drawn(phone, "^[^[[A")
+    // Ctrl, then a letter from the phone's keyboard; and once only.
+    await phone.tap("button[data-dock-type]")
+    await phone.tap('button[data-dock-modifier="ctrl"]')
+    await phone.keyboard.press("a")
+    await phone.keyboard.press("b")
+    await phone.keyboard.press("Enter")
+    await drawn(phone, "^Ab")
+    // Held down, an arrow repeats.
+    const left = (await (await phone.$('button[data-dock-key="left"]'))!.boundingBox())!
+    const hold = await phone.touchscreen.touchStart(left.x + 5, left.y + 5)
+    await Bun.sleep(900)
+    await hold.end()
+    await drawn(phone, "^[[D^[[D^[[D")
+    await key("interrupt")
+    await phone.type(field, "echo back at $((40+2))")
+    await phone.tap(".dock-send")
+    await drawn(phone, "back at 42")
+    const shots = process.env.THRONE_E2E_SHOTS
+    if (shots) await phone.screenshot({ path: `${shots}/shell.png` })
+    // The rest of the keys, and the terminal's text to copy from.
+    await phone.tap('button[aria-label="More keys"]')
+    await phone.waitForSelector('button[data-dock-key="history"]', { visible: true })
+    await tapText(".touch-dock button", "Copy")
+    await phone.waitForFunction(() =>
+      document.querySelector(".dock-text")?.textContent?.includes("back at 42"),
+    )
+    if (shots) await phone.screenshot({ path: `${shots}/copy.png` })
+    await phone.tap('.modal-popup button:not([aria-label="Copy all"])')
+  } finally {
+    await context.close()
+  }
+}

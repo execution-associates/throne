@@ -497,6 +497,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedTogglePane: {},
   /** A tab picked; null is the agent itself, on a phone. */
   PickedPaneTab: { page: Schema.String, tab: Schema.NullOr(Schema.String) },
+  /** A phone's switch: its agent or bot as its Chat or its Terminal. */
+  PickedPaneView: { page: Schema.String, view: Schema.Literals(["chat", "terminal"]) },
   /** A tab's ×: a view's closes, a terminal's ends that terminal (with an Undo). */
   ClosedPaneTab: { page: Schema.String, tab: Schema.String },
   /** A dragged tab over another: it would land before that one, or after it. */
@@ -543,6 +545,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     /** Where the edit left the caret, in a composer that takes @ mentions. */
     caret: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   },
+  /** A phone's terminal took what its field held. */
+  TookDraft: { key: Schema.String },
   MovedCaret: { key: Schema.String, caret: Schema.NullOr(Schema.Number) },
   LoadedMentionModels: { source: Schema.String, models: Schema.Array(Mention) },
   /** The @ list: its highlight moved to a row, a row picked, the list put away. */

@@ -1576,6 +1576,28 @@ select.caret {
   max-height: 40vh;
 }
 
+/* A phone's keys and field under a terminal (terminal/TouchDock.ts). A key held down
+   repeats, so nothing of the browser's own may start under the thumb. */
+.touch-dock button {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* A notice at the foot would lie on the keys: it comes under the header and the switch instead. */
+@media (width < 860px) {
+  .main-stage:has(.touch-dock) > .notice-region {
+    top: 7rem;
+    bottom: auto;
+    margin: 0;
+    translate: none;
+  }
+}
+.dock-field {
+  field-sizing: content;
+  max-height: 30vh;
+}
+
 /* One line of it is as tall as the buttons beside it, so its words are level with their glyphs
    at a thumb's size as at a mouse's, and with a chip's taller lines. */
 :is(.compose-box, .compose-words) > :is(.compose-field, .compose-chips) {

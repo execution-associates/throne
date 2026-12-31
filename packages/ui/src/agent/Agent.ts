@@ -249,8 +249,10 @@ export const AgentView = (
             : null,
       },
       controls: [
-        // A phone, and the panel in Claude, have the Chat only, so nothing to choose.
-        !chatOnly(model) &&
+        // The panel in Claude has the Chat only, so nothing to choose. A phone's switch
+        // under the header has both.
+        !model.narrow &&
+          !chatOnly() &&
           hasClaudeSession(terminal) &&
           Segmented(h, {
             label: "Show",
@@ -321,6 +323,7 @@ export const AgentView = (
         page: id,
         host: terminal,
         mainLabel: "Agent",
+        ...(hasClaudeSession(terminal) && !chatOnly() ? { view: viewOf(model, terminal) } : {}),
         main:
           viewOf(model, terminal) === "chat"
             ? ChatOrLoading(h, model, terminal, terminal.title, undefined, undefined, true)

@@ -287,6 +287,7 @@ import {
   botViewKey,
   botViewOf,
   chatOnly,
+  viewKey,
   chatPrograms,
 } from "./model.ts"
 import {
@@ -644,7 +645,7 @@ const peekShown = (h: Html.H<AppMessage>, model: AppModel): PeekViewOptions | un
     return {
       title: name,
       href: AppRoute.print(botRoute(name, view)),
-      ...(terminal === undefined || chatOnly(model)
+      ...(terminal === undefined || chatOnly()
         ? {}
         : {
             views: {
@@ -667,7 +668,7 @@ const peekShown = (h: Html.H<AppMessage>, model: AppModel): PeekViewOptions | un
     ...(page === undefined
       ? {}
       : { press: AppMessage.OpenedChild({ id: idOf(page), address: terminal.address }) }),
-    ...(hasClaudeSession(terminal) && !chatOnly(model)
+    ...(hasClaudeSession(terminal) && !chatOnly()
       ? {
           views: {
             on: viewOf(model, terminal),
@@ -1969,15 +1970,15 @@ export const App = Html.component({
     }
 
     // An agent's Chat or Terminal, shown at once and kept by throne for every reload and device.
-    // A phone keeps no pick: it never shows an agent's terminal, so its Chat would
-    // overwrite the desktop's Terminal.
     const saveView = (base: AppModel, id: string, view: "chat" | "terminal") => {
+      const key = viewKey(base, id)
       const saved = $.set({
         ...base,
-        agentView: { ...base.agentView, [id]: view },
-        agentViewSaving: { ...base.agentViewSaving, [id]: true },
-      }).run(SaveAgentView.make({ id, view }))
-      return view === "chat"
+        agentView: { ...base.agentView, [key]: view },
+        agentViewSaving: { ...base.agentViewSaving, [key]: true },
+      }).run(SaveAgentView.make({ id: key, view }))
+      // On a phone the composer would bring up the keyboard over what was asked for.
+      return view === "chat" && !base.narrow
         ? saved.run(FocusLanding.make({ key: id, pane: null, composer: true }))
         : saved
     }
@@ -2000,8 +2001,9 @@ export const App = Html.component({
       return was ? set : set.run(LoadMentionModels.make({ source })).run(LoadMachines.make())
     }
     const keepView = (id: string, view: "chat" | "terminal") => {
-      if (chatOnly(model) || model.draftTransfers[id] === "pending") return $.set(model)
-      if (model.chatSending[id]) return saveView(model, id, view)
+      if (chatOnly() || model.draftTransfers[id] === "pending") return $.set(model)
+      // A phone's terminal has a field of its own under it, with the chat's own draft in it.
+      if (model.narrow || model.chatSending[id]) return saveView(model, id, view)
       const terminal = agentById(world, id)
       const original = toSent(draftOf(model, `chat:${id}`), mentionsOf(model, `chat:${id}`))
       if (
@@ -2554,9 +2556,9 @@ export const App = Html.component({
         if (
           route._tag === "BotTab" &&
           (route.params.tab === "chat" || route.params.tab === "terminal") &&
-          !chatOnly(model)
+          !chatOnly()
         ) {
-          const id = botViewKey(route.params.name)
+          const id = viewKey(model, botViewKey(route.params.name))
           const view = route.params.tab === "terminal" ? "terminal" : "chat"
           if ((model.agentView[id] ?? "chat") !== view) {
             return read(
@@ -3227,16 +3229,17 @@ export const App = Html.component({
           chatPrograms.has(before.program ?? "") &&
           !chatPrograms.has(onScreen.program ?? "") &&
           viewOf(settled, onScreen) === "chat" &&
-          !chatOnly(settled)
+          !chatOnly()
+        const leftKey = left ? viewKey(settled, idOf(onScreen)) : ""
         const viewed = left
           ? {
               ...settled,
-              agentView: { ...settled.agentView, [idOf(onScreen)]: "terminal" as const },
-              agentViewSaving: { ...settled.agentViewSaving, [idOf(onScreen)]: true },
+              agentView: { ...settled.agentView, [leftKey]: "terminal" as const },
+              agentViewSaving: { ...settled.agentViewSaving, [leftKey]: true },
             }
           : settled
         const set = left
-          ? $.set(viewed).run(SaveAgentView.make({ id: idOf(onScreen), view: "terminal" }))
+          ? $.set(viewed).run(SaveAgentView.make({ id: leftKey, view: "terminal" }))
           : $.set(viewed)
         const step = arrived ? set.run(go(agentRoute(idOf(arrived)))) : set
         const archived = world.fleetLoaded && world.connected ? undefined : archivedOnScreen(viewed)
@@ -4766,6 +4769,16 @@ export const App = Html.component({
           ? picked
           : picked.run(FocusLanding.make({ key: message.page, pane: address }))
       }
+      // A phone's switch: the agent's side comes to the front, as its Chat or its Terminal.
+      case "PickedPaneView": {
+        const shown = withPane(model, message.page, { phone: "agent" })
+        const place = placeOf(model.route)
+        if (place.kind === "bot") return $.set(shown).run(go(botRoute(place.name, message.view)))
+        const terminal = agentById(world, message.page)
+        return terminal === undefined || viewOf(model, terminal) === message.view
+          ? $.set(shown)
+          : saveView(shown, message.page, message.view)
+      }
       case "ClosedPaneTab": {
         const address = addressOf(message.tab)
         if (address !== null) return closeChild(address)
@@ -4901,6 +4914,12 @@ export const App = Html.component({
           ? $.set(next)
           : typedMention(next, message.key, message.value, message.caret)
       }
+      case "TookDraft":
+        return $.set({
+          ...model,
+          drafts: { ...model.drafts, [message.key]: "" },
+          draftMentions: { ...model.draftMentions, [message.key]: {} },
+        })
       case "MovedCaret":
         return typedMention(model, message.key, draftOf(model, message.key), message.caret)
       case "LoadedMentionModels":
@@ -6360,8 +6379,8 @@ export const App = Html.component({
           const botTerminal = terminalOfBot(world.terminals, bot.name)
           const page = botPage(bot.name)
           const state = botState(world, bot)
-          // A phone shows a bot as its chat only.
-          const onTerminal = place.tab === "terminal" && !model.narrow
+          const onTerminal =
+            place.tab === "terminal" && (!model.narrow || botTerminal !== undefined)
           // Its pane: its chat or its terminal, and its tabs beside (its shells, its Files).
           const work =
             place.tab === "chat" || place.tab === "terminal"
@@ -6369,6 +6388,7 @@ export const App = Html.component({
                   page,
                   host: botTerminal,
                   mainLabel: onTerminal ? "Terminal" : "Chat",
+                  ...(chatOnly() ? {} : { view: onTerminal ? "terminal" : "chat" }),
                   main:
                     onTerminal && botTerminal
                       ? Screen(h, model, botTerminal)
