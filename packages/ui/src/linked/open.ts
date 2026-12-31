@@ -1,17 +1,19 @@
 // The same page in an ordinary browser, served by the site (web.html).
+import { hostedRoute } from "./address.ts"
 import { start } from "./page.ts"
 import { acceptGuest, setupMachine } from "./gate.ts"
 import { joinGuest, setupOrder, web } from "./web.ts"
 
 const query = new URL(location.href).searchParams
-const addressed = location.pathname.startsWith("/m/")
-const setup = !addressed && (query.has("prepare") || query.has("enrol"))
+const route = hostedRoute(location.pathname)
+const open = route !== null && route.slug === undefined
+const setup = open && (query.has("prepare") || query.has("enrol"))
 const fragment = location.hash.startsWith("#join=")
   ? location.hash.slice(6)
   : setup
     ? null
     : sessionStorage.getItem("throne-join")
-if (fragment && !addressed) {
+if (fragment && open) {
   history.replaceState(null, "", location.pathname)
   sessionStorage.removeItem("throne-join")
   void acceptGuest(fragment, web, joinGuest)

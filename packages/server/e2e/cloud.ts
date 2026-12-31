@@ -91,7 +91,13 @@ export async function run(s: System) {
     if (pathname === "/api/link/addresses")
       return Response.json({
         addresses: [
-          { slug: "sky", machineId: "c_ada0000001", name: "Cloud", cloud: true, owner: true },
+          {
+            slug: "sky--blue-abc123",
+            machineId: "c_ada0000001",
+            name: "Cloud",
+            cloud: true,
+            owner: true,
+          },
         ],
       })
     if (pathname === "/api/cloud" && (cloud.off || cloud.signedOut))
@@ -131,7 +137,7 @@ export async function run(s: System) {
 
     // A cloud address wins over the paired machine this tab had open. Both are here.
     cloud.on = true
-    await page.goto(`${site}/m/sky/`)
+    await page.goto(`${site}/sky--blue-abc123/`)
     await isOpen(page)
     await page.waitForFunction(
       () =>

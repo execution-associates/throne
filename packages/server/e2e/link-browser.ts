@@ -53,14 +53,14 @@ function siteFor(
     if (url.pathname === "/api/link/addresses")
       return Response.json({
         addresses: [...machines].map(([machineId, name], index) => ({
-          slug: `desk-${index + 1}`,
+          slug: `desk-${index + 1}-abc123`,
           machineId,
           name,
           cloud: false,
           owner: true,
         })),
       })
-    if (url.pathname.startsWith("/m/"))
+    if (/^\/(?:desk-\d+-abc123|sky--blue-abc123)\//.test(url.pathname))
       return new Response(Bun.file(join(built, "index.html")), {
         headers: { "content-security-policy": `${policy}; frame-src ${frames()}` },
       })

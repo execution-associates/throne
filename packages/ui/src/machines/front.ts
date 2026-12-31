@@ -7,6 +7,7 @@ import { BrowserHost, BrowserRouter } from "effect/ui/html"
 import { Effect, Fiber, Layer } from "effect"
 import { App } from "../App.ts"
 import { placeOn } from "../domain/machineId.ts"
+import { hostedRoute } from "../linked/address.ts"
 import { AppRoute } from "../routes.ts"
 import { sendHeld } from "../shell/held.ts"
 import { dropModalReports, modalLog } from "../shell/modalLog.ts"
@@ -60,9 +61,14 @@ export const runFront = (
     "popstate",
     (event) => {
       // A browser-created hash entry can have no state. Its machine is still in the path.
+      const route = options.path && hostedRoute(location.pathname)
+      if (route === null) {
+        event.stopImmediatePropagation()
+        return location.reload()
+      }
       const id =
         whose(event.state) ??
-        (location.pathname.startsWith("/m/")
+        (route?.slug
           ? all.list().find((one) => options.path?.(one.id) === location.pathname)?.id
           : undefined)
       if (id === undefined || id === heading) return

@@ -17,6 +17,7 @@ import { openCloud } from "../machines/cloud.ts"
 import { openLinks } from "../machines/links.ts"
 import { Machines, steady } from "../machines/machines.ts"
 import { setAdd } from "../machines/commands.ts"
+import { hostedRoute, machinePath } from "./address.ts"
 import { choose, letAssistantIn, missingMachine, nameIt, uncover } from "./gate.ts"
 import type { Address, Chosen, Host } from "./host.ts"
 
@@ -64,10 +65,12 @@ export const start = async (host: Host, enrolled?: Chosen) => {
   ;(globalThis as { __throneLinked?: boolean }).__throneLinked = true
   Reflect.deleteProperty(window, "PushManager")
   atmosphere()
+  const route = host.addresses ? hostedRoute(location.pathname) : undefined
+  if (route === null) return missingMachine()
   // Where an assistant's sign-in sends the browser, to be let into a machine from here.
   const request =
     host.assistants &&
-    !location.pathname.startsWith("/m/") &&
+    route?.slug === undefined &&
     new URL(location.href).searchParams.get("request")
   if (request) return void (await letAssistantIn(host, request))
   // Until a machine is open, there is only the list to leave (machines/links.ts has the rest).
@@ -77,12 +80,11 @@ export const start = async (host: Host, enrolled?: Chosen) => {
   if (host.signIn.at === "here") void host.signIn.who().catch(() => undefined)
   // Resolve a site's address to an id. Only a locally paired machine or the site's own
   // cloud machine can open. Never take a deep link to the tab's last machine by default.
-  const route = host.addresses && /^\/m\/([^/]+)(\/.*)?$/.exec(location.pathname)
   let addresses: ReadonlyArray<Address> = []
   const refresh = async () => {
     addresses = (await host.addresses?.()) ?? []
   }
-  if (route) {
+  if (route?.slug) {
     try {
       await refresh()
     } catch (error) {
@@ -93,10 +95,10 @@ export const start = async (host: Host, enrolled?: Chosen) => {
       return missingMachine()
     }
   }
-  const target = addresses.find((one) => one.slug === route?.[1])
+  const target = addresses.find((one) => one.slug === route?.slug)
   const last = target?.machineId ?? sessionStorage.getItem(openKey)
   const given = await host.cloud?.about().catch(() => null)
-  if (route && (!target || (target.cloud && target.machineId !== given?.id)))
+  if (route?.slug && (!target || (target.cloud && target.machineId !== given?.id)))
     return missingMachine()
   const machine =
     enrolled ??
@@ -111,12 +113,12 @@ export const start = async (host: Host, enrolled?: Chosen) => {
   sessionStorage.setItem(openKey, first)
   const path = (id: string) => {
     const address = addresses.find((one) => one.machineId === id)
-    return address ? `/m/${encodeURIComponent(address.slug)}/` : "/open/"
+    return (address && machinePath(address.slug)) ?? "/open/"
   }
   if (host.addresses) {
     // Pairing can have given this machine an address while the chooser was up.
     if (target?.machineId !== first) await refresh().catch(() => undefined)
-    const deep = route?.[2]
+    const deep = route?.deep
     const place =
       deep && deep !== "/" ? `#${deep}${location.search}` : location.search + location.hash
     const same = !target || target.machineId === first

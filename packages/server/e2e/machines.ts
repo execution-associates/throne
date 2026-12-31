@@ -128,7 +128,7 @@ async function both(a: System, b: System) {
     const front = () =>
       page.evaluate(() => document.querySelector<HTMLElement>(".rail")?.dataset.front ?? "")
     const began = await front()
-    assert.equal(new URL(page.url()).pathname, "/m/desk-2/")
+    assert.equal(new URL(page.url()).pathname, "/desk-2-abc123/")
     // While the one app goes and the next begins there is no sidebar, and nobody is in front.
     const another = async () => {
       const now = await front()
@@ -203,10 +203,10 @@ async function both(a: System, b: System) {
     )
 
     const harbor = page.url()
-    assert.equal(new URL(harbor).pathname, "/m/desk-1/")
+    assert.equal(new URL(harbor).pathname, "/desk-1-abc123/")
     await page.goBack()
     await a.until(async () => (await front()) === began, "Back to the reef")
-    assert.equal(new URL(page.url()).pathname, "/m/desk-2/")
+    assert.equal(new URL(page.url()).pathname, "/desk-2-abc123/")
     await page.goForward()
     await a.until(another, "Forward to the harbor")
     assert.equal(page.url(), harbor)
