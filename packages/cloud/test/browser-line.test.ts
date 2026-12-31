@@ -590,3 +590,76 @@ test("a site that keeps much pushes out no other's sign-in", () => {
   // As it is sealed it fits into one row.
   expect((Buffer.byteLength(JSON.stringify(kept)) * 4) / 3).toBeLessThan(2_000_000)
 })
+
+const attachment = (sessionId: string, waitingForDebugger = true) => ({
+  method: "Target.attachedToTarget",
+  params: {
+    sessionId,
+    waitingForDebugger,
+    targetInfo: { targetId: "shared", type: "shared_worker" },
+  },
+})
+
+test("both worker sessions wait for the same network rules before either can resume", async () => {
+  const gate = Promise.withResolvers<void>()
+  const it = far(({ method }) => (method === "Fetch.enable" ? gate.promise : undefined))
+  await it.browser.go("a", "https://shop.example.org/")
+  it.emit(attachment("one"))
+  it.emit(attachment("two"))
+  const running = () => it.sent.filter((one) => one.method === "Runtime.runIfWaitingForDebugger")
+  await comes(() => it.sent.some((one) => one.method === "Fetch.enable"))
+  expect(running()).toHaveLength(0)
+  gate.resolve()
+  await comes(() => running().length === 2)
+  expect(running().map((one) => one.sessionId)).toEqual(["one", "two"])
+  const first = it.sent.indexOf(running()[0]!)
+  expect(
+    it.sent
+      .slice(0, first)
+      .filter((one) => one.sessionId === "one")
+      .map((one) => one.method),
+  ).toEqual(["Network.enable", "Fetch.enable", "Network.setBlockedURLs", "Target.setAutoAttach"])
+})
+
+test("a worker which did not pause or cannot be protected closes the browser without a resume", async () => {
+  for (const failure of [
+    "unpaused",
+    "Network.enable",
+    "Fetch.enable",
+    "Network.setBlockedURLs",
+    "Target.setAutoAttach",
+  ]) {
+    const it = far(({ method, sessionId }) =>
+      method === failure && sessionId === "worker"
+        ? { error: { message: "unavailable" } }
+        : undefined,
+    )
+    await it.browser.go("a", "https://shop.example.org/")
+    it.emit(attachment("worker", failure !== "unpaused"))
+    await comes(() => it.run.closeSession.mock.calls.length > 0)
+    expect(it.run.closeSession).toHaveBeenCalledTimes(1)
+    expect(it.sent.some((one) => one.method === "Runtime.runIfWaitingForDebugger")).toBe(false)
+  }
+})
+
+test("a service worker needs browser interception before its renderer can answer Network", async () => {
+  const interception = Promise.withResolvers<void>()
+  const renderer = Promise.withResolvers<unknown>()
+  const it = far(({ method }) => {
+    if (method === "Fetch.enable") return interception.promise
+    if (method === "Network.enable") return renderer.promise
+  })
+  await it.browser.go("a", "https://shop.example.org/")
+  const service = attachment("service")
+  service.params.targetInfo.type = "service_worker"
+  it.emit(service)
+  const running = () => it.sent.some((one) => one.method === "Runtime.runIfWaitingForDebugger")
+  await comes(() => it.sent.some((one) => one.method === "Fetch.enable"))
+  expect(running()).toBe(false)
+  interception.resolve()
+  await comes(running)
+  expect(running()).toBe(true)
+  renderer.resolve({ error: { message: "network unavailable" } })
+  await comes(() => it.run.closeSession.mock.calls.length > 0)
+  expect(it.run.closeSession).toHaveBeenCalledTimes(1)
+})
