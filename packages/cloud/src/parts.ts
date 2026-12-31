@@ -98,6 +98,7 @@ export async function parts(deps: PartsDeps): Promise<Parts> {
   const came = () => heard.look()
   const files = cloudFiles(db, show, (address) => agents.ownerAt(address) !== undefined)
   const shares = new CloudShares({
+    during: (work) => jobs().during(work),
     db,
     docs: deps.docs,
     store: files.store,

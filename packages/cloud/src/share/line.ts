@@ -56,7 +56,16 @@ export interface Begins extends Version {
  * account waits for one that nothing more is taken. `today`: it shared as often, or as much, as it may in a day.
  */
 export interface Refused {
-  readonly no: "superseded" | "full" | "large" | "stopped" | "held" | "waits" | "today" | "off"
+  readonly no:
+    | "missing"
+    | "superseded"
+    | "full"
+    | "large"
+    | "stopped"
+    | "held"
+    | "waits"
+    | "today"
+    | "off"
 }
 /**
  * `shown`: the link opens. `held`: somebody has to look at it first, or it was reported. `stopped`: it

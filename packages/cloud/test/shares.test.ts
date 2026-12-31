@@ -4,12 +4,21 @@ import { afterAll, beforeEach, expect, test } from "bun:test"
 import { as, begin, onDisk, over, start as startAgain, stop } from "./running.ts"
 import { script, type Step, textOf, vars } from "./outside.ts"
 import { fleet, said, start, stands, tool, until, uses, type Who } from "./agent.ts"
-import { bytes, place, placed, shown } from "./place.ts"
+import { bytes, place, placed, shown, uploading } from "./place.ts"
 
 await begin({ ...vars, ...placed })
 afterAll(over)
 beforeEach(() => {
-  Object.assign(place, { calls: [], no: undefined, down: false, loseFinish: false })
+  Object.assign(place, {
+    versions: [],
+    refuseFinish: false,
+    missing: false,
+    lostReply: false,
+    calls: [],
+    no: undefined,
+    down: false,
+    loseFinish: false,
+  })
 })
 
 const mine = (title: string) => [...shown.values()].find((one) => one.title === title)
@@ -311,8 +320,8 @@ test("an MCP client cannot publish a changed Doc or reopen an ended link with an
   expect(whatIs("Harbour")["index.html"]).toContain("Second")
   const stale = await ask()
   await tool(client, "unshare", target)
-  await answers(person, { id: stale.ask_id }, "share")
-  await failure(stale.ask_id)
+  expect((await answers(person, { id: stale.ask_id }, "share")).status).toBeGreaterThanOrEqual(400)
+  expect(pending(stale.ask_id)).toBe(false)
   expect(mine("Harbour")).toBeUndefined()
 }, 60000)
 
@@ -434,4 +443,100 @@ test("settling and ending the same pending update never restores the proposal", 
   await Promise.all([answers(who, { id: ask_id }, "no"), tool(who, "unshare", { doc: doc.id })])
   await until(async () => !pending(ask_id))
   expect(mine("Race")).toBeUndefined()
+}, 60000)
+
+const waitingFor = (id: string) =>
+  onDisk("kv")
+    .filter((row) => row.key === "cloud:share-asks")
+    .map((row) => JSON.parse(String(row.value))[id])
+    .find(Boolean)
+
+test("unshare or private cancels an approved first upload even before a link is listed", async () => {
+  const who = as("account-cancel-31", true)
+  for (const name of ["unshare", "share"]) {
+    const title = `Cancelled ${name}`
+    const { id } = await page(who, title, "<p>First</p>")
+    const { ask_id } = await tool(who, "share", { page: id, visibility: "public" })
+    place.refuseFinish = true
+    await answers(who, { id: ask_id }, "share")
+    await until(async () => waitingFor(ask_id)?.retryAt)
+    expect(uploading(title)).toBe(true)
+    expect(await tool(who, "list_shares", {})).toEqual([])
+    const result = await tool(who, name, {
+      page: id,
+      ...(name === "share" ? { visibility: "private" } : {}),
+    })
+    expect(result.ok).toBe(true)
+    expect(pending(ask_id)).toBe(false)
+    expect(uploading(title)).toBe(false)
+    place.refuseFinish = false
+  }
+  await Bun.sleep(5500)
+  expect(place.versions).toHaveLength(2)
+  expect(await tool(who, "list_shares", {})).toEqual([])
+}, 60000)
+
+test("a lost reply to a manual publication or a public page update keeps the same version", async () => {
+  const who = as("account-direct-32", true)
+  const target = await page(who, "By hand", "<p>First</p>")
+  place.loseFinish = true
+  const first = await share(who, target)
+  expect(first).toMatchObject({ status: 202, body: { pending: true } })
+  expect(mine("By hand")?.version).toBe(place.versions[0])
+  place.down = false
+  await until(async () => place.versions.length === 2, 15000)
+  expect(place.versions[1]).toBe(place.versions[0])
+  await page(who, "By hand", "<p>Last</p>")
+  place.loseFinish = true
+  const update = await tool(who, "share", { page: target.id })
+  expect(update.pending).toBe(true)
+  await stop()
+  place.down = false
+  await startAgain()
+  await who.ask("GET", "/api/agent-asks")
+  await until(async () => place.versions.length === 4, 15000)
+  expect(place.versions[3]).toBe(place.versions[2])
+  expect(whatIs("By hand")["index.html"]).toContain("Last")
+  place.lostReply = true
+  expect((await share(who, target)).body.version).toBe(mine("By hand")?.version)
+  expect((await tool(who, "share", { page: target.id })).version).toBe(mine("By hand")?.version)
+}, 90000)
+
+test("making a link private withdraws the open question from the Inbox", async () => {
+  const who = as("account-withdraw-33", true)
+  const { doc } = await tool(who, "create_doc", { title: "Review", text: "Draft" })
+  const ask = () => tool(who, "share", { doc: doc.id, visibility: "public" })
+  await answers(who, { id: (await ask()).ask_id }, "share")
+  await until(async () => mine("Review"))
+  const { ask_id } = await ask()
+  const open = async () =>
+    (await who.ask("GET", "/api/agent-asks")).body.asks.some((one: any) => one.id === ask_id)
+  expect(await open()).toBe(true)
+  await tool(who, "share", { doc: doc.id, visibility: "private" })
+  expect(await open()).toBe(false)
+  expect((await answers(who, { id: ask_id }, "share")).status).toBeGreaterThanOrEqual(400)
+  expect(mine("Review")?.private).toBe(true)
+}, 60000)
+
+test("finish retries back off and a missing file stops them with a plain message", async () => {
+  const who = as("account-backoff-34", true)
+  const { id } = await page(who, "Delays", "<p>Retry</p>")
+  const { ask_id } = await tool(who, "share", { page: id, visibility: "public" })
+  place.refuseFinish = true
+  await answers(who, { id: ask_id }, "share")
+  const first = await until(async () => waitingFor(ask_id)?.retryAt)
+  const second = await until(async () => {
+    const record = waitingFor(ask_id)
+    return record?.attempts === 2 && record.retryAt
+  }, 15000)
+  expect(second - first).toBeGreaterThanOrEqual(9500)
+  place.refuseFinish = false
+  place.missing = true
+  await until(async () => !pending(ask_id), 20000)
+  const closed = (await who.ask("GET", "/api/agent-asks?state=closed")).body.asks
+  expect(closed.find((one: any) => one.id === ask_id).answer.label).toContain(
+    "A file is missing from the upload",
+  )
+  expect(place.versions).toHaveLength(3)
+  expect(new Set(place.versions).size).toBe(1)
 }, 60000)

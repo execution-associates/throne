@@ -83,6 +83,7 @@ const elsewhere = (text: string): boolean =>
 
 export const nowhere = "Sharing is not configured on this machine."
 const why = {
+  missing: "A file is missing from the upload. Share it again to send the files.",
   superseded: "A later change replaced this upload.",
   full: "As many pages are shared as may be at once. End one first, in Connections.",
   large: "This page is larger than a shared one may be.",
@@ -95,6 +96,13 @@ const why = {
 } as const
 const sourceKey = "cloud:share-sources"
 const pendingKey = "cloud:share-asks"
+const direct = "upload:"
+const checking = {
+  pending: true,
+  message:
+    "Throne is checking whether the link was published. Check the shared links again in a moment.",
+} as const
+export const retryDelay = (attempts: number) => Math.min(300_000, 5000 * 2 ** Math.min(attempts, 6))
 /** Questions that may be open at once. */
 const mostAsked = 100
 /** Names of keys that are written as what a web page may have (`excluded` has the others). */
@@ -120,6 +128,8 @@ interface Proposal extends Which {
   readonly private?: boolean
   readonly prior: string | null
   readonly ended?: boolean
+  readonly retryAt?: number
+  readonly attempts?: number
   /** All bytes were sent. Only this finish may be repeated after a lost reply. */
   readonly finishing?: string
 }
@@ -146,6 +156,7 @@ export class CloudShares {
   readonly next = async () => this.retryAt
   constructor(
     private readonly deps: {
+      readonly during: <A>(work: () => Promise<A>) => Promise<A>
       readonly db: Db
       readonly docs: DocStore
       readonly store: FileStore
@@ -312,7 +323,7 @@ export class CloudShares {
     scripts?: boolean,
     proposal?: Proposal,
     ask?: string,
-  ): Promise<Shared> {
+  ): Promise<Shared | typeof checking> {
     const { way, bytes } = await this.way()
     const ready = await this.ready(which, bytes)
     if (ready.sum !== sum)
@@ -347,17 +358,48 @@ export class CloudShares {
     const next = Object.fromEntries(
       active.flatMap(({ page }) => (sources[page] ? [[page, sources[page]]] : [])),
     )
+    for (const pending of Object.values(await this.pending())) {
+      if (pending.finishing) next[this.key(pending)] = { pane: pending.pane, id: pending.id }
+    }
     next[ready.key] = { pane: ready.pane, id: ready.id }
     await this.deps.db.run(
       "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
       sourceKey,
       JSON.stringify(next),
     )
-    if (ask && proposal) await this.keep(ask, { ...proposal, finishing: of.version })
-    return this.finish(of)
+    // Every path records the version before the commit RPC, including a press in the UI.
+    const id = ask ?? direct + ready.key
+    const sent = {
+      pane: which.pane,
+      id: which.id,
+      sum,
+      prior: old?.version ?? null,
+      ...proposal,
+      finishing: of.version,
+    }
+    await this.keep(id, sent)
+    return this.finish(id, sent)
   }
-  private async finish(of: { page: string; version: string }) {
-    const done = await this.deps.way!.shareFinish(of)
+  private wake(at: number) {
+    this.retryAt = Math.min(this.retryAt ?? at, at)
+  }
+  private async finish(id: string, sent: Proposal): Promise<Shared | typeof checking> {
+    const way = this.deps.way!
+    const page = this.key(sent)
+    const version = sent.finishing!
+    const done = await way.shareFinish({ page, version }).catch(async () => {
+      // A lost acknowledgement can still be confirmed without starting another upload.
+      const rows = await way.shareList().catch(() => [])
+      return rows.find((row) => row.page === page && row.version === version)
+    })
+    if (!done) {
+      const attempts = sent.attempts ?? 0
+      const retryAt = Date.now() + retryDelay(attempts)
+      await this.keep(id, { ...sent, attempts: attempts + 1, retryAt })
+      this.wake(retryAt)
+      return checking
+    }
+    await this.keep(id, undefined)
     if ("no" in done) throw new ActionError(why[done.no], 409)
     return done
   }
@@ -447,9 +489,19 @@ export class CloudShares {
   }
   /** A first upload has no prior version. After an end, that same absence must not authorize it again. */
   private async invalidate(page: string) {
+    let cancelled = false
     for (const [id, pending] of Object.entries(await this.pending())) {
-      if (this.key(pending) === page) await this.keep(id, { ...pending, ended: true })
+      if (this.key(pending) !== page) continue
+      cancelled = true
+      // Nothing can replay after this point, even if the caller has to retry the revocation.
+      await this.keep(id, undefined)
+      if (!id.startsWith(direct)) {
+        const ask = await this.deps.asks().get(id)
+        if (ask.state === "open" || ask.state === "dropped")
+          await this.deps.asks().withdraw(ask.agent, id, "Sharing was cancelled.")
+      }
     }
+    return cancelled
   }
   private async end(page: string) {
     await this.invalidate(page)
@@ -467,7 +519,9 @@ export class CloudShares {
   async endLink(pane: string, id: string) {
     return this.go(async () => {
       const page = this.key({ pane, id })
-      if (!(await this.deps.way!.shareList()).some((one) => one.page === page)) return false
+      const uploading = Object.values(await this.pending()).some((one) => this.key(one) === page)
+      if (!uploading && !(await this.deps.way!.shareList()).some((one) => one.page === page))
+        return false
       await this.end(page)
       return true
     })
@@ -488,11 +542,10 @@ export class CloudShares {
       const key = this.key({ pane, id })
       if (options.visibility === "private") {
         // No upload budget, open tab, or readable source is needed to revoke access.
+        const cancelled = await this.invalidate(key)
         const hidden = await this.deps.way!.shareHide(key)
-        if (hidden) {
-          await this.invalidate(key)
-          return hidden
-        }
+        if (hidden) return hidden
+        if (cancelled) return { ok: true, visibility: "private" }
       }
       const { way, bytes } = await this.way()
       const ready = await this.ready({ pane, id }, bytes)
@@ -507,7 +560,7 @@ export class CloudShares {
         prior: old?.version ?? null,
       }
       if (!needsShareApproval(pane === docScope, before, after))
-        return this.publish(proposal, ready.sum, undefined, proposal)
+        return this.deps.during(() => this.publish(proposal, ready.sum, undefined, proposal))
       return this.file(
         ready,
         owner.address
@@ -523,7 +576,7 @@ export class CloudShares {
   private async file(ready: Ready, asker: Asker, proposal: Proposal) {
     const doc = ready.pane === docScope
     // A yes is to what was asked about. Of another state of the page it is another question.
-    const open = Object.entries(await this.pending())
+    const open = Object.entries(await this.pending()).filter(([id]) => !id.startsWith(direct))
     if (open.length >= mostAsked)
       throw new ActionError("Too many questions about pages are open. Wait for an answer.", 429)
     for (const [old, of] of open)
@@ -602,25 +655,34 @@ export class CloudShares {
     return this.go(async () => {
       const of = (await this.pending())[ask]
       if (!of) return
-      const { state, answer, reopen_until: again } = await this.deps.asks().get(ask)
-      if (state === "open" || (state !== "answered" && again !== undefined)) return
-      let failed: string | undefined
-      if (state === "answered" && answer?.choice === "share") {
-        try {
-          if (of.ended) throw new ActionError("Sharing ended after this question was asked.", 409)
-          if (of.finishing) await this.finish({ page: this.key(of), version: of.finishing })
-          else await this.publish(of, of.sum, undefined, of, ask)
-        } catch (error) {
-          if (!(error instanceof ActionError) && (await this.pending())[ask]?.finishing) {
-            // The Worker may already have committed. Its idempotent finish gives the answer.
-            this.retryAt = Date.now() + 5000
-            return
-          }
-          failed = error instanceof ActionError ? error.message : "It could not be shared just now."
-        }
+      if (of.retryAt && of.retryAt > Date.now()) {
+        this.wake(of.retryAt)
+        return
       }
-      await this.keep(ask, undefined)
-      if (failed !== undefined) await this.deps.asks().reportFailure(ask, `Not shared: ${failed}`)
+      const manual = ask.startsWith(direct)
+      if (!manual) {
+        const { state, answer, reopen_until: again } = await this.deps.asks().get(ask)
+        if (state === "open" || (state !== "answered" && again !== undefined)) return
+        if (state !== "answered" || answer?.choice !== "share") return this.keep(ask, undefined)
+      }
+      try {
+        if (of.ended) throw new ActionError("Sharing ended after this question was asked.", 409)
+        if (of.finishing) await this.finish(ask, of)
+        else await this.publish(of, of.sum, undefined, of, ask)
+      } catch (error) {
+        await this.keep(ask, undefined)
+        const failed =
+          error instanceof ActionError ? error.message : "It could not be shared just now."
+        if (manual) {
+          const made = await this.deps
+            .asks()
+            .create(
+              { address: "", title: "Sharing" },
+              { alert: true, question: `Not shared: ${failed}` },
+            )
+          if (made.created) this.deps.filed(made.ask.id)
+        } else await this.deps.asks().reportFailure(ask, `Not shared: ${failed}`)
+      }
     })
   }
   /** The source index survives a crash between committing a Doc deletion and receiving its callback. */
@@ -629,7 +691,7 @@ export class CloudShares {
       const key = this.key({ pane: docScope, id })
       if ((await this.sources())[key]) await this.end(key)
     }).catch(() => {
-      this.retryAt = Date.now() + 5000
+      this.wake(Date.now() + 5000)
     })
   }
   async goOn(): Promise<void> {
@@ -644,7 +706,7 @@ export class CloudShares {
     }
     for (const ask of Object.keys(await this.pending()))
       await this.settled(ask).catch(() => {
-        this.retryAt = Date.now() + 5000
+        this.wake(Date.now() + 5000)
       })
   }
 
@@ -718,8 +780,8 @@ export class CloudShares {
             elsewhere,
           })
         }
-        return Response.json(
-          await this.go(() =>
+        const result = await this.deps.during(() =>
+          this.go(() =>
             this.publish(
               which,
               String(given.sum),
@@ -727,6 +789,7 @@ export class CloudShares {
             ),
           ),
         )
+        return Response.json(result, { status: "pending" in result ? 202 : 200 })
       } catch (error) {
         if (error instanceof ActionError)
           return Response.json({ error: error.message }, { status: error.status })

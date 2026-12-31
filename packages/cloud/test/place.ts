@@ -12,6 +12,7 @@ interface Kept {
 }
 export const bytes = new Map<string, string>()
 const begun = new Map<string, Begins>()
+export const uploading = (title: string) => [...begun.values()].some((one) => one.title === title)
 export const shown = new Map<string, Kept>()
 export const place = {
   /** What was asked of it, in order. */
@@ -20,6 +21,10 @@ export const place = {
   no: undefined as string | undefined,
   down: false,
   loseFinish: false,
+  refuseFinish: false,
+  missing: false,
+  lostReply: false,
+  versions: [] as string[],
 }
 const view = (at: string) => {
   const of = shown.get(at)!
@@ -59,6 +64,9 @@ const server = Bun.serve({
       })
     }
     if (what === "put") bytes.set(of.hash, of.text)
+    if (what === "hide" || what === "end") {
+      for (const key of begun.keys()) if (key.startsWith(`${at}/`)) begun.delete(key)
+    }
     if (what === "hide") {
       const row = shown.get(at)
       if (!row) return Response.json(null)
@@ -66,7 +74,11 @@ const server = Bun.serve({
       return Response.json(view(at))
     }
     if (what === "finish") {
+      place.versions.push(of.version)
+      if (place.refuseFinish) return new Response("not ready", { status: 503 })
+      if (place.missing) return Response.json({ no: "missing" })
       if (shown.get(at)?.version === of.version) return Response.json(view(at))
+      if (!begun.has(`${at}/${of.version}`)) return Response.json({ no: "superseded" })
       const { title, files, version, scripts } = begun.get(`${at}/${of.version}`)!
       if (files.some(({ hash }) => !bytes.has(hash))) return new Response("lacks", { status: 500 })
       const has = files.some(({ hash }) => bytes.get(hash)!.includes("<script"))
@@ -78,6 +90,8 @@ const server = Bun.serve({
         at: Date.now(),
         scripts: !has ? "none" : scripts ? "run" : "off",
       })
+      begun.delete(`${at}/${of.version}`)
+      if (place.lostReply) return new Response("lost", { status: 503 })
       if (place.loseFinish) {
         place.loseFinish = false
         place.down = true
