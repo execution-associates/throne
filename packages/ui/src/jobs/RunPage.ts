@@ -37,6 +37,7 @@ import {
   topicOf,
   tookOf,
   triggerWord,
+  waitReason,
 } from "./spec.ts"
 
 const Pane = Schema.Literals(["output", "input", "script"])
@@ -266,6 +267,7 @@ export const RunPage = Html.component({
             .children(Problem(h, model.error), Skeleton(h, { label: "Loading the run…", rows: 4 })),
         )
     const run = detail.run
+    const reason = waitReason(run)
     const ended = run.ended_at !== null
     const steps = stepsOf(detail.steps)
     const descriptions = new Map<string, string>()
@@ -323,7 +325,7 @@ export const RunPage = Html.component({
                         h.span
                           .class("ml-auto flex-none font-label text-11 tabular text-muted")
                           .children(
-                            last.status === "waiting" && last.wake_at !== null
+                            !run.held_for && last.status === "waiting" && last.wake_at !== null
                               ? `until ${when(now, last.wake_at)}`
                               : tookOf(one.tries[0]!.started_at, last.ended_at, now),
                           ),
@@ -406,17 +408,20 @@ export const RunPage = Html.component({
                   "max-h-log overflow-auto whitespace-pre-wrap wrap-anywhere rounded-surface bg-surface-deep p-3 font-mono text-12 text-ink",
                 )
                 .children(pretty(last.output))),
-        last.status === "waiting" &&
+        !run.held_for &&
+          last.status === "waiting" &&
           last.kind === "sleep" &&
           h.p
             .class("text-13 text-ink")
             .children(
               last.wake_at === null ? "Sleeping." : `Sleeping until ${when(now, last.wake_at)}.`,
             ),
-        last.status === "waiting" &&
+        !run.held_for &&
+          last.status === "waiting" &&
           last.kind === "child" &&
           h.p.class("text-13 text-ink").children("Waiting for the job it started (below)."),
-        last.status === "waiting" &&
+        !run.held_for &&
+          last.status === "waiting" &&
           last.kind === "wait" &&
           h.form
             .class("run-event flex flex-col gap-2 border-t border-line pt-3")
@@ -488,7 +493,7 @@ export const RunPage = Html.component({
           new Date(run.started_at).toLocaleString(),
         ],
         controls: [
-          RunState(h, run.status),
+          RunState(h, run),
           !ended &&
             Button(h, {
               kind: "danger",
@@ -518,6 +523,7 @@ export const RunPage = Html.component({
       }),
       h.div.class(bodyClass).children(
         Problem(h, model.error),
+        reason !== null && h.p.class("run-wait wrap-anywhere text-13 text-warn").children(reason),
         run.status === "failed" &&
           run.error !== null &&
           h.p

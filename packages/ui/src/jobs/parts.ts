@@ -9,7 +9,7 @@ import { href, jobRoute, runRoute } from "../routes.ts"
 import { Mark } from "../ui.ts"
 import { cx } from "../ui/cx.ts"
 import type { RunSummary } from "./client.ts"
-import { markOfStatus, statusWords, tookOf, triggerWord } from "./spec.ts"
+import { markOfStatus, needsAnswer, statusWords, tookOf, triggerWord, waitReason } from "./spec.ts"
 
 /** The page under its header: panels on the ground, as the lists lay them. */
 export const pageClass = "view view-list ground flex min-h-full flex-col"
@@ -17,14 +17,19 @@ export const bodyClass =
   "jobs-body flex min-w-0 flex-col gap-4 px-page pb-6 pt-4 max-md:px-3 max-md:pt-3"
 
 /** A run's state: its mark and its word, in its colour where it wants a look. */
-export const RunState = <M>(h: Html.H<M>, status: RunSummary["status"]) =>
-  h.span
+export const RunState = <M>(h: Html.H<M>, run: RunSummary) => {
+  const { status } = run
+  return h.span
     .class(
       "run-state inline-flex flex-none items-center gap-2 text-12 font-medium",
       status === "failed" ? "text-bad" : status === "waiting" ? "text-warn" : "text-ink",
     )
     .attr("data-status", status)
-    .children(Mark(h, markOfStatus(status), false), statusWords[status])
+    .children(
+      Mark(h, status === "waiting" && !needsAnswer(run) ? "working" : markOfStatus(status), false),
+      statusWords[status],
+    )
+}
 
 /** A run as a line: its job and number, how it started, where it is, how long. */
 export const RunLine = <M>(
@@ -37,32 +42,40 @@ export const RunLine = <M>(
     /** Inside a row that has its own padding and divider (a selectable one). */
     readonly bare?: boolean
   } = {},
-) =>
-  h.div
+) => {
+  const reason = waitReason(run)
+  return h.div
     .key(run.id)
     .class(
-      "run-line flex min-w-0 items-center gap-3",
+      "run-line flex min-w-0 items-center gap-3 max-md:flex-wrap max-md:gap-y-1",
       !options.bare && "min-h-row border-b border-line px-panel py-2 last:border-b-0",
     )
     .children(
-      RunState(h, run.status),
+      RunState(h, run),
       h.a
-        .class("run-open flex min-w-0 flex-1 items-baseline gap-2 no-underline")
+        .class(
+          "run-open flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-1 no-underline max-md:order-first max-md:flex-none max-md:w-full",
+        )
         .attr("href", href(runRoute(run.id)))
         .children(
           options.showJob !== false &&
             h.span
-              .class("truncate-1 text-13 font-medium text-strong")
+              .class("run-name min-w-0 wrap-anywhere text-13 font-medium text-strong")
               .children([shownName(run.job), placeOfThing(run.job)].filter(Boolean).join(" · ")),
           h.span.class("font-mono text-12 tabular text-muted").children(`#${run.n}`),
           h.span
-            .class("truncate-1 text-12", run.status === "failed" ? "text-bad" : "text-muted")
+            .class(
+              "text-12",
+              reason ? "basis-full wrap-anywhere text-warn" : "truncate-1",
+              run.status === "failed" ? "text-bad" : !reason && "text-muted",
+            )
             .children(
-              run.status === "failed"
-                ? `at ${run.step ?? "start"}${run.error ? `: ${run.error}` : ""}`
-                : run.status === "running" || run.status === "waiting"
-                  ? (run.step ?? "starting")
-                  : "",
+              reason ??
+                (run.status === "failed"
+                  ? `at ${run.step ?? "start"}${run.error ? `: ${run.error}` : ""}`
+                  : run.status === "running"
+                    ? (run.step ?? "starting")
+                    : ""),
             ),
         ),
       h.span
@@ -79,6 +92,7 @@ export const RunLine = <M>(
         ? h.span.class("flex flex-none items-center gap-2").children(options.actions)
         : false,
     )
+}
 
 /**
  * The last five runs as bars, oldest first: green, red, amber, or muted; a

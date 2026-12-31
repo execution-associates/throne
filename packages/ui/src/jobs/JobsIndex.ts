@@ -133,10 +133,12 @@ export const JobsIndex = Html.component({
               )
               .attr("aria-hidden", "true"),
           h.div
-            .class("flex min-w-0 items-center gap-2")
+            .class("flex min-w-0 items-center gap-2 max-md:flex-wrap")
             .children(
               h.span
-                .class("min-w-0 flex-1 truncate-1 text-14 font-medium text-strong")
+                .class(
+                  "job-card-name min-w-0 flex-1 text-14 font-medium text-strong md:truncate-1 max-md:wrap-anywhere",
+                )
                 .children(shownName(job.name)),
               place !== undefined &&
                 h.span
@@ -179,7 +181,10 @@ export const JobsIndex = Html.component({
             Health(h, job.recent, false),
             h.span
               .class(
-                "min-w-0 flex-1 truncate-1 text-12",
+                "min-w-0 flex-1 text-12",
+                state.mark === "needs-you" || state.mark === "working"
+                  ? "wrap-anywhere"
+                  : "truncate-1",
                 state.tone === "bad"
                   ? "text-bad"
                   : state.tone === "warn"

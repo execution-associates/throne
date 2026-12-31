@@ -506,7 +506,11 @@ test("as many runs compute as may, and the rest wait their turn; the person hear
   )
   for (let n = 0; n < 5; n++) expect((await run(ann, "tide")).id).toBeString()
   await until(async () => waiting.length === 2)
-  expect((await runs(ann, "tide")).filter((one) => one.status === "queued")).toHaveLength(3)
+  await until(
+    async () =>
+      (await runs(ann, "tide")).filter((one) => one.status === "queued" && one.held_for === "place")
+        .length === 3,
+  )
   for (const together of [2, 2, 1]) {
     await until(async () => waiting.length === together)
     // A third that didn't wait would be there by now.
@@ -607,6 +611,7 @@ test("past the day's computing nothing computes, and a run that is under way wai
   const sentence =
     "This throne has used its 5 minutes of computing for today, which jobs, run_code and code mode share. It goes on at 00:00 UTC."
   await until(async () => onDisk("job_flows").some((one) => one.held_for === "cpu_minutes"))
+  expect((await cy.ask("GET", `/api/runs/${id}`)).body.run.held_for).toBe("cpu_minutes")
   expect(steps).toBe(1)
   expect((await run(cy, "dune")).no).toContain(sentence)
   const save = await cy.tool("create_job", { name: "other", code: "export default 1" })
@@ -623,6 +628,7 @@ test("past the day's computing nothing computes, and a run that is under way wai
     return body.run.ended_at !== null && body
   })
   expect(done).toMatchObject({ run: { status: "succeeded" }, output: 2 })
+  expect(done.run.held_for).toBeUndefined()
   expect(steps).toBe(2)
 }, 60_000)
 
