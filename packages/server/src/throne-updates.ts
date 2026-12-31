@@ -211,7 +211,7 @@ export async function throneUpdates(owner: boolean, body?: unknown): Promise<Upd
   if (body === undefined) return publicState(await readUpdates(database), owner)
   if (!owner) throw new Error("Only the owner can change updates.")
   // The hourly look takes a moment: a press that lands in it waits.
-  for (const over = Date.now() + 15_000; changing && Date.now() < over; ) await Bun.sleep(50)
+  for (const over = Date.now() + 15_000; changing && Date.now() < over;) await Bun.sleep(50)
   if (changing) throw new Error("An update check is already running.")
   changing = true
   try {
